@@ -44,13 +44,13 @@ impl World<'_> {
     }
 
     /// `InventoryItem.update()` of the item's class: `Literature` does nothing, `Food` and `DrainableComboItem` have
-    /// their own and do not call the base one, every other class (ComboItem) runs the base one.
+    /// their own and do not call the base one, every other class (ComboItem, InventoryContainer) runs the base one.
     pub fn update_item(&mut self, id: ItemId) -> Result<(), String> {
         match &self.items[id].kind {
             Kind::Literature(_) => Ok(()),
             Kind::Food(_) => self.food_update(id),
             Kind::Drainable(_) => self.drainable_update(id),
-            Kind::Combo => self.base_update(id),
+            Kind::Combo | Kind::Bag(_) => self.base_update(id),
         }
     }
 

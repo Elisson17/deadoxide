@@ -386,6 +386,10 @@ impl Item {
             self.unported.push((lower, val.to_string()));
             return Ok(());
         }
+        if lower == "gameentityscript" {
+            // `else if (!param.trim().equalsIgnoreCase("GameEntityScript"))`: nothing happens
+            return Ok(());
+        }
         if lower == "tags" {
             // `val.split(";")`, each trimmed: a bad location throws (the item fails to load)
             for t in java::split_char(val, ';') {

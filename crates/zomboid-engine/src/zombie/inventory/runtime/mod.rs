@@ -12,6 +12,7 @@ pub mod food;
 pub mod item;
 pub mod save;
 pub mod update;
+pub mod visual;
 pub mod world;
 
 pub use container::{Container, Pred};
