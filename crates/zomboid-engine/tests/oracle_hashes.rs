@@ -353,6 +353,23 @@ fn zombieai_matches_original() {
             "zai:3:1389:3.0:0:none",
             "zai:1:2269:3.0:0:none",
             "zai:9:1774:3.0:0:none",
+            "zsq",
+            "zai:12345:200:2.0:0:force",
+            "zai:1:200:0:2.0:force",
+            "zai:2:200:-2.0:0:force",
+            "zai:3:200:0:-2.0:force",
+            "zai:4:300:3.0:3.0:force",
+            "zai:5:300:-3.0:1.0:force",
+            "zai:12345:400:5.0:5.0:force",
+            "zai:3:3000:3.0:0:none",
+            "zai:1:3000:3.0:0:none",
+            "zai:9:3000:3.0:0:none",
+            "zai:6:300:-0.7:0:force",
+            "zai:7:300:0.45:0.2:force",
+            "zai:10:400:1.0:1.0:force",
+            "zai:13:400:4.0:-3.0:force",
+            "zai:10:300:0.3:0.3:force",
+            "zai:2:3000:3.0:0:none",
         ],
     );
 }
@@ -365,6 +382,86 @@ fn pathfind_matches_original() {
         &[
             "lcc:1033:1457:1038:1462:4000:7",
             "lcc:1008:1448:1015:1455:4000:11",
+        ],
+    );
+}
+
+#[test]
+fn pathgraph_matches_original() {
+    // keep in step with the `pathgraph` line of tools/oracle.sh
+    check(
+        "pathgraph",
+        &["pgraph:1033:1457:1038:1462", "pgraph:1008:1448:1015:1455"],
+    );
+}
+
+#[test]
+fn pathsearch_matches_original() {
+    // keep in step with the `pathsearch` line of tools/oracle.sh
+    check(
+        "pathsearch",
+        &[
+            "psearch:1033:1457:1038:1462:100:7:zombie",
+            "psearch:1033:1457:1038:1462:100:8:player",
+            "psearch:1033:1457:1038:1462:150:21:zombie:sq",
+            "psearch:1033:1457:1038:1462:150:22:player:sq",
+            "psearch:1033:1457:1038:1462:100:23:crawler:sq",
+            "psearch:1008:1448:1015:1455:150:24:player:sq",
+            "psearch:1008:1448:1015:1455:150:25:zombie:sq",
+        ],
+    );
+}
+
+#[test]
+fn zombiehit_matches_original() {
+    // ZombieAiProbe's hit scenarios; keep in step with the `zombiehit` line of tools/oracle.sh
+    check(
+        "zombiehit",
+        &[
+            "zai:11:150:2.0:0:hit20@Base.BaseballBat@1.0",
+            "zai:11:150:2.0:0:hit20@Base.Axe@1.0",
+            "zai:11:150:2.0:0:hit20@Base.HuntingKnife@1.0",
+            "zai:11:150:2.0:0:hit20@Base.LeadPipe@1.0",
+            "zai:11:150:2.0:0:hit20@Base.BareHands@1.0",
+            "zai:11:150:0.5:0:hit20@Base.BaseballBat@1.0",
+            "zai:11:150:0.5:0:hit20@Base.Axe@1.0",
+            "zai:11:150:0.5:0:hit20@Base.HuntingKnife@1.0",
+            "zai:11:150:0.5:0:hit20@Base.LeadPipe@1.0",
+            "zai:11:150:0.5:0:hit20@Base.BareHands@1.0",
+            "zai:12:150:2.0:0:hit20@Base.BaseballBat@1.0",
+            "zai:12:150:2.0:0:hit20@Base.Axe@1.0",
+            "zai:12:150:2.0:0:hit20@Base.HuntingKnife@1.0",
+            "zai:12:150:2.0:0:hit20@Base.LeadPipe@1.0",
+            "zai:12:150:2.0:0:hit20@Base.BareHands@1.0",
+            "zai:12:150:0.5:0:hit20@Base.BaseballBat@1.0",
+            "zai:12:150:0.5:0:hit20@Base.Axe@1.0",
+            "zai:12:150:0.5:0:hit20@Base.HuntingKnife@1.0",
+            "zai:12:150:0.5:0:hit20@Base.LeadPipe@1.0",
+            "zai:12:150:0.5:0:hit20@Base.BareHands@1.0",
+            "zai:21:200:2.0:0:hit20@Base.BaseballBat@1.0@c",
+            "zai:21:200:2.0:0:hit20@Base.Axe@1.0@c",
+            "zai:21:200:2.0:0:hit20@Base.HuntingKnife@1.0@c",
+            "zai:21:200:2.0:0:hit20@Base.LeadPipe@1.0@c",
+            "zai:21:200:2.0:0:hit20@Base.BareHands@1.0@c",
+            "zai:31:400:3.0:0:hit20@Base.BaseballBat@1.0@c",
+            "zai:32:400:3.0:0:hit20@Base.Axe@1.0@c",
+            "zai:33:400:3.0:0:hit20@Base.HuntingKnife@1.0@c",
+            "zai:34:400:3.0:0:hit20@Base.LeadPipe@1.0@c",
+            "zai:35:400:3.0:0:hit20@Base.BareHands@1.0@c",
+            "zai:36:400:4.0:-3.0:hit30@Base.BaseballBat@1.0@c",
+            "zai:41:200:0:2.0:hit20@Base.BaseballBat@1.0",
+            "zai:42:200:-2.0:0:hit20@Base.Axe@1.0",
+            "zai:43:200:0:-2.0:hit20@Base.LeadPipe@1.0",
+            "zai:44:200:1.5:1.5:hit20@Base.HuntingKnife@1.0",
+            "zai:45:200:-1.5:-1.5:hit20@Base.BareHands@1.0",
+            "zai:46:200:0:0.5:hit20@Base.BaseballBat@1.0@c",
+            "zai:47:180:-0.5:0:hit20@Base.Axe@1.0@c",
+            "zai:48:200:3.0:3.0:hit25@Base.LeadPipe@1.0@c",
+            "zai:51:250:2.0:0:hit20,60@Base.BaseballBat@1.0",
+            "zai:52:250:0.5:0:hit20,50,80,110,140@Base.LeadPipe@1.0",
+            "zai:53:250:3.0:0:hit20,25,30,35,40@Base.BareHands@1.0",
+            "zai:54:250:2.0:0:hit20,60,100@Base.Axe@0.5",
+            "zai:55:250:0.5:0:hit20,24@Base.HuntingKnife@0.5",
         ],
     );
 }
@@ -784,7 +881,7 @@ fn fmodsamples_matches_original() {
     check("fmodsamples", &["-", "samples"]);
 }
 
-/// zombie.inventory item classes and containers (InventoryProbe in the booted server) over the cases of
+/// Inventory items and containers, the item classes and ItemContainer (InventoryProbe in the booted server) over the cases of
 /// tests/inventory_cases.txt.
 #[test]
 fn inventory_matches_original() {

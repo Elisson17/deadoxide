@@ -99,6 +99,9 @@ pub struct ZombieAnimAssets {
     pub action_group: Rc<ActionGroup>,
     pub anim_set: Rc<AnimationSet>,
     pub clips: Rc<AnimationClips>,
+    /// `AdvancedAnimator.motionScale` and `rotationScale` (`media/AnimSets/Defaults.xml`)
+    pub motion_scale: f32,
+    pub rotation_scale: f32,
 }
 
 /// The zombie's `StateMachineComponent` pieces (its `ActionContext` and `AdvancedAnimator`) with the animation fields
@@ -163,6 +166,7 @@ impl AnimatorOwner for ZombieOwner<'_> {
         layer_state_name: Option<&str>,
         _track: Option<&AnimationTrack>,
         event: &AnimEvent,
+        _rand: &mut RandAbstract<Random>,
     ) -> Result<(), String> {
         let Some(name) = event.event_name.as_deref() else {
             return Ok(());
@@ -253,6 +257,14 @@ pub enum ZombieState {
     FaceTarget,
     /// zombie.ai.states.WalkTowardState
     WalkToward,
+    /// zombie.ai.states.StaggerBackState
+    StaggerBack,
+    /// zombie.ai.states.ZombieFallDownState
+    FallDown,
+    /// zombie.ai.states.ZombieOnGroundState
+    OnGround,
+    /// zombie.ai.states.ZombieGetUpState
+    GetUp,
 }
 
 impl ZombieState {
@@ -265,6 +277,10 @@ impl ZombieState {
             ZombieState::Attack => "AttackState",
             ZombieState::FaceTarget => "ZombieFaceTargetState",
             ZombieState::WalkToward => "WalkTowardState",
+            ZombieState::StaggerBack => "StaggerBackState",
+            ZombieState::FallDown => "ZombieFallDownState",
+            ZombieState::OnGround => "ZombieOnGroundState",
+            ZombieState::GetUp => "ZombieGetUpState",
         }
     }
 }
@@ -341,6 +357,23 @@ pub struct SpState {
     pub move_delta: f32,
     /// `knockedDown`
     pub knocked_down: bool,
+    /// IsoZombie `hitTime` (hits taken), IsoGameCharacter `hitForce`, `staggerTimeMod`, `hitDir`, `hitReaction`,
+    /// IsoZombie `staggerBack`, `becomeCrawler`, `usePhysicHitReaction`, `fallOnFront`, `lastHitPart` (BodyPartType
+    /// ordinal)
+    pub hit_time: i32,
+    pub hit_force: f32,
+    pub stagger_time_mod: f32,
+    pub hit_dir: Vector2,
+    pub hit_reaction: String,
+    pub stagger_back: bool,
+    pub become_crawler: bool,
+    pub use_physic_hit_reaction: bool,
+    pub fall_on_front: bool,
+    pub last_hit_part: i32,
+    /// IsoGameCharacter `blockTurning` (set while falling down) and `reanimateTimer`; ZombieGetUpState's `PREV_STATE`
+    pub block_turning: bool,
+    pub reanimate_timer: f32,
+    pub get_up_prev_state: Option<ZombieState>,
     /// `canSeeTarget`
     pub can_see_target: bool,
     pub alerted: bool,
@@ -363,6 +396,29 @@ pub struct SpState {
     /// WalkTowardState's `IGNORE_OFFSET` (None until the state is first entered) and `TICK_COUNT`
     pub walk_toward_ignore_offset: Option<bool>,
     pub walk_toward_tick_count: i64,
+    /// IsoMovingObject `nx`/`ny` (`getNextX/Y`: where the zombie goes this tick), `lastX`/`ly`/`lz` (as of the last
+    /// `update`)
+    pub next_x: f32,
+    pub next_y: f32,
+    pub last_x: f32,
+    pub last_y: f32,
+    pub last_z: f32,
+    /// IsoMovingObject `current` and `last`: the squares by coordinates (`None` is null)
+    pub current: Option<(i32, i32, i32)>,
+    pub last: Option<(i32, i32, i32)>,
+    /// IsoMovingObject `collidedN/S/W/E`, `collidedThisFrame`, `altCollide`, `timeSinceZombieAttack` (1000000)
+    pub collided_n: bool,
+    pub collided_s: bool,
+    pub collided_w: bool,
+    pub collided_e: bool,
+    pub collided_this_frame: bool,
+    pub alt_collide: bool,
+    /// The tile objects (square x, y, z and index in its object list) whose `IsoObject.objectRenderEffects` is set: the
+    /// zombie's walk made them rustle and the headless world never updates them, so the effect stays.
+    pub render_effects: Vec<(i32, i32, i32, usize)>,
+    pub time_since_zombie_attack: i32,
+    /// IsoGameCharacter `deferredMovementEnabled` (true until a state turns it off)
+    pub deferred_movement_enabled: bool,
 }
 
 impl Default for SpState {
@@ -382,6 +438,19 @@ impl Default for SpState {
             max_twist: 15.0,
             move_delta: 1.0,
             knocked_down: false,
+            hit_time: 0,
+            hit_force: 0.0,
+            stagger_time_mod: 0.0,
+            hit_dir: Vector2::default(),
+            hit_reaction: String::new(),
+            stagger_back: false,
+            become_crawler: false,
+            use_physic_hit_reaction: false,
+            fall_on_front: false,
+            last_hit_part: 0,
+            block_turning: false,
+            reanimate_timer: 0.0,
+            get_up_prev_state: None,
             can_see_target: false,
             alerted: false,
             lunge_timer: 0.0,
@@ -396,6 +465,22 @@ impl Default for SpState {
             lunge_tick_count: 0,
             walk_toward_ignore_offset: None,
             walk_toward_tick_count: 0,
+            next_x: 0.0,
+            next_y: 0.0,
+            last_x: 0.0,
+            last_y: 0.0,
+            last_z: 0.0,
+            current: None,
+            last: None,
+            collided_n: false,
+            collided_s: false,
+            collided_w: false,
+            collided_e: false,
+            collided_this_frame: false,
+            alt_collide: false,
+            render_effects: Vec::new(),
+            time_since_zombie_attack: 1_000_000,
+            deferred_movement_enabled: true,
         }
     }
 }
@@ -504,7 +589,12 @@ impl IsoZombie {
             action_context.set_group(assets.action_group);
             z.anim = Some(ZombieAnim {
                 action_context,
-                animator: AdvancedAnimator::init(Some(assets.anim_set), assets.clips),
+                animator: {
+                    let mut animator = AdvancedAnimator::init(Some(assets.anim_set), assets.clips);
+                    animator.motion_scale = assets.motion_scale;
+                    animator.rotation_scale = assets.rotation_scale;
+                    animator
+                },
                 game_variables: AnimationVariableSource::default(),
                 animation_invisible_frame_delay: FrameDelay::new(4),
                 animation_time_scale: 1.0,
@@ -708,6 +798,10 @@ impl IsoZombie {
         self.character.moving.x = x;
         self.character.moving.y = y;
         self.character.moving.z = z;
+        // setX/setY also set `nx`/`ny`; setZ sets `lz`
+        self.sp.next_x = x;
+        self.sp.next_y = y;
+        self.sp.last_z = z;
     }
 
     /// One `preupdate(); update(); postupdate();` of the zombie in the world's update loop, for a zombie with no
@@ -732,6 +826,9 @@ impl IsoZombie {
         // updateAnimationTimeDelta: no player exists, so `maxAlpha` stays 0 and the zombie's animation is updated every
         // (delay + 1)-th frame, at that many frames' time. (IsoZombie.allowsInvisibleAnimationSkips: not a remote
         // zombie, `perObjectMultiplier` 1, `zombieAnimationDelay` debug option default true.)
+        // IsoMovingObject.preupdate: `setNextX(getX()); setNextY(getY())`
+        self.sp.next_x = self.character.moving.x;
+        self.sp.next_y = self.character.moving.y;
         anim.animation_time_scale = 1.0;
         anim.animation_updating_this_frame = true;
         let max_alpha = 0.0f32;
