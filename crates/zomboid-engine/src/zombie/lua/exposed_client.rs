@@ -525,6 +525,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             s.loader.borrow_mut().log.push(format!("{ty}: {msg}"));
             Ok(0)
         },
+        // DebugType.printStackTrace(LogSeverity, int, String, Object...) -> DebugLogStream.printStackTrace: the
+        // message and the Java stack trace go to the debug log only (kept with the loader's log; the stack trace and
+        // the isLogEnabled filter are not ported). The (), (String) overloads and format parameters are not ported.
+        ("zombie.debug.DebugType", "printStackTrace") => |s, _, cf, n| {
+            let severity = matches!(cf.get(1), Object::Userdata(u)
+                if u.as_any().downcast_ref::<JavaEnum>().is_some_and(|e| e.class.name == "zombie.debug.LogSeverity"));
+            if n != 4 || !severity || !matches!(cf.get(2), Object::Number(_)) {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: DebugType.printStackTrace with these arguments",
+                )));
+            }
+            let ty = cf.get(0).java_to_string();
+            let msg = string_arg(cf, 3)?;
+            if let Some(msg) = msg {
+                s.loader.borrow_mut().log.push(format!("{ty}: {msg}"));
+            }
+            Ok(0)
+        },
         // DebugType.trace: the lowest log level, which the game does not print by default
         ("zombie.debug.DebugType", "trace") => |_, _, _, n| {
             if n < 2 {
