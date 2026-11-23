@@ -74,7 +74,7 @@ game_case() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g $jvm_extra -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -300,7 +300,15 @@ sel luaload && game_case luaload LuaLoadEnvProbe shared
 sel luaserver && game_case luaserver LuaLoadEnvProbe shared server
 sel luaclient && game_case luaclient LuaLoadEnvProbe shared client
 sel luaboot && game_case luaboot LuaBootProbe shared client
-sel luagame && game_case luagame LuaGameProbe shared client
+# luagame's probe configuration: GlChecksAgent puts LWJGL's capability check in front of the native GL functions, so
+# the original's first GL call without a window throws LWJGL's IllegalStateException instead of aborting the JVM
+gl_agent() {
+  mkdir -p target/original-probe/glchecks && javac -nowarn -encoding UTF-8 -d target/original-probe/glchecks tests/original_probe/GlChecksAgent.java \
+    && printf 'Premain-Class: GlChecksAgent\nCan-Set-Native-Method-Prefix: true\n' >target/original-probe/glchecks.mf \
+    && jar --create --file target/original-probe/glchecks.jar --manifest target/original-probe/glchecks.mf -C target/original-probe/glchecks . \
+    || { echo "FAIL $1 (GlChecksAgent)"; fail=1; return 1; }
+}
+if sel luagame && gl_agent luagame; then jvm_extra="-javaagent:$HERE/target/original-probe/glchecks.jar"; game_case luagame LuaGameProbe shared client; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")

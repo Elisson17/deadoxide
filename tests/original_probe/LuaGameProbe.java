@@ -13,7 +13,9 @@ import zombie.ui.UIElementInterface;
  * with every step a run without a window or sound can do, then luaboot's LoadDirBase, ZomboidGlobals and boot events
  * and report. The client is the one `-nosound` starts (Core.soundDisabled: the Dummy sound managers, no FMOD); a step
  * that needs the window, OpenGL, Steam, the network or a native library the scripts do not see is left out (the list
- * is in docs/COMPATIBILITY.md). Steps, in the order of the original's code:
+ * is in docs/COMPATIBILITY.md). The probe runs with GlChecksAgent (tools/oracle.sh): a GL call the Lua reaches throws
+ * LWJGL's "No GLCapabilities instance set" IllegalStateException instead of aborting the JVM. Steps, in the order of
+ * the original's code:
  *   MainScreenState.main      RandStandard/RandLua.init, Bullet.init (ScriptManager.Load's vehicles call it),
  *                             the `-nosound` argument, InitDisplay's language option (no options.ini on a fresh
  *                             cache: from user.language), the asset managers
