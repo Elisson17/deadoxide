@@ -146,6 +146,49 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     Some(match name {
+        // Core.getMpTextColor: a random colour from Rand (the startup's RandStandard, r, g, b drawn in that order)
+        // the first time, kept in mpTextColor and the option; then getValueAsColorInfo(mpTextColor).
+        "getMpTextColor" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, c, {
+                if c.mp_text_color.borrow().is_none() {
+                    let Some(client) = s.state.client.borrow().clone() else {
+                        return Err(Fail::Lua(Throwable::runtime(
+                            "not ported: zombie.core.Core.getMpTextColor without a client startup",
+                        )));
+                    };
+                    let mut rand = client.rand_standard.borrow_mut();
+                    let r = (rand.next(135) + 120) as f32 / 255.0;
+                    let g = (rand.next(135) + 120) as f32 / 255.0;
+                    let b = (rand.next(135) + 120) as f32 / 255.0;
+                    let color = Rc::new(ColorInfo::new(r, g, b, 1.0));
+                    let mut log = Vec::new();
+                    c.options
+                        .borrow_mut()
+                        .get_mut("optionMpTextColor")
+                        .array_mut()
+                        .set_value_var_args(
+                            &[
+                                Arg::Double(f64::from(color.r.get())),
+                                Arg::Double(f64::from(color.g.get())),
+                                Arg::Double(f64::from(color.b.get())),
+                            ],
+                            &mut log,
+                        );
+                    s.loader.borrow_mut().log.extend(log);
+                    *c.mp_text_color.borrow_mut() = Some(color);
+                }
+                let Some(color) = c.mp_text_color.borrow().clone() else {
+                    return Err(npe());
+                };
+                c.options
+                    .borrow()
+                    .get("optionMpTextColor")
+                    .array_value()
+                    .value_as_color_info(&color);
+                ret(cf, ud(color))
+            })
+        },
         "getObjectHighlitedColor" => |_, _, cf, n| {
             get_color(cf, n, "optionObjectHighlightColor", |c| {
                 &c.object_highlited_color
