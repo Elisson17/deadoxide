@@ -40,9 +40,9 @@ on top of the original menu, never a change to the menu's Lua or assets).
 ## Constraints
 
 - Work happens in the git worktree `<game>/zomboid-rs` (branch `feat/main-menu-port`, from `main`), so that
-  `tools/oracle.sh` and `tools/decompile.sh` find the game in `..`. The user's checkout in `~/Documentos/projects_private/deadoxide`
+  `tools/oracle.sh` and `tools/decompile.sh` find the game in `..`. The main checkout
   stays as is. `decompiled/` is already generated there (git-ignored).
-- Toolchain: `source <Codex outputs>/ativar-ambiente.sh` (JDK 25, Cargo, `PZ_JRE`).
+- Toolchain: a JDK 25 and Cargo on PATH.
 - Project rules in CLAUDE.md apply: no `unsafe`, no `unwrap()` on I/O, literal ports, no claim without an oracle diff.
 - The original's probe is `tests/original_probe/LuaGameProbe.java`; the port's side is `pz-dump luagame`.
 

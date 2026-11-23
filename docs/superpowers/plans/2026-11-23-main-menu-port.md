@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Work only in the worktree `<game>/zomboid-rs`, branch `feat/main-menu-port`. Before any command: `source ~/Documents/Codex/2026-11-23/referenced-chatgpt-conversation-this-is-an/outputs/ativar-ambiente.sh`.
+- Work only in the worktree `<game>/zomboid-rs`, branch `feat/main-menu-port`. Before any command: have a JDK 25 and Cargo on PATH (and `PZ_NATIVES` set); the worktree is a sibling inside the game folder, as CLAUDE.md requires.
 - Never commit `media/`, `projectzomboid.jar`, `decompiled/`, `profile/`, `target/oracle/` or any decompiled Java text.
 - Literal ports: same operation order, int/float widths, RNG draws; restructure only ownership. Each ported fn opens with `/// <java class>.<method>: ...`.
 - No `unsafe`; no `unwrap()` on I/O; no wall clock or global RNG.
