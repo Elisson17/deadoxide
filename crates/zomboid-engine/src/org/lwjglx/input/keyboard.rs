@@ -253,6 +253,8 @@ mod tests {
         assert_eq!(k.get_key_name(71).unwrap().as_deref(), Some("KP_7")); // KEY_NUMPAD7
         assert_eq!(k.get_key_name(74).unwrap().as_deref(), Some("KP_SUBTRACT"));
         assert_eq!(k.get_key_name(156).unwrap().as_deref(), Some("KP_ENTER")); // KEY_NUMPADENTER
+        assert_eq!(k.get_key_name(55).unwrap().as_deref(), Some("KP_MULTIPLY")); // KEY_MULTIPLY
+        assert_eq!(k.get_key_name(181).unwrap().as_deref(), Some("KP_DIVIDE")); // KEY_DIVIDE
         assert_eq!(k.get_key_name(84).unwrap(), None); // no KEY_ field
         assert_eq!(k.get_key_index("KP_7"), Some(71));
     }

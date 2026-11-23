@@ -17,10 +17,10 @@ use super::core::textures::texture::Textures;
 use super::core::translator::Translator;
 use super::lua::exposed_methods::CORE_HEIGHT;
 use super::scripting::objects::resource_location::ResourceLocation;
-use crate::org::lwjglx::input::keyboard::Keyboard;
 use super::scripting::script_manager::{BucketIndex, ScriptManager};
 use super::ui::text_manager::TextManager;
 use super::zomboid_file_system::ZomboidFileSystem;
+use crate::org::lwjglx::input::keyboard::Keyboard;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 
 /// What the startup steps leave that the Lua state reads.
