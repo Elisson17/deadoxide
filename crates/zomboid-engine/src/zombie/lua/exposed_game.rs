@@ -433,6 +433,7 @@ pub fn global(name: &str) -> Option<Imp> {
                 )));
             };
             let name = crate::zombie::core::input::input::get_key_name(
+                &client.keyboard.borrow(),
                 &mut client.translator.borrow_mut(),
                 code,
             )
@@ -594,12 +595,16 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             s.state.system_disabler.borrow_mut().reset();
             Ok(0)
         },
-        // Keyboard.getKeyName(code): `keyName[code]` (null until Keyboard.initKeyNames)
-        ("org.lwjglx.input.Keyboard", "getKeyName") => |_, _, cf, n| {
+        // Keyboard.getKeyName(code): `keyName[code]` (null until Keyboard.create)
+        ("org.lwjglx.input.Keyboard", "getKeyName") => |s, _, cf, n| {
             want_args(n, false, 1)?;
             let code = int_arg(cf, 0)?;
-            let name = crate::zombie::core::input::input::keyboard_get_key_name(code)
-                .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            // without a client startup nothing ran Keyboard.create: every entry is null
+            let name = match s.state.client.borrow().as_ref() {
+                Some(c) => c.keyboard.borrow().get_key_name(code),
+                None => crate::org::lwjglx::input::keyboard::Keyboard::new().get_key_name(code),
+            }
+            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
             ret_str(cf, name.as_deref())
         },
         // MapGroups(): empty groups and directories

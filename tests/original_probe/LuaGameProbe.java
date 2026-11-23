@@ -65,6 +65,8 @@ public class LuaGameProbe {
         // InitDisplay with no options.ini (a fresh cache): loadOptions' initOptionsINI asks GLFW for the display modes
         // (no window here), then the language option comes from user.language
         step("InitDisplay language", () -> Core.getInstance().setOptionLanguageName(System.getProperty("user.language").toUpperCase()));
+        // Display.create's Keyboard.create = initKeyNames (the KEY_* field names; the GLFW key-name branch needs a window)
+        step("Keyboard.create", () -> org.lwjglx.input.Keyboard.create());
         step("asset managers", () -> {
             AssetManagers am = GameWindow.assetManagers;
             zombie.core.skinnedmodel.model.AiSceneAssetManager.instance.create(zombie.core.skinnedmodel.model.AiSceneAsset.ASSET_TYPE, am);
@@ -204,6 +206,16 @@ public class LuaGameProbe {
         }
     }
 
+    /** Keyboard's tables after initKeyNames: KEYNAME per non-null index, then KEYMAP sorted by name. */
+    @SuppressWarnings("unchecked")
+    static void keyNames() throws Exception {
+        StringBuilder sb = LuaLoadEnvProbe.sb;
+        String[] names = (String[]) LuaLoadEnvProbe.field(null, org.lwjglx.input.Keyboard.class, "keyName");
+        for (int i = 0; i < names.length; i++) if (names[i] != null) sb.append("KEYNAME ").append(i).append(' ').append(names[i]).append('\n');
+        java.util.Map<String, Integer> map = (java.util.Map<String, Integer>) LuaLoadEnvProbe.field(null, org.lwjglx.input.Keyboard.class, "keyMap");
+        for (String k : new java.util.TreeSet<>(map.keySet())) sb.append("KEYMAP ").append(k).append(' ').append(map.get(k)).append('\n');
+    }
+
     @SuppressWarnings("unchecked")
     static void ui(String list) throws Exception {
         StringBuilder sb = LuaLoadEnvProbe.sb;
@@ -222,6 +234,7 @@ public class LuaGameProbe {
         zombie.gameStates.TermsOfServiceState tos = LuaBootProbe.events(LuaGameProbe::enter);
         LuaLoadEnvProbe.report();
         LuaBootProbe.report(tos);
+        keyNames();
         ui("toAdd");
         ui("toRemove");
         ui("UI");

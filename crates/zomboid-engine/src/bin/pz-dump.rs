@@ -12912,6 +12912,16 @@ fn luaload_after(
                 let m = lm.statics.state.ui_manager.borrow();
                 (m.to_add.clone(), m.to_remove.clone(), m.ui.clone())
             };
+            // LuaGameProbe.keyNames: Keyboard's tables after Keyboard.create
+            if let Some(c) = lm.statics.state.client.borrow().as_ref() {
+                let kb = c.keyboard.borrow();
+                for (i, n) in kb.names() {
+                    let _ = writeln!(d.sb, "KEYNAME {i} {n}");
+                }
+                for (n, code) in kb.map_sorted() {
+                    let _ = writeln!(d.sb, "KEYMAP {n} {code}");
+                }
+            }
             d.ui_list("toAdd", &to_add);
             d.ui_list("toRemove", &to_remove);
             d.ui_list("UI", &ui);
