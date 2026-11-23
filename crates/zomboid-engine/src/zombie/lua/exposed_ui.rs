@@ -382,11 +382,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
-        // UIManager.pushToTop(this), and the parent's toTop list
+        // UIManager.pushToTop(this), and the parent's toTop list (addBringToTop)
         "bringToTop" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let u = me(cf)?;
-            ui_manager(s).borrow_mut().push_to_top(&u);
+            // UIManager.pushToTop: `toTop.add(aThis)`, the public static ArrayList the exposer published
+            if let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") {
+                if let Some(l) = l
+                    .as_any()
+                    .downcast_ref::<super::exposed_methods::ArrayListObject>()
+                {
+                    l.0.borrow_mut().push(Object::Userdata(u.clone()));
+                }
+            }
             let parent = ui_element(&u).ok_or_else(npe)?.0.borrow().parent();
             if let Some(p) = parent.as_ref().and_then(ui_element) {
                 p.0.borrow_mut().to_top.push(u.clone());

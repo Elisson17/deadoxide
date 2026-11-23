@@ -14,8 +14,8 @@ pub struct UIManager {
     pub to_add: Vec<Rc<dyn Userdata>>,
     /// `toRemove`
     pub to_remove: Vec<Rc<dyn Userdata>>,
-    /// `toTop`
-    pub to_top: Vec<Rc<dyn Userdata>>,
+    // `toTop` is public: it is the ArrayList the exposer published as `UIManager.toTop` (see exposed_ui's
+    // bringToTop).
 }
 
 impl UIManager {
@@ -33,11 +33,6 @@ impl UIManager {
         list_remove(&mut self.to_add, el);
         list_remove(&mut self.to_remove, el);
         self.to_remove.push(el.clone());
-    }
-
-    /// zombie.ui.UIManager.pushToTop
-    pub fn push_to_top(&mut self, el: &Rc<dyn Userdata>) {
-        self.to_top.push(el.clone());
     }
 
     /// zombie.ui.UIManager.clearArrays
