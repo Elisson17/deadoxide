@@ -261,7 +261,7 @@ fn fmt_f(f: f32) -> String {
     format!("{:.6}", f64::from(f))
 }
 
-pub(super) fn hash<T>(t: &T) -> usize {
+pub(crate) fn hash<T>(t: &T) -> usize {
     (t as *const T as usize >> 4) & 0x7fff_ffff
 }
 
