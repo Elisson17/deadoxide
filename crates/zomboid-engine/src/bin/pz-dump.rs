@@ -12960,7 +12960,10 @@ fn luaboot_events(
             if !ok {
                 let _ = write!(sb, " {}", value(r.get(1).unwrap_or(&Object::Nil)));
                 // a debugging aid: the Lua stack trace of the failure, on stderr
-                eprintln!("BOOT {name} failed:\n{}", r.get(2).map(Object::java_to_string).unwrap_or_default());
+                eprintln!(
+                    "BOOT {name} failed:\n{}",
+                    r.get(2).map(Object::java_to_string).unwrap_or_default()
+                );
             }
             sb.push('\n');
         }
