@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::exposed_methods::{
-    arg_count_error, float_arg, int_arg, ret, ret_bool, ret_float, ret_int, ret_str, singleton,
-    string_arg, type_error, ud, with_this, CoreObject,
+    arg_count_error, bool_arg, float_arg, int_arg, ret, ret_bool, ret_float, ret_int, ret_str,
+    singleton, string_arg, type_error, ud, with_this, CoreObject,
 };
 use super::exposed_world::{enum_arg, state_object, table_impl_arg};
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
@@ -25,6 +25,7 @@ use crate::zombie::characters::character_joypad_axis2d_binding::{
 use crate::zombie::characters::character_joypad_button_binding::{
     self, CONSTANTS as BUTTON_BINDINGS,
 };
+use crate::zombie::core::input::input;
 use crate::zombie::input::{joypad_axis1d, joypad_axis2d, joypad_button};
 use crate::zombie::ui::text_manager::TextManager;
 
@@ -117,6 +118,20 @@ pub fn global(name: &str) -> Option<Imp> {
         "getSteamModeActive" => |_, _, cf, n| {
             static_args(n, 0)?;
             ret_bool(cf, false)
+        },
+        // LuaManager.GlobalObject.getControllerCount: GameWindow.GameInput.getControllerCount
+        "getControllerCount" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_int(cf, input::get_controller_count())
+        },
+        // LuaManager.GlobalObject.isControllerConnected
+        "isControllerConnected" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let index = int_arg(cf, 0)?;
+            let connected = index >= 0
+                && index <= input::get_controller_count()
+                && input::get_controller(index).is_some();
+            ret_bool(cf, connected)
         },
         // SteamUtils.isOverlayEnabled: `steamEnabled && n_IsOverlayEnabled()`; false without Steam.
         "isSteamOverlayEnabled" => |_, _, cf, n| {
@@ -504,6 +519,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 c,
                 ret_str(cf, Some(c.get_option_controller_button_style_string()))
             )
+        },
+        ("zombie.core.Core", "setOptionActiveController") => |_, _, cf, n| {
+            want_self_args(n, 2)?;
+            let index = int_arg(cf, 1)?;
+            let active = bool_arg(cf, 2)?;
+            with_this!(cf, CoreObject, _c, {
+                crate::zombie::core::core::set_option_active_controller(index, active);
+                Ok(0)
+            })
         },
         // ---- CharacterJoypadButtonBinding ----
         ("zombie.characters.CharacterJoypadButtonBinding", "setBinding") => {

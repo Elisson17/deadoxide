@@ -1,4 +1,4 @@
-//! zombie.core.input.Input.getKeyName.
+//! zombie.core.input.Input: getKeyName and the controller slots.
 use crate::org::lwjglx::input::keyboard::Keyboard;
 use crate::zombie::core::translator::Translator;
 
@@ -20,4 +20,22 @@ pub fn get_key_name(
         &[],
     )?;
     Ok(translated.or(key_name))
+}
+
+/// An org.lwjglx.input.Controller: never made here. Input.controllers fills from the ControllerStateCache, whose
+/// state is created by ControllerState.poll (the render thread's Controllers.poll); no frame runs, so every slot
+/// stays null and no Controller exists.
+pub enum Controller {}
+
+/// The length of zombie.core.input.Input.controllers (`new Controller[16]`).
+const CONTROLLERS: i32 = 16;
+
+/// zombie.core.input.Input.getControllerCount: controllers.length.
+pub fn get_controller_count() -> i32 {
+    CONTROLLERS
+}
+
+/// zombie.core.input.Input.getController: the slot, null out of range; every slot is null (see Controller).
+pub fn get_controller(_index: i32) -> Option<&'static Controller> {
+    None
 }
