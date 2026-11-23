@@ -133,6 +133,20 @@ pub fn global(name: &str) -> Option<Imp> {
                 && input::get_controller(index).is_some();
             ret_bool(cf, connected)
         },
+        // LuaManager.GlobalObject.triggerEvent(String) -> LuaEventManager.triggerEvent: the event's callbacks,
+        // protected, on this thread (their errors only reach the log). The overloads with parameters
+        // (triggerEventGarbage) are not ported.
+        "triggerEvent" => |s, thread, cf, n| {
+            let event = if n == 1 { string_arg(cf, 0)? } else { None };
+            let Some(event) = event else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: LuaManager$GlobalObject.triggerEvent with these arguments",
+                )));
+            };
+            let env = s.env()?;
+            s.events.trigger_event(&event, &env, thread, &[])?;
+            Ok(0)
+        },
         // SteamUtils.isOverlayEnabled: `steamEnabled && n_IsOverlayEnabled()`; false without Steam.
         "isSteamOverlayEnabled" => |_, _, cf, n| {
             static_args(n, 0)?;
