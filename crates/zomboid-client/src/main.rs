@@ -1,5 +1,6 @@
 //! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`
 mod light;
+mod menu;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
 use std::sync::Arc;
@@ -585,6 +586,9 @@ impl ApplicationHandler for App {
 fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
+    if menu::requested(&a) {
+        return menu::run(&a);
+    }
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
     let saved = a

@@ -206,6 +206,8 @@ impl Launcher {
         cmd.arg(g).arg("32_45");
         if let Some(db) = find_players_db(&self.profile.join("Saves")) {
             cmd.arg("--save").arg(db);
+        } else {
+            cmd.arg("--menu");
         }
         self.status = match cmd.spawn() {
             Ok(ch) => {

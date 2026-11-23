@@ -32,3 +32,19 @@ To add a mod, open a pull request with a catalog entry; the archive must be your
 See [CLAUDE.md](CLAUDE.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) and [docs/PORT.md](docs/PORT.md).
 
 Not affiliated with The Indie Stone. Screenshots of the original game in `screenshots/` and on the site are included as evidence for the comparison; they will be removed at the rights holder's request.
+
+## Experimental Rust title screen
+
+The first native menu slice reads the title artwork, logo, bitmap font and EN/PTBR translations from your own installation. It adds a separate **Rust Edition** caption; no installed assets are overwritten. It supports mouse/keyboard navigation, session language/fullscreen settings, port credits and quit confirmation. Tutorial, new game, multiplayer, host, mods and Workshop remain unavailable. Save discovery, original options/credits, controller, music and animated background are not implemented. The explicitly labelled experimental map action opens the existing world viewer in a separate process; it is not a new-game flow.
+
+```sh
+export PZ_ROOT="/path/to/ProjectZomboid/projectzomboid"
+ZOMBOID_LANG=PTBR sh menu.sh
+# or: cargo run --locked -p zomboid-client -- "$PZ_ROOT" --menu
+# GPU screenshot without opening a window:
+cargo run --locked -p zomboid-client -- "$PZ_ROOT" --menu-shot screenshots/menu.png
+```
+
+On Windows, run `menu.cmd "C:\path\to\ProjectZomboid"` from a terminal with Cargo available. `ZOMBOID_LANG=PTBR` selects Portuguese; otherwise the menu starts in English. Arrows/Tab move focus, Enter/Space activate, Escape goes back, F11 toggles fullscreen. Changes apply to the current menu session only. Existing root/cell, `--shot`, `--save` and `--headless-ticks` world commands are preserved. With no arguments the client opens the menu using `PZ_ROOT`. The launcher enters the menu when no saved-player inspection is available.
+
+The `Rust menu` workflow builds/tests the client on Linux and Windows. A workflow definition is not proof of a Windows run; no Windows execution or original-menu visual parity is claimed by this initial slice.

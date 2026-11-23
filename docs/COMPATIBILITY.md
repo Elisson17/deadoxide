@@ -717,7 +717,7 @@ Not translated because they do not apply: issue claiming, release labels/batches
 ## Client launcher
 `play.cmd` (PowerShell: `.\play.cmd`): builds release and opens the window over the player's own install; `.\play.cmd 41_39` another cell, `.\play.cmd shot a.png` headless screenshot into screenshots\.
 Verified: the window opens and responds, the 3x3... cell 32_45 loads in ~2.1 s, 40 PLACEHOLDER zombies at 30 Hz, no wgpu validation errors on stderr (12 s run, killed by PID).
-Not a game launcher yet: it does not start or manage the real Project Zomboid, and there is no menu, save or settings UI in the Rust client.
+Not a game launcher yet: it does not start or manage the real Project Zomboid, and there is no save UI in the Rust client. The experimental native title screen described below now provides a menu and session-only language/fullscreen settings.
 Second oracle run (2026-11-08): the real game process exited by itself during the time-of-day capture attempt (GameThread exited in profile/stdout2.txt) — cause not investigated; no daytime sample was captured.
 Oracle reproducibility: two separate real-game sessions of the same save give identical frames (mean|luma diff| 0.22/255, game_clean.png vs game_s2_a.png).
 
@@ -1001,3 +1001,10 @@ The client restores saved chum records, installs `FishSchoolManager.addChum` in 
 `FishingAbundanceProbe` uses that original Lua table, two saved-style fish seeds and a UTC clock. For 23 cases with no eligible natural fish point, the original `getFishAbundance` and Rust Lua API return the same value with chum. The remaining five scenarios contain natural points requiring unported saved fishing zone state; the Rust API explicitly errors for them. Sound noise, dynamic fishing-zone state, multiplayer and a complete abundance calculation remain unimplemented. The saved World clock and real scripts must be loaded for an in-client query.
 
 `FishingLureProbe` runs the installed `Fish.lua` and `FishingZones.lua` with controlled bait configuration, deterministic random functions and test doubles for game-speed APIs. At (8306,11692), seed 1485, trash seed 41859, both original and Rust select trash before chum and fish after 60 minutes of chum, matching `tests/golden/fishing_lure.txt`. An additional ordinary headless client run loaded a copy of the real save and these two original Lua files, added chum, advanced 5,000 World steps and printed the same trash-before/fish-after outcomes when the hourly callback fired. The random functions, bait configuration and game-speed APIs were controlled in both probes. This is one controlled selection path, not a complete fishing, inventory, animation or networking implementation.
+
+
+## Initial native Rust menu (2026-11-23)
+
+The client now has an explicit `--menu` path and offscreen `--menu-shot`. Reads the original Title.png/Title2.png/Title3.png/Title4.png mosaic, UI pack PZ_Logo_New, EN bitmap font and EN/PTBR UI translations; proprietary assets remain outside the repository. Rust Edition is a separate text overlay. Native winit/wgpu input/rendering, keyboard focus, quit confirmation, session language/fullscreen options and a port-about screen are implemented. Unsupported original actions are dimmed; the experimental map viewer is a separate action, not Solo/new-game.
+
+This is a first UI slice, not execution of MainScreen.lua or parity with the original UI engine. Original menu layout scaling, credits, settings persistence, music/lightning, controller, save flows, Steam/mod integration and gameplay transitions remain unported/unverified here. Existing Lua boot measurements above are unchanged. Local model tests cover disabled actions, keyboard navigation, quit confirmation and letterbox mapping; full UI parity requires original-game differential measurements.
