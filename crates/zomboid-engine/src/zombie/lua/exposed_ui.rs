@@ -387,14 +387,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let u = me(cf)?;
             // UIManager.pushToTop: `toTop.add(aThis)`, the public static ArrayList the exposer published
-            if let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") {
-                if let Some(l) = l
-                    .as_any()
-                    .downcast_ref::<super::exposed_methods::ArrayListObject>()
-                {
-                    l.0.borrow_mut().push(Object::Userdata(u.clone()));
-                }
-            }
+            let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
+                )));
+            };
+            let Some(l) = l
+                .as_any()
+                .downcast_ref::<super::exposed_methods::ArrayListObject>()
+            else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
+                )));
+            };
+            l.0.borrow_mut().push(Object::Userdata(u.clone()));
             let parent = ui_element(&u).ok_or_else(npe)?.0.borrow().parent();
             if let Some(p) = parent.as_ref().and_then(ui_element) {
                 p.0.borrow_mut().to_top.push(u.clone());
