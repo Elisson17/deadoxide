@@ -229,10 +229,23 @@ public class LuaGameProbe {
         }
     }
 
+    /** The slice cut, a probe input pz-dump luagame applies the same way: UI3DModel's method table gets a setState
+     * that throws RuntimeException(CUT), so the comparison ends where the port stops (it has no AnimatedModel); the
+     * original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md lists what lies past it). */
+    static final String CUT = "slice cut: zombie.ui.UI3DModel.setState";
+
+    static void cut() {
+        se.krka.kahlua.vm.KahluaTable mts = se.krka.kahlua.vm.KahluaUtil.getClassMetatables(LuaManager.platform, LuaManager.env);
+        se.krka.kahlua.vm.KahluaTable mt = (se.krka.kahlua.vm.KahluaTable) mts.rawget(zombie.ui.UI3DModel.class);
+        ((se.krka.kahlua.vm.KahluaTable) mt.rawget("__index")).rawset("setState",
+            (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+    }
+
     public static void main(String[] a) throws Exception {
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false, "UTF-8");
         System.setOut(System.err);
         init(a);
+        cut();
         zombie.gameStates.TermsOfServiceState tos = LuaBootProbe.events(LuaGameProbe::enter);
         LuaLoadEnvProbe.report();
         LuaBootProbe.report(tos);
