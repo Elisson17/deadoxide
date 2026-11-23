@@ -25,6 +25,11 @@ pub fn get_buttons() -> &'static [&'static str] {
     &VALUES
 }
 
+/// zombie.input.JoypadButton.getNameTranslationKey
+pub fn get_name_translation_key(name: &str) -> String {
+    format!("UI_optionscreen_gamepad_JoypadButton_name_{name}")
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::zombie::lua::exposed_table::{CLASSES, JAVA_CLASSES};

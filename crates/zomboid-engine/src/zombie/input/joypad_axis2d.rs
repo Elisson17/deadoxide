@@ -8,6 +8,11 @@ pub fn get_axes() -> &'static [&'static str] {
     &VALUES
 }
 
+/// zombie.input.JoypadAxis2d.getNameTranslationKey
+pub fn get_name_translation_key(name: &str) -> String {
+    format!("UI_optionscreen_gamepad_JoypadAxis2d_name_{name}")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

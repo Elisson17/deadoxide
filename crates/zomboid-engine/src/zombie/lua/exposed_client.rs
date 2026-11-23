@@ -19,6 +19,13 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata
 use crate::zombie::audio::music_intensity_config::MusicIntensityConfig;
 use crate::zombie::audio::music_threat_config::MusicThreatConfig;
 use crate::zombie::characters::character_input_binding_set::CharacterInputBindingSet;
+use crate::zombie::characters::character_joypad_axis2d_binding::{
+    self, CONSTANTS as AXIS2D_BINDINGS,
+};
+use crate::zombie::characters::character_joypad_button_binding::{
+    self, CONSTANTS as BUTTON_BINDINGS,
+};
+use crate::zombie::input::{joypad_axis1d, joypad_axis2d, joypad_button};
 use crate::zombie::ui::text_manager::TextManager;
 
 state_object!(
@@ -319,6 +326,52 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let names = crate::zombie::input::joypad_axis2d::get_axes();
             ret(cf, enum_array(s, "zombie.input.JoypadAxis2d", names))
         },
+        // findBindings(JoypadButton | JoypadAxis1d | JoypadAxis2d) through MultiLuaJavaInvoker, by the argument's
+        // class; the CharacterJoypadButtonBinding[] becomes a new table 1..n (KahluaArrayConverter).
+        ("zombie.characters.CharacterJoypadButtonBinding", "findBindings") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let class = match cf.get(0) {
+                Object::Userdata(u) => u.as_any().downcast_ref::<JavaEnum>().map(|e| e.class.name),
+                _ => None,
+            };
+            let b = s.state.input_bindings.borrow();
+            let b = &b.button_bindings;
+            let found =
+                match class {
+                    Some(c @ "zombie.input.JoypadButton") => {
+                        b.find_bindings_button(enum_name(cf, 0, c, "JoypadButton")?)
+                    }
+                    Some(c @ "zombie.input.JoypadAxis1d") => {
+                        b.find_bindings_axis1d(enum_name(cf, 0, c, "JoypadAxis1d")?)
+                    }
+                    Some(c @ "zombie.input.JoypadAxis2d") => {
+                        b.find_bindings_axis2d(enum_name(cf, 0, c, "JoypadAxis2d")?)
+                    }
+                    _ => return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: CharacterJoypadButtonBinding.findBindings with this argument",
+                    ))),
+                };
+            let names: Vec<&str> = found.iter().map(|&i| BUTTON_BINDINGS[i].0).collect();
+            ret(
+                cf,
+                enum_array(s, "zombie.characters.CharacterJoypadButtonBinding", &names),
+            )
+        },
+        ("zombie.characters.CharacterJoypadAxis2dBinding", "findBindings") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let axis = enum_name(cf, 0, "zombie.input.JoypadAxis2d", "JoypadAxis2d")?;
+            let found = s
+                .state
+                .input_bindings
+                .borrow()
+                .axis2d_bindings
+                .find_bindings(axis);
+            let names: Vec<&str> = found.iter().map(|&i| AXIS2D_BINDINGS[i].0).collect();
+            ret(
+                cf,
+                enum_array(s, "zombie.characters.CharacterJoypadAxis2dBinding", &names),
+            )
+        },
         // No system is registered before the game starts (registerSystem runs from OnCGlobalObjectSystemInit).
         ("zombie.globalObjects.CGlobalObjects", "getSystemCount") => |_, _, cf, n| {
             static_args(n, 0)?;
@@ -499,6 +552,52 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .get_joypad_axis2d(o);
             ret(cf, enum_constant(s, "zombie.input.JoypadAxis2d", b))
         },
+        (
+            "zombie.input.JoypadButton"
+            | "zombie.input.JoypadAxis1d"
+            | "zombie.input.JoypadAxis2d"
+            | "zombie.characters.CharacterJoypadButtonBinding"
+            | "zombie.characters.CharacterJoypadAxis2dBinding",
+            "getNameTranslationKey",
+        ) => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            let this = enum_this(cf)?;
+            let name = this.java_to_string();
+            let key = match this.class().name {
+                "zombie.input.JoypadButton" => joypad_button::get_name_translation_key(&name),
+                "zombie.input.JoypadAxis1d" => joypad_axis1d::get_name_translation_key(&name),
+                "zombie.input.JoypadAxis2d" => joypad_axis2d::get_name_translation_key(&name),
+                "zombie.characters.CharacterJoypadButtonBinding" => {
+                    character_joypad_button_binding::get_name_translation_key(&name)
+                }
+                _ => character_joypad_axis2d_binding::get_name_translation_key(&name),
+            };
+            ret_str(cf, Some(&key))
+        },
+        ("zombie.characters.CharacterJoypadButtonBinding", "getAxisMinThreshold") => {
+            |s, _, cf, n| {
+                want_self_args(n, 0)?;
+                let o = ordinal_of(&enum_this(cf)?);
+                let b = &s.state.input_bindings.borrow().button_bindings;
+                ret_float(cf, b.get_axis_min_threshold(o))
+            }
+        }
+        ("zombie.characters.CharacterJoypadButtonBinding", "getAxisMaxThreshold") => {
+            |s, _, cf, n| {
+                want_self_args(n, 0)?;
+                let o = ordinal_of(&enum_this(cf)?);
+                let b = &s.state.input_bindings.borrow().button_bindings;
+                ret_float(cf, b.get_axis_max_threshold(o))
+            }
+        }
+        ("zombie.characters.CharacterJoypadButtonBinding", "isAxisMaxThresholdInfinity") => {
+            |s, _, cf, n| {
+                want_self_args(n, 0)?;
+                let o = ordinal_of(&enum_this(cf)?);
+                let b = &s.state.input_bindings.borrow().button_bindings;
+                ret_bool(cf, b.is_axis_max_threshold_infinity(o))
+            }
+        }
         // ---- CharacterJoypadAxis2dBinding ----
         ("zombie.characters.CharacterJoypadAxis2dBinding", "getJoypadAxis" | "getBinding") => {
             |s, _, cf, n| {
