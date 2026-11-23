@@ -345,9 +345,9 @@ Cannot run headless (each measured by running it in the probe):
 
 What the Lua does after `OnMainMenuEnter` (`MainScreen.lua:1686`): `MainScreen:instantiate` builds the main-menu UI, the options screen, character creation, the sandbox and server screens; without a cut the original runs it to the end (`true`).
 
-Probe inputs both sides receive (luagame only):
+Probe inputs (luagame only; the locale applies to the original only):
 - The slice cut: `LuaGameProbe.cut` and pz-dump's `luagame_cut` replace `setState` in UI3DModel's method table with a function that throws `RuntimeException("slice cut: zombie.ui.UI3DModel.setState")`. Both runs end with `closure media/lua/client/OptionScreens/MainScreen.lua:1686 false s"slice cut: zombie.ui.UI3DModel.setState java.lang.RuntimeException"`, reached from `self.avatarPanel:setState("idle")` (`CharacterCreationAvatar.lua:19`, from `CharacterCreationMain:create` line 184, after `SurvivorFactory.CreateSurvivor` at `MainScreen.lua:712`). Everything before it is compared: the UI tree, the Lua globals and the Java statics.
-- The JVM locale: `-Duser.language=en -Duser.country=US` (tools/oracle.sh). The port's Translator takes `user.language` as `en`, and on a fresh cache InitDisplay sets the language option from it, so a pt_BR machine otherwise gives a Portuguese menu in the original only.
+- The JVM locale: only the original's JVM gets `-Duser.language=en -Duser.country=US` (tools/oracle.sh); the port gets no locale input, its Translator hard-codes `en` (PLACEHOLDER). On a fresh cache InitDisplay sets the language option from `user.language`, so a pt_BR machine otherwise gives a Portuguese menu in the original only.
 
 Ported on the way (2026-11-23):
 - `JoypadButton.getButtons` and `JoypadAxis1d/2d.getAxes`
