@@ -66,6 +66,28 @@ impl ItemType {
         })
     }
 
+    /// `ItemType.toString()`: the registry location of the base type, `base:<name>` in lower case.
+    pub fn location(self) -> &'static str {
+        match self {
+            ItemType::AlarmClock => "base:alarmclock",
+            ItemType::AlarmClockClothing => "base:alarmclockclothing",
+            ItemType::Animal => "base:animal",
+            ItemType::Clothing => "base:clothing",
+            ItemType::Container => "base:container",
+            ItemType::Drainable => "base:drainable",
+            ItemType::Food => "base:food",
+            ItemType::Key => "base:key",
+            ItemType::KeyRing => "base:keyring",
+            ItemType::Literature => "base:literature",
+            ItemType::Map => "base:map",
+            ItemType::Moveable => "base:moveable",
+            ItemType::Normal => "base:normal",
+            ItemType::Radio => "base:radio",
+            ItemType::Weapon => "base:weapon",
+            ItemType::WeaponPart => "base:weaponpart",
+        }
+    }
+
     /// The simple name of the class zombie.scripting.objects.Item.InstanceItem creates for this type (`None`: no
     /// branch, as for KeyRing).
     pub fn class_name(self) -> Option<&'static str> {
@@ -208,6 +230,9 @@ pub struct InventoryItem {
     pub texture: Option<String>,
     pub model_index: i32,
     pub kind: ItemKind,
+    /// The bytes `loadItem` read for this item (the length int, the registry id, the save type and the body), kept so
+    /// that a writer can be compared with the save the game wrote. Empty for an item that was not loaded.
+    pub raw: Vec<u8>,
 }
 
 impl InventoryItem {
@@ -265,6 +290,7 @@ impl InventoryItem {
             texture: None,
             model_index: -1,
             kind: ItemKind::Plain,
+            raw: Vec::new(),
         }
     }
 
@@ -285,6 +311,7 @@ impl InventoryItem {
         world_version: i32,
         factory: &dyn ItemFactory,
     ) -> Result<Option<Self>, String> {
+        let raw_start = b.position();
         let data_len = b.get_int()?;
         if data_len <= 0 {
             return Err(format!(
@@ -307,6 +334,10 @@ impl InventoryItem {
             }
             None => None,
         };
+        let mut item = item;
+        if let Some(it) = item.as_mut() {
+            it.raw = b.array().get(raw_start..end).unwrap_or_default().to_vec();
+        }
         if item.is_some() {
             if b.position() != end {
                 b.set_position(end)?;
