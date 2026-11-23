@@ -18,6 +18,8 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_util::type_name;
 use crate::se::krka::kahlua::vm::object::{classes, JavaClass, Object, Throwable, Userdata};
+use crate::zombie::characters::survivor_desc::SurvivorDesc;
+use crate::zombie::characters::survivor_factory::SurvivorFactory;
 use crate::zombie::characters::traits::observation_factory::ObservationFactory;
 use crate::zombie::core::color::Color;
 use crate::zombie::core::immutable_color::ImmutableColor;
@@ -136,6 +138,21 @@ fn add_to_static_list(s: &Rc<JavaStatics>, class: &str, field: &str, o: Object) 
             None => Err(npe()),
         },
         _ => Err(npe()),
+    }
+}
+
+/// zombie.characters.SurvivorDesc as a Lua value.
+pub struct SurvivorDescObject(pub RefCell<SurvivorDesc>);
+
+impl Userdata for SurvivorDescObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.characters.SurvivorDesc")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.characters.SurvivorDesc@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 
@@ -330,6 +347,38 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.characters.SurvivorFactory", "addMaleForename") => {
             |s, _, cf, n| survivor_name(s, cf, n, "SurvivorName_", "MaleForenames")
         }
+        // SurvivorFactory.CreateSurvivor(): over the static name lists, drawing from Rand (the startup's
+        // RandStandard). The registries the descriptor is put in (IsoWorld.survivorDescriptors,
+        // IsoGameCharacter.getSurvivorMap) are not modelled; the (SurvivorType[, boolean]) overloads are not ported.
+        ("zombie.characters.SurvivorFactory", "CreateSurvivor") => |s, _, cf, n| {
+            let client = s.state.client.borrow().clone();
+            let (Some(client), 0) = (client, n) else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: SurvivorFactory.CreateSurvivor with arguments or without a client startup",
+                )));
+            };
+            let names = |field: &str| -> Vec<String> {
+                match s.field("zombie.characters.SurvivorFactory", field) {
+                    Object::Userdata(u) => u
+                        .as_any()
+                        .downcast_ref::<ArrayListObject>()
+                        .map(|l| l.0.borrow().iter().map(Object::java_to_string).collect())
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
+            };
+            let factory = SurvivorFactory {
+                female_forenames: names("FemaleForenames"),
+                male_forenames: names("MaleForenames"),
+                surnames: names("Surnames"),
+            };
+            let mut id_count = s.state.survivor_desc_id_count.get();
+            let desc = factory
+                .create_survivor(&mut client.rand_standard.borrow_mut(), &mut id_count)
+                .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            s.state.survivor_desc_id_count.set(id_count);
+            ret(cf, ud(Rc::new(SurvivorDescObject(RefCell::new(desc)))))
+        },
         // SurvivorDesc.addTrouserColor: `TrouserCommonColors.add(color.toColor())`.
         ("zombie.characters.SurvivorDesc", "addTrouserColor") => |s, _, cf, n| {
             static_args(n, 1)?;

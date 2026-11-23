@@ -83,6 +83,8 @@ pub struct State {
         )>,
     >,
     pub available_language: RefCell<Option<Rc<ArrayListObject>>>,
+    /// SurvivorDesc.idCount (the next descriptor's id).
+    pub survivor_desc_id_count: std::cell::Cell<i32>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// The AngelCodeFont objects handed to Lua, by font.
