@@ -16,6 +16,7 @@ use super::exposer::{class_named, Fail, Imp, JavaObject, JavaStatics, Ret};
 use crate::java::float_to_string;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::kahlua_util::type_name;
 use crate::se::krka::kahlua::vm::object::{classes, JavaClass, Object, Throwable, Userdata};
 use crate::zombie::characters::traits::observation_factory::ObservationFactory;
 use crate::zombie::core::color::Color;
@@ -180,6 +181,13 @@ fn registry_arg(
     }
 }
 
+/// LuaManager.GlobalObject.getClassSimpleName: `object.getClass().getSimpleName()`, the class name after the
+/// package and the enclosing classes (an anonymous or local class is not ported).
+fn class_simple_name(class: &JavaClass) -> &'static str {
+    let name = class.name;
+    name.rsplit(['.', '$']).next().unwrap_or(name)
+}
+
 /// zombie.Lua.LuaManager.GlobalObject.instof (`instanceof`) for the objects the port has: false for null; a name
 /// in the exposer's typeMap (each exposed class by the text after the last '.' of `Class.toString()`, plus
 /// "function" and "table") is `isInstance`; else the LuaClosure / LuaJavaInvoker / KahluaTableImpl names. The
@@ -224,6 +232,20 @@ pub fn global(name: &str) -> Option<Imp> {
             }
             let name = name.ok_or_else(npe)?;
             ret_bool(cf, instance_of_name(&o, &name))
+        },
+        // LuaManager.GlobalObject.typeof: a userdata's getClassSimpleName, a table's `Type` field when it is a
+        // string, else KahluaUtil.type.
+        "typeof" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let o = cf.get(0);
+            match &o {
+                Object::Userdata(u) => ret_str(cf, Some(class_simple_name(u.class()))),
+                Object::Table(t) => match KahluaTableImpl::rawget(t, &Object::str("Type"))? {
+                    ty @ Object::String(_) => ret(cf, ty),
+                    _ => ret_str(cf, Some(type_name(&o))),
+                },
+                _ => ret_str(cf, Some(type_name(&o))),
+            }
         },
         // null unless Core.debug and DebugType.ISUIStackTrace are on (the stack trace text is not ported).
         "getISUIStackTrace" => |s, _, cf, n| {
