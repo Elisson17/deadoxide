@@ -373,10 +373,11 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 surnames: names("Surnames"),
             };
             let mut id_count = s.state.survivor_desc_id_count.get();
-            let desc = factory
-                .create_survivor(&mut client.rand_standard.borrow_mut(), &mut id_count)
-                .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            let desc =
+                factory.create_survivor(&mut client.rand_standard.borrow_mut(), &mut id_count);
+            // the descriptor took its id before randomName can fail
             s.state.survivor_desc_id_count.set(id_count);
+            let desc = desc.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
             ret(cf, ud(Rc::new(SurvivorDescObject(RefCell::new(desc)))))
         },
         // SurvivorDesc.addTrouserColor: `TrouserCommonColors.add(color.toColor())`.
