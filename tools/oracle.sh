@@ -301,14 +301,16 @@ sel luaserver && game_case luaserver LuaLoadEnvProbe shared server
 sel luaclient && game_case luaclient LuaLoadEnvProbe shared client
 sel luaboot && game_case luaboot LuaBootProbe shared client
 # luagame's probe configuration: GlChecksAgent puts LWJGL's capability check in front of the native GL functions, so
-# the original's first GL call without a window throws LWJGL's IllegalStateException instead of aborting the JVM
+# the original's first GL call without a window throws LWJGL's IllegalStateException instead of aborting the JVM.
+# The JVM locale is a probe input too: en_US, the user.language the port's Translator assumes (InitDisplay takes the
+# language option from it on a fresh cache), whatever this machine's locale is.
 gl_agent() {
   mkdir -p target/original-probe/glchecks && javac -nowarn -encoding UTF-8 -d target/original-probe/glchecks tests/original_probe/GlChecksAgent.java \
     && printf 'Premain-Class: GlChecksAgent\nCan-Set-Native-Method-Prefix: true\n' >target/original-probe/glchecks.mf \
     && jar --create --file target/original-probe/glchecks.jar --manifest target/original-probe/glchecks.mf -C target/original-probe/glchecks . \
     || { echo "FAIL $1 (GlChecksAgent)"; fail=1; return 1; }
 }
-if sel luagame && gl_agent luagame; then jvm_extra="-javaagent:$HERE/target/original-probe/glchecks.jar"; game_case luagame LuaGameProbe shared client; jvm_extra=; fi
+if sel luagame && gl_agent luagame; then jvm_extra="-javaagent:$HERE/target/original-probe/glchecks.jar -Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")
