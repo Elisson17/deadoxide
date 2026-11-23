@@ -16,7 +16,7 @@ import java.security.ProtectionDomain;
  * through a native nglXxx that reads the function from the thread's capability table and, without a context, calls
  * LWJGL's "function missing" handler, which aborts the JVM ("FATAL ERROR in native method: No context is current or a
  * function that is not available in the current context was called"). The probe has no window, so every GL call is
- * the second case and the whole run is lost. This agent wraps each static native method of org.lwjgl.opengl.* with
+ * the second case and the whole run is lost. This agent wraps each static native method of the GL function classes in org.lwjgl.opengl (not WGL, GLX, CGL) with
  * the check the first path does: the wrapper calls GL.getCapabilities() (the same checkCapabilities) and then the
  * original native, kept under a JVM native-method prefix (Instrumentation.setNativeMethodPrefix, so it still binds to
  * LWJGL's JNI symbol). With a context nothing changes; without one, the call throws LWJGL's exception instead of
@@ -31,7 +31,9 @@ public class GlChecksAgent {
         ClassFileTransformer t = new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain pd, byte[] bytes) {
-                if (name == null || !name.startsWith("org/lwjgl/opengl/")) return null;
+                // the GL function classes only: WGL/GLX/CGL create contexts and run before any GLCapabilities exist
+                if (name == null || !name.startsWith("org/lwjgl/opengl/") || name.startsWith("org/lwjgl/opengl/WGL")
+                    || name.startsWith("org/lwjgl/opengl/GLX") || name.startsWith("org/lwjgl/opengl/CGL")) return null;
                 try {
                     return wrap(bytes);
                 } catch (Throwable e) {
