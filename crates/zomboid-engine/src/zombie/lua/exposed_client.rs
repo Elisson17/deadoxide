@@ -303,6 +303,22 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 ud(Rc::new(Vector3fObject(RefCell::new(Vector3f::default())))),
             )
         },
+        // The JoypadButton[] / JoypadAxis1d[] / JoypadAxis2d[] values become a new table 1..n (KahluaArrayConverter).
+        ("zombie.input.JoypadButton", "getButtons") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let names = crate::zombie::input::joypad_button::get_buttons();
+            ret(cf, enum_array(s, "zombie.input.JoypadButton", names))
+        },
+        ("zombie.input.JoypadAxis1d", "getAxes") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let names = crate::zombie::input::joypad_axis1d::get_axes();
+            ret(cf, enum_array(s, "zombie.input.JoypadAxis1d", names))
+        },
+        ("zombie.input.JoypadAxis2d", "getAxes") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let names = crate::zombie::input::joypad_axis2d::get_axes();
+            ret(cf, enum_array(s, "zombie.input.JoypadAxis2d", names))
+        },
         // No system is registered before the game starts (registerSystem runs from OnCGlobalObjectSystemInit).
         ("zombie.globalObjects.CGlobalObjects", "getSystemCount") => |_, _, cf, n| {
             static_args(n, 0)?;
@@ -320,6 +336,19 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// KahluaArrayConverter: an array of the enum `class`'s constants as a new table with the elements at 1..n.
+fn enum_array(s: &Rc<JavaStatics>, class: &str, names: &[&str]) -> Object {
+    let t = s.platform.new_table();
+    for (i, name) in (1..).zip(names) {
+        KahluaTableImpl::rawset(
+            &t,
+            Object::Number(f64::from(i)),
+            enum_constant(s, class, Some(name)),
+        );
+    }
+    Object::Table(t)
 }
 
 /// KahluaArrayConverter: a Java array as a new table with the elements at 1..n. A loaded set has no Lua form yet
