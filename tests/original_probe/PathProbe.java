@@ -251,6 +251,39 @@ public class PathProbe {
         out.println("END " + spec);
     }
 
+    // `nbits:<cx1>:<cy1>:<cx2>:<cy2>`: every square whose libPZPathFind bits (nativeCode.SquareUpdateTask.getBits) differ from the
+    // Java world's (SquareUpdateTask.getBits), with both values and the native cost
+    static void nbits(PrintStream out, String spec, IsoCell cell) throws Exception {
+        String[] p = spec.split(":");
+        int cx1 = Integer.parseInt(p[1]), cy1 = Integer.parseInt(p[2]), cx2 = Integer.parseInt(p[3]), cy2 = Integer.parseInt(p[4]);
+        ignore = true;
+        loadChunks(cell, cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
+        ignore = false;
+        out.println("SCENARIO " + spec);
+        Class<?> nat = Class.forName("zombie.pathfind.nativeCode.SquareUpdateTask");
+        Class<?> jav = Class.forName("zombie.pathfind.SquareUpdateTask");
+        Method nb = nat.getDeclaredMethod("getBits", zombie.iso.IsoGridSquare.class);
+        Method nc = nat.getDeclaredMethod("getCost", zombie.iso.IsoGridSquare.class);
+        Method jb = jav.getDeclaredMethod("getBits", zombie.iso.IsoGridSquare.class);
+        nb.setAccessible(true);
+        nc.setAccessible(true);
+        jb.setAccessible(true);
+        out.println("bent=" + zombie.iso.BentFences.getInstance().isEnabled());
+        for (IsoChunk ch : loaded) {
+            if (ch.wx < cx1 || ch.wx > cx2 || ch.wy < cy1 || ch.wy > cy2) continue;
+            for (int z = ch.getMinLevel(); z <= ch.getMaxLevel(); z++) {
+                for (int i = 0; i < 64; i++) {
+                    zombie.iso.IsoGridSquare sq = ch.getGridSquare(i % 8, i / 8, z);
+                    if (sq == null) continue;
+                    long n = (Long) nb.invoke(null, sq);
+                    int j = (Integer) jb.invoke(null, sq);
+                    if (n != (long) j) out.println("N " + sq.x + "," + sq.y + "," + sq.z + " native=" + n + " java=" + j);
+                }
+            }
+        }
+        out.println("END " + spec);
+    }
+
     static String pathStr(zombie.pathfind.Path path) throws Exception {
         @SuppressWarnings("unchecked")
         ArrayList<zombie.pathfind.PathNode> nodes = (ArrayList<zombie.pathfind.PathNode>) g(path, "nodes");
@@ -295,6 +328,8 @@ public class PathProbe {
         zombie.iso.IsoMovingObject.setIDCount(0);
         if (kind.equals("player")) {
             mover = new zombie.characters.IsoPlayer(cell, new zombie.characters.SurvivorDesc(), cx1 * 8 + 1, cy1 * 8 + 1, 0);
+            zombie.characters.IsoPlayer pl = (zombie.characters.IsoPlayer) mover;
+            System.err.println("PLAYER easyClimbing=" + zombie.SandboxOptions.instance.easyClimbing.getValue() + " failChance=" + pl.getClimbingFailChanceFloat());
         } else {
             zombie.characters.IsoZombie z = new zombie.characters.IsoZombie(cell);
             if (kind.equals("crawler")) z.crawling = true;
@@ -417,6 +452,7 @@ public class PathProbe {
                 else if (a[i].startsWith("pgraph:")) pgraph(out, a[i], cell);
                 else if (a[i].startsWith("psearch:")) psearch(out, a[i], cell);
                 else if (a[i].startsWith("preq:")) preq(out, a[i], cell);
+                else if (a[i].startsWith("nbits:")) nbits(out, a[i], cell);
                 else throw new IllegalArgumentException("unknown scenario " + a[i]);
             }
         });
