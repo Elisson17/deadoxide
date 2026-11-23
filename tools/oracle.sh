@@ -74,7 +74,7 @@ game_case() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g $jvm_extra -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -310,7 +310,7 @@ gl_agent() {
     && jar --create --file target/original-probe/glchecks.jar --manifest target/original-probe/glchecks.mf -C target/original-probe/glchecks . \
     || { echo "FAIL $1 (GlChecksAgent)"; fail=1; return 1; }
 }
-if sel luagame && gl_agent luagame; then jvm_extra="-javaagent:$HERE/target/original-probe/glchecks.jar -Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_extra=; fi
+if sel luagame && gl_agent luagame; then jvm_agent="$HERE/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")
