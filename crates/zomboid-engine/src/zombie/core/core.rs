@@ -124,3 +124,14 @@ impl KeyMaps {
         }
     }
 }
+
+/// zombie.core.Core.setOptionActiveController: a controller in a slot gets JoypadManager.setControllerActive; no
+/// slot holds one headless (see zombie::core::input::input::Controller), so nothing changes.
+pub fn set_option_active_controller(controller_index: i32, _active: bool) {
+    use crate::zombie::core::input::input;
+    if controller_index >= 0 && controller_index < input::get_controller_count() {
+        if let Some(controller) = input::get_controller(controller_index) {
+            match *controller {}
+        }
+    }
+}

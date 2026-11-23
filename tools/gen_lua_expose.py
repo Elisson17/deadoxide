@@ -54,7 +54,7 @@ zombie.SandboxOptions$EnumSandboxOption zombie.SandboxOptions$IntegerSandboxOpti
 zombie.SandboxOptions$StringSandboxOption zombie.network.ServerOptions$BooleanServerOption
 zombie.network.ServerOptions$DoubleServerOption zombie.network.ServerOptions$EnumServerOption
 zombie.network.ServerOptions$IntegerServerOption zombie.network.ServerOptions$StringServerOption
-zombie.network.ServerOptions$TextServerOption zombie.characters.Capability
+zombie.network.ServerOptions$TextServerOption zombie.characters.Capability zombie.debug.LogSeverity zombie.ui.UI3DModel
 """.split()
 
 

@@ -12603,6 +12603,54 @@ fn loot_scenario(
     Ok(())
 }
 
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the UI3DModel method table's `setState` becomes a
+/// function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does not have
+/// the AnimatedModel behind UI3DModel (docs/COMPATIBILITY.md lists what the original runs past it).
+const LUAGAME_CUT: &str = "slice cut: zombie.ui.UI3DModel.setState";
+
+struct LuaGameCut;
+
+impl zomboid_engine::se::krka::kahlua::vm::object::JavaFunction for LuaGameCut {
+    fn call(
+        &self,
+        _thread: &mut zomboid_engine::se::krka::kahlua::vm::kahlua_thread::KahluaThread,
+        _frame: &zomboid_engine::se::krka::kahlua::vm::coroutine::FrameRef,
+        _n: i32,
+    ) -> Result<i32, zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
+        Err(zomboid_engine::se::krka::kahlua::vm::object::Throwable::runtime(LUAGAME_CUT))
+    }
+    fn java_to_string(&self) -> String {
+        "LuaGameProbe$Cut".into()
+    }
+    fn class(&self) -> &'static zomboid_engine::se::krka::kahlua::vm::object::JavaClass {
+        &zomboid_engine::se::krka::kahlua::vm::object::classes::OBJECT
+    }
+}
+
+fn luagame_cut(
+    lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
+) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
+    use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+    use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
+    let mts = zomboid_engine::se::krka::kahlua::vm::kahlua_util::get_class_metatables(&lm.env)?;
+    let class = zomboid_engine::zombie::lua::exposer::class_named("zombie.ui.UI3DModel");
+    let missing = || Throwable::runtime("no UI3DModel method table");
+    let Object::Table(mt) =
+        KahluaTableImpl::rawget(&mts, &lm.statics.platform.class_object(class))?
+    else {
+        return Err(missing());
+    };
+    let Object::Table(index) = KahluaTableImpl::rawget(&mt, &Object::str("__index"))? else {
+        return Err(missing());
+    };
+    KahluaTableImpl::rawset(
+        &index,
+        Object::str("setState"),
+        Object::Function(std::rc::Rc::new(LuaGameCut)),
+    );
+    Ok(())
+}
+
 fn luaload_after(
     root: &Path,
     cache_dir: &str,
@@ -12785,6 +12833,7 @@ fn luaload_after(
             }
         }
     }
+    let game = startup.is_some();
     let mut lm = LuaManager::init_after(root, startup).map_err(|e| format!("init: {e:?}"))?;
     // the probe's ZomboidFileSystem.instance.setCacheDir(<scratch>)
     *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
@@ -12823,6 +12872,9 @@ fn luaload_after(
     for dir in dirs {
         lm.load_dir_base(dir)
             .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
+    }
+    if game {
+        luagame_cut(&lm).map_err(|e| format!("cut: {e:?}"))?;
     }
     let boot_state = if boot {
         Some(luaboot_events(&mut lm, &value).map_err(|e| format!("boot: {e:?}"))?)
@@ -12912,6 +12964,16 @@ fn luaload_after(
                 let m = lm.statics.state.ui_manager.borrow();
                 (m.to_add.clone(), m.to_remove.clone(), m.ui.clone())
             };
+            // LuaGameProbe.keyNames: Keyboard's tables after Keyboard.create
+            if let Some(c) = lm.statics.state.client.borrow().as_ref() {
+                let kb = c.keyboard.borrow();
+                for (i, n) in kb.names() {
+                    let _ = writeln!(d.sb, "KEYNAME {i} {n}");
+                }
+                for (n, code) in kb.map_sorted() {
+                    let _ = writeln!(d.sb, "KEYMAP {n} {code}");
+                }
+            }
             d.ui_list("toAdd", &to_add);
             d.ui_list("toRemove", &to_remove);
             d.ui_list("UI", &ui);
@@ -12949,6 +13011,11 @@ fn luaboot_events(
             let _ = write!(sb, "  {} {ok}", value(&Object::Closure(c)));
             if !ok {
                 let _ = write!(sb, " {}", value(r.get(1).unwrap_or(&Object::Nil)));
+                // a debugging aid: the Lua stack trace of the failure, on stderr
+                eprintln!(
+                    "BOOT {name} failed:\n{}",
+                    r.get(2).map(Object::java_to_string).unwrap_or_default()
+                );
             }
             sb.push('\n');
         }

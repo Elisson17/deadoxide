@@ -13,7 +13,9 @@ import zombie.ui.UIElementInterface;
  * with every step a run without a window or sound can do, then luaboot's LoadDirBase, ZomboidGlobals and boot events
  * and report. The client is the one `-nosound` starts (Core.soundDisabled: the Dummy sound managers, no FMOD); a step
  * that needs the window, OpenGL, Steam, the network or a native library the scripts do not see is left out (the list
- * is in docs/COMPATIBILITY.md). Steps, in the order of the original's code:
+ * is in docs/COMPATIBILITY.md). The probe runs with GlChecksAgent (tools/oracle.sh): a GL call the Lua reaches throws
+ * LWJGL's "No GLCapabilities instance set" IllegalStateException instead of aborting the JVM. Steps, in the order of
+ * the original's code:
  *   MainScreenState.main      RandStandard/RandLua.init, Bullet.init (ScriptManager.Load's vehicles call it),
  *                             the `-nosound` argument, InitDisplay's language option (no options.ini on a fresh
  *                             cache: from user.language), the asset managers
@@ -65,6 +67,8 @@ public class LuaGameProbe {
         // InitDisplay with no options.ini (a fresh cache): loadOptions' initOptionsINI asks GLFW for the display modes
         // (no window here), then the language option comes from user.language
         step("InitDisplay language", () -> Core.getInstance().setOptionLanguageName(System.getProperty("user.language").toUpperCase()));
+        // Display.create's Keyboard.create = initKeyNames (the KEY_* field names; the GLFW key-name branch needs a window)
+        step("Keyboard.create", () -> org.lwjglx.input.Keyboard.create());
         step("asset managers", () -> {
             AssetManagers am = GameWindow.assetManagers;
             zombie.core.skinnedmodel.model.AiSceneAssetManager.instance.create(zombie.core.skinnedmodel.model.AiSceneAsset.ASSET_TYPE, am);
@@ -204,6 +208,16 @@ public class LuaGameProbe {
         }
     }
 
+    /** Keyboard's tables after initKeyNames: KEYNAME per non-null index, then KEYMAP sorted by name. */
+    @SuppressWarnings("unchecked")
+    static void keyNames() throws Exception {
+        StringBuilder sb = LuaLoadEnvProbe.sb;
+        String[] names = (String[]) LuaLoadEnvProbe.field(null, org.lwjglx.input.Keyboard.class, "keyName");
+        for (int i = 0; i < names.length; i++) if (names[i] != null) sb.append("KEYNAME ").append(i).append(' ').append(names[i]).append('\n');
+        java.util.Map<String, Integer> map = (java.util.Map<String, Integer>) LuaLoadEnvProbe.field(null, org.lwjglx.input.Keyboard.class, "keyMap");
+        for (String k : new java.util.TreeSet<>(map.keySet())) sb.append("KEYMAP ").append(k).append(' ').append(map.get(k)).append('\n');
+    }
+
     @SuppressWarnings("unchecked")
     static void ui(String list) throws Exception {
         StringBuilder sb = LuaLoadEnvProbe.sb;
@@ -215,13 +229,27 @@ public class LuaGameProbe {
         }
     }
 
+    /** The slice cut, a probe input pz-dump luagame applies the same way: UI3DModel's method table gets a setState
+     * that throws RuntimeException(CUT), so the comparison ends where the port stops (it has no AnimatedModel); the
+     * original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md lists what lies past it). */
+    static final String CUT = "slice cut: zombie.ui.UI3DModel.setState";
+
+    static void cut() {
+        se.krka.kahlua.vm.KahluaTable mts = se.krka.kahlua.vm.KahluaUtil.getClassMetatables(LuaManager.platform, LuaManager.env);
+        se.krka.kahlua.vm.KahluaTable mt = (se.krka.kahlua.vm.KahluaTable) mts.rawget(zombie.ui.UI3DModel.class);
+        ((se.krka.kahlua.vm.KahluaTable) mt.rawget("__index")).rawset("setState",
+            (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+    }
+
     public static void main(String[] a) throws Exception {
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false, "UTF-8");
         System.setOut(System.err);
         init(a);
+        cut();
         zombie.gameStates.TermsOfServiceState tos = LuaBootProbe.events(LuaGameProbe::enter);
         LuaLoadEnvProbe.report();
         LuaBootProbe.report(tos);
+        keyNames();
         ui("toAdd");
         ui("toRemove");
         ui("UI");

@@ -13,6 +13,7 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
+use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
 use crate::zombie::ui::ui_transition::UITransition;
 
@@ -140,9 +141,12 @@ fn element_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> 
     }
 }
 
-/// The receiver, a UIElement.
+/// The receiver, a UIElement (or a subclass).
 fn me(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
-    this::<UIElementObject>(cf)
+    match cf.get(0) {
+        Object::Userdata(u) if ui_element(&u).is_some() => Ok(u),
+        o => Err(type_error("zombie.ui.UIElement", &o)),
+    }
 }
 
 /// Runs `f` on the receiver's fields.
@@ -278,6 +282,26 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 ))))),
             )
         },
+        // UI3DModel(KahluaTable), its only constructor
+        ("zombie.ui.UI3DModel", "new") => |_, _, cf, n| {
+            let table = match (n, cf.get(0)) {
+                (1, Object::Nil) => None,
+                (1, Object::Table(t)) => Some(t),
+                _ => {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: UI3DModel.new with these arguments",
+                    )))
+                }
+            };
+            let (element, model) = UI3DModel::new(table);
+            ret(
+                cf,
+                ud(Rc::new(UI3DModelObject {
+                    element: UIElementObject(RefCell::new(element)),
+                    model: RefCell::new(model),
+                })),
+            )
+        },
         ("zombie.ui.UITransition", "new") => |_, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, ud(Rc::new(UITransitionObject::default())))
@@ -314,7 +338,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "zombie.ui.UITransition" {
         return transition_method(name);
     }
-    if class != "zombie.ui.UIElement" {
+    // UI3DModel's table has UIElement's public methods too (getMethods); its own ones are not ported (they reach
+    // the AnimatedModel, see zombie::ui::ui_3d_model).
+    if class != "zombie.ui.UIElement" && class != "zombie.ui.UI3DModel" {
         return None;
     }
     Some(match name {
@@ -356,11 +382,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
-        // UIManager.pushToTop(this), and the parent's toTop list
+        // UIManager.pushToTop(this), and the parent's toTop list (addBringToTop)
         "bringToTop" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let u = me(cf)?;
-            ui_manager(s).borrow_mut().push_to_top(&u);
+            // UIManager.pushToTop: `toTop.add(aThis)`, the public static ArrayList the exposer published
+            let Object::Userdata(l) = s.field("zombie.ui.UIManager", "toTop") else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
+                )));
+            };
+            let Some(l) = l
+                .as_any()
+                .downcast_ref::<super::exposed_methods::ArrayListObject>()
+            else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.bringToTop without the UIManager.toTop list",
+                )));
+            };
+            l.0.borrow_mut().push(Object::Userdata(u.clone()));
             let parent = ui_element(&u).ok_or_else(npe)?.0.borrow().parent();
             if let Some(p) = parent.as_ref().and_then(ui_element) {
                 p.0.borrow_mut().to_top.push(u.clone());

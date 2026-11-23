@@ -10,9 +10,13 @@ use crate::se::krka::kahlua::vm::object::{TableRef, Userdata};
 /// A UIElement as a Lua value (identity: the Rc). Its children and parent are other UIElement values.
 pub struct UIElementObject(pub RefCell<UIElement>);
 
-/// The UIElement a Lua value is, if it is one.
+/// The UIElement a Lua value is, if it is one (a UIElement, or the UIElement part of a subclass).
 pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
-    u.as_any().downcast_ref::<UIElementObject>()
+    let any = u.as_any();
+    any.downcast_ref::<UIElementObject>().or_else(|| {
+        any.downcast_ref::<super::ui_3d_model::UI3DModelObject>()
+            .map(|m| &m.element)
+    })
 }
 
 /// Object identity of two Java objects.

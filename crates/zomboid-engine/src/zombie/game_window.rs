@@ -20,6 +20,7 @@ use super::scripting::objects::resource_location::ResourceLocation;
 use super::scripting::script_manager::{BucketIndex, ScriptManager};
 use super::ui::text_manager::TextManager;
 use super::zomboid_file_system::ZomboidFileSystem;
+use crate::org::lwjglx::input::keyboard::Keyboard;
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 
 /// What the startup steps leave that the Lua state reads.
@@ -39,6 +40,8 @@ pub struct ClientStartup {
     /// Rand (RandStandard.INSTANCE) and RandLua.INSTANCE, seeded again by initShared.
     pub rand_standard: RefCell<RandAbstract<CellularAutomatonRng>>,
     pub rand_lua: RefCell<RandAbstract<CellularAutomatonRng>>,
+    /// org.lwjglx.input.Keyboard's statics after `Keyboard.create` (Display.create, in InitDisplay).
+    pub keyboard: RefCell<Keyboard>,
 }
 
 /// The statics GameWindow.initShared fills (after LuaManager.init, before LoadDirBase).
@@ -93,7 +96,8 @@ fn init_fonts(
 
 impl ClientStartup {
     /// The startup in the original's order up to LuaManager.init, the steps the Lua state sees:
-    /// InitDisplay with no options.ini: `Core.setOptionLanguageName(user.language.toUpperCase())`;
+    /// InitDisplay with no options.ini: `Core.setOptionLanguageName(user.language.toUpperCase())`, then Display.create's
+    /// `Keyboard.create()`;
     /// mainThreadInit: `ZomboidFileSystem.instance.init()`;
     /// init: `initFonts()`, the mods (none: `getModIDs` stays empty), `Languages.instance.init()`,
     /// `Translator.language = null`, `initFonts()`, `Translator.loadFiles()`.
@@ -102,6 +106,9 @@ impl ClientStartup {
         let mut translator = Translator::new(root);
         // InitDisplay: no options.ini, so the language option is the JVM's user.language upper-cased
         translator.option_language_name = crate::java::to_upper_case(&translator.user_language);
+        // InitDisplay's Display.create: Keyboard.create = initKeyNames
+        let mut keyboard = Keyboard::new();
+        keyboard.create();
         let fs = ZomboidFileSystem::init(root)?;
         let mut tm = TextManager::new();
         init_fonts(&fs, &mut tm, &mut translator)?;
@@ -121,6 +128,7 @@ impl ClientStartup {
                 RAND_STANDARD_SEED,
             ))),
             rand_lua: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(RAND_LUA_SEED))),
+            keyboard: RefCell::new(keyboard),
         })
     }
 
