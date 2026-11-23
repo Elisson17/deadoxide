@@ -135,7 +135,7 @@ pub fn global(name: &str) -> Option<Imp> {
         },
         // LuaManager.GlobalObject.triggerEvent(String) -> LuaEventManager.triggerEvent: the event's callbacks,
         // protected, on this thread (their errors only reach the log). The overloads with parameters
-        // (triggerEventGarbage) are not ported.
+        // (triggerEventGarbage), a nil event name and the off-main-thread QueueEvent branch are not ported.
         "triggerEvent" => |s, thread, cf, n| {
             let event = if n == 1 { string_arg(cf, 0)? } else { None };
             let Some(event) = event else {
