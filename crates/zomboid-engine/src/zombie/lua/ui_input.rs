@@ -313,7 +313,6 @@ fn on_mouse_double_click(
 
 /// zombie.ui.UIElement.onMouseUp
 pub fn on_mouse_up(
-    s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,
     x: f64,
@@ -359,7 +358,7 @@ pub fn on_mouse_up(
         };
         let (lx, ly) = (x - f64::from(cx as i32), y - f64::from(cy as i32));
         if !force_outside && (x >= cx && y >= cy && x < cx + cw && y < cy + ch || cap) {
-            if on_mouse_up(s, thread, &c, lx, ly)? {
+            if on_mouse_up(thread, &c, lx, ly)? {
                 force_outside = true;
             }
         } else {
@@ -732,7 +731,7 @@ pub fn ui_manager_update(
                 (0, true) => on_mouse_down_outside(thread, u, lx, ly)?,
                 (0, false) => on_mouse_up_outside(thread, u, lx, ly)?,
                 (1, true) => consumed = on_mouse_down(s, thread, u, lx, ly)?,
-                (1, false) => consumed = on_mouse_up(s, thread, u, lx, ly)?,
+                (1, false) => consumed = on_mouse_up(thread, u, lx, ly)?,
                 _ => {}
             }
         }
