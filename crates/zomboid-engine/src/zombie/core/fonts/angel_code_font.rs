@@ -407,6 +407,71 @@ impl AngelCodeFont {
     pub fn get_width_str(&self, text: &str) -> i32 {
         self.get_width(&text.encode_utf16().collect::<Vec<u16>>())
     }
+
+    /// zombie.core.fonts.AngelCodeFont.drawString(float x, float y, String, float r, g, b, a): the whole text at
+    /// scale 0 (`drawString(x, y, 0, text, r, g, b, a, 0, length - 1)`). The statics `xoff`/`yoff`/`curR..curA`
+    /// are the arguments here; `Texture.lr..la` (also set) are read by nothing the port queues. Display lists are
+    /// never on (`displayListCaching` is false).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_string(
+        &self,
+        sr: &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+        x: f32,
+        y: f32,
+        text: &[u16],
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) {
+        let xoff = x as i32;
+        let yoff = y as i32;
+        self.render(sr, text, (xoff, yoff), [r, g, b, a]);
+    }
+
+    /// zombie.core.fonts.AngelCodeFont.render(String, int start, int end) over the whole text, with
+    /// CharDef.draw at scale 0: each character's quad at `(int)(x + xoffset + xoff)`, `(int)(y + yoffset + yoff)`,
+    /// its texture `image` (null without a renderer).
+    fn render(
+        &self,
+        sr: &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+        text: &[u16],
+        (xoff, yoff): (i32, i32),
+        [r, g, b, a]: [f32; 4],
+    ) {
+        let mut x: f32 = 0.0;
+        let mut y: f32 = 0.0;
+        let mut last: Option<&CharDef> = None;
+        for &c in text {
+            let mut id = i32::from(c);
+            if id == 10 {
+                x = 0.0;
+                y += self.get_line_height() as f32;
+                continue;
+            }
+            if id as usize >= self.chars.len() {
+                id = 63;
+            }
+            let Some(Some(def)) = self.chars.get(id as usize) else {
+                continue;
+            };
+            if let Some(l) = last {
+                x += l.get_kerning(id) as f32;
+            }
+            last = Some(def);
+            sr.renderi(
+                (x + f32::from(def.xoffset) + xoff as f32) as i32,
+                (y + f32::from(def.yoffset) + yoff as f32) as i32,
+                i32::from(def.width),
+                i32::from(def.height),
+                r,
+                g,
+                b,
+                a,
+            );
+            x += f32::from(def.xadvance);
+        }
+    }
 }
 
 /// Integer.parseInt as the original calls it: `Err` is the NumberFormatException.

@@ -67,6 +67,14 @@ impl Color {
     }
 }
 
+/// zombie.core.Color.colorToABGR(float, float, float, float): each channel clamped to [0, 1], times 255 truncated
+/// to a byte, packed A B G R from the high byte.
+pub fn color_to_abgr(r: f32, g: f32, b: f32, a: f32) -> i32 {
+    use crate::zombie::core::math::pz_math::clamp;
+    let byte = |x: f32| (clamp(x, 0.0, 1.0) * 255.0) as i32 & 0xFF;
+    byte(a) << 24 | byte(b) << 16 | byte(g) << 8 | byte(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
