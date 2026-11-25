@@ -2,7 +2,7 @@
 //! init, initShared, LoadDirBase of shared and client), the boot events (ZomboidGlobals.Load, OnLoadSoundBanks,
 //! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState, OnMainMenuEnter), then one UI frame per
 //! call. The same steps `pz-dump luagame`/`menudraw` run for the oracles, without the probes' slice cut: what the port
-//! does not have yet (`UI3DModel.setSurvivorDesc`, ...) fails inside the event's protected call, as the cut does.
+//! does not have yet (`UITextBox2.new`, ...) fails inside the event's protected call, as the cut does.
 //!
 //! Not the original's frame loop: GameWindow.frameStep, the states' update, the wall clock and the render thread
 //! are not ported; `frame` is UIManager.update's list moves, the render state's prePopulating and UIManager.render.

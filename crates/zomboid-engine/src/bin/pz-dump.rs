@@ -12669,11 +12669,10 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `setSurvivorDesc` in the method table (`__index`) of
-/// UI3DModel's class metatable becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends
-/// there because the port does not have it (AnimatedModel.setModelData; docs/COMPATIBILITY.md lists what the original
-/// runs past it).
-const LUAGAME_CUT: &str = "slice cut: zombie.ui.UI3DModel.setSurvivorDesc";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `UITextBox2`
+/// becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does
+/// not have it (docs/COMPATIBILITY.md lists what the original runs past it).
+const LUAGAME_CUT: &str = "slice cut: zombie.ui.UITextBox2.new";
 
 struct LuaGameCut;
 
@@ -12699,24 +12698,63 @@ fn luagame_cut(
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
     use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let mts = zomboid_engine::se::krka::kahlua::vm::kahlua_util::get_class_metatables(&lm.env)?;
-    let key = lm
-        .platform
-        .class_object(zomboid_engine::zombie::lua::exposer::class_named(
-            "zombie.ui.UI3DModel",
-        ));
-    let Object::Table(mt) = KahluaTableImpl::rawget(&mts, &key)? else {
-        return Err(Throwable::runtime("no UI3DModel metatable"));
-    };
-    let Object::Table(t) = KahluaTableImpl::rawget(&mt, &Object::str("__index"))? else {
-        return Err(Throwable::runtime("no UI3DModel method table"));
+    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("UITextBox2"))? else {
+        return Err(Throwable::runtime("no UITextBox2 class table"));
     };
     KahluaTableImpl::rawset(
         &t,
-        Object::str("setSurvivorDesc"),
+        Object::str("new"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())
+}
+
+/// LuaGameProbe.visual's line.
+fn luagame_visual(lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager) -> String {
+    use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+    use zomboid_engine::se::krka::kahlua::vm::object::Object;
+    use zomboid_engine::zombie::core::immutable_color::ImmutableColor;
+    let get = |t: &Object, k: &str| match t {
+        Object::Table(t) => KahluaTableImpl::rawget(t, &Object::str(k)).unwrap_or(Object::Nil),
+        _ => Object::Nil,
+    };
+    let ms = KahluaTableImpl::rawget(&lm.env, &Object::str("MainScreen")).unwrap_or(Object::Nil);
+    let d = get(&get(&ms, "instance"), "desc");
+    let desc = match &d {
+        Object::Userdata(u) => {
+            u.as_any()
+                .downcast_ref::<zomboid_engine::zombie::lua::exposed_boot::SurvivorDescObject>()
+        }
+        _ => None,
+    };
+    let Some(desc) = desc else {
+        return "VISUAL none".into();
+    };
+    let col = |c: Option<ImmutableColor>| match c {
+        Some(c) => format!(
+            "{:x},{:x},{:x},{:x}",
+            c.r.to_bits(),
+            c.g.to_bits(),
+            c.b.to_bits(),
+            c.a.to_bits()
+        ),
+        None => "null".into(),
+    };
+    let s = |o: &Option<String>| o.clone().unwrap_or_else(|| "null".into());
+    let desc = desc.0.borrow();
+    let v = &desc.human_visual;
+    format!(
+        "VISUAL {} {} {} {} {} {} {} {} {}",
+        s(&v.hair_model),
+        s(&v.beard_model),
+        col(v.hair_color),
+        col(v.beard_color),
+        col(v.natural_hair_color),
+        col(v.natural_beard_color),
+        v.skin_texture,
+        s(&v.skin_texture_name),
+        lm.statics.state.outfit_rng.borrow().get_seed()
+    )
 }
 
 fn luaload_after(
@@ -12943,7 +12981,11 @@ fn luaload_after(
             .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
     }
     if game {
-        luagame_cut(&lm).map_err(|e| format!("cut: {e:?}"))?;
+        // ZRS_NO_CUT=1: run without the cut, to find the next function the port lacks (diff against the probe run
+        // without its cut()); the oracle case always cuts
+        if std::env::var_os("ZRS_NO_CUT").is_none() {
+            luagame_cut(&lm).map_err(|e| format!("cut: {e:?}"))?;
+        }
     }
     let boot_state = if boot {
         Some(luaboot_events(&mut lm, &value).map_err(|e| format!("boot: {e:?}"))?)
@@ -13085,6 +13127,8 @@ fn luaload_after(
             d.ui_list("toAdd", &to_add);
             d.ui_list("toRemove", &to_remove);
             d.ui_list("UI", &ui);
+            // LuaGameProbe.visual: MainScreen.instance.desc's HumanVisual fields and OutfitRNG's seed
+            let _ = writeln!(d.sb, "{}", luagame_visual(&lm));
         }
     }
     Ok(d.sb)

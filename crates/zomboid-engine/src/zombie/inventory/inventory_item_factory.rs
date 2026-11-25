@@ -42,7 +42,9 @@ pub struct CreatedItem {
 /// zombie.inventory.InventoryItemFactory.CreateItem(String) in a client's startup (`createItemInternal(type, 1.0F,
 /// true, true)`): the script (`get_item`; none: logged, null), `Item.InstanceItem(null, true)`, then `item.id =
 /// Rand.Next(2146250223) + 1233423`. InstanceItem's only draw for these classes is `OutfitRNG.setSeed(Rand.Next(
-/// Integer.MAX_VALUE))` around `synchWithVisual` (measured: BareHands and BaseballBat draw exactly these two). Only
+/// Integer.MAX_VALUE))` around `synchWithVisual` (measured: BareHands and BaseballBat draw exactly these two), which
+/// saves OutfitRNG's `getSeed()` before and `setSeed`s it again after: so OutfitRNG leaves every item creation
+/// re-seeded from its own state (zero the first time), whatever synchWithVisual drew. Only
 /// `Normal` and `Weapon` scripts without components or `OnCreate` are ported (the others' constructors, palettes,
 /// fluid containers or Lua draw more), and `Moveables.*` types; the rest is an `Err`. `ItemConfigurator
 /// .ConfigureItemOnCreate` is assumed to draw nothing (UNKNOWN beyond the two measured items); the poisonous berry
@@ -51,6 +53,7 @@ pub struct CreatedItem {
 pub fn create_item<R: crate::java::JavaRandom>(
     startup: &ClientStartup,
     rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
+    outfit_rng: &mut crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng,
     item_type: &str,
 ) -> Result<Option<CreatedItem>, String> {
     if item_type.starts_with("Moveables.") && !item_type.eq_ignore_ascii_case("Moveables.Moveable")
@@ -73,7 +76,10 @@ pub fn create_item<R: crate::java::JavaRandom>(
             item.full_name()
         ));
     }
-    rand.next(i32::MAX);
+    let seed = outfit_rng.get_seed();
+    outfit_rng.set_seed(i64::from(rand.next(i32::MAX)));
+    // synchWithVisual: whatever it draws is undone by the restore
+    outfit_rng.set_seed(seed);
     let id = rand.next(2_146_250_223).wrapping_add(1_233_423);
     Ok(Some(CreatedItem {
         script,

@@ -543,6 +543,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let survivor = IsoSurvivor::new(
                 &client,
                 &mut client.rand_standard.borrow_mut(),
+                &mut s.state.outfit_rng.borrow_mut(),
                 &mut s.state.character_ids.borrow_mut(),
                 &torso,
                 x,
@@ -626,9 +627,118 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
+/// Runs `f` on a SurvivorDesc receiver.
+fn with_desc<T>(cf: &FrameRef, f: impl FnOnce(&mut SurvivorDesc) -> T) -> Result<T, Fail> {
+    Ok(with_this!(
+        cf,
+        SurvivorDescObject,
+        d,
+        f(&mut d.0.borrow_mut())
+    ))
+}
+
+/// A SurvivorDesc setter's String argument. The port's fields are not nullable: null is not ported.
+fn desc_string_arg(cf: &FrameRef) -> Result<String, Fail> {
+    string_arg(cf, 1)?.ok_or_else(|| {
+        Fail::Lua(Throwable::runtime(
+            "not ported: a null String in a SurvivorDesc field",
+        ))
+    })
+}
+
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // ---- SurvivorDesc's field getters and setters ----
+        ("zombie.characters.SurvivorDesc", "getForename") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.forename.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.characters.SurvivorDesc", "setForename") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = desc_string_arg(cf)?;
+            with_desc(cf, |d| d.forename = v)?;
+            Ok(0)
+        },
+        ("zombie.characters.SurvivorDesc", "getSurname") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.surname.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.characters.SurvivorDesc", "setSurname") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = desc_string_arg(cf)?;
+            with_desc(cf, |d| d.surname = v)?;
+            Ok(0)
+        },
+        // getFullname: `forename + " " + surname`
+        ("zombie.characters.SurvivorDesc", "getFullname") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| format!("{} {}", d.forename, d.surname))?;
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.characters.SurvivorDesc", "getTorso") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.torso.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.characters.SurvivorDesc", "setTorso") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = desc_string_arg(cf)?;
+            with_desc(cf, |d| d.torso = v)?;
+            Ok(0)
+        },
+        // isFemale: `characterGender == FEMALE`; setFemale: setCharacterGender(FEMALE or MALE)
+        ("zombie.characters.SurvivorDesc", "isFemale") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.female)?;
+            ret_bool(cf, v)
+        },
+        ("zombie.characters.SurvivorDesc", "setFemale") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::bool_arg(cf, 1)?;
+            with_desc(cf, |d| d.female = v)?;
+            Ok(0)
+        },
+        ("zombie.characters.SurvivorDesc", "getID") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.id)?;
+            ret_int(cf, v)
+        },
+        ("zombie.characters.SurvivorDesc", "getVoicePrefix") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.voice_prefix.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.characters.SurvivorDesc", "setVoicePrefix") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = desc_string_arg(cf)?;
+            with_desc(cf, |d| d.voice_prefix = v)?;
+            Ok(0)
+        },
+        ("zombie.characters.SurvivorDesc", "getVoiceType") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.voice_type)?;
+            ret_int(cf, v)
+        },
+        ("zombie.characters.SurvivorDesc", "setVoiceType") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            with_desc(cf, |d| d.voice_type = v)?;
+            Ok(0)
+        },
+        ("zombie.characters.SurvivorDesc", "getVoicePitch") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.voice_pitch)?;
+            ret_float(cf, v)
+        },
+        ("zombie.characters.SurvivorDesc", "setVoicePitch") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            with_desc(cf, |d| d.voice_pitch = v)?;
+            Ok(0)
+        },
         // IsoGameCharacter.getDescriptor / getInventory
         ("zombie.characters.IsoSurvivor", "getDescriptor") => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -666,6 +776,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let item = add_item(
                 &client,
                 &mut client.rand_standard.borrow_mut(),
+                &mut s.state.outfit_rng.borrow_mut(),
                 &me.inventory,
                 &item_type,
             )

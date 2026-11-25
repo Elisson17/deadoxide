@@ -14,6 +14,8 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
+use crate::zombie::characters::hair_outfit_definitions::VisualFail;
+use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
 use crate::zombie::ui::ui_transition::UITransition;
@@ -1075,6 +1077,70 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = boolean_arg(cf, 1)?;
             with_model(cf, |m| m.do_ext = v)?;
             Ok(0)
+        },
+        // setSurvivorDesc(SurvivorDesc): AnimatedModel.setSurvivorDesc (zombie::ui::ui_3d_model)
+        "setSurvivorDesc" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let desc = match cf.get(1) {
+                Object::Userdata(u)
+                    if u.as_any().is::<super::exposed_boot::SurvivorDescObject>() =>
+                {
+                    u
+                }
+                Object::Nil => return Err(npe()),
+                o => return Err(type_error("SurvivorDesc", &o)),
+            };
+            let desc = desc
+                .as_any()
+                .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
+                .ok_or_else(npe)?;
+            let client = s.state.client.borrow().clone();
+            let Some(shared) = client.as_ref().and_then(|c| c.shared.get()) else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UI3DModel.setSurvivorDesc without a client's startup",
+                )));
+            };
+            let colors: Vec<_> = match s.field("zombie.characters.SurvivorDesc", "HairCommonColors")
+            {
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<super::exposed_methods::ArrayListObject>()
+                    .map(|l| {
+                        l.0.borrow()
+                            .iter()
+                            .filter_map(|o| match o {
+                                Object::Userdata(c) => c
+                                    .as_any()
+                                    .downcast_ref::<super::exposed_boot::ImmutableColorObject>()
+                                    .map(|c| c.0),
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let refs = VisualRefs {
+                hair_styles: shared.hair_styles.as_ref(),
+                beard_styles: shared.beard_styles.as_ref(),
+                hair_common_colors: &colors,
+                female_skins: &[],
+                male_skins: &[],
+            };
+            let r = with_model(cf, |m| {
+                m.animated_model.set_survivor_desc(
+                    &mut desc.0.borrow_mut(),
+                    &mut s.state.outfit_rng.borrow_mut(),
+                    &refs,
+                )
+            })?;
+            match r {
+                Ok(()) => Ok(0),
+                Err(VisualFail::Java { class, message }) => {
+                    Err(Fail::Java(Throwable::Java { class, message }))
+                }
+                Err(VisualFail::NotPorted(m)) => Err(Fail::Lua(Throwable::runtime(m))),
+            }
         },
         "setZoom" => |_, _, cf, n| {
             want_args(n, true, 1)?;

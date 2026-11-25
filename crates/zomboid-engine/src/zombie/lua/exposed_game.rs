@@ -863,6 +863,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 None => ret(cf, Object::Nil),
             }
         },
+        // getAllClothesUnlocked: `allClothesUnlocked.getValue()` (the boolean option AllClothesUnlocked)
+        ("zombie.SandboxOptions", "getAllClothesUnlocked") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_instance(s, cf, |o| match o.get("AllClothesUnlocked") {
+                Some(SandboxValue::Boolean(b)) => super::exposed_methods::ret_bool(cf, *b),
+                _ => Err(Fail::Lua(Throwable::runtime(
+                    "no AllClothesUnlocked option",
+                ))),
+            })
+        },
         // getFirstYear: 1993
         ("zombie.SandboxOptions", "getFirstYear") => |s, _, cf, n| {
             want_args(n, true, 0)?;

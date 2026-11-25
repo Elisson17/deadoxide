@@ -229,18 +229,45 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: `setSurvivorDesc` in the method table of
-     * UI3DModel's class metatable becomes a function that throws RuntimeException(CUT), so the comparison ends where
-     * the port stops (it has no AnimatedModel.setModelData, AdvancedAnimator); the original runs MainScreen:instantiate
-     * to the end without it (docs/COMPATIBILITY.md lists what lies past it). It was UI3DModel.setState until
-     * 2026-11-25, then IsoSurvivor.new. */
-    static final String CUT = "slice cut: zombie.ui.UI3DModel.setSurvivorDesc";
+    /** The slice cut, a probe input pz-dump luagame applies the same way: `new` in the global class table
+     * `UITextBox2` becomes a function that throws RuntimeException(CUT), so the comparison ends where the port stops
+     * (it has no UITextBox2); the original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md
+     * lists what lies past it). It was UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, then
+     * UI3DModel.setSurvivorDesc. */
+    static final String CUT = "slice cut: zombie.ui.UITextBox2.new";
 
     static void cut() {
-        se.krka.kahlua.vm.KahluaTable mts = se.krka.kahlua.vm.KahluaUtil.getClassMetatables(LuaManager.platform, LuaManager.env);
-        se.krka.kahlua.vm.KahluaTable mt = (se.krka.kahlua.vm.KahluaTable) mts.rawget(zombie.ui.UI3DModel.class);
-        se.krka.kahlua.vm.KahluaTable t = (se.krka.kahlua.vm.KahluaTable) mt.rawget("__index");
-        t.rawset("setSurvivorDesc", (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+        se.krka.kahlua.vm.KahluaTable t = (se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("UITextBox2");
+        t.rawset("new", (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+    }
+
+    static String col(Object o) {
+        if (!(o instanceof zombie.core.ImmutableColor c)) return "null";
+        return bits(c.r) + "," + bits(c.g) + "," + bits(c.b) + "," + bits(c.a);
+    }
+
+    /** VISUAL: the main menu descriptor's HumanVisual fields the lazy getters fill (read as fields, no getter runs)
+     * and OutfitRNG's seed, so the values UI3DModel.setSurvivorDesc drew are compared. */
+    static void visual() throws Exception {
+        Object ms = LuaManager.env.rawget("MainScreen");
+        Object inst = ms instanceof se.krka.kahlua.vm.KahluaTable t ? t.rawget("instance") : null;
+        Object d = inst instanceof se.krka.kahlua.vm.KahluaTable t ? t.rawget("desc") : null;
+        StringBuilder sb = LuaLoadEnvProbe.sb;
+        if (!(d instanceof zombie.characters.SurvivorDesc desc)) {
+            sb.append("VISUAL none\n");
+            return;
+        }
+        Class<?> hv = zombie.core.skinnedmodel.visual.HumanVisual.class;
+        Object v = desc.getHumanVisual();
+        sb.append("VISUAL ").append(LuaLoadEnvProbe.field(v, hv, "hairModel"))
+            .append(' ').append(LuaLoadEnvProbe.field(v, hv, "beardModel"))
+            .append(' ').append(col(LuaLoadEnvProbe.field(v, hv, "hairColor")))
+            .append(' ').append(col(LuaLoadEnvProbe.field(v, hv, "beardColor")))
+            .append(' ').append(col(LuaLoadEnvProbe.field(v, hv, "naturalHairColor")))
+            .append(' ').append(col(LuaLoadEnvProbe.field(v, hv, "naturalBeardColor")))
+            .append(' ').append(LuaLoadEnvProbe.field(v, hv, "skinTexture"))
+            .append(' ').append(LuaLoadEnvProbe.field(v, hv, "skinTextureName"))
+            .append(' ').append(zombie.core.skinnedmodel.population.OutfitRNG.getSeed()).append('\n');
     }
 
     public static void main(String[] a) throws Exception {
@@ -255,6 +282,7 @@ public class LuaGameProbe {
         ui("toAdd");
         ui("toRemove");
         ui("UI");
+        visual();
         out.print(LuaLoadEnvProbe.sb);
         out.flush();
         Runtime.getRuntime().halt(0);

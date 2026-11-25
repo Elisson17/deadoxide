@@ -87,6 +87,9 @@ pub struct State {
     pub survivor_desc_id_count: std::cell::Cell<i32>,
     /// IsoMovingObject.idCount and IsoGameCharacter.instanceId.
     pub character_ids: RefCell<crate::zombie::characters::iso_survivor::CharacterIds>,
+    /// OutfitRNG's LocationRNG (one per thread in the original): all zero until something seeds it (each
+    /// InventoryItemFactory.CreateItem does, see zombie::inventory::inventory_item_factory::create_item).
+    pub outfit_rng: RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).

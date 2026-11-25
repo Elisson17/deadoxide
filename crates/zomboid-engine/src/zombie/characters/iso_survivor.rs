@@ -10,6 +10,7 @@ use std::rc::Rc;
 use crate::java::JavaRandom;
 use crate::zombie::core::color::Color;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::game_window::ClientStartup;
 use crate::zombie::inventory::inventory_item_factory::{create_item, CreatedItem};
 
@@ -78,6 +79,7 @@ impl IsoSurvivor {
     pub fn new<R: JavaRandom>(
         startup: &ClientStartup,
         rand: &mut RandAbstract<R>,
+        outfit_rng: &mut OutfitRng,
         ids: &mut CharacterIds,
         torso: &str,
         x: i32,
@@ -103,7 +105,7 @@ impl IsoSurvivor {
             items: Vec::new(),
         };
         // the field initialiser of IsoLivingCharacter runs after IsoGameCharacter's constructor
-        let bare_hands = create_item(startup, rand, "Base.BareHands")?;
+        let bare_hands = create_item(startup, rand, outfit_rng, "Base.BareHands")?;
         // IsoSurvivor(SurvivorDesc, IsoCell, int, int, int)
         let speak_colour = Color::from_ints(
             rand.next(200) + 55,
@@ -158,6 +160,7 @@ impl IsoSurvivor {
 pub fn add_item<R: JavaRandom>(
     startup: &ClientStartup,
     rand: &mut RandAbstract<R>,
+    outfit_rng: &mut OutfitRng,
     inventory: &RefCell<CharacterInventory>,
     item_type: &str,
 ) -> Result<Option<CreatedItem>, String> {
@@ -167,7 +170,7 @@ pub fn add_item<R: JavaRandom>(
     if startup.is_obsolete(script) {
         return Ok(None);
     }
-    let item = create_item(startup, rand, item_type)?;
+    let item = create_item(startup, rand, outfit_rng, item_type)?;
     if let Some(item) = &item {
         inventory.borrow_mut().items.push(item.clone());
     }

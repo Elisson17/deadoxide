@@ -3,6 +3,7 @@ use super::survivor_factory::SurvivorType;
 use crate::java::JavaRandom;
 use crate::java_nio::{read_string, ByteBuffer};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::visual::human_visual::LiveHumanVisual;
 
 /// zombie.characters.SurvivorDesc, the saved fields. The profession and perk names are kept as saved (the original
 /// resolves them through its registries; an unknown perk is dropped there).
@@ -32,6 +33,9 @@ pub struct SurvivorDesc {
     pub friendliness: f32,
     pub favourindoors: f32,
     pub loyalty: f32,
+    /// `humanVisual` (`new HumanVisual(this)`), the live part (zombie::core::skinnedmodel::visual::human_visual).
+    /// A loaded descriptor keeps the field initialisers here (its visual is the save's, read elsewhere).
+    pub human_visual: LiveHumanVisual,
 }
 
 impl SurvivorDesc {
