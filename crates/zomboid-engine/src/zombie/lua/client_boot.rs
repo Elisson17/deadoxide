@@ -15,6 +15,26 @@ use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::sprite_renderer::GenericSpriteRenderState;
 use crate::zombie::game_window::ClientStartup;
 
+/// The preview mode's Lua (NOT the original's behaviour, never used by the oracles): every global class table's
+/// `create` (but MainScreen's) runs protected, so a sub-screen whose `create` reaches something not ported yet stays
+/// half-built and `MainScreen:instantiate` goes on to the main menu; each failure is kept in `PreviewErrors`.
+const PREVIEW_SHIM: &str = r#"
+PreviewErrors = {}
+local wrapped = {}
+for k, v in pairs(_G) do
+  if type(v) == "table" and k ~= "MainScreen" and type(rawget(v, "create")) == "function" then
+    wrapped[k] = v
+  end
+end
+for k, v in pairs(wrapped) do
+  local orig = rawget(v, "create")
+  rawset(v, "create", function(self, ...)
+    local ok, err = pcall(orig, self, ...)
+    if not ok then table.insert(PreviewErrors, k .. ":create: " .. tostring(err)) end
+  end)
+end
+"#;
+
 /// A booted client Lua state at the main menu.
 pub struct MenuSession {
     pub lm: LuaManager,
@@ -25,7 +45,8 @@ pub struct MenuSession {
 
 impl MenuSession {
     /// GameWindow.init and the boot events, with `cache_dir` as ZomboidFileSystem's cache dir (`-cachedir`).
-    pub fn boot(root: &Path, cache_dir: &str) -> Result<MenuSession, String> {
+    /// `preview`: NOT the original, a look at the menu before it is all ported (see PREVIEW_SHIM).
+    pub fn boot(root: &Path, cache_dir: &str, preview: bool) -> Result<MenuSession, String> {
         let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
         let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
             .map_err(|e| format!("init: {e:?}"))?;
@@ -53,13 +74,56 @@ impl MenuSession {
         let tos = Object::Userdata(s.tos.clone());
         s.fire("OnGameStateEnter", &[tos])?;
         s.tos.0.borrow_mut().after_enter_event();
+        if preview {
+            s.run_preview_shim()?;
+        }
         s.fire("OnMainMenuEnter", &[])?;
+        if preview {
+            s.collect_preview_errors();
+        }
         // the render thread's texture loads, done by the time the first frame shows
         if let Some(c) = s.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
         s.load_font_images(root);
         Ok(s)
+    }
+
+    /// Runs PREVIEW_SHIM in the client's Lua state.
+    fn run_preview_shim(&mut self) -> Result<(), String> {
+        let files = self.lm.platform.compile_files.borrow().clone();
+        let src: Vec<u16> = PREVIEW_SHIM.encode_utf16().collect();
+        let c = crate::se::krka::kahlua::luaj::compiler::lua_compiler::loadstring(
+            &src,
+            Some("preview"),
+            self.lm.env.clone(),
+            &files,
+        )
+        .map_err(|e| format!("preview shim: {e:?}"))?;
+        self.lm
+            .thread
+            .pcall_args(&Object::Closure(c), &[])
+            .map_err(|e| format!("preview shim: {e:?}"))?;
+        Ok(())
+    }
+
+    /// The `create` failures the shim kept (`PreviewErrors`), into `boot_errors`.
+    fn collect_preview_errors(&mut self) {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+        let Ok(Object::Table(t)) =
+            KahluaTableImpl::rawget(&self.lm.env, &Object::str("PreviewErrors"))
+        else {
+            return;
+        };
+        let mut i = 1.0;
+        while let Ok(o) = KahluaTableImpl::rawget(&t, &Object::Number(i)) {
+            if o.is_nil() {
+                break;
+            }
+            self.boot_errors
+                .push(format!("preview: {}", o.java_to_string()));
+            i += 1.0;
+        }
     }
 
     /// LuaEventManager.triggerEvent through Event.trigger; a callback's failure is kept in `boot_errors`.

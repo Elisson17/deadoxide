@@ -1,5 +1,6 @@
 //! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`, or the ported main menu:
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png]` (see menu.rs).
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png] [--preview]` (see menu.rs; `--preview` lets
+//! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod light;
 mod menu;
 use scene::*;
@@ -611,6 +612,7 @@ fn main() -> anyhow::Result<()> {
             arg("--shot").as_deref(),
             point("--hover"),
             point("--click"),
+            a.iter().any(|s| s == "--preview"),
         );
     }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.

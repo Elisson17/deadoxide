@@ -183,6 +183,21 @@ pub fn global(name: &str) -> Option<Imp> {
             s.state.video_textures.borrow_mut().insert(path, v.clone());
             ret(cf, ud(v))
         },
+        // LuaManager.GlobalObject.deleteAllGameModeSaves(gameMode): ZomboidFileSystem.getGameModeCacheDir with
+        // Core.gameMode set to it (`<cache>/Saves` made when missing, then `/<gameMode>`) deleted by walkFileTree
+        // (files, then each folder after its contents; a failure is logged and the walk goes on), Core.gameMode
+        // restored afterwards
+        "deleteAllGameModeSaves" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let mode = string_arg_nn(cf, 0)?;
+            let saves = Path::new(&s.cache_dir()?).join("Saves");
+            let _ = std::fs::create_dir_all(&saves);
+            let dir = saves.join(mode);
+            if dir.exists() {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            Ok(0)
+        },
         // LuaManager.GlobalObject.getLastStandPlayersDirectory
         "getLastStandPlayersDirectory" => |_, _, cf, n| {
             want_args(n, false, 0)?;

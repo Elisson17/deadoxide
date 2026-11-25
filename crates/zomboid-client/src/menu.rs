@@ -318,9 +318,10 @@ pub fn run(
     shot: Option<&str>,
     hover: Option<(i32, i32)>,
     click: Option<(i32, i32)>,
+    preview: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
-    let session = MenuSession::boot(root, cache_dir).map_err(|e| anyhow::anyhow!(e))?;
+    let session = MenuSession::boot(root, cache_dir, preview).map_err(|e| anyhow::anyhow!(e))?;
     for e in &session.boot_errors {
         eprintln!("boot (not ported yet): {e}");
     }

@@ -604,8 +604,14 @@ pub fn global(name: &str) -> Option<Imp> {
         "getCore" => |s, _, cf, _| ret(cf, ud(core(s))),
         "getDebug" => |s, _, cf, _| ret_bool(cf, s.debug),
         // isMultiplayer: `GameClient.client || GameServer.server`, both false in this single-player state
-        "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" => {
+        // isSteamRunningOnSteamDeck: `SteamUtils.isSteamModeEnabled() ? ... : false`; the port runs without Steam
+        "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" | "isSteamRunningOnSteamDeck" => {
             |_, _, cf, _| ret_bool(cf, false)
+        }
+        // getServerAddressFromArgs / getServerPasswordFromArgs: the system properties a `-connect`/`-password` launch
+        // argument sets; the port takes no such argument, so null
+        "getServerAddressFromArgs" | "getServerPasswordFromArgs" => {
+            |_, _, cf, _| ret(cf, Object::Nil)
         }
         // System.getProperty("os.name").contains("OS X") / startsWith("Win") / contains("Linux")
         "isSystemMacOS" => |_, _, cf, _| ret_bool(cf, cfg!(target_os = "macos")),
