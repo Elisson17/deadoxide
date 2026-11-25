@@ -19,6 +19,7 @@ import zombie.inventory.ItemUser;
 import se.krka.kahlua.j2se.KahluaTableImpl;
 import zombie.inventory.types.DrainableComboItem;
 import zombie.inventory.types.Food;
+import zombie.inventory.types.InventoryContainer;
 import zombie.inventory.types.Literature;
 import zombie.scripting.ScriptManager;
 import zombie.scripting.objects.Item;
@@ -40,7 +41,7 @@ import zombie.scripting.objects.ResourceLocation;
 //   add <container> <var> <type> ItemContainer.AddItem(String)
 //   put <container> <var>        ItemContainer.AddItem(InventoryItem)
 //   remove <container> <var>     ItemContainer.Remove(InventoryItem)
-//   set <var> <field> <value>    cond uses usesf age lastaged count cooked burnt cooktime freeze heat hung off offmax
+//   set <var> <field> <value>    cond uses usesf age lastaged count cooked burnt cooktime freeze heat hung off offmax wr cap (a bag's)
 //   show <var>                   every field the port models
 //   items <container>            the items, in order
 //   q <container> <query> [arg]  the ItemContainer queries, see query()
@@ -50,6 +51,9 @@ import zombie.scripting.objects.ResourceLocation;
 //   pick <var> <container> <index>   the item at that place of the container, by a name
 //   use <var>                    InventoryItem.Use() (DrainableComboItem.Use() for a drainable)
 //   useitem <var> [crafting inContainer consumes keep destroy]   ItemUser.UseItem
+//   inner <name> <var>           the bag's own ItemContainer, by a name (the container commands then work on it)
+//   vset <var> <field> <value>   a field of the item's ItemVisual: hue, tint r,g,b, base, choice, decal, fullType, alternateModelName,
+//                                clothingItemName, or blood|dirt|holes|basicPatches|denimPatches|leatherPatches <index> <byte>
 //   regs                         WorldDictionary.getItemRegistryID of every item script
 //   field <var> <name> <value>   a field of the item set directly (by its Java type), see FIELDS
 //   list <var> <name> a,b,c      a list field (spices, extraItems, learnedRecipes, customPages)
@@ -77,7 +81,7 @@ public class InventoryProbe {
     }
 
     static boolean modelled(ItemType t) {
-        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE;
+        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER;
     }
 
     // why the script is not created in this report, or null
@@ -85,7 +89,15 @@ public class InventoryProbe {
         if (!modelled(it.getItemType())) return "class " + it.getItemType();
         if (!it.getComponentScripts().isEmpty()) return "component";
         if (it.getLuaCreate() != null) return "oncreate";
+        if (it.getAcceptItemFunction() != null && !it.getAcceptItemFunction().trim().isEmpty()) return "acceptitemfunction";
         return null;
+    }
+
+    // whether an item (or one inside it, in a bag) is of a class, script or kind this probe does not model
+    static boolean skipDeep(InventoryItem i) {
+        if (skip(i.getScriptItem()) != null || i.getFullType().equals("Base.CorpseAnimal") || i.isRecordedMedia()) return true;
+        if (i instanceof InventoryContainer ic) for (InventoryItem j : ic.getInventory().getItems()) if (skipDeep(j)) return true;
+        return false;
     }
 
     static void create(PrintStream out) {
@@ -190,6 +202,11 @@ public class InventoryProbe {
             b.append(" lastUpd=").append(getInt(dr, DrainableComboItem.class, "lastUpdateMinutes")).append(" lastCook=").append(getInt(dr, DrainableComboItem.class, "lastCookMinute"));
         } else if (it instanceof Literature li) {
             b.append(" pages=").append(li.getNumberOfPages());
+        } else if (it instanceof InventoryContainer ic) {
+            ItemContainer ct = ic.getInventory();
+            b.append(" cap=").append(ic.getCapacity()).append(" ecap=").append(ic.getEffectiveCapacity(null)).append(" wr=").append(ic.getWeightReduction());
+            b.append(" ccap=").append(ct.getCapacity()).append('/').append(ct.capacity).append(" cid=").append(ct.id).append(" ctype=").append(ct.getType());
+            b.append(" n=").append(ct.getItems().size()).append(" cw=").append(f(ct.getContentsWeight())).append(" maxsize=").append(f(ic.getMaxItemSize()));
         }
         return b.toString();
     }
@@ -257,6 +274,8 @@ public class InventoryProbe {
         setField(gt, "nightsSurvived", 0);
         gt.setMultiplier(1.0f);
         swapRand(Long.parseLong(p[1]));
+        // the OutfitRNG of this thread (what an item's visual draws from outside InstanceItem) starts from the seed 0
+        zombie.core.skinnedmodel.population.OutfitRNG.setSeed(0);
         // a world draws these two with Core.initPoisonousBerry/Mushroom; fixed here so a scenario does not depend on the boot
         Core.getInstance().setPoisonousBerry("Base.BerryGeneric2");
         Core.getInstance().setPoisonousMushroom("Base.MushroomGeneric3");
@@ -327,6 +346,8 @@ public class InventoryProbe {
             case "wet" -> it.setWet(Boolean.parseBoolean(v));
             case "wetcd" -> it.setWetCooldown(Float.parseFloat(v));
             case "dheat" -> ((DrainableComboItem) it).setHeat(Float.parseFloat(v));
+            case "wr" -> ((InventoryContainer) it).setWeightReduction(Integer.parseInt(v));
+            case "cap" -> ((InventoryContainer) it).setCapacity(Integer.parseInt(v));
             default -> throw new IllegalArgumentException("field " + p[2]);
         }
     }
@@ -371,6 +392,64 @@ public class InventoryProbe {
 
     static void restoreName(InventoryItem it, String name) {
         if (it != null && name != null) ((KahluaTableImpl) it.getModData()).rawset("customName", name);
+    }
+
+    // the end of the ItemContainer.save that starts at pos (its bytes must lie inside [pos, end)), or -1 when the bytes are not one
+    static int containerEnd(byte[] r, int pos, int end) {
+        if (pos + 2 > end) return -1;
+        int len = ((r[pos] & 0xff) << 8) | (r[pos + 1] & 0xff);
+        if ((long) pos + 2 + len + 1 + 2 > end) return -1;
+        pos += 2 + len + 1;
+        int groups = ((r[pos] & 0xff) << 8) | (r[pos + 1] & 0xff);
+        pos += 2;
+        for (int g = 0; g < groups; g++) {
+            if (pos + 8 > end) return -1;
+            int identical = int32(r, pos), blen = int32(r, pos + 4);
+            if (identical < 1 || blen < 0) return -1;
+            long next = (long) pos + 8 + blen + (identical > 1 ? (identical - 1) * 4L : 0);
+            if (next > end) return -1;
+            pos = (int) next;
+        }
+        return pos + 5 <= end ? pos + 5 : -1;
+    }
+
+    // a bag's save ends with its container (type, explored, groups, looted, capacity) after two ints: where that container starts
+    // in the block [from, to), found as the place a container of the bag's type fills the rest of the block exactly; -1 if none
+    static int findContainer(byte[] r, int from, int to, String type) {
+        byte[] t = type.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (int s = from + 8; s + 2 + t.length <= to; s++) {
+            if ((((r[s] & 0xff) << 8) | (r[s + 1] & 0xff)) != t.length) continue;
+            boolean same = true;
+            for (int k = 0; k < t.length && same; k++) same = r[s + 2 + k] == t[k];
+            if (same && containerEnd(r, s, to) == to) return s;
+        }
+        return -1;
+    }
+
+    // the groups of CompressIdenticalItems in the ItemContainer.save at pos: the name each block holds goes back to the items it made, and
+    // into the container of a bag block
+    static void restoreContainer(byte[] raw, int pos, List<InventoryItem> items) {
+        pos += 2 + (((raw[pos] & 0xff) << 8) | (raw[pos + 1] & 0xff)) + 1;
+        int groups = ((raw[pos] & 0xff) << 8) | (raw[pos + 1] & 0xff);
+        pos += 2;
+        for (int g = 0, k = 0; g < groups; g++) {
+            int identical = int32(raw, pos), len = int32(raw, pos + 4);
+            if (k + identical <= items.size()) restoreBlock(raw, pos + 8, pos + 8 + len, items.subList(k, k + identical));
+            k += identical;
+            pos += 8 + len + (identical > 1 ? (identical - 1) * 4 : 0);
+        }
+    }
+
+    // one item block [from, to) and the items loaded from it: the name its own table held (not that of an item inside it)
+    static void restoreBlock(byte[] raw, int from, int to, List<InventoryItem> copies) {
+        int ownEnd = to, inner = -1;
+        if (copies.get(0) instanceof InventoryContainer ic) {
+            inner = findContainer(raw, from, to, ic.getInventory().getType());
+            if (inner >= 0) ownEnd = inner - 8;
+        }
+        String nm = origName(raw, from, ownEnd);
+        for (InventoryItem c : copies) restoreName(c, nm);
+        if (inner >= 0) for (InventoryItem c : copies) restoreContainer(raw, inner, ((InventoryContainer) c).getInventory().getItems());
     }
 
     static String bits(ByteBuffer bb) {
@@ -448,7 +527,27 @@ public class InventoryProbe {
         for (String n : COMMON_FIELDS) b.append(' ').append(n).append('=').append(pv(peek(it, n)));
         if (it instanceof Food) for (String n : FOOD_FIELDS) b.append(" F.").append(n).append('=').append(pv(peek(it, n)));
         if (it instanceof Literature) for (String n : LITERATURE_FIELDS) b.append(" L.").append(n).append('=').append(pv(peek(it, n)));
+        Object visual = peek(it, "visual");
+        if (visual != null || it instanceof InventoryContainer) b.append(" V=").append(visualText((zombie.core.skinnedmodel.visual.ItemVisual) visual));
         return b.toString();
+    }
+
+    // an ItemVisual as the probe prints it: a null string is the empty one (a loaded visual has "" where a made one has null)
+    static String visualText(zombie.core.skinnedmodel.visual.ItemVisual v) {
+        if (v == null) return "null";
+        StringBuilder b = new StringBuilder("{");
+        for (String n : new String[] {"fullType", "alternateModelName", "clothingItemName"}) {
+            Object o = peek(v, n);
+            b.append(n).append('=').append(o == null ? "" : o).append(' ');
+        }
+        zombie.core.ImmutableColor t = v.tint;
+        b.append("hue=").append(f(v.hue)).append(" tint=").append(t == null ? "null" : hx(t.r) + "," + hx(t.g) + "," + hx(t.b) + "," + hx(t.a));
+        b.append(" base=").append(v.baseTexture).append(" choice=").append(v.textureChoice).append(" decal=").append(v.decal == null ? "null" : v.decal);
+        for (String n : new String[] {"blood", "dirt", "holes", "basicPatches", "denimPatches", "leatherPatches"}) {
+            byte[] a = (byte[]) peek(v, n);
+            b.append(' ').append(n).append('=').append(a == null ? "null" : hex(a, 0, a.length));
+        }
+        return b.append('}').toString();
     }
 
     static void field(String[] p) throws Exception {
@@ -516,6 +615,33 @@ public class InventoryProbe {
             case "b" -> t.rawset(key, Boolean.valueOf(p[4]));
             case "t" -> t.rawset(key, zombie.Lua.LuaManager.platform.newTable());
             default -> throw new IllegalArgumentException("mod type " + p[3]);
+        }
+    }
+
+    // a field of the item's visual (the one it has: no visual is an error): hue, tint r,g,b, base, choice, decal, type/alt/name, or an
+    // array (blood, dirt, holes, basicPatches, denimPatches, leatherPatches) with an index and a byte value
+    static void vset(String[] p) throws Exception {
+        zombie.core.skinnedmodel.visual.ItemVisual v = (zombie.core.skinnedmodel.visual.ItemVisual) peek(item(p[1]), "visual");
+        if (v == null) throw new IllegalStateException("no visual");
+        switch (p[2]) {
+            case "hue" -> v.hue = Float.parseFloat(p[3]);
+            case "tint" -> {
+                String[] x = p[3].split(",");
+                v.tint = x[0].equals("null") ? null : new zombie.core.ImmutableColor(Integer.parseInt(x[0]), Integer.parseInt(x[1]), Integer.parseInt(x[2]));
+            }
+            case "base" -> v.baseTexture = Integer.parseInt(p[3]);
+            case "choice" -> v.textureChoice = Integer.parseInt(p[3]);
+            case "decal" -> v.decal = p[3].equals("null") ? null : p[3];
+            case "fullType", "alternateModelName", "clothingItemName" -> setField(v, p[2], p[3].equals("null") ? null : p[3]);
+            case "blood", "dirt", "holes", "basicPatches", "denimPatches", "leatherPatches" -> {
+                byte[] a = (byte[]) peek(v, p[2]);
+                if (a == null) {
+                    a = new byte[zombie.characterTextures.BloodBodyPartType.MAX.index()];
+                    setField(v, p[2], a);
+                }
+                a[Integer.parseInt(p[3])] = (byte) Integer.parseInt(p[4]);
+            }
+            default -> throw new IllegalArgumentException("visual field " + p[2]);
         }
     }
 
@@ -698,9 +824,8 @@ public class InventoryProbe {
                 ByteBuffer in = ByteBuffer.wrap(raw);
                 InventoryItem back = InventoryItem.loadItem(in, WORLD_VERSION);
                 if (back == null) { out.println("RAWITEM " + p[1] + " null"); return; }
-                String why = skip(back.getScriptItem());
-                if (why != null || back.getFullType().equals("Base.CorpseAnimal") || back.isRecordedMedia()) { out.println("SKIPPED " + p[1]); return; }
-                restoreName(back, origName(raw, 0, raw.length));
+                if (skipDeep(back)) { out.println("SKIPPED " + p[1]); return; }
+                restoreBlock(raw, 4, raw.length, java.util.List.of(back));
                 ByteBuffer again = savedSized(back);
                 boolean same = java.util.Arrays.equals(raw, java.util.Arrays.copyOf(again.array(), again.position()));
                 out.println("RAWITEM " + p[1] + " " + show(back) + fields(back) + " read=" + in.position() + "/" + in.limit() + " same=" + (same ? 1 : 0)
@@ -713,25 +838,24 @@ public class InventoryProbe {
                 ItemContainer n = new ItemContainer();
                 ArrayList<InventoryItem> savedItems = n.load(in, WORLD_VERSION);
                 for (InventoryItem i : n.getItems()) {
-                    if (skip(i.getScriptItem()) != null || i.getFullType().equals("Base.CorpseAnimal") || i.isRecordedMedia()) { out.println("SKIPPED " + p[1]); return; }
+                    if (skipDeep(i)) { out.println("SKIPPED " + p[1]); return; }
                 }
-                // the groups of CompressIdenticalItems: the name each block holds goes back to the items it made
-                int pos = 2 + (((raw[0] & 0xff) << 8) | (raw[1] & 0xff)) + 1;
-                int groups = ((raw[pos] & 0xff) << 8) | (raw[pos + 1] & 0xff);
-                pos += 2;
-                for (int g = 0, k = 0; g < groups; g++) {
-                    int identical = int32(raw, pos), len = int32(raw, pos + 4);
-                    String nm = origName(raw, pos + 8, pos + 8 + len);
-                    for (int j = 0; j < identical; j++) restoreName(savedItems.get(k + j), nm);
-                    k += identical;
-                    pos += 8 + len + (identical > 1 ? (identical - 1) * 4 : 0);
-                }
+                restoreContainer(raw, 0, savedItems.stream().filter(java.util.Objects::nonNull).toList());
                 ByteBuffer again = ByteBuffer.allocate(1 << 20);
                 n.save(again);
                 boolean same = java.util.Arrays.equals(raw, java.util.Arrays.copyOf(again.array(), again.position()));
                 out.println("RAWCONT " + p[1] + " type=" + n.getType() + " capacity=" + n.getCapacity() + " explored=" + n.isExplored() + " looted=" + n.isHasBeenLooted()
                     + " items=" + n.getItems().size() + " read=" + in.position() + "/" + in.limit() + " same=" + (same ? 1 : 0) + (same ? "" : " again=" + bits(again)));
                 for (InventoryItem i : n.getItems()) out.println("LOADED " + p[1] + " " + show(i) + fields(i));
+            }
+            case "inner" -> {
+                ItemContainer ct = ((InventoryContainer) item(p[2])).getInventory();
+                containers.put(p[1], ct);
+                out.println("INNER " + p[1] + " " + p[2] + " type=" + ct.getType() + " capacity=" + ct.getCapacity() + " id=" + ct.id);
+            }
+            case "vset" -> {
+                vset(p);
+                out.println("VSET " + String.join(" ", p) + " -> " + visualText((zombie.core.skinnedmodel.visual.ItemVisual) peek(item(p[1]), "visual")));
             }
             case "createsave" -> createsave(out);
             case "regs" -> {

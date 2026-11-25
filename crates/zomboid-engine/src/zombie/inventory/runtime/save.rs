@@ -1,5 +1,6 @@
-//! `InventoryItem.save`/`load`, `Food.save`/`load`, `Literature.save`/`load`, `InventoryItem.loadItem`,
-//! `ItemContainer.save`/`load` and `CompressIdenticalItems.save`/`load` on the live items of a `World`.
+//! `InventoryItem.save`/`load`, `Food.save`/`load`, `Literature.save`/`load`, `InventoryContainer.save`/`load`,
+//! `InventoryItem.loadItem`, `ItemContainer.save`/`load` and `CompressIdenticalItems.save`/`load` on the live items of a
+//! `World`.
 //!
 //! Every byte goes through `ByteBufferWriter` (the original's `ByteBuffer.put*`) in the original's order. A save is
 //! read back by the same code that reads a save file of the game (the `loadItem` framing, the flag headers); what an
@@ -7,12 +8,15 @@
 //! `Err("not ported ...")`.
 use super::container::Container;
 use super::item::{ContainerId, ItemId, Kind};
+use super::visual::Visual;
 use super::world::World;
 use crate::java_nio::{
     pack_float_unit_to_byte, read_string, unpack_byte_to_float_unit, write_string, BitHeaderRead,
     BitHeaderWrite, ByteBuffer, ByteBufferWriter, HeaderSize,
 };
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
+use crate::zombie::core::immutable_color::ImmutableColor;
+use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::inventory::item_picker_roll::unported;
 
 impl World<'_> {
@@ -33,8 +37,8 @@ impl World<'_> {
         );
     }
 
-    /// InventoryItem.save (ByteBuffer, boolean) with the class overrides of Food and Literature (each writes
-    /// `super.save` first). `id_value` is what goes into the id field: the item's own, or 0 where
+    /// InventoryItem.save (ByteBuffer, boolean) with the class overrides of Food, Literature and InventoryContainer (each
+    /// writes `super.save` first). `id_value` is what goes into the id field: the item's own, or 0 where
     /// `CompressIdenticalItems` compares two items.
     fn save_item_as(
         &self,
@@ -46,6 +50,12 @@ impl World<'_> {
         match &self.items[id].kind {
             Kind::Food(_) => self.save_food(id, w),
             Kind::Literature(_) => self.save_literature(id, w),
+            Kind::Bag(b) => {
+                // InventoryContainer.save: the container's id, the weight reduction, `container.save(output)`
+                w.put_int(self.containers[b.container].id);
+                w.put_int(b.weight_reduction);
+                self.container_save(b.container, w).map(|_| ())
+            }
             Kind::Combo | Kind::Drainable(_) => Ok(()),
         }
     }
@@ -92,7 +102,10 @@ impl World<'_> {
             header.add_flags(4);
             w.put(it.condition as i8);
         }
-        // `visual != null` (flag 8): only clothing and weapons have one
+        if let Some(v) = &it.visual {
+            header.add_flags(8);
+            v.save(w);
+        }
         if it.custom_color
             && (it.col[0] != 1.0 || it.col[1] != 1.0 || it.col[2] != 1.0 || it.col[3] != 1.0)
         {
@@ -443,9 +456,17 @@ impl World<'_> {
         bits.write(w)
     }
 
-    /// zombie.inventory.CompressIdenticalItems.areItemsIdentical for items without a container, attributes or
-    /// component: the same `byteData`, and the same bytes saved with the id 0.
+    /// zombie.inventory.CompressIdenticalItems.areItemsIdentical for items without attributes or component: a bag
+    /// that holds anything is not identical to another, else the same `byteData` and the same bytes saved with the id 0.
     fn items_identical(&self, a: ItemId, b: ItemId, bytes_a: &[u8]) -> Result<bool, String> {
+        // a bag holding anything (or compared with one that does) is never identical
+        if let (Kind::Bag(ba), Kind::Bag(bb)) = (&self.items[a].kind, &self.items[b].kind) {
+            if !self.containers[ba.container].items.is_empty()
+                || !self.containers[bb.container].items.is_empty()
+            {
+                return Ok(false);
+            }
+        }
         if self.items[a].byte_data != self.items[b].byte_data {
             return Ok(false);
         }
@@ -584,8 +605,50 @@ impl World<'_> {
         match self.items[id].kind {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
+            Kind::Bag(_) => self.load_bag(id, b, world_version),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
         }
+    }
+
+    /// `if (this.getVisual() != null) this.getVisual().setTint(new ImmutableColor(this.colorRed, this.colorGreen,
+    /// this.colorBlue))`, as `InventoryItem.load` does after it loads a custom colour.
+    fn set_visual_tint_from_item_colors(&mut self, id: ItemId) -> Result<(), String> {
+        let mut tmp = self.items[id].clone();
+        if self.get_visual(&mut tmp)? {
+            let tint = ImmutableColor::new_rgb(tmp.color_red, tmp.color_green, tmp.color_blue);
+            if let Some(v) = tmp.visual.as_mut() {
+                v.tint = Some(tint);
+            }
+        }
+        self.items[id] = tmp;
+        Ok(())
+    }
+
+    /// zombie.inventory.types.InventoryContainer.load (after `super.load`): the container's id, the weight reduction, the
+    /// container's own load (its items replace the ones it had), then `synchWithVisual` again.
+    fn load_bag(
+        &mut self,
+        id: ItemId,
+        b: &mut ByteBuffer,
+        world_version: i32,
+    ) -> Result<(), String> {
+        let con = b.get_int()?;
+        let weight_reduction = b.get_int()?.clamp(0, 100);
+        let Kind::Bag(bag) = &mut self.items[id].kind else {
+            return Ok(());
+        };
+        bag.weight_reduction = weight_reduction;
+        let (c, capacity) = (bag.container, bag.capacity);
+        self.containers[c].items.clear();
+        self.containers[c].containing_item = Some(id);
+        self.containers[c].capacity = capacity;
+        self.containers[c].id = con;
+        self.container_load(c, b, world_version)?;
+        let script = self.scripts.item(self.items[id].script);
+        let mut tmp = self.items[id].clone();
+        self.synch_with_visual(&mut tmp, script)?;
+        self.items[id] = tmp;
+        Ok(())
     }
 
     /// zombie.inventory.InventoryItem.load (ByteBuffer, int)
@@ -653,7 +716,7 @@ impl World<'_> {
                 it.broken = it.condition <= 0;
             }
             if header.has_flags(8)? {
-                return Err(unported("InventoryItem.load ItemVisual"));
+                self.items[id].visual = Some(Visual::from_loaded(&ItemVisual::load(b)?));
             }
             if header.has_flags(16)? {
                 let mut c = [0.0f32; 4];
@@ -664,6 +727,7 @@ impl World<'_> {
                 let it = &mut self.items[id];
                 it.col = c;
                 it.custom_color = true;
+                self.set_visual_tint_from_item_colors(id)?;
             }
             if header.has_flags(32)? {
                 self.items[id].item_capacity = b.get_float()?;
@@ -754,6 +818,7 @@ impl World<'_> {
             // new Color(r, g, b): alpha 1, no clamping
             it.col = [r, g, bl, 1.0];
             it.custom_color = true;
+            self.set_visual_tint_from_item_colors(id)?;
         }
         if bits.has_flags(4096)? {
             self.items[id].worker = Some(read_string(b)?);
