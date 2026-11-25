@@ -1004,6 +1004,18 @@ fn luagame_matches_original() {
 }
 
 #[test]
+fn menudraw_matches_original() {
+    // luagame's menu, then one UIManager.render: the TextureDraws it queues (a fresh scratch cache dir, as luagame's)
+    let scratch = std::env::temp_dir().join("pz-oracle-hashes-menudraw");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check(
+        "menudraw",
+        &[scratch.to_str().expect("utf-8 path"), "shared", "client"],
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn loot_matches_original() {
     // the client's startup, shared + server Lua, the distribution merge events, then ItemPickerJava.Parse and its
     // tables (and the loot scenarios rolled over them); a fresh scratch cache dir, as luagame's

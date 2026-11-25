@@ -311,6 +311,8 @@ gl_agent() {
     || { echo "FAIL $1 (GlChecksAgent)"; fail=1; return 1; }
 }
 if sel luagame && gl_agent luagame; then jvm_agent="$HERE/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
+# menudraw: luagame's menu (same probe configuration and cut), then one UIManager.render: the TextureDraws it queues
+if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case menudraw MenuDrawProbe shared client; jvm_agent=; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")

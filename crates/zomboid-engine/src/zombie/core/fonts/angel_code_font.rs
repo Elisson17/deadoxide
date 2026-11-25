@@ -17,9 +17,10 @@ use crate::java::{self, StringTokenizer};
 use crate::zombie::util::string_utils;
 use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 
-/// zombie.core.fonts.AngelCodeFont.CharDef (without the texture `image`, always null without a renderer).
+/// zombie.core.fonts.AngelCodeFont.CharDef. `image` is null without a renderer (see `init_char_images`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharDef {
+    pub image: Option<crate::zombie::core::textures::texture::TextureRef>,
     pub dl_index: i16,
     pub height: i16,
     pub id: i32,
@@ -403,9 +404,157 @@ impl AngelCodeFont {
             .collect()
     }
 
+    /// What a renderer does to the font once its textures are READY: `Texture.getSharedTexture` of each page (and
+    /// of the font image) loaded the file, then `onStateChanged` runs CharDef.init for every character without an
+    /// image: a CharDefTexture named `<texture name>_<x>_<y>` on the page's TextureID, `setRegion(x + (int)(xStart *
+    /// widthHW), y + (int)(yStart * heightHW), width, height)` (a page is a whole image: xStart = yStart = 0). A page
+    /// whose file is missing keeps its characters without an image. Nothing calls this without a renderer.
+    pub fn init_char_images(&mut self, root: &std::path::Path) {
+        use crate::zombie::core::textures::texture::{
+            smallest_encompassing_power_of_two, PngSize, Texture,
+        };
+        let size = |file: &str| {
+            let mut png = PngSize::default();
+            png.read_size(&root.join(file));
+            (png.width > 0 && png.height > 0).then_some((png.width, png.height))
+        };
+        let pages: Vec<(i16, String, (i32, i32))> = self
+            .page_textures
+            .iter()
+            .filter_map(|(id, f)| size(f).map(|wh| (*id, f.clone(), wh)))
+            .collect();
+        let font_image = self
+            .font_image
+            .as_ref()
+            .and_then(|f| size(f).map(|wh| (f.clone(), wh)));
+        for def in self.chars.iter_mut().flatten() {
+            if def.image.is_some() {
+                continue;
+            }
+            let page = pages
+                .iter()
+                .find(|(id, _, _)| *id == def.page)
+                .map(|(_, f, wh)| (f.clone(), *wh))
+                .or_else(|| font_image.clone());
+            let Some((file, (w, h))) = page else {
+                continue;
+            };
+            let (whw, hhw) = (
+                smallest_encompassing_power_of_two(w),
+                smallest_encompassing_power_of_two(h),
+            );
+            // Texture(TextureID, String): the TextureID's size and share of the power of two
+            let mut t = Texture {
+                name: format!("{file}_{}_{}", def.x, def.y),
+                width: w,
+                height: h,
+                split_x: -1,
+                split_y: -1,
+                split_w: 0,
+                split_h: 0,
+                offset_x: 0,
+                offset_y: 0,
+                width_orig: 0,
+                height_orig: 0,
+                data_path: file,
+                ready: true,
+                x_start: 0.0,
+                y_start: 0.0,
+                x_end: w as f32 / whw as f32,
+                y_end: h as f32 / hhw as f32,
+                width_hw: whw,
+                height_hw: hhw,
+            };
+            // Texture.setRegion
+            let (x, y) = (i32::from(def.x), i32::from(def.y));
+            let (mut rw, mut rh) = (i32::from(def.width), i32::from(def.height));
+            if x >= 0 && x <= whw && y >= 0 && y <= hhw && rw > 0 && rh > 0 {
+                if rw + x > whw {
+                    rw = whw - x;
+                }
+                if rh > hhw {
+                    rh = hhw - y;
+                }
+                t.x_start = x as f32 / whw as f32;
+                t.y_start = y as f32 / hhw as f32;
+                t.x_end = (x + rw) as f32 / whw as f32;
+                t.y_end = (y + rh) as f32 / hhw as f32;
+                t.width = rw;
+                t.height = rh;
+            }
+            def.image = Some(std::rc::Rc::new(std::cell::RefCell::new(t)));
+        }
+    }
+
     /// `getWidth` of a Rust string (its UTF-16 units).
     pub fn get_width_str(&self, text: &str) -> i32 {
         self.get_width(&text.encode_utf16().collect::<Vec<u16>>())
+    }
+
+    /// zombie.core.fonts.AngelCodeFont.drawString(float x, float y, String, float r, g, b, a): the whole text at
+    /// scale 0 (`drawString(x, y, 0, text, r, g, b, a, 0, length - 1)`). The statics `xoff`/`yoff`/`curR..curA`
+    /// are the arguments here; `Texture.lr..la` (also set) are read by nothing the port queues. Display lists are
+    /// never on (`displayListCaching` is false).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_string(
+        &self,
+        sr: &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+        x: f32,
+        y: f32,
+        text: &[u16],
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) {
+        let xoff = x as i32;
+        let yoff = y as i32;
+        self.render(sr, text, (xoff, yoff), [r, g, b, a]);
+    }
+
+    /// zombie.core.fonts.AngelCodeFont.render(String, int start, int end) over the whole text, with
+    /// CharDef.draw at scale 0: each character's quad at `(int)(x + xoffset + xoff)`, `(int)(y + yoffset + yoff)`,
+    /// its texture `image` (null without a renderer).
+    fn render(
+        &self,
+        sr: &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+        text: &[u16],
+        (xoff, yoff): (i32, i32),
+        [r, g, b, a]: [f32; 4],
+    ) {
+        let mut x: f32 = 0.0;
+        let mut y: f32 = 0.0;
+        let mut last: Option<&CharDef> = None;
+        for &c in text {
+            let mut id = i32::from(c);
+            if id == 10 {
+                x = 0.0;
+                y += self.get_line_height() as f32;
+                continue;
+            }
+            if id as usize >= self.chars.len() {
+                id = 63;
+            }
+            let Some(Some(def)) = self.chars.get(id as usize) else {
+                continue;
+            };
+            if let Some(l) = last {
+                x += l.get_kerning(id) as f32;
+            }
+            last = Some(def);
+            sr.renderi(
+                def.image.as_ref(),
+                (x + f32::from(def.xoffset) + xoff as f32) as i32,
+                (y + f32::from(def.yoffset) + yoff as f32) as i32,
+                i32::from(def.width),
+                i32::from(def.height),
+                r,
+                g,
+                b,
+                a,
+            );
+            x += f32::from(def.xadvance);
+        }
     }
 }
 

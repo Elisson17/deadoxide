@@ -140,6 +140,8 @@ fn main() {
         }
         Some("luaboot") if a.len() >= 4 => luaload(Path::new(&a[2]), &a[3], &a[4..], true),
         Some("luagame") if a.len() >= 4 => luagame(Path::new(&a[2]), &a[3], &a[4..]),
+        Some("menudraw") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], false),
+        Some("menudraw-ready") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], true),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         Some("mapzone") if a.len() == 4 => {
             mapzone(Path::new(&a[2]), Path::new(&a[3]), false, false)
@@ -12113,7 +12115,7 @@ pub fn luaload(
     dirs: &[String],
     boot: bool,
 ) -> Result<String, String> {
-    luaload_after(root, cache_dir, dirs, boot, None)
+    luaload_after(root, cache_dir, dirs, boot, None, None)
 }
 
 /// LuaGameProbe on the port: the client's startup (zombie::game_window), then luaboot's LoadDirBase, boot events and
@@ -12121,7 +12123,71 @@ pub fn luaload(
 pub fn luagame(root: &Path, cache_dir: &str, dirs: &[String]) -> Result<String, String> {
     use zomboid_engine::zombie::game_window::ClientStartup;
     let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
-    luaload_after(root, cache_dir, dirs, true, Some(std::rc::Rc::new(startup)))
+    luaload_after(
+        root,
+        cache_dir,
+        dirs,
+        true,
+        Some(std::rc::Rc::new(startup)),
+        None,
+    )
+}
+
+/// MenuDrawProbe on the port: luagame's startup, cut and boot events, then UIManager.update's list moves and one
+/// UIManager.render, and the sprites it queued (the UI state's list, then the main one). `ready` (menudraw-ready, no
+/// Java side): as with a renderer, the textures asked for so far are loaded before the frame
+/// (Textures::finish_loading, the fonts' CharDef images), and each line ends with the texture's file.
+pub fn menudraw(
+    root: &Path,
+    cache_dir: &str,
+    dirs: &[String],
+    ready: bool,
+) -> Result<String, String> {
+    use zomboid_engine::zombie::game_window::ClientStartup;
+    let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+    luaload_after(
+        root,
+        cache_dir,
+        dirs,
+        true,
+        Some(std::rc::Rc::new(startup)),
+        Some(ready),
+    )
+}
+
+/// MenuDrawProbe.dump: one line per queued TextureDraw.
+fn menudraw_dump(
+    sb: &mut String,
+    list: &str,
+    s: &zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState,
+    ready: bool,
+) {
+    for i in 0..s.num_sprites {
+        let d = &s.sprite[i];
+        let name = d
+            .tex
+            .as_ref()
+            .map_or("-".to_string(), |t| t.borrow().name.clone());
+        let _ = write!(sb, "DRAW {list} {i} {} {name}", d.r#type.name());
+        for f in [
+            d.x0, d.x1, d.x2, d.x3, d.y0, d.y1, d.y2, d.y3, d.u0, d.u1, d.u2, d.u3, d.v0, d.v1,
+            d.v2, d.v3,
+        ] {
+            let _ = write!(sb, " {:x}", f.to_bits());
+        }
+        for c in [d.col0, d.col1, d.col2, d.col3, d.a, d.b, d.c, d.d] {
+            let _ = write!(sb, " {c:x}");
+        }
+        let _ = write!(sb, " {}", s.style[i].name());
+        if ready {
+            let path = d
+                .tex
+                .as_ref()
+                .map_or("-".to_string(), |t| t.borrow().data_path.clone());
+            let _ = write!(sb, " {path}");
+        }
+        sb.push('\n');
+    }
 }
 
 /// LootProbe on the port: the client's startup and the Lua state as luagame builds them, LoadDirBase of shared and
@@ -12657,6 +12723,7 @@ fn luaload_after(
     dirs: &[String],
     boot: bool,
     startup: Option<std::rc::Rc<zomboid_engine::zombie::game_window::ClientStartup>>,
+    frame: Option<bool>,
 ) -> Result<String, String> {
     use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
@@ -12881,6 +12948,45 @@ fn luaload_after(
     } else {
         None
     };
+    if let Some(ready) = frame {
+        if ready {
+            if let Some(c) = lm.statics.state.client.borrow().as_ref() {
+                c.textures.borrow_mut().finish_loading();
+            }
+            let tm = zomboid_engine::zombie::lua::exposed_methods::singleton(
+                &lm.statics,
+                zomboid_engine::zombie::lua::exposer::class_named("zombie.ui.TextManager"),
+            );
+            if let zomboid_engine::se::krka::kahlua::vm::object::Object::Userdata(u) = tm {
+                if let Some(t) = u
+                    .as_any()
+                    .downcast_ref::<zomboid_engine::zombie::lua::exposed_client::TextManagerObject>(
+                ) {
+                    t.0.borrow().init_char_images(root);
+                }
+            }
+        }
+        // UIManager.update's first lines (the rest reads the mouse, the keyboard and the wall clock)
+        {
+            let mut m = lm.statics.state.ui_manager.borrow_mut();
+            let to_remove = std::mem::take(&mut m.to_remove);
+            m.ui.retain(|u| !to_remove.iter().any(|r| Rc::ptr_eq(r, u)));
+            let to_add = std::mem::take(&mut m.to_add);
+            m.ui.extend(to_add);
+        }
+        let env = lm.env.clone();
+        zomboid_engine::zombie::lua::exposed_ui::ui_manager_render(
+            &lm.statics,
+            &env,
+            &mut lm.thread,
+        )
+        .map_err(|e| format!("UIManager.render: {e:?}"))?;
+        let sr = lm.statics.state.sprite_renderer.borrow();
+        let mut sb = String::new();
+        menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, ready);
+        menudraw_dump(&mut sb, "main", &sr.populating.main, ready);
+        return Ok(sb);
+    }
     for line in &lm.loader.borrow().log {
         eprintln!("LOG {line}");
     }

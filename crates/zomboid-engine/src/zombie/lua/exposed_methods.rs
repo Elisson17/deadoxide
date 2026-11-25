@@ -87,6 +87,8 @@ pub struct State {
     pub survivor_desc_id_count: std::cell::Cell<i32>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
+    /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).
+    pub sprite_renderer: RefCell<crate::zombie::core::sprite_renderer::SpriteRenderer>,
     /// The AngelCodeFont objects handed to Lua, by font.
     pub fonts: RefCell<
         Vec<(

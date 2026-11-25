@@ -1,4 +1,5 @@
 mod render;
+mod uidraw;
 use anyhow::{bail, Result};
 use std::path::PathBuf;
 
@@ -321,6 +322,21 @@ fn main() -> Result<()> {
             enc.write_header()?.write_image_data(&out)?;
             println!("{} -> {} ({tw}x{th})", a[3], a[4]);
             Ok(())
+        }
+        "uidraw" => {
+            // uidraw <list> <out.png> <width> <height>: the first argument is the list (not the game root)
+            let a: Vec<String> = std::env::args().collect();
+            let num = |i: usize| -> Result<usize> {
+                Ok(a.get(i)
+                    .ok_or_else(|| anyhow::anyhow!("usage: uidraw <list> <out.png> <w> <h>"))?
+                    .parse()?)
+            };
+            uidraw::run(
+                &root,
+                std::path::Path::new(a.get(3).map_or("", String::as_str)),
+                num(4)?,
+                num(5)?,
+            )
         }
         "imgdiff" => {
             // imgdiff <game.png> <port.png>: mean abs luma diff on a 4x box-downsampled image, with a best-shift search.

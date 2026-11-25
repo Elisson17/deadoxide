@@ -1,6 +1,7 @@
 //! The exposed zombie.ui.UIElement and zombie.ui.UIManager: the Java side of the Lua UI (ISUIElement's
-//! `javaObject`), over `zombie::ui::ui_element` and `zombie::ui::ui_manager`. Drawing (Draw*, stencils, outlines)
-//! and input only run from UIManager.render/update, which no headless state runs: not ported.
+//! `javaObject`), over `zombie::ui::ui_element` and `zombie::ui::ui_manager`. Drawing: UIManager.render and
+//! UIElement.render with the Draw* methods the main menu's first frame reaches (see `ui_manager_render`); stencils,
+//! outlines and input are not ported.
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -893,6 +894,358 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 "not ported: UIElement.getUIName of an element without a name (its identity hash)",
             )))
         },
+        // ---- drawing (UIManager.render's frame) ----
+        // DrawTextureScaledColor(Texture, Double x, y, width, height, r, g, b, a) = DrawTextureScaledCol
+        "DrawTextureScaledColor" | "DrawTextureScaledCol" => |s, _, cf, n| {
+            want_args(n, true, 9)?;
+            let tex = texture_arg(cf, 1)?;
+            let v: Vec<f64> = (2..10)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            draw_texture_scaled_col(
+                s,
+                &u,
+                tex,
+                [v[0], v[1], v[2], v[3]],
+                [v[4], v[5], v[6], v[7]],
+            )?;
+            Ok(0)
+        },
+        // DrawTextureColor(Texture, double x, y, r, g, b, a): DrawTextureCol with tempcol
+        "DrawTextureColor" => |s, _, cf, n| {
+            want_args(n, true, 7)?;
+            let tex = texture_arg(cf, 1)?;
+            let v: Vec<f64> = (2..8)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            let col = [v[2] as f32, v[3] as f32, v[4] as f32, v[5] as f32];
+            draw_texture_col(s, &u, tex, (v[0], v[1]), col)?;
+            Ok(0)
+        },
+        // DrawText(UIFont, String, double x, y, r, g, b, alpha) (the other overloads are not ported)
+        "DrawText" => |s, _, cf, n| {
+            if n != 9 {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.DrawText without a UIFont",
+                )));
+            }
+            let font = super::exposed_game::font_arg(cf, 1)?;
+            let text = text_arg(cf, 2)?;
+            let v: Vec<f64> = (3..9)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            draw_text(
+                s,
+                &u,
+                font,
+                text.as_deref(),
+                (v[0], v[1]),
+                [v[2], v[3], v[4], v[5]],
+            )?;
+            Ok(0)
+        },
+        // DrawTextCentre(UIFont, String, double x, y, r, g, b, alpha) (the other overloads are not ported)
+        "DrawTextCentre" => |s, _, cf, n| {
+            if n != 9 {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.DrawTextCentre without a UIFont",
+                )));
+            }
+            let font = super::exposed_game::font_arg(cf, 1)?;
+            let text = text_arg(cf, 2)?;
+            let v: Vec<f64> = (3..9)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            let e = ui_element(&u).ok_or_else(npe)?;
+            let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
+            let (xs, ys) = {
+                let m = e.0.borrow();
+                (m.x_scroll, m.y_scroll)
+            };
+            with_text_manager(s, |tm, sr| {
+                tm.draw_string_centre(
+                    sr,
+                    font,
+                    (v[0] + ax + xs, v[1] + ay + ys),
+                    text.as_deref(),
+                    [v[2], v[3], v[4], v[5]],
+                )
+            })?;
+            Ok(0)
+        },
         _ => return None,
     })
+}
+
+/// A Texture parameter: null for nil.
+fn texture_arg(
+    cf: &FrameRef,
+    i: i32,
+) -> Result<Option<crate::zombie::core::textures::texture::TextureRef>, Fail> {
+    match cf.get(i) {
+        Object::Nil => Ok(None),
+        Object::Userdata(u) => match u
+            .as_any()
+            .downcast_ref::<super::exposed_game::TextureObject>()
+        {
+            Some(t) => Ok(Some(t.0.clone())),
+            None => Err(type_error("Texture", &Object::Userdata(u.clone()))),
+        },
+        o => Err(type_error("Texture", &o)),
+    }
+}
+
+/// A String parameter as Java's UTF-16 text (null for nil).
+fn text_arg(cf: &FrameRef, i: i32) -> Result<Option<Rc<[u16]>>, Fail> {
+    match cf.get(i) {
+        Object::Nil => Ok(None),
+        Object::String(s) => Ok(Some(s)),
+        o => Err(type_error("String", &o)),
+    }
+}
+
+/// Runs `f` with TextManager.instance and SpriteRenderer.instance; a ported TextManager error is the Java exception.
+fn with_text_manager(
+    s: &Rc<JavaStatics>,
+    f: impl FnOnce(
+        &crate::zombie::ui::text_manager::TextManager,
+        &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+    ) -> Result<(), String>,
+) -> Result<(), Fail> {
+    let o = super::exposed_methods::singleton(s, class_named("zombie.ui.TextManager"));
+    let Object::Userdata(u) = o else {
+        return Err(npe());
+    };
+    let tm = u
+        .as_any()
+        .downcast_ref::<super::exposed_client::TextManagerObject>()
+        .ok_or_else(npe)?;
+    let r = f(&tm.0.borrow(), &mut s.state.sprite_renderer.borrow_mut());
+    r.map_err(|m| {
+        if m == "java.lang.NullPointerException" {
+            npe()
+        } else {
+            Fail::Lua(Throwable::runtime(m))
+        }
+    })
+}
+
+/// zombie.ui.UIElement.DrawTextureScaledCol: a visible element queues `renderi` at its absolute position plus the
+/// scroll (ints), unless the top is above the screen by more than the height or below 4096.
+fn draw_texture_scaled_col(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
+    [x, y, width, height]: [f64; 4],
+    [r, g, b, a]: [f64; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    if !e.0.borrow().visible {
+        return Ok(());
+    }
+    let dx = x + ue::get_absolute_x(e);
+    let dy = y + ue::get_absolute_y(e);
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    let top = (dy + ys) as i32;
+    // `!(top + height < 0.0)`: a NaN height draws, as in Java
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(f64::from(top) + height < 0.0) && top <= 4096 {
+        s.state.sprite_renderer.borrow_mut().renderi(
+            tex.as_ref(),
+            (dx + xs) as i32,
+            (dy + ys) as i32,
+            width as i32,
+            height as i32,
+            r as f32,
+            g as f32,
+            b as f32,
+            a as f32,
+        );
+    }
+    Ok(())
+}
+
+/// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's offset and size (getWidth and
+/// getHeight, which read a file texture's size when it is not loaded); a null texture is 0 by 0.
+fn draw_texture_col(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
+    (x, y): (f64, f64),
+    [r, g, b, a]: [f32; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    if !e.0.borrow().visible {
+        return Ok(());
+    }
+    let mut dx = x + ue::get_absolute_x(e);
+    let mut dy = y + ue::get_absolute_y(e);
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    let (mut wid, mut hei) = (0, 0);
+    if let Some(t) = &tex {
+        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+        let mut textures = client.textures.borrow_mut();
+        let root = textures.root().to_path_buf();
+        let mut t = t.borrow_mut();
+        dx += f64::from(t.offset_x);
+        dy += f64::from(t.offset_y);
+        wid = t.get_width(&root, &mut textures.png_size);
+        hei = t.get_height(&root, &mut textures.png_size);
+    }
+    let top = (dy + ys) as i32;
+    if top + hei >= 0 && top <= 4096 {
+        s.state.sprite_renderer.borrow_mut().renderi(
+            tex.as_ref(),
+            (dx + xs) as i32,
+            (dy + ys) as i32,
+            wid,
+            hei,
+            r,
+            g,
+            b,
+            a,
+        );
+    }
+    Ok(())
+}
+
+/// zombie.ui.UIElement.DrawText(UIFont, String, double x, y, r, g, b, alpha): a non-null text whose top is on the
+/// screen (with 100 to spare) goes to TextManager.DrawString at the absolute position plus the scroll.
+fn draw_text(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    font: Option<crate::zombie::ui::ui_font::UIFont>,
+    text: Option<&[u16]>,
+    (x, y): (f64, f64),
+    rgba: [f64; 4],
+) -> Result<(), Fail> {
+    let Some(text) = text else {
+        return Ok(());
+    };
+    let e = ui_element(u).ok_or_else(npe)?;
+    let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    let top = (y + ay + ys) as i32;
+    if top + 100 >= 0 && top <= 4096 {
+        with_text_manager(s, |tm, sr| {
+            tm.draw_string(sr, font, (x + ax + xs, y + ay + ys), Some(text), rgba)
+        })?;
+    }
+    Ok(())
+}
+
+/// zombie.ui.UIElement.render: an enabled, visible element that its parent does not clip runs its table's
+/// `prerender`, its children, then `render` (protected calls: an error stays in the thread's pcall). Core.debug is
+/// false, so the outline is never drawn.
+pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let (enabled, visible, y, height, table, parent) = {
+        let m = e.0.borrow();
+        (
+            m.enabled,
+            m.visible,
+            m.y,
+            m.height,
+            m.table.clone(),
+            m.parent(),
+        )
+    };
+    if !enabled || !visible {
+        return Ok(());
+    }
+    if let Some(p) = parent.as_ref().and_then(ui_element) {
+        let (max_draw_height, clipped, p_height) = {
+            let m = p.0.borrow();
+            (m.max_draw_height, m.render_clipped_children, m.height)
+        };
+        if max_draw_height != -1 && f64::from(max_draw_height) <= y {
+            return Ok(());
+        }
+        if !clipped {
+            let parent_abs_y = ue::get_absolute_y(p);
+            let abs_y = ue::get_absolute_y(e);
+            if abs_y + f64::from(height) <= parent_abs_y
+                || abs_y >= parent_abs_y + f64::from(p_height)
+            {
+                return Ok(());
+            }
+        }
+    }
+    let t = table.clone().map_or(Object::Nil, Object::Table);
+    if table.is_some() {
+        let prerender = tableget(&table, "prerender")?;
+        if !prerender.is_nil() {
+            call_void(thread, &prerender, std::slice::from_ref(&t))?;
+        }
+    }
+    let mut i = 0;
+    loop {
+        let child = e.0.borrow().controls.get(i).cloned();
+        let Some(c) = child else {
+            break;
+        };
+        render(thread, &c)?;
+        i += 1;
+    }
+    if table.is_some() {
+        let render = tableget(&table, "render")?;
+        if !render.is_nil() {
+            call_void(thread, &render, std::slice::from_ref(&t))?;
+        }
+    }
+    Ok(())
+}
+
+/// zombie.ui.UIManager.render, the frame of a main-menu state: `useUiFbo` is false (so `glBlendFunc`), the wall
+/// clock is not read (`uiRenderIntervalMS`, UITransition.UpdateAll: their transitions keep elapsed 0, see
+/// zombie::ui::ui_transition), `stencilLevel` and the `black.png` lookup are not ported (no draw reads them here),
+/// OnPreUIDraw, the elements of `UI` (TutorialManager.stealControl is false), OnPostUIDraw. Not reached here and not
+/// ported: the fade overlays (no camera character, no player), the tooltip (null) and the paused message (no
+/// SpeedControls).
+pub fn ui_manager_render(
+    s: &Rc<JavaStatics>,
+    env: &TableRef,
+    thread: &mut KahluaThread,
+) -> Result<(), Fail> {
+    {
+        let mut sr = s.state.sprite_renderer.borrow_mut();
+        sr.indie_enable_blend();
+        sr.indie_gl_blend_func(770, 771);
+        sr.indie_disable_depth_test();
+    }
+    s.events
+        .trigger_event("OnPreUIDraw", env, thread, &[])
+        .map_err(Fail::Lua)?;
+    let mut i = 0;
+    loop {
+        let element = ui_manager(s).borrow().ui.get(i).cloned();
+        let Some(el) = element else {
+            break;
+        };
+        let draw = ui_element(&el).map(|e| {
+            let m = e.0.borrow();
+            !m.follow_game_world && m.default_draw
+        });
+        if draw == Some(true) {
+            render(thread, &el)?;
+        }
+        i += 1;
+    }
+    s.events
+        .trigger_event("OnPostUIDraw", env, thread, &[])
+        .map_err(Fail::Lua)?;
+    Ok(())
 }
