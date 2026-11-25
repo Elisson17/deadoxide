@@ -318,6 +318,39 @@ impl TextManager {
         Ok(w)
     }
 
+    /// Every font's AngelCodeFont.init_char_images (a renderer's texture loads): the enum fonts and the others.
+    pub fn init_char_images(&self, root: &std::path::Path) {
+        let named = [
+            &self.font,
+            &self.font2,
+            &self.font3,
+            &self.font4,
+            &self.main1,
+            &self.main2,
+            &self.zombiefontcredits1,
+            &self.zombiefontcredits2,
+            &self.zombienew1,
+            &self.zombienew2,
+            &self.zombienew3,
+            &self.zomboid_dialogue,
+            &self.codetext,
+            &self.code_small,
+            &self.code_medium,
+            &self.code_large,
+            &self.debug_console,
+            &self.intro,
+            &self.handwritten,
+        ];
+        for f in named
+            .into_iter()
+            .chain(self.normal.iter())
+            .chain(self.enum_to_font.iter())
+            .flatten()
+        {
+            f.borrow_mut().init_char_images(root);
+        }
+    }
+
     /// zombie.ui.TextManager.DrawString(UIFont, double x, double y, String, double r, g, b, a): the font's
     /// drawString with every argument cast to float. `Err` is the NullPointerException of a missing font or string.
     pub fn draw_string(

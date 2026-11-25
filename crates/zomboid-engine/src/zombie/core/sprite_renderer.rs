@@ -7,6 +7,7 @@
 //! GenericSpriteRenderState (null / -1 until the world renderer sets them), the FBO styles (UIManager.useUiFbo is
 //! false here), the player cameras of SpriteRenderState.
 use super::color::color_to_abgr;
+use super::textures::texture::TextureRef;
 use super::textures::texture_draw::TextureDraw;
 
 /// The Style a queued sprite carries (zombie.core.Styles.*; only TransparentStyle so far).
@@ -45,11 +46,12 @@ impl GenericSpriteRenderState {
     }
 
     /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, float x, y, width, height, r, g, b, a, Consumer)
-    /// with a null texture and modifier (a texture that is not ready queues nothing, and none is ready in the port),
-    /// on the branch without cutaways or wall shader.
+    /// with a null modifier (a texture that is not ready queues nothing), on the branch without cutaways or wall
+    /// shader.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
+        tex: Option<&TextureRef>,
         x: f32,
         y: f32,
         width: f32,
@@ -59,6 +61,9 @@ impl GenericSpriteRenderState {
         b: f32,
         a: f32,
     ) {
+        if tex.is_some_and(|t| !t.borrow().ready) {
+            return;
+        }
         if a != 0.0 {
             self.check_sprite_slots();
             let n = self.num_sprites;
@@ -66,7 +71,7 @@ impl GenericSpriteRenderState {
             let col0 = color_to_abgr(r, g, b, a);
             let x2 = x + width;
             let y2 = y + height;
-            self.sprite[n].create(x, y, x2, y, x2, y2, x, y2, col0, col0, col0, col0);
+            self.sprite[n].create(tex, x, y, x2, y, x2, y2, x, y2, col0, col0, col0, col0);
             self.style[n] = self.default_style;
             self.num_sprites += 1;
         }
@@ -186,10 +191,11 @@ impl Default for SpriteRenderer {
 
 impl SpriteRenderer {
     /// zombie.core.SpriteRenderer.renderi(Texture, int x, y, width, height, float r, g, b, a, Consumer) with a null
-    /// texture and modifier.
+    /// modifier.
     #[allow(clippy::too_many_arguments)]
     pub fn renderi(
         &mut self,
+        tex: Option<&TextureRef>,
         x: i32,
         y: i32,
         width: i32,
@@ -200,6 +206,7 @@ impl SpriteRenderer {
         a: f32,
     ) {
         self.populating.get_active_state().render(
+            tex,
             x as f32,
             y as f32,
             width as f32,

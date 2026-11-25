@@ -981,18 +981,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
-/// A Texture parameter: null for nil, else a Texture (whether it would draw: none is ready in the port, so only a
-/// null one queues a sprite).
-fn texture_arg(cf: &FrameRef, i: i32) -> Result<Option<()>, Fail> {
+/// A Texture parameter: null for nil.
+fn texture_arg(
+    cf: &FrameRef,
+    i: i32,
+) -> Result<Option<crate::zombie::core::textures::texture::TextureRef>, Fail> {
     match cf.get(i) {
         Object::Nil => Ok(None),
-        Object::Userdata(u)
-            if u.as_any()
-                .downcast_ref::<super::exposed_game::TextureObject>()
-                .is_some() =>
+        Object::Userdata(u) => match u
+            .as_any()
+            .downcast_ref::<super::exposed_game::TextureObject>()
         {
-            Ok(Some(()))
-        }
+            Some(t) => Ok(Some(t.0.clone())),
+            None => Err(type_error("Texture", &Object::Userdata(u.clone()))),
+        },
         o => Err(type_error("Texture", &o)),
     }
 }
@@ -1037,7 +1039,7 @@ fn with_text_manager(
 fn draw_texture_scaled_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
-    tex: Option<()>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
     [x, y, width, height]: [f64; 4],
     [r, g, b, a]: [f64; 4],
 ) -> Result<(), Fail> {
@@ -1054,8 +1056,9 @@ fn draw_texture_scaled_col(
     let top = (dy + ys) as i32;
     // `!(top + height < 0.0)`: a NaN height draws, as in Java
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    if !(f64::from(top) + height < 0.0) && top <= 4096 && tex.is_none() {
+    if !(f64::from(top) + height < 0.0) && top <= 4096 {
         s.state.sprite_renderer.borrow_mut().renderi(
+            tex.as_ref(),
             (dx + xs) as i32,
             (dy + ys) as i32,
             width as i32,
@@ -1069,12 +1072,12 @@ fn draw_texture_scaled_col(
     Ok(())
 }
 
-/// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's size and offset (a null texture:
-/// 0 by 0).
+/// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's offset and size (getWidth and
+/// getHeight, which read a file texture's size when it is not loaded); a null texture is 0 by 0.
 fn draw_texture_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
-    tex: Option<()>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
     (x, y): (f64, f64),
     [r, g, b, a]: [f32; 4],
 ) -> Result<(), Fail> {
@@ -1082,20 +1085,27 @@ fn draw_texture_col(
     if !e.0.borrow().visible {
         return Ok(());
     }
-    // a non-null texture is never ready: SpriteRenderer queues nothing for it (its offset and size are not read)
-    if tex.is_some() {
-        return Ok(());
-    }
-    let dx = x + ue::get_absolute_x(e);
-    let dy = y + ue::get_absolute_y(e);
+    let mut dx = x + ue::get_absolute_x(e);
+    let mut dy = y + ue::get_absolute_y(e);
     let (xs, ys) = {
         let m = e.0.borrow();
         (m.x_scroll, m.y_scroll)
     };
-    let (wid, hei) = (0, 0);
+    let (mut wid, mut hei) = (0, 0);
+    if let Some(t) = &tex {
+        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+        let mut textures = client.textures.borrow_mut();
+        let root = textures.root().to_path_buf();
+        let mut t = t.borrow_mut();
+        dx += f64::from(t.offset_x);
+        dy += f64::from(t.offset_y);
+        wid = t.get_width(&root, &mut textures.png_size);
+        hei = t.get_height(&root, &mut textures.png_size);
+    }
     let top = (dy + ys) as i32;
     if top + hei >= 0 && top <= 4096 {
         s.state.sprite_renderer.borrow_mut().renderi(
+            tex.as_ref(),
             (dx + xs) as i32,
             (dy + ys) as i32,
             wid,

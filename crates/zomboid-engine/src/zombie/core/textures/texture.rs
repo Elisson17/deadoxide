@@ -180,7 +180,7 @@ pub fn texture_pack_sub_textures(
 }
 
 /// zombie.core.textures.Texture, the fields a texture without pixels has.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Texture {
     /// Texture.name: the sub-texture's name, or the file's path
     pub name: String,
@@ -196,6 +196,17 @@ pub struct Texture {
     pub height_orig: i32,
     /// The path of its TextureID (`dataid.getPath()`): "@pack@/<pack>/<page>", or the file
     pub data_path: String,
+    /// Whether its asset is READY (`isReady()`): never without a renderer; `Textures::finish_loading` stands for the
+    /// render thread's loads.
+    pub ready: bool,
+    /// xStart, yStart, xEnd, yEnd: its region of the TextureID (UVs)
+    pub x_start: f32,
+    pub y_start: f32,
+    pub x_end: f32,
+    pub y_end: f32,
+    /// TextureID.widthHw / heightHw (the smallest power of two around the image), once loaded
+    pub width_hw: i32,
+    pub height_hw: i32,
 }
 
 pub type TextureRef = Rc<RefCell<Texture>>;
@@ -247,6 +258,13 @@ impl Texture {
             width_orig: sub.info.fx,
             height_orig: sub.info.fy,
             data_path: format!("@pack@/{}/{}", sub.pack_name, sub.page_name),
+            ready: false,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: 0,
+            height_hw: 0,
         }
     }
 
@@ -265,6 +283,13 @@ impl Texture {
             width_orig: 0,
             height_orig: 0,
             data_path: path.to_string(),
+            ready: false,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: 0,
+            height_hw: 0,
         }
     }
 
@@ -352,6 +377,38 @@ impl Textures {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What the render thread's TextureAssetManager does for every file texture asked for so far before the frame a
+    /// host draws: the image loads (ImageData: its size, widthHw/heightHw the smallest encompassing powers of two),
+    /// then Texture.onBeforeReady (an unsplit texture takes the image's size, xEnd/yEnd its share of the power of
+    /// two) and READY. A missing or unreadable file stays not ready. Pack sub-textures are not loaded yet (they stay
+    /// not ready). Nothing calls this without a renderer.
+    pub fn finish_loading(&mut self) {
+        let root = self.root.clone();
+        for t in self
+            .shared
+            .values()
+            .chain(self.assets.values())
+            .chain(self.bucket.values())
+        {
+            let mut t = t.borrow_mut();
+            if t.ready || t.split_x != -1 || t.data_path.starts_with("@pack@/") {
+                continue;
+            }
+            let mut png = PngSize::default();
+            png.read_size(&root.join(&t.data_path));
+            if png.width <= 0 || png.height <= 0 {
+                continue;
+            }
+            t.width_hw = smallest_encompassing_power_of_two(png.width);
+            t.height_hw = smallest_encompassing_power_of_two(png.height);
+            t.width = png.width;
+            t.height = png.height;
+            t.x_end = t.width as f32 / t.width_hw as f32;
+            t.y_end = t.height as f32 / t.height_hw as f32;
+            t.ready = true;
+        }
     }
 
     /// zombie.GameWindow.LoadTexturePack(String, int): FileSystem.mountTexturePack of `media/texturepacks/<pack>.pack`
@@ -452,4 +509,13 @@ impl Textures {
         self.shared.insert(name.to_string(), t.clone());
         Some(t)
     }
+}
+
+/// zombie.core.math.PZMath.smallestEncompassingPowerOfTwo
+pub fn smallest_encompassing_power_of_two(n: i32) -> i32 {
+    let mut p = 1;
+    while p < n {
+        p <<= 1;
+    }
+    p
 }

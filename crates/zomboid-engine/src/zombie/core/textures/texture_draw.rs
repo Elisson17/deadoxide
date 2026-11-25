@@ -1,8 +1,8 @@
 //! zombie.core.textures.TextureDraw: one queued draw of the sprite renderer (a quad, or a GL state change).
 //!
-//! Only what UIManager.render reaches without a renderer is ported: the untextured quad (`tex == null`: no texture is
-//! ever ready in the port, see GenericSpriteRenderState.render) and the GL state entries GLState emits. The other
-//! types, the second and third textures, the z/chunkDepth statics (always 0 here) and `postRender` are not ported.
+//! Only what UIManager.render reaches is ported: the quad (untextured, or with a ready texture) and the GL state
+//! entries GLState emits. The other types, the second and third textures, `flipped` from the texture (`Texture.flip`
+//! is not in the port's Texture: false), the z/chunkDepth statics (always 0 here) and `postRender` are not ported.
 
 /// zombie.core.textures.TextureDraw.Type (the constants the port queues; the enum has many more).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,6 +30,7 @@ impl Type {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextureDraw {
     pub r#type: Type,
+    pub tex: Option<super::texture::TextureRef>,
     pub flipped: bool,
     pub a: i32,
     pub b: i32,
@@ -63,6 +64,7 @@ impl TextureDraw {
     pub fn reset(&mut self) {
         self.r#type = Type::GlDraw;
         self.flipped = false;
+        self.tex = None;
         self.col0 = -1;
         self.col1 = -1;
         self.col2 = -1;
@@ -78,11 +80,13 @@ impl TextureDraw {
         self.y3 = -1.0;
     }
 
-    /// zombie.core.textures.TextureDraw.Create(TextureDraw, Texture, x1..y4, int c1..c4, Consumer) with a null
-    /// texture and no modifier: the default UVs (0,0) (1,0) (1,1) (0,1), then the 22-argument Create.
+    /// zombie.core.textures.TextureDraw.Create(TextureDraw, Texture, x1..y4, int c1..c4, Consumer) with no
+    /// modifier: the default UVs (0,0) (1,0) (1,1) (0,1), or the texture's xStart/yStart/xEnd/yEnd, then the
+    /// 22-argument Create.
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         &mut self,
+        tex: Option<&super::texture::TextureRef>,
         x0: f32,
         y0: f32,
         x1: f32,
@@ -109,14 +113,23 @@ impl TextureDraw {
         self.col1 = c1;
         self.col2 = c2;
         self.col3 = c3;
-        self.u0 = 0.0;
-        self.u1 = 1.0;
-        self.u2 = 1.0;
-        self.u3 = 0.0;
-        self.v0 = 0.0;
-        self.v1 = 0.0;
-        self.v2 = 1.0;
-        self.v3 = 1.0;
+        let (mut u0, mut v0, mut u1, mut v1, mut u2, mut v2, mut u3, mut v3) =
+            (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0);
+        if let Some(t) = tex {
+            let t = t.borrow();
+            (u0, v0, u1, v1, u2, v2, u3, v3) = (
+                t.x_start, t.y_start, t.x_end, t.y_start, t.x_end, t.y_end, t.x_start, t.y_end,
+            );
+        }
+        self.tex = tex.cloned();
+        self.u0 = u0;
+        self.u1 = u1;
+        self.u2 = u2;
+        self.u3 = u3;
+        self.v0 = v0;
+        self.v1 = v1;
+        self.v2 = v2;
+        self.v3 = v3;
     }
 
     /// zombie.core.textures.TextureDraw.glEnable
