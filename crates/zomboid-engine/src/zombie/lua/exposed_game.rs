@@ -716,6 +716,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             string_arg(cf, 1)?;
             ret(cf, Object::Nil)
         },
+        // ---- DummySoundManager: SoundManager.instance of a client without sound (UI sounds do nothing) ----
+        ("zombie.DummySoundManager", "playUISound") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            string_arg(cf, 1)?;
+            ret(cf, Object::Number(0.0))
+        },
+        ("zombie.DummySoundManager", "isPlayingUISound") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            ret(cf, Object::Boolean(false))
+        },
+        ("zombie.DummySoundManager", "stopUISound") => |_, _, _, n| {
+            want_args(n, true, 1)?;
+            Ok(0)
+        },
         // ---- TextManager: the fonts of TextManager.Init (none before it: the NullPointerException) ----
         ("zombie.ui.TextManager", "getFontFromEnum") => |s, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1102,6 +1116,20 @@ fn string_list(items: &[String]) -> Object {
     Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(
         RefCell::new(items.iter().map(|s| Object::str(s)).collect()),
     )))
+}
+
+/// SoundManager.instance: GameWindow.mainThreadInit's `new DummySoundManager()` (Core.soundDisabled) in a client
+/// whose startup ran, else null (the original's default SoundManager is not ported).
+pub fn sound_manager(s: &Rc<JavaStatics>) -> Object {
+    if s.state.client.borrow().is_none() {
+        return Object::Nil;
+    }
+    s.singleton("zombie.SoundManager", || {
+        Object::Userdata(Rc::new(super::exposer::JavaObject {
+            class: class_named("zombie.DummySoundManager"),
+            id: "",
+        }))
+    })
 }
 
 /// BaseSoundBank.instance: GameWindow.mainThreadInit's `new DummySoundBank()` (Core.soundDisabled) in a client

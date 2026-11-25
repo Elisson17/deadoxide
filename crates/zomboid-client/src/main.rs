@@ -601,7 +601,17 @@ fn main() -> anyhow::Result<()> {
                 .to_string_lossy()
                 .into_owned()
         });
-        return menu::run(&root, &cache, arg("--shot").as_deref());
+        let point = |k: &str| {
+            let i = a.iter().position(|s| s == k)?;
+            Some((a.get(i + 1)?.parse().ok()?, a.get(i + 2)?.parse().ok()?))
+        };
+        return menu::run(
+            &root,
+            &cache,
+            arg("--shot").as_deref(),
+            point("--hover"),
+            point("--click"),
+        );
     }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
     let saved = a

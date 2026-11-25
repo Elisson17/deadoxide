@@ -80,6 +80,11 @@ pub struct UIElement {
     pub want_key_events: bool,
     pub want_extra_mouse_events: bool,
     pub force_cursor_visible: bool,
+    /// `clicked`, `clickX`, `clickY`, `leftDownTime`: the last left press (onMouseDown's double-click test)
+    pub clicked: bool,
+    pub click_x: f64,
+    pub click_y: f64,
+    pub left_down_time: i64,
 }
 
 impl UIElement {
@@ -124,6 +129,10 @@ impl UIElement {
             want_key_events: false,
             want_extra_mouse_events: false,
             force_cursor_visible: false,
+            clicked: false,
+            click_x: 0.0,
+            click_y: 0.0,
+            left_down_time: 0,
         }
     }
 

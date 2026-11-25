@@ -1,7 +1,10 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png]`: the ported main menu in a window. Each
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y]]`: the ported main
+//! menu in a window. Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
-//! screen and shows the image scaled to the window. `--shot` writes the first frame and exits (no window).
+//! screen and shows the image scaled to the window. `--shot` writes a frame and exits (no window): the first one, or
+//! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
+//! release frames, then one more), in frame pixels.
 use std::sync::Arc;
 
 use winit::{
@@ -43,12 +46,29 @@ struct App {
     session: MenuSession,
     cache: ImageCache,
     live: Option<Live>,
+    /// The cursor in frame pixels and the button states (winit's left, right, middle, back, forward)
+    cursor: (i32, i32),
+    buttons: [bool; 8],
+    start: std::time::Instant,
+    /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
+    last_tick_ms: i64,
 }
 
 impl App {
-    /// One port frame as RGBA8.
+    /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
+    /// UIManager.update's doTick).
     fn frame(&mut self) -> anyhow::Result<Vec<u8>> {
-        let state = self.session.frame().map_err(|e| anyhow::anyhow!(e))?;
+        let now = self.start.elapsed().as_millis() as i64;
+        let do_tick = now - self.last_tick_ms >= 100;
+        if do_tick {
+            self.last_tick_ms = now;
+        }
+        self.session
+            .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
+        let state = self
+            .session
+            .frame(do_tick)
+            .map_err(|e| anyhow::anyhow!(e))?;
         Ok(rasterize(&state, W as usize, H as usize, &mut self.cache))
     }
 }
@@ -200,6 +220,27 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(l) = &self.live {
+                    let sz = l.window.inner_size();
+                    self.cursor = (
+                        (position.x * f64::from(W) / f64::from(sz.width.max(1))) as i32,
+                        (position.y * f64::from(H) / f64::from(sz.height.max(1))) as i32,
+                    );
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                use winit::event::MouseButton as B;
+                let i = match button {
+                    B::Left => 0,
+                    B::Right => 1,
+                    B::Middle => 2,
+                    B::Back => 3,
+                    B::Forward => 4,
+                    B::Other(n) => usize::from(n).min(7),
+                };
+                self.buttons[i] = state.is_pressed();
+            }
             WindowEvent::Resized(sz) => {
                 if let Some(l) = &mut self.live {
                     l.config.width = sz.width.max(1);
@@ -271,7 +312,13 @@ impl ApplicationHandler for App {
 }
 
 /// Boots the port to the main menu, then opens the window (or writes one frame with `shot`).
-pub fn run(root: &std::path::Path, cache_dir: &str, shot: Option<&str>) -> anyhow::Result<()> {
+pub fn run(
+    root: &std::path::Path,
+    cache_dir: &str,
+    shot: Option<&str>,
+    hover: Option<(i32, i32)>,
+    click: Option<(i32, i32)>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     let session = MenuSession::boot(root, cache_dir).map_err(|e| anyhow::anyhow!(e))?;
     for e in &session.boot_errors {
@@ -281,9 +328,24 @@ pub fn run(root: &std::path::Path, cache_dir: &str, shot: Option<&str>) -> anyho
         session,
         cache: ImageCache::default(),
         live: None,
+        cursor: (0, 0),
+        buttons: [false; 8],
+        start: std::time::Instant::now(),
+        last_tick_ms: -100,
     };
     if let Some(out) = shot {
-        let rgba = app.frame()?;
+        let mut rgba = app.frame()?;
+        if let Some(c) = hover.or(click) {
+            app.cursor = c;
+            rgba = app.frame()?;
+        }
+        if click.is_some() {
+            app.buttons[0] = true;
+            app.frame()?;
+            app.buttons[0] = false;
+            app.frame()?;
+            rgba = app.frame()?;
+        }
         let file = std::io::BufWriter::new(std::fs::File::create(out)?);
         let mut enc = png::Encoder::new(file, W, H);
         enc.set_color(png::ColorType::Rgba);

@@ -6,7 +6,6 @@ use super::ui_element::list_remove;
 use crate::se::krka::kahlua::vm::object::Userdata;
 
 /// UIManager's element lists (UIElementInterface objects, by identity).
-#[derive(Default)]
 pub struct UIManager {
     /// `UI`
     pub ui: Vec<Rc<dyn Userdata>>,
@@ -14,8 +13,26 @@ pub struct UIManager {
     pub to_add: Vec<Rc<dyn Userdata>>,
     /// `toRemove`
     pub to_remove: Vec<Rc<dyn Userdata>>,
+    /// `showPausedMessage` (true: read by render's paused message, which no menu frame reaches)
+    pub show_paused_message: bool,
+    /// `lastMouseX`, `lastMouseY`
+    pub last_mouse_x: i32,
+    pub last_mouse_y: i32,
     // `toTop` is public: it is the ArrayList the exposer published as `UIManager.toTop` (see exposed_ui's
     // bringToTop).
+}
+
+impl Default for UIManager {
+    fn default() -> Self {
+        UIManager {
+            ui: Vec::new(),
+            to_add: Vec::new(),
+            to_remove: Vec::new(),
+            show_paused_message: true,
+            last_mouse_x: 0,
+            last_mouse_y: 0,
+        }
+    }
 }
 
 impl UIManager {

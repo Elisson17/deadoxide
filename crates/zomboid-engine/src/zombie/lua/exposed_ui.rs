@@ -163,7 +163,7 @@ fn ret_double(cf: &FrameRef, v: f64) -> Ret {
 }
 
 /// UIManager.tableget(table, key): `table.rawget(key)` (null for a null table).
-fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
+pub(super) fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
     match t {
         Some(t) => KahluaTableImpl::rawget(t, &Object::str(key)).map_err(Fail::Lua),
         None => Ok(Object::Nil),
@@ -172,9 +172,28 @@ fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
 
 /// LuaManager.caller.protectedCallVoid / pcallvoid of a table's function: errors are kept by the thread's pcall and
 /// do not reach the caller.
-fn call_void(thread: &mut KahluaThread, f: &Object, args: &[Object]) -> Result<(), Fail> {
-    thread.pcall_args(f, args).map_err(Fail::Lua)?;
+pub(super) fn call_void(
+    thread: &mut KahluaThread,
+    f: &Object,
+    args: &[Object],
+) -> Result<(), Fail> {
+    let r = thread.pcall_args(f, args).map_err(Fail::Lua)?;
+    report_failure(&r);
     Ok(())
+}
+
+/// A debugging aid (not the original's behaviour): with ZRS_LUA_ERRORS set, a failed protected call of the UI
+/// prints its message and Lua stack on stderr.
+pub(super) fn report_failure(r: &[Object]) {
+    if !matches!(r.first(), Some(Object::Boolean(true)))
+        && std::env::var_os("ZRS_LUA_ERRORS").is_some()
+    {
+        eprintln!(
+            "UI Lua error: {}\n{}",
+            r.get(1).map(Object::java_to_string).unwrap_or_default(),
+            r.get(2).map(Object::java_to_string).unwrap_or_default()
+        );
+    }
 }
 
 /// UIElement.invokeOnScrollPosChanged: the table's `onScrollPosChanged(table, xScroll, yScroll)`.
@@ -324,6 +343,22 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let el = element_arg(cf, 0)?.ok_or_else(npe)?;
             ui_manager(s).borrow_mut().remove_element(&el);
             Ok(0)
+        },
+        ("zombie.ui.UIManager", "setShowPausedMessage") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let b = boolean_arg(cf, 0)?;
+            ui_manager(s).borrow_mut().show_paused_message = b;
+            Ok(0)
+        },
+        // UIManager.speedControls: null until the in-game UI is made (UIManager.init), which the menu never does
+        ("zombie.ui.UIManager", "getSpeedControls") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, Object::Nil)
+        },
+        ("zombie.ui.UIManager", "isShowPausedMessage") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let b = ui_manager(s).borrow().show_paused_message;
+            ret_bool(cf, b)
         },
         ("zombie.ui.UIManager", "clearArrays") => |s, _, _, n| {
             static_args(n, 0)?;
@@ -976,6 +1011,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 )
             })?;
             Ok(0)
+        },
+        // UIElement.isMouseOver / isPointOver(screenX, screenY)
+        "isMouseOver" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = me(cf)?;
+            ret_bool(cf, super::ui_input::is_mouse_over(s, &u))
+        },
+        "isPointOver" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (x, y) = (double_arg(cf, 1)?, double_arg(cf, 2)?);
+            let u = me(cf)?;
+            ret_bool(cf, super::ui_input::is_point_over(s, &u, x, y))
         },
         _ => return None,
     })

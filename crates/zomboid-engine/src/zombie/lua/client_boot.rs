@@ -97,27 +97,35 @@ impl MenuSession {
         }
     }
 
-    /// One UI frame: UIManager.update's list moves, SpriteRenderState.prePopulating, UIManager.render; the sprites
-    /// it queued (the main list: the UI list stays empty in this frame).
-    pub fn frame(&mut self) -> Result<std::cell::Ref<'_, GenericSpriteRenderState>, String> {
+    /// Mouse.update with the host's cursor (UI pixels), button states and clock.
+    pub fn mouse(&self, x: i32, y: i32, down: [bool; 8], now_ms: i64) {
+        self.lm
+            .statics
+            .state
+            .mouse
+            .borrow_mut()
+            .set(x, y, down, now_ms);
+    }
+
+    /// One UI frame: UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), SpriteRenderState.prePopulating,
+    /// UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
+    pub fn frame(
+        &mut self,
+        do_tick: bool,
+    ) -> Result<std::cell::Ref<'_, GenericSpriteRenderState>, String> {
         // textures a script asked for since the last frame finish loading too
         if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
-        {
-            let mut m = self.lm.statics.state.ui_manager.borrow_mut();
-            let to_remove = std::mem::take(&mut m.to_remove);
-            m.ui.retain(|u| !to_remove.iter().any(|r| Rc::ptr_eq(r, u)));
-            let to_add = std::mem::take(&mut m.to_add);
-            m.ui.extend(to_add);
-        }
+        let env = self.lm.env.clone();
+        super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
+            .map_err(|e| format!("UIManager.update: {e:?}"))?;
         self.lm
             .statics
             .state
             .sprite_renderer
             .borrow_mut()
             .pre_populating();
-        let env = self.lm.env.clone();
         super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
             .map_err(|e| format!("UIManager.render: {e:?}"))?;
         Ok(std::cell::Ref::map(

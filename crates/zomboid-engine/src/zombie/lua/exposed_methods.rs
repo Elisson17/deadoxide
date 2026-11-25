@@ -89,6 +89,8 @@ pub struct State {
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).
     pub sprite_renderer: RefCell<crate::zombie::core::sprite_renderer::SpriteRenderer>,
+    /// zombie.input.Mouse's statics (fed by the host).
+    pub mouse: RefCell<crate::zombie::input::mouse::Mouse>,
     /// The AngelCodeFont objects handed to Lua, by font.
     pub fonts: RefCell<
         Vec<(

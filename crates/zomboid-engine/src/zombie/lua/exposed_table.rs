@@ -2,6 +2,8 @@
 //! (tests/original_probe/LuaExposeProbe.java). Do not edit.
 //! HAND-SPLICED (2026-11-23): the zombie.debug.LogSeverity and zombie.ui.UI3DModel entries come from a Linux
 //! luaexpose measurement, spliced into this macOS-generated file (indices renumbered, no other table changed).
+//! HAND-SPLICED (2026-11-25): zombie.DummySoundManager (java class 149, last exposed entry) from the same Linux
+//! measurement, for getSoundManager() of the `-nosound` client.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -9,7 +11,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 149] = [
+pub static JAVA_CLASSES: [JavaClass; 150] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -159,10 +161,11 @@ pub static JAVA_CLASSES: [JavaClass; 149] = [
     JavaClass { name: "[Lzombie.ui.MoodlesUI;", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "[Lzombie.ui.ActionProgressBar;", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "se.krka.kahlua.vm.KahluaThread", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.DummySoundManager", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 124] = [
+pub static CLASSES: [Exposed; 125] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1030,6 +1033,13 @@ pub static CLASSES: [Exposed; 124] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Friendly", S::Enum(123, "Friendly", 0)), ("Neutral", S::Enum(123, "Neutral", 1)), ("Aggressive", S::Enum(123, "Aggressive", 2))],
         methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 149,
+        global: Some("DummySoundManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("stop", 1), ("Start", 1), ("isRemastered", 1), ("update1", 1), ("update3", 1), ("update2", 1), ("update4", 1), ("CacheSound", 1), ("StopSound", 1), ("StopMusic", 1), ("Purge", 1), ("Update", 1), ("PrepareMusic", 1), ("PlayWorldSoundWav", 3), ("PlayWorldSoundImpl", 1), ("update3D", 1), ("PlaySoundWav", 3), ("PlayMusic", 1), ("PlayWorldSoundWavImpl", 1), ("PlayJukeboxSound", 1), ("PlaySoundEvenSilent", 1), ("PlayAsMusic", 2), ("setMusicState", 1), ("setMusicWakeState", 1), ("DoMusic", 1), ("getMusicPosition", 1), ("CheckDoMusic", 1), ("stopMusic", 1), ("playMusicNonTriggered", 1), ("playAmbient", 1), ("playMusic", 1), ("isPlayingMusic", 1), ("IsMusicPlaying", 1), ("getCurrentMusicName", 1), ("getCurrentMusicLibrary", 1), ("playUISound", 1), ("isPlayingUISound", 2), ("stopUISound", 1), ("FadeOutMusic", 1), ("BlendThenStart", 1), ("BlendVolume", 2), ("setSoundVolume", 1), ("getSoundVolume", 1), ("setAmbientVolume", 1), ("getAmbientVolume", 1), ("setMusicVolume", 1), ("getMusicVolume", 1), ("setVehicleEngineVolume", 1), ("getVehicleEngineVolume", 1), ("playNightAmbient", 1), ("getAmbientPieces", 1), ("pauseSoundAndMusic", 2), ("resumeSoundAndMusic", 1), ("debugScriptSounds", 1), ("registerEmitter", 1), ("unregisterEmitter", 1), ("isListenerInRange", 1), ("playImpactSound", 2), ("playDamageSound", 1), ("playDestructionSound", 1), ("dumpEventInstancesToTextFile", 1), ("PlayWorldSound", 3), ("PlaySound", 2), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 
