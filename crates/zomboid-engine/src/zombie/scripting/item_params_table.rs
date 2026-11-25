@@ -697,7 +697,7 @@ pub const PARAMS: [(&str, usize, Op); 343] = [
 
 /// Parameters whose DoParam branch does more than a single assignment; not handled by this table.
 #[rustfmt::skip]
-pub const COMPLEX: [&str; 45] = [
+pub const COMPLEX: [&str; 44] = [
     "bodylocation",
     "palettes",
     "hitsound",
@@ -741,6 +741,5 @@ pub const COMPLEX: [&str; 45] = [
     "vehiclepartmodel",
     "staticmodelsbyindex",
     "worldstaticmodelsbyindex",
-    "soundparameter",
     "itemaftercleaning",
 ];
