@@ -235,11 +235,14 @@ impl Launcher {
         let r = Command::new(g.join(java))
             .current_dir(g)
             .args([
+                "-Djava.awt.headless=true",
                 "--enable-native-access=ALL-UNNAMED",
                 "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
                 "-Xmx3072m",
-                "-XX:+UseZGC",
                 library_path,
+                "-Djava.security.egd=file:/dev/./urandom",
+                "-XX:+UseZGC",
+                "-XX:-OmitStackTraceInFastThrow",
                 "-cp",
                 classpath,
                 "zombie.gameStates.MainScreenState",
@@ -950,11 +953,27 @@ impl Render for Launcher {
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
+                            .gap_3()
                             .px_6()
                             .py_4()
                             .child(topbar)
-                            .child(div().text_sm().text_color(rgb(MUTED)).child(status)),
+                            // GNOME on Wayland gives GPUI windows no title bar: drag, minimize and close live here.
+                            .child(
+                                div()
+                                    .id("drag")
+                                    .flex_1()
+                                    .self_stretch()
+                                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+                            )
+                            .child(div().text_sm().text_color(rgb(MUTED)).child(status))
+                            .child(
+                                button("min", "–", false, true)
+                                    .on_click(|_, w, _| w.minimize_window()),
+                            )
+                            .child(
+                                button("close", "✕", false, true)
+                                    .on_click(|_, _, cx| cx.quit()),
+                            ),
                     )
                     .child(
                         div()
