@@ -75,7 +75,8 @@ impl MenuSession {
         for (_, r) in results {
             if !matches!(r.first(), Some(Object::Boolean(true))) {
                 let msg = r.get(1).map(Object::java_to_string).unwrap_or_default();
-                self.boot_errors.push(format!("{name}: {msg}"));
+                let stack = r.get(2).map(Object::java_to_string).unwrap_or_default();
+                self.boot_errors.push(format!("{name}: {msg}\n{stack}"));
             }
         }
         Ok(())

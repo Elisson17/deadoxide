@@ -1024,6 +1024,76 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let u = me(cf)?;
             ret_bool(cf, super::ui_input::is_point_over(s, &u, x, y))
         },
+        // ---- UI3DModel's own methods (the simple AnimatedModel setters; see zombie::ui::ui_3d_model) ----
+        "setState" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.state = v)?;
+            Ok(0)
+        },
+        "getState" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_model(cf, |m| m.animated_model.state.clone())?;
+            ret_str(cf, v.as_deref())
+        },
+        // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
+        "setDirection" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let d =
+                super::exposed_world::enum_arg(cf, 1, "zombie.iso.IsoDirections", "IsoDirections")?
+                    .and_then(|u| {
+                        u.as_any()
+                            .downcast_ref::<super::exposer::JavaEnum>()
+                            .and_then(|e| {
+                                crate::zombie::iso::iso_directions::IsoDirections::from_string(
+                                    e.name,
+                                )
+                            })
+                    });
+            with_model(cf, |m| {
+                m.dir = d.map(|d| d.name());
+                if let Some(d) = d {
+                    m.animated_model.angle = d.to_vector();
+                }
+            })?;
+            Ok(0)
+        },
+        "setIsometric" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.isometric = v)?;
+            Ok(0)
+        },
+        "setAnimate" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.animate = v)?;
+            Ok(0)
+        },
+        "setDoRandomExtAnimations" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.do_ext = v)?;
+            Ok(0)
+        },
+        "setZoom" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.zoom = v)?;
+            Ok(0)
+        },
+        "setYOffset" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.y_offset = v)?;
+            Ok(0)
+        },
+        "setXOffset" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.x_offset = v)?;
+            Ok(0)
+        },
         _ => return None,
     })
 }
@@ -1295,4 +1365,19 @@ pub fn ui_manager_render(
         .trigger_event("OnPostUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;
     Ok(())
+}
+
+/// Runs `f` on a UI3DModel receiver's own fields.
+fn with_model<T>(cf: &FrameRef, f: impl FnOnce(&mut UI3DModel) -> T) -> Result<T, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) => {
+            let m = u
+                .as_any()
+                .downcast_ref::<UI3DModelObject>()
+                .ok_or_else(npe)?;
+            let r = f(&mut m.model.borrow_mut());
+            Ok(r)
+        }
+        o => Err(type_error("zombie.ui.UI3DModel", &o)),
+    }
 }

@@ -5,13 +5,35 @@ use super::ui_element::{UIElement, UIElementObject};
 use crate::se::krka::kahlua::vm::object::{JavaClass, TableRef, Userdata};
 use crate::zombie::lua::exposer::class_named;
 
-/// The fields of zombie.ui.UI3DModel besides its UIElement part. Not ported: `animatedModel` (AnimatedModel, its
-/// AdvancedAnimator and action context: every method that reaches it says "not ported") and the three render
-/// `drawers`.
+/// zombie.core.skinnedmodel.advancedanimation.AnimatedModel, the fields UI3DModel's simple setters write. Not
+/// ported: the AdvancedAnimator, the action context, the model data (`setSurvivorDesc`, `setOutfitName`,
+/// `setCharacter`), the variables and the rendering; the constructor's `uid` (a random UUID: unused by the UI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimatedModel {
+    pub state: Option<String>,
+    /// `angle` (a Vector2)
+    pub angle: (f32, f32),
+    pub isometric: bool,
+    pub animate: bool,
+}
+
+impl Default for AnimatedModel {
+    fn default() -> Self {
+        AnimatedModel {
+            state: None,
+            angle: (0.0, 0.0),
+            isometric: true,
+            animate: true,
+        }
+    }
+}
+
+/// The fields of zombie.ui.UI3DModel besides its UIElement part. Not ported: the three render `drawers`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UI3DModel {
-    /// `dir` (an IsoDirections, by name)
-    pub dir: &'static str,
+    pub animated_model: AnimatedModel,
+    /// `dir` (an IsoDirections, by name; null after setDirection(null))
+    pub dir: Option<&'static str>,
     pub do_ext: bool,
     pub next_ext: i64,
     pub zoom: f32,
@@ -26,7 +48,8 @@ impl UI3DModel {
         (
             UIElement::new(table),
             UI3DModel {
-                dir: "E",
+                animated_model: AnimatedModel::default(),
+                dir: Some("E"),
                 do_ext: false,
                 next_ext: -1,
                 zoom: 0.0,
