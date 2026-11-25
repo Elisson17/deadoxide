@@ -32,6 +32,20 @@ Then open `docs/COMPATIBILITY.md` for the area you touch. A row that says UNKNOW
 
 If there is no oracle for the area, **make one first** (see the `zomboid-oracle` skill), then fix the port.
 
+## 1b. Plan a slice: the reach map
+
+Before porting a method, map what it reaches in the original's bytecode (JDK 25, not the game's JRE):
+
+```sh
+$JAVA_HOME/bin/java tools/Reach.java 'zombie.characters.IsoSurvivor.<init>:SurvivorDesc' --depth 2   # the plan
+$JAVA_HOME/bin/java tools/Reach.java 'zombie.characters.IsoSurvivor.<init>:SurvivorDesc' --summary   # unported by size
+```
+
+Every reached method once, depth first in call order: `[P]` already cited by a Rust doc comment, `[ ]` not; `RAND`
+draws (keep their order), `EVENT "name"` (Lua runs there), `LUA` calls, `STATIC` writes, `GL`/`NATIVE`. Virtual calls
+resolve from `--self` (default: the receiver's class), so `~` lines are a static guess. Overloads are not told apart
+in the `[P]` mark.
+
 ## 2. Port it the original way
 
 - Translate the behaviour, do not reinvent it: same order of operations, constants and random draws where output depends on them.
