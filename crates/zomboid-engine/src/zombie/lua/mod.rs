@@ -9,6 +9,7 @@ pub mod exposed_io;
 pub mod exposed_methods;
 #[rustfmt::skip] // generated, one entry per line
 pub mod exposed_table;
+pub mod client_boot;
 pub mod exposed_ui;
 pub mod exposed_world;
 pub mod exposer;

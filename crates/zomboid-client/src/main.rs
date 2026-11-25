@@ -1,5 +1,7 @@
-//! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`
+//! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`, or the ported main menu:
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png]` (see menu.rs).
 mod light;
+mod menu;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
 use std::sync::Arc;
@@ -586,6 +588,21 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if a.iter().any(|s| s == "--menu") {
+        let arg = |k: &str| {
+            a.iter()
+                .position(|s| s == k)
+                .and_then(|i| a.get(i + 1))
+                .cloned()
+        };
+        let cache = arg("--cachedir").unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("zomboid-rs-menu")
+                .to_string_lossy()
+                .into_owned()
+        });
+        return menu::run(&root, &cache, arg("--shot").as_deref());
+    }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
     let saved = a
         .iter()

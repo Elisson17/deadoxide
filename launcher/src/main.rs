@@ -202,11 +202,13 @@ impl Launcher {
         let (Some(g), Some(c)) = (&self.game, &self.client) else {
             return;
         };
+        // The ported main menu (its Lua writes options and Lua/ files into its own cache, next to the original's
+        // isolated profile). The experimental map stays reachable as `zomboid-client <game> 32_45`.
         let mut cmd = Command::new(c);
-        cmd.arg(g).arg("32_45");
-        if let Some(db) = find_players_db(&self.profile.join("Saves")) {
-            cmd.arg("--save").arg(db);
-        }
+        cmd.arg(g)
+            .arg("--menu")
+            .arg("--cachedir")
+            .arg(self.profile.with_file_name("profile-port"));
         self.status = match cmd.spawn() {
             Ok(ch) => {
                 self.child = Some(ch);
@@ -963,7 +965,9 @@ impl Render for Launcher {
                                     .id("drag")
                                     .flex_1()
                                     .self_stretch()
-                                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+                                    .on_mouse_down(MouseButton::Left, |_, w, _| {
+                                        w.start_window_move()
+                                    }),
                             )
                             .child(div().text_sm().text_color(rgb(MUTED)).child(status))
                             .child(
@@ -971,8 +975,7 @@ impl Render for Launcher {
                                     .on_click(|_, w, _| w.minimize_window()),
                             )
                             .child(
-                                button("close", "✕", false, true)
-                                    .on_click(|_, _, cx| cx.quit()),
+                                button("close", "✕", false, true).on_click(|_, _, cx| cx.quit()),
                             ),
                     )
                     .child(

@@ -1,0 +1,298 @@
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png]`: the ported main menu in a window. Each
+//! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
+//! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
+//! screen and shows the image scaled to the window. `--shot` writes the first frame and exits (no window).
+use std::sync::Arc;
+
+use winit::{
+    application::ApplicationHandler,
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::{Window, WindowId},
+};
+use zomboid_engine::zombie::lua::client_boot::MenuSession;
+use zomboid_scene::ui_raster::{rasterize, ImageCache};
+
+/// Core's screen size with no options.ini (what the oracles ran at).
+const W: u32 = 1280;
+const H: u32 = 720;
+
+const SHADER: &str = r"
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+struct V { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let uv = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    return V(vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv);
+}
+@fragment fn fs(v: V) -> @location(0) vec4<f32> { return textureSample(t, s, v.uv); }
+";
+
+struct Live {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    bind: wgpu::BindGroup,
+    tex: wgpu::Texture,
+}
+
+struct App {
+    session: MenuSession,
+    cache: ImageCache,
+    live: Option<Live>,
+}
+
+impl App {
+    /// One port frame as RGBA8.
+    fn frame(&mut self) -> anyhow::Result<Vec<u8>> {
+        let state = self.session.frame().map_err(|e| anyhow::anyhow!(e))?;
+        Ok(rasterize(&state, W as usize, H as usize, &mut self.cache))
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.live.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title("zomboid-rs: main menu (port)")
+            .with_inner_size(winit::dpi::PhysicalSize::new(W, H));
+        let window = Arc::new(el.create_window(attrs).expect("window"));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = instance.create_surface(window.clone()).expect("surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("device");
+        let caps = surface.get_capabilities(&adapter);
+        // non-sRGB: the rasterized bytes pass through unchanged
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let sz = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: sz.width.max(1),
+            height: sz.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: Default::default(),
+        };
+        surface.configure(&device, &config);
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("menu"),
+            size: wgpu::Extent3d {
+                width: W,
+                height: H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let samp = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&samp),
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("menu"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("menu"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.live = Some(Live {
+            window,
+            surface,
+            config,
+            device,
+            queue,
+            pipeline,
+            bind,
+            tex,
+        });
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(sz) => {
+                if let Some(l) = &mut self.live {
+                    l.config.width = sz.width.max(1);
+                    l.config.height = sz.height.max(1);
+                    l.surface.configure(&l.device, &l.config);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let rgba = match self.frame() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("frame: {e}");
+                        el.exit();
+                        return;
+                    }
+                };
+                let Some(l) = &mut self.live else { return };
+                l.queue.write_texture(
+                    l.tex.as_image_copy(),
+                    &rgba,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(W * 4),
+                        rows_per_image: Some(H),
+                    },
+                    wgpu::Extent3d {
+                        width: W,
+                        height: H,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                use wgpu::CurrentSurfaceTexture as T;
+                match l.surface.get_current_texture() {
+                    T::Success(f) | T::Suboptimal(f) => {
+                        let view = f.texture.create_view(&Default::default());
+                        let mut enc = l.device.create_command_encoder(&Default::default());
+                        {
+                            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: None,
+                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                    view: &view,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                            pass.set_pipeline(&l.pipeline);
+                            pass.set_bind_group(0, &l.bind, &[]);
+                            pass.draw(0..4, 0..1);
+                        }
+                        l.queue.submit([enc.finish()]);
+                        l.queue.present(f);
+                    }
+                    T::Outdated | T::Lost => l.surface.configure(&l.device, &l.config),
+                    _ => {}
+                }
+                l.window.request_redraw();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Boots the port to the main menu, then opens the window (or writes one frame with `shot`).
+pub fn run(root: &std::path::Path, cache_dir: &str, shot: Option<&str>) -> anyhow::Result<()> {
+    std::fs::create_dir_all(cache_dir)?;
+    let session = MenuSession::boot(root, cache_dir).map_err(|e| anyhow::anyhow!(e))?;
+    for e in &session.boot_errors {
+        eprintln!("boot (not ported yet): {e}");
+    }
+    let mut app = App {
+        session,
+        cache: ImageCache::default(),
+        live: None,
+    };
+    if let Some(out) = shot {
+        let rgba = app.frame()?;
+        let file = std::io::BufWriter::new(std::fs::File::create(out)?);
+        let mut enc = png::Encoder::new(file, W, H);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&rgba)?;
+        return Ok(());
+    }
+    let el = EventLoop::new()?;
+    el.set_control_flow(ControlFlow::Poll);
+    el.run_app(&mut app)?;
+    Ok(())
+}

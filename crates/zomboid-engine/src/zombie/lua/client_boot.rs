@@ -1,0 +1,128 @@
+//! The client's way to the main menu on the port, for a host with a window: GameWindow.init (the startup, LuaManager
+//! init, initShared, LoadDirBase of shared and client), the boot events (ZomboidGlobals.Load, OnLoadSoundBanks,
+//! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState, OnMainMenuEnter), then one UI frame per
+//! call. The same steps `pz-dump luagame`/`menudraw` run for the oracles, without the probes' slice cut: what the port
+//! does not have yet (`UI3DModel.setState`, ...) fails inside the event's protected call, as the cut does.
+//!
+//! Not the original's frame loop: GameWindow.frameStep, the states' update, the wall clock and the render thread
+//! are not ported; `frame` is UIManager.update's list moves, the render state's prePopulating and UIManager.render.
+use std::path::Path;
+use std::rc::Rc;
+
+use super::exposed_boot::TermsOfServiceStateObject;
+use super::lua_manager::LuaManager;
+use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::core::sprite_renderer::GenericSpriteRenderState;
+use crate::zombie::game_window::ClientStartup;
+
+/// A booted client Lua state at the main menu.
+pub struct MenuSession {
+    pub lm: LuaManager,
+    pub tos: Rc<TermsOfServiceStateObject>,
+    /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host).
+    pub boot_errors: Vec<String>,
+}
+
+impl MenuSession {
+    /// GameWindow.init and the boot events, with `cache_dir` as ZomboidFileSystem's cache dir (`-cachedir`).
+    pub fn boot(root: &Path, cache_dir: &str) -> Result<MenuSession, String> {
+        let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+        let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
+            .map_err(|e| format!("init: {e:?}"))?;
+        *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
+        super::exposed_game::init_shared(&lm.statics).map_err(|e| format!("initShared: {e}"))?;
+        for dir in ["shared", "client"] {
+            lm.load_dir_base(dir)
+                .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
+        }
+        let tos = Rc::new(TermsOfServiceStateObject::default());
+        let mut s = MenuSession {
+            lm,
+            tos,
+            boot_errors: Vec::new(),
+        };
+        s.lm.statics
+            .state
+            .zomboid_globals
+            .borrow_mut()
+            .load(&s.lm.env)
+            .map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
+        s.fire("OnLoadSoundBanks", &[])?;
+        super::exposed_game::enter(&s.lm.statics).map_err(|e| format!("enter: {e}"))?;
+        s.fire("OnGameBoot", &[])?;
+        let tos = Object::Userdata(s.tos.clone());
+        s.fire("OnGameStateEnter", &[tos])?;
+        s.tos.0.borrow_mut().after_enter_event();
+        s.fire("OnMainMenuEnter", &[])?;
+        // the render thread's texture loads, done by the time the first frame shows
+        if let Some(c) = s.lm.statics.state.client.borrow().as_ref() {
+            c.textures.borrow_mut().finish_loading();
+        }
+        s.load_font_images(root);
+        Ok(s)
+    }
+
+    /// LuaEventManager.triggerEvent through Event.trigger; a callback's failure is kept in `boot_errors`.
+    fn fire(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
+        let e = self
+            .lm
+            .events
+            .add_event(name, &self.lm.env)
+            .map_err(|e| format!("{name}: {e:?}"))?;
+        let results = e
+            .trigger(&mut self.lm.thread, params)
+            .map_err(|e| format!("{name}: {e:?}"))?;
+        for (_, r) in results {
+            if !matches!(r.first(), Some(Object::Boolean(true))) {
+                let msg = r.get(1).map(Object::java_to_string).unwrap_or_default();
+                self.boot_errors.push(format!("{name}: {msg}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// TextManager.instance's fonts with their glyph images (AngelCodeFont.init_char_images).
+    fn load_font_images(&self, root: &Path) {
+        let tm = super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.ui.TextManager"),
+        );
+        if let Object::Userdata(u) = tm {
+            if let Some(t) = u
+                .as_any()
+                .downcast_ref::<super::exposed_client::TextManagerObject>()
+            {
+                t.0.borrow().init_char_images(root);
+            }
+        }
+    }
+
+    /// One UI frame: UIManager.update's list moves, SpriteRenderState.prePopulating, UIManager.render; the sprites
+    /// it queued (the main list: the UI list stays empty in this frame).
+    pub fn frame(&mut self) -> Result<std::cell::Ref<'_, GenericSpriteRenderState>, String> {
+        // textures a script asked for since the last frame finish loading too
+        if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
+            c.textures.borrow_mut().finish_loading();
+        }
+        {
+            let mut m = self.lm.statics.state.ui_manager.borrow_mut();
+            let to_remove = std::mem::take(&mut m.to_remove);
+            m.ui.retain(|u| !to_remove.iter().any(|r| Rc::ptr_eq(r, u)));
+            let to_add = std::mem::take(&mut m.to_add);
+            m.ui.extend(to_add);
+        }
+        self.lm
+            .statics
+            .state
+            .sprite_renderer
+            .borrow_mut()
+            .pre_populating();
+        let env = self.lm.env.clone();
+        super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
+            .map_err(|e| format!("UIManager.render: {e:?}"))?;
+        Ok(std::cell::Ref::map(
+            self.lm.statics.state.sprite_renderer.borrow(),
+            |sr| &sr.populating.main,
+        ))
+    }
+}
