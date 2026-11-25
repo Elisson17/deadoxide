@@ -248,11 +248,15 @@ fn with_translator<T>(
 
 /// A SandboxOptions$*SandboxOption of SandboxOptions.instance (its index). The two StrongEnumSandboxOption
 /// options are EnumSandboxOption to Lua (the class is not exposed; Kahlua takes the superclass's metatable).
-pub struct SandboxOptionObject(pub usize);
+/// An option of a SandboxOptions object (`owner`: SandboxOptions.instance or one of `SandboxOptions.new()`).
+pub struct SandboxOptionObject {
+    pub owner: Rc<dyn Userdata>,
+    pub index: usize,
+}
 
 impl Userdata for SandboxOptionObject {
     fn class(&self) -> &'static JavaClass {
-        class_named(match OPTIONS[self.0].kind {
+        class_named(match OPTIONS[self.index].kind {
             SandboxKind::Boolean(_) => "zombie.SandboxOptions$BooleanSandboxOption",
             SandboxKind::Double { .. } => "zombie.SandboxOptions$DoubleSandboxOption",
             SandboxKind::Integer { .. } => "zombie.SandboxOptions$IntegerSandboxOption",
@@ -268,49 +272,54 @@ impl Userdata for SandboxOptionObject {
     }
 }
 
-/// The Lua value of option `i` of SandboxOptions.instance: the same object each time.
-fn sandbox_option_object(s: &Rc<JavaStatics>, i: usize) -> Object {
+/// The Lua value of option `i` of the SandboxOptions `owner`: the same object each time.
+fn sandbox_option_object(s: &Rc<JavaStatics>, owner: &Rc<dyn Userdata>, i: usize) -> Object {
+    let key = (Rc::as_ptr(owner) as *const () as usize, i);
     let o = s
         .state
         .sandbox_option_objects
         .borrow_mut()
-        .entry(i)
-        .or_insert_with(|| Rc::new(SandboxOptionObject(i)))
+        .entry(key)
+        .or_insert_with(|| {
+            Rc::new(SandboxOptionObject {
+                owner: owner.clone(),
+                index: i,
+            })
+        })
         .clone();
     Object::Userdata(o)
 }
 
-/// SandboxOptions.instance's options for a SandboxOptions receiver; another SandboxOptions object (made by
-/// `SandboxOptions.new()`) is not ported here.
-fn with_sandbox_instance(
-    s: &Rc<JavaStatics>,
+/// Runs `f` on a SandboxOptions receiver's options.
+fn with_sandbox_options(
     cf: &FrameRef,
     f: impl FnOnce(&crate::zombie::sandbox_options::SandboxOptions) -> Ret,
 ) -> Ret {
-    let instance = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
-    let receiver = super::exposed_methods::this::<SandboxOptionsObject>(cf)?;
-    let same = receiver
-        .as_any()
-        .downcast_ref::<SandboxOptionsObject>()
-        .is_some_and(|r| std::ptr::eq(r, &*instance));
-    if !same {
-        return Err(Fail::Lua(Throwable::runtime(
-            "not ported: the options of a SandboxOptions other than SandboxOptions.instance",
-        )));
-    }
-    let options = instance.0.borrow();
-    f(&options)
+    with_this!(cf, SandboxOptionsObject, o, f(&o.0.borrow()))
 }
 
-/// Runs `f` on a sandbox option receiver: SandboxOptions.instance and the option's index.
+/// The SandboxOptions an option receiver belongs to (its Lua value) and the option's index.
+fn option_owner(cf: &FrameRef) -> Result<(Rc<dyn Userdata>, usize), Fail> {
+    Ok(with_this!(
+        cf,
+        SandboxOptionObject,
+        o,
+        (o.owner.clone(), o.index)
+    ))
+}
+
+/// Runs `f` on a sandbox option receiver: its SandboxOptions and the option's index.
 fn with_sandbox_option(
-    s: &Rc<JavaStatics>,
+    _s: &Rc<JavaStatics>,
     cf: &FrameRef,
     f: impl FnOnce(&crate::zombie::sandbox_options::SandboxOptions, usize) -> Ret,
 ) -> Ret {
-    let i = with_this!(cf, SandboxOptionObject, o, o.0);
-    let instance = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
-    let options = instance.0.borrow();
+    let (owner, i) = option_owner(cf)?;
+    let o = owner
+        .as_any()
+        .downcast_ref::<SandboxOptionsObject>()
+        .ok_or_else(npe)?;
+    let options = o.0.borrow();
     f(&options, i)
 }
 
@@ -319,7 +328,10 @@ fn sandbox_option_method(name: &str) -> Option<Imp> {
     Some(match name {
         "asConfigOption" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_this!(cf, SandboxOptionObject, _o, ret(cf, cf.get(0)))
+            {
+                option_owner(cf)?;
+                ret(cf, cf.get(0))
+            }
         },
         "getName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -354,15 +366,21 @@ fn sandbox_option_method(name: &str) -> Option<Imp> {
         },
         "getTranslatedName" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let i = with_this!(cf, SandboxOptionObject, o, o.0);
-            let instance = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
+            let (owner, i) = option_owner(cf)?;
+            let instance = owner
+                .as_any()
+                .downcast_ref::<SandboxOptionsObject>()
+                .ok_or_else(npe)?;
             let name = with_translator(s, |t| instance.0.borrow().get_translated_name(i, t))?;
             ret_str(cf, Some(&name))
         },
         "getTooltip" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            let i = with_this!(cf, SandboxOptionObject, o, o.0);
-            let instance = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
+            let (owner, i) = option_owner(cf)?;
+            let instance = owner
+                .as_any()
+                .downcast_ref::<SandboxOptionsObject>()
+                .ok_or_else(npe)?;
             let tip = with_translator(s, |t| instance.0.borrow().get_tooltip(i, t))?;
             ret_str(cf, tip.as_deref())
         },
@@ -830,15 +848,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // ---- SandboxOptions: the options of SandboxOptions.instance ----
-        ("zombie.SandboxOptions", "getNumOptions") => |s, _, cf, n| {
+        ("zombie.SandboxOptions", "getNumOptions") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_sandbox_instance(s, cf, |o| ret_int(cf, o.get_num_options() as i32))
+            with_sandbox_options(cf, |o| ret_int(cf, o.get_num_options() as i32))
         },
         // getOptionByIndex: ArrayList.get (IndexOutOfBoundsException outside the list)
         ("zombie.SandboxOptions", "getOptionByIndex") => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let i = int_arg(cf, 1)?;
-            with_sandbox_instance(s, cf, |o| {
+            with_sandbox_options(cf, |o| {
                 let len = o.get_num_options();
                 if i < 0 || i as usize >= len {
                     return Err(Fail::Java(Throwable::Java {
@@ -848,35 +866,58 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
                 Ok(0)
             })?;
-            ret(cf, sandbox_option_object(s, i as usize))
+            let owner = super::exposed_methods::this::<SandboxOptionsObject>(cf)?;
+            ret(cf, sandbox_option_object(s, &owner, i as usize))
         },
         ("zombie.SandboxOptions", "getOptionByName") => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let name = string_arg(cf, 1)?;
             let mut found = None;
-            with_sandbox_instance(s, cf, |o| {
+            with_sandbox_options(cf, |o| {
                 found = name.and_then(|name| o.get_option_by_name(&name));
                 Ok(0)
             })?;
             match found {
-                Some(i) => ret(cf, sandbox_option_object(s, i)),
+                Some(i) => {
+                    let owner = super::exposed_methods::this::<SandboxOptionsObject>(cf)?;
+                    ret(cf, sandbox_option_object(s, &owner, i))
+                }
                 None => ret(cf, Object::Nil),
             }
         },
         // getAllClothesUnlocked: `allClothesUnlocked.getValue()` (the boolean option AllClothesUnlocked)
-        ("zombie.SandboxOptions", "getAllClothesUnlocked") => |s, _, cf, n| {
+        ("zombie.SandboxOptions", "getAllClothesUnlocked") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_sandbox_instance(s, cf, |o| match o.get("AllClothesUnlocked") {
+            with_sandbox_options(cf, |o| match o.get("AllClothesUnlocked") {
                 Some(SandboxValue::Boolean(b)) => super::exposed_methods::ret_bool(cf, *b),
                 _ => Err(Fail::Lua(Throwable::runtime(
                     "no AllClothesUnlocked option",
                 ))),
             })
         },
+        // loadGameFile(preset) on the receiver (SandboxOptions.instance or one of `SandboxOptions.new()`)
+        ("zombie.SandboxOptions", "loadGameFile") => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let preset = string_arg(cf, 1)?.ok_or_else(npe)?;
+            let me =
+                super::exposed_methods::this::<super::exposed_methods::SandboxOptionsObject>(cf)?;
+            let me = me
+                .as_any()
+                .downcast_ref::<super::exposed_methods::SandboxOptionsObject>()
+                .ok_or_else(npe)?;
+            let ok = super::exposed_methods::sandbox_load_game_file(
+                s,
+                t,
+                &mut me.0.borrow_mut(),
+                &preset,
+            )
+            .map_err(Fail::Lua)?;
+            super::exposed_methods::ret_bool(cf, ok)
+        },
         // getFirstYear: 1993
-        ("zombie.SandboxOptions", "getFirstYear") => |s, _, cf, n| {
+        ("zombie.SandboxOptions", "getFirstYear") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_sandbox_instance(s, cf, |_| Ok(0))?;
+            with_sandbox_options(cf, |_| Ok(0))?;
             ret_int(cf, 1993)
         },
         ("zombie.SandboxOptions$EnumSandboxOption", "getNumValues") => |s, _, cf, n| {
@@ -887,8 +928,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             |s, _, cf, n| {
                 want_args(n, true, 1)?;
                 let index = int_arg(cf, 1)?;
-                let i = with_this!(cf, SandboxOptionObject, o, o.0);
-                let instance = s.state.sandbox_options.borrow().clone().ok_or_else(npe)?;
+                let (owner, i) = option_owner(cf)?;
+                let instance = owner
+                    .as_any()
+                    .downcast_ref::<SandboxOptionsObject>()
+                    .ok_or_else(npe)?;
                 let client = s.state.client.borrow().clone().ok_or_else(npe)?;
                 let r = {
                     let mut t = client.translator.borrow_mut();
@@ -909,6 +953,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             }
         }
+        // BooleanConfigOption / DoubleConfigOption / IntegerConfigOption.getValue (EnumConfigOption's is the
+        // integer's): the value, returned through KahluaConverterManager (a number for int and double)
+        (
+            "zombie.SandboxOptions$BooleanSandboxOption"
+            | "zombie.SandboxOptions$DoubleSandboxOption"
+            | "zombie.SandboxOptions$IntegerSandboxOption"
+            | "zombie.SandboxOptions$EnumSandboxOption",
+            "getValue",
+        ) => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_option(s, cf, |o, i| ret(cf, o.value_as_object(i)))
+        },
         // StringConfigOption.getValue
         ("zombie.SandboxOptions$StringSandboxOption", "getValue") => |s, _, cf, n| {
             want_args(n, true, 0)?;

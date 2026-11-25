@@ -11,7 +11,10 @@
 //! zombie.core.ImmutableColor (java class 155) likewise, for SurvivorDesc.getCommonHairColor's colours;
 //! zombie.core.skinnedmodel.population.HairStyles, HairStyle, BeardStyles, BeardStyle (156-159) likewise;
 //! zombie.core.skinnedmodel.visual.HumanVisual (160) likewise; java.lang.Integer (its class 124 already listed, the exposed
-//! entry added last) likewise, for the Integer values of CharacterTraitDefinition.getXpBoosts (`level:intValue()`).
+//! entry added last) likewise, for the Integer values of CharacterTraitDefinition.getXpBoosts (`level:intValue()`);
+//! zombie.core.math.PZMath (java class 161) likewise, for NewGameScreen:calcViewDimensions' PZMath.clamp;
+//! zombie.core.textures.VideoTexture (162) likewise, the objects getVideo returns; zombie.core.CreditsRoleGroup (163)
+//! likewise, the class table luagame's cut is put in.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -19,7 +22,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 161] = [
+pub static JAVA_CLASSES: [JavaClass; 164] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -181,10 +184,13 @@ pub static JAVA_CLASSES: [JavaClass; 161] = [
     JavaClass { name: "zombie.core.skinnedmodel.population.BeardStyles", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.skinnedmodel.population.BeardStyle", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.skinnedmodel.visual.HumanVisual", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.math.PZMath", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.textures.VideoTexture", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.CreditsRoleGroup", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 136] = [
+pub static CLASSES: [Exposed; 139] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1136,6 +1142,27 @@ pub static CLASSES: [Exposed; 136] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("numberOfLeadingZeros", S::Method(1)), ("numberOfTrailingZeros", S::Method(1)), ("bitCount", S::Method(1)), ("toString", S::Method(2)), ("hashCode", S::Method(1)), ("min", S::Method(1)), ("max", S::Method(1)), ("signum", S::Method(1)), ("expand", S::Method(1)), ("compareUnsigned", S::Method(1)), ("divideUnsigned", S::Method(1)), ("remainderUnsigned", S::Method(1)), ("reverse", S::Method(1)), ("reverseBytes", S::Method(1)), ("compress", S::Method(1)), ("compare", S::Method(1)), ("valueOf", S::Method(3)), ("toHexString", S::Method(1)), ("decode", S::Method(1)), ("parseInt", S::Method(3)), ("toUnsignedLong", S::Method(1)), ("sum", S::Method(1)), ("toUnsignedString", S::Method(2)), ("parseUnsignedInt", S::Method(3)), ("getInteger", S::Method(3)), ("toOctalString", S::Method(1)), ("toBinaryString", S::Method(1)), ("highestOneBit", S::Method(1)), ("lowestOneBit", S::Method(1)), ("rotateLeft", S::Method(1)), ("rotateRight", S::Method(1)), ("MIN_VALUE", S::Object(124, "")), ("MAX_VALUE", S::Object(124, "")), ("TYPE", S::Class), ("SIZE", S::Object(124, "")), ("BYTES", S::Object(124, "")), ("new", S::Method(2))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("byteValue", 1), ("shortValue", 1), ("intValue", 1), ("longValue", 1), ("floatValue", 1), ("doubleValue", 1), ("resolveConstantDesc", 2), ("describeConstable", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 161,
+        global: Some("PZMath"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("abs", S::Method(2)), ("sqrt", S::Method(1)), ("pow", S::Method(1)), ("min", S::Method(8)), ("max", S::Method(8)), ("floor", S::Method(2)), ("ceil", S::Method(1)), ("getLength", S::Method(1)), ("wrap", S::Method(2)), ("clamp", S::Method(4)), ("step", S::Method(1)), ("equal", S::Method(2)), ("sign", S::Method(1)), ("normalize", S::Method(4)), ("nextPowerOfTwo", S::Method(1)), ("tryParseInt", S::Method(1)), ("gain", S::Method(1)), ("lerpFunc_EaseOutQuad", S::Method(1)), ("setFromAxisAngle", S::Method(1)), ("lerp", S::Method(5)), ("radToDeg", S::Method(1)), ("fastfloor", S::Method(2)), ("getClosestAngleDegrees", S::Method(1)), ("isNullOrZero", S::Method(1)), ("lerpFunc_EaseInQuad", S::Method(1)), ("angleBetween", S::Method(2)), ("cross", S::Method(1)), ("smallestEncompassingPowerOfTwo", S::Method(1)), ("tryParseFloat", S::Method(1)), ("coordmodulof", S::Method(1)), ("coorddivision", S::Method(1)), ("coordmodulo", S::Method(1)), ("testSideOfLine", S::Method(1)), ("clamp_01", S::Method(1)), ("c_lerp", S::Method(1)), ("roundFloat", S::Method(1)), ("almostUnitIdentity", S::Method(1)), ("almostIdentity", S::Method(1)), ("clampDouble_01", S::Method(1)), ("lerpAngle", S::Method(1)), ("slerp", S::Method(1)), ("tryParseDouble", S::Method(1)), ("canParseFloat", S::Method(1)), ("squared", S::Method(1)), ("convertMatrix", S::Method(2)), ("calculateBearing", S::Method(1)), ("isBetween", S::Method(1)), ("roundFloatPos", S::Method(1)), ("roundToInt", S::Method(1)), ("roundToIntPlus05", S::Method(1)), ("roundFromEdges", S::Method(1)), ("closestVector3", S::Method(1)), ("isLeft", S::Method(1)), ("lineSegmentsIntersect", S::Method(2)), ("closestPointOnLineSegment", S::Method(1)), ("closestPointsOnLineSegments", S::Method(1)), ("lerpFunc_EaseOutInQuad", S::Method(1)), ("getClosestAngle", S::Method(1)), ("degToRad", S::Method(1)), ("frac", S::Method(1)), ("angleBetweenNormalized", S::Method(1)), ("acosf", S::Method(1)), ("rotateVector", S::Method(3)), ("getLengthSq", S::Method(1)), ("roundToNearest", S::Method(1)), ("intersectLineSegments", S::Method(2)), ("clampFloat", S::Method(1)), ("PI", S::Object(126, "")), ("PI2", S::Object(126, "")), ("halfPI", S::Object(126, "")), ("degToRads", S::Object(126, "")), ("radToDegs", S::Object(126, "")), ("microsToNanos", S::Object(129, "")), ("millisToMicros", S::Object(129, "")), ("secondsToMillis", S::Object(129, "")), ("secondsToNanos", S::Object(129, "")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 162,
+        global: Some("VideoTexture"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getOrCreate", S::Method(2)), ("reload", S::Method(1)), ("processFilePath", S::Method(1)), ("getTexture", S::Method(1)), ("flipPixels", S::Method(1)), ("getSharedTexture", S::Method(2)), ("trygetTexture", S::Method(1)), ("onTexturePacksChanged", S::Method(1)), ("forgetTexture", S::Method(1)), ("getErrorTexture", S::Method(1)), ("bindNone", S::Method(1)), ("getWhite", S::Method(1)), ("getEngineMipmapTexture", S::Method(1)), ("clearTextures", S::Method(1)), ("getSteamAvatar", S::Method(1)), ("steamAvatarChanged", S::Method(1)), ("collectAllIcons", S::Method(1)), ("nullTextures", S::Object(137, "")), ("ASSET_TYPE", S::Object(138, "")), ("bindCount", S::Object(124, "")), ("doingQuad", S::Bool(false)), ("lr", S::Object(126, "")), ("lg", S::Object(126, "")), ("lb", S::Object(126, "")), ("la", S::Object(126, "")), ("lastlastTextureID", S::Object(124, "")), ("totalTextureID", S::Object(124, "")), ("lastTextureID", S::Object(124, "")), ("warnFailFindTexture", S::Bool(true))],
+        methods: &[("isValid", 1), ("closeAndDestroy", 1), ("LoadVideoFile", 1), ("Close", 1), ("RenderFrame", 1), ("getName", 1), ("equals", 2), ("toString", 1), ("split", 3), ("setName", 1), ("isDestroyed", 1), ("destroy", 1), ("getType", 1), ("bind", 2), ("getMask", 1), ("createMask", 4), ("getID", 1), ("setRegion", 1), ("getData", 1), ("render", 4), ("getHeight", 1), ("getX", 1), ("getY", 1), ("setData", 1), ("isSolid", 1), ("getWidth", 1), ("setWidth", 1), ("rendershader2", 1), ("getXEnd", 1), ("getXStart", 1), ("getYEnd", 1), ("getYStart", 1), ("makeTransp", 1), ("setAlphaForeach", 1), ("setMask", 1), ("setHeight", 1), ("getWidthHW", 1), ("getHeightHW", 1), ("getWidthOrig", 1), ("getHeightOrig", 1), ("getOffsetX", 1), ("setOffsetX", 1), ("getOffsetY", 1), ("setOffsetY", 1), ("getTextureId", 1), ("onBeforeReady", 1), ("TexDeferedCreation", 2), ("setUseAlphaChannel", 1), ("reloadFromFile", 1), ("copyMaskRegion", 1), ("saveOnRenderThread", 1), ("isMaskSet", 1), ("getUseAlphaChannel", 1), ("isCollisionable", 1), ("renderdiamond", 1), ("renderwallnw", 1), ("renderwallw", 1), ("renderwalln", 1), ("renderstrip", 1), ("setCustomizedTexture", 1), ("setNameOnly", 1), ("splitIcon", 1), ("split2D", 1), ("saveMask", 1), ("saveToZomboidDirectory", 1), ("saveToCurrentSavefileDirectory", 1), ("loadMaskRegion", 1), ("saveMaskRegion", 1), ("getRealWidth", 1), ("setRealWidth", 1), ("getRealHeight", 1), ("setRealHeight", 1), ("getUVScale", 1), ("isEmpty", 1), ("getState", 1), ("getPath", 1), ("isReady", 1), ("getObserverCb", 1), ("onCreated", 1), ("addDependency", 1), ("removeDependency", 1), ("isFailure", 1), ("getRefCount", 1), ("getAssetManager", 1), ("setAssetParams", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 163,
+        global: Some("CreditsRoleGroup"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("getAll", S::Method(1)), ("EXECUTIVES_AND_LEADERSHIP", S::Enum(163, "EXECUTIVES_AND_LEADERSHIP", 0)), ("MUSIC_BY", S::Enum(163, "MUSIC_BY", 1)), ("PROGRAMMING_TEAM", S::Enum(163, "PROGRAMMING_TEAM", 2)), ("CREATIVE_TEAM", S::Enum(163, "CREATIVE_TEAM", 3)), ("RESEARCH_AND_DEVELOPMENT", S::Enum(163, "RESEARCH_AND_DEVELOPMENT", 4)), ("PRODUCTION", S::Enum(163, "PRODUCTION", 5)), ("QUALITY_ASSURANCE", S::Enum(163, "QUALITY_ASSURANCE", 6)), ("ADMINISTRATION", S::Enum(163, "ADMINISTRATION", 7)), ("VERTEX_BREAK", S::Enum(163, "VERTEX_BREAK", 8)), ("SOUND_ARRIVAL", S::Enum(163, "SOUND_ARRIVAL", 9)), ("GENERAL_ARCADE", S::Enum(163, "GENERAL_ARCADE", 10)), ("TEA", S::Enum(163, "TEA", 11)), ("USS", S::Enum(163, "USS", 12)), ("CONTRIBUTORS", S::Enum(163, "CONTRIBUTORS", 13)), ("LOCALIZATION", S::Enum(163, "LOCALIZATION", 14)), ("TMG", S::Enum(163, "TMG", 15)), ("TOOLS", S::Enum(163, "TOOLS", 16)), ("IN_LOVING_MEMORY_OF", S::Enum(163, "IN_LOVING_MEMORY_OF", 17))],
+        methods: &[("getRoles", 1), ("getTitle", 1), ("getLogo", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

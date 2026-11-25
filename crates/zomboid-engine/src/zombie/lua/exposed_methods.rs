@@ -60,9 +60,9 @@ pub struct State {
     pub client: RefCell<Option<Rc<crate::zombie::game_window::ClientStartup>>>,
     /// The Item objects handed to Lua, by item index.
     pub items: RefCell<HashMap<usize, Rc<super::exposed_game::ItemObject>>>,
-    /// The option objects of SandboxOptions.instance handed to Lua, by option index.
+    /// The option objects handed to Lua, by (their SandboxOptions value's address, option index).
     pub sandbox_option_objects:
-        RefCell<HashMap<usize, Rc<super::exposed_game::SandboxOptionObject>>>,
+        RefCell<HashMap<(usize, usize), Rc<super::exposed_game::SandboxOptionObject>>>,
     /// The Texture objects handed to Lua, by texture.
     pub textures: RefCell<HashMap<usize, Rc<super::exposed_game::TextureObject>>>,
     /// zombie.SystemDisabler's switches.
@@ -97,6 +97,8 @@ pub struct State {
     pub style_objects: RefCell<super::exposed_creation::StyleObjects>,
     /// The VoiceStyle objects handed to Lua, by index in VoiceStyles.instance.styles.
     pub voice_style_objects: RefCell<HashMap<usize, Rc<super::exposed_boot::VoiceStyleObject>>>,
+    /// VideoTexture.successfullyLoaded: the video objects by media path.
+    pub video_textures: RefCell<HashMap<String, Rc<super::exposed_io::VideoTextureObject>>>,
     /// The trait (false) and profession (true) definition objects handed to Lua, by index.
     pub definition_objects:
         RefCell<HashMap<(bool, usize), Rc<super::exposed_definitions::DefinitionObject>>>,

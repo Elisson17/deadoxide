@@ -470,6 +470,27 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret(cf, ud(Rc::new(ColorObject(RefCell::new(c)))))
         },
+        // PZMath.clamp: of its four overloads (float, int, long, double) MultiLuaJavaInvoker takes the first in its
+        // invoker list whose primitives a Double fits (the int one is sorted last); that list follows getMethods(),
+        // whose order of same-named overloads depends on the JVM run. Measured in luagame's state (the client after
+        // its startup): the double one (clamp(431.8125, 0, 396.00000000000006) gives 396.00000000000006); a
+        // standalone exposer of PZMath alone reached the float one instead.
+        ("zombie.core.math.PZMath", "clamp") => |_, _, cf, n| {
+            static_args(n, 3)?;
+            let num = |i| match cf.get(i) {
+                Object::Number(d) => Ok(d),
+                o => Err(type_error("double", &o)),
+            };
+            let (val, min, max) = (num(0)?, num(1)?, num(2)?);
+            let v = if val < min {
+                min
+            } else if val > max {
+                max
+            } else {
+                val
+            };
+            ret(cf, Object::Number(v))
+        },
         ("zombie.characters.traits.ObservationFactory", "addObservation") => |s, _, cf, n| {
             static_args(n, 3)?;
             let (ty, name, desc) = (string_arg(cf, 0)?, string_arg(cf, 1)?, string_arg(cf, 2)?);

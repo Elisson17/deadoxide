@@ -1,6 +1,6 @@
 //! The Lua file API over the cache folder: zombie.Lua.LuaManager.GlobalObject's `cacheFileExists`, `getFileReader`
 //! and `getFileWriter` with the `java.io.BufferedReader` and `LuaManager$GlobalObject$LuaFileWriter` objects they
-//! return. Same conventions as `exposed_methods`.
+//! return, the LastStand and sandbox preset folders, and `getVideo`. Same conventions as `exposed_methods`.
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,31 @@ use std::rc::Rc;
 use super::exposed_methods::{bool_arg, ret, ret_str, string_arg_nn, ud, want_args, with_this};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+
+/// zombie.core.textures.VideoTexture as a Lua value (no frame is decoded: the Bink player is not ported).
+pub struct VideoTextureObject {
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Userdata for VideoTextureObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.core.textures.VideoTexture")
+    }
+    /// Texture.toString (the name is null for a video)
+    fn java_to_string(&self) -> String {
+        format!(
+            "VideoTexture{{ name:\"null\", w:{}, h:{} }}",
+            self.width, self.height
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// LuaManager.GlobalObject.getLastStandPlayersDirectory
+const LAST_STAND: &str = "LastStand";
 
 /// zombie.Lua.LuaManager.getLuaCacheDir: `<cache dir>/Lua`, made (mkdir) when missing.
 pub fn lua_cache_dir(s: &Rc<JavaStatics>) -> Result<PathBuf, Fail> {
@@ -132,6 +157,92 @@ impl LuaFileWriterObject {
 /// The Lua-exposed file globals.
 pub fn global(name: &str) -> Option<Imp> {
     Some(match name {
+        // LuaManager.GlobalObject.getVideo(filename, width, height): null for a relative path, else
+        // VideoTexture.getOrCreate (`media/videos/<filename>`; one object per path, `successfullyLoaded`), kept in
+        // LuaManager.videoTextures. The Bink player is not ported: a file that exists counts as opened (measured in
+        // luagame's state: `getVideo("Apocalypse.bik", 1920, 658)` gives `VideoTexture{ name:"null", w:1920, h:658 }`);
+        // a missing one gives null (openVideo's -1, UNKNOWN: not measured).
+        "getVideo" => |s, _, cf, n| {
+            want_args(n, false, 3)?;
+            let filename = string_arg_nn(cf, 0)?;
+            let (width, height) = (
+                super::exposed_methods::int_arg(cf, 1)?,
+                super::exposed_methods::int_arg(cf, 2)?,
+            );
+            if has_relative_path(s, &filename) {
+                return ret(cf, Object::Nil);
+            }
+            let path = s.loader.borrow().media_file(&format!("videos/{filename}"));
+            if let Some(v) = s.state.video_textures.borrow().get(&path) {
+                return ret(cf, ud(v.clone()));
+            }
+            if !Path::new(&path).exists() {
+                return ret(cf, Object::Nil);
+            }
+            let v = Rc::new(VideoTextureObject { width, height });
+            s.state.video_textures.borrow_mut().insert(path, v.clone());
+            ret(cf, ud(v))
+        },
+        // LuaManager.GlobalObject.getLastStandPlayersDirectory
+        "getLastStandPlayersDirectory" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret_str(cf, Some(LAST_STAND))
+        },
+        // LuaManager.GlobalObject.getLastStandPlayerFileNames: `<cache>/Lua/LastStand` (made with mkdir when
+        // missing), each non-directory `.txt` of `listFiles()` (the platform's directory order) as "LastStand/<name>"
+        "getLastStandPlayerFileNames" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let dir = lua_cache_dir(s)?.join(LAST_STAND);
+            if !dir.exists() {
+                let _ = std::fs::create_dir(&dir);
+            }
+            // listFiles() of a folder that could not be made is null: the for loop's NullPointerException
+            let entries = std::fs::read_dir(&dir).map_err(|_| super::exposed_methods::npe())?;
+            let mut v = Vec::new();
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !e.path().is_dir() && name.ends_with(".txt") {
+                    v.push(Object::str(&format!(
+                        "{LAST_STAND}{}{name}",
+                        std::path::MAIN_SEPARATOR
+                    )));
+                }
+            }
+            ret(
+                cf,
+                ud(Rc::new(super::exposed_methods::ArrayListObject(
+                    RefCell::new(v),
+                ))),
+            )
+        },
+        // LuaManager.GlobalObject.getSandboxPresets: the `.cfg` files of LuaManager.getSandboxCacheDir
+        // (`<cache>/Sandbox Presets`, made with mkdir when missing; the for loop's NullPointerException when it
+        // cannot be listed), each name with ".cfg" replaced by "", sorted (Collections.sort, String.compareTo)
+        "getSandboxPresets" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let dir = Path::new(&s.cache_dir()?).join("Sandbox Presets");
+            if !dir.exists() {
+                let _ = std::fs::create_dir(&dir);
+            }
+            let entries = std::fs::read_dir(&dir).map_err(|_| super::exposed_methods::npe())?;
+            let mut names: Vec<Vec<u16>> = entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".cfg"))
+                .map(|n| n.replace(".cfg", "").encode_utf16().collect())
+                .collect();
+            names.sort();
+            let v = names
+                .iter()
+                .map(|n| Object::str(&String::from_utf16_lossy(n)))
+                .collect();
+            ret(
+                cf,
+                ud(Rc::new(super::exposed_methods::ArrayListObject(
+                    RefCell::new(v),
+                ))),
+            )
+        },
         // LuaManager.GlobalObject.cacheFileExists: `<cache>/Lua/<filename>` exists
         "cacheFileExists" => |s, _, cf, n| {
             want_args(n, false, 1)?;
