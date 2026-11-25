@@ -85,6 +85,8 @@ pub struct State {
     pub available_language: RefCell<Option<Rc<ArrayListObject>>>,
     /// SurvivorDesc.idCount (the next descriptor's id).
     pub survivor_desc_id_count: std::cell::Cell<i32>,
+    /// IsoMovingObject.idCount and IsoGameCharacter.instanceId.
+    pub character_ids: RefCell<crate::zombie::characters::iso_survivor::CharacterIds>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).

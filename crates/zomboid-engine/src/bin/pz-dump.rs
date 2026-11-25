@@ -12669,10 +12669,11 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the `new` of the IsoSurvivor statics table becomes a
-/// function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does not have
-/// IsoSurvivor's constructor (IsoGameCharacter's; docs/COMPATIBILITY.md lists what the original runs past it).
-const LUAGAME_CUT: &str = "slice cut: zombie.characters.IsoSurvivor.new";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `setSurvivorDesc` in the method table (`__index`) of
+/// UI3DModel's class metatable becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends
+/// there because the port does not have it (AnimatedModel.setModelData; docs/COMPATIBILITY.md lists what the original
+/// runs past it).
+const LUAGAME_CUT: &str = "slice cut: zombie.ui.UI3DModel.setSurvivorDesc";
 
 struct LuaGameCut;
 
@@ -12698,12 +12699,21 @@ fn luagame_cut(
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
     use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("IsoSurvivor"))? else {
-        return Err(Throwable::runtime("no IsoSurvivor table"));
+    let mts = zomboid_engine::se::krka::kahlua::vm::kahlua_util::get_class_metatables(&lm.env)?;
+    let key = lm
+        .platform
+        .class_object(zomboid_engine::zombie::lua::exposer::class_named(
+            "zombie.ui.UI3DModel",
+        ));
+    let Object::Table(mt) = KahluaTableImpl::rawget(&mts, &key)? else {
+        return Err(Throwable::runtime("no UI3DModel metatable"));
+    };
+    let Object::Table(t) = KahluaTableImpl::rawget(&mt, &Object::str("__index"))? else {
+        return Err(Throwable::runtime("no UI3DModel method table"));
     };
     KahluaTableImpl::rawset(
         &t,
-        Object::str("new"),
+        Object::str("setSurvivorDesc"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())

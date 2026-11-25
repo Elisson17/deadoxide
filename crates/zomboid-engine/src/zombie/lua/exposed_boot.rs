@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_methods::{
-    arg_count_error, core, float_arg, hash, npe, ret, ret_bool, ret_float, ret_int, ret_str,
-    singleton, string_arg, this, translator_get_text, type_error, ud, want_args, with_this,
-    ArrayListObject, ScriptManagerObject, CORE_HEIGHT, CORE_WIDTH,
+    arg_count_error, core, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float, ret_int,
+    ret_str, singleton, string_arg, this, translator_get_text, type_error, ud, want_args,
+    with_this, ArrayListObject, ScriptManagerObject, CORE_HEIGHT, CORE_WIDTH,
 };
 use super::exposer::{class_named, Fail, Imp, JavaObject, JavaStatics, Ret};
 use crate::java::float_to_string;
@@ -18,6 +18,7 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_util::type_name;
 use crate::se::krka::kahlua::vm::object::{classes, JavaClass, Object, Throwable, Userdata};
+use crate::zombie::characters::iso_survivor::{add_item, CharacterInventory, IsoSurvivor};
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::characters::survivor_factory::SurvivorFactory;
 use crate::zombie::characters::traits::observation_factory::ObservationFactory;
@@ -25,6 +26,8 @@ use crate::zombie::core::color::Color;
 use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::textures::color_info::ColorInfo;
 use crate::zombie::game_states::terms_of_service_state::TermsOfServiceState;
+use crate::zombie::inventory::inventory_item::ItemType;
+use crate::zombie::inventory::inventory_item_factory::CreatedItem;
 
 static COLOR_CLASS: JavaClass = JavaClass {
     name: "zombie.core.Color",
@@ -156,6 +159,89 @@ impl Userdata for SurvivorDescObject {
     }
 }
 
+/// zombie.characters.IsoSurvivor as a Lua value: the survivor, its `descriptor` (the SurvivorDesc value it was made
+/// with) and its `inventory` (one ItemContainer value, so `getInventory` returns the same object each time).
+pub struct IsoSurvivorObject {
+    pub survivor: RefCell<IsoSurvivor>,
+    pub descriptor: Rc<dyn Userdata>,
+    pub inventory: Rc<ItemContainerObject>,
+}
+
+impl Userdata for IsoSurvivorObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.characters.IsoSurvivor")
+    }
+    /// IsoMovingObject.toString: `getSimpleName() + "{  Name:" + getName() + ",  ID:" + getID() + " }"` (IsoObject.name
+    /// is null).
+    fn java_to_string(&self) -> String {
+        format!(
+            "IsoSurvivor{{  Name:null,  ID:{} }}",
+            self.survivor.borrow().id
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A character's zombie.inventory.ItemContainer as a Lua value (`parent_id`: its parent's IsoMovingObject id).
+pub struct ItemContainerObject {
+    pub inventory: Rc<RefCell<CharacterInventory>>,
+    pub parent_id: i32,
+}
+
+impl Userdata for ItemContainerObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.inventory.ItemContainer")
+    }
+    /// ItemContainer.toString: `"ItemContainer:[type:" + getType() + ", parent:" + getParent() + "]"` (type "none").
+    fn java_to_string(&self) -> String {
+        format!(
+            "ItemContainer:[type:none, parent:IsoSurvivor{{  Name:null,  ID:{} }}]",
+            self.parent_id
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The classes `create_item` makes (not exposed here: their tables are not ported).
+static HAND_WEAPON: JavaClass = JavaClass {
+    name: "zombie.inventory.types.HandWeapon",
+    superclass: Some(&classes::OBJECT),
+    interfaces: &[],
+};
+static COMBO_ITEM: JavaClass = JavaClass {
+    name: "zombie.inventory.types.ComboItem",
+    superclass: Some(&classes::OBJECT),
+    interfaces: &[],
+};
+
+/// An InventoryItem `create_item` made, as a Lua value.
+pub struct InventoryItemObject(pub CreatedItem);
+
+impl Userdata for InventoryItemObject {
+    fn class(&self) -> &'static JavaClass {
+        match self.0.item_type {
+            ItemType::Weapon => &HAND_WEAPON,
+            _ => &COMBO_ITEM,
+        }
+    }
+    /// InventoryItem.toString: `getFullType() + ":" + super.toString()`
+    fn java_to_string(&self) -> String {
+        format!(
+            "{}:{}@{:x}",
+            self.0.full_type,
+            self.class().name,
+            hash(self)
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 /// SurvivorFactory's add*name: the translated `prefix + name` (Java string concatenation: null is "null")
 /// appended to the static list `field`.
 fn survivor_name(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, prefix: &str, field: &str) -> Ret {
@@ -239,6 +325,44 @@ pub fn global(name: &str) -> Option<Imp> {
                 )));
             }
             ret(cf, o)
+        },
+        // LuaManager.GlobalObject.ZombRand(double max): 0 for 0, `-RandLua.Next(-(long)max)` below 0, else
+        // `RandLua.Next((long)max)`; ZombRand(double min, double max): `RandLua.Next((int)min, (int)max)`.
+        "ZombRand" => |s, _, cf, n| {
+            let client = s.state.client.borrow().clone();
+            let Some(client) = client else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: ZombRand without a client's startup",
+                )));
+            };
+            let mut rand = client.rand_lua.borrow_mut();
+            let num = |i: i32| match cf.get(i) {
+                Object::Number(d) => Ok(d),
+                o => Err(type_error("double", &o)),
+            };
+            let v = match n {
+                1 => {
+                    let max = num(0)?;
+                    if max == 0.0 {
+                        0.0
+                    } else if max < 0.0 {
+                        -(rand.next_long((max as i64).wrapping_neg()) as f64)
+                    } else {
+                        rand.next_long(max as i64) as f64
+                    }
+                }
+                2 => {
+                    let (min, max) = (num(0)?, num(1)?);
+                    rand.next_range(min as i32, max as i32) as f64
+                }
+                _ => {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: ZombRand with these arguments",
+                    )))
+                }
+            };
+            drop(rand);
+            ret(cf, Object::Number(v))
         },
         "getFMODSoundBank" | "getBaseSoundBank" => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -391,6 +515,66 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let desc = desc.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
             ret(cf, ud(Rc::new(SurvivorDescObject(RefCell::new(desc)))))
         },
+        // IsoSurvivor(SurvivorDesc, IsoCell, int, int, int) with a null cell (zombie::characters::iso_survivor): the
+        // descriptor's instance is this survivor, then OnCreateSurvivor (this) and OnCreateLivingCharacter (this,
+        // descriptor) run their callbacks protected, then initWornItems/initAttachedItems("Human"). The (IsoCell) and
+        // (..., boolean) overloads and a world cell are not ported.
+        ("zombie.characters.IsoSurvivor", "new") => |s, thread, cf, n| {
+            let client = s.state.client.borrow().clone();
+            let (Some(client), 5, Object::Nil) = (client, n, cf.get(1)) else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: IsoSurvivor.new with these arguments or without a client's startup",
+                )));
+            };
+            let desc = match cf.get(0) {
+                Object::Userdata(u) if u.as_any().is::<SurvivorDescObject>() => u,
+                Object::Nil => return Err(npe()),
+                o => return Err(type_error("SurvivorDesc", &o)),
+            };
+            let (x, y, z) = (int_arg(cf, 2)?, int_arg(cf, 3)?, int_arg(cf, 4)?);
+            let torso = {
+                let d = desc
+                    .as_any()
+                    .downcast_ref::<SurvivorDescObject>()
+                    .ok_or_else(npe)?;
+                let t = d.0.borrow().torso.clone();
+                t
+            };
+            let survivor = IsoSurvivor::new(
+                &client,
+                &mut client.rand_standard.borrow_mut(),
+                &mut s.state.character_ids.borrow_mut(),
+                &torso,
+                x,
+                y,
+                z,
+            )
+            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            let inventory = Rc::new(ItemContainerObject {
+                inventory: survivor.inventory.clone(),
+                parent_id: survivor.id,
+            });
+            let me = Rc::new(IsoSurvivorObject {
+                survivor: RefCell::new(survivor),
+                descriptor: desc.clone(),
+                inventory,
+            });
+            let env = s.env()?;
+            s.events
+                .trigger_event("OnCreateSurvivor", &env, thread, &[ud(me.clone())])?;
+            s.events.trigger_event(
+                "OnCreateLivingCharacter",
+                &env,
+                thread,
+                &[ud(me.clone()), Object::Userdata(desc)],
+            )?;
+            let worn = s.state.body_locations.borrow_mut().get_group("Human")?;
+            let attached = s.state.attached_locations.borrow_mut().get_group("Human")?;
+            me.survivor
+                .borrow_mut()
+                .after_events(&worn.id, &attached.id);
+            ret(cf, ud(me))
+        },
         // SurvivorDesc.addTrouserColor: `TrouserCommonColors.add(color.toColor())`.
         ("zombie.characters.SurvivorDesc", "addTrouserColor") => |s, _, cf, n| {
             static_args(n, 1)?;
@@ -445,6 +629,52 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // IsoGameCharacter.getDescriptor / getInventory
+        ("zombie.characters.IsoSurvivor", "getDescriptor") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let me = this::<IsoSurvivorObject>(cf)?;
+            let me = me
+                .as_any()
+                .downcast_ref::<IsoSurvivorObject>()
+                .ok_or_else(npe)?;
+            ret(cf, Object::Userdata(me.descriptor.clone()))
+        },
+        ("zombie.characters.IsoSurvivor", "getInventory") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let me = this::<IsoSurvivorObject>(cf)?;
+            let me = me
+                .as_any()
+                .downcast_ref::<IsoSurvivorObject>()
+                .ok_or_else(npe)?;
+            ret(cf, ud(me.inventory.clone()))
+        },
+        // ItemContainer.AddItem(String) on a character's inventory (zombie::characters::iso_survivor::add_item); the
+        // AddItem(InventoryItem) and (String, float) overloads are not ported.
+        ("zombie.inventory.ItemContainer", "AddItem") => |s, _, cf, n| {
+            let client = s.state.client.borrow().clone();
+            let (Some(client), 2, Object::String(_)) = (client, n, cf.get(1)) else {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: ItemContainer.AddItem with these arguments or without a client's startup",
+                )));
+            };
+            let item_type = string_arg(cf, 1)?.ok_or_else(npe)?;
+            let me = this::<ItemContainerObject>(cf)?;
+            let me = me
+                .as_any()
+                .downcast_ref::<ItemContainerObject>()
+                .ok_or_else(npe)?;
+            let item = add_item(
+                &client,
+                &mut client.rand_standard.borrow_mut(),
+                &me.inventory,
+                &item_type,
+            )
+            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            match item {
+                Some(i) => ret(cf, ud(Rc::new(InventoryItemObject(i)))),
+                None => ret(cf, Object::Nil),
+            }
+        },
         // zombie.core.Color.set(Color) / set(float, float, float) / set(float, float, float, float): returns this
         ("zombie.core.Color", "set") => |_, _, cf, n| {
             let me = this::<ColorObject>(cf)?;

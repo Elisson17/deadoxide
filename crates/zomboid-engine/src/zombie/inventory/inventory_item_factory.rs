@@ -30,6 +30,59 @@ pub fn get_item(startup: &ClientStartup, item_type: &str) -> Option<usize> {
     script_item
 }
 
+/// An item `create_item` made: its script (index in ScriptManager's items), full type and `id`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreatedItem {
+    pub script: usize,
+    pub full_type: String,
+    pub item_type: ItemType,
+    pub id: i32,
+}
+
+/// zombie.inventory.InventoryItemFactory.CreateItem(String) in a client's startup (`createItemInternal(type, 1.0F,
+/// true, true)`): the script (`get_item`; none: logged, null), `Item.InstanceItem(null, true)`, then `item.id =
+/// Rand.Next(2146250223) + 1233423`. InstanceItem's only draw for these classes is `OutfitRNG.setSeed(Rand.Next(
+/// Integer.MAX_VALUE))` around `synchWithVisual` (measured: BareHands and BaseballBat draw exactly these two). Only
+/// `Normal` and `Weapon` scripts without components or `OnCreate` are ported (the others' constructors, palettes,
+/// fluid containers or Lua draw more), and `Moveables.*` types; the rest is an `Err`. `ItemConfigurator
+/// .ConfigureItemOnCreate` is assumed to draw nothing (UNKNOWN beyond the two measured items); the poisonous berry
+/// and mushroom checks compare with Core's null and change nothing; `initialiseItem` does not run (not the game
+/// thread).
+pub fn create_item<R: crate::java::JavaRandom>(
+    startup: &ClientStartup,
+    rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
+    item_type: &str,
+) -> Result<Option<CreatedItem>, String> {
+    if item_type.starts_with("Moveables.") && !item_type.eq_ignore_ascii_case("Moveables.Moveable")
+    {
+        return Err(format!(
+            "not ported: InventoryItemFactory.CreateItem of a moveable ({item_type})"
+        ));
+    }
+    let Some(script) = get_item(startup, item_type) else {
+        return Ok(None);
+    };
+    let item = startup.item(script).ok_or("no item script")?;
+    let class = crate::zombie::inventory::item_picker_roll::script_item_type(item)?;
+    if !matches!(class, ItemType::Normal | ItemType::Weapon)
+        || item.has_components()
+        || crate::zombie::inventory::item_picker_roll::script_str(item, "luaCreate").is_some()
+    {
+        return Err(format!(
+            "not ported: InventoryItemFactory.CreateItem of {} ({class:?})",
+            item.full_name()
+        ));
+    }
+    rand.next(i32::MAX);
+    let id = rand.next(2_146_250_223).wrapping_add(1_233_423);
+    Ok(Some(CreatedItem {
+        script,
+        full_type: item.full_name(),
+        item_type: class,
+        id,
+    }))
+}
+
 /// What item creation reads from an item script.
 #[derive(Clone, Debug, PartialEq)]
 struct ScriptInfo {
