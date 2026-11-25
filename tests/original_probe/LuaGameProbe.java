@@ -229,13 +229,13 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: `getTraits` in the global class table
-     * `CharacterTraitDefinition` becomes a function that throws RuntimeException(CUT), so the comparison ends where
-     * the port stops (it returns no definitions); the cut also fails OnGameBoot's DoTraits on both sides.
+    /** The slice cut, a probe input pz-dump luagame applies the same way: the global function
+     * `getLastStandPlayerFileNames` becomes a function that throws RuntimeException(CUT), so the comparison ends where
+     * the port stops (LastStandPlayerSelect:create, the screen after CharacterCreationProfession).
      * The original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md lists what lies past
      * it). It was UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, UI3DModel.setSurvivorDesc,
-     * UITextBox2.new, SurvivorDesc.getHumanVisual. */
-    static final String CUT = "slice cut: zombie.characters.traits.CharacterTraitDefinition.getTraits";
+     * UITextBox2.new, SurvivorDesc.getHumanVisual, CharacterTraitDefinition.getTraits. */
+    static final String CUT = "slice cut: zombie.Lua.LuaManager$GlobalObject.getLastStandPlayerFileNames";
 
     /** A named class (a lambda's class name carries an address the dump would print). */
     static final class Cut implements se.krka.kahlua.vm.JavaFunction {
@@ -246,7 +246,7 @@ public class LuaGameProbe {
     }
 
     static void cut() {
-        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("CharacterTraitDefinition")).rawset("getTraits", new Cut());
+        LuaManager.env.rawset("getLastStandPlayerFileNames", new Cut());
     }
 
     static String col(Object o) {

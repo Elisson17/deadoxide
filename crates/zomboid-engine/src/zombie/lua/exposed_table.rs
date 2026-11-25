@@ -10,7 +10,8 @@
 //! zombie.core.skinnedmodel.population.VoiceStyle (java class 154) likewise, the objects getAllVoiceStyles returns;
 //! zombie.core.ImmutableColor (java class 155) likewise, for SurvivorDesc.getCommonHairColor's colours;
 //! zombie.core.skinnedmodel.population.HairStyles, HairStyle, BeardStyles, BeardStyle (156-159) likewise;
-//! zombie.core.skinnedmodel.visual.HumanVisual (160) likewise.
+//! zombie.core.skinnedmodel.visual.HumanVisual (160) likewise; java.lang.Integer (its class 124 already listed, the exposed
+//! entry added last) likewise, for the Integer values of CharacterTraitDefinition.getXpBoosts (`level:intValue()`).
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -183,7 +184,7 @@ pub static JAVA_CLASSES: [JavaClass; 161] = [
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 135] = [
+pub static CLASSES: [Exposed; 136] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1128,6 +1129,13 @@ pub static CLASSES: [Exposed; 135] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("GetMask", S::Method(1)), ("new", S::Method(1))],
         methods: &[("load", 1), ("clear", 1), ("save", 1), ("copyFrom", 1), ("getModel", 1), ("isFemale", 1), ("dressInNamedOutfit", 2), ("dressInClothingItem", 2), ("synchWithOutfit", 1), ("getOutfit", 1), ("getHairModel", 1), ("setHairModel", 1), ("isSkeleton", 1), ("lerp", 1), ("isZombie", 1), ("getBeardModel", 1), ("setBeardModel", 1), ("setNonAttachedHair", 1), ("getTotalBlood", 1), ("getHole", 1), ("addBodyVisualFromItemType", 1), ("getBodyVisuals", 1), ("getDirt", 1), ("getBlood", 1), ("removeBlood", 1), ("getSkinTextureIndex", 1), ("setSkinTextureIndex", 1), ("setSkinTextureName", 1), ("randomBlood", 1), ("getSkinTexture", 1), ("getModelScript", 1), ("setHole", 1), ("setBlood", 1), ("setDirt", 1), ("pickRandomZombieRotStage", 1), ("getHairColor", 1), ("getNaturalHairColor", 1), ("getNaturalBeardColor", 1), ("getNonAttachedHair", 1), ("setOutfit", 1), ("addClothingItem", 2), ("addBodyVisualFromClothingItemName", 1), ("getBeardColor", 1), ("getSkinColor", 1), ("getBodyHairIndex", 1), ("setBeardColor", 1), ("setNaturalBeardColor", 1), ("setBodyHairIndex", 1), ("setHairColor", 1), ("setNaturalHairColor", 1), ("setSkinColor", 1), ("removeDirt", 1), ("randomDirt", 1), ("addBodyVisual", 1), ("removeBodyVisualFromItemType", 1), ("hasBodyVisualFromItemType", 1), ("getLastStandString", 1), ("loadLastStandString", 1), ("setForceModelScript", 1), ("setForceModel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 124,
+        global: Some("Integer"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("numberOfLeadingZeros", S::Method(1)), ("numberOfTrailingZeros", S::Method(1)), ("bitCount", S::Method(1)), ("toString", S::Method(2)), ("hashCode", S::Method(1)), ("min", S::Method(1)), ("max", S::Method(1)), ("signum", S::Method(1)), ("expand", S::Method(1)), ("compareUnsigned", S::Method(1)), ("divideUnsigned", S::Method(1)), ("remainderUnsigned", S::Method(1)), ("reverse", S::Method(1)), ("reverseBytes", S::Method(1)), ("compress", S::Method(1)), ("compare", S::Method(1)), ("valueOf", S::Method(3)), ("toHexString", S::Method(1)), ("decode", S::Method(1)), ("parseInt", S::Method(3)), ("toUnsignedLong", S::Method(1)), ("sum", S::Method(1)), ("toUnsignedString", S::Method(2)), ("parseUnsignedInt", S::Method(3)), ("getInteger", S::Method(3)), ("toOctalString", S::Method(1)), ("toBinaryString", S::Method(1)), ("highestOneBit", S::Method(1)), ("lowestOneBit", S::Method(1)), ("rotateLeft", S::Method(1)), ("rotateRight", S::Method(1)), ("MIN_VALUE", S::Object(124, "")), ("MAX_VALUE", S::Object(124, "")), ("TYPE", S::Class), ("SIZE", S::Object(124, "")), ("BYTES", S::Object(124, "")), ("new", S::Method(2))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("byteValue", 1), ("shortValue", 1), ("intValue", 1), ("longValue", 1), ("floatValue", 1), ("doubleValue", 1), ("resolveConstantDesc", 2), ("describeConstable", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

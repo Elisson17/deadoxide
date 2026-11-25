@@ -467,9 +467,7 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
         "hasBodyVisualFromItemType" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let t = string_arg(cf, 1)?.ok_or_else(npe)?;
-            let v = with_visual(s, cf, |v, _, _, _| {
-                Ok(v.body_visuals.contains(&t))
-            })?;
+            let v = with_visual(s, cf, |v, _, _, _| Ok(v.body_visuals.contains(&t)))?;
             ret_bool(cf, v)
         },
         // removeBodyVisualFromItemType: the body visuals of that item type removed

@@ -97,6 +97,9 @@ pub struct State {
     pub style_objects: RefCell<super::exposed_creation::StyleObjects>,
     /// The VoiceStyle objects handed to Lua, by index in VoiceStyles.instance.styles.
     pub voice_style_objects: RefCell<HashMap<usize, Rc<super::exposed_boot::VoiceStyleObject>>>,
+    /// The trait (false) and profession (true) definition objects handed to Lua, by index.
+    pub definition_objects:
+        RefCell<HashMap<(bool, usize), Rc<super::exposed_definitions::DefinitionObject>>>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).
@@ -585,6 +588,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_creation::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_definitions::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::global(name) {
         return Some(f);
     }
@@ -595,7 +601,10 @@ pub fn global(name: &str) -> Option<Imp> {
         },
         "getCore" => |s, _, cf, _| ret(cf, ud(core(s))),
         "getDebug" => |s, _, cf, _| ret_bool(cf, s.debug),
-        "isClient" | "isServer" | "isCoopHost" => |_, _, cf, _| ret_bool(cf, false),
+        // isMultiplayer: `GameClient.client || GameServer.server`, both false in this single-player state
+        "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" => {
+            |_, _, cf, _| ret_bool(cf, false)
+        }
         // System.getProperty("os.name").contains("OS X") / startsWith("Win") / contains("Linux")
         "isSystemMacOS" => |_, _, cf, _| ret_bool(cf, cfg!(target_os = "macos")),
         "isSystemWindows" => |_, _, cf, _| ret_bool(cf, cfg!(target_os = "windows")),
@@ -836,6 +845,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_boot::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_definitions::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::static_method(class, name) {
         return Some(f);
     }
@@ -942,6 +954,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_creation::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_definitions::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_client::instance_method(class, name) {

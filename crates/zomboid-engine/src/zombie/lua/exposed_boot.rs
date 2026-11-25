@@ -470,15 +470,6 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret(cf, ud(Rc::new(ColorObject(RefCell::new(c)))))
         },
-        // `new ArrayList<>(characterTraitDefinitions.values())`: the map is filled by ScriptManager.Load (the
-        // character_trait scripts), which this state does not run, so the list is new and empty.
-        ("zombie.characters.traits.CharacterTraitDefinition", "getTraits")
-        | ("zombie.characters.professions.CharacterProfessionDefinition", "getProfessions") => {
-            |_, _, cf, n| {
-                static_args(n, 0)?;
-                ret(cf, ud(Rc::new(ArrayListObject::default())))
-            }
-        }
         ("zombie.characters.traits.ObservationFactory", "addObservation") => |s, _, cf, n| {
             static_args(n, 3)?;
             let (ty, name, desc) = (string_arg(cf, 0)?, string_arg(cf, 1)?, string_arg(cf, 2)?);
@@ -895,6 +886,31 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let v = float_arg(cf, 1)?;
             with_desc(cf, |d| d.voice_pitch = v)?;
+            Ok(0)
+        },
+        // setProfessionSkills: `getXPBoostMap().clear(); getXPBoostMap().putAll(definition.getXpBoosts())`
+        ("zombie.characters.SurvivorDesc", "setProfessionSkills") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let xp = super::exposed_definitions::profession_xp_boosts(s, &cf.get(1))?;
+            with_desc(cf, |d| {
+                d.xp_boosts = xp.iter().map(|&(p, l)| (p.to_string(), l)).collect();
+            })?;
+            Ok(0)
+        },
+        // setCharacterProfession: the field set (kept as the location's text, as saved; null is not ported)
+        ("zombie.characters.SurvivorDesc", "setCharacterProfession") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let l = super::exposed_definitions::registry_arg(
+                cf,
+                1,
+                "zombie.scripting.objects.CharacterProfession",
+            )?
+            .ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: a null SurvivorDesc profession",
+                ))
+            })?;
+            with_desc(cf, |d| d.profession = l.to_string())?;
             Ok(0)
         },
         // IsoGameCharacter.getDescriptor / getInventory

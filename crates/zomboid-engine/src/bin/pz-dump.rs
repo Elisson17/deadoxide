@@ -12669,11 +12669,11 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `getTraits` in the global class table
-/// `CharacterTraitDefinition` becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends
-/// there because the port does not have it (it returns no definitions; docs/COMPATIBILITY.md lists what the original
-/// runs past it).
-const LUAGAME_CUT: &str = "slice cut: zombie.characters.traits.CharacterTraitDefinition.getTraits";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the global function `getLastStandPlayerFileNames`
+/// becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does
+/// not have it (docs/COMPATIBILITY.md lists what the original runs past it).
+const LUAGAME_CUT: &str =
+    "slice cut: zombie.Lua.LuaManager$GlobalObject.getLastStandPlayerFileNames";
 
 struct LuaGameCut;
 
@@ -12706,17 +12706,10 @@ fn luagame_cut(
     lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-    use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) =
-        KahluaTableImpl::rawget(&lm.env, &Object::str("CharacterTraitDefinition"))?
-    else {
-        return Err(Throwable::runtime(
-            "no CharacterTraitDefinition class table",
-        ));
-    };
+    use zomboid_engine::se::krka::kahlua::vm::object::Object;
     KahluaTableImpl::rawset(
-        &t,
-        Object::str("getTraits"),
+        &lm.env,
+        Object::str("getLastStandPlayerFileNames"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())
