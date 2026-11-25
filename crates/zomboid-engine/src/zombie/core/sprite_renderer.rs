@@ -190,6 +190,19 @@ impl Default for SpriteRenderer {
 }
 
 impl SpriteRenderer {
+    /// zombie.core.sprite.SpriteRenderState.prePopulating (the part the UI frame needs): both sprite lists cleared
+    /// (GenericSpriteRenderState.clear: `numSprites = 0`, the slots kept), TransparentStyle as the default style,
+    /// GLState.startFrame (every state dirty).
+    pub fn pre_populating(&mut self) {
+        let p = &mut self.populating;
+        p.state_ui.num_sprites = 0;
+        p.main.num_sprites = 0;
+        p.main.default_style = Style::TransparentStyle;
+        self.gl_state.blend.dirty = true;
+        self.gl_state.blend_func_separate.dirty = true;
+        self.gl_state.depth_test.dirty = true;
+    }
+
     /// zombie.core.SpriteRenderer.renderi(Texture, int x, y, width, height, float r, g, b, a, Consumer) with a null
     /// modifier.
     #[allow(clippy::too_many_arguments)]

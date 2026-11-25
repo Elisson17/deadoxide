@@ -163,7 +163,7 @@ fn ret_double(cf: &FrameRef, v: f64) -> Ret {
 }
 
 /// UIManager.tableget(table, key): `table.rawget(key)` (null for a null table).
-fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
+pub(super) fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
     match t {
         Some(t) => KahluaTableImpl::rawget(t, &Object::str(key)).map_err(Fail::Lua),
         None => Ok(Object::Nil),
@@ -172,9 +172,28 @@ fn tableget(t: &Option<TableRef>, key: &str) -> Result<Object, Fail> {
 
 /// LuaManager.caller.protectedCallVoid / pcallvoid of a table's function: errors are kept by the thread's pcall and
 /// do not reach the caller.
-fn call_void(thread: &mut KahluaThread, f: &Object, args: &[Object]) -> Result<(), Fail> {
-    thread.pcall_args(f, args).map_err(Fail::Lua)?;
+pub(super) fn call_void(
+    thread: &mut KahluaThread,
+    f: &Object,
+    args: &[Object],
+) -> Result<(), Fail> {
+    let r = thread.pcall_args(f, args).map_err(Fail::Lua)?;
+    report_failure(&r);
     Ok(())
+}
+
+/// A debugging aid (not the original's behaviour): with ZRS_LUA_ERRORS set, a failed protected call of the UI
+/// prints its message and Lua stack on stderr.
+pub(super) fn report_failure(r: &[Object]) {
+    if !matches!(r.first(), Some(Object::Boolean(true)))
+        && std::env::var_os("ZRS_LUA_ERRORS").is_some()
+    {
+        eprintln!(
+            "UI Lua error: {}\n{}",
+            r.get(1).map(Object::java_to_string).unwrap_or_default(),
+            r.get(2).map(Object::java_to_string).unwrap_or_default()
+        );
+    }
 }
 
 /// UIElement.invokeOnScrollPosChanged: the table's `onScrollPosChanged(table, xScroll, yScroll)`.
@@ -324,6 +343,22 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let el = element_arg(cf, 0)?.ok_or_else(npe)?;
             ui_manager(s).borrow_mut().remove_element(&el);
             Ok(0)
+        },
+        ("zombie.ui.UIManager", "setShowPausedMessage") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let b = boolean_arg(cf, 0)?;
+            ui_manager(s).borrow_mut().show_paused_message = b;
+            Ok(0)
+        },
+        // UIManager.speedControls: null until the in-game UI is made (UIManager.init), which the menu never does
+        ("zombie.ui.UIManager", "getSpeedControls") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, Object::Nil)
+        },
+        ("zombie.ui.UIManager", "isShowPausedMessage") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let b = ui_manager(s).borrow().show_paused_message;
+            ret_bool(cf, b)
         },
         ("zombie.ui.UIManager", "clearArrays") => |s, _, _, n| {
             static_args(n, 0)?;
@@ -977,6 +1012,88 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
+        // UIElement.isMouseOver / isPointOver(screenX, screenY)
+        "isMouseOver" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = me(cf)?;
+            ret_bool(cf, super::ui_input::is_mouse_over(s, &u))
+        },
+        "isPointOver" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (x, y) = (double_arg(cf, 1)?, double_arg(cf, 2)?);
+            let u = me(cf)?;
+            ret_bool(cf, super::ui_input::is_point_over(s, &u, x, y))
+        },
+        // ---- UI3DModel's own methods (the simple AnimatedModel setters; see zombie::ui::ui_3d_model) ----
+        "setState" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = string_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.state = v)?;
+            Ok(0)
+        },
+        "getState" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_model(cf, |m| m.animated_model.state.clone())?;
+            ret_str(cf, v.as_deref())
+        },
+        // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
+        "setDirection" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let d =
+                super::exposed_world::enum_arg(cf, 1, "zombie.iso.IsoDirections", "IsoDirections")?
+                    .and_then(|u| {
+                        u.as_any()
+                            .downcast_ref::<super::exposer::JavaEnum>()
+                            .and_then(|e| {
+                                crate::zombie::iso::iso_directions::IsoDirections::from_string(
+                                    e.name,
+                                )
+                            })
+                    });
+            with_model(cf, |m| {
+                m.dir = d.map(|d| d.name());
+                if let Some(d) = d {
+                    m.animated_model.angle = d.to_vector();
+                }
+            })?;
+            Ok(0)
+        },
+        "setIsometric" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.isometric = v)?;
+            Ok(0)
+        },
+        "setAnimate" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.animated_model.animate = v)?;
+            Ok(0)
+        },
+        "setDoRandomExtAnimations" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_model(cf, |m| m.do_ext = v)?;
+            Ok(0)
+        },
+        "setZoom" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.zoom = v)?;
+            Ok(0)
+        },
+        "setYOffset" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.y_offset = v)?;
+            Ok(0)
+        },
+        "setXOffset" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::float_arg(cf, 1)?;
+            with_model(cf, |m| m.x_offset = v)?;
+            Ok(0)
+        },
         _ => return None,
     })
 }
@@ -1248,4 +1365,19 @@ pub fn ui_manager_render(
         .trigger_event("OnPostUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;
     Ok(())
+}
+
+/// Runs `f` on a UI3DModel receiver's own fields.
+fn with_model<T>(cf: &FrameRef, f: impl FnOnce(&mut UI3DModel) -> T) -> Result<T, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) => {
+            let m = u
+                .as_any()
+                .downcast_ref::<UI3DModelObject>()
+                .ok_or_else(npe)?;
+            let r = f(&mut m.model.borrow_mut());
+            Ok(r)
+        }
+        o => Err(type_error("zombie.ui.UI3DModel", &o)),
+    }
 }

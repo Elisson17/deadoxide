@@ -1,0 +1,120 @@
+//! Rasterizes one frame of the ported sprite renderer (zomboid_engine::zombie::core::sprite_renderer) into RGBA, as
+//! the original's GL does for UI sprites: each glDraw an axis-aligned quad, its texture sampled at the pixel centres
+//! (nearest texel of the power-of-two TextureID its UVs refer to: UI quads are drawn 1:1, so nearest and linear
+//! agree), times the vertex colour (ABGR), blended with glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) on black.
+//! The GL state entries are the ones the UI frame sets once and are not interpreted. Checked against the real game:
+//! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). PLACEHOLDER for anything else the
+//! renderer queues (rotated quads, stencils, other blend modes).
+use std::collections::HashMap;
+
+use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
+use zomboid_engine::zombie::core::textures::texture_draw::Type;
+
+struct Image {
+    rgba: Vec<u8>,
+    w: usize,
+    h: usize,
+    whw: usize,
+    hhw: usize,
+}
+
+/// The decoded texture files, by TextureID path (a missing file draws as transparent).
+#[derive(Default)]
+pub struct ImageCache(HashMap<String, Option<Image>>);
+
+impl ImageCache {
+    fn get(&mut self, path: &str) -> Option<&Image> {
+        self.0
+            .entry(path.to_string())
+            .or_insert_with(|| {
+                let bytes = std::fs::read(path).ok()?;
+                let (px, w, h) = zomboid_content::atlas::decode_png(&bytes).ok()?;
+                let (w, h) = (w as usize, h as usize);
+                let ch = px.len() / (w * h).max(1);
+                let mut rgba = Vec::with_capacity(w * h * 4);
+                for p in px.chunks(ch.max(1)) {
+                    match ch {
+                        4 => rgba.extend_from_slice(p),
+                        3 => rgba.extend_from_slice(&[p[0], p[1], p[2], 255]),
+                        2 => rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]]),
+                        _ => rgba.extend_from_slice(&[p[0], p[0], p[0], 255]),
+                    }
+                }
+                Some(Image {
+                    rgba,
+                    w,
+                    h,
+                    whw: w.max(1).next_power_of_two(),
+                    hhw: h.max(1).next_power_of_two(),
+                })
+            })
+            .as_ref()
+    }
+}
+
+/// The frame's sprites drawn on a black `width` x `height` RGBA8 image (opaque).
+pub fn rasterize(
+    state: &GenericSpriteRenderState,
+    width: usize,
+    height: usize,
+    cache: &mut ImageCache,
+) -> Vec<u8> {
+    let mut fb = vec![0f32; width * height * 3];
+    for d in &state.sprite[..state.num_sprites] {
+        if d.r#type != Type::GlDraw {
+            continue;
+        }
+        let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
+        if qw <= 0.0 || qh <= 0.0 {
+            continue;
+        }
+        let col = d.col0 as u32;
+        let vc = [
+            (col & 0xff) as f32 / 255.0,
+            (col >> 8 & 0xff) as f32 / 255.0,
+            (col >> 16 & 0xff) as f32 / 255.0,
+            (col >> 24 & 0xff) as f32 / 255.0,
+        ];
+        let path = d.tex.as_ref().map(|t| t.borrow().data_path.clone());
+        let img = path.as_deref().and_then(|p| cache.get(p));
+        if path.is_some() && img.is_none() {
+            continue;
+        }
+        let px0 = d.x0.max(0.0) as usize;
+        let px1 = d.x1.min(width as f32).max(0.0) as usize;
+        let py0 = d.y0.max(0.0) as usize;
+        let py1 = d.y2.min(height as f32).max(0.0) as usize;
+        for py in py0..py1 {
+            for px in px0..px1 {
+                let mut c = vc;
+                if let Some(im) = img {
+                    let u = d.u0 + (px as f32 + 0.5 - d.x0) / qw * (d.u1 - d.u0);
+                    let v = d.v0 + (py as f32 + 0.5 - d.y0) / qh * (d.v2 - d.v0);
+                    let tx = (u * im.whw as f32).floor() as isize;
+                    let ty = (v * im.hhw as f32).floor() as isize;
+                    let t = if tx >= 0 && ty >= 0 && (tx as usize) < im.w && (ty as usize) < im.h {
+                        let k = (ty as usize * im.w + tx as usize) * 4;
+                        [im.rgba[k], im.rgba[k + 1], im.rgba[k + 2], im.rgba[k + 3]]
+                    } else {
+                        [0; 4]
+                    };
+                    for i in 0..4 {
+                        c[i] *= f32::from(t[i]) / 255.0;
+                    }
+                }
+                let k = (py * width + px) * 3;
+                for i in 0..3 {
+                    fb[k + i] = c[i] * c[3] + fb[k + i] * (1.0 - c[3]);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(width * height * 4);
+    for p in fb.chunks(3) {
+        for v in p {
+            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        out.push(255);
+    }
+    out
+}

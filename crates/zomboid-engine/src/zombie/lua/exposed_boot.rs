@@ -229,6 +229,17 @@ pub fn global(name: &str) -> Option<Imp> {
         // FMODSoundBank.instance (BaseSoundBank.instance): made by GameWindow.mainThreadInit (an FMODSoundBank, a
         // DummySoundBank with sound disabled, as in the `-nosound` client whose startup ran); null in a state
         // without that startup.
+        // LuaManager.GlobalObject.getSoundManager: SoundManager.instance
+        "getSoundManager" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let o = super::exposed_game::sound_manager(s);
+            if o.is_nil() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.Lua.LuaManager$GlobalObject.getSoundManager without a client's startup",
+                )));
+            }
+            ret(cf, o)
+        },
         "getFMODSoundBank" | "getBaseSoundBank" => |s, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, super::exposed_game::base_sound_bank(s))
