@@ -75,6 +75,10 @@ holds community notes per Java member: `java/<package path>/<Class>.yml` (378 of
 `IsoGameCharacter`, `Item`, `GameTime`, `BodyDamage`, `InventoryItem`) and `events.yml` (282 Lua events with context server/singleplayer and
 parameters). `grep` it for a class before porting it. It only describes; behaviour still comes from the decompiled Java and the oracle diff.
 ZomboidDecompiler (demiurgeQuantified) is the same Vineflower as `tools/decompile.sh` plus Javadoc comments, so it is not used.
+REA (github.com/morluto/rea, MIT, an MCP + CLI over Ghidra/IDA/Hopper for native binaries, JS/Electron, .NET, Android) does
+not cover Java jars, so it is not used for the port. Possible use: reading the game's native libraries in `natives/`
+(LWJGL, FMOD, Bullet, assimp) when a native behaviour is unclear; a reading aid only, the proof is still a probe that runs the
+real library (as `ai_case` does). Installed on the desktop with Ghidra 12.2; usage in the `zomboid-parity` skill (section 1c).
 
 ## Known traps (found the hard way)
 
