@@ -22,6 +22,16 @@ impl Default for Color {
 }
 
 impl Color {
+    /// zombie.core.Color(int, int, int, int): each channel `/ 255.0F` (no clamp).
+    pub fn from_ints(r: i32, g: i32, b: i32, a: i32) -> Color {
+        Color {
+            r: r as f32 / 255.0,
+            g: g as f32 / 255.0,
+            b: b as f32 / 255.0,
+            a: a as f32 / 255.0,
+        }
+    }
+
     /// zombie.core.Color(float, float, float, float): each channel clamped to [0, 1] (PZMath.clamp).
     pub fn new_clamped(r: f32, g: f32, b: f32, a: f32) -> Color {
         use crate::zombie::core::math::pz_math::clamp;

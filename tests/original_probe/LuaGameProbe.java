@@ -229,15 +229,18 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: the `new` of the IsoSurvivor statics table
-     * becomes a function that throws RuntimeException(CUT), so the comparison ends where the port stops (it has no
-     * IsoSurvivor constructor, IsoGameCharacter's); the original runs MainScreen:instantiate to the end without it
-     * (docs/COMPATIBILITY.md lists what lies past it). Until 2026-11-25 the cut was UI3DModel.setState. */
-    static final String CUT = "slice cut: zombie.characters.IsoSurvivor.new";
+    /** The slice cut, a probe input pz-dump luagame applies the same way: `setSurvivorDesc` in the method table of
+     * UI3DModel's class metatable becomes a function that throws RuntimeException(CUT), so the comparison ends where
+     * the port stops (it has no AnimatedModel.setModelData, AdvancedAnimator); the original runs MainScreen:instantiate
+     * to the end without it (docs/COMPATIBILITY.md lists what lies past it). It was UI3DModel.setState until
+     * 2026-11-25, then IsoSurvivor.new. */
+    static final String CUT = "slice cut: zombie.ui.UI3DModel.setSurvivorDesc";
 
     static void cut() {
-        se.krka.kahlua.vm.KahluaTable t = (se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("IsoSurvivor");
-        t.rawset("new", (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+        se.krka.kahlua.vm.KahluaTable mts = se.krka.kahlua.vm.KahluaUtil.getClassMetatables(LuaManager.platform, LuaManager.env);
+        se.krka.kahlua.vm.KahluaTable mt = (se.krka.kahlua.vm.KahluaTable) mts.rawget(zombie.ui.UI3DModel.class);
+        se.krka.kahlua.vm.KahluaTable t = (se.krka.kahlua.vm.KahluaTable) mt.rawget("__index");
+        t.rawset("setSurvivorDesc", (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
     }
 
     public static void main(String[] a) throws Exception {

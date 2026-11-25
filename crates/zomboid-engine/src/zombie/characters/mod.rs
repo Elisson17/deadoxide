@@ -8,6 +8,7 @@ pub mod character_joypad_button_binding;
 pub mod faction;
 pub mod iso_game_character;
 pub mod iso_player;
+pub mod iso_survivor;
 pub mod iso_zombie;
 pub mod iso_zombie_fall;
 pub mod iso_zombie_hit;
