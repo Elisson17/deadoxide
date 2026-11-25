@@ -164,6 +164,8 @@ pub struct LiveHumanVisual {
     pub body_hair: i32,
     /// `outfit`, by name (null for a visual nobody dressed)
     pub outfit: Option<String>,
+    /// `bodyVisuals`, by item type
+    pub body_visuals: Vec<String>,
 }
 
 impl Default for LiveHumanVisual {
@@ -183,6 +185,7 @@ impl Default for LiveHumanVisual {
             beard_model: None,
             body_hair: -1,
             outfit: None,
+            body_visuals: Vec::new(),
         }
     }
 }

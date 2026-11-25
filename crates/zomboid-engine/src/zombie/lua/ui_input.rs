@@ -592,8 +592,18 @@ pub fn on_mouse_move_outside(
 }
 
 /// zombie.ui.UIElement.update: children asked to the top move last, the table's `update` on a UI tick, a pending
-/// resize, then every child.
-pub fn update(thread: &mut KahluaThread, u: &Rc<dyn Userdata>, do_tick: bool) -> Result<(), Fail> {
+/// resize, then every child. A UITextBox2 overrides it with its own update (no children, no Lua `update`).
+pub fn update(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    do_tick: bool,
+) -> Result<(), Fail> {
+    if u.as_any()
+        .is::<crate::zombie::ui::ui_text_box2::UITextBox2Object>()
+    {
+        return super::exposed_ui::text_box_update(s, thread, u, None);
+    }
     let e = el(u)?;
     if !e.0.borrow().enabled {
         return Ok(());
@@ -627,7 +637,7 @@ pub fn update(thread: &mut KahluaThread, u: &Rc<dyn Userdata>, do_tick: bool) ->
         let Some(c) = e.0.borrow().controls.get(i).cloned() else {
             break;
         };
-        update(thread, &c, do_tick)?;
+        update(s, thread, &c, do_tick)?;
         i += 1;
     }
     Ok(())
@@ -810,7 +820,7 @@ pub fn ui_manager_update(
         let Some(u) = ui_manager(s).borrow().ui.get(i).cloned() else {
             break;
         };
-        update(thread, &u, do_tick)?;
+        update(s, thread, &u, do_tick)?;
         i += 1;
     }
     Ok(())

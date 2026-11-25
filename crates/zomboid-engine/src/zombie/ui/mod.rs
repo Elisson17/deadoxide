@@ -6,4 +6,5 @@ pub mod ui_3d_model;
 pub mod ui_element;
 pub mod ui_font;
 pub mod ui_manager;
+pub mod ui_text_box2;
 pub mod ui_transition;

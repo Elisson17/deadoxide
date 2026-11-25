@@ -15,6 +15,7 @@ use super::core::core::get_option_font_size_real;
 use super::core::random::rand_abstract::RandAbstract;
 use super::core::skinnedmodel::population::beard_styles::BeardStyles;
 use super::core::skinnedmodel::population::hair_styles::HairStyles;
+use super::core::skinnedmodel::population::voice_styles::VoiceStyles;
 use super::core::textures::texture::Textures;
 use super::core::translator::Translator;
 use super::lua::exposed_methods::CORE_HEIGHT;
@@ -65,6 +66,8 @@ pub struct Shared {
     /// BeardStyles.instance and HairStyles.instance after `init()` (`None`: null).
     pub beard_styles: Option<BeardStyles>,
     pub hair_styles: Option<HairStyles>,
+    /// VoiceStyles.instance after `init()`.
+    pub voice_styles: Option<VoiceStyles>,
 }
 
 /// The registry lookups ScriptManager.Load's definition scripts use: whether `Registries.CHARACTER_TRAIT` and
@@ -181,6 +184,8 @@ impl ClientStartup {
         // SpriteModelManager.init, ClothingDecals.init (not kept here), then these two
         let beard_styles = BeardStyles::init(&self.root);
         let hair_styles = HairStyles::init(&self.root);
+        // OutfitManager.init, then
+        let voice_styles = VoiceStyles::init(&self.root);
         *self.rand_standard.borrow_mut() =
             RandAbstract::new(CellularAutomatonRng::new(RAND_STANDARD_SEED));
         *self.rand_lua.borrow_mut() = RandAbstract::new(CellularAutomatonRng::new(RAND_LUA_SEED));
@@ -194,6 +199,7 @@ impl ClientStartup {
             professions,
             beard_styles,
             hair_styles,
+            voice_styles,
         };
         self.shared
             .set(shared)

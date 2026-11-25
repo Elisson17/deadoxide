@@ -12669,10 +12669,11 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `UITextBox2`
-/// becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does
-/// not have it (docs/COMPATIBILITY.md lists what the original runs past it).
-const LUAGAME_CUT: &str = "slice cut: zombie.ui.UITextBox2.new";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `getTraits` in the global class table
+/// `CharacterTraitDefinition` becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends
+/// there because the port does not have it (it returns no definitions; docs/COMPATIBILITY.md lists what the original
+/// runs past it).
+const LUAGAME_CUT: &str = "slice cut: zombie.characters.traits.CharacterTraitDefinition.getTraits";
 
 struct LuaGameCut;
 
@@ -12688,22 +12689,34 @@ impl zomboid_engine::se::krka::kahlua::vm::object::JavaFunction for LuaGameCut {
     fn java_to_string(&self) -> String {
         "LuaGameProbe$Cut".into()
     }
+    /// LuaGameProbe.Cut's class
     fn class(&self) -> &'static zomboid_engine::se::krka::kahlua::vm::object::JavaClass {
-        &zomboid_engine::se::krka::kahlua::vm::object::classes::OBJECT
+        &LUAGAME_CUT_CLASS
     }
 }
+
+static LUAGAME_CUT_CLASS: zomboid_engine::se::krka::kahlua::vm::object::JavaClass =
+    zomboid_engine::se::krka::kahlua::vm::object::JavaClass {
+        name: "LuaGameProbe$Cut",
+        superclass: Some(&zomboid_engine::se::krka::kahlua::vm::object::classes::OBJECT),
+        interfaces: &[],
+    };
 
 fn luagame_cut(
     lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
     use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("UITextBox2"))? else {
-        return Err(Throwable::runtime("no UITextBox2 class table"));
+    let Object::Table(t) =
+        KahluaTableImpl::rawget(&lm.env, &Object::str("CharacterTraitDefinition"))?
+    else {
+        return Err(Throwable::runtime(
+            "no CharacterTraitDefinition class table",
+        ));
     };
     KahluaTableImpl::rawset(
         &t,
-        Object::str("new"),
+        Object::str("getTraits"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())

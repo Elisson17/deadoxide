@@ -229,16 +229,24 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: `new` in the global class table
-     * `UITextBox2` becomes a function that throws RuntimeException(CUT), so the comparison ends where the port stops
-     * (it has no UITextBox2); the original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md
-     * lists what lies past it). It was UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, then
-     * UI3DModel.setSurvivorDesc. */
-    static final String CUT = "slice cut: zombie.ui.UITextBox2.new";
+    /** The slice cut, a probe input pz-dump luagame applies the same way: `getTraits` in the global class table
+     * `CharacterTraitDefinition` becomes a function that throws RuntimeException(CUT), so the comparison ends where
+     * the port stops (it returns no definitions); the cut also fails OnGameBoot's DoTraits on both sides.
+     * The original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md lists what lies past
+     * it). It was UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, UI3DModel.setSurvivorDesc,
+     * UITextBox2.new, SurvivorDesc.getHumanVisual. */
+    static final String CUT = "slice cut: zombie.characters.traits.CharacterTraitDefinition.getTraits";
+
+    /** A named class (a lambda's class name carries an address the dump would print). */
+    static final class Cut implements se.krka.kahlua.vm.JavaFunction {
+        @Override
+        public int call(se.krka.kahlua.vm.LuaCallFrame cf, int n) {
+            throw new RuntimeException(CUT);
+        }
+    }
 
     static void cut() {
-        se.krka.kahlua.vm.KahluaTable t = (se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("UITextBox2");
-        t.rawset("new", (se.krka.kahlua.vm.JavaFunction) (cf, n) -> { throw new RuntimeException(CUT); });
+        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("CharacterTraitDefinition")).rawset("getTraits", new Cut());
     }
 
     static String col(Object o) {

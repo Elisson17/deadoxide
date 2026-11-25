@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_methods::{
-    npe, ret, ret_bool, ret_int, ret_str, string_arg, this, type_error, ud, want_args,
+    float_arg, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg, this, type_error, ud,
+    want_args,
 };
 use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -18,6 +19,7 @@ use crate::zombie::characters::hair_outfit_definitions::VisualFail;
 use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
+use crate::zombie::ui::ui_text_box2::{UITextBox2, UITextBox2Object};
 use crate::zombie::ui::ui_transition::UITransition;
 
 /// zombie.ui.UITransition as a Lua value.
@@ -324,6 +326,43 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 })),
             )
         },
+        // UITextBox2(UIFont, int, int, int, int, String, boolean), its only constructor (zombie::ui::ui_text_box2)
+        ("zombie.ui.UITextBox2", "new") => |s, thread, cf, n| {
+            static_args(n, 7)?;
+            let font = super::exposed_game::font_arg(cf, 0)?;
+            let (x, y) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            let (w, h) = (int_arg(cf, 3)?, int_arg(cf, 4)?);
+            let text = string_arg(cf, 5)?;
+            let has_frame = boolean_arg(cf, 6)?;
+            let client = s.state.client.borrow().clone();
+            let has_clear_texture = client.is_some_and(|c| {
+                c.textures
+                    .borrow_mut()
+                    .get_shared_texture(&c.fs, Some("media/ui/inventoryPanes/Button_Close.png"))
+                    .is_some()
+            });
+            let r = with_tm(s, |tm| {
+                UITextBox2::new(
+                    tm,
+                    font,
+                    x,
+                    y,
+                    w,
+                    h,
+                    text.as_deref(),
+                    has_frame,
+                    has_clear_texture,
+                )
+            })?;
+            let (element, boxed) = r.map_err(box_fail)?;
+            let o: Rc<dyn Userdata> = Rc::new(UITextBox2Object {
+                element: UIElementObject(RefCell::new(element)),
+                boxed: RefCell::new(boxed),
+            });
+            // the constructor's SetText ran on a table-less element: setYScroll's callback finds nothing
+            let _ = thread;
+            ret(cf, Object::Userdata(o))
+        },
         ("zombie.ui.UITransition", "new") => |_, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, ud(Rc::new(UITransitionObject::default())))
@@ -378,7 +417,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     // UI3DModel's table has UIElement's public methods too (getMethods); its own ones are not ported (they reach
     // the AnimatedModel, see zombie::ui::ui_3d_model).
-    if class != "zombie.ui.UIElement" && class != "zombie.ui.UI3DModel" {
+    if class == "zombie.ui.UITextBox2" {
+        if let Some(m) = text_box_method(name) {
+            return Some(m);
+        }
+    }
+    if class != "zombie.ui.UIElement"
+        && class != "zombie.ui.UI3DModel"
+        && class != "zombie.ui.UITextBox2"
+    {
         return None;
     }
     Some(match name {
@@ -1335,6 +1382,15 @@ fn draw_text(
 /// false, so the outline is never drawn.
 pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fail> {
     let e = ui_element(u).ok_or_else(npe)?;
+    // UITextBox2.render: nothing for a hidden box; its drawing is not ported
+    if u.as_any().is::<UITextBox2Object>() {
+        if !e.0.borrow().visible {
+            return Ok(());
+        }
+        return Err(Fail::Lua(Throwable::runtime(
+            "not ported: UITextBox2.render",
+        )));
+    }
     let (enabled, visible, y, height, table, parent) = {
         let m = e.0.borrow();
         (
@@ -1431,6 +1487,297 @@ pub fn ui_manager_render(
         .trigger_event("OnPostUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;
     Ok(())
+}
+
+/// Runs `f` with TextManager.instance (the startup's, which the Lua state's TextManager object holds).
+fn with_tm<T>(
+    s: &Rc<JavaStatics>,
+    f: impl FnOnce(&crate::zombie::ui::text_manager::TextManager) -> T,
+) -> Result<T, Fail> {
+    let o = super::exposed_methods::singleton(s, class_named("zombie.ui.TextManager"));
+    let Object::Userdata(u) = o else {
+        return Err(npe());
+    };
+    let tm = u
+        .as_any()
+        .downcast_ref::<super::exposed_client::TextManagerObject>()
+        .ok_or_else(npe)?;
+    let r = f(&tm.0.borrow());
+    Ok(r)
+}
+
+/// A UITextBox2 step's failure: a Java exception the original throws, or a path not ported.
+fn box_fail(m: String) -> Fail {
+    if m == "java.lang.NullPointerException" {
+        npe()
+    } else if let Some(msg) = m.strip_prefix("java.lang.ArithmeticException: ") {
+        Fail::Java(Throwable::Java {
+            class: "java.lang.ArithmeticException",
+            message: Some(msg.to_string()),
+        })
+    } else {
+        Fail::Lua(Throwable::runtime(m))
+    }
+}
+
+/// Runs `f` on a UITextBox2 receiver's element and own fields.
+fn with_box<T>(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut UIElement, &mut UITextBox2) -> T,
+) -> Result<T, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) => {
+            let b = u
+                .as_any()
+                .downcast_ref::<UITextBox2Object>()
+                .ok_or_else(npe)?;
+            let r = f(&mut b.element.0.borrow_mut(), &mut b.boxed.borrow_mut());
+            Ok(r)
+        }
+        o => Err(type_error("zombie.ui.UITextBox2", &o)),
+    }
+}
+
+/// zombie.ui.UITextBox2.update on an element (from SetText, clearInput or a UI frame): the box's update, then
+/// onScrollPosChanged when its setYScroll changed the scroll.
+pub fn text_box_update(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    text: Option<Option<String>>,
+) -> Result<(), Fail> {
+    let b = u
+        .as_any()
+        .downcast_ref::<UITextBox2Object>()
+        .ok_or_else(npe)?;
+    let changed = with_tm(s, |tm| {
+        let mut e = b.element.0.borrow_mut();
+        let mut x = b.boxed.borrow_mut();
+        match &text {
+            Some(t) => x.set_text(&mut e, tm, t.as_deref()),
+            None => x.update(&mut e, tm),
+        }
+    })?
+    .map_err(box_fail)?;
+    if changed {
+        invoke_on_scroll_pos_changed(thread, u)?;
+    }
+    Ok(())
+}
+
+/// The table's callback `name(table)` of a UITextBox2 (`LuaManager.caller.pcall`, when the table has it).
+fn text_box_callback(thread: &mut KahluaThread, u: &Rc<dyn Userdata>, name: &str) -> Ret {
+    let table = ui_element(u).ok_or_else(npe)?.0.borrow().table.clone();
+    let f = tableget(&table, name)?;
+    if table.is_some() && !f.is_nil() {
+        call_void(thread, &f, &[table.map_or(Object::Nil, Object::Table)])?;
+    }
+    Ok(0)
+}
+
+/// UITextBox2's own methods (zombie::ui::ui_text_box2); the UIElement ones are below.
+fn text_box_method(name: &str) -> Option<Imp> {
+    macro_rules! set_bool {
+        ($field:ident) => {
+            |_, _, cf, n| {
+                want_args(n, true, 1)?;
+                let v = boolean_arg(cf, 1)?;
+                with_box(cf, |_, b| b.$field = v)?;
+                Ok(0)
+            }
+        };
+    }
+    macro_rules! get_bool {
+        ($field:ident) => {
+            |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                let v = with_box(cf, |_, b| b.$field)?;
+                ret_bool(cf, v)
+            }
+        };
+    }
+    macro_rules! set_int {
+        ($field:ident) => {
+            |_, _, cf, n| {
+                want_args(n, true, 1)?;
+                let v = int_arg(cf, 1)?;
+                with_box(cf, |_, b| b.$field = v)?;
+                Ok(0)
+            }
+        };
+    }
+    macro_rules! get_int {
+        ($field:ident) => {
+            |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                let v = with_box(cf, |_, b| b.$field)?;
+                ret_int(cf, v)
+            }
+        };
+    }
+    Some(match name {
+        "SetText" => |s, thread, cf, n| {
+            want_args(n, true, 1)?;
+            let t = string_arg(cf, 1)?;
+            text_box_update(s, thread, &me(cf)?, Some(t))?;
+            Ok(0)
+        },
+        "getText" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_box(cf, |_, b| b.text.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        "getInternalText" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_box(cf, |_, b| b.internal_text.clone())?;
+            ret_str(cf, Some(&v))
+        },
+        "setEditable" => set_bool!(is_editable),
+        "isEditable" => get_bool!(is_editable),
+        "setSelectable" => set_bool!(is_selectable),
+        "isSelectable" => get_bool!(is_selectable),
+        "setMultipleLine" => set_bool!(multiple_line),
+        "isMultipleLine" => get_bool!(multiple_line),
+        "setForceUpperCase" => set_bool!(force_upper_case),
+        "getForceUpperCase" => get_bool!(force_upper_case),
+        "setOnlyNumbers" => set_bool!(only_numbers),
+        "isOnlyNumbers" => get_bool!(only_numbers),
+        "setOnlyText" => set_bool!(only_text),
+        "isOnlyText" => get_bool!(only_text),
+        "setWrapLines" => set_bool!(wrap_lines),
+        "setCentreVertically" => set_bool!(center_vertically),
+        "isFocused" => get_bool!(doing_text_entry),
+        "isMasked" => get_bool!(mask),
+        "hasClearButton" => get_bool!(clear_button),
+        "getHasFrame" => get_bool!(has_frame),
+        "setMaxTextLength" => set_int!(max_text_length),
+        "getMaxTextLength" => get_int!(max_text_length),
+        "setMaxLines" => set_int!(max_lines),
+        "getMaxLines" => get_int!(max_lines),
+        "setCursorLine" => set_int!(cursor_line),
+        "getCursorLine" => get_int!(cursor_line),
+        "getCursorPos" => get_int!(text_entry_cursor_pos),
+        "setMasked" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_box(cf, |_, b| b.set_masked(v))?;
+            Ok(0)
+        },
+        "setClearButton" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            with_box(cf, |_, b| b.set_clear_button(v))?;
+            Ok(0)
+        },
+        "setCursorPos" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            with_box(cf, |_, b| b.set_cursor_pos(v))?;
+            Ok(0)
+        },
+        "selectAll" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_box(cf, |_, b| b.select_all())?;
+            Ok(0)
+        },
+        "ignoreFirstInput" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_box(cf, |_, b| b.ignore_first = true)?;
+            Ok(0)
+        },
+        // setPlaceholderText: StringUtils.discardNullOrWhitespace
+        "setPlaceholderText" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v =
+                crate::zombie::util::string_utils::discard_null_or_whitespace(string_arg(cf, 1)?);
+            with_box(cf, |_, b| b.placeholder_text = v)?;
+            Ok(0)
+        },
+        "getPlaceholderText" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_box(cf, |_, b| b.placeholder_text.clone())?;
+            ret_str(cf, v.as_deref())
+        },
+        "setPlaceholderTextRGBA" => |_, _, cf, n| {
+            want_args(n, true, 4)?;
+            let c = [
+                float_arg(cf, 1)?,
+                float_arg(cf, 2)?,
+                float_arg(cf, 3)?,
+                float_arg(cf, 4)?,
+            ];
+            with_box(cf, |_, b| b.placeholder_text_color = c)?;
+            Ok(0)
+        },
+        "setTextRGBA" => |_, _, cf, n| {
+            want_args(n, true, 4)?;
+            let c = [
+                float_arg(cf, 1)?,
+                float_arg(cf, 2)?,
+                float_arg(cf, 3)?,
+                float_arg(cf, 4)?,
+            ];
+            with_box(cf, |_, b| b.text_color = c)?;
+            Ok(0)
+        },
+        // setFont: Objects.requireNonNull, then the clear button's size from the font's height
+        "setFont" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let font = super::exposed_game::font_arg(cf, 1)?.ok_or_else(npe)?;
+            let h = with_tm(s, |tm| tm.get_font_height(Some(font)))?.map_err(box_fail)?;
+            with_box(cf, |_, b| {
+                b.font = Some(font);
+                b.clear_button_size = h.wrapping_sub(4);
+            })?;
+            Ok(0)
+        },
+        // setHasFrame: the same value changes nothing; a frame (UINineGrid) is not ported
+        "setHasFrame" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = boolean_arg(cf, 1)?;
+            if with_box(cf, |_, b| b.has_frame)? != v {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UITextBox2.setHasFrame (UINineGrid)",
+                )));
+            }
+            Ok(0)
+        },
+        // getFrameAlpha / setFrameAlpha: `frame` is null without a frame (NullPointerException)
+        "getFrameAlpha" | "setFrameAlpha" => |_, _, cf, _| {
+            if with_box(cf, |_, b| b.has_frame)? {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UITextBox2 frame alpha (UINineGrid)",
+                )));
+            }
+            Err(npe())
+        },
+        // focus: `doingTextEntry = true` (Core.currentTextEntryBox is not modelled)
+        "focus" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_box(cf, |_, b| b.doing_text_entry = true)?;
+            Ok(0)
+        },
+        // unfocus: `doingTextEntry = false`, then the table's onLostFocus
+        "unfocus" => |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            with_box(cf, |_, b| b.doing_text_entry = false)?;
+            text_box_callback(thread, &me(cf)?, "onLostFocus")
+        },
+        // clearInput: the texts and cursor cleared, update, then the table's onTextChange
+        "clearInput" => |s, thread, cf, n| {
+            want_args(n, true, 0)?;
+            with_box(cf, |_, b| {
+                b.text.clear();
+                b.internal_text.clear();
+                b.text_entry_cursor_pos = 0;
+                b.to_selection_index = 0;
+            })?;
+            let u = me(cf)?;
+            text_box_update(s, thread, &u, None)?;
+            text_box_callback(thread, &u, "onTextChange")
+        },
+        _ => return None,
+    })
 }
 
 /// Runs `f` on a UI3DModel receiver's own fields.

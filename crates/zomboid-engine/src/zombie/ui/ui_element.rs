@@ -16,6 +16,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
     any.downcast_ref::<UIElementObject>().or_else(|| {
         any.downcast_ref::<super::ui_3d_model::UI3DModelObject>()
             .map(|m| &m.element)
+            .or_else(|| {
+                any.downcast_ref::<super::ui_text_box2::UITextBox2Object>()
+                    .map(|b| &b.element)
+            })
     })
 }
 

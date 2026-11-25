@@ -34,11 +34,6 @@ static COLOR_CLASS: JavaClass = JavaClass {
     superclass: Some(&classes::OBJECT),
     interfaces: &[],
 };
-static IMMUTABLE_COLOR_CLASS: JavaClass = JavaClass {
-    name: "zombie.core.ImmutableColor",
-    superclass: Some(&classes::OBJECT),
-    interfaces: &[],
-};
 
 /// zombie.core.Color as a Lua value.
 pub struct ColorObject(pub RefCell<Color>);
@@ -68,7 +63,7 @@ pub struct ImmutableColorObject(pub ImmutableColor);
 
 impl Userdata for ImmutableColorObject {
     fn class(&self) -> &'static JavaClass {
-        &IMMUTABLE_COLOR_CLASS
+        class_named("zombie.core.ImmutableColor")
     }
     /// zombie.core.ImmutableColor.toString: `"ImmutableColor (" + r + "," + g + "," + b + "," + a + ")"`.
     fn java_to_string(&self) -> String {
@@ -364,6 +359,40 @@ pub fn global(name: &str) -> Option<Imp> {
             drop(rand);
             ret(cf, Object::Number(v))
         },
+        // getAllVoiceStyles: a copy of VoiceStyles.instance.styles sorted by the translated `IGUI_Voice_<name>`
+        // (String.compareTo; the unnamed style first), without the unnamed ones; empty when the instance is null.
+        // The elements are the instance's VoiceStyle objects (one Lua value each).
+        "getAllVoiceStyles" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let client = s.state.client.borrow().clone();
+            let mut out = Vec::new();
+            if let Some(styles) = client
+                .as_ref()
+                .and_then(|c| c.shared.get())
+                .and_then(|sh| sh.voice_styles.as_ref())
+            {
+                let mut err = None;
+                let order = styles.all_sorted(|a, b| {
+                    let t = |v: &crate::zombie::core::skinnedmodel::population::voice_styles::VoiceStyle| {
+                        translator_get_text(s, &format!("IGUI_Voice_{}", v.name), &[])
+                    };
+                    match (t(a), t(b)) {
+                        (Ok(x), Ok(y)) => x.encode_utf16().cmp(y.encode_utf16()),
+                        (Err(e), _) | (_, Err(e)) => {
+                            err.get_or_insert(e);
+                            std::cmp::Ordering::Equal
+                        }
+                    }
+                });
+                if let Some(e) = err {
+                    return Err(e);
+                }
+                for i in order {
+                    out.push(voice_style_object(s, i, &styles.styles[i]));
+                }
+            }
+            ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(out)))))
+        },
         "getFMODSoundBank" | "getBaseSoundBank" => |s, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, super::exposed_game::base_sound_bank(s))
@@ -646,10 +675,139 @@ fn desc_string_arg(cf: &FrameRef) -> Result<String, Fail> {
     })
 }
 
+/// An ImmutableColor getter of no argument returning a number.
+fn imm_color(cf: &FrameRef, n: i32, f: impl FnOnce(&ImmutableColor) -> f64) -> Ret {
+    want_args(n, true, 0)?;
+    with_this!(
+        cf,
+        ImmutableColorObject,
+        c,
+        ret(cf, Object::Number(f(&c.0)))
+    )
+}
+
+/// zombie.core.skinnedmodel.population.VoiceStyle as a Lua value: VoiceStyles.instance's style at `index`.
+pub struct VoiceStyleObject {
+    pub index: usize,
+    pub style: crate::zombie::core::skinnedmodel::population::voice_styles::VoiceStyle,
+}
+
+impl Userdata for VoiceStyleObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.core.skinnedmodel.population.VoiceStyle")
+    }
+    fn java_to_string(&self) -> String {
+        format!(
+            "zombie.core.skinnedmodel.population.VoiceStyle@{:x}",
+            hash(self)
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The Lua value of VoiceStyles.instance's style `index` (the same one each time).
+fn voice_style_object(
+    s: &Rc<JavaStatics>,
+    index: usize,
+    style: &crate::zombie::core::skinnedmodel::population::voice_styles::VoiceStyle,
+) -> Object {
+    let mut m = s.state.voice_style_objects.borrow_mut();
+    let o = m
+        .entry(index)
+        .or_insert_with(|| {
+            Rc::new(VoiceStyleObject {
+                index,
+                style: style.clone(),
+            })
+        })
+        .clone();
+    ud(o)
+}
+
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // ---- ImmutableColor's getters: the floats, and `(int)(x * 255.0F)` ----
+        ("zombie.core.ImmutableColor", "getRedFloat") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from(c.r))
+        }
+        ("zombie.core.ImmutableColor", "getGreenFloat") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from(c.g))
+        }
+        ("zombie.core.ImmutableColor", "getBlueFloat") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from(c.b))
+        }
+        ("zombie.core.ImmutableColor", "getAlphaFloat") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from(c.a))
+        }
+        ("zombie.core.ImmutableColor", "getRedInt") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from((c.r * 255.0) as i32))
+        }
+        ("zombie.core.ImmutableColor", "getGreenInt") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from((c.g * 255.0) as i32))
+        }
+        ("zombie.core.ImmutableColor", "getBlueInt") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from((c.b * 255.0) as i32))
+        }
+        ("zombie.core.ImmutableColor", "getAlphaInt") => {
+            |_, _, cf, n| imm_color(cf, n, |c| f64::from((c.a * 255.0) as i32))
+        }
+        // ---- VoiceStyle's getters ----
+        ("zombie.core.skinnedmodel.population.VoiceStyle", "getName") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, VoiceStyleObject, v, ret_str(cf, Some(&v.style.name)))
+        },
+        ("zombie.core.skinnedmodel.population.VoiceStyle", "getPrefix") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, VoiceStyleObject, v, ret_str(cf, Some(&v.style.prefix)))
+        },
+        ("zombie.core.skinnedmodel.population.VoiceStyle", "getVoiceType") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, VoiceStyleObject, v, ret_int(cf, v.style.voice_type))
+        },
+        ("zombie.core.skinnedmodel.population.VoiceStyle", "getBodyTypeDefault") => {
+            |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                with_this!(
+                    cf,
+                    VoiceStyleObject,
+                    v,
+                    ret_int(cf, v.style.body_type_default)
+                )
+            }
+        }
+        // isValid: a prefix that is not null or whitespace
+        ("zombie.core.skinnedmodel.population.VoiceStyle", "isValid") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(
+                cf,
+                VoiceStyleObject,
+                v,
+                ret_bool(
+                    cf,
+                    !crate::zombie::util::string_utils::is_null_or_whitespace(Some(
+                        &v.style.prefix
+                    ))
+                )
+            )
+        },
         // ---- SurvivorDesc's field getters and setters ----
+        ("zombie.characters.SurvivorDesc", "getHumanVisual") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let me = this::<SurvivorDescObject>(cf)?;
+            ret(cf, super::exposed_creation::human_visual_object(s, &me))
+        },
+        // getCommonHairColor: the static list HairCommonColors itself
+        ("zombie.characters.SurvivorDesc", "getCommonHairColor") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_desc(cf, |_| ())?;
+            ret(
+                cf,
+                s.field("zombie.characters.SurvivorDesc", "HairCommonColors"),
+            )
+        },
         ("zombie.characters.SurvivorDesc", "getForename") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_desc(cf, |d| d.forename.clone())?;

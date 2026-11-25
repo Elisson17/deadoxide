@@ -90,6 +90,13 @@ pub struct State {
     /// OutfitRNG's LocationRNG (one per thread in the original): all zero until something seeds it (each
     /// InventoryItemFactory.CreateItem does, see zombie::inventory::inventory_item_factory::create_item).
     pub outfit_rng: RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
+    /// The HumanVisual objects handed to Lua, by their SurvivorDesc value's address.
+    pub human_visual_objects:
+        RefCell<HashMap<usize, Rc<super::exposed_creation::HumanVisualObject>>>,
+    /// The HairStyles/BeardStyles objects handed to Lua.
+    pub style_objects: RefCell<super::exposed_creation::StyleObjects>,
+    /// The VoiceStyle objects handed to Lua, by index in VoiceStyles.instance.styles.
+    pub voice_style_objects: RefCell<HashMap<usize, Rc<super::exposed_boot::VoiceStyleObject>>>,
     /// UIManager's element lists.
     pub ui_manager: RefCell<crate::zombie::ui::ui_manager::UIManager>,
     /// SpriteRenderer.instance: the sprites the UI frame queues (see zombie::core::sprite_renderer).
@@ -575,6 +582,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_boot::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_creation::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::global(name) {
         return Some(f);
     }
@@ -929,6 +939,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_boot::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_creation::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_client::instance_method(class, name) {
@@ -1294,6 +1307,39 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.textures.ColorInfo", "getA") => {
             |_, _, cf, _| with_this!(cf, ColorInfo, c, ret_float(cf, c.a.get()))
         }
+        // toColor: `new Color(r, g, b, a)` (clamped to [0, 1])
+        ("zombie.core.textures.ColorInfo", "toColor") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let c = with_this!(cf, ColorInfo, c, c.to_color());
+            ret(
+                cf,
+                ud(Rc::new(super::exposed_boot::ColorObject(RefCell::new(c)))),
+            )
+        },
+        // set(ColorInfo) and set(float, float, float, float): the channels, then `this`
+        ("zombie.core.textures.ColorInfo", "set") => |_, _, cf, n| {
+            match n - 1 {
+                1 => {
+                    let Object::Userdata(o) = cf.get(1) else {
+                        return Err(npe());
+                    };
+                    let other = o.as_any().downcast_ref::<ColorInfo>().ok_or_else(npe)?;
+                    let (r, g, b, a) = (other.r.get(), other.g.get(), other.b.get(), other.a.get());
+                    with_this!(cf, ColorInfo, c, c.set(r, g, b, a));
+                }
+                4 => {
+                    let (r, g) = (float_arg(cf, 1)?, float_arg(cf, 2)?);
+                    let (b, a) = (float_arg(cf, 3)?, float_arg(cf, 4)?);
+                    with_this!(cf, ColorInfo, c, c.set(r, g, b, a));
+                }
+                _ => {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: ColorInfo.set with these arguments",
+                    )))
+                }
+            }
+            ret(cf, cf.get(0))
+        },
         ("zombie.core.textures.ColorInfo", "interp") => |_, _, cf, n| {
             want_args(n, true, 3)?;
             let to = cf.get(1);

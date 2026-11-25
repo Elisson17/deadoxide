@@ -6,7 +6,11 @@
 //! measurement, for getSoundManager() of the `-nosound` client; zombie.characters.IsoSurvivor (java class 150, with
 //! zombie.audio.TreeSoundManager 151 for its statics) likewise, the global the menu's Lua calls past UI3DModel;
 //! zombie.inventory.ItemContainer (java class 152) likewise, for the OnCreateSurvivor handler's getInventory():AddItem;
-//! zombie.ui.UITextBox2 (java class 153) likewise, the class ISTextEntryBox:instantiate makes past SurvivorDesc.getForename.
+//! zombie.ui.UITextBox2 (java class 153) likewise, the class ISTextEntryBox:instantiate makes past SurvivorDesc.getForename;
+//! zombie.core.skinnedmodel.population.VoiceStyle (java class 154) likewise, the objects getAllVoiceStyles returns;
+//! zombie.core.ImmutableColor (java class 155) likewise, for SurvivorDesc.getCommonHairColor's colours;
+//! zombie.core.skinnedmodel.population.HairStyles, HairStyle, BeardStyles, BeardStyle (156-159) likewise;
+//! zombie.core.skinnedmodel.visual.HumanVisual (160) likewise.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -14,7 +18,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 154] = [
+pub static JAVA_CLASSES: [JavaClass; 161] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -169,10 +173,17 @@ pub static JAVA_CLASSES: [JavaClass; 154] = [
     JavaClass { name: "zombie.audio.TreeSoundManager", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.inventory.ItemContainer", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.ui.UITextBox2", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.VoiceStyle", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.ImmutableColor", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.HairStyles", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.HairStyle", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.BeardStyles", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.BeardStyle", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.visual.HumanVisual", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 128] = [
+pub static CLASSES: [Exposed; 135] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1068,6 +1079,55 @@ pub static CLASSES: [Exposed; 128] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("update", 1), ("getFrame", 1), ("getText", 1), ("render", 1), ("isDoingTextEntry", 1), ("setDoingTextEntry", 1), ("getStandardFrameColour", 1), ("isEditable", 1), ("onKeyEnter", 1), ("onOtherKey", 1), ("onKeyHome", 1), ("onKeyEnd", 1), ("onKeyUp", 1), ("onKeyDown", 1), ("onKeyLeft", 1), ("onKeyRight", 1), ("onKeyDelete", 1), ("onKeyBack", 1), ("pasteFromClipboard", 1), ("copyToClipboard", 1), ("cutToClipboard", 1), ("selectAll", 1), ("isIgnoreFirst", 1), ("isTextLimit", 1), ("isOnlyNumbers", 1), ("isOnlyText", 1), ("putCharacter", 1), ("setIgnoreFirst", 1), ("onMouseMove", 1), ("onMouseMoveOutside", 1), ("onMouseUpOutside", 1), ("onMouseDown", 1), ("onMouseUp", 1), ("onresize", 1), ("setWrapLines", 1), ("getInset", 1), ("SetText", 1), ("clearInput", 1), ("onTextChange", 1), ("setSelectingRange", 1), ("focus", 1), ("getCursorPos", 1), ("unfocus", 1), ("resetBlink", 1), ("setOnlyNumbers", 1), ("setOnlyText", 1), ("getMaxTextLength", 1), ("setMaxTextLength", 1), ("getForceUpperCase", 1), ("setForceUpperCase", 1), ("toDisplayLine", 1), ("getPlaceholderText", 1), ("onLostFocus", 1), ("onPressUp", 1), ("onPressDown", 1), ("onCommandEntered", 1), ("updateText", 1), ("getMaxLines", 1), ("ClearHighlights", 1), ("setMasked", 1), ("isMasked", 1), ("getFrameAlpha", 1), ("setFrameAlpha", 1), ("setTextColor", 1), ("setTextRGBA", 1), ("getInternalText", 1), ("setEditable", 1), ("setSelectable", 1), ("ignoreFirstInput", 1), ("setPlaceholderText", 1), ("setPlaceholderTextColor", 1), ("setPlaceholderTextRGBA", 1), ("getHasFrame", 1), ("setHasFrame", 1), ("setClearButton", 1), ("hasClearButton", 1), ("setMultipleLine", 1), ("isMultipleLine", 1), ("getCursorLine", 1), ("setCursorLine", 1), ("setCursorPos", 1), ("setMaxLines", 1), ("isFocused", 1), ("setCentreVertically", 1), ("setFont", 1), ("isSelectable", 1), ("toString", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("setX", 1), ("setY", 1), ("getHeight", 1), ("isVisible", 1), ("getX", 1), ("getY", 1), ("getUIName", 1), ("getWidth", 1), ("setWidth", 1), ("setEnabled", 1), ("setHeight", 1), ("setTable", 1), ("isForceCursorVisible", 1), ("setVisible", 1), ("setRenderThisPlayerOnly", 1), ("isIgnoreLossControl", 1), ("isFollowGameWorld", 1), ("isDefaultDraw", 1), ("DrawTexture", 2), ("DrawTextureCol", 1), ("getAbsoluteX", 1), ("getAbsoluteY", 1), ("DrawTextureColor", 1), ("DrawTextureScaledColor", 1), ("DrawTextRight", 2), ("getXScroll", 1), ("getYScroll", 1), ("getControls", 1), ("setClickedValue", 1), ("DrawText", 4), ("DrawTextureAngle", 2), ("DrawTextureScaledCol", 2), ("DrawTextureIcon", 1), ("DrawTextureIconMask", 1), ("DrawTextureScaledAspect", 1), ("DrawSubTextureRGBA", 1), ("getScrollChildren", 1), ("getScrollWithParent", 1), ("getXScrolled", 1), ("getYScrolled", 1), ("onMouseWheel", 1), ("onMouseButtonDown", 1), ("onRightMouseDown", 1), ("onRightMouseUp", 1), ("onResize", 1), ("repaintStencilRect", 1), ("isReallyVisible", 1), ("setControls", 1), ("clampToParentX", 1), ("clampToParentY", 1), ("isKeyConsumed", 1), ("setMaxDrawHeight", 1), ("clearMaxDrawHeight", 1), ("setXScroll", 1), ("setYScroll", 1), ("setAlwaysOnTop", 1), ("backMost", 1), ("AddChild", 1), ("RemoveChild", 1), ("getScrollHeight", 1), ("setScrollHeight", 1), ("isConsumeMouseEvents", 1), ("setConsumeMouseEvents", 1), ("ClearChildren", 1), ("ButtonClicked", 1), ("DrawTextUntrimmed", 1), ("DrawTextCentre", 2), ("drawTextWithBackground", 1), ("DrawTextureScaled", 1), ("DrawTextureScaledUniform", 1), ("DrawTextureScaledAspect2", 1), ("DrawTextureScaledAspect3", 1), ("DrawLine", 1), ("DrawPolygon", 1), ("DrawItemIcon", 1), ("DrawScriptItemIcon", 1), ("DrawTexturePercentage", 1), ("DrawTexturePercentageBottomUp", 1), ("DrawTextureTiled", 1), ("DrawTextureTiledX", 1), ("DrawTextureTiledY", 1), ("DrawTextureTiledYOffset", 1), ("DrawTextureIgnoreOffset", 1), ("DrawTexture_FlippedX", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("DrawUVSliceTexture", 1), ("setScrollChildren", 1), ("setScrollWithParent", 1), ("setRenderClippedChildren", 1), ("getClickedValue", 1), ("bringToTop", 1), ("RemoveControl", 1), ("BringToTop", 1), ("setCapture", 1), ("setIgnoreLossControl", 1), ("setDefaultDraw", 1), ("setFollowGameWorld", 1), ("getRenderThisPlayerOnly", 1), ("suspendStencil", 1), ("resumeStencil", 1), ("setStencilRect", 1), ("setStencilCircle", 1), ("clearStencilRect", 1), ("setHeightSilent", 1), ("setWidthSilent", 1), ("setHeightOnly", 1), ("setWidthOnly", 1), ("isAnchorTop", 1), ("setAnchorTop", 1), ("ignoreWidthChange", 1), ("ignoreHeightChange", 1), ("isAnchorLeft", 1), ("setAnchorLeft", 1), ("isAnchorRight", 1), ("setAnchorRight", 1), ("isAnchorBottom", 1), ("setAnchorBottom", 1), ("getPlayerContext", 1), ("setPlayerContext", 1), ("setUIName", 1), ("setWantKeyEvents", 1), ("setWantExtraMouseEvents", 1), ("isWantExtraMouseEvents", 1), ("setForceCursorVisible", 1), ("StartOutline", 1), ("EndOutline", 1), ("isCapture", 1), ("getMaxDrawHeight", 1), ("isOverElement", 1), ("isAlwaysOnTop", 1), ("isBackMost", 1), ("isPointOver", 1), ("onConsumeMouseWheel", 1), ("onMouseButtonDownOutside", 1), ("onConsumeMouseButtonDown", 1), ("onMouseButtonUpOutside", 1), ("onConsumeMouseButtonUp", 1), ("onConsumeMouseMove", 1), ("onExtendMouseMoveOutside", 1), ("isMouseOver", 1), ("isWantKeyEvents", 1), ("onConsumeKeyPress", 1), ("onConsumeKeyRepeat", 1), ("onConsumeKeyRelease", 1), ("isModalVisible", 1), ("onKeyPress", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 154,
+        global: Some("VoiceStyle"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("isValid", 1), ("getVoiceType", 1), ("getPrefix", 1), ("getBodyTypeDefault", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 155,
+        global: Some("ImmutableColor"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("decode", S::Method(1)), ("random", S::Method(1)), ("HSBtoRGB", S::Method(1)), ("transparent", S::Object(155, "")), ("white", S::Object(155, "")), ("yellow", S::Object(155, "")), ("red", S::Object(155, "")), ("purple", S::Object(155, "")), ("blue", S::Object(155, "")), ("green", S::Object(155, "")), ("black", S::Object(155, "")), ("gray", S::Object(155, "")), ("cyan", S::Object(155, "")), ("darkGray", S::Object(155, "")), ("lightGray", S::Object(155, "")), ("pink", S::Object(155, "")), ("orange", S::Object(155, "")), ("magenta", S::Object(155, "")), ("darkGreen", S::Object(155, "")), ("lightGreen", S::Object(155, "")), ("new", S::Method(8))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("scale", 1), ("add", 1), ("multiply", 1), ("getRedByte", 1), ("getGreenByte", 1), ("getBlueByte", 1), ("interp", 1), ("darker", 2), ("getAlphaByte", 1), ("getAlphaFloat", 1), ("getRedFloat", 1), ("getGreenFloat", 1), ("getBlueFloat", 1), ("brighter", 2), ("getAlphaInt", 1), ("getGreenInt", 1), ("getRedInt", 1), ("getBlueInt", 1), ("toMutableColor", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 156,
+        global: Some("HairStyles"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("init", S::Method(1)), ("parse", S::Method(1)), ("Reset", S::Method(1)), ("Parse", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("FindMaleStyle", 1), ("FindFemaleStyle", 1), ("getRandomFemaleStyle", 1), ("getRandomMaleStyle", 1), ("getAlternateForHat", 1), ("getAllMaleStyles", 1), ("getAllFemaleStyles", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 157,
+        global: Some("HairStyle"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("isValid", 1), ("getLevel", 1), ("isAttachedHair", 1), ("isGrowReference", 1), ("isNoChoose", 1), ("getTrimChoices", 1), ("getAlternate", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 158,
+        global: Some("BeardStyles"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("init", S::Method(1)), ("parse", S::Method(1)), ("Reset", S::Method(1)), ("Parse", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("getInstance", 1), ("FindStyle", 1), ("getAllStyles", 1), ("getRandomStyle", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 159,
+        global: Some("BeardStyle"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("isValid", 1), ("getLevel", 1), ("getTrimChoices", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 160,
+        global: Some("HumanVisual"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("GetMask", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("load", 1), ("clear", 1), ("save", 1), ("copyFrom", 1), ("getModel", 1), ("isFemale", 1), ("dressInNamedOutfit", 2), ("dressInClothingItem", 2), ("synchWithOutfit", 1), ("getOutfit", 1), ("getHairModel", 1), ("setHairModel", 1), ("isSkeleton", 1), ("lerp", 1), ("isZombie", 1), ("getBeardModel", 1), ("setBeardModel", 1), ("setNonAttachedHair", 1), ("getTotalBlood", 1), ("getHole", 1), ("addBodyVisualFromItemType", 1), ("getBodyVisuals", 1), ("getDirt", 1), ("getBlood", 1), ("removeBlood", 1), ("getSkinTextureIndex", 1), ("setSkinTextureIndex", 1), ("setSkinTextureName", 1), ("randomBlood", 1), ("getSkinTexture", 1), ("getModelScript", 1), ("setHole", 1), ("setBlood", 1), ("setDirt", 1), ("pickRandomZombieRotStage", 1), ("getHairColor", 1), ("getNaturalHairColor", 1), ("getNaturalBeardColor", 1), ("getNonAttachedHair", 1), ("setOutfit", 1), ("addClothingItem", 2), ("addBodyVisualFromClothingItemName", 1), ("getBeardColor", 1), ("getSkinColor", 1), ("getBodyHairIndex", 1), ("setBeardColor", 1), ("setNaturalBeardColor", 1), ("setBodyHairIndex", 1), ("setHairColor", 1), ("setNaturalHairColor", 1), ("setSkinColor", 1), ("removeDirt", 1), ("randomDirt", 1), ("addBodyVisual", 1), ("removeBodyVisualFromItemType", 1), ("hasBodyVisualFromItemType", 1), ("getLastStandString", 1), ("loadLastStandString", 1), ("setForceModelScript", 1), ("setForceModel", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 
