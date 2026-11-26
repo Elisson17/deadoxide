@@ -1,6 +1,8 @@
 //! Checks the port against the ORIGINAL game's output without needing Java: `tools/oracle.sh` stores the sha256 of
 //! each Java probe's output once it is byte-identical to `pz-dump`; here the Rust side is recomputed over the
 //! player's install and must still hash to the same value. Needs the game in the workspace's parent folder.
+//! The hashes are per platform (`tests/golden/engine/<case>.<os>.sha256`: the outputs differ between Windows, Linux
+//! and macOS, e.g. path separators); a case with no hash for this platform yet is skipped.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,6 +15,18 @@ fn game_root() -> Option<PathBuf> {
         .then_some(root)
 }
 
+/// tools/oracle.sh's scratch cache dir of a game case, `<repo>/target/oracle/pz-oracle-<case>`, spelled as the
+/// script hands it to pz-dump (forward slashes; on Windows the drive form Git Bash gives, `E:/...`).
+fn oracle_scratch(case: &str) -> String {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repository folder");
+    let repo = repo.to_string_lossy().replace('\\', "/");
+    let repo = repo.strip_prefix("//?/").unwrap_or(&repo).to_string();
+    format!("{repo}/target/oracle/pz-oracle-{case}")
+}
+
 fn check(case: &str, args: &[&str]) {
     check_as(case, case, args)
 }
@@ -22,11 +36,22 @@ fn check_as(golden: &str, case: &str, args: &[&str]) {
         eprintln!("SKIPPED {case}: no game install next to the workspace");
         return;
     };
-    let want = std::fs::read_to_string(
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    let Ok(want) = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../tests/golden/engine/{golden}.sha256")),
-    )
-    .expect("golden hash");
+            .join(format!("../../tests/golden/engine/{golden}.{os}.sha256")),
+    ) else {
+        eprintln!(
+            "SKIPPED {case}: no {os} golden hash yet (run sh tools/oracle.sh {golden} on {os})"
+        );
+        return;
+    };
     let out = Command::new(env!("CARGO_BIN_EXE_pz-dump"))
         .arg(case)
         .arg(&root)
@@ -994,24 +1019,19 @@ fn luaboot_matches_original() {
 fn luagame_matches_original() {
     // the client's startup steps, the client load, then luaboot's events and the UI the scripts built; the port
     // writes the files the scripts make (Lua/, options.ini, Saves/) into a fresh scratch cache dir, as the probe's
-    let scratch = std::env::temp_dir().join("pz-oracle-hashes-luagame");
+    // own; the same folder as tools/oracle.sh's, because the dump holds its path (the server settings label)
+    let scratch = oracle_scratch("luagame");
     let _ = std::fs::remove_dir_all(&scratch);
-    check(
-        "luagame",
-        &[scratch.to_str().expect("utf-8 path"), "shared", "client"],
-    );
+    check("luagame", &[scratch.as_str(), "shared", "client"]);
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
 fn menudraw_matches_original() {
     // luagame's menu, then one UIManager.render: the TextureDraws it queues (a fresh scratch cache dir, as luagame's)
-    let scratch = std::env::temp_dir().join("pz-oracle-hashes-menudraw");
+    let scratch = oracle_scratch("menudraw");
     let _ = std::fs::remove_dir_all(&scratch);
-    check(
-        "menudraw",
-        &[scratch.to_str().expect("utf-8 path"), "shared", "client"],
-    );
+    check("menudraw", &[scratch.as_str(), "shared", "client"]);
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

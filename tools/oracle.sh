@@ -1,7 +1,8 @@
 #!/bin/sh
 # Differential check of the direct port: run a Java probe on the ORIGINAL jar and `pz-dump` on the Rust port over the
 # same install, and compare the two outputs byte for byte. Nothing game-derived is committed; only sha256 of the
-# oracle output is kept in tests/golden/engine/<case>.sha256 so `cargo test` can check the port without Java.
+# oracle output is kept in tests/golden/engine/<case>.<os>.sha256 (os = windows, linux or macos: the outputs differ by
+# platform, e.g. path separators) so `cargo test` can check the port without Java.
 #   sh tools/oracle.sh            all cases
 #   sh tools/oracle.sh tiledefs   one case
 cd "$(dirname "$0")/.." || exit 2
@@ -11,6 +12,8 @@ HERE=$(pwd)
 # java's own view of paths: on Windows (Git Bash) the classpath separator is ';' and paths are drive paths (E:/...).
 CPS=:; HERE_J=$HERE
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) CPS=';'; HERE_J=$(cygpath -m "$HERE");; esac
+# the golden hashes are kept per platform (crates/zomboid-engine/tests/oracle_hashes.rs reads the current one's)
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) OS=windows;; Darwin) OS=macos;; *) OS=linux;; esac
 mkdir -p target/oracle target/original-probe tests/golden/engine
 cargo build -q --release -p zomboid-engine || exit 1
 fail=0
@@ -24,7 +27,7 @@ run_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -43,7 +46,7 @@ jre_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -62,7 +65,7 @@ server_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -82,7 +85,7 @@ game_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -114,7 +117,7 @@ ai_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -321,9 +324,9 @@ if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE_J/target/original-pr
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")
 # measurement only (no Rust side): what the original LuaManager.init exposes, the input of tools/gen_lua_expose.py
 [ "$want" = luaexpose ] && game_measure luaexpose LuaExposeProbe
-sel doortoggle && { cp tests/golden/engine/specialcollide.sha256 target/oracle/sc.keep 2>/dev/null; server_case specialcollide SpecialCollideProbe 129 182 toggle; mv tests/golden/engine/specialcollide.sha256 tests/golden/engine/doortoggle.sha256 2>/dev/null; cp target/oracle/sc.keep tests/golden/engine/specialcollide.sha256 2>/dev/null; }
+sel doortoggle && { cp tests/golden/engine/specialcollide.$OS.sha256 target/oracle/sc.keep 2>/dev/null; server_case specialcollide SpecialCollideProbe 129 182 toggle; mv tests/golden/engine/specialcollide.$OS.sha256 tests/golden/engine/doortoggle.$OS.sha256 2>/dev/null; cp target/oracle/sc.keep tests/golden/engine/specialcollide.$OS.sha256 2>/dev/null; }
 sel los && server_case los LosProbe 129 182
-sel losdoors && { server_case los LosProbe 129 182 toggle; cp tests/golden/engine/los.sha256 tests/golden/engine/losdoors.sha256 2>/dev/null; server_case los LosProbe 129 182; }
+sel losdoors && { server_case los LosProbe 129 182 toggle; cp tests/golden/engine/los.$OS.sha256 tests/golden/engine/losdoors.$OS.sha256 2>/dev/null; server_case los LosProbe 129 182; }
 sel stairs && server_case stairs StairsProbe 126 181
 # mover: a character walked over two staircases; the Rust side is the scene crate's example, not pz-dump.
 mover_case() {

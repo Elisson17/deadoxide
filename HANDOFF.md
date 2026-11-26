@@ -66,8 +66,10 @@ branches abaixo continuam lá como histórico.
 
 ### Pendências para quem integrar no upstream (precisa do macOS do mantenedor)
 
-- Regenerar `tests/golden/engine/*.sha256`: os hashes são do macOS e dão diferente no Linux. Hoje 22 testes do
-  `oracle_hashes` falham aqui por isso.
+- ~~Regenerar `tests/golden/engine/*.sha256`~~ (resolvido em 2026-11-26): os hashes agora são por sistema,
+  `tests/golden/engine/<caso>.<os>.sha256` (`windows`, `linux`, `macos`); os antigos do macOS viraram `.macos.sha256`.
+  No Linux, rode `sh tools/oracle.sh <caso>` para gerar os `.linux.sha256`; o `oracle_hashes` pula o caso que ainda
+  não tem hash do sistema.
 - Regenerar `exposed_table.rs` a partir de uma medição feita no macOS. As entradas `LogSeverity` e `UI3DModel` foram
   medidas no Linux e encaixadas à mão; há um aviso no topo do arquivo.
 - Rodar o caso `sandbox`.
@@ -82,7 +84,7 @@ export PZ_NATIVES=$PZ_ROOT/natives
 
 - O `oracle.sh` passa `--enable-final-field-mutation`, uma flag que só existe no JDK 26. Aqui foi usado um wrapper
   `java` que remove essa flag; ele ficava em `/tmp/claude-1000/javawrap/java` e pode ter sumido.
-- Depois de rodar o oracle, use `git checkout -- tests/golden/engine/` para não commitar os hashes desta máquina.
+- Os hashes que o oracle grava são do sistema em que ele rodou (`<caso>.<os>.sha256`) e podem ser commitados.
 
 ## Como rodar o launcher e iniciar o jogo por ele no Linux
 
