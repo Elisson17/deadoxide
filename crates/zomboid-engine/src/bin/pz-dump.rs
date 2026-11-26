@@ -12669,10 +12669,11 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the global `namedColorToTable` (env.lua's helper over
-/// zombie.core.Colors.GetColorByName) becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison
-/// ends there because the port does not expose Colors yet (docs/COMPATIBILITY.md).
-const LUAGAME_CUT: &str = "slice cut: namedColorToTable (zombie.core.Colors.GetColorByName)";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the global `getServerList` (over
+/// zombie.savefile.AccountDBHelper.getServerList) becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The
+/// comparison ends there because the port has no AccountDBHelper (its SQLite server list) yet (docs/COMPATIBILITY.md).
+const LUAGAME_CUT: &str =
+    "slice cut: getServerList (zombie.savefile.AccountDBHelper.getServerList)";
 
 struct LuaGameCut;
 
@@ -12708,7 +12709,7 @@ fn luagame_cut(
     use zomboid_engine::se::krka::kahlua::vm::object::Object;
     KahluaTableImpl::rawset(
         &lm.env,
-        Object::str("namedColorToTable"),
+        Object::str("getServerList"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())

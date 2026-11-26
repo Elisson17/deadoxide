@@ -491,6 +491,12 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             };
             ret(cf, Object::Number(v))
         },
+        // zombie.core.math.PZMath.clamp_01: `clamp(val, 0.0F, 1.0F)`, the float overload (its only one)
+        ("zombie.core.math.PZMath", "clamp_01") => |_, _, cf, n| {
+            static_args(n, 1)?;
+            // f32::clamp is the same comparisons in the same order (a NaN value stays NaN)
+            ret_float(cf, float_arg(cf, 0)?.clamp(0.0, 1.0))
+        },
         ("zombie.characters.traits.ObservationFactory", "addObservation") => |s, _, cf, n| {
             static_args(n, 3)?;
             let (ty, name, desc) = (string_arg(cf, 0)?, string_arg(cf, 1)?, string_arg(cf, 2)?);

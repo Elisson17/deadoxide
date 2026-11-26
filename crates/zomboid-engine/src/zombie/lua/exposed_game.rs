@@ -1241,6 +1241,8 @@ pub fn init_shared(s: &Rc<JavaStatics>) -> Result<(), String> {
                 s.field("zombie.characters.skills.PerkFactory$Perks", p.id),
             );
         }
+        // Colors' tables as ScriptManager.Load's XuiManager.ParseScripts left them
+        super::exposed_colors::init_shared(s, &shared.scripts.colors);
     }
     Ok(())
 }

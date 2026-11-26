@@ -119,6 +119,21 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             ret_bool(cf, false)
         },
+        // LuaManager.GlobalObject.isPublicServerListAllowed: `isDebugEnabled()` (Core.debug) gives true, else
+        // `SteamUtils.isSteamModeEnabled() ? isSteamServerBrowserEnabled() : true`; Steam mode is off (above)
+        "isPublicServerListAllowed" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let steam_mode_enabled = false;
+            if s.debug {
+                return ret_bool(cf, true);
+            }
+            if steam_mode_enabled {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: LuaManager.GlobalObject.isSteamServerBrowserEnabled",
+                )));
+            }
+            ret_bool(cf, true)
+        },
         // LuaManager.GlobalObject.getControllerCount: GameWindow.GameInput.getControllerCount
         "getControllerCount" => |_, _, cf, n| {
             static_args(n, 0)?;

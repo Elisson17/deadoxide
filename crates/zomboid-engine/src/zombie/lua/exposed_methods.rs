@@ -115,6 +115,8 @@ pub struct State {
             Rc<super::exposed_game::AngelCodeFontObject>,
         )>,
     >,
+    /// zombie.core.Colors' tables and their Lua objects (made by the first use, see `exposed_colors`).
+    pub colors: RefCell<Option<super::exposed_colors::ColorsState>>,
 }
 
 /// zombie.SandboxOptions as a Lua value.
@@ -321,6 +323,12 @@ pub fn static_object(
     class: &'static JavaClass,
     id: &'static str,
 ) -> R<Object> {
+    // Colors' Color fields: the colour instances of its tables
+    if owner == "zombie.core.Colors" {
+        if let Some(o) = super::exposed_colors::static_field(statics, field, id) {
+            return Ok(o);
+        }
+    }
     Ok(match (owner, field, class.name) {
         ("zombie.SandboxOptions", "instance", _) => {
             Object::Userdata(sandbox_options_instance(statics, thread)?)
@@ -859,6 +867,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_credits::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_colors::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::static_method(class, name) {
         return Some(f);
     }
@@ -971,6 +982,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_credits::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_colors::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_client::instance_method(class, name) {

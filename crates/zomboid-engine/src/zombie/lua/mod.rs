@@ -2,6 +2,7 @@
 pub mod event;
 pub mod exposed_boot;
 pub mod exposed_client;
+pub mod exposed_colors;
 pub mod exposed_core;
 pub mod exposed_core_accessors;
 pub mod exposed_creation;

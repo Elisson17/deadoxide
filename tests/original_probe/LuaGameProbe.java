@@ -229,14 +229,14 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: the global `namedColorToTable` (env.lua,
-     * the Lua helper over zombie.core.Colors.GetColorByName, which the port does not expose yet) becomes a function
-     * that throws RuntimeException(CUT), so the comparison ends where the port stops.
+    /** The slice cut, a probe input pz-dump luagame applies the same way: the global `getServerList` (over
+     * zombie.savefile.AccountDBHelper.getServerList, the SQLite server list the port does not have yet) becomes a
+     * function that throws RuntimeException(CUT), so the comparison ends where the port stops.
      * The original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md). It was
      * UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, UI3DModel.setSurvivorDesc, UITextBox2.new,
      * SurvivorDesc.getHumanVisual, CharacterTraitDefinition.getTraits, getLastStandPlayerFileNames, getVideo,
-     * CreditsRoleGroup.getAll (until 2026-11-26). */
-    static final String CUT = "slice cut: namedColorToTable (zombie.core.Colors.GetColorByName)";
+     * CreditsRoleGroup.getAll, namedColorToTable (Colors.GetColorByName) (until 2026-11-26). */
+    static final String CUT = "slice cut: getServerList (zombie.savefile.AccountDBHelper.getServerList)";
 
     /** A named class (a lambda's class name carries an address the dump would print). */
     static final class Cut implements se.krka.kahlua.vm.JavaFunction {
@@ -247,7 +247,7 @@ public class LuaGameProbe {
     }
 
     static void cut() {
-        LuaManager.env.rawset("namedColorToTable", new Cut());
+        LuaManager.env.rawset("getServerList", new Cut());
     }
 
     static String col(Object o) {
