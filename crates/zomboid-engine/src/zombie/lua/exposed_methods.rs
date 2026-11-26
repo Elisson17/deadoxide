@@ -117,6 +117,8 @@ pub struct State {
     >,
     /// zombie.core.Colors' tables and their Lua objects (made by the first use, see `exposed_colors`).
     pub colors: RefCell<Option<super::exposed_colors::ColorsState>>,
+    /// AccountDBHelper.instance (getInstance makes it; it holds the server list database's connection).
+    pub account_db_helper: RefCell<crate::zombie::savefile::account_db_helper::AccountDBHelper>,
 }
 
 /// zombie.SandboxOptions as a Lua value.

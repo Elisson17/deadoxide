@@ -24,6 +24,7 @@ pub mod persistent_outfits;
 pub mod radio;
 pub mod sandbox_options;
 pub mod sandbox_options_table;
+pub mod savefile;
 pub mod scripting;
 pub mod statistics;
 pub mod system_disabler;

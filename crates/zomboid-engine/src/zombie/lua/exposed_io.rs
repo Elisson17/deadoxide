@@ -8,7 +8,34 @@ use std::rc::Rc;
 
 use super::exposed_methods::{bool_arg, ret, ret_str, string_arg_nn, ud, want_args, with_this};
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+
+/// zombie.network.Server's class (not in the exposed table: no server object reaches Lua in the measured cases).
+static SERVER_CLASS: JavaClass = JavaClass {
+    name: "zombie.network.Server",
+    superclass: Some(&crate::se::krka::kahlua::vm::object::classes::OBJECT),
+    interfaces: &[],
+};
+
+/// zombie.network.Server as a Lua value.
+pub struct ServerObject(pub RefCell<crate::zombie::network::server::Server>);
+
+impl Userdata for ServerObject {
+    fn class(&self) -> &'static JavaClass {
+        &SERVER_CLASS
+    }
+    /// Object.toString
+    fn java_to_string(&self) -> String {
+        format!(
+            "zombie.network.Server@{:x}",
+            super::exposed_methods::hash(self)
+        )
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
 
 /// zombie.core.textures.VideoTexture as a Lua value (no frame is decoded: the Bink player is not ported).
 pub struct VideoTextureObject {
@@ -202,6 +229,27 @@ pub fn global(name: &str) -> Option<Imp> {
         "isDesktopOpenSupported" => |_, _, cf, n| {
             want_args(n, false, 0)?;
             super::exposed_methods::ret_bool(cf, true)
+        },
+        // LuaManager.GlobalObject.getServerList: AccountDBHelper.getInstance().getServerList() into a new table,
+        // `table.rawset((double)count, server)` from 1
+        "getServerList" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let cache = PathBuf::from(s.cache_dir()?);
+            let servers = s
+                .state
+                .account_db_helper
+                .borrow_mut()
+                .get_server_list(&cache)
+                .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            let t = s.platform.new_table();
+            for (i, server) in servers.into_iter().enumerate() {
+                KahluaTableImpl::rawset(
+                    &t,
+                    Object::Number((i + 1) as f64),
+                    ud(Rc::new(ServerObject(RefCell::new(server)))),
+                );
+            }
+            ret(cf, Object::Table(t))
         },
         // LuaManager.GlobalObject.getLastStandPlayersDirectory
         "getLastStandPlayersDirectory" => |_, _, cf, n| {

@@ -12669,11 +12669,10 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the global `getServerList` (over
-/// zombie.savefile.AccountDBHelper.getServerList) becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The
-/// comparison ends there because the port has no AccountDBHelper (its SQLite server list) yet (docs/COMPATIBILITY.md).
-const LUAGAME_CUT: &str =
-    "slice cut: getServerList (zombie.savefile.AccountDBHelper.getServerList)";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `UIWorldMap` becomes a
+/// function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port has no
+/// zombie.worldMap.UIWorldMap yet (docs/COMPATIBILITY.md).
+const LUAGAME_CUT: &str = "slice cut: zombie.worldMap.UIWorldMap.new";
 
 struct LuaGameCut;
 
@@ -12706,10 +12705,13 @@ fn luagame_cut(
     lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-    use zomboid_engine::se::krka::kahlua::vm::object::Object;
+    use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
+    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("UIWorldMap"))? else {
+        return Err(Throwable::runtime("no UIWorldMap class table"));
+    };
     KahluaTableImpl::rawset(
-        &lm.env,
-        Object::str("getServerList"),
+        &t,
+        Object::str("new"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())

@@ -20,6 +20,7 @@
 //! CreditsScreen:doCreditsText; 167 is the class of CreditsRole's Path statics.
 //! zombie.core.Colors (168, with its nested ColNfo 169 and ColorSet 170; its Color statics are class 88) from a
 //! Windows luaexpose measurement (2026-11-26, JDK 27), for env.lua's namedColorToTable.
+//! zombie.worldMap.UIWorldMap (171) from the same measurement, the class table luagame's cut is put in.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -27,7 +28,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 171] = [
+pub static JAVA_CLASSES: [JavaClass; 172] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -200,10 +201,11 @@ pub static JAVA_CLASSES: [JavaClass; 171] = [
     JavaClass { name: "zombie.core.Colors", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.Colors$ColNfo", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.Colors$ColorSet", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.UIWorldMap", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 145] = [
+pub static CLASSES: [Exposed; 146] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1218,6 +1220,13 @@ pub static CLASSES: [Exposed; 145] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("Game", S::Enum(170, "Game", 0)), ("Standard", S::Enum(170, "Standard", 1)), ("ColorBlind", S::Enum(170, "ColorBlind", 2))],
         methods: &[("getIndex", 1), ("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 171,
+        global: Some("UIWorldMap"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("setExposed", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("render", 1), ("getAPIv1", 1), ("DrawTextSdf", 1), ("isMapEditor", 1), ("DrawTextSdfRotated", 1), ("scaleWidthToHeight", 1), ("setMapEditor", 1), ("getAPIv2", 1), ("getAPI", 1), ("DrawSymbol", 1), ("getAPIv3", 1), ("setDoStencil", 1), ("toString", 1), ("update", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("getX", 1), ("getY", 1), ("setX", 1), ("getUIName", 1), ("setY", 1), ("isForceCursorVisible", 1), ("isVisible", 1), ("getHeight", 1), ("setHeight", 1), ("getWidth", 1), ("setTable", 1), ("DrawTexturePercentageBottomUp", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("onMouseWheel", 1), ("onRightMouseDown", 1), ("setControls", 1), ("clampToParentX", 1), ("clampToParentY", 1), ("onMouseDown", 1), ("getXScrolled", 1), ("DrawTextureIconMask", 1), ("onMouseUpOutside", 1), ("isReallyVisible", 1), ("getYScrolled", 1), ("onRightMouseUp", 1), ("DrawSubTextureRGBA", 1), ("DrawTextureScaledAspect", 1), ("setClickedValue", 1), ("repaintStencilRect", 1), ("onMouseButtonDown", 1), ("DrawTextureScaledCol", 2), ("isKeyConsumed", 1), ("getScrollChildren", 1), ("DrawTextureAngle", 2), ("setMaxDrawHeight", 1), ("DrawTextureIcon", 1), ("getScrollWithParent", 1), ("setStencilRect", 1), ("isAnchorLeft", 1), ("isAnchorBottom", 1), ("setScrollHeight", 1), ("setPlayerContext", 1), ("setWantExtraMouseEvents", 1), ("DrawTextureTiledYOffset", 1), ("ignoreHeightChange", 1), ("isAnchorRight", 1), ("isWantExtraMouseEvents", 1), ("RemoveChild", 1), ("DrawTextureTiledY", 1), ("setDefaultDraw", 1), ("setFollowGameWorld", 1), ("setWidthOnly", 1), ("setScrollWithParent", 1), ("DrawTextureIgnoreOffset", 1), ("setScrollChildren", 1), ("getRenderThisPlayerOnly", 1), ("setForceCursorVisible", 1), ("StartOutline", 1), ("setHeightOnly", 1), ("DrawTexturePercentage", 1), ("getScrollHeight", 1), ("DrawTextureScaledAspect3", 1), ("DrawUVSliceTexture", 1), ("suspendStencil", 1), ("getPlayerContext", 1), ("DrawTextureTiled", 1), ("DrawTextureTiledX", 1), ("setIgnoreLossControl", 1), ("setStencilCircle", 1), ("getClickedValue", 1), ("setWidthSilent", 1), ("setConsumeMouseEvents", 1), ("DrawTextureScaledUniform", 1), ("DrawTextCentre", 2), ("DrawPolygon", 1), ("DrawScriptItemIcon", 1), ("drawTextWithBackground", 1), ("isConsumeMouseEvents", 1), ("DrawTextureScaledAspect2", 1), ("resumeStencil", 1), ("ButtonClicked", 1), ("DrawTextureScaled", 1), ("ignoreWidthChange", 1), ("setAnchorLeft", 1), ("DrawTextUntrimmed", 1), ("setAnchorRight", 1), ("DrawTexture_FlippedX", 1), ("setAnchorBottom", 1), ("setWantKeyEvents", 1), ("clearMaxDrawHeight", 1), ("setAlwaysOnTop", 1), ("setHeightSilent", 1), ("ClearChildren", 1), ("RemoveControl", 1), ("DrawItemIcon", 1), ("clearStencilRect", 1), ("setRenderClippedChildren", 1), ("isAnchorTop", 1), ("setAnchorTop", 1), ("isDefaultDraw", 1), ("isIgnoreLossControl", 1), ("DrawTexture", 2), ("isFollowGameWorld", 1), ("getMaxDrawHeight", 1), ("isOverElement", 1), ("setRenderThisPlayerOnly", 1), ("onMouseButtonDownOutside", 1), ("onConsumeMouseButtonDown", 1), ("onConsumeMouseWheel", 1), ("onConsumeMouseMove", 1), ("onExtendMouseMoveOutside", 1), ("onMouseButtonUpOutside", 1), ("isAlwaysOnTop", 1), ("isPointOver", 1), ("onConsumeMouseButtonUp", 1), ("onConsumeKeyRepeat", 1), ("onConsumeKeyPress", 1), ("onConsumeKeyRelease", 1), ("isModalVisible", 1), ("isMouseOver", 1), ("isWantKeyEvents", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("getAbsoluteY", 1), ("DrawTextureCol", 1), ("DrawTextRight", 2), ("onMouseMove", 1), ("DrawTextureScaledColor", 1), ("onMouseMoveOutside", 1), ("DrawTextureColor", 1), ("getAbsoluteX", 1), ("getControls", 1), ("setWidth", 1), ("setEnabled", 1), ("isCapture", 1), ("isBackMost", 1), ("setVisible", 1), ("onKeyPress", 1), ("getXScroll", 1), ("getYScroll", 1), ("setYScroll", 1), ("backMost", 1), ("DrawText", 4), ("setXScroll", 1), ("AddChild", 1), ("onMouseUp", 1), ("onResize", 1), ("DrawLine", 1), ("onresize", 1), ("BringToTop", 1), ("setCapture", 1), ("setUIName", 1), ("bringToTop", 1), ("EndOutline", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 
