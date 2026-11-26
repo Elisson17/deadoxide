@@ -1,7 +1,7 @@
 # Zomboid-rs: a map for agents
 
 Project Zomboid 42.21.0 (Steam build 25485521) as a compatible Rust runtime over the player's **own** install in `..`
-(same idea as Horizon for Minecraft). The real game is the specification. Reply to the user in Russian.
+(same idea as Horizon for Minecraft). The real game is the specification. Reply to the user in Brazilian Portuguese (pt-BR).
 Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); plan: [docs/PORT.md](docs/PORT.md).
 
 ## Rules that bite

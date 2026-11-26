@@ -1,7 +1,7 @@
 # Zomboid-rs: a map for agents
 
 Project Zomboid 42.21.0 (Steam build 25485521) as a compatible Rust runtime over the player's **own** install in `..`
-(same idea as Horizon for Minecraft). The real game is the specification. Reply to the user in Russian.
+(same idea as Horizon for Minecraft). The real game is the specification. Reply to the user in Brazilian Portuguese (pt-BR).
 Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); plan: [docs/PORT.md](docs/PORT.md).
 
 ## Rules that bite
@@ -75,6 +75,10 @@ holds community notes per Java member: `java/<package path>/<Class>.yml` (378 of
 `IsoGameCharacter`, `Item`, `GameTime`, `BodyDamage`, `InventoryItem`) and `events.yml` (282 Lua events with context server/singleplayer and
 parameters). `grep` it for a class before porting it. It only describes; behaviour still comes from the decompiled Java and the oracle diff.
 ZomboidDecompiler (demiurgeQuantified) is the same Vineflower as `tools/decompile.sh` plus Javadoc comments, so it is not used.
+REA (github.com/morluto/rea, MIT, an MCP + CLI over Ghidra/IDA/Hopper for native binaries, JS/Electron, .NET, Android) does
+not cover Java jars, so it is not used for the port. Possible use: reading the game's native libraries in `natives/`
+(LWJGL, FMOD, Bullet, assimp) when a native behaviour is unclear; a reading aid only, the proof is still a probe that runs the
+real library (as `ai_case` does). Installed on the desktop with Ghidra 12.2; usage in the `zomboid-parity` skill (section 1c).
 
 ## Known traps (found the hard way)
 
