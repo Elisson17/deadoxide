@@ -20,7 +20,9 @@
 //! CreditsScreen:doCreditsText; 167 is the class of CreditsRole's Path statics.
 //! zombie.core.Colors (168, with its nested ColNfo 169 and ColorSet 170; its Color statics are class 88) from a
 //! Windows luaexpose measurement (2026-11-26, JDK 27), for env.lua's namedColorToTable.
-//! zombie.worldMap.UIWorldMap (171) from the same measurement, the class table luagame's cut is put in.
+//! zombie.worldMap.UIWorldMap (171) and UIWorldMapV3 (172, the object getAPIv3 returns) from the same measurement.
+//! java.text.SimpleDateFormat (173, the class table luagame's cut is put in) and java.util.Locale (174, for the
+//! `Locale.ENGLISH` argument evaluated before the cut; 175 is the class of its Character statics) likewise.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -28,7 +30,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 172] = [
+pub static JAVA_CLASSES: [JavaClass; 176] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -202,10 +204,14 @@ pub static JAVA_CLASSES: [JavaClass; 172] = [
     JavaClass { name: "zombie.core.Colors$ColNfo", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.Colors$ColorSet", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.worldMap.UIWorldMap", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.worldMap.UIWorldMapV3", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.text.SimpleDateFormat", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.util.Locale", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "java.lang.Character", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 146] = [
+pub static CLASSES: [Exposed; 149] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1227,6 +1233,27 @@ pub static CLASSES: [Exposed; 146] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("setExposed", S::Method(1)), ("new", S::Method(1))],
         methods: &[("render", 1), ("getAPIv1", 1), ("DrawTextSdf", 1), ("isMapEditor", 1), ("DrawTextSdfRotated", 1), ("scaleWidthToHeight", 1), ("setMapEditor", 1), ("getAPIv2", 1), ("getAPI", 1), ("DrawSymbol", 1), ("getAPIv3", 1), ("setDoStencil", 1), ("toString", 1), ("update", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("getX", 1), ("getY", 1), ("setX", 1), ("getUIName", 1), ("setY", 1), ("isForceCursorVisible", 1), ("isVisible", 1), ("getHeight", 1), ("setHeight", 1), ("getWidth", 1), ("setTable", 1), ("DrawTexturePercentageBottomUp", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("onMouseWheel", 1), ("onRightMouseDown", 1), ("setControls", 1), ("clampToParentX", 1), ("clampToParentY", 1), ("onMouseDown", 1), ("getXScrolled", 1), ("DrawTextureIconMask", 1), ("onMouseUpOutside", 1), ("isReallyVisible", 1), ("getYScrolled", 1), ("onRightMouseUp", 1), ("DrawSubTextureRGBA", 1), ("DrawTextureScaledAspect", 1), ("setClickedValue", 1), ("repaintStencilRect", 1), ("onMouseButtonDown", 1), ("DrawTextureScaledCol", 2), ("isKeyConsumed", 1), ("getScrollChildren", 1), ("DrawTextureAngle", 2), ("setMaxDrawHeight", 1), ("DrawTextureIcon", 1), ("getScrollWithParent", 1), ("setStencilRect", 1), ("isAnchorLeft", 1), ("isAnchorBottom", 1), ("setScrollHeight", 1), ("setPlayerContext", 1), ("setWantExtraMouseEvents", 1), ("DrawTextureTiledYOffset", 1), ("ignoreHeightChange", 1), ("isAnchorRight", 1), ("isWantExtraMouseEvents", 1), ("RemoveChild", 1), ("DrawTextureTiledY", 1), ("setDefaultDraw", 1), ("setFollowGameWorld", 1), ("setWidthOnly", 1), ("setScrollWithParent", 1), ("DrawTextureIgnoreOffset", 1), ("setScrollChildren", 1), ("getRenderThisPlayerOnly", 1), ("setForceCursorVisible", 1), ("StartOutline", 1), ("setHeightOnly", 1), ("DrawTexturePercentage", 1), ("getScrollHeight", 1), ("DrawTextureScaledAspect3", 1), ("DrawUVSliceTexture", 1), ("suspendStencil", 1), ("getPlayerContext", 1), ("DrawTextureTiled", 1), ("DrawTextureTiledX", 1), ("setIgnoreLossControl", 1), ("setStencilCircle", 1), ("getClickedValue", 1), ("setWidthSilent", 1), ("setConsumeMouseEvents", 1), ("DrawTextureScaledUniform", 1), ("DrawTextCentre", 2), ("DrawPolygon", 1), ("DrawScriptItemIcon", 1), ("drawTextWithBackground", 1), ("isConsumeMouseEvents", 1), ("DrawTextureScaledAspect2", 1), ("resumeStencil", 1), ("ButtonClicked", 1), ("DrawTextureScaled", 1), ("ignoreWidthChange", 1), ("setAnchorLeft", 1), ("DrawTextUntrimmed", 1), ("setAnchorRight", 1), ("DrawTexture_FlippedX", 1), ("setAnchorBottom", 1), ("setWantKeyEvents", 1), ("clearMaxDrawHeight", 1), ("setAlwaysOnTop", 1), ("setHeightSilent", 1), ("ClearChildren", 1), ("RemoveControl", 1), ("DrawItemIcon", 1), ("clearStencilRect", 1), ("setRenderClippedChildren", 1), ("isAnchorTop", 1), ("setAnchorTop", 1), ("isDefaultDraw", 1), ("isIgnoreLossControl", 1), ("DrawTexture", 2), ("isFollowGameWorld", 1), ("getMaxDrawHeight", 1), ("isOverElement", 1), ("setRenderThisPlayerOnly", 1), ("onMouseButtonDownOutside", 1), ("onConsumeMouseButtonDown", 1), ("onConsumeMouseWheel", 1), ("onConsumeMouseMove", 1), ("onExtendMouseMoveOutside", 1), ("onMouseButtonUpOutside", 1), ("isAlwaysOnTop", 1), ("isPointOver", 1), ("onConsumeMouseButtonUp", 1), ("onConsumeKeyRepeat", 1), ("onConsumeKeyPress", 1), ("onConsumeKeyRelease", 1), ("isModalVisible", 1), ("isMouseOver", 1), ("isWantKeyEvents", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("getAbsoluteY", 1), ("DrawTextureCol", 1), ("DrawTextRight", 2), ("onMouseMove", 1), ("DrawTextureScaledColor", 1), ("onMouseMoveOutside", 1), ("DrawTextureColor", 1), ("getAbsoluteX", 1), ("getControls", 1), ("setWidth", 1), ("setEnabled", 1), ("isCapture", 1), ("isBackMost", 1), ("setVisible", 1), ("onKeyPress", 1), ("getXScroll", 1), ("getYScroll", 1), ("setYScroll", 1), ("backMost", 1), ("DrawText", 4), ("setXScroll", 1), ("AddChild", 1), ("onMouseUp", 1), ("onResize", 1), ("DrawLine", 1), ("onresize", 1), ("BringToTop", 1), ("setCapture", 1), ("setUIName", 1), ("bringToTop", 1), ("EndOutline", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 172,
+        global: Some("UIWorldMapV3"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getMaxZoom", 1), ("getStreetsAPI", 1), ("isDataLoaded", 1), ("clearImages", 1), ("getStyleAPI", 1), ("getImagePyramidMaxY", 1), ("getDataWidthInCells", 1), ("addImagePyramid", 1), ("transitionTo", 1), ("getDataHeightInCells", 1), ("getImagePyramidMinY", 1), ("setDisplayedArea", 1), ("getImagePyramidMaxX", 1), ("getImagePyramidMinX", 1), ("setMaxZoom", 1), ("getImagePyramidHeightInSquares", 1), ("getImagePyramidWidthInSquares", 1), ("getSymbolsAPI", 1), ("getSymbolsAPIv2", 1), ("isDimUnsharedSymbols", 1), ("getBoolean", 1), ("getDouble", 1), ("setBoolean", 1), ("setDouble", 1), ("getOptionCount", 1), ("getOptionByIndex", 1), ("setZoom", 1), ("mouseToWorldX", 1), ("mouseToWorldY", 1), ("getHeightInSquares", 1), ("getCenterWorldX", 1), ("getCenterWorldY", 1), ("getWidthInSquares", 1), ("endDirectoryData", 1), ("getMaxYInCells", 1), ("getHeightInCells", 1), ("getImagesCount", 1), ("setBoundsFromData", 1), ("getMinYInCells", 1), ("getBaseZoom", 1), ("setDropShadowWidth", 1), ("setUnvisitedRGBA", 1), ("setUnvisitedGridRGBA", 1), ("setBoundsInCells", 1), ("getMinXInCells", 1), ("setBoundsFromWorld", 1), ("getWidthInCells", 1), ("getMaxXInCells", 1), ("setBoundsInSquares", 1), ("getDataCount", 1), ("getMarkersAPI", 1), ("worldOriginX", 1), ("setBackgroundRGBA", 1), ("getDataFileByIndex", 1), ("worldOriginY", 1), ("worldToUIY", 1), ("worldToUIX", 1), ("getZoomF", 1), ("resetView", 1), ("setMapItem", 1), ("addData", 1), ("addImages", 1), ("moveView", 1), ("zoomAt", 1), ("centerOn", 1), ("clearData", 1), ("uiToWorldX", 2), ("uiToWorldY", 2), ("getMaxXInSquares", 1), ("getMinYInSquares", 1), ("getMinXInSquares", 1), ("getMaxYInSquares", 1), ("getWorldScale", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 173,
+        global: Some("SimpleDateFormat"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("getDateTimeInstance", S::Method(3)), ("getAvailableLocales", S::Method(1)), ("getDateInstance", S::Method(3)), ("getTimeInstance", S::Method(3)), ("ERA_FIELD", S::Object(124, "")), ("YEAR_FIELD", S::Object(124, "")), ("MONTH_FIELD", S::Object(124, "")), ("DATE_FIELD", S::Object(124, "")), ("HOUR_OF_DAY1_FIELD", S::Object(124, "")), ("HOUR_OF_DAY0_FIELD", S::Object(124, "")), ("MINUTE_FIELD", S::Object(124, "")), ("SECOND_FIELD", S::Object(124, "")), ("MILLISECOND_FIELD", S::Object(124, "")), ("DAY_OF_WEEK_FIELD", S::Object(124, "")), ("DAY_OF_YEAR_FIELD", S::Object(124, "")), ("DAY_OF_WEEK_IN_MONTH_FIELD", S::Object(124, "")), ("WEEK_OF_YEAR_FIELD", S::Object(124, "")), ("WEEK_OF_MONTH_FIELD", S::Object(124, "")), ("AM_PM_FIELD", S::Object(124, "")), ("HOUR1_FIELD", S::Object(124, "")), ("HOUR0_FIELD", S::Object(124, "")), ("TIMEZONE_FIELD", S::Object(124, "")), ("FULL", S::Object(124, "")), ("LONG", S::Object(124, "")), ("MEDIUM", S::Object(124, "")), ("SHORT", S::Object(124, "")), ("DEFAULT", S::Object(124, "")), ("new", S::Method(4))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("clone", 1), ("format", 4), ("parse", 2), ("formatToCharacterIterator", 1), ("applyPattern", 1), ("toPattern", 1), ("toLocalizedPattern", 1), ("applyLocalizedPattern", 1), ("set2DigitYearStart", 1), ("get2DigitYearStart", 1), ("getDateFormatSymbols", 1), ("setDateFormatSymbols", 1), ("setTimeZone", 1), ("getTimeZone", 1), ("setLenient", 1), ("isLenient", 1), ("parseObject", 2), ("setCalendar", 1), ("getCalendar", 1), ("setNumberFormat", 1), ("getNumberFormat", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 174,
+        global: Some("Locale"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getDefault", S::Method(2)), ("of", S::Method(3)), ("lookup", S::Method(1)), ("filter", S::Method(2)), ("getAvailableLocales", S::Method(1)), ("setDefault", S::Method(2)), ("filterTags", S::Method(2)), ("lookupTag", S::Method(1)), ("availableLocales", S::Method(1)), ("getISOCountries", S::Method(2)), ("getISOLanguages", S::Method(1)), ("caseFoldLanguageTag", S::Method(1)), ("forLanguageTag", S::Method(1)), ("ENGLISH", S::Object(174, "")), ("FRENCH", S::Object(174, "")), ("GERMAN", S::Object(174, "")), ("ITALIAN", S::Object(174, "")), ("JAPANESE", S::Object(174, "")), ("KOREAN", S::Object(174, "")), ("CHINESE", S::Object(174, "")), ("SIMPLIFIED_CHINESE", S::Object(174, "")), ("TRADITIONAL_CHINESE", S::Object(174, "")), ("FRANCE", S::Object(174, "")), ("GERMANY", S::Object(174, "")), ("ITALY", S::Object(174, "")), ("JAPAN", S::Object(174, "")), ("KOREA", S::Object(174, "")), ("UK", S::Object(174, "")), ("US", S::Object(174, "")), ("CANADA", S::Object(174, "")), ("CANADA_FRENCH", S::Object(174, "")), ("ROOT", S::Object(174, "")), ("CHINA", S::Object(174, "")), ("PRC", S::Object(174, "")), ("TAIWAN", S::Object(174, "")), ("PRIVATE_USE_EXTENSION", S::Object(175, "")), ("UNICODE_LOCALE_EXTENSION", S::Object(175, "")), ("new", S::Method(3))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("clone", 1), ("getLanguage", 1), ("getDisplayName", 2), ("getUnicodeLocaleType", 1), ("getCountry", 1), ("stripExtensions", 1), ("hasExtensions", 1), ("getVariant", 1), ("getScript", 1), ("getUnicodeLocaleAttributes", 1), ("getUnicodeLocaleKeys", 1), ("getDisplayLanguage", 2), ("getDisplayScript", 2), ("getDisplayCountry", 2), ("getDisplayVariant", 2), ("getExtension", 1), ("getExtensionKeys", 1), ("toLanguageTag", 1), ("getISO3Language", 1), ("getISO3Country", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

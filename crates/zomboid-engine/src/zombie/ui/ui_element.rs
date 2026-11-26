@@ -20,6 +20,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                 any.downcast_ref::<super::ui_text_box2::UITextBox2Object>()
                     .map(|b| &b.element)
             })
+            .or_else(|| {
+                any.downcast_ref::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
+                    .map(|m| &m.element)
+            })
     })
 }
 

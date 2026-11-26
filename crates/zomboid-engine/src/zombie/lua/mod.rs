@@ -16,6 +16,7 @@ pub mod exposed_table;
 pub mod client_boot;
 pub mod exposed_ui;
 pub mod exposed_world;
+pub mod exposed_world_map;
 pub mod exposer;
 pub mod lua_event_manager;
 pub mod lua_events_table;

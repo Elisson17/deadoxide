@@ -12669,10 +12669,10 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `UIWorldMap` becomes a
-/// function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port has no
-/// zombie.worldMap.UIWorldMap yet (docs/COMPATIBILITY.md).
-const LUAGAME_CUT: &str = "slice cut: zombie.worldMap.UIWorldMap.new";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `SimpleDateFormat`
+/// becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port has no
+/// java.text.SimpleDateFormat (and the date it formats is the wall clock's) yet (docs/COMPATIBILITY.md).
+const LUAGAME_CUT: &str = "slice cut: java.text.SimpleDateFormat.new";
 
 struct LuaGameCut;
 
@@ -12706,8 +12706,9 @@ fn luagame_cut(
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
     use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("UIWorldMap"))? else {
-        return Err(Throwable::runtime("no UIWorldMap class table"));
+    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("SimpleDateFormat"))?
+    else {
+        return Err(Throwable::runtime("no SimpleDateFormat class table"));
     };
     KahluaTableImpl::rawset(
         &t,

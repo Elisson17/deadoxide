@@ -230,13 +230,15 @@ public class LuaGameProbe {
     }
 
     /** The slice cut, a probe input pz-dump luagame applies the same way: `new` in the global class table
-     * `UIWorldMap` (zombie.worldMap.UIWorldMap, the world map element the port does not have yet) becomes a function
-     * that throws RuntimeException(CUT), so the comparison ends where the port stops.
+     * `SimpleDateFormat` (java.text.SimpleDateFormat, which MapSpawnSelect:create uses to put the wall clock's date in
+     * the save name entry) becomes a function that throws RuntimeException(CUT), so the comparison ends where the port
+     * stops.
      * The original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md). It was
      * UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, UI3DModel.setSurvivorDesc, UITextBox2.new,
      * SurvivorDesc.getHumanVisual, CharacterTraitDefinition.getTraits, getLastStandPlayerFileNames, getVideo,
-     * CreditsRoleGroup.getAll, namedColorToTable (Colors.GetColorByName), getServerList (until 2026-11-26). */
-    static final String CUT = "slice cut: zombie.worldMap.UIWorldMap.new";
+     * CreditsRoleGroup.getAll, namedColorToTable (Colors.GetColorByName), getServerList, UIWorldMap.new (until
+     * 2026-11-26). */
+    static final String CUT = "slice cut: java.text.SimpleDateFormat.new";
 
     /** A named class (a lambda's class name carries an address the dump would print). */
     static final class Cut implements se.krka.kahlua.vm.JavaFunction {
@@ -247,7 +249,7 @@ public class LuaGameProbe {
     }
 
     static void cut() {
-        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("UIWorldMap")).rawset("new", new Cut());
+        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("SimpleDateFormat")).rawset("new", new Cut());
     }
 
     static String col(Object o) {

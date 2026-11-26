@@ -425,6 +425,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != "zombie.ui.UIElement"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
+        && class != "zombie.worldMap.UIWorldMap"
     {
         return None;
     }
@@ -1389,6 +1390,17 @@ pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fai
         }
         return Err(Fail::Lua(Throwable::runtime(
             "not ported: UITextBox2.render",
+        )));
+    }
+    // UIWorldMap.render: nothing for a hidden map; its drawing is not ported
+    if u.as_any()
+        .is::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
+    {
+        if !e.0.borrow().visible {
+            return Ok(());
+        }
+        return Err(Fail::Lua(Throwable::runtime(
+            "not ported: UIWorldMap.render",
         )));
     }
     let (enabled, visible, y, height, table, parent) = {
