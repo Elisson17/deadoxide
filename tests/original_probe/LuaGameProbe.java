@@ -229,27 +229,27 @@ public class LuaGameProbe {
         }
     }
 
-    /** The slice cut, a probe input pz-dump luagame applies the same way: `new` in the global class table
-     * `SimpleDateFormat` (java.text.SimpleDateFormat, which MapSpawnSelect:create uses to put the wall clock's date in
-     * the save name entry) becomes a function that throws RuntimeException(CUT), so the comparison ends where the port
-     * stops.
-     * The original runs MainScreen:instantiate to the end without it (docs/COMPATIBILITY.md). It was
-     * UI3DModel.setState until 2026-11-25, then IsoSurvivor.new, UI3DModel.setSurvivorDesc, UITextBox2.new,
-     * SurvivorDesc.getHumanVisual, CharacterTraitDefinition.getTraits, getLastStandPlayerFileNames, getVideo,
-     * CreditsRoleGroup.getAll, namedColorToTable (Colors.GetColorByName), getServerList, UIWorldMap.new (until
-     * 2026-11-26). */
-    static final String CUT = "slice cut: java.text.SimpleDateFormat.new";
+    /** luagame's clock, a probe input pz-dump luagame applies the same way. The
+     * menu reads the wall clock through Lua's `Calendar.getInstance()` (MapSpawnSelect:create's save name, formatted by
+     * a SimpleDateFormat in the JVM's default zone); both sides run seconds apart, so the probe makes the default zone
+     * UTC and `getInstance` in the global class table `PZCalendar` (the same table as `Calendar`) a function that
+     * returns `new PZCalendar(c)` for a GregorianCalendar in UTC at CLOCK. */
+    static final long CLOCK = 1764163925123L;
 
     /** A named class (a lambda's class name carries an address the dump would print). */
-    static final class Cut implements se.krka.kahlua.vm.JavaFunction {
+    static final class FixedCalendar implements se.krka.kahlua.vm.JavaFunction {
         @Override
         public int call(se.krka.kahlua.vm.LuaCallFrame cf, int n) {
-            throw new RuntimeException(CUT);
+            java.util.GregorianCalendar c = new java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC"));
+            c.setTimeInMillis(CLOCK);
+            cf.push(new zombie.util.PZCalendar(c));
+            return 1;
         }
     }
 
-    static void cut() {
-        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("SimpleDateFormat")).rawset("new", new Cut());
+    static void clock() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+        ((se.krka.kahlua.vm.KahluaTable) LuaManager.env.rawget("PZCalendar")).rawset("getInstance", new FixedCalendar());
     }
 
     static String col(Object o) {
@@ -285,7 +285,7 @@ public class LuaGameProbe {
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false, "UTF-8");
         System.setOut(System.err);
         init(a);
-        cut();
+        clock();
         zombie.gameStates.TermsOfServiceState tos = LuaBootProbe.events(LuaGameProbe::enter);
         LuaLoadEnvProbe.report();
         LuaBootProbe.report(tos);

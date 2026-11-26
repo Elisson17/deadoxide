@@ -21,8 +21,12 @@
 //! zombie.core.Colors (168, with its nested ColNfo 169 and ColorSet 170; its Color statics are class 88) from a
 //! Windows luaexpose measurement (2026-11-26, JDK 27), for env.lua's namedColorToTable.
 //! zombie.worldMap.UIWorldMap (171) and UIWorldMapV3 (172, the object getAPIv3 returns) from the same measurement.
-//! java.text.SimpleDateFormat (173, the class table luagame's cut is put in) and java.util.Locale (174, for the
-//! `Locale.ENGLISH` argument evaluated before the cut; 175 is the class of its Character statics) likewise.
+//! java.text.SimpleDateFormat (173) and java.util.Locale (174, for the
+//! `Locale.ENGLISH` argument; 175 is the class of its Character statics) likewise.
+//! zombie.util.PZCalendar (176, the global `Calendar` too: LuaManager.exposeLuaCalendar) likewise.
+//! zombie.network.ServerSettingsManager (177, the object getServerSettingsManager returns) likewise.
+//! zombie.GameTime (178, the object getGameTime returns, for the menu frame's MainScreen:prerender) likewise.
+//! zombie.gameStates.MainScreenState (179, MainScreen:prerender's getInstance) likewise.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -30,7 +34,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 176] = [
+pub static JAVA_CLASSES: [JavaClass; 180] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -208,10 +212,14 @@ pub static JAVA_CLASSES: [JavaClass; 176] = [
     JavaClass { name: "java.text.SimpleDateFormat", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "java.util.Locale", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "java.lang.Character", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.util.PZCalendar", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.network.ServerSettingsManager", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.GameTime", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.gameStates.MainScreenState", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 149] = [
+pub static CLASSES: [Exposed; 153] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1254,6 +1262,34 @@ pub static CLASSES: [Exposed; 149] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getDefault", S::Method(2)), ("of", S::Method(3)), ("lookup", S::Method(1)), ("filter", S::Method(2)), ("getAvailableLocales", S::Method(1)), ("setDefault", S::Method(2)), ("filterTags", S::Method(2)), ("lookupTag", S::Method(1)), ("availableLocales", S::Method(1)), ("getISOCountries", S::Method(2)), ("getISOLanguages", S::Method(1)), ("caseFoldLanguageTag", S::Method(1)), ("forLanguageTag", S::Method(1)), ("ENGLISH", S::Object(174, "")), ("FRENCH", S::Object(174, "")), ("GERMAN", S::Object(174, "")), ("ITALIAN", S::Object(174, "")), ("JAPANESE", S::Object(174, "")), ("KOREAN", S::Object(174, "")), ("CHINESE", S::Object(174, "")), ("SIMPLIFIED_CHINESE", S::Object(174, "")), ("TRADITIONAL_CHINESE", S::Object(174, "")), ("FRANCE", S::Object(174, "")), ("GERMANY", S::Object(174, "")), ("ITALY", S::Object(174, "")), ("JAPAN", S::Object(174, "")), ("KOREA", S::Object(174, "")), ("UK", S::Object(174, "")), ("US", S::Object(174, "")), ("CANADA", S::Object(174, "")), ("CANADA_FRENCH", S::Object(174, "")), ("ROOT", S::Object(174, "")), ("CHINA", S::Object(174, "")), ("PRC", S::Object(174, "")), ("TAIWAN", S::Object(174, "")), ("PRIVATE_USE_EXTENSION", S::Object(175, "")), ("UNICODE_LOCALE_EXTENSION", S::Object(175, "")), ("new", S::Method(3))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("clone", 1), ("getLanguage", 1), ("getDisplayName", 2), ("getUnicodeLocaleType", 1), ("getCountry", 1), ("stripExtensions", 1), ("hasExtensions", 1), ("getVariant", 1), ("getScript", 1), ("getUnicodeLocaleAttributes", 1), ("getUnicodeLocaleKeys", 1), ("getDisplayLanguage", 2), ("getDisplayScript", 2), ("getDisplayCountry", 2), ("getDisplayVariant", 2), ("getExtension", 1), ("getExtensionKeys", 1), ("toLanguageTag", 1), ("getISO3Language", 1), ("getISO3Country", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 176,
+        global: Some("PZCalendar"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("new", S::Method(1)), ("ERA", S::Number(0x0)), ("YEAR", S::Number(0x3ff0000000000000)), ("MONTH", S::Number(0x4000000000000000)), ("WEEK_OF_YEAR", S::Number(0x4008000000000000)), ("WEEK_OF_MONTH", S::Number(0x4010000000000000)), ("DATE", S::Number(0x4014000000000000)), ("DAY_OF_MONTH", S::Number(0x4014000000000000)), ("DAY_OF_YEAR", S::Number(0x4018000000000000)), ("DAY_OF_WEEK", S::Number(0x401c000000000000)), ("DAY_OF_WEEK_IN_MONTH", S::Number(0x4020000000000000)), ("AM_PM", S::Number(0x4022000000000000)), ("HOUR", S::Number(0x4024000000000000)), ("HOUR_OF_DAY", S::Number(0x4026000000000000)), ("MINUTE", S::Number(0x4028000000000000)), ("SECOND", S::Number(0x402a000000000000)), ("MILLISECOND", S::Number(0x402c000000000000)), ("ZONE_OFFSET", S::Number(0x402e000000000000)), ("DST_OFFSET", S::Number(0x4030000000000000)), ("FIELD_COUNT", S::Number(0x4031000000000000)), ("SUNDAY", S::Number(0x3ff0000000000000)), ("MONDAY", S::Number(0x4000000000000000)), ("TUESDAY", S::Number(0x4008000000000000)), ("WEDNESDAY", S::Number(0x4010000000000000)), ("THURSDAY", S::Number(0x4014000000000000)), ("FRIDAY", S::Number(0x4018000000000000)), ("SATURDAY", S::Number(0x401c000000000000)), ("JANUARY", S::Number(0x0)), ("FEBRUARY", S::Number(0x3ff0000000000000)), ("MARCH", S::Number(0x4000000000000000)), ("APRIL", S::Number(0x4008000000000000)), ("MAY", S::Number(0x4010000000000000)), ("JUNE", S::Number(0x4014000000000000)), ("JULY", S::Number(0x4018000000000000)), ("AUGUST", S::Number(0x401c000000000000)), ("SEPTEMBER", S::Number(0x4020000000000000)), ("OCTOBER", S::Number(0x4022000000000000)), ("NOVEMBER", S::Number(0x4024000000000000)), ("DECEMBER", S::Number(0x4026000000000000)), ("UNDECIMBER", S::Number(0x4028000000000000)), ("AM", S::Number(0x0)), ("PM", S::Number(0x3ff0000000000000)), ("ALL_STYLES", S::Number(0x0)), ("SHORT", S::Number(0x3ff0000000000000)), ("LONG", S::Number(0x4000000000000000)), ("NARROW_FORMAT", S::Number(0x4010000000000000)), ("NARROW_STANDALONE", S::Number(0x40e0008000000000)), ("SHORT_FORMAT", S::Number(0x3ff0000000000000)), ("LONG_FORMAT", S::Number(0x4000000000000000)), ("SHORT_STANDALONE", S::Number(0x40e0002000000000)), ("LONG_STANDALONE", S::Number(0x40e0004000000000))],
+        methods: &[("get", 1), ("set", 1), ("setTimeInMillis", 1), ("getTime", 1), ("isLeapYear", 1), ("getTimeInMillis", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 177,
+        global: Some("ServerSettingsManager"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("instance", S::Object(177, "")), ("new", S::Method(1))],
+        methods: &[("isValidNewName", 1), ("getNameInSettingsFolder", 1), ("readAllSettings", 1), ("getSuffixes", 1), ("getSettingsCount", 1), ("getSettingsByIndex", 1), ("getSettingsFolder", 1), ("isValidName", 1), ("settingsFolderPathValidLength", 1), ("settingsFolderNameValidLength", 1), ("settingsFolderValidLengthChecks", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 178,
+        global: Some("GameTime"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("checkHours", S::Method(2)), ("setInstance", S::Method(1)), ("minHours", S::Method(2)), ("getServerTime", S::Method(1)), ("isGamePaused", S::Method(1)), ("getServerTimeMills", S::Method(1)), ("clampHours", S::Method(2)), ("getSlomoMultiplier", S::Method(1)), ("setServerTimeShift", S::Method(1)), ("syncServerTime", S::Method(1)), ("getServerTimeShiftIsSet", S::Method(1)), ("NANOSECONDS_PER_SECOND", S::Object(124, "")), ("MILLISECONDS_PER_SECOND", S::Object(124, "")), ("MinutesPerHour", S::Object(126, "")), ("SecondsPerHour", S::Object(126, "")), ("SECONDS_PER_MINUTE", S::Object(124, "")), ("MULTIPLIER", S::Object(126, "")), ("START_OF_NEW_DAY", S::Object(126, "")), ("THIRTY_FPS_SCALE", S::Object(126, "")), ("SYNC_CLOCK_MS", S::Object(129, "")), ("instance", S::Object(178, "")), ("new", S::Method(1))],
+        methods: &[("update", 1), ("load", 3), ("init", 1), ("save", 3), ("getYear", 1), ("getHour", 1), ("getMultiplier", 1), ("setMultiplier", 1), ("getMonth", 1), ("setTimeOfDay", 1), ("setMonth", 1), ("getMinutes", 1), ("setYear", 1), ("getDay", 1), ("getTimeOfDay", 1), ("getModData", 1), ("getUnmoddedMultiplier", 1), ("getCalender", 1), ("setHoursSurvived", 1), ("getHoursSurvived", 1), ("getThirtyFPSMultiplier", 1), ("getInvMultiplier", 1), ("getTimeDelta", 1), ("getLastTimeOfDay", 1), ("getDeltaMinutesPerDay", 1), ("getMinutesPerDay", 1), ("getNight", 1), ("getWorldAgeDaysSinceBegin", 1), ("minHours", 2), ("getWorldAgeHours", 1), ("getGameWorldSecondsSinceLastUpdate", 1), ("getRealworldSecondsSinceLastUpdate", 1), ("getMultipliedSecondsSinceLastUpdate", 1), ("getTimeSurvived", 1), ("getTrueMultiplier", 1), ("getViewDist", 1), ("getNightsSurvived", 1), ("getAmbient", 1), ("getMinutesStamp", 1), ("getDayPlusOne", 1), ("setViewDistMin", 1), ("setViewDistMax", 1), ("getThunderStorm", 1), ("getNightMin", 1), ("getNightMax", 1), ("daysInMonth", 1), ("getViewDistMax", 1), ("TimeLerp", 1), ("clampHours", 2), ("isNight", 1), ("setDawn", 1), ("setDusk", 1), ("setMoon", 1), ("setDay", 1), ("getDawn", 1), ("getDusk", 1), ("Lerp", 1), ("updateCalendar", 1), ("setNightsSurvived", 1), ("getAmbientMin", 1), ("getAmbientMax", 1), ("getStartTimeOfDay", 1), ("getStartYear", 1), ("getGameModeText", 1), ("setStartDay", 1), ("setNightMax", 1), ("setMinutesPerDay", 1), ("saveToPacket", 1), ("getNightTint", 1), ("getDeathString", 1), ("getSkyLightLevel", 1), ("setMinZombieCountStart", 1), ("setAmbientMin", 1), ("setAmbientMax", 1), ("getViewDistMin", 1), ("getZombieKilledText", 1), ("getTimeDeltaFromMultiplier", 1), ("isZombieActivityPhase", 1), ("getMaxZombieCountStart", 1), ("getMinZombieCount", 1), ("setStartYear", 1), ("isRainingToday", 1), ("getMinZombieCountStart", 1), ("getHelicopterDay", 1), ("setTargetZombies", 1), ("getServerMultiplier", 1), ("getHelicopterStartHour", 1), ("setStartMonth", 1), ("setHelicopterStartHour", 1), ("setNightMin", 1), ("setMaxZombieCount", 1), ("setCalender", 1), ("setMaxZombieCountStart", 1), ("getMaxZombieCount", 1), ("setLastTimeOfDay", 1), ("setThunderDay", 1), ("setStartTimeOfDay", 1), ("getHelicopterDay1", 1), ("setHelicopterDay", 1), ("setMinZombieCount", 1), ("getHelicopterEndHour", 1), ("setHelicopterEndHour", 1), ("isZombieInactivityPhase", 1), ("getDaysSurvived", 1), ("getStartMonth", 1), ("getStartDay", 1), ("isEndlessDay", 1), ("isEndlessNight", 1), ("isThunderDay", 1), ("getMultiplierInMenu", 1), ("getTimeDeltaInMenu", 1), ("getMultiplierFromTimeDelta", 1), ("getThirtyFPSMultiplierInMenu", 1), ("RemoveZombiesIndiscriminate", 1), ("setAmbient", 1), ("isDay", 1), ("getPhysicsSecondsSinceLastUpdate", 1), ("saveToBufferMap", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 179,
+        global: Some("MainScreenState"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("DrawTexture", S::Method(2)), ("loadIcons", S::Method(1)), ("preloadBackgroundTextures", S::Method(1)), ("VERSION", S::Str("RC 3")), ("totalScale", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("exit", 1), ("enter", 1), ("update", 1), ("render", 1), ("renderBackground", 1), ("setConnectToServerState", 1), ("ShouldShowLogo", 1), ("yield", 1), ("reenter", 1), ("redirectState", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

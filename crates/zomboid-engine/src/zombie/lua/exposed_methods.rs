@@ -362,6 +362,8 @@ pub fn singleton(statics: &Rc<JavaStatics>, class: &'static JavaClass) -> Object
         "zombie.scripting.ScriptManager" => ud(Rc::new(ScriptManagerObject::default())),
         name => super::exposed_world::make_singleton(name)
             .or_else(|| super::exposed_client::make_singleton(name))
+            .or_else(|| super::exposed_server_settings::make_singleton(name))
+            .or_else(|| super::exposed_game_time::make_singleton(name))
             .unwrap_or_else(|| Object::Userdata(Rc::new(JavaObject { class, id: "" }))),
     })
 }
@@ -585,6 +587,12 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_server_settings::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_game_time::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_io::global(name) {
         return Some(f);
     }
@@ -875,6 +883,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_world_map::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_calendar::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_game_time::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::static_method(class, name) {
         return Some(f);
     }
@@ -963,6 +977,15 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_calendar::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_server_settings::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_game_time::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_io::instance_method(class, name) {

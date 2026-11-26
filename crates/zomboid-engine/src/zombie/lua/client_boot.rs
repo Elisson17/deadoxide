@@ -1,8 +1,9 @@
 //! The client's way to the main menu on the port, for a host with a window: GameWindow.init (the startup, LuaManager
 //! init, initShared, LoadDirBase of shared and client), the boot events (ZomboidGlobals.Load, OnLoadSoundBanks,
 //! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState, OnMainMenuEnter), then one UI frame per
-//! call. The same steps `pz-dump luagame`/`menudraw` run for the oracles, without the probes' slice cut: what the port
-//! does not have yet (`UITextBox2.new`, ...) fails inside the event's protected call, as the cut does.
+//! call. The same steps `pz-dump luagame`/`menudraw` run for the oracles, without the probes' pinned clock (the
+//! `Calendar.getInstance()` the menu reads is the platform's `current_time_millis`); what the port does not have yet
+//! fails inside the event's protected call.
 //!
 //! Not the original's frame loop: GameWindow.frameStep, the states' update, the wall clock and the render thread
 //! are not ported; `frame` is UIManager.update's list moves, the render state's prePopulating and UIManager.render.
@@ -44,12 +45,19 @@ pub struct MenuSession {
 }
 
 impl MenuSession {
-    /// GameWindow.init and the boot events, with `cache_dir` as ZomboidFileSystem's cache dir (`-cachedir`).
-    /// `preview`: NOT the original, a look at the menu before it is all ported (see PREVIEW_SHIM).
-    pub fn boot(root: &Path, cache_dir: &str, preview: bool) -> Result<MenuSession, String> {
+    /// GameWindow.init and the boot events, with `cache_dir` as ZomboidFileSystem's cache dir (`-cachedir`) and
+    /// `clock_ms` as what System.currentTimeMillis() reads (the host's wall clock: the menu's `Calendar.getInstance()`
+    /// and `os.time`). `preview`: NOT the original, a look at the menu before it is all ported (see PREVIEW_SHIM).
+    pub fn boot(
+        root: &Path,
+        cache_dir: &str,
+        clock_ms: i64,
+        preview: bool,
+    ) -> Result<MenuSession, String> {
         let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
         let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
             .map_err(|e| format!("init: {e:?}"))?;
+        lm.platform.current_time_millis.set(clock_ms);
         *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
         super::exposed_game::init_shared(&lm.statics).map_err(|e| format!("initShared: {e}"))?;
         for dir in ["shared", "client"] {

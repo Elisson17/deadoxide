@@ -449,5 +449,10 @@ pub fn expose_all(statics: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R<()>
             );
         }
     }
+    // LuaManager.exposeLuaCalendar: Calendar's int constants (in the measured PZCalendar statics) and the global
+    // `Calendar`, the same table as `PZCalendar`
+    if let Object::Table(t) = KahluaTableImpl::rawget(&env, &Object::str("PZCalendar"))? {
+        KahluaTableImpl::rawset(&env, Object::str("Calendar"), Object::Table(t));
+    }
     Ok(())
 }

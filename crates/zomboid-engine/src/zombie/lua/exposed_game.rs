@@ -488,6 +488,23 @@ pub fn global(name: &str) -> Option<Imp> {
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // Texture.getWhite (zombie::core::textures::texture::Textures::get_white): the startup's texture state
+        ("zombie.core.textures.Texture", "getWhite") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: Texture.getWhite without a client's startup",
+                ))
+            })?;
+            // no render context: the first call's exception (logged by MethodCaller, nothing returned)
+            let Some(t) = client.textures.borrow_mut().get_white(false) else {
+                return Err(Fail::Java(Throwable::Java {
+                    class: "zombie.core.opengl.RenderContextQueueException",
+                    message: None,
+                }));
+            };
+            ret(cf, texture_object(s, &t))
+        },
         // ---- Translator ----
         // Translator.getAvailableLanguage: `Languages.instance.getLanguages()`, the same list every time
         ("zombie.core.Translator", "getAvailableLanguage") => |s, _, cf, n| {
@@ -765,6 +782,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let font = font_arg(cf, 1)?;
             with_this!(cf, TextManagerObject, t, {
                 let h = t.0.borrow().get_font_height(font).map_err(java_fail)?;
+                ret_int(cf, h)
+            })
+        },
+        // TextManager.MeasureFont (zombie::ui::text_manager)
+        ("zombie.ui.TextManager", "MeasureFont") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let font = font_arg(cf, 1)?;
+            with_this!(cf, TextManagerObject, t, {
+                let h = t.0.borrow().measure_font(font).map_err(java_fail)?;
                 ret_int(cf, h)
             })
         },

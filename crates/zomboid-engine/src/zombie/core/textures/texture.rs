@@ -359,6 +359,8 @@ pub struct Textures {
     bucket: HashMap<String, TextureRef>,
     /// Texture.pngSize
     pub png_size: PngSize,
+    /// Texture.white (made by the first getWhite)
+    white: Option<TextureRef>,
 }
 
 impl Textures {
@@ -372,7 +374,51 @@ impl Textures {
             assets: HashMap::new(),
             bucket: HashMap::new(),
             png_size: PngSize::default(),
+            white: None,
         }
+    }
+
+    /// zombie.core.textures.Texture.getWhite: made once, `white = new Texture(32, 32, "white", 0)` (a TextureID of a
+    /// 32x32 ImageData, READY at once: its widthHw/heightHw are 32, so xEnd/yEnd are 1), then
+    /// `RenderThread.invokeOnRenderContext` uploads its white pixels, then it goes in the shared table as
+    /// "white.png", "media/white.png" and "media/ui/white.png". Without a render context (`render_context` false:
+    /// the port's Lua state has none) the upload's GL call throws (LWJGL's IllegalStateException, rethrown as a
+    /// RenderContextQueueException) after `white` is set: that call is `None` and the shared table stays as it
+    /// was; the next calls return `white` (measured on the headless original: the first `Texture.getWhite()` from
+    /// Lua gives nil, MethodCaller logging the exception).
+    pub fn get_white(&mut self, render_context: bool) -> Option<TextureRef> {
+        if let Some(w) = &self.white {
+            return Some(w.clone());
+        }
+        let w = Rc::new(RefCell::new(Texture {
+            name: "white".to_string(),
+            width: 32,
+            height: 32,
+            split_x: -1,
+            split_y: 0,
+            split_w: 0,
+            split_h: 0,
+            offset_x: 0,
+            offset_y: 0,
+            width_orig: 0,
+            height_orig: 0,
+            data_path: String::new(),
+            ready: true,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: 32,
+            height_hw: 32,
+        }));
+        self.white = Some(w.clone());
+        if !render_context {
+            return None;
+        }
+        for k in ["white.png", "media/white.png", "media/ui/white.png"] {
+            self.shared.insert(k.to_string(), w.clone());
+        }
+        Some(w)
     }
 
     pub fn root(&self) -> &Path {

@@ -230,6 +230,23 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             super::exposed_methods::ret_bool(cf, true)
         },
+        // LuaManager.GlobalObject.getModDirectoryTable: a new table 1..n of getMods(), ZomboidFileSystem's
+        // getAllModFolders (listed once; the startup's file system is not mutable here, so a listing not made yet
+        // is made without being kept: the same folders, listed again on the next call)
+        "getModDirectoryTable" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: getModDirectoryTable without a client's startup",
+                ))
+            })?;
+            let mods = client.fs.peek_all_mod_folders();
+            let t = s.platform.new_table();
+            for (i, m) in mods.iter().enumerate() {
+                KahluaTableImpl::rawset(&t, Object::Number((i + 1) as f64), Object::str(m));
+            }
+            ret(cf, Object::Table(t))
+        },
         // LuaManager.GlobalObject.getServerList: AccountDBHelper.getInstance().getServerList() into a new table,
         // `table.rawset((double)count, server)` from 1
         "getServerList" => |s, _, cf, n| {

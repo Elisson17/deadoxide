@@ -4,7 +4,7 @@ import zombie.core.sprite.GenericSpriteRenderState;
 import zombie.core.sprite.SpriteRenderState;
 import zombie.core.textures.TextureDraw;
 
-/** Oracle probe (tools/oracle.sh menudraw): the main menu LuaGameProbe builds (same steps, same slice cut), then one
+/** Oracle probe (tools/oracle.sh menudraw): the main menu LuaGameProbe builds (same steps, same pinned clock), then one
  * frame of zombie.ui.UIManager.render() without a window, and the sprites it queued in SpriteRenderer's populating
  * state: the UI state's list, then the main one. One line per TextureDraw:
  *   DRAW <list> <i> <type> <texture name or -> x0..x3 y0..y3 u0..u3 v0..v3 (raw float bits) col0..col3 a b c d (hex)
@@ -32,7 +32,7 @@ public class MenuDrawProbe {
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false, "UTF-8");
         System.setOut(System.err);
         LuaGameProbe.init(a);
-        LuaGameProbe.cut();
+        LuaGameProbe.clock();
         LuaBootProbe.events(LuaGameProbe::enter);
         StringBuilder sb = new StringBuilder();
         // UIManager.update's first lines only (the rest reads the mouse, the keyboard and the wall clock)

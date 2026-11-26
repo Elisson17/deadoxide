@@ -321,7 +321,12 @@ pub fn run(
     preview: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
-    let session = MenuSession::boot(root, cache_dir, preview).map_err(|e| anyhow::anyhow!(e))?;
+    // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
+    let clock_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let session =
+        MenuSession::boot(root, cache_dir, clock_ms, preview).map_err(|e| anyhow::anyhow!(e))?;
     for e in &session.boot_errors {
         eprintln!("boot (not ported yet): {e}");
     }

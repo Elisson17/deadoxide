@@ -12669,51 +12669,51 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `new` in the global class table `SimpleDateFormat`
-/// becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port has no
-/// java.text.SimpleDateFormat (and the date it formats is the wall clock's) yet (docs/COMPATIBILITY.md).
-const LUAGAME_CUT: &str = "slice cut: java.text.SimpleDateFormat.new";
+/// luagame's clock, LuaGameProbe.CLOCK: the probe input that pins the wall clock the menu reads through
+/// `Calendar.getInstance()` (LuaGameProbe.clock; the port's default zone is UTC already).
+const LUAGAME_CLOCK: i64 = 1_764_163_925_123;
 
-struct LuaGameCut;
+struct LuaGameFixedCalendar;
 
-impl zomboid_engine::se::krka::kahlua::vm::object::JavaFunction for LuaGameCut {
+impl zomboid_engine::se::krka::kahlua::vm::object::JavaFunction for LuaGameFixedCalendar {
     fn call(
         &self,
         _thread: &mut zomboid_engine::se::krka::kahlua::vm::kahlua_thread::KahluaThread,
-        _frame: &zomboid_engine::se::krka::kahlua::vm::coroutine::FrameRef,
+        frame: &zomboid_engine::se::krka::kahlua::vm::coroutine::FrameRef,
         _n: i32,
     ) -> Result<i32, zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
-        Err(zomboid_engine::se::krka::kahlua::vm::object::Throwable::runtime(LUAGAME_CUT))
+        frame.push(zomboid_engine::zombie::lua::exposed_calendar::pz_calendar_at(LUAGAME_CLOCK))?;
+        Ok(1)
     }
     fn java_to_string(&self) -> String {
-        "LuaGameProbe$Cut".into()
+        "LuaGameProbe$FixedCalendar".into()
     }
-    /// LuaGameProbe.Cut's class
+    /// LuaGameProbe.FixedCalendar's class
     fn class(&self) -> &'static zomboid_engine::se::krka::kahlua::vm::object::JavaClass {
-        &LUAGAME_CUT_CLASS
+        &LUAGAME_FIXED_CALENDAR_CLASS
     }
 }
 
-static LUAGAME_CUT_CLASS: zomboid_engine::se::krka::kahlua::vm::object::JavaClass =
+static LUAGAME_FIXED_CALENDAR_CLASS: zomboid_engine::se::krka::kahlua::vm::object::JavaClass =
     zomboid_engine::se::krka::kahlua::vm::object::JavaClass {
-        name: "LuaGameProbe$Cut",
+        name: "LuaGameProbe$FixedCalendar",
         superclass: Some(&zomboid_engine::se::krka::kahlua::vm::object::classes::OBJECT),
         interfaces: &[],
     };
 
-fn luagame_cut(
+/// LuaGameProbe.clock: `getInstance` in the global class table `PZCalendar` becomes LuaGameFixedCalendar.
+fn luagame_clock(
     lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
     use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("SimpleDateFormat"))?
-    else {
-        return Err(Throwable::runtime("no SimpleDateFormat class table"));
+    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("PZCalendar"))? else {
+        return Err(Throwable::runtime("no PZCalendar class table"));
     };
     KahluaTableImpl::rawset(
         &t,
-        Object::str("new"),
-        Object::Function(std::rc::Rc::new(LuaGameCut)),
+        Object::str("getInstance"),
+        Object::Function(std::rc::Rc::new(LuaGameFixedCalendar)),
     );
     Ok(())
 }
@@ -12990,11 +12990,7 @@ fn luaload_after(
             .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
     }
     if game {
-        // ZRS_NO_CUT=1: run without the cut, to find the next function the port lacks (diff against the probe run
-        // without its cut()); the oracle case always cuts
-        if std::env::var_os("ZRS_NO_CUT").is_none() {
-            luagame_cut(&lm).map_err(|e| format!("cut: {e:?}"))?;
-        }
+        luagame_clock(&lm).map_err(|e| format!("clock: {e:?}"))?;
     }
     let boot_state = if boot {
         Some(luaboot_events(&mut lm, &value).map_err(|e| format!("boot: {e:?}"))?)

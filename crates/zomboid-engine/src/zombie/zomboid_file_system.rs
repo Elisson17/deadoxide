@@ -540,12 +540,35 @@ impl ZomboidFileSystem {
     /// `mods`, created when missing.
     pub fn get_all_mod_folders(&mut self) -> Vec<String> {
         if self.mod_folders.is_none() {
-            let mut result = Vec::new();
             if self.mod_folders_order.is_none() {
                 self.set_mod_folders_order("workshop,steam,mods");
             }
+            self.mod_folders = Some(self.list_mod_folders());
+        }
+        self.mod_folders.clone().unwrap_or_default()
+    }
+
+    /// getAllModFolders' listing as it would be made now, without keeping it (an unset `modFoldersOrder` taken as
+    /// the default): what a caller that cannot update the file system reads before the first listing.
+    pub fn peek_all_mod_folders(&self) -> Vec<String> {
+        match &self.mod_folders {
+            Some(m) => m.clone(),
+            None => self.list_mod_folders(),
+        }
+    }
+
+    /// The listing of getAllModFolders (the mods folder made when missing).
+    fn list_mod_folders(&self) -> Vec<String> {
+        {
+            let mut result = Vec::new();
+            let order = self.mod_folders_order.clone().unwrap_or_else(|| {
+                java::split_char("workshop,steam,mods", ',')
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            });
             let mut mods_folders: Vec<String> = Vec::new();
-            for s in self.mod_folders_order.clone().unwrap_or_default() {
+            for s in order {
                 // "workshop": getStagedItemModsFolders, "steam": getInstalledItemModsFolders (Steam mode only)
                 if s == "mods" {
                     if let Some(sub) = self.get_cache_dir_sub("mods") {
@@ -560,9 +583,8 @@ impl ZomboidFileSystem {
             for folder in &mods_folders {
                 self.get_all_mod_folders_aux(folder, &mut result);
             }
-            self.mod_folders = Some(result);
+            result
         }
-        self.mod_folders.clone().unwrap_or_default()
     }
 
     /// `modFolders` as last listed (`None` before).
