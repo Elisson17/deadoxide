@@ -287,10 +287,16 @@ impl Invoker {
     }
 }
 
-/// `clazz.isInstance(o)` for the classes the port models: a userdata of that class (by name).
+/// `clazz.isInstance(o)` for the classes the port models: a userdata whose class, a superclass or an interface of
+/// them is that class (by name).
 pub fn is_instance(o: &Object, class: &JavaClass) -> bool {
+    fn assignable(c: &JavaClass, target: &str) -> bool {
+        c.name == target
+            || c.superclass.is_some_and(|s| assignable(s, target))
+            || c.interfaces.iter().any(|i| assignable(i, target))
+    }
     match o {
-        Object::Userdata(u) => u.class().name == class.name,
+        Object::Userdata(u) => assignable(u.class(), class.name),
         _ => false,
     }
 }

@@ -62,7 +62,9 @@ def parse_key(s):
     """A key as the probe prints it: an escaped string or a value form. Returns (key, rest)."""
     if s.startswith('"'):
         j = s.index('"', 1)
-        return ("s", s[1:j]), s[j + 2:]
+        # the probe writes every char outside printable ASCII (and '"', '\') as \uXXXX, a UTF-16 unit
+        units = re.sub(r"\\u([0-9a-f]{4})", lambda m: chr(int(m.group(1), 16)), s[1:j])
+        return ("s", units.encode("utf-16", "surrogatepass").decode("utf-16")), s[j + 2:]
     k, _, rest = s.partition(" ")
     return ("v", k), rest
 

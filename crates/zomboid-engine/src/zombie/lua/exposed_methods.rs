@@ -856,6 +856,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_definitions::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_credits::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::static_method(class, name) {
         return Some(f);
     }
@@ -965,6 +968,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_definitions::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_credits::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_client::instance_method(class, name) {

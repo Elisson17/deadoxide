@@ -198,6 +198,11 @@ pub fn global(name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // LuaManager.GlobalObject.isDesktopOpenSupported: `return true`
+        "isDesktopOpenSupported" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            super::exposed_methods::ret_bool(cf, true)
+        },
         // LuaManager.GlobalObject.getLastStandPlayersDirectory
         "getLastStandPlayersDirectory" => |_, _, cf, n| {
             want_args(n, false, 0)?;

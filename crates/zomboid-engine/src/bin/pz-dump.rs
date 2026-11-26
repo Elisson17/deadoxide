@@ -12669,10 +12669,10 @@ fn loot_scenario(
     Ok(())
 }
 
-/// luagame's slice cut, the same probe input as LuaGameProbe.cut: `getAll` in the global class table
-/// `CreditsRoleGroup` becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison ends there because the port does
-/// not have it (docs/COMPATIBILITY.md lists what the original runs past it).
-const LUAGAME_CUT: &str = "slice cut: zombie.core.CreditsRoleGroup.getAll";
+/// luagame's slice cut, the same probe input as LuaGameProbe.cut: the global `namedColorToTable` (env.lua's helper over
+/// zombie.core.Colors.GetColorByName) becomes a function that throws `RuntimeException(LUAGAME_CUT)`. The comparison
+/// ends there because the port does not expose Colors yet (docs/COMPATIBILITY.md).
+const LUAGAME_CUT: &str = "slice cut: namedColorToTable (zombie.core.Colors.GetColorByName)";
 
 struct LuaGameCut;
 
@@ -12705,14 +12705,10 @@ fn luagame_cut(
     lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager,
 ) -> Result<(), zomboid_engine::se::krka::kahlua::vm::object::Throwable> {
     use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-    use zomboid_engine::se::krka::kahlua::vm::object::{Object, Throwable};
-    let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("CreditsRoleGroup"))?
-    else {
-        return Err(Throwable::runtime("no CreditsRoleGroup class table"));
-    };
+    use zomboid_engine::se::krka::kahlua::vm::object::Object;
     KahluaTableImpl::rawset(
-        &t,
-        Object::str("getAll"),
+        &lm.env,
+        Object::str("namedColorToTable"),
         Object::Function(std::rc::Rc::new(LuaGameCut)),
     );
     Ok(())
