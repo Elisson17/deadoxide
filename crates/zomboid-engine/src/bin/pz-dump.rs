@@ -43,6 +43,8 @@ use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 
 fn main() {
+    // the probes' JVM runs with -Dline.separator=\n on every OS (tools/oracle.sh, JENV): the same input here
+    zomboid_engine::java::set_line_separator("\n");
     let a: Vec<String> = std::env::args().collect();
     let r = match a.get(1).map(String::as_str) {
         Some("tiledefs") if a.len() == 3 => tiledefs(Path::new(&a[2])),
@@ -4837,7 +4839,7 @@ pub fn radio(
     use zomboid_engine::zombie::radio::scripting::radio_broad_cast::{BroadcastId, Broadcasts};
     use zomboid_engine::zombie::radio::scripting::radio_channel::RadioChannel;
     use zomboid_engine::zombie::radio::zomboid_radio::{
-        weather_interference, InitInputs, ZomboidRadio, LINE_SEPARATOR,
+        weather_interference, InitInputs, ZomboidRadio,
     };
 
     /// The probe's `esc`: printable ASCII except quote and backslash stays, any other UTF-16 unit is `\uXXXX`.
@@ -5328,7 +5330,7 @@ pub fn radio(
                 );
             }
             "saveto" => {
-                let c = zr.save("RADIO_SAVE.txt", LINE_SEPARATOR);
+                let c = zr.save("RADIO_SAVE.txt", zomboid_engine::java::line_separator());
                 radio_save = c.as_ref().map(|c| c.clone().into_bytes());
                 read_save(&mut sb, &st, c.as_deref());
                 if let Some(c) = c {

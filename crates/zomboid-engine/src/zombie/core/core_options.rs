@@ -807,7 +807,7 @@ pub fn config_file_write(
     version: i32,
     options: &[&Opt],
 ) -> bool {
-    let sep = if cfg!(windows) { "\r\n" } else { "\n" };
+    let sep = crate::java::line_separator();
     let mut out = String::new();
     if version != 0 {
         out.push_str(&format!("{version_string}={version}{sep}"));

@@ -11,20 +11,47 @@ cache dir (the server settings label), so their test runs pz-dump on `tools/orac
 `<repo>/target/oracle/pz-oracle-<case>`, made fresh (checked: a fresh folder gives the probe's output byte for byte); their
 hash holds for this checkout's location only.
 
-Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, one case per call): 22 cases identical and
-hashed: `tiledefs`, `lotpack`, `collide`, `entitysprites`, `specialcollide`, `doortoggle`, `basements`, `los`, `losdoors`,
-`stairs`, `animsets`, `translator`, `luaload`, `luaserver`, `luaclient`, `luaboot`, `luagame`, `menudraw`, `vehicles`,
-`sounds`, `javachars`, `scriptparser` (`mover`/`movercollide` identical too; they keep text goldens). Not hashed on Windows:
+Probe environment (since 2026-11-26, `tools/oracle.sh` `NL`/`JENV`, a probe input on every OS): every `java`/`$PZ_JRE`
+call gets `-Dline.separator=<LF>` (a real newline character; checked with `od -c` on Windows: `println` then writes `\n`),
+`-Duser.language=en -Duser.country=US` and `-Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8` (a redirected stdout used
+`native.encoding` before, Cp1252 on this Windows). The port's `System.lineSeparator()` is `zomboid_engine::java::line_separator`
+(the platform's unless `set_line_separator` ran first, as `-Dline.separator`); `pz-dump` sets it to `\n` to match the probes
+(used by `%n` in the formatter, `ConfigFile.write`, `LuaFileWriter.writeln`, `RADIO_SAVE.txt`). `ErosionIniProbe` sorts its
+crafted files by name as a String (`File.compareTo` ignores case on Windows only: `debug_badday` came before `debug_True`).
+Before these flags `body`, `climate`, `fmodbanks`, `lotheaders`, `luavm` differed in their CRLF line ends and `recipes`,
+`xui` in Portuguese translations; all match now.
+
+Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, JDK 27 x86-64 as `PZ_JRE_X86`, one case per
+`sh tools/oracle.sh <case>` call, 2026-11-26): 55 cases identical and hashed: `tiledefs`, `lotheaders`, `lotpack`, `metagrid`,
+`chunkobjects`, `collide`, `entitysprites`, `specialcollide`, `doortoggle`, `basements`, `los`, `losdoors`, `stairs`, `climate`,
+`erosion`, `zombie`, `actioncontext`, `zombieai`, `pathfind`, `pathgraph`, `pathsearch`, `zombiehit`, `clothingitems`,
+`outfitrandom`, `animsets`, `luacompile`, `luavm`, `luastring`, `luaos`, `javachars`, `translator`, `luaload`, `luaserver`,
+`luaclient`, `luaboot`, `luagame`, `menudraw`, `recipes`, `vehicles`, `xui`, `sounds`, `erosionini`, `mapver`, `txtmodels`,
+`xscene`, `animscene`, `animclips`, `glbmodels`, `glbanims`, `body`, `inventory`, `fmodbanks`, `fmodstrings`, `fmodevents`,
+`scriptparser` (`mover`/`movercollide` identical too; they keep text goldens). Not hashed on Windows:
 - No input on this machine: the cases over the isolated profile's save (`sandbox`, `chunksave`, `mapmeta`, `mapzone`,
   `zoneoutlines`, `zonetriangles`, `animalzones`, `gametime`, `moddata`, `outfits`, `items`, `gos`, `savemeta`, `visited`,
-  `isoregion`, `invbytes`, `worlddictionary`), and `loot` (its argument list is longer than Windows' command line).
-- Different output, from the probe's environment, not the port (first lines read): the Java probes print CRLF line ends on
-  Windows (`System.out.println`'s `line.separator`) where pz-dump prints LF (`body`, `climate`, `fmodbanks`, `lotheaders`,
-  `luavm` and the other whole-file diffs with equal line counts); the probes without `-Duser.language=en` take the
-  machine's language (Portuguese here: `recipes`, `xui`); `fonts` prints Windows paths. UNKNOWN for the rest of the list
-  (`metagrid`, `chunkobjects`, `erosion`, `zombie`, `actioncontext`, `zombieai`, `path*`, `zombiehit`, `clothingitems`,
-  `outfitrandom`, `luacompile`, `luastring`, `luaos`, `fdlibm`, `mods`, `erosionini`, `mapver`, `txtmodels`, the model and
-  animation scenes, `inventory`, `fmod*`, `glb*`; `radio` fails in pz-dump): not read yet.
+  `isoregion`, `invbytes`, `worlddictionary`; `radio`: pz-dump stops at `@real`, the save's `RADIO_SAVE.txt`), and `loot`
+  (its argument list is longer than Windows' command line). `gos`, `savemeta`, `isoregion` and `animalzones` sort `File[]`
+  with `File.compareTo` too: UNKNOWN whether that changes their order on Windows (only names differing by case would).
+- Probe not portable: `fmodsamples` (`FmodBanksProbe.createSoundQuiet` looks up the POSIX `dup`/`dup2`/`open` in the C
+  library: `NoSuchElementException`, no such symbols on Windows).
+- Different output on Windows, a real difference (first lines read; not fixed here):
+  - `fonts`: the original's paths are Windows paths (`FONT media\fonts\CH\1x\...`, `FONTSFILE media\fonts\CH\fonts.txt`:
+    `File.getPath` with `\`) where the port writes `/`; the probe's `$/` substitution (`base` = canonical path + `/`) never
+    matches there, so `FILE`/`TEX`/`U` show absolute `E:\...` paths. Both need a decision (port the separator, or make the
+    probe print `/`).
+  - `mods`: the same separator in every mod path, and more: with `\` mapped to `/` the original's `modDirToMod` list and its
+    file map (`MAP size 47448 abs 47454`, the mod files overriding game files; the port: `47454 abs 47454`, `GET ... unchanged`)
+    still differ (1655 lines against 1568). UNKNOWN why.
+  - `fdlibm`: `Math.exp`, `log`, `log10`, `pow`, `tan`, `tanh` differ in the last bit for some inputs (863 of the 64016 lines;
+    `asin`/`acos`/`atan`/`sinh`/`cosh`/`expm1`/`scalb`/`atan2` and `StrictMath.sin`/`cos` match). Likely the x86-64 HotSpot libm
+    intrinsics against the ported fdlibm (not measured: `-XX:-UseLibmIntrinsic` crashes this JRE with an access violation).
+  - The native assimp of Windows (`jassimp64.dll`): `xmodelscene` (40 `faces` digests), `xmodels` (200 `elements`),
+    `fbxscene` (2016 `materials`, 1 `channels`), `fbxmodelscene` (12 `faces`, 1 `channels`), `fbxanimscene` (1 `channels`),
+    `fbxmodels` (57 `elements`, 3 `keyframes`), `fbxanims` (2 `keyframes`), `glbscene`/`glbmodelscene`/`glbanimscene`
+    (66 `channels` each): section digests, equal line counts. The port follows the macOS x86-64 library (libc++ container
+    order, see the glTF notes); UNKNOWN which of the DLL's differences (MSVC's STL order, its floating point) each is.
 Linux (2026-11-27, Ubuntu x86-64, Steam install, JDK 25.0.5 for the probes, the game's `jre64` (25.0.1) as `PZ_JRE`, rustc
 1.98.1, `sh tools/oracle.sh` with no argument): 65 cases identical and hashed: `tiledefs`, `fonts`, `lotheaders`, `lotpack`,
 `metagrid`, `chunkobjects`, `collide`, `entitysprites`, `specialcollide`, `basements`, `climate`, `erosion`, `zombie`,
@@ -33,7 +60,7 @@ Linux (2026-11-27, Ubuntu x86-64, Steam install, JDK 25.0.5 for the probes, the 
 `luagame` (340482), `menudraw` (445), `loot`, `doortoggle`, `los`, `losdoors`, `stairs`, `items`, `recipes`, `vehicles`, `xui`,
 `mods`, `sounds`, `erosionini`, `mapver`, `txtmodels`, `xscene`, `animscene`, `xmodelscene`, `xmodels`, `animclips`, `body`,
 `inventory`, `fmodbanks`, `fmodstrings`, `fmodevents`, `fmodsamples`, the five `glb*`, `scriptparser`. The machine runs in
-pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`$LOC` in `tools/oracle.sh`; before, `items`, `recipes`,
+pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`JENV` in `tools/oracle.sh`, see the probe environment above; before, `items`, `recipes`,
 `xui` and `inventory` printed Portuguese names). Not hashed on Linux:
 - No input on this machine (the author's save `profile/Saves/Sandbox/2026-11-07_22-34-13` is not here): `sandbox`,
   `worlddictionary`, `chunksave`, `mapmeta`, `mapzone`, `zoneoutlines`, `zonetriangles`, `animalzones`, `gametime`,

@@ -156,9 +156,6 @@ pub struct ZomboidRadio {
     pub save_dir_exists: bool,
 }
 
-/// `System.lineSeparator()` of the platform the oracle runs on.
-pub const LINE_SEPARATOR: &str = if cfg!(windows) { "\r\n" } else { "\n" };
-
 const NPE_CURRENT_SCRIPT: &str = "java.lang.NullPointerException: Cannot invoke \"zombie.radio.scripting.RadioScript.GetName()\" because the return value of \"zombie.radio.scripting.RadioChannel.getCurrentScript()\" is null";
 const NPE_SET_START: &str = "java.lang.NullPointerException: Cannot invoke \"zombie.radio.scripting.RadioScript.setStartDayStamp(int)\" because the return value of \"zombie.radio.scripting.RadioChannel.getCurrentScript()\" is null";
 
@@ -450,7 +447,7 @@ impl ZomboidRadio {
             if let Some(m) = self.script_manager.as_mut() {
                 m.update_scripts(d, hour, mins, rand);
             }
-            return self.save(save_file_name, LINE_SEPARATOR);
+            return self.save(save_file_name, crate::java::line_separator());
         }
         None
     }

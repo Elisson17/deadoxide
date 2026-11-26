@@ -64,7 +64,8 @@ public class ErosionIniProbe {
             one(out, "none", new File(a[0] + "-no-such-file.ini"), n++);
             one(out, "real", new File(save, "erosion.ini"), n++);
             File[] fs = crafted.listFiles((d, name) -> name.endsWith(".ini"));
-            Arrays.sort(fs);
+            // by name as a String (File.compareTo ignores case on Windows only): the same order on every OS
+            Arrays.sort(fs, java.util.Comparator.comparing(File::getName));
             for (File f : fs) one(out, f.getName().replace(".ini", ""), f, n++);
         });
     }

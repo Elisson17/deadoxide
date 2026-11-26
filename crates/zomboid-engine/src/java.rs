@@ -1,5 +1,19 @@
 //! JDK behaviours the game's code relies on, reproduced where Rust's std differs.
 
+/// The `line.separator` system property, fixed for the process when it is first read (as the JVM fixes it at start).
+static LINE_SEPARATOR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// java.lang.System.lineSeparator(): the platform's ("\r\n" on Windows, "\n" elsewhere) unless
+/// [`set_line_separator`] ran first.
+pub fn line_separator() -> &'static str {
+    LINE_SEPARATOR.get_or_init(|| if cfg!(windows) { "\r\n" } else { "\n" })
+}
+
+/// `java -Dline.separator=<sep>`: sets [`line_separator`] for the process; false (and no change) once it is fixed.
+pub fn set_line_separator(sep: &'static str) -> bool {
+    LINE_SEPARATOR.set(sep).is_ok()
+}
+
 /// java.lang.String.trim: strips code units `<= U+0020` from both ends (not Unicode whitespace).
 pub fn trim(s: &str) -> &str {
     s.trim_matches(|c: char| c <= ' ')

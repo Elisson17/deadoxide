@@ -454,7 +454,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 with_this!(cf, LuaFileWriterObject, w, {
                     let text = string_arg_nn(cf, 1)?;
                     w.write(&text);
-                    w.write(if cfg!(windows) { "\r\n" } else { "\n" });
+                    w.write(crate::java::line_separator());
                     Ok(0)
                 })
             },
