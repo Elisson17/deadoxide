@@ -8,6 +8,9 @@ cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.cargo/bin:$PATH"
 ROOT=$(cd .. && pwd)
 HERE=$(pwd)
+# java's own view of paths: on Windows (Git Bash) the classpath separator is ';' and paths are drive paths (E:/...).
+CPS=:; HERE_J=$HERE
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) CPS=';'; HERE_J=$(cygpath -m "$HERE");; esac
 mkdir -p target/oracle target/original-probe tests/golden/engine
 cargo build -q --release -p zomboid-engine || exit 1
 fail=0
@@ -16,7 +19,7 @@ run_case() {
   name=$1; probe=$2; shift 2
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (java probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -35,7 +38,7 @@ jre_case() {
   [ -x "$PZ_JRE" ] || { echo "FAIL $name: no game JRE at $PZ_JRE (set PZ_JRE)"; fail=1; return; }
   javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && "$PZ_JRE" -cp "$HERE/target/original-probe-jre:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && "$PZ_JRE" -cp "$HERE_J/target/original-probe-jre${CPS}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (java probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -54,7 +57,7 @@ server_case() {
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -74,7 +77,7 @@ game_case() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -91,7 +94,7 @@ game_measure() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
     || { tail -5 target/oracle/$name.err; echo "FAIL $name (game probe)"; fail=1; return; }
   echo "MEASURED $name: target/oracle/$name.txt ($(wc -l <target/oracle/$name.txt | tr -d ' ') lines)"
 }
@@ -106,7 +109,7 @@ ai_case() {
   javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   if [ "$(uname -m)" = arm64 ]; then run_x86() { arch -x86_64 "$PZ_JRE_X86" "$@"; }; else run_x86() { "$PZ_JRE_X86" "$@"; }; fi
-  (cd "$ROOT" && run_x86 --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-jre:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && run_x86 --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe-jre${CPS}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (assimp probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -310,9 +313,9 @@ gl_agent() {
     && jar --create --file target/original-probe/glchecks.jar --manifest target/original-probe/glchecks.mf -C target/original-probe/glchecks . \
     || { echo "FAIL $1 (GlChecksAgent)"; fail=1; return 1; }
 }
-if sel luagame && gl_agent luagame; then jvm_agent="$HERE/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
+if sel luagame && gl_agent luagame; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
 # menudraw: luagame's menu (same probe configuration and cut), then one UIManager.render: the TextureDraws it queues
-if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case menudraw MenuDrawProbe shared client; jvm_agent=; jvm_extra=; fi
+if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case menudraw MenuDrawProbe shared client; jvm_agent=; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")
@@ -326,7 +329,7 @@ sel stairs && server_case stairs StairsProbe 126 181
 mover_case() {
   args="8118.5 11615.5 0 -0.1 45 8077.5 11612.5 -0.1 0 45"
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverProbe.java 2>target/oracle/mover.javac || { echo "FAIL mover (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_walk -- "$ROOT" 31 45 $args >target/oracle/mover.rust.txt 2>target/oracle/mover.rust.err || { echo "FAIL mover (rust)"; fail=1; return; }
   if cmp -s target/oracle/mover.java.txt target/oracle/mover.rust.txt; then
     cp target/oracle/mover.java.txt tests/golden/mover_stairs.txt
@@ -340,7 +343,7 @@ sel mover && mover_case
 movercollide_case() {
   cell=$1; rc=$2; shift 2
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverCollideProbe.java 2>target/oracle/mc.javac || { echo "FAIL movercollide (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
+  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_collide -- "$ROOT" $rc "$@" >target/oracle/mc.rust.txt 2>target/oracle/mc.rust.err || { echo "FAIL movercollide (rust)"; fail=1; return; }
   if cmp -s target/oracle/mc.java.txt target/oracle/mc.rust.txt; then
     cp target/oracle/mc.java.txt "tests/golden/mover_collide_$(echo $rc | tr ' ' '_').txt"

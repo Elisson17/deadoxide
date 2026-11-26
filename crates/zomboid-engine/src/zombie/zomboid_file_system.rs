@@ -140,11 +140,26 @@ fn collapse(path: &str) -> String {
             n => names.push(n),
         }
     }
+    // A Windows drive path ("E:/...") keeps its drive as the first name, with no leading '/'.
+    if names.first().is_some_and(|n| is_drive(n)) {
+        return names.join("/");
+    }
     format!("/{}", names.join("/"))
 }
 
+/// `X:`, the first name of a Windows drive path.
+fn is_drive(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// A path as a '/'-separated string; on Windows without the `\\?\` prefix `canonicalize` adds.
 fn slashes(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
+    let s = p.to_string_lossy().replace('\\', "/");
+    match s.strip_prefix("//?/") {
+        Some(rest) => rest.to_string(),
+        None => s,
+    }
 }
 
 /// java.io.File.listFiles: the entries of `dir` in the order the file system lists them; `None` when `dir` is not a
@@ -234,7 +249,7 @@ impl ZomboidFileSystem {
 
     /// java.io.File.getAbsolutePath with the working directory at the game folder.
     fn absolute(&self, normalized: &str) -> String {
-        if normalized.starts_with('/') {
+        if normalized.starts_with('/') || normalized.split('/').next().is_some_and(is_drive) {
             normalized.to_string()
         } else if normalized.is_empty() {
             self.base.clone()

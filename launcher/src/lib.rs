@@ -298,7 +298,12 @@ mod tests {
         let out = install(&m, "file:", &mods).unwrap();
         let lua = std::fs::read_to_string(out.join("media/lua/client/HelloDeadOxide.lua")).unwrap();
         assert!(lua.contains("mod loaded"));
-        assert!(!out.join("media\\lua\\client\\HelloDeadOxide.lua").exists());
+        // On Windows `\` is the separator, so a path check cannot tell a literal-backslash name apart; list the names.
+        let literal = std::fs::read_dir(&out)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains('\\'));
+        assert!(!literal);
         let _ = std::fs::remove_dir_all(&mods);
     }
 
