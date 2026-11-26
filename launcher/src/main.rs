@@ -85,7 +85,7 @@ impl Launcher {
         let game = find_game();
         let profile = game
             .as_ref()
-            .map(|g| g.join("zomboid-rs/profile"))
+            .map(|g| g.join("project_zomboid_rust/profile"))
             .unwrap_or_else(|| PathBuf::from("profile"));
         let page = match std::env::var("DEADOXIDE_TAB").ok().as_deref() {
             Some("1") => Page::Mods,

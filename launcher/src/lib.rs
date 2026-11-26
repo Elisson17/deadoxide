@@ -209,7 +209,7 @@ pub fn find_client() -> Option<PathBuf> {
         }
     }
     c.push(PathBuf::from("target/release").join(name));
-    c.push(PathBuf::from("zomboid-rs/target/release").join(name));
+    c.push(PathBuf::from("project_zomboid_rust/target/release").join(name));
     c.into_iter().find(|p| p.exists())
 }
 

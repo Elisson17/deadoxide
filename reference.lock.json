@@ -7,5 +7,5 @@
   "jar_mtime": "2026-09-28T20:54:11",
   "platform": "win64",
   "game_version_reported_in_ui": "42.21.0 4a0e9546ec pzBullet(1.0.0.28)",
-  "install_root_policy": "read-only; never write into the game folder except this zomboid-rs workspace"
+  "install_root_policy": "read-only; never write into the game folder except this repository folder (project_zomboid_rust)"
 }

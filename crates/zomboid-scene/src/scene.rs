@@ -1331,7 +1331,7 @@ mod collision_oracle_tests {
     #[ignore = "real-content acceptance: loads a complete cell, the player's own save and the texture atlas"]
     fn the_players_save_supplies_its_chunks_and_their_overlay_sprites() -> anyhow::Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let save = root.join("zomboid-rs/profile/Saves/Sandbox/2026-11-07_22-34-13");
+        let save = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile/Saves/Sandbox/2026-11-07_22-34-13");
         if !save.join("map_worldgen.bin").exists() {
             eprintln!("skipped: no save at {}", save.display());
             return Ok(());
