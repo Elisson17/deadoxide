@@ -18,6 +18,8 @@ struct Image {
     h: usize,
     whw: usize,
     hhw: usize,
+    /// Sampled bilinear (GL_LINEAR, clamped at the edges) instead of nearest
+    linear: bool,
 }
 
 /// The decoded texture files, by TextureID path (a missing file draws as transparent); a pack page
@@ -38,7 +40,8 @@ impl ImageCache {
     }
 
     /// Sets the pixels of a TextureID filled by glTexImage2D (VideoTexture.RenderFrame): `w x h` RGBA, its UVs 0..1
-    /// over the whole image.
+    /// over the whole image, sampled bilinear: RenderFrame asks for GL_NEAREST, but the real menu (1280x720, the
+    /// 1920x1080 video) matches bilinear within 1 level and not nearest (docs/COMPATIBILITY.md).
     pub fn set_rgba(&mut self, path: &str, rgba: &[u8], w: usize, h: usize) {
         let im = self.images.entry(path.to_string()).or_insert(None);
         match im {
@@ -50,6 +53,7 @@ impl ImageCache {
                     h,
                     whw: w,
                     hhw: h,
+                    linear: true,
                 })
             }
         }
@@ -92,10 +96,26 @@ impl ImageCache {
                     h,
                     whw: w.max(1).next_power_of_two(),
                     hhw: h.max(1).next_power_of_two(),
+                    linear: false,
                 })
             })
             .as_ref()
     }
+}
+
+/// The texel at `(sx, sy)` (texel centres at integers) blended from its four neighbours, edges clamped.
+fn bilinear(im: &Image, sx: f32, sy: f32) -> [u8; 4] {
+    let (x0, y0) = (sx.floor(), sy.floor());
+    let (fx, fy) = (sx - x0, sy - y0);
+    let cx = |x: f32| (x.max(0.0) as usize).min(im.w - 1);
+    let cy = |y: f32| (y.max(0.0) as usize).min(im.h - 1);
+    let (xa, xb, ya, yb) = (cx(x0), cx(x0 + 1.0), cy(y0), cy(y0 + 1.0));
+    let at = |x: usize, y: usize, i: usize| f32::from(im.rgba[(y * im.w + x) * 4 + i]);
+    core::array::from_fn(|i| {
+        let top = at(xa, ya, i) * (1.0 - fx) + at(xb, ya, i) * fx;
+        let bot = at(xa, yb, i) * (1.0 - fx) + at(xb, yb, i) * fx;
+        (top * (1.0 - fy) + bot * fy).round() as u8
+    })
 }
 
 /// The frame's sprites drawn on a black `width` x `height` RGBA8 image (opaque).
@@ -158,7 +178,9 @@ pub fn rasterize(
                     let v = d.v0 + (py as f32 + 0.5 - d.y0) / qh * (d.v2 - d.v0);
                     let tx = (u * im.whw as f32).floor() as isize;
                     let ty = (v * im.hhw as f32).floor() as isize;
-                    let t = if tx >= 0 && ty >= 0 && (tx as usize) < im.w && (ty as usize) < im.h {
+                    let t = if im.linear {
+                        bilinear(im, u * im.whw as f32 - 0.5, v * im.hhw as f32 - 0.5)
+                    } else if tx >= 0 && ty >= 0 && (tx as usize) < im.w && (ty as usize) < im.h {
                         let k = (ty as usize * im.w + tx as usize) * 4;
                         [im.rgba[k], im.rgba[k + 1], im.rgba[k + 2], im.rgba[k + 3]]
                     } else {

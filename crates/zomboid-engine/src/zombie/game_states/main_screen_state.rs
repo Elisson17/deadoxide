@@ -41,6 +41,8 @@ pub struct MainScreenState {
     pub video_tex: Option<Rc<RefCell<VideoTexture>>>,
     /// VideoTexture.failedToLoad for this video: getOrCreate returns null again without trying
     pub video_failed: bool,
+    /// Not the original's: VideoTexture::hold for the video once opened (`zomboid-client --video-frame`)
+    pub video_hold: Option<usize>,
 }
 
 /// What the background needs from the rest of the client for one frame.
@@ -177,8 +179,12 @@ impl MainScreenState {
     fn render_video(&mut self, sr: &mut SpriteRenderer, f: &BackgroundFrame<'_>) -> bool {
         if self.video_tex.is_none() && !self.video_failed {
             self.video_tex =
-                VideoTexture::get_or_create(f.root, "title_screen_background.bik", 1920, 1080)
-                    .map(|v| Rc::new(RefCell::new(v)));
+                VideoTexture::get_or_create(f.root, "title_screen_background.bik", 1920, 1080).map(
+                    |mut v| {
+                        v.hold = self.video_hold;
+                        Rc::new(RefCell::new(v))
+                    },
+                );
             self.video_failed = self.video_tex.is_none();
         }
         let Some(v) = self.video_tex.clone() else {

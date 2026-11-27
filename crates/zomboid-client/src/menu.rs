@@ -1,4 +1,4 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y] [--frames n]]`: the ported main
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y] [--frames n]] [--video-frame n]`: the ported main
 //! menu in a window. Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
@@ -359,6 +359,7 @@ pub fn run(
     click: Option<(i32, i32)>,
     frames: u32,
     preview: bool,
+    video_frame: Option<usize>,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
@@ -370,6 +371,8 @@ pub fn run(
     for e in &session.boot_errors {
         eprintln!("boot (not ported yet): {e}");
     }
+    let mut session = session;
+    session.main_screen_state.video_hold = video_frame;
     let mut app = App {
         session,
         cache: ImageCache::with_root(root),

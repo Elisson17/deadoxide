@@ -24,6 +24,8 @@ pub struct VideoTexture {
     /// The RGBA of the last decoded frame (`getCurrentFrameData`) and a counter bumped when it changes.
     pub rgba: Vec<u8>,
     pub serial: u64,
+    /// Not the original's: show this frame and stay on it (repeatable screenshots against a capture of the real menu).
+    pub hold: Option<usize>,
 }
 
 impl std::fmt::Debug for VideoTexture {
@@ -82,6 +84,7 @@ impl VideoTexture {
             start_ms: None,
             rgba: Vec::new(),
             serial: 0,
+            hold: None,
         })
     }
 
@@ -94,6 +97,26 @@ impl VideoTexture {
     /// shouldSkipFrame, the async decode one frame ahead) is not measured; here the frames due by the host clock since
     /// the first call (`fps` of the header) are decoded, at most 4 a call, and the last one is shown.
     pub fn render_frame(&mut self, now_ms: i64) {
+        if let Some(n) = self.hold {
+            if self.serial as usize <= n {
+                while self.serial as usize <= n {
+                    let p = self.frames[self.next];
+                    let Some(pkt) = self
+                        .file
+                        .get(p.offset as usize..(p.offset + p.len) as usize)
+                    else {
+                        return;
+                    };
+                    if self.video.decode_frame(pkt).is_err() {
+                        return;
+                    }
+                    self.next = (self.next + 1) % self.frames.len();
+                    self.serial += 1;
+                }
+                self.video.rgba_into(&mut self.rgba);
+            }
+            return;
+        }
         let start = *self.start_ms.get_or_insert(now_ms);
         let due = ((now_ms - start).max(0) as u64 * self.fps.0 as u64 / (1000 * self.fps.1 as u64))
             as usize;

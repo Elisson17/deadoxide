@@ -125,8 +125,20 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   PLACEHOLDER: the frame pacing (isReadyForNewFrame, shouldSkipFrame, the async decode one frame ahead): frames due
   by the host clock at the header's 60 fps are decoded, at most 4 a call. Seen: `screenshots/port_menu_video.png`
   (`zomboid-client .. --menu --shot ... --click 609 506 --frames 450`): the video's room behind the menu instead of
-  Title*.png. NOT compared with the real menu (no capture of it with the video at a known frame). Cost: about 6 ms
-  decode + 11 ms RGBA a frame (one core), so the windowed client keeps up only roughly.
+  Title*.png. Cost: about 6 ms decode + 11 ms RGBA a frame (one core), so the windowed client keeps up only roughly.
+  Compared (2026-11-27, Linux, 42.21.0 `-nosteam`, a fresh cache dir with `width=1280 height=720 fullScreen=false
+  language=EN uiRenderOffscreen=false doVideoEffects=true termsOfServiceVersion=1`, mouse outside the window): four
+  lossless GNOME window captures, kept as their client areas (at 25,62 in the window shot):
+  `screenshots/game_menu_video_{1..4}_client.png`. Searching the 1800 decoded frames over a video-only region (x 480..1270, y 10..640) finds frames
+  1197, 1252, 1269, 1480 for captures taken at 15:18:27, :28, :28, :32 (consistent with 60 fps). Measured: the video
+  quad is sampled BILINEAR (GL_LINEAR, pixel centres, edges clamped), not nearest as RenderFrame's glTexParameteri
+  asks (nearest: mean 0.72 levels, 42% of pixels differ; bilinear: mean 0.06, the rest 1 level, the GPU's weight
+  rounding); `ui_raster` now samples the video bilinear (`ImageCache::set_rgba`). End to end: `zomboid-client ..
+  --menu --shot screenshots/port_menu_video_f1197.png --click 609 506 --frames 1200 --video-frame 1197` against
+  capture 1: 855500 of 921600 pixels identical, 59555 off by 1, all larger differences (6545 px, max 185) inside the
+  logo's box (33..417, 33..283), at its edges: UNKNOWN, likely the same bilinear sampling of the scaled logo
+  sub-texture (file textures are still sampled nearest). With `--frames 450` the logo was still fading in (whites at
+  229). `--video-frame n` (not the original's) holds the video on frame n for such comparisons.
 - Bink decoder (user's decision, 2026-11-27): our own Rust code from the SDK's code read with REA 6.10.1 + Ghidra 12.2
   in `natives/libBink2x64.so` (the same SDK; its decoder tables are byte-identical to libbink64.so's) and the public
   MultimediaWiki description; no FFmpeg (code or dependency). The SDK's fixed tables are read at run time from the
