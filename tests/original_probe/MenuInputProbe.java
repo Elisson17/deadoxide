@@ -9,10 +9,15 @@ import zombie.core.sprite.SpriteRenderState;
  * out and UIManager's render interval is its 1000 ms cap: what the frames draw does not depend on timing. LWJGL's
  * MouseStates are marked created with 8 buttons (headless, none is). Prints per
  * frame its sprite count, then every TextureDraw of the last frame in MenuDrawProbe's format.
- * Script (UI pixels): (0, 0); over ACCEPT (609, 506); left down; left up; still; over SOLO (170, 381); still.
+ * GameKeyboard.update runs before UIManager.update (GameWindow.logic's order) over KeyboardStates marked created.
+ * Script (UI pixels): (0, 0); over ACCEPT (609, 506); left down; left up; still; over SOLO (170, 381); still; over
+ * CREDITS (182, 655); left down; left up; still; Escape down; Escape up; still.
  * Args: <scratch cache dir> <dir>... ; run from the game root with GlChecksAgent. */
 public class MenuInputProbe {
-    static final int[][] SCRIPT = {{0, 0, 0}, {609, 506, 0}, {609, 506, 1}, {609, 506, 0}, {609, 506, 0}, {170, 381, 0}, {170, 381, 0}};
+    /** x, y, left button, the one key held (LWJGL code, 0: none) */
+    static final int[][] SCRIPT = {{0, 0, 0, 0}, {609, 506, 0, 0}, {609, 506, 1, 0}, {609, 506, 0, 0}, {609, 506, 0, 0},
+        {170, 381, 0, 0}, {170, 381, 0, 0}, {182, 655, 0, 0}, {182, 655, 1, 0}, {182, 655, 0, 0}, {182, 655, 0, 0},
+        {182, 655, 0, 1}, {182, 655, 0, 0}, {182, 655, 0, 0}};
 
     public static void main(String[] a) throws Exception {
         PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false, "UTF-8");
@@ -22,6 +27,8 @@ public class MenuInputProbe {
         LuaBootProbe.events(LuaGameProbe::enter);
         StringBuilder sb = new StringBuilder();
         Class<?> mouse = zombie.input.Mouse.class;
+        Object kcache = LuaLoadEnvProbe.field(null, zombie.input.GameKeyboard.class, "s_keyboardStateCache");
+        Object[] kstates = (Object[]) LuaLoadEnvProbe.field(kcache, kcache.getClass(), "states");
         // without a window LWJGL's mouse is never created, so MouseState.getButtonCount() is 0 and UIManager handles no
         // button: both cached MouseStates are marked created with GLFW's 8 buttons, as with a window
         Object cache = LuaLoadEnvProbe.field(null, mouse, "s_mouseStateCache");
@@ -51,6 +58,17 @@ public class MenuInputProbe {
                 fy.setAccessible(true);
                 fx.setInt(null, s[0]);
                 fy.setInt(null, s[1]);
+                for (Object ks : kstates) {
+                    java.lang.reflect.Field c = ks.getClass().getDeclaredField("isCreated");
+                    java.lang.reflect.Field k = ks.getClass().getDeclaredField("keyDownStates");
+                    c.setAccessible(true);
+                    k.setAccessible(true);
+                    c.setBoolean(ks, true);
+                    boolean[] keys = new boolean[256];
+                    if (s[3] != 0) keys[s[3]] = true;
+                    k.set(ks, keys);
+                }
+                zombie.input.GameKeyboard.update();
                 zombie.ui.UIManager.update();
                 SpriteRenderer.instance.prePopulating();
                 zombie.ui.UIManager.render();

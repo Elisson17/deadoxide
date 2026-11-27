@@ -108,6 +108,8 @@ pub struct State {
     pub sprite_renderer: RefCell<crate::zombie::core::sprite_renderer::SpriteRenderer>,
     /// zombie.input.Mouse's statics (fed by the host).
     pub mouse: RefCell<crate::zombie::input::mouse::Mouse>,
+    /// zombie.input.GameKeyboard's statics and its KeyboardState (fed by the host).
+    pub keyboard: RefCell<crate::zombie::input::game_keyboard::GameKeyboard>,
     /// The AngelCodeFont objects handed to Lua, by font.
     pub fonts: RefCell<
         Vec<(

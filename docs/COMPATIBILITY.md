@@ -134,18 +134,25 @@ Menu preview (2026-11-25, NOT the original's behaviour, never used by an oracle)
 - Ported for the mouse: `UIManager.update` (the pending lists, always-on-top/toTop last, back-most first, the left button on the elements and the `OnMouseDown`/`OnMouseUp`/`OnRightMouseDown`/`OnRightMouseUp`/`OnKey*` events, the mouse move, `lastMouseX/Y`, `updateUIElements`), `UIElement.onMouseDown` (with `isDoubleClick`: 5 px, 500 ms of the host's clock), `onMouseDoubleClick`, `onMouseUp`, `onMouseUpOutside`, `onMouseDownOutside`, `onMouseMove`, `onMouseMoveOutside`, `update`, `isPointOver`, `isMouseOver`; `Mouse` (position and button states fed by the host); `UIManager.setShowPausedMessage/isShowPausedMessage/getSpeedControls` (null in the menu); `getSoundManager` = `DummySoundManager` (the `-nosound` client: `playUISound` 0, `isPlayingUISound` false, `stopUISound`), spliced into `exposed_table.rs` from the Linux measurement.
 - Seen working (port only, `--click 600 505` on ACCEPT): `ISButton:onMouseUp` → `ISTermsOfServiceUI:onButtonAccept` writes `termsOfServiceVersion=1` to the port's options.ini and removes the panel. The screen was then empty (2026-11-25): `MainScreen` stopped before `addToUIManager`.
 - Compared (2026-11-27, Linux, JDK 25.0.5 probes, en_US, 1280x720, pinned calendar): `sh tools/oracle.sh menuinput` ->
-  `OK   menuinput: 130 lines identical`. `MenuInputProbe` builds luagame's menu, marks LWJGL's two cached MouseStates
+  `OK   menuinput: 137 lines identical` (130 before the keyboard frames). `MenuInputProbe` builds luagame's menu, marks LWJGL's two cached MouseStates
   created with 8 buttons (headless none is, and `Mouse.getButtonCount()` is then 0: no click is handled), then runs 7
   frames 1100 ms apart, each setting Mouse's x, y and left button (previous states kept as Mouse.update keeps them),
   the whole UIManager.update, prePopulating and UIManager.render: still at (0,0); over ACCEPT; left down; left up
   (`onButtonAccept`: the panel goes, 445 -> 122 sprites, `termsOfServiceVersion=1` written); still; over SOLO (its
-  hover quad: 123); still. It prints each frame's sprite counts and the last frame's TextureDraws; `pz-dump
+  hover quad: 123); still; over CREDITS (182, 655); left down; left up (the credits screen: 77); still; Escape
+  down; Escape up (MainScreen:onKeyRelease through ToggleEscapeMenu closes it: 123); still. It prints each frame's sprite counts and the last frame's TextureDraws; `pz-dump
   menuinput` runs the same script on the port with System.currentTimeMillis moving 1100 ms a frame. The 1100 ms gaps
   make the frames timing-free: every UITransition fade has run out and UIManager's render interval is at its 1000 ms
   cap. Ported for it: `UITransition.UpdateAll` (in UIManager.render; `TransitionClock` on the UIManager, read by
   `UITransition.update`; before, the clock stayed 0 and no hover fade ever rose), and MainScreenState.update's
-  `OnFETick` in the windowed client (no Lua of the game listens to it). Not covered: frames closer than a fade's
-  length (the fade values in between), double clicks, the right button, the wheel, the keyboard. Not ported: the right and other buttons on elements, the wheel, picking, Gizmos, tooltips, keyboard input.
+  `OnFETick` in the windowed client (no Lua of the game listens to it), and the keyboard: `GameKeyboard.update` (run
+  before UIManager.update, as GameWindow.logic does; `zombie::input::game_keyboard` holds its statics and the polled
+  KeyboardState, the probe marks LWJGL's KeyboardStates created as for the mouse), `UIManager.onKeyPress/onKeyRepeat/
+  onKeyRelease` and `UIElement.onConsumeKey*` with `isKeyConsumed`, and `org.lwjglx.input.KeyCodes.toLwjglKey` (the
+  GLFW to LWJGL table, from Vineflower on the class) for the window: the client maps winit's physical keys to GLFW
+  codes (host glue) and feeds the held keys each frame. Core.currentTextEntryBox is not ported (never typing). Not
+  covered: frames closer than a fade's length (the fade values in between), double clicks, the right button, the
+  wheel, held-key repeats, text entry, the windowed client's key mapping (not run with a real keyboard yet). Not ported: the right and other buttons on elements, the wheel, picking, Gizmos, tooltips, text entry.
 
 ## The first UI frame (UIManager.render) by direct port (2026-11-25)
 

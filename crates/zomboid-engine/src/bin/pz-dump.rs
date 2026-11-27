@@ -12163,19 +12163,26 @@ enum MenuFrame {
     Input,
 }
 
-/// MenuInputProbe.SCRIPT: x, y, left button (UI pixels), one frame each.
-const MENUINPUT_SCRIPT: [(i32, i32, bool); 7] = [
-    (0, 0, false),
-    (609, 506, false),
-    (609, 506, true),
-    (609, 506, false),
-    (609, 506, false),
-    (170, 381, false),
-    (170, 381, false),
+/// MenuInputProbe.SCRIPT: x, y, left button (UI pixels), the one key held (LWJGL code, 0: none), one frame each.
+const MENUINPUT_SCRIPT: [(i32, i32, bool, usize); 14] = [
+    (0, 0, false, 0),
+    (609, 506, false, 0),
+    (609, 506, true, 0),
+    (609, 506, false, 0),
+    (609, 506, false, 0),
+    (170, 381, false, 0),
+    (170, 381, false, 0),
+    (182, 655, false, 0),
+    (182, 655, true, 0),
+    (182, 655, false, 0),
+    (182, 655, false, 0),
+    (182, 655, false, 1),
+    (182, 655, false, 0),
+    (182, 655, false, 0),
 ];
 
 /// MenuInputProbe on the port: luagame's startup, cut and boot events, then MENUINPUT_SCRIPT through
-/// UIManager.update (with its 100 ms tick, the probe's frames being 1100 ms apart), prePopulating and UIManager.render,
+/// GameKeyboard.update and UIManager.update (with its 100 ms tick, the probe's frames being 1100 ms apart), prePopulating and UIManager.render,
 /// System.currentTimeMillis moving on 1100 ms a frame; the sprite counts per frame and the last frame's sprites.
 pub fn menuinput(root: &Path, cache_dir: &str, dirs: &[String]) -> Result<String, String> {
     use zomboid_engine::zombie::game_window::ClientStartup;
@@ -13037,11 +13044,19 @@ fn luaload_after(
         let mut sb = String::new();
         // any wall clock far from 0 (the Java probe's is the machine's); only the 1100 ms steps matter
         let mut now: i64 = 1_800_000_000_000;
-        for (i, &(x, y, left)) in MENUINPUT_SCRIPT.iter().enumerate() {
+        for (i, &(x, y, left, key)) in MENUINPUT_SCRIPT.iter().enumerate() {
             lm.platform.current_time_millis.set(now);
             let mut down = [false; 8];
             down[0] = left;
             lm.statics.state.mouse.borrow_mut().set(x, y, down, now);
+            let keys: &[usize] = if key != 0 { &[key] } else { &[] };
+            lm.statics.state.keyboard.borrow_mut().set_state(keys);
+            zomboid_engine::zombie::lua::ui_input::game_keyboard_update(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+            )
+            .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
             zomboid_engine::zombie::lua::ui_input::ui_manager_update(
                 &lm.statics,
                 &env,

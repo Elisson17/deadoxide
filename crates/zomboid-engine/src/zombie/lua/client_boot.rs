@@ -283,7 +283,17 @@ impl MenuSession {
             .set(x, y, down, now_ms);
     }
 
-    /// One UI frame: UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), the states' update
+    /// KeyboardState's poll with the host's keys down (LWJGL key codes, org::lwjglx::input::key_codes).
+    pub fn keyboard(&self, keys_down: &[usize]) {
+        self.lm
+            .statics
+            .state
+            .keyboard
+            .borrow_mut()
+            .set_state(keys_down);
+    }
+
+    /// One UI frame: GameKeyboard.update, UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), the states' update
     /// (`update_states`), SpriteRenderState.prePopulating, UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
     pub fn frame(
         &mut self,
@@ -294,6 +304,8 @@ impl MenuSession {
             c.textures.borrow_mut().finish_loading();
         }
         let env = self.lm.env.clone();
+        super::ui_input::game_keyboard_update(&self.lm.statics, &env, &mut self.lm.thread)
+            .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
         super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
             .map_err(|e| format!("UIManager.update: {e:?}"))?;
         self.update_states()?;

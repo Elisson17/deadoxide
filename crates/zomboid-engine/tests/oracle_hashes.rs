@@ -1031,7 +1031,7 @@ fn menudraw_matches_original() {
 
 #[test]
 fn menuinput_matches_original() {
-    // luagame's menu, then MenuInputProbe's mouse script (click ACCEPT, hover SOLO) through UIManager.update and render
+    // luagame's menu, then MenuInputProbe's script (click ACCEPT, hover SOLO, open CREDITS, Escape) through the input and render
     let scratch = oracle_scratch("menuinput");
     let _ = std::fs::remove_dir_all(&scratch);
     check("menuinput", &[scratch.as_str(), "shared", "client"]);
