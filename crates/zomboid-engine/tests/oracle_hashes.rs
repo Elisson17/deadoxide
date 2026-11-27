@@ -1,8 +1,8 @@
 //! Checks the port against the ORIGINAL game's output without needing Java: `tools/oracle.sh` stores the sha256 of
 //! each Java probe's output once it is byte-identical to `pz-dump`; here the Rust side is recomputed over the
 //! player's install and must still hash to the same value. Needs the game in the workspace's parent folder.
-//! The hashes are per platform (`tests/golden/engine/<case>.<os>.sha256`: the outputs differ between Windows, Linux
-//! and macOS, e.g. path separators); a case with no hash for this platform yet is skipped.
+//! The hashes are per platform (`tests/golden/engine/<case>.<os>.sha256`: the outputs differ between Windows and
+//! Linux, e.g. path separators); a case with no hash for this platform yet is skipped.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,13 +36,7 @@ fn check_as(golden: &str, case: &str, args: &[&str]) {
         eprintln!("SKIPPED {case}: no game install next to the workspace");
         return;
     };
-    let os = if cfg!(windows) {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "linux"
-    };
+    let os = if cfg!(windows) { "windows" } else { "linux" };
     let Ok(want) = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../tests/golden/engine/{golden}.{os}.sha256")),

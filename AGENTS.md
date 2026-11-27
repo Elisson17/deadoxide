@@ -6,6 +6,9 @@ Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILI
 
 ## Rules that bite
 
+- **Platforms: Windows and Linux only** (user's decision, 2026-11-27). No macOS support: do not add macOS paths, builds,
+  CI jobs or `.macos.sha256` hashes. The game's own macOS branches (`isSystemMacOS`, the `optionMacos*` options) stay
+  ported literally: they are game behaviour, not platform support.
 - **Never commit the game's files**: `media/`, `projectzomboid.jar`, the Java text in `decompiled/`, the `profile/` folder, or oracle dumps (`target/oracle/`); only their sha256 goes in `tests/golden/engine/`.
 - **Method since 2026-11-12 (user's decision): port the decompiled Java directly**, class by class, into `crates/zomboid-engine` (`sh tools/decompile.sh` → `./decompiled`, git-ignored). Keep algorithms, operation order, int/float widths and RNG draws literal; restructure only ownership (handles instead of object references, explicit values instead of singletons). Then prove it: a Java probe runs the ORIGINAL class headless, `pz-dump` prints the Rust state in the same format, `sh tools/oracle.sh` must report them byte-identical.
 - **Isolate runs from real player data**: the game always starts with `-cachedir=<repo>/profile`. Ask before launching it (window focus); capture the client area only; kill only by exact PID. See the `zomboid-oracle` skill.
@@ -39,7 +42,7 @@ Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILI
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 sh tools/decompile.sh        # once per jar: Vineflower -> ./decompiled (checks the jar hash against reference.lock.json)
-sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux/macos)
+sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux)
 node tools/class_ledger.mjs  # docs/CLASS_LEDGER.md: which Java classes/methods the Rust code cites
 cargo test -q --release
 sh tests/lua_require_parity.sh

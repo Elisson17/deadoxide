@@ -1,9 +1,12 @@
 ## Golden hashes per platform (2026-11-26)
 
-`tools/oracle.sh` writes `tests/golden/engine/<case>.<os>.sha256` (`windows` under Git Bash, `linux`, `macos`) and
+`tools/oracle.sh` writes `tests/golden/engine/<case>.<os>.sha256` (`windows` under Git Bash, `linux`) and
 `crates/zomboid-engine/tests/oracle_hashes.rs` reads the current platform's, skipping a case without one (`SKIPPED <case>:
 no <os> golden hash yet`): the outputs differ by platform (path separators, the class of a `Path`). The 89 earlier
-hashes, all measured on macOS, are kept as `<case>.macos.sha256`. `luagame` and `menudraw` hold the path of their scratch
+hashes, all measured on macOS, were dropped on 2026-11-27 (macOS is no longer a target; the measurements below that say
+"macOS" record where a fact was measured, not a supported platform); the Linux ones are UNKNOWN until `sh tools/oracle.sh`
+runs on a Linux install. `tools/oracle.sh` defaults to the Linux Steam layout (`$ROOT/jre64/bin/java`, `$ROOT/natives`)
+and passes `--enable-final-field-mutation` only to a java that accepts it (JDK 26+). `luagame` and `menudraw` hold the path of their scratch
 cache dir (the server settings label), so their test runs pz-dump on `tools/oracle.sh`'s own folder,
 `<repo>/target/oracle/pz-oracle-<case>`, made fresh (checked: a fresh folder gives the probe's output byte for byte); their
 hash holds for this checkout's location only.

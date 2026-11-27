@@ -10,6 +10,12 @@ It reads the files of your **own** copy of the game (Steam build 25485521, versi
 Roughly 20% is ported (a weighted estimate; some areas are author estimates, and the site and `tools/gen_progress.mjs` show how each number is computed).
 It is not playable yet: no zombies, inventory, sound or networking. What exists: readers for the game's formats, running the game's Lua, and a picture of the world.
 
+## Platforms
+
+**Windows and Linux only.** macOS is not supported and will not be: there is no macOS build, launcher, CI job or
+oracle hash (`tests/golden/engine/<case>.<os>.sha256` exists for `windows` and `linux` only). Older notes that say
+"measured on macOS" record where a fact was measured, not a supported platform.
+
 ## Run
 
 ```sh
