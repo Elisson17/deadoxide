@@ -1053,3 +1053,12 @@ fn loot_matches_original() {
     check("loot", &args);
     let _ = std::fs::remove_dir_all(&scratch);
 }
+
+#[test]
+fn bink_matches_original() {
+    // the menu video's 1800 frames, RGBA as BinkVideo::GetCurrentFrame hands VideoTexture (BinkProbe on libbink64.so)
+    check(
+        "bink",
+        &["media/videos/title_screen_background.bik", "1800"],
+    );
+}

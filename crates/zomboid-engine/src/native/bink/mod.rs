@@ -3,6 +3,8 @@
 //! description (MultimediaWiki "Bink Container"), not from the SDK; checked against the SDK with `BinkProbe`.
 //! So far: the container (header and frame index). Not ported: the video bitstream.
 
+pub mod video;
+
 /// The 44-byte file header (little-endian).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BinkHeader {

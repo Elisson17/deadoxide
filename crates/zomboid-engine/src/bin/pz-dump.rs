@@ -143,6 +143,7 @@ fn main() {
         Some("menudraw") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], false),
         Some("menudraw-ready") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], true),
         Some("menuinput") if a.len() >= 4 => menuinput(Path::new(&a[2]), &a[3], &a[4..]),
+        Some("bink") if a.len() == 5 => bink(Path::new(&a[2]), &a[3], &a[4]),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         Some("mapzone") if a.len() == 4 => {
             mapzone(Path::new(&a[2]), Path::new(&a[3]), false, false)
@@ -167,6 +168,39 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// The menu video decoded by the port (pairs with BinkProbe.java): per frame the RGBA buffer
+/// `BinkVideo::GetCurrentFrame` hands VideoTexture, its size and FNV-1a 64 digest, and `isEndOfVideo` after the
+/// frame (true on the last one). The SDK tables come from the player's `natives/libbink64.so`.
+pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
+    use zomboid_engine::native::bink::video::{BinkTables, BinkVideo};
+    use zomboid_engine::native::bink::BinkFile;
+    let read =
+        |p: std::path::PathBuf| std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
+    let lib = read(root.join("natives/libbink64.so"))?;
+    let b = read(root.join(video))?;
+    let f = BinkFile::parse(&b)?;
+    let n: usize = frames.parse().map_err(|e| format!("frames: {e}"))?;
+    let mut v = BinkVideo::new(
+        BinkTables::from_sdk(&lib)?,
+        f.header.width as usize,
+        f.header.height as usize,
+    );
+    let mut out = String::from("open 1\n");
+    for (i, p) in f.frames.iter().take(n).enumerate() {
+        let pkt = b
+            .get(p.offset as usize..(p.offset + p.len) as usize)
+            .ok_or("bink: packet past the file")?;
+        v.decode_frame(pkt).map_err(|e| format!("frame {i}: {e}"))?;
+        let px = v.rgba();
+        let h = px.iter().fold(0xcbf29ce484222325u64, |h, &x| {
+            (h ^ x as u64).wrapping_mul(0x100000001b3)
+        });
+        let end = i + 1 == f.frames.len();
+        let _ = writeln!(out, "frame {i} size={} fnv={h:016x} end={end}", px.len());
+    }
+    Ok(out)
 }
 
 /// The meta grid as a loaded save has it (pairs with MapMetaProbe.java): `IsoMetaGrid.Create`, the save's basements

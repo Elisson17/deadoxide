@@ -84,12 +84,22 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   the Bink video `title_screen_background.bik`, or `renderOriginalBackground`'s Title*.png with lightning when the
   video is not valid or `doVideoEffects` is off), the screen fader, OnFETick.
 - The menu video (2026-11-27, measured): `media/videos/title_screen_background.bik` is Bink 1 revision `i` (`BIKi`),
-  1920x1080, 1800 frames, 60/1 fps, no audio track, 87 MB. The game decodes it with RAD's SDK (`natives/libBink2x64.so`)
-  through its JNI bridge `libbink64.so` (VideoTexture's natives); `getCurrentFrameData` is RGBA, 8294400 bytes a frame.
+  1920x1080, 1800 frames, 60/1 fps, no audio track, video flags 0, 87 MB. The game decodes it in `natives/libbink64.so`,
+  VideoTexture's JNI bridge, which links RAD's SDK statically (no DT_NEEDED on `libBink2x64.so`; dlopen only for
+  OpenAL; corrected 2026-11-27, an earlier note said it went through libBink2x64.so). `BinkVideo::GetCurrentFrame`
+  calls `BinkCopyToBuffer(bink, buf, pitch = (w*4+15)&~15, h, 0, 0, 6)`: RGBA, 8294400 bytes a frame.
   `tests/original_probe/BinkProbe.java` runs those natives headless (the VideoTexture allocated without its
-  constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints each frame's size and FNV-1a
-  digest (frame 0 `9cbf79338c971fb4`, frame 1 `aa43672a8dffb28f`), optionally the raw RGBA of one frame. Not ported: the
-  decoder (no `pz-dump` side yet).
+  constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints `open 1`, then each frame's
+  size, FNV-1a digest and isEndOfVideo (true on frame 1799 only).
+- Compared (2026-11-27, Linux, the game's jre64, JDK 25.0.5 javac): `sh tools/oracle.sh bink` -> `OK   bink: 1801 lines
+  identical`: all 1800 frames of the menu video, RGBA bit-exact (`pz-dump bink`, `zomboid_engine::native::bink::video`,
+  test `oracle_hashes.rs::bink_matches_original`). Covered: this file only (block types 0-9 and the scaled subtypes
+  as far as this video uses them, keyframe and inter frames, no alpha, no grayscale, revision `i`). Not covered:
+  other revisions (the old colour bundle under flag 0x8000, `BIKk`'s XOR 0xbb), alpha planes, widths that are not a
+  multiple of 16 (the blit's tail), motion vectors that leave the frame (the port uses the plane width as the stride;
+  the SDK's buffer stride may be larger: UNKNOWN), the other menu videos, audio. Speed: 37 ms a frame on one core
+  (naive bit reader), slower than the 60 fps the video plays at; not wired into the menu yet (VideoTexture,
+  MainScreenState.renderVideo).
 - The background (2026-11-27, port only): `zombie::game_states::main_screen_state` ports MainScreenState.render around
   UIManager.render (glBlendFunc(770, 771), the black screen quad, glBlendFunc(770, 770), renderBackground with its
   lightning state machine and `Rand.Next(150)` on RandStandard, renderOriginalBackground's Title*.png and the additive
@@ -106,27 +116,56 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   `warningFade` fade-in, both are frame-time dependent) and the Report Bug border (pure red 1 px in the Lua, smeared
   by WebP's chroma subsampling in the capture). Not a pixel-exact check: a lossless capture at a known frame would be. Not
   ported: lightningTime (nothing reads it), drawReloadingLua, ActiveMods.renderUI, JoypadManager.renderUI.
-- MISSING (deferred by the user on 2026-11-27): the menu's Bink video. The port has no VideoTexture, so
-  MainScreenState.renderVideo is false and the original's own fallback `renderOriginalBackground` (Title*.png and
-  lightning) is drawn: the original shows that only when the video fails to open or `doVideoEffects` is off, so with
-  default options the real menu differs from the port here. Ways back, not started: our own decoder (notes below; large),
-  or calling the player's own `libBink2x64.so` (`bink2w64.dll` on Windows) through FFI, byte-exact by construction but
-  needing an exception to the no-`unsafe` rule in a small crate.
-- Bink decoder plan (user's decision, 2026-11-27): our own Rust code; the algorithms the public description lacks (DCT
-  coefficients, residue, IDCT, quantisers, the 16 Huffman trees, bundle sizes: MultimediaWiki marks them TODO or omits
-  them) are read from the SDK with REA/Ghidra; the SDK's fixed tables are read at run time from the player's own
-  `natives/libBink2x64.so` (sha256 `0b737b80c816fd820de2bee1cf23938818b182bd7d9b1c437445d7e91fc8fe9c`, offsets pinned
-  to it), never committed. Container: `zomboid_engine::native::bink` (header, frame index; test against the real file).
-  Reading notes so far (Ghidra 12.2 addresses, image base 0x100000 = file offset 0 for `.rodata` 0x2a40-0xc920):
-  `0x133180` is the Bink 1 plane decoder (reads the plane's 32-bit size word for revision `i` behind flag 0x100000,
-  uses the patterns); file `0xc520`: 16 x 64 bytes, each a permutation of 0..63: the 8x8 pattern-fill orders;
-  `0x3b80`/`0x3dc0`: JPEG zigzag and its transpose (likely Bink 2's, not Bink 1's scan: UNKNOWN); `0x3380`: byte table
-  read by the bundle setup (`(char)DAT_00103380[n]` added to a bit count: likely the bundle length bits); `0x4760` on:
-  byte pairs that look like Huffman lookup entries (UNKNOWN); `0x3320`/`0x4710`/`0x4720`: 32-bit select masks for the
-  pattern bits. No 16-byte Huffman length tables exist in the file (Kraft search over `.rodata`, `.data`, whole file):
-  the trees are stored another way. Colour conversion (measured with the ffmpeg YUV as a reading aid, not committed):
-  4:2:0 chroma interpolated 9/3/3/1 per output pixel, BT.601 limited-range coefficients (1.164, 1.596, -0.392,
-  -0.813, 2.017), max error 1 level; the exact integer rounding is UNKNOWN.
+- MISSING: the menu's Bink video on screen. The decoder exists and matches (above); the port still has no VideoTexture,
+  so MainScreenState.renderVideo is false and the original's fallback `renderOriginalBackground` (Title*.png and
+  lightning) is drawn, which the original shows only when the video fails to open or `doVideoEffects` is off.
+- Bink decoder (user's decision, 2026-11-27): our own Rust code from the SDK's code read with REA 6.10.1 + Ghidra 12.2
+  in `natives/libBink2x64.so` (the same SDK; its decoder tables are byte-identical to libbink64.so's) and the public
+  MultimediaWiki description; no FFmpeg (code or dependency). The SDK's fixed tables are read at run time from the
+  player's own `natives/libbink64.so` (sha256 `47497f4eb060801a7fca91cd2947066a8bf9d325215209cb101257ed3ee6b67b`,
+  offsets pinned to it in `video.rs`), never committed. Existing open decoders (searched 2026-11-27), none usable as
+  code under MIT: FFmpeg `libavcodec/bink.c` (LGPL, the clean-room original), ScummVM `video/bink_decoder.cpp` (GPL,
+  derived from FFmpeg's), NihAV `nihav-rad` (Rust, GPLv3/AGPL; its author offers relicensing on request). ffmpeg's
+  YUV of frame 0 was used once as a reading aid (the port's planes equalled it; the first stored chroma plane is V).
+  Reading notes (libBink2x64.so Ghidra addresses, image base 0x100000; file offsets there in brackets, libbink64.so's
+  in `video.rs`), all confirmed by the oracle above:
+  - Frame (`0x132de0`, no alpha): a 32-bit word = byte offset of the first chroma plane, the luma plane, then V at
+    that offset, then U at the 32-bit word after V's last bit. Planes: luma rounded to 8, chroma `ceil(x/2)` rounded
+    to 8 (`0x114080`); two buffers per plane, swapped each frame.
+  - Plane (`0x133180`): the trees in order block types, sub-block types, 16 colour-high trees, colours, pattern, x
+    and y motion, run. Per row of 8: each bundle refilled only when used up, in order block types, sub types,
+    colours, pattern, x, y, intra DC, inter DC, run; the count field is `bitlen(n + 511)` bits (n = blocks per row,
+    `w/16`, `64 * blocks`, `8 * blocks`, `48 * blocks`), 0 or over the capacity = dead bundle.
+  - Trees (`0x135da0`): 4 bits pick one of 16 direct lookup tables [`0x4760 + u32[0x4b40 + 4*t]`, `2^maxbits` bytes,
+    `maxbits = byte[0x3370 + t]`], each byte `(len << 4) | leaf`, LSB first (every one a complete prefix code; this is
+    why a search for 16-byte length tables found nothing). Tree 0: identity order. Else 1 bit: explicit order (3 bits
+    `n`, then `n + 1` symbols: MultimediaWiki says `n`) or 2 bits depth and the pair-swap/merge shuffle.
+  - Bundles: types (`0x135600`) 1 bit fill-with-4-bits or values where 12-15 repeat the last one 4/8/12/32 times
+    [`0x340c`]; colours (`0x135340`) high nibble with the tree picked by the previous high nibble (kept for the
+    plane), 1 bit = one value repeated; pattern two nibbles a byte, low first; motion (`0x135860`) values with a sign
+    bit after non-zero ones; DC (`0x135ac0`) an 11-bit start (inter: 10 bits + sign), then chunks of up to 8 deltas
+    with a 4-bit size each (0 = repeat).
+  - Blocks: 0 copy, 1 scaled 16x16 (only on even block rows with 16 px left; subtypes 3, 5, 6, 8, 9), 2 motion copy,
+    3 run fill over pattern order [`0xc520`, 16 x 64] (runs `run+1`, 1 bit copy/repeat, a last colour when 63 were
+    filled), 4 motion + residue, 5 intra DCT, 6 fill, 7 inter DCT, 8 two colours + 8 pattern bytes (bit 1 = second,
+    bit 0 = left pixel), 9 64 raw colours. Motion outside the reference (linear bound check) skips the block, no bits.
+  - Coefficients (`0x13aea0`): 4 bits `nbits`; a work list of `(index << 2) | mode`, starting with groups of 20 at
+    4, 24, 44 (mode 0: four singles now, then a mode-1 group of 16 after them) and singles at 1, 2, 3; mode 1 splits
+    into four groups of 4 (mode 2); a group of 4 gives each single 1 bit: 0 = value now, 1 = pushed to the front as a
+    pending single (mode 3) for the next pass. Passes from `nbits` down to 1; a value reads `bits` bits: low `bits-1`
+    under an implicit top bit, the top one the sign. List position to 8x8 order: the `SCAN` table in `video.rs` (the
+    copy at the function end; the residue's byte order in `0x13bb70` is the same permutation).
+  - Dequantisation and IDCT (`0x13a460`, scaled `0x13a7a0`, inter `0x13ab20`): `c * q >> 11` with 16 x 64 i32 tables
+    (intra [`0xb4e0`], inter [`0xa4e0`]), an 8-point integer IDCT (constants 0xb50, 0xec8, -0x14e8, 0x8a9, `>> 11`),
+    columns then rows, `(x + 0x7f) >> 8` low byte, no clamp (inter adds to the reference, wrapping).
+  - Residue (`0x13b720`): 7 bits count (in the block), 3 bits top plane; per plane first one bit per value found so
+    far (grow by the mask), then the list walk (groups of 20 at 4, 24, 44 and a 4-group at 0), new values `+-mask`;
+    stops after `count + 1` applied values; added wrapping to the reference.
+  - Colour (libbink64.so `BinkBlit_init` and the SSE2 kernel at file 0x2ad00, surface 6): chroma 9/3/3/1 (vertical
+    3 x row + the row above for even output rows, below for odd; horizontal 3 x column + the left neighbour for even
+    columns, the right for odd; edges repeat), the float matrix at file 0x2f480 turned to fixed point (`* 4096` for
+    the coefficients, `* 2048` for the offsets, rounded half away from zero), `pmulhw`, a 2x2 ordered dither (0, 4 /
+    6, 2 eighths), `>> 3`, saturated, alpha 255.
 
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 

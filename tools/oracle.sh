@@ -325,6 +325,9 @@ gl_agent() {
 if sel luagame && gl_agent luagame; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
 # menudraw: luagame's menu (same probe configuration and cut), then one UIManager.render: the TextureDraws it queues
 if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case menudraw MenuDrawProbe shared client; jvm_agent=; jvm_extra=; fi
+# bink: the menu video through the game's own Bink SDK (libbink64.so, VideoTexture's JNI natives, headless): the RGBA
+# of every frame as its FNV-1a digest; the port's decoder (zomboid_engine::native::bink::video) over the same file.
+if sel bink; then ai_case bink BinkProbe media/videos/title_screen_background.bik 1800; fi
 # menuinput: the same menu, then 7 scripted frames with the mouse (move, click ACCEPT, hover SOLO) through the whole
 # UIManager.update and render, 1100 ms apart (fades run out): the sprite counts per frame and the last frame's draws
 if sel menuinput && gl_agent menuinput; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra="-Duser.language=en -Duser.country=US"; game_case menuinput MenuInputProbe shared client; jvm_agent=; jvm_extra=; fi
