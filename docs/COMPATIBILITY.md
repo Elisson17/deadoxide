@@ -85,8 +85,10 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   video is not valid or `doVideoEffects` is off), the screen fader, OnFETick.
 - The menu video (2026-11-27, measured): `media/videos/title_screen_background.bik` is Bink 1 revision `i` (`BIKi`),
   1920x1080, 1800 frames, 60/1 fps, no audio track, video flags 0, 87 MB. The game decodes it in `natives/libbink64.so`,
-  VideoTexture's JNI bridge, which links RAD's SDK statically (no DT_NEEDED on `libBink2x64.so`; dlopen only for
-  OpenAL; corrected 2026-11-27, an earlier note said it went through libBink2x64.so). `BinkVideo::GetCurrentFrame`
+  VideoTexture's JNI bridge, which links RAD's SDK statically: VideoTexture's static block loads `Bink2x64` then
+  `bink64` on Linux, but libbink64.so has no DT_NEEDED on it and calls its own copies directly (`call 8b30
+  <BinkCopyToBuffer>`, `jmp 9d80 <BinkDoFrame>`, no PLT); corrected 2026-11-27, an earlier note said the decode went
+  through libBink2x64.so. `BinkVideo::GetCurrentFrame`
   calls `BinkCopyToBuffer(bink, buf, pitch = (w*4+15)&~15, h, 0, 0, 6)`: RGBA, 8294400 bytes a frame.
   `tests/original_probe/BinkProbe.java` runs those natives headless (the VideoTexture allocated without its
   constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints `open 1`, then each frame's
