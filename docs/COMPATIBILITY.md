@@ -90,6 +90,21 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints each frame's size and FNV-1a
   digest (frame 0 `9cbf79338c971fb4`, frame 1 `aa43672a8dffb28f`), optionally the raw RGBA of one frame. Not ported: the
   decoder (no `pz-dump` side yet).
+- Bink decoder plan (user's decision, 2026-11-27): our own Rust code; the algorithms the public description lacks (DCT
+  coefficients, residue, IDCT, quantisers, the 16 Huffman trees, bundle sizes: MultimediaWiki marks them TODO or omits
+  them) are read from the SDK with REA/Ghidra; the SDK's fixed tables are read at run time from the player's own
+  `natives/libBink2x64.so` (sha256 `0b737b80c816fd820de2bee1cf23938818b182bd7d9b1c437445d7e91fc8fe9c`, offsets pinned
+  to it), never committed. Container: `zomboid_engine::native::bink` (header, frame index; test against the real file).
+  Reading notes so far (Ghidra 12.2 addresses, image base 0x100000 = file offset 0 for `.rodata` 0x2a40-0xc920):
+  `0x133180` is the Bink 1 plane decoder (reads the plane's 32-bit size word for revision `i` behind flag 0x100000,
+  uses the patterns); file `0xc520`: 16 x 64 bytes, each a permutation of 0..63: the 8x8 pattern-fill orders;
+  `0x3b80`/`0x3dc0`: JPEG zigzag and its transpose (likely Bink 2's, not Bink 1's scan: UNKNOWN); `0x3380`: byte table
+  read by the bundle setup (`(char)DAT_00103380[n]` added to a bit count: likely the bundle length bits); `0x4760` on:
+  byte pairs that look like Huffman lookup entries (UNKNOWN); `0x3320`/`0x4710`/`0x4720`: 32-bit select masks for the
+  pattern bits. No 16-byte Huffman length tables exist in the file (Kraft search over `.rodata`, `.data`, whole file):
+  the trees are stored another way. Colour conversion (measured with the ffmpeg YUV as a reading aid, not committed):
+  4:2:0 chroma interpolated 9/3/3/1 per output pixel, BT.601 limited-range coefficients (1.164, 1.596, -0.392,
+  -0.813, 2.017), max error 1 level; the exact integer rounding is UNKNOWN.
 
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 
