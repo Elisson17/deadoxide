@@ -1,12 +1,15 @@
 //! The client's way to the main menu on the port, for a host with a window: GameWindow.init (the startup, LuaManager
 //! init, initShared, LoadDirBase of shared and client), the boot events (ZomboidGlobals.Load, OnLoadSoundBanks,
-//! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState, OnMainMenuEnter), then one UI frame per
-//! call. The same steps `pz-dump luagame`/`menudraw` run for the oracles, without the probes' pinned clock (the
+//! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState), then one UI frame per call; the frame
+//! runs GameWindow's states.update between UIManager.update and the render, so the TermsOfServiceState stays until its
+//! Lua says `exit` and the MainScreenState then enters (OnMainMenuEnter), as GameWindow.init's state list has it
+//! (TISLogoState before them is not ported). The steps `pz-dump luagame`/`menudraw` run for the oracles (which fire
+//! OnMainMenuEnter right after OnGameStateEnter, as their probes do), without the probes' pinned clock (the
 //! `Calendar.getInstance()` the menu reads is the platform's `current_time_millis`); what the port does not have yet
 //! fails inside the event's protected call.
 //!
-//! Not the original's frame loop: GameWindow.frameStep, the states' update, the wall clock and the render thread
-//! are not ported; `frame` is UIManager.update's list moves, the render state's prePopulating and UIManager.render.
+//! Not the original's frame loop: GameWindow.frameStep, the wall clock and the render thread are not ported; `frame`
+//! is UIManager.update, the two states' update, the render state's prePopulating and UIManager.render.
 use std::path::Path;
 use std::rc::Rc;
 
@@ -40,8 +43,12 @@ end
 pub struct MenuSession {
     pub lm: LuaManager,
     pub tos: Rc<TermsOfServiceStateObject>,
-    /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host).
+    /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host; a frame
+    /// that enters the MainScreenState adds OnMainMenuEnter's).
     pub boot_errors: Vec<String>,
+    /// GameStateMachine.current is the MainScreenState (false: the TermsOfServiceState).
+    pub main_screen: bool,
+    preview: bool,
 }
 
 impl MenuSession {
@@ -69,6 +76,8 @@ impl MenuSession {
             lm,
             tos,
             boot_errors: Vec::new(),
+            main_screen: false,
+            preview,
         };
         s.lm.statics
             .state
@@ -82,19 +91,38 @@ impl MenuSession {
         let tos = Object::Userdata(s.tos.clone());
         s.fire("OnGameStateEnter", &[tos])?;
         s.tos.0.borrow_mut().after_enter_event();
-        if preview {
-            s.run_preview_shim()?;
-        }
-        s.fire("OnMainMenuEnter", &[])?;
-        if preview {
-            s.collect_preview_errors();
-        }
         // the render thread's texture loads, done by the time the first frame shows
         if let Some(c) = s.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
         s.load_font_images(root);
         Ok(s)
+    }
+
+    /// zombie.gameStates.GameStateMachine.update over GameWindow.init's TermsOfServiceState and MainScreenState:
+    /// TermsOfServiceState.update gives Continue once `exit` is set, then TermsOfServiceState.exit
+    /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` is ported: not the
+    /// PZ_Logo screen element, the music state, the memory check).
+    fn update_states(&mut self) -> Result<(), String> {
+        if self.main_screen || !self.tos.0.borrow().exit {
+            return Ok(());
+        }
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .clear_arrays();
+        self.main_screen = true;
+        if self.preview {
+            self.run_preview_shim()?;
+        }
+        self.fire("OnMainMenuEnter", &[])?;
+        if self.preview {
+            self.collect_preview_errors();
+        }
+        // the render thread's texture loads, done by the time the next frame shows
+        if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
+            c.textures.borrow_mut().finish_loading();
+        }
+        Ok(())
     }
 
     /// Runs PREVIEW_SHIM in the client's Lua state.
@@ -180,8 +208,8 @@ impl MenuSession {
             .set(x, y, down, now_ms);
     }
 
-    /// One UI frame: UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), SpriteRenderState.prePopulating,
-    /// UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
+    /// One UI frame: UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), the states' update
+    /// (`update_states`), SpriteRenderState.prePopulating, UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
     pub fn frame(
         &mut self,
         do_tick: bool,
@@ -193,6 +221,7 @@ impl MenuSession {
         let env = self.lm.env.clone();
         super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
             .map_err(|e| format!("UIManager.update: {e:?}"))?;
+        self.update_states()?;
         self.lm
             .statics
             .state

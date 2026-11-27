@@ -55,6 +55,21 @@ fails for want of the isolated save.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
+The game states (2026-11-27, Linux): `MenuSession` now follows GameWindow.init's state list after the boot events: the
+TermsOfServiceState (OnGameStateEnter) stays until its Lua sets `exit` (ACCEPT, or at once when `termsOfServiceVersion` is
+already accepted), then GameStateMachine.update runs TermsOfServiceState.exit (`UIManager.clearArrays`) and
+MainScreenState.enter (only its OnMainMenuEnter), in the frame's states.update between UIManager.update and the render
+(GameWindow.logic's order). Before, OnMainMenuEnter ran at boot and the main menu's buttons were drawn under the terms
+panel. Checked: a fresh cache dir's first frame (`--shot screenshots/port_tos_states.png`) against
+`screenshots/game_tos_1280x720.png`: 386 pixels differ, all by 1 level, all inside the spiffo image (as `uidraw`); after
+`--click 609 506` (ACCEPT) the frame is the main menu's buttons, version, LEGAL and Report Bug on black
+(`screenshots/port_menu_after_accept.png`). Not ported: TISLogoState (the logos before the terms), the rest of
+MainScreenState.enter/render (the PZ_Logo screen element, its alpha fade, the music state) and the menu's background
+(`getVideo`'s VideoTexture): the real menu (`screenshots/game_menu.png`, 1920x1050, Russian) shows both; no 1280x720
+capture of the real main menu yet (UNKNOWN: the button layout at that size). The launcher's Original mode was run on Linux
+on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-nosteam` and `-cachedir=<game>/project_zomboid_rust/profile`
+(a new profile shows the terms once; after ACCEPT a second Play went straight to the menu).
+
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 
 Menu preview (2026-11-25, NOT the original's behaviour, never used by an oracle): `zomboid-client <game> --menu --preview` runs `zombie::lua::client_boot::PREVIEW_SHIM` before `OnMainMenuEnter`: every global class table's `create` (but MainScreen's) runs in a `pcall`, so a sub-screen whose `create` reaches something not ported stays half-built and `MainScreen:instantiate` goes on; each failure is printed as `boot (not ported yet): preview: <Class>:create: <error>`. State: with the preview, `OnMainMenuEnter` now completes (MainScreen instantiated, added to the UIManager, `update` run). Failing creates: CreditsScreen (`CreditsRoleGroup.getAll`), LoadGameScreen (`isDesktopOpenSupported`), CoopOptionsScreen (`Colors.GetColorByName`), MultiplayerUI (`isPublicServerListAllowed`), MapSpawnSelect (a missing class table's `new`), ModSelector (`Texture.getWhite`), ServerSettingsScreen (`getServerSettingsManager`). Ported for it (past luagame's cut, no oracle covers them yet): `deleteAllGameModeSaves` (deletes `<cache>/Saves/<mode>`), `isSteamRunningOnSteamDeck` (false: no Steam), `getServerAddressFromArgs`/`getServerPasswordFromArgs` (null: no `-connect`). Still: after ACCEPT the frame is empty except the LEGAL/Report Bug buttons and the version (`screenshots/menu_preview_main.png`, `--shot ... --click 609 506`); UNKNOWN why (likely the TermsOfServiceState exit and MainScreenState's enter/update, the frame loop and MainScreen's fade-in, none ported). Next: find what the original does between ACCEPT and the visible menu (TermsOfServiceState.update/exit, MainScreenState.enter, `MainScreen.instance:setVisible`), then port the failing creates above one by one with the luagame cut (`CreditsRoleGroup.getAll` first).

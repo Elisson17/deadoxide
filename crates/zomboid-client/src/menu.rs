@@ -65,11 +65,17 @@ impl App {
         }
         self.session
             .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
-        let state = self
-            .session
-            .frame(do_tick)
-            .map_err(|e| anyhow::anyhow!(e))?;
-        Ok(rasterize(&state, W as usize, H as usize, &mut self.cache))
+        let rgba = {
+            let state = self
+                .session
+                .frame(do_tick)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            rasterize(&state, W as usize, H as usize, &mut self.cache)
+        };
+        for e in self.session.boot_errors.drain(..) {
+            eprintln!("boot (not ported yet): {e}");
+        }
+        Ok(rgba)
     }
 }
 
