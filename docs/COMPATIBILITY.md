@@ -96,8 +96,15 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   (770, 1) Title_lightning*.png, then the ScreenFader started from black: `zombie::ui::screen_fader`, 350 ms of
   System.currentTimeMillis). `ui_raster` now follows the frame's glBlendFuncSeparate and GL_BLEND entries (every sprite
   has the TransparentStyle, set up once). Seen: `screenshots/port_menu_after_accept.png` (Title art, logo, buttons).
-  The terms frame still differs from `screenshots/game_tos_1280x720.png` in the same 386 pixels by 1 level. NOT
-  compared with the original's background (needs a 1280x720 capture with `doVideoEffects=false`): UNKNOWN. Not
+  The terms frame still differs from `screenshots/game_tos_1280x720.png` in the same 386 pixels by 1 level.
+  Compared (2026-11-27, Linux): the real menu in a 1280x720 window, `-nosteam`, a fresh cache dir with `width=1280
+  height=720 fullScreen=false language=EN uiRenderOffscreen=false doVideoEffects=false termsOfServiceVersion=1`,
+  `-Duser.language=en`, captured by the user (window, sent as lossy WebP, cropped at offset 0,0:
+  `screenshots/game_menu_novideo_1280x720.png`) against the port's `--click 609 506 --frames 450`: outside the logo
+  the mean difference is 1.9 levels (99th percentile 11), the size of WebP's loss; background art, button positions
+  and texts, version, LEGAL match. Differ: the logo (mean 31.6: the real capture was taken earlier in the
+  `warningFade` fade-in, both are frame-time dependent) and the Report Bug border (pure red 1 px in the Lua, smeared
+  by WebP's chroma subsampling in the capture). Not a pixel-exact check: a lossless capture at a known frame would be. Not
   ported: lightningTime (nothing reads it), drawReloadingLua, ActiveMods.renderUI, JoypadManager.renderUI.
 - MISSING (deferred by the user on 2026-11-27): the menu's Bink video. The port has no VideoTexture, so
   MainScreenState.renderVideo is false and the original's own fallback `renderOriginalBackground` (Title*.png and
