@@ -1,6 +1,6 @@
 //! zombie.GameTime as a Lua value: `GameTime.instance` (the field initialiser `new GameTime()`; nothing replaces it
 //! before a game starts), what `getGameTime()` and `GameTime.getInstance()` return, and MainScreenState.getInstance
-//! (null: no game state has run). Same conventions as `exposed_methods`.
+//! (`instance`: null until MainScreenState.enter). Same conventions as `exposed_methods`.
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -56,11 +56,11 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
-        // zombie.gameStates.MainScreenState.getInstance: `instance`, set by MainScreenState.enter, which the port's
-        // client does not run (GameWindow's states are not ported): null
-        ("zombie.gameStates.MainScreenState", "getInstance") => |_, _, cf, n| {
+        // zombie.gameStates.MainScreenState.getInstance: `instance`, set at the end of MainScreenState.enter
+        ("zombie.gameStates.MainScreenState", "getInstance") => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            ret(cf, Object::Nil)
+            let o = s.main_screen_state.borrow().clone();
+            ret(cf, o)
         },
         _ => return None,
     })
@@ -79,4 +79,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// zombie.gameStates.MainScreenState as a Lua value (the state object `MainScreenState.instance` holds; none of its
+/// methods is ported).
+#[derive(Default)]
+pub struct MainScreenStateObject;
+
+impl Userdata for MainScreenStateObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.gameStates.MainScreenState")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.gameStates.MainScreenState@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }

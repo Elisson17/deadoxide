@@ -69,6 +69,20 @@ MainScreenState.enter/render (the PZ_Logo screen element, its alpha fade, the mu
 capture of the real main menu yet (UNKNOWN: the button layout at that size). The launcher's Original mode was run on Linux
 on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-nosteam` and `-cachedir=<game>/project_zomboid_rust/profile`
 (a new profile shows the terms once; after ACCEPT a second Play went straight to the menu).
+- The logo (2026-11-27, port only): `MainScreen:prerender` draws `PZ_Logo_New` (a `UI.pack` sub-texture) and lays out the
+  buttons under it only when `MainScreenState.getInstance()` is not null, and from its second frame reads
+  `UIManager.getMillisSinceLastRender()`. Ported: `MainScreenState.instance` (set after OnMainMenuEnter; still null in
+  the oracles' probes, which never enter the state), `UIManager.render`'s `uiRenderTimeMS`/`uiRenderIntervalMS` (from
+  System.currentTimeMillis, capped at 1 s; the client's clock now moves with the host's elapsed time),
+  `getMillisSinceLastRender`/`getSecondsSinceLastRender`, and a pack sub-texture's load (`Texture.onBeforeReady`'s
+  `setRegion` on the page's power-of-two size, the page size read from its PNG header with the pack index); `ui_raster`
+  decodes pack pages from `media/texturepacks/<pack>.pack`. The logo fades in with `warningFade` (1.5/60 x
+  getMultiplier per frame: about 400 frames); `--frames n` runs n more frames before `--shot`. Seen:
+  `screenshots/port_menu_after_accept.png` (`--click 609 506 --frames 450`): logo top left, the buttons under it.
+  `menudraw` 445, `luagame` 340482, `luaclient` 146715 still identical. NOT compared with the original at 1280x720
+  (no capture yet): UNKNOWN whether position, size and fade match. Not ported: the background (MainScreenState.render:
+  the Bink video `title_screen_background.bik`, or `renderOriginalBackground`'s Title*.png with lightning when the
+  video is not valid or `doVideoEffects` is off), the screen fader, OnFETick.
 
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 

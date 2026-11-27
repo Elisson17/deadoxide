@@ -1,10 +1,11 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y]]`: the ported main
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y] [--frames n]]`: the ported main
 //! menu in a window. Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
 //! screen and shows the image scaled to the window. `--shot` writes a frame and exits (no window): the first one, or
 //! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
-//! release frames, then one more), in frame pixels.
+//! release frames, then one more), in frame pixels; `--frames n` runs n more frames before writing (the menu's
+//! fades run per frame).
 use std::sync::Arc;
 
 use winit::{
@@ -324,6 +325,7 @@ pub fn run(
     shot: Option<&str>,
     hover: Option<(i32, i32)>,
     click: Option<(i32, i32)>,
+    frames: u32,
     preview: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
@@ -338,7 +340,7 @@ pub fn run(
     }
     let mut app = App {
         session,
-        cache: ImageCache::default(),
+        cache: ImageCache::with_root(root),
         live: None,
         cursor: (0, 0),
         buttons: [false; 8],
@@ -356,6 +358,9 @@ pub fn run(
             app.frame()?;
             app.buttons[0] = false;
             app.frame()?;
+            rgba = app.frame()?;
+        }
+        for _ in 0..frames {
             rgba = app.frame()?;
         }
         let file = std::io::BufWriter::new(std::fs::File::create(out)?);

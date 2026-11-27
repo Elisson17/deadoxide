@@ -49,6 +49,8 @@ pub struct MenuSession {
     /// GameStateMachine.current is the MainScreenState (false: the TermsOfServiceState).
     pub main_screen: bool,
     preview: bool,
+    /// System.currentTimeMillis() at boot; `mouse` moves the clock on by the host's elapsed time.
+    clock_ms: i64,
 }
 
 impl MenuSession {
@@ -78,6 +80,7 @@ impl MenuSession {
             boot_errors: Vec::new(),
             main_screen: false,
             preview,
+            clock_ms,
         };
         s.lm.statics
             .state
@@ -101,8 +104,8 @@ impl MenuSession {
 
     /// zombie.gameStates.GameStateMachine.update over GameWindow.init's TermsOfServiceState and MainScreenState:
     /// TermsOfServiceState.update gives Continue once `exit` is set, then TermsOfServiceState.exit
-    /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` is ported: not the
-    /// PZ_Logo screen element, the music state, the memory check).
+    /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` and
+    /// `instance = this` are ported: not the PZ_Logo screen element, the music state, the memory check).
     fn update_states(&mut self) -> Result<(), String> {
         if self.main_screen || !self.tos.0.borrow().exit {
             return Ok(());
@@ -115,6 +118,8 @@ impl MenuSession {
             self.run_preview_shim()?;
         }
         self.fire("OnMainMenuEnter", &[])?;
+        *self.lm.statics.main_screen_state.borrow_mut() =
+            Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
         if self.preview {
             self.collect_preview_errors();
         }
@@ -198,8 +203,13 @@ impl MenuSession {
         }
     }
 
-    /// Mouse.update with the host's cursor (UI pixels), button states and clock.
+    /// Mouse.update with the host's cursor (UI pixels), button states and clock (`now_ms`: milliseconds since boot,
+    /// which also move System.currentTimeMillis() on: UIManager.render's interval, the menu's `delay`).
     pub fn mouse(&self, x: i32, y: i32, down: [bool; 8], now_ms: i64) {
+        self.lm
+            .platform
+            .current_time_millis
+            .set(self.clock_ms + now_ms);
         self.lm
             .statics
             .state

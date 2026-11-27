@@ -18,16 +18,42 @@ struct Image {
     hhw: usize,
 }
 
-/// The decoded texture files, by TextureID path (a missing file draws as transparent).
+/// The decoded texture files, by TextureID path (a missing file draws as transparent); a pack page
+/// ("@pack@/<pack>/<page>") is read from `<root>/media/texturepacks/<pack>.pack`.
 #[derive(Default)]
-pub struct ImageCache(HashMap<String, Option<Image>>);
+pub struct ImageCache {
+    images: HashMap<String, Option<Image>>,
+    root: std::path::PathBuf,
+}
 
 impl ImageCache {
+    /// A cache whose pack pages come from the game folder `root`.
+    pub fn with_root(root: &std::path::Path) -> ImageCache {
+        ImageCache {
+            images: HashMap::new(),
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
+    fn png_bytes(root: &std::path::Path, path: &str) -> Option<Vec<u8>> {
+        let Some(rest) = path.strip_prefix("@pack@/") else {
+            return std::fs::read(path).ok();
+        };
+        let (pack, page) = rest.split_once('/')?;
+        let file =
+            std::fs::read(root.join("media/texturepacks").join(format!("{pack}.pack"))).ok()?;
+        let pages = zomboid_content::pack::parse_pack(&file).ok()?;
+        let p = pages.into_iter().find(|p| p.name == page)?;
+        file.get(p.png).map(<[u8]>::to_vec)
+    }
+
     fn get(&mut self, path: &str) -> Option<&Image> {
-        self.0
+        let root = &self.root;
+        self.images
             .entry(path.to_string())
             .or_insert_with(|| {
-                let bytes = std::fs::read(path).ok()?;
+                let bytes = Self::png_bytes(root, path)?;
                 let (px, w, h) = zomboid_content::atlas::decode_png(&bytes).ok()?;
                 let (w, h) = (w as usize, h as usize);
                 let ch = px.len() / (w * h).max(1);
