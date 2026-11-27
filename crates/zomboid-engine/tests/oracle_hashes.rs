@@ -1030,6 +1030,15 @@ fn menudraw_matches_original() {
 }
 
 #[test]
+fn menuinput_matches_original() {
+    // luagame's menu, then MenuInputProbe's mouse script (click ACCEPT, hover SOLO) through UIManager.update and render
+    let scratch = oracle_scratch("menuinput");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("menuinput", &[scratch.as_str(), "shared", "client"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn loot_matches_original() {
     // the client's startup, shared + server Lua, the distribution merge events, then ItemPickerJava.Parse and its
     // tables (and the loot scenarios rolled over them); a fresh scratch cache dir, as luagame's

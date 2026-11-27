@@ -110,7 +110,13 @@ impl MenuSession {
     /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` and
     /// `instance = this` are ported: not the PZ_Logo screen element, the music state, the memory check).
     fn update_states(&mut self) -> Result<(), String> {
-        if self.main_screen || !self.tos.0.borrow().exit {
+        if self.main_screen {
+            // MainScreenState.update: `triggerEvent("OnFETick", 0.0)` (no connectToServerState in the menu; the
+            // restart debounce timer, the logo ScreenElement, DebugFileWatcher, ZomboidFileSystem.update and
+            // CheckDelayResetLua are not ported: nothing in the menu reads them)
+            return self.fire("OnFETick", &[Object::Number(0.0)]);
+        }
+        if !self.tos.0.borrow().exit {
             return Ok(());
         }
         super::exposed_ui::ui_manager(&self.lm.statics)

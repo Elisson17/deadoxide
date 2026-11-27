@@ -62,9 +62,10 @@ fn transition_method(name: &str) -> Option<Imp> {
             with_fade(cf, |t| t.init(d, out))?;
             Ok(0)
         },
-        "update" => |_, _, cf, n| {
+        "update" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            with_fade(cf, UITransition::update)?;
+            let clock = ui_manager(s).borrow().transition_clock;
+            with_fade(cf, |t| t.update(clock))?;
             Ok(0)
         },
         "fraction" => |_, _, cf, n| {
@@ -1496,6 +1497,9 @@ pub fn ui_manager_render(
         sr.indie_gl_blend_func(770, 771);
         sr.indie_disable_depth_test();
     }
+    // UITransition.UpdateAll
+    let now = s.platform.current_time_millis.get();
+    ui_manager(s).borrow_mut().transition_clock.update_all(now);
     s.events
         .trigger_event("OnPreUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;

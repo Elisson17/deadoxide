@@ -142,6 +142,7 @@ fn main() {
         Some("luagame") if a.len() >= 4 => luagame(Path::new(&a[2]), &a[3], &a[4..]),
         Some("menudraw") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], false),
         Some("menudraw-ready") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], true),
+        Some("menuinput") if a.len() >= 4 => menuinput(Path::new(&a[2]), &a[3], &a[4..]),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         Some("mapzone") if a.len() == 4 => {
             mapzone(Path::new(&a[2]), Path::new(&a[3]), false, false)
@@ -12151,7 +12152,41 @@ pub fn menudraw(
         dirs,
         true,
         Some(std::rc::Rc::new(startup)),
-        Some(ready),
+        Some(MenuFrame::Draw { ready }),
+    )
+}
+
+/// What luaload_after does after luagame's boot events: MenuDrawProbe's one frame, or MenuInputProbe's script.
+#[derive(Clone, Copy)]
+enum MenuFrame {
+    Draw { ready: bool },
+    Input,
+}
+
+/// MenuInputProbe.SCRIPT: x, y, left button (UI pixels), one frame each.
+const MENUINPUT_SCRIPT: [(i32, i32, bool); 7] = [
+    (0, 0, false),
+    (609, 506, false),
+    (609, 506, true),
+    (609, 506, false),
+    (609, 506, false),
+    (170, 381, false),
+    (170, 381, false),
+];
+
+/// MenuInputProbe on the port: luagame's startup, cut and boot events, then MENUINPUT_SCRIPT through
+/// UIManager.update (with its 100 ms tick, the probe's frames being 1100 ms apart), prePopulating and UIManager.render,
+/// System.currentTimeMillis moving on 1100 ms a frame; the sprite counts per frame and the last frame's sprites.
+pub fn menuinput(root: &Path, cache_dir: &str, dirs: &[String]) -> Result<String, String> {
+    use zomboid_engine::zombie::game_window::ClientStartup;
+    let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+    luaload_after(
+        root,
+        cache_dir,
+        dirs,
+        true,
+        Some(std::rc::Rc::new(startup)),
+        Some(MenuFrame::Input),
     )
 }
 
@@ -12772,7 +12807,7 @@ fn luaload_after(
     dirs: &[String],
     boot: bool,
     startup: Option<std::rc::Rc<zomboid_engine::zombie::game_window::ClientStartup>>,
-    frame: Option<bool>,
+    frame: Option<MenuFrame>,
 ) -> Result<String, String> {
     use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
@@ -12997,7 +13032,48 @@ fn luaload_after(
     } else {
         None
     };
-    if let Some(ready) = frame {
+    if let Some(MenuFrame::Input) = frame {
+        let env = lm.env.clone();
+        let mut sb = String::new();
+        // any wall clock far from 0 (the Java probe's is the machine's); only the 1100 ms steps matter
+        let mut now: i64 = 1_800_000_000_000;
+        for (i, &(x, y, left)) in MENUINPUT_SCRIPT.iter().enumerate() {
+            lm.platform.current_time_millis.set(now);
+            let mut down = [false; 8];
+            down[0] = left;
+            lm.statics.state.mouse.borrow_mut().set(x, y, down, now);
+            zomboid_engine::zombie::lua::ui_input::ui_manager_update(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+                true,
+            )
+            .map_err(|e| format!("UIManager.update: {e:?}"))?;
+            lm.statics
+                .state
+                .sprite_renderer
+                .borrow_mut()
+                .pre_populating();
+            zomboid_engine::zombie::lua::exposed_ui::ui_manager_render(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+            )
+            .map_err(|e| format!("UIManager.render: {e:?}"))?;
+            let sr = lm.statics.state.sprite_renderer.borrow();
+            let _ = writeln!(
+                sb,
+                "FRAME {i} {} {}",
+                sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites
+            );
+            now += 1100;
+        }
+        let sr = lm.statics.state.sprite_renderer.borrow();
+        menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
+        menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+        return Ok(sb);
+    }
+    if let Some(MenuFrame::Draw { ready }) = frame {
         if ready {
             if let Some(c) = lm.statics.state.client.borrow().as_ref() {
                 c.textures.borrow_mut().finish_loading();

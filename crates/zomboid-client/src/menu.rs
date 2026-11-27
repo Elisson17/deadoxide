@@ -5,7 +5,7 @@
 //! screen and shows the image scaled to the window. `--shot` writes a frame and exits (no window): the first one, or
 //! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
 //! release frames, then one more), in frame pixels; `--frames n` runs n more frames before writing (the menu's
-//! fades run per frame).
+//! fades run per frame); with both `--click` and `--hover`, the cursor then moves to the hover point for n more frames.
 use std::sync::Arc;
 
 use winit::{
@@ -349,7 +349,8 @@ pub fn run(
     };
     if let Some(out) = shot {
         let mut rgba = app.frame()?;
-        if let Some(c) = hover.or(click) {
+        // the click comes first when both are given; the hover then follows the extra frames
+        if let Some(c) = click.or(hover) {
             app.cursor = c;
             rgba = app.frame()?;
         }
@@ -362,6 +363,12 @@ pub fn run(
         }
         for _ in 0..frames {
             rgba = app.frame()?;
+        }
+        if let (Some(_), Some(h)) = (click, hover) {
+            app.cursor = h;
+            for _ in 0..frames.max(1) {
+                rgba = app.frame()?;
+            }
         }
         let file = std::io::BufWriter::new(std::fs::File::create(out)?);
         let mut enc = png::Encoder::new(file, W, H);
