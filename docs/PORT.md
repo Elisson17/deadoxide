@@ -266,3 +266,37 @@ Added the original seeded cellular generator and bounded integer operation, vali
 ### Partial Lua fish abundance and lure selection (2026-11-12)
 
 Connected `getFishAbundance` to restored and newly added chum where no eligible natural fish point needs saved zone state. The installed FishingZones.lua and Fish.lua now run through a controlled chum-to-lure-selection scenario matching the Java original. Other positions explicitly error until fishing zone state is ported; no-fish-zone indexing reproduces the measured original behavior. See the ledger for fixtures and limitations.
+
+## After the port: optimisation stages (idea, 2026-11-27)
+
+Not started, nothing measured. The direct port keeps the original's algorithms, operation order and RNG draws so the
+oracles can prove it byte for byte; until the port is complete, the only gains are the runtime's (no GC, compact
+memory, native code from the start). Once it is complete, the oracles become the safety net for changing *how* the
+port computes, never *what* it computes:
+
+1. **Measure first.** Time and peak memory of the original vs the port on the same machine and inputs: boot to the main
+   menu, `media/lua` load (`luaboot`/`luaclient`), a cell load, a world with many zombies, a heavy mod list. No
+   optimisation without a before/after number.
+2. **Memory layout.** Compact, contiguous structs for squares, objects and chunks instead of Java's object graph (the
+   game asks `-Xmx3072m`); interned strings, arenas per cell.
+3. **Loading.** Parallel Lua compilation, lotpack parsing and texture decoding (all serial in the original); caches of
+   compiled Lua and decoded assets keyed by file hash.
+4. **Lua VM for mods.** Most mods are Lua run by Kahlua (an interpreter written in Java): a faster native VM (register
+   allocation, inline caches, fewer allocations) with the same observable results as Kahlua, checked by the Lua oracles.
+5. **Mass parallelisation.** The original simulates the world mostly on one thread. Split the work that is independent
+   across cores: zombie AI and pathfinding per chunk/region, lighting, erosion, loot generation, item updates, sound
+   occlusion, chunk streaming. The hard part is determinism: the result (and every `Rand` draw) must match the serial
+   order, so each parallel stage needs a defined merge order or per-region RNG streams proven equal to the original's
+   sequence, and the oracles run on both the serial and parallel paths.
+6. **Rendering.** Batch sprites by atlas, cull off-screen chunks, move lighting/visibility to the GPU.
+
+First measurement (2026-11-27, Linux x86-64, same machine, the oracle cases whose outputs are byte-identical, mean of
+3 runs, `/usr/bin/time` wall time and peak RSS; original = the probe on JDK 25 with `-Xmx4g`, port = `pz-dump`, release,
+no optimisation): `luaclient` (load and run all of `media/lua` shared + client) 6.7 s / 541 MB vs 1.8 s / 84 MB;
+`luaboot` (the same plus the boot events up to the main menu) 6.7 s / 550 MB vs 1.8 s / 86 MB: about 3.7x faster and
+6.4x less memory. Caveats: the JVM time includes its startup and JIT warm-up (real for the game's boot, overstated for a
+long session); its peak RSS includes heap slack the GC keeps under `-Xmx4g`; this covers boot and the Lua VM only, not a
+running world. Script: run each case's Java probe and `pz-dump <case> <game> <scratch> shared client` under
+`/usr/bin/time -f "%e s %M KB"` from the game folder.
+
+Each stage is its own slice with the usual proof: the oracle diffs stay identical and the measurement shows the gain.
