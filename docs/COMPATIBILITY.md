@@ -135,10 +135,13 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   asks (nearest: mean 0.72 levels, 42% of pixels differ; bilinear: mean 0.06, the rest 1 level, the GPU's weight
   rounding); `ui_raster` now samples the video bilinear (`ImageCache::set_rgba`). End to end: `zomboid-client ..
   --menu --shot screenshots/port_menu_video_f1197.png --click 609 506 --frames 1200 --video-frame 1197` against
-  capture 1: 855500 of 921600 pixels identical, 59555 off by 1, all larger differences (6545 px, max 185) inside the
-  logo's box (33..417, 33..283), at its edges: UNKNOWN, likely the same bilinear sampling of the scaled logo
-  sub-texture (file textures are still sampled nearest). With `--frames 450` the logo was still fading in (whites at
-  229). `--video-frame n` (not the original's) holds the video on frame n for such comparisons.
+  capture 1, with every texture sampled nearest except the video: 855500 of 921600 pixels identical, 59555 off by
+  1, all larger differences (6545 px, max 185) at the edges of the logo (`media/ui/PZ_Logo_New.png`, drawn scaled
+  by MainScreen:prerender). With `ui_raster` sampling every texture bilinear (GL_LINEAR, a power-of-two TextureID's
+  padding transparent past the image): 859360 identical, 62213 off by 1, 27 off by 2, none more: the real UI draws
+  its textures bilinear. The terms frame (`screenshots/game_tos_1280x720.png`) stays at 386 pixels off by 1 either
+  way (its quads are 1:1). With `--frames 450` the logo was still fading in (whites at 229). `--video-frame n` (not
+  the original's) holds the video on frame n for such comparisons.
 - Bink decoder (user's decision, 2026-11-27): our own Rust code from the SDK's code read with REA 6.10.1 + Ghidra 12.2
   in `natives/libBink2x64.so` (the same SDK; its decoder tables are byte-identical to libbink64.so's) and the public
   MultimediaWiki description; no FFmpeg (code or dependency). The SDK's fixed tables are read at run time from the
