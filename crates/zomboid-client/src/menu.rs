@@ -55,6 +55,8 @@ struct App {
     start: std::time::Instant,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
+    /// The menu video frame last copied into the cache
+    video_serial: u64,
 }
 
 impl App {
@@ -70,13 +72,26 @@ impl App {
             .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
         self.session
             .keyboard(&self.keys.iter().copied().collect::<Vec<_>>());
-        let rgba = {
-            let state = self
-                .session
+        drop(
+            self.session
                 .frame(do_tick)
-                .map_err(|e| anyhow::anyhow!(e))?;
-            rasterize(&state, W as usize, H as usize, &mut self.cache)
-        };
+                .map_err(|e| anyhow::anyhow!(e))?,
+        );
+        // VideoTexture.RenderFrame's glTexImage2D: the menu video's new frame into its TextureID
+        if let Some(v) = self.session.video() {
+            if v.serial != self.video_serial && !v.rgba.is_empty() {
+                let t = v.texture.borrow();
+                self.cache
+                    .set_rgba(&t.data_path, &v.rgba, t.width as usize, t.height as usize);
+                self.video_serial = v.serial;
+            }
+        }
+        let rgba = rasterize(
+            &self.session.sprites(),
+            W as usize,
+            H as usize,
+            &mut self.cache,
+        );
         for e in self.session.boot_errors.drain(..) {
             eprintln!("boot (not ported yet): {e}");
         }
@@ -364,6 +379,7 @@ pub fn run(
         keys: Default::default(),
         start: std::time::Instant::now(),
         last_tick_ms: -100,
+        video_serial: 0,
     };
     if let Some(out) = shot {
         let mut rgba = app.frame()?;

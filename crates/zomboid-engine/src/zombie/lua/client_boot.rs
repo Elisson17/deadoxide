@@ -17,6 +17,7 @@ use super::exposed_boot::TermsOfServiceStateObject;
 use super::lua_manager::LuaManager;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::sprite_renderer::GenericSpriteRenderState;
+use crate::zombie::core::textures::video_texture::VideoTexture;
 use crate::zombie::game_window::ClientStartup;
 
 /// The preview mode's Lua (NOT the original's behaviour, never used by the oracles): every global class table's
@@ -176,6 +177,7 @@ impl MenuSession {
                 textures: tex,
                 root: &root,
                 png: &mut textures.png_size,
+                now_ms: s.platform.current_time_millis.get(),
             };
             self.main_screen_state.render_before_ui(
                 &mut s.state.sprite_renderer.borrow_mut(),
@@ -322,9 +324,21 @@ impl MenuSession {
             super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
                 .map_err(|e| format!("UIManager.render: {e:?}"))?;
         }
-        Ok(std::cell::Ref::map(
-            self.lm.statics.state.sprite_renderer.borrow(),
-            |sr| &sr.populating.main,
-        ))
+        Ok(self.sprites())
+    }
+
+    /// The sprites the last frame queued (the main list).
+    pub fn sprites(&self) -> std::cell::Ref<'_, GenericSpriteRenderState> {
+        std::cell::Ref::map(self.lm.statics.state.sprite_renderer.borrow(), |sr| {
+            &sr.populating.main
+        })
+    }
+
+    /// The menu video (MainScreenState's VideoTexture), once renderVideo opened it.
+    pub fn video(&self) -> Option<std::cell::Ref<'_, VideoTexture>> {
+        self.main_screen_state
+            .video_tex
+            .as_ref()
+            .map(|v| v.borrow())
     }
 }

@@ -188,7 +188,8 @@ pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
         f.header.height as usize,
     );
     let mut out = String::from("open 1\n");
-    for (i, p) in f.frames.iter().take(n).enumerate() {
+    // past the last frame BinkNextFrame goes back to frame 0 (measured: frames 1800-1802 equal 0-2)
+    for (i, p) in f.frames.iter().cycle().take(n).enumerate() {
         let pkt = b
             .get(p.offset as usize..(p.offset + p.len) as usize)
             .ok_or("bink: packet past the file")?;
@@ -197,7 +198,7 @@ pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
         let h = px.iter().fold(0xcbf29ce484222325u64, |h, &x| {
             (h ^ x as u64).wrapping_mul(0x100000001b3)
         });
-        let end = i + 1 == f.frames.len();
+        let end = (i + 1) % f.frames.len() == 0;
         let _ = writeln!(out, "frame {i} size={} fnv={h:016x} end={end}", px.len());
     }
     Ok(out)

@@ -100,8 +100,7 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   other revisions (the old colour bundle under flag 0x8000, `BIKk`'s XOR 0xbb), alpha planes, widths that are not a
   multiple of 16 (the blit's tail), motion vectors that leave the frame (the port uses the plane width as the stride;
   the SDK's buffer stride may be larger: UNKNOWN), the other menu videos, audio. Speed: 37 ms a frame on one core
-  (naive bit reader), slower than the 60 fps the video plays at; not wired into the menu yet (VideoTexture,
-  MainScreenState.renderVideo).
+  then; now about 6 ms decode + 11 ms RGBA (64-bit bit reader, tabled products).
 - The background (2026-11-27, port only): `zombie::game_states::main_screen_state` ports MainScreenState.render around
   UIManager.render (glBlendFunc(770, 771), the black screen quad, glBlendFunc(770, 770), renderBackground with its
   lightning state machine and `Rand.Next(150)` on RandStandard, renderOriginalBackground's Title*.png and the additive
@@ -118,9 +117,16 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   `warningFade` fade-in, both are frame-time dependent) and the Report Bug border (pure red 1 px in the Lua, smeared
   by WebP's chroma subsampling in the capture). Not a pixel-exact check: a lossless capture at a known frame would be. Not
   ported: lightningTime (nothing reads it), drawReloadingLua, ActiveMods.renderUI, JoypadManager.renderUI.
-- MISSING: the menu's Bink video on screen. The decoder exists and matches (above); the port still has no VideoTexture,
-  so MainScreenState.renderVideo is false and the original's fallback `renderOriginalBackground` (Title*.png and
-  lightning) is drawn, which the original shows only when the video fails to open or `doVideoEffects` is off.
+- The menu video on screen (2026-11-27, port only): `zombie::core::textures::video_texture` ports VideoTexture over
+  the decoder (`getOrCreate` from `media/videos` with the tables of `natives/libbink64.so`, `isValid`, `RenderFrame`,
+  the Texture with UVs 0..1), and MainScreenState.renderVideo draws it 16:9 centred (the original's GL_NEAREST
+  upload, sampled nearest by `ui_raster`, which takes the frame through `ImageCache::set_rgba`). Measured: after the
+  last frame the SDK goes back to frame 0 (BinkProbe frames 1800-1802 equal 0-2; `pz-dump bink` loops the same).
+  PLACEHOLDER: the frame pacing (isReadyForNewFrame, shouldSkipFrame, the async decode one frame ahead): frames due
+  by the host clock at the header's 60 fps are decoded, at most 4 a call. Seen: `screenshots/port_menu_video.png`
+  (`zomboid-client .. --menu --shot ... --click 609 506 --frames 450`): the video's room behind the menu instead of
+  Title*.png. NOT compared with the real menu (no capture of it with the video at a known frame). Cost: about 6 ms
+  decode + 11 ms RGBA a frame (one core), so the windowed client keeps up only roughly.
 - Bink decoder (user's decision, 2026-11-27): our own Rust code from the SDK's code read with REA 6.10.1 + Ghidra 12.2
   in `natives/libBink2x64.so` (the same SDK; its decoder tables are byte-identical to libbink64.so's) and the public
   MultimediaWiki description; no FFmpeg (code or dependency). The SDK's fixed tables are read at run time from the

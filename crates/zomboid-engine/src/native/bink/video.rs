@@ -130,13 +130,17 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
-    fn bit_at(&self, p: usize) -> u32 {
-        self.data
-            .get(p >> 3)
-            .map_or(0, |b| ((b >> (p & 7)) & 1) as u32)
-    }
+    /// The next `n <= 32` bits: one 64-bit little-endian load (zero bytes past the end).
     fn peek(&self, n: u32) -> u32 {
-        (0..n).fold(0, |v, i| v | self.bit_at(self.pos + i as usize) << i)
+        let at = self.pos >> 3;
+        let mut w = [0u8; 8];
+        if let Some(s) = self.data.get(at..at + 8) {
+            w.copy_from_slice(s);
+        } else if let Some(s) = self.data.get(at..) {
+            w[..s.len()].copy_from_slice(s);
+        }
+        let v = u64::from_le_bytes(w) >> (self.pos & 7);
+        (v & ((1u64 << n) - 1)) as u32
     }
     fn skip(&mut self, n: u32) {
         self.pos += n as usize;
@@ -1022,17 +1026,28 @@ impl BinkVideo {
     /// right one for odd; edges repeat), fixed-point BT.601 from the SDK's float matrix (`BinkTables::blit`) (`* 4096` and `* 2048`,
     /// rounded half away from zero), `pmulhw`, a 2x2 ordered dither of 0/4/6/2 eighths, `>> 3`, saturated.
     pub fn rgba(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.rgba_into(&mut out);
+        out
+    }
+
+    /// `rgba` into a reused buffer. The products are tabled: `pmulhw` of a 0..255 luma and of a 0..4080 chroma sum
+    /// take few enough values.
+    pub fn rgba_into(&self, out: &mut Vec<u8>) {
         let [ky, kvr, kvg, kug, kub, r0, g0, b0] = self.tables.blit;
-        let off = [r0, g0, b0];
         let [yp, vp, up] = self.planes();
         let (w, h) = (self.width, self.height);
         let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
         let pitch = (w * 4 + 15) & !15;
-        let mut out = vec![0u8; pitch * h];
+        out.clear();
+        out.resize(pitch * h, 0);
         let mulhi = |a: i32, k: i32| (a * k) >> 16;
-        let mut vv = vec![0i32; cw];
-        let mut vu = vec![0i32; cw];
-        for row in 0..h {
+        let yt: Vec<i32> = (0..256).map(|y| mulhi(y << 7, ky)).collect();
+        let tab = |k: i32| (0..4081).map(|s| mulhi(s * 8, k)).collect::<Vec<i32>>();
+        let (tvr, tvg, tug, tub) = (tab(kvr), tab(kvg), tab(kug), tab(kub));
+        let mut vv = vec![0i32; cw + 2];
+        let mut vu = vec![0i32; cw + 2];
+        for (row, line) in out.chunks_exact_mut(pitch).enumerate() {
             let m = row >> 1;
             let nb = if row & 1 == 0 {
                 m.saturating_sub(1)
@@ -1041,33 +1056,27 @@ impl BinkVideo {
             } else {
                 m
             };
+            let (vm, vn) = (&vp.px[m * vp.w..][..cw], &vp.px[nb * vp.w..][..cw]);
+            let (um, un) = (&up.px[m * up.w..][..cw], &up.px[nb * up.w..][..cw]);
             for i in 0..cw {
-                vv[i] = 3 * vp.px[m * vp.w + i] as i32 + vp.px[nb * vp.w + i] as i32;
-                vu[i] = 3 * up.px[m * up.w + i] as i32 + up.px[nb * up.w + i] as i32;
+                vv[i + 1] = 3 * vm[i] as i32 + vn[i] as i32;
+                vu[i + 1] = 3 * um[i] as i32 + un[i] as i32;
             }
-            for x in 0..w {
-                let i = x >> 1;
-                let j = if x & 1 == 0 {
-                    i.saturating_sub(1)
-                } else {
-                    (i + 1).min(cw - 1)
-                };
-                let sv = (3 * vv[i] + vv[j]) * 8;
-                let su = (3 * vu[i] + vu[j]) * 8;
-                let yt = mulhi((yp.px[row * yp.w + x] as i32) << 7, ky);
-                let d = [[0, 4], [6, 2]][row & 1][x & 1];
-                let c = [
-                    mulhi(sv, kvr),
-                    mulhi(sv, kvg) + mulhi(su, kug),
-                    mulhi(su, kub),
-                ];
-                let o = row * pitch + x * 4;
-                for k in 0..3 {
-                    out[o + k] = ((yt + off[k] + d + c[k]) >> 3).clamp(0, 255) as u8;
-                }
-                out[o + 3] = 255;
+            // the edges repeat
+            (vv[0], vv[cw + 1], vu[0], vu[cw + 1]) = (vv[1], vv[cw], vu[1], vu[cw]);
+            let d = [[0, 4], [6, 2]][row & 1];
+            let ys = &yp.px[row * yp.w..][..w];
+            for (x, px) in line[..w * 4].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let i = (x >> 1) + 1;
+                let j = if x & 1 == 0 { i - 1 } else { i + 1 };
+                let sv = (3 * vv[i] + vv[j]) as usize;
+                let su = (3 * vu[i] + vu[j]) as usize;
+                let base = yt[ys[x] as usize] + d[x & 1];
+                px[0] = ((base + r0 + tvr[sv]) >> 3).clamp(0, 255) as u8;
+                px[1] = ((base + g0 + tvg[sv] + tug[su]) >> 3).clamp(0, 255) as u8;
+                px[2] = ((base + b0 + tub[su]) >> 3).clamp(0, 255) as u8;
+                px[3] = 255;
             }
         }
-        out
     }
 }

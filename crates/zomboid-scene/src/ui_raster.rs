@@ -37,6 +37,24 @@ impl ImageCache {
         }
     }
 
+    /// Sets the pixels of a TextureID filled by glTexImage2D (VideoTexture.RenderFrame): `w x h` RGBA, its UVs 0..1
+    /// over the whole image.
+    pub fn set_rgba(&mut self, path: &str, rgba: &[u8], w: usize, h: usize) {
+        let im = self.images.entry(path.to_string()).or_insert(None);
+        match im {
+            Some(i) if i.w == w && i.h == h => i.rgba.copy_from_slice(&rgba[..w * h * 4]),
+            _ => {
+                *im = Some(Image {
+                    rgba: rgba[..w * h * 4].to_vec(),
+                    w,
+                    h,
+                    whw: w,
+                    hhw: h,
+                })
+            }
+        }
+    }
+
     /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
     fn png_bytes(root: &std::path::Path, path: &str) -> Option<Vec<u8>> {
         let Some(rest) = path.strip_prefix("@pack@/") else {

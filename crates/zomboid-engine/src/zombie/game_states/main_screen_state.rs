@@ -1,13 +1,15 @@
 //! zombie.gameStates.MainScreenState: the main menu's game state. Ported: `render`'s background (the black quad, the
-//! lightning state machine, `Rand.Next(150)`, `renderOriginalBackground`) and its screen fader. The video background
-//! (`renderVideo`: VideoTexture over the Bink SDK) is not ported, so `renderVideo` is false here, as in the original
-//! when the video fails to open; with the original's default options the real menu shows the video instead.
+//! lightning state machine, `Rand.Next(150)`, `renderOriginalBackground`, `renderVideo` over the port's VideoTexture)
+//! and its screen fader.
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 use crate::java::JavaRandom;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::{PngSize, TextureRef};
+use crate::zombie::core::textures::video_texture::VideoTexture;
 use crate::zombie::ui::screen_fader::ScreenFader;
 
 /// The textures `renderOriginalBackground` draws, in its order (Title, Title2, Title3, Title4, then the lightning).
@@ -35,6 +37,10 @@ pub struct MainScreenState {
     pub light_off_count: f32,
     /// `screenFader` (null until the first render)
     pub screen_fader: Option<ScreenFader>,
+    /// `videoTex` (null until the first renderVideo)
+    pub video_tex: Option<Rc<RefCell<VideoTexture>>>,
+    /// VideoTexture.failedToLoad for this video: getOrCreate returns null again without trying
+    pub video_failed: bool,
 }
 
 /// What the background needs from the rest of the client for one frame.
@@ -50,6 +56,8 @@ pub struct BackgroundFrame<'a> {
     /// the game folder and Texture's PNGSize, for getWidth/getHeight of a texture not loaded yet
     pub root: &'a Path,
     pub png: &'a mut PngSize,
+    /// the host clock, for the video's frame pacing
+    pub now_ms: i64,
 }
 
 /// zombie.gameStates.MainScreenState.DrawTexture(Texture, int, int, int, int, float): `renderi(tex, x, y, w, h, 1, 1,
@@ -159,9 +167,40 @@ impl MainScreenState {
             self.light_off_count = 10.0;
         }
         let a = 1.0 - self.lightning_delta * 0.6;
-        // `!getOptionDoVideoEffects() || !renderVideo()`: renderVideo is false (no VideoTexture in the port)
-        let _ = f.do_video_effects;
-        self.render_original_background(sr, a, f);
+        if !f.do_video_effects || !self.render_video(sr, &f) {
+            self.render_original_background(sr, a, f);
+        }
+    }
+
+    /// zombie.gameStates.MainScreenState.renderVideo: `title_screen_background.bik` at 1920x1080, a new frame
+    /// (RenderFrame), drawn 16:9 centred on the screen.
+    fn render_video(&mut self, sr: &mut SpriteRenderer, f: &BackgroundFrame<'_>) -> bool {
+        if self.video_tex.is_none() && !self.video_failed {
+            self.video_tex =
+                VideoTexture::get_or_create(f.root, "title_screen_background.bik", 1920, 1080)
+                    .map(|v| Rc::new(RefCell::new(v)));
+            self.video_failed = self.video_tex.is_none();
+        }
+        let Some(v) = self.video_tex.clone() else {
+            return false;
+        };
+        if !v.borrow().is_valid() {
+            return false;
+        }
+        v.borrow_mut().render_frame(f.now_ms);
+        let scale = (f.screen_w as f32 / 16.0).min(f.screen_h as f32 / 9.0);
+        let (w, h) = ((scale * 16.0) as i32, (scale * 9.0) as i32);
+        let tex = v.borrow().texture.clone();
+        draw_texture(
+            sr,
+            Some(&tex),
+            (f.screen_w - w) / 2,
+            (f.screen_h - h) / 2,
+            w,
+            h,
+            1.0,
+        );
+        true
     }
 
     /// zombie.gameStates.MainScreenState.renderOriginalBackground
