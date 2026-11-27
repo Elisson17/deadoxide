@@ -1115,7 +1115,14 @@ impl<'a> Conv<'a> {
         }
         if let Some(s) = props.opt_float("ShininessExponent", false)? {
             add_float(out, "$mat.shininess", s);
-            let r = 1.0f32 - s.sqrt() / 10.0f32;
+            // `1.0f - (sqrt(shininess) / 10.0f)`: the game's Linux libassimp evaluates it in double (measured: the
+            // `fbxscene` oracle on Linux x86-64, BookHand.fbx shininess 1.9999999 -> 0.8585786, f32 gives 0.8585787);
+            // the f32 form was measured on macOS. Windows: UNKNOWN.
+            let r = if cfg!(target_os = "linux") {
+                (1.0f64 - f64::from(s).sqrt() / 10.0) as f32
+            } else {
+                1.0f32 - s.sqrt() / 10.0f32
+            };
             add_float(out, "$mat.roughnessFactor", r);
         }
         let mut opacity = 1.0f32;

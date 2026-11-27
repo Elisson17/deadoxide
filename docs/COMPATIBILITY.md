@@ -25,7 +25,33 @@ hashed: `tiledefs`, `lotpack`, `collide`, `entitysprites`, `specialcollide`, `do
   (`metagrid`, `chunkobjects`, `erosion`, `zombie`, `actioncontext`, `zombieai`, `path*`, `zombiehit`, `clothingitems`,
   `outfitrandom`, `luacompile`, `luastring`, `luaos`, `fdlibm`, `mods`, `erosionini`, `mapver`, `txtmodels`, the model and
   animation scenes, `inventory`, `fmod*`, `glb*`; `radio` fails in pz-dump): not read yet.
-Linux: no hash yet (`sh tools/oracle.sh <case>` there makes them).
+Linux (2026-11-27, Ubuntu x86-64, Steam install, JDK 25.0.5 for the probes, the game's `jre64` (25.0.1) as `PZ_JRE`, rustc
+1.98.1, `sh tools/oracle.sh` with no argument): 65 cases identical and hashed: `tiledefs`, `fonts`, `lotheaders`, `lotpack`,
+`metagrid`, `chunkobjects`, `collide`, `entitysprites`, `specialcollide`, `basements`, `climate`, `erosion`, `zombie`,
+`actioncontext`, `zombieai`, `pathfind`, `pathgraph`, `pathsearch`, `zombiehit`, `clothingitems`, `outfitrandom`, `animsets`,
+`luacompile`, `luavm`, `luastring`, `luaos`, `javachars`, `translator`, `luaload`, `luaserver`, `luaclient`, `luaboot`,
+`luagame` (340482), `menudraw` (445), `loot`, `doortoggle`, `los`, `losdoors`, `stairs`, `items`, `recipes`, `vehicles`, `xui`,
+`mods`, `sounds`, `erosionini`, `mapver`, `txtmodels`, `xscene`, `animscene`, `xmodelscene`, `xmodels`, `animclips`, `body`,
+`inventory`, `fmodbanks`, `fmodstrings`, `fmodevents`, `fmodsamples`, the five `glb*`, `scriptparser`. The machine runs in
+pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`$LOC` in `tools/oracle.sh`; before, `items`, `recipes`,
+`xui` and `inventory` printed Portuguese names). Not hashed on Linux:
+- No input on this machine (the author's save `profile/Saves/Sandbox/2026-11-07_22-34-13` is not here): `sandbox`,
+  `worlddictionary`, `chunksave`, `mapmeta`, `mapzone`, `zoneoutlines`, `zonetriangles`, `animalzones`, `gametime`,
+  `moddata`, `outfits`, `gos`, `savemeta`, `visited`, `isoregion`, `invbytes`. `SaveMetaProbe` emptied the committed
+  `tests/savemeta_crafted` before failing on the missing save; it now checks the save first.
+- `fdlibm`: `tan`, `exp`, `log`, `log10`, `pow`, `tanh` differ in the last bit (102 to 350 inputs each). On x86-64 HotSpot,
+  `Math.tan/exp/log/log10/pow` are intrinsics (Intel libm stubs), not fdlibm, so the game's own JRE gives these values on
+  this platform; the port follows fdlibm (measured on macOS arm64). Not ported: the x86-64 stubs. UNKNOWN for `tanh`.
+- `fbx*` (the game's native Linux `libassimp`): `$mat.roughnessFactor` is computed in double on Linux (fixed, see
+  `fbx/converter.rs`; BookHand.fbx 0.8585786); left: 4 `channels` digests (`fbxscene`, `fbxmodelscene`, `fbxanimscene`)
+  and 8 to 11 `keyframes` digests (`fbxmodels`, `fbxanims`), rotation keys 1 ULP off (e.g. ModernCarWithDoors_Martin.fbx
+  `r 52.0 0.6532814 -0.6532815 0.27059814 -0.2705981`, port `0.65328133 -0.6532816 0.27059817`). Likely the order of the
+  sums in the compiled `GetRotationMatrix` (the port follows the macOS binary, `mul_in_library_order`): UNKNOWN until the
+  Linux library is read.
+- `radio`: fails in pz-dump (as on Windows).
+`cargo test --release --workspace --no-fail-fast`: all pass (oracle_hashes over the 65 Linux hashes); with `--ignored`, the
+real-content tests of `zomboid-lua` (6 of 7) and `zomboid-scene` (5 of 5) pass, `isolated_original_save_matches_java_load`
+fails for want of the isolated save.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
