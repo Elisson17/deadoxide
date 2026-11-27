@@ -1,8 +1,10 @@
 //! Rasterizes one frame of the ported sprite renderer (zomboid_engine::zombie::core::sprite_renderer) into RGBA, as
 //! the original's GL does for UI sprites: each glDraw an axis-aligned quad, its texture sampled at the pixel centres
 //! (nearest texel of the power-of-two TextureID its UVs refer to: UI quads are drawn 1:1, so nearest and linear
-//! agree), times the vertex colour (ABGR), blended with glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) on black.
-//! The GL state entries are the ones the UI frame sets once and are not interpreted. Checked against the real game:
+//! agree), times the vertex colour (ABGR), blended on black with the colour factors of the last glBlendFuncSeparate
+//! entry (GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA; GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA before any) and
+//! glEnable/glDisable(GL_BLEND). Every sprite of these frames has the TransparentStyle, whose setupState runs once, so
+//! the entries decide the blending (zombie.core.SpriteRenderer.RingBuffer's render). Checked against the real game:
 //! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). PLACEHOLDER for anything else the
 //! renderer queues (rotated quads, stencils, other blend modes).
 use std::collections::HashMap;
@@ -86,10 +88,30 @@ pub fn rasterize(
     cache: &mut ImageCache,
 ) -> Vec<u8> {
     let mut fb = vec![0f32; width * height * 3];
+    let (mut src, mut dst, mut blend) = (770, 771, true);
     for d in &state.sprite[..state.num_sprites] {
-        if d.r#type != Type::GlDraw {
-            continue;
+        match d.r#type {
+            Type::GlBlendFuncSeparate => {
+                (src, dst) = (d.a, d.b);
+                continue;
+            }
+            Type::GlEnable | Type::GlDisable if d.a == 3042 => {
+                blend = d.r#type == Type::GlEnable;
+                continue;
+            }
+            Type::GlDraw => {}
+            _ => continue,
         }
+        // the colour factor of a GL constant for this pixel's source alpha (PLACEHOLDER: other factors as SRC_ALPHA /
+        // ONE_MINUS_SRC_ALPHA)
+        let factor = |f: i32, sa: f32, is_src: bool| match f {
+            0 => 0.0,
+            1 => 1.0,
+            770 => sa,
+            771 => 1.0 - sa,
+            _ if is_src => sa,
+            _ => 1.0 - sa,
+        };
         let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
         if qw <= 0.0 || qh <= 0.0 {
             continue;
@@ -129,8 +151,13 @@ pub fn rasterize(
                     }
                 }
                 let k = (py * width + px) * 3;
+                let (fs, fd) = if blend {
+                    (factor(src, c[3], true), factor(dst, c[3], false))
+                } else {
+                    (1.0, 0.0)
+                };
                 for i in 0..3 {
-                    fb[k + i] = c[i] * c[3] + fb[k + i] * (1.0 - c[3]);
+                    fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
                 }
             }
         }

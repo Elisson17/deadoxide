@@ -51,6 +51,8 @@ pub struct MenuSession {
     preview: bool,
     /// System.currentTimeMillis() at boot; `mouse` moves the clock on by the host's elapsed time.
     clock_ms: i64,
+    /// The MainScreenState's render fields (its background and screen fader)
+    pub main_screen_state: crate::zombie::game_states::main_screen_state::MainScreenState,
 }
 
 impl MenuSession {
@@ -81,6 +83,7 @@ impl MenuSession {
             main_screen: false,
             preview,
             clock_ms,
+            main_screen_state: Default::default(),
         };
         s.lm.statics
             .state
@@ -127,6 +130,62 @@ impl MenuSession {
         if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
+        Ok(())
+    }
+
+    /// zombie.gameStates.MainScreenState.render: the background, UIManager.render, the screen fader
+    /// (zombie::game_states::main_screen_state).
+    fn main_screen_render(
+        &mut self,
+        env: &crate::se::krka::kahlua::vm::object::TableRef,
+    ) -> Result<(), String> {
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        use crate::zombie::game_states::main_screen_state::{BackgroundFrame, BACKGROUND};
+        let s = self.lm.statics.clone();
+        let client = s
+            .state
+            .client
+            .borrow()
+            .clone()
+            .ok_or("MainScreenState.render: no client")?;
+        let multiplier = match super::exposed_methods::singleton(
+            &s,
+            super::exposer::class_named("zombie.GameTime"),
+        ) {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_game_time::GameTimeObject>()
+                .map_or(1.0, |g| g.0.borrow().get_multiplier()),
+            _ => 1.0,
+        };
+        {
+            let mut textures = client.textures.borrow_mut();
+            let tex = BACKGROUND.map(|n| textures.get_shared_texture(&client.fs, Some(n)));
+            let root = textures.root().to_path_buf();
+            let frame = BackgroundFrame {
+                screen_w: CORE_WIDTH,
+                screen_h: CORE_HEIGHT,
+                multiplier,
+                do_video_effects: true,
+                textures: tex,
+                root: &root,
+                png: &mut textures.png_size,
+            };
+            self.main_screen_state.render_before_ui(
+                &mut s.state.sprite_renderer.borrow_mut(),
+                &mut client.rand_standard.borrow_mut(),
+                frame,
+            );
+        }
+        super::exposed_ui::ui_manager_render(&s, env, &mut self.lm.thread)
+            .map_err(|e| format!("UIManager.render: {e:?}"))?;
+        let now = s.platform.current_time_millis.get();
+        self.main_screen_state.render_after_ui(
+            &mut s.state.sprite_renderer.borrow_mut(),
+            CORE_WIDTH,
+            CORE_HEIGHT,
+            now,
+        );
         Ok(())
     }
 
@@ -238,8 +297,13 @@ impl MenuSession {
             .sprite_renderer
             .borrow_mut()
             .pre_populating();
-        super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
-            .map_err(|e| format!("UIManager.render: {e:?}"))?;
+        if self.main_screen {
+            self.main_screen_render(&env)?;
+        } else {
+            // TermsOfServiceState.render: UIManager.render
+            super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
+                .map_err(|e| format!("UIManager.render: {e:?}"))?;
+        }
         Ok(std::cell::Ref::map(
             self.lm.statics.state.sprite_renderer.borrow(),
             |sr| &sr.populating.main,

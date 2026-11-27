@@ -90,6 +90,21 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints each frame's size and FNV-1a
   digest (frame 0 `9cbf79338c971fb4`, frame 1 `aa43672a8dffb28f`), optionally the raw RGBA of one frame. Not ported: the
   decoder (no `pz-dump` side yet).
+- The background (2026-11-27, port only): `zombie::game_states::main_screen_state` ports MainScreenState.render around
+  UIManager.render (glBlendFunc(770, 771), the black screen quad, glBlendFunc(770, 770), renderBackground with its
+  lightning state machine and `Rand.Next(150)` on RandStandard, renderOriginalBackground's Title*.png and the additive
+  (770, 1) Title_lightning*.png, then the ScreenFader started from black: `zombie::ui::screen_fader`, 350 ms of
+  System.currentTimeMillis). `ui_raster` now follows the frame's glBlendFuncSeparate and GL_BLEND entries (every sprite
+  has the TransparentStyle, set up once). Seen: `screenshots/port_menu_after_accept.png` (Title art, logo, buttons).
+  The terms frame still differs from `screenshots/game_tos_1280x720.png` in the same 386 pixels by 1 level. NOT
+  compared with the original's background (needs a 1280x720 capture with `doVideoEffects=false`): UNKNOWN. Not
+  ported: lightningTime (nothing reads it), drawReloadingLua, ActiveMods.renderUI, JoypadManager.renderUI.
+- MISSING (deferred by the user on 2026-11-27): the menu's Bink video. The port has no VideoTexture, so
+  MainScreenState.renderVideo is false and the original's own fallback `renderOriginalBackground` (Title*.png and
+  lightning) is drawn: the original shows that only when the video fails to open or `doVideoEffects` is off, so with
+  default options the real menu differs from the port here. Ways back, not started: our own decoder (notes below; large),
+  or calling the player's own `libBink2x64.so` (`bink2w64.dll` on Windows) through FFI, byte-exact by construction but
+  needing an exception to the no-`unsafe` rule in a small crate.
 - Bink decoder plan (user's decision, 2026-11-27): our own Rust code; the algorithms the public description lacks (DCT
   coefficients, residue, IDCT, quantisers, the 16 Huffman trees, bundle sizes: MultimediaWiki marks them TODO or omits
   them) are read from the SDK with REA/Ghidra; the SDK's fixed tables are read at run time from the player's own
