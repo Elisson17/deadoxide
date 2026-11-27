@@ -83,6 +83,13 @@ on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-noste
   (no capture yet): UNKNOWN whether position, size and fade match. Not ported: the background (MainScreenState.render:
   the Bink video `title_screen_background.bik`, or `renderOriginalBackground`'s Title*.png with lightning when the
   video is not valid or `doVideoEffects` is off), the screen fader, OnFETick.
+- The menu video (2026-11-27, measured): `media/videos/title_screen_background.bik` is Bink 1 revision `i` (`BIKi`),
+  1920x1080, 1800 frames, 60/1 fps, no audio track, 87 MB. The game decodes it with RAD's SDK (`natives/libBink2x64.so`)
+  through its JNI bridge `libbink64.so` (VideoTexture's natives); `getCurrentFrameData` is RGBA, 8294400 bytes a frame.
+  `tests/original_probe/BinkProbe.java` runs those natives headless (the VideoTexture allocated without its
+  constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints each frame's size and FNV-1a
+  digest (frame 0 `9cbf79338c971fb4`, frame 1 `aa43672a8dffb28f`), optionally the raw RGBA of one frame. Not ported: the
+  decoder (no `pz-dump` side yet).
 
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 
