@@ -62,9 +62,10 @@ fn transition_method(name: &str) -> Option<Imp> {
             with_fade(cf, |t| t.init(d, out))?;
             Ok(0)
         },
-        "update" => |_, _, cf, n| {
+        "update" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            with_fade(cf, UITransition::update)?;
+            let clock = ui_manager(s).borrow().transition_clock;
+            with_fade(cf, |t| t.update(clock))?;
             Ok(0)
         },
         "fraction" => |_, _, cf, n| {
@@ -395,6 +396,18 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.ui.UIManager", "getSpeedControls") => |_, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, Object::Nil)
+        },
+        // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
+        ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ms = ui_manager(s).borrow().ui_render_interval_ms;
+            ret(cf, Object::Number(ms as f64))
+        },
+        // zombie.ui.UIManager.getSecondsSinceLastRender: `uiRenderIntervalMS / 1000.0`
+        ("zombie.ui.UIManager", "getSecondsSinceLastRender") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ms = ui_manager(s).borrow().ui_render_interval_ms;
+            ret(cf, Object::Number(ms as f64 / 1000.0))
         },
         ("zombie.ui.UIManager", "isShowPausedMessage") => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -1472,11 +1485,21 @@ pub fn ui_manager_render(
     thread: &mut KahluaThread,
 ) -> Result<(), Fail> {
     {
+        // `currentTimeMS = System.currentTimeMillis()`, the interval capped at 1 s
+        let now = s.platform.current_time_millis.get();
+        let mut m = ui_manager(s).borrow_mut();
+        m.ui_render_interval_ms = (now - m.ui_render_time_ms).min(1000);
+        m.ui_render_time_ms = now;
+    }
+    {
         let mut sr = s.state.sprite_renderer.borrow_mut();
         sr.indie_enable_blend();
         sr.indie_gl_blend_func(770, 771);
         sr.indie_disable_depth_test();
     }
+    // UITransition.UpdateAll
+    let now = s.platform.current_time_millis.get();
+    ui_manager(s).borrow_mut().transition_clock.update_all(now);
     s.events
         .trigger_event("OnPreUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;

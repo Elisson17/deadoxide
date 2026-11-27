@@ -142,6 +142,8 @@ fn main() {
         Some("luagame") if a.len() >= 4 => luagame(Path::new(&a[2]), &a[3], &a[4..]),
         Some("menudraw") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], false),
         Some("menudraw-ready") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], true),
+        Some("menuinput") if a.len() >= 4 => menuinput(Path::new(&a[2]), &a[3], &a[4..]),
+        Some("bink") if a.len() == 5 => bink(Path::new(&a[2]), &a[3], &a[4]),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         Some("mapzone") if a.len() == 4 => {
             mapzone(Path::new(&a[2]), Path::new(&a[3]), false, false)
@@ -166,6 +168,40 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// The menu video decoded by the port (pairs with BinkProbe.java): per frame the RGBA buffer
+/// `BinkVideo::GetCurrentFrame` hands VideoTexture, its size and FNV-1a 64 digest, and `isEndOfVideo` after the
+/// frame (true on the last one). The SDK tables come from the player's `natives/libbink64.so`.
+pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
+    use zomboid_engine::native::bink::video::{BinkTables, BinkVideo};
+    use zomboid_engine::native::bink::BinkFile;
+    let read =
+        |p: std::path::PathBuf| std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
+    let lib = read(root.join("natives/libbink64.so"))?;
+    let b = read(root.join(video))?;
+    let f = BinkFile::parse(&b)?;
+    let n: usize = frames.parse().map_err(|e| format!("frames: {e}"))?;
+    let mut v = BinkVideo::new(
+        BinkTables::from_sdk(&lib)?,
+        f.header.width as usize,
+        f.header.height as usize,
+    );
+    let mut out = String::from("open 1\n");
+    // past the last frame BinkNextFrame goes back to frame 0 (measured: frames 1800-1802 equal 0-2)
+    for (i, p) in f.frames.iter().cycle().take(n).enumerate() {
+        let pkt = b
+            .get(p.offset as usize..(p.offset + p.len) as usize)
+            .ok_or("bink: packet past the file")?;
+        v.decode_frame(pkt).map_err(|e| format!("frame {i}: {e}"))?;
+        let px = v.rgba();
+        let h = px.iter().fold(0xcbf29ce484222325u64, |h, &x| {
+            (h ^ x as u64).wrapping_mul(0x100000001b3)
+        });
+        let end = (i + 1) % f.frames.len() == 0;
+        let _ = writeln!(out, "frame {i} size={} fnv={h:016x} end={end}", px.len());
+    }
+    Ok(out)
 }
 
 /// The meta grid as a loaded save has it (pairs with MapMetaProbe.java): `IsoMetaGrid.Create`, the save's basements
@@ -12151,7 +12187,48 @@ pub fn menudraw(
         dirs,
         true,
         Some(std::rc::Rc::new(startup)),
-        Some(ready),
+        Some(MenuFrame::Draw { ready }),
+    )
+}
+
+/// What luaload_after does after luagame's boot events: MenuDrawProbe's one frame, or MenuInputProbe's script.
+#[derive(Clone, Copy)]
+enum MenuFrame {
+    Draw { ready: bool },
+    Input,
+}
+
+/// MenuInputProbe.SCRIPT: x, y, left button (UI pixels), the one key held (LWJGL code, 0: none), one frame each.
+const MENUINPUT_SCRIPT: [(i32, i32, bool, usize); 14] = [
+    (0, 0, false, 0),
+    (609, 506, false, 0),
+    (609, 506, true, 0),
+    (609, 506, false, 0),
+    (609, 506, false, 0),
+    (170, 381, false, 0),
+    (170, 381, false, 0),
+    (182, 655, false, 0),
+    (182, 655, true, 0),
+    (182, 655, false, 0),
+    (182, 655, false, 0),
+    (182, 655, false, 1),
+    (182, 655, false, 0),
+    (182, 655, false, 0),
+];
+
+/// MenuInputProbe on the port: luagame's startup, cut and boot events, then MENUINPUT_SCRIPT through
+/// GameKeyboard.update and UIManager.update (with its 100 ms tick, the probe's frames being 1100 ms apart), prePopulating and UIManager.render,
+/// System.currentTimeMillis moving on 1100 ms a frame; the sprite counts per frame and the last frame's sprites.
+pub fn menuinput(root: &Path, cache_dir: &str, dirs: &[String]) -> Result<String, String> {
+    use zomboid_engine::zombie::game_window::ClientStartup;
+    let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+    luaload_after(
+        root,
+        cache_dir,
+        dirs,
+        true,
+        Some(std::rc::Rc::new(startup)),
+        Some(MenuFrame::Input),
     )
 }
 
@@ -12772,7 +12849,7 @@ fn luaload_after(
     dirs: &[String],
     boot: bool,
     startup: Option<std::rc::Rc<zomboid_engine::zombie::game_window::ClientStartup>>,
-    frame: Option<bool>,
+    frame: Option<MenuFrame>,
 ) -> Result<String, String> {
     use std::collections::{HashMap, HashSet};
     use std::rc::Rc;
@@ -12997,7 +13074,56 @@ fn luaload_after(
     } else {
         None
     };
-    if let Some(ready) = frame {
+    if let Some(MenuFrame::Input) = frame {
+        let env = lm.env.clone();
+        let mut sb = String::new();
+        // any wall clock far from 0 (the Java probe's is the machine's); only the 1100 ms steps matter
+        let mut now: i64 = 1_800_000_000_000;
+        for (i, &(x, y, left, key)) in MENUINPUT_SCRIPT.iter().enumerate() {
+            lm.platform.current_time_millis.set(now);
+            let mut down = [false; 8];
+            down[0] = left;
+            lm.statics.state.mouse.borrow_mut().set(x, y, down, now);
+            let keys: &[usize] = if key != 0 { &[key] } else { &[] };
+            lm.statics.state.keyboard.borrow_mut().set_state(keys);
+            zomboid_engine::zombie::lua::ui_input::game_keyboard_update(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+            )
+            .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
+            zomboid_engine::zombie::lua::ui_input::ui_manager_update(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+                true,
+            )
+            .map_err(|e| format!("UIManager.update: {e:?}"))?;
+            lm.statics
+                .state
+                .sprite_renderer
+                .borrow_mut()
+                .pre_populating();
+            zomboid_engine::zombie::lua::exposed_ui::ui_manager_render(
+                &lm.statics,
+                &env,
+                &mut lm.thread,
+            )
+            .map_err(|e| format!("UIManager.render: {e:?}"))?;
+            let sr = lm.statics.state.sprite_renderer.borrow();
+            let _ = writeln!(
+                sb,
+                "FRAME {i} {} {}",
+                sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites
+            );
+            now += 1100;
+        }
+        let sr = lm.statics.state.sprite_renderer.borrow();
+        menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
+        menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+        return Ok(sb);
+    }
+    if let Some(MenuFrame::Draw { ready }) = frame {
         if ready {
             if let Some(c) = lm.statics.state.client.borrow().as_ref() {
                 c.textures.borrow_mut().finish_loading();

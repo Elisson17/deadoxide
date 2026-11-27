@@ -100,6 +100,9 @@ pub struct JavaStatics {
     /// ZomboidFileSystem.getCacheDir(): the folder the host gave (`-cachedir=`, the probe's setCacheDir); `None`
     /// until it is set.
     pub cache_dir: RefCell<Option<String>>,
+    /// zombie.gameStates.MainScreenState.instance: null until MainScreenState.enter runs (the windowed client's
+    /// `MenuSession`; the oracles' probes never enter it).
+    pub main_screen_state: RefCell<Object>,
 }
 
 impl JavaStatics {
@@ -119,6 +122,7 @@ impl JavaStatics {
             state: Default::default(),
             debug: false,
             cache_dir: RefCell::new(None),
+            main_screen_state: RefCell::new(Object::Nil),
         })
     }
 

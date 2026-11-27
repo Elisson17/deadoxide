@@ -18,6 +18,11 @@ pub struct UIManager {
     /// `lastMouseX`, `lastMouseY`
     pub last_mouse_x: i32,
     pub last_mouse_y: i32,
+    /// `uiRenderTimeMS`, `uiRenderIntervalMS` (set by render from System.currentTimeMillis)
+    pub ui_render_time_ms: i64,
+    pub ui_render_interval_ms: i64,
+    /// UITransition's clock statics (UpdateAll runs inside render)
+    pub transition_clock: super::ui_transition::TransitionClock,
     // `toTop` is public: it is the ArrayList the exposer published as `UIManager.toTop` (see exposed_ui's
     // bringToTop).
 }
@@ -31,6 +36,9 @@ impl Default for UIManager {
             show_paused_message: true,
             last_mouse_x: 0,
             last_mouse_y: 0,
+            ui_render_time_ms: 0,
+            ui_render_interval_ms: 0,
+            transition_clock: Default::default(),
         }
     }
 }

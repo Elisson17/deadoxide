@@ -10,7 +10,7 @@ VF_SHA=a615d07ddbbcd489369674f40e42df639c32be95410890b38f173d5c1e2ea39c
 VF=target/tools/vineflower.jar
 
 want=$(node -e 'console.log(require("./reference.lock.json").jar_sha256.toLowerCase())') || exit 2
-have=$(shasum -a 256 "$JAR" | cut -d' ' -f1)
+have=$(sha256sum "$JAR" | cut -d' ' -f1)
 if [ "$want" != "$have" ]; then
   echo "jar sha256 $have differs from reference.lock.json ($want): findings do not carry across builds" >&2
   exit 1
@@ -20,7 +20,7 @@ mkdir -p target/tools
 if [ ! -f "$VF" ]; then
   curl -sSfL -o "$VF" "https://repo1.maven.org/maven2/org/vineflower/vineflower/$VF_VER/vineflower-$VF_VER.jar" || exit 1
 fi
-[ "$(shasum -a 256 "$VF" | cut -d' ' -f1)" = "$VF_SHA" ] || { echo "vineflower checksum mismatch" >&2; exit 1; }
+[ "$(sha256sum "$VF" | cut -d' ' -f1)" = "$VF_SHA" ] || { echo "vineflower checksum mismatch" >&2; exit 1; }
 
 rm -rf target/pzclasses decompiled
 mkdir -p target/pzclasses decompiled

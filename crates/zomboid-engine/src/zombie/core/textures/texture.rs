@@ -31,6 +31,20 @@ pub struct SubTexture {
     pub pack_name: String,
     pub page_name: String,
     pub info: SubTextureInfo,
+    /// The page image's size (its PNG's IHDR), what the page's TextureID has once loaded; 0 when unreadable
+    pub page_width: i32,
+    pub page_height: i32,
+}
+
+/// The width and height of a PNG's IHDR chunk from its first 24 bytes (0 by 0 when it is not one).
+fn png_header_size(b: &[u8; 24]) -> (i32, i32) {
+    if b[..8] != [0x89, b'P', b'N', b'G', 13, 10, 26, 10] || &b[12..16] != b"IHDR" {
+        return (0, 0);
+    }
+    (
+        i32::from_be_bytes([b[16], b[17], b[18], b[19]]),
+        i32::from_be_bytes([b[20], b[21], b[22], b[23]]),
+    )
 }
 
 /// The `.pack` reader of TexturePackDevice with TexturePackPage's static `readInt`/`readIntByte` registers
@@ -156,15 +170,35 @@ pub fn texture_pack_sub_textures(
                 name,
             });
         }
-        if version == 0 {
-            while input.read_int_byte()? != -559038737 {}
-        } else {
-            let id = input.read_int()?;
+        // the page's PNG follows (the port reads its header for the size the render thread's load gives)
+        let mut head = [0u8; 24];
+        let (page_width, page_height) = if version == 0 {
             input
                 .input
-                .seek_relative(i64::from(id))
+                .read_exact(&mut head)
                 .map_err(|e| e.to_string())?;
-        }
+            while input.read_int_byte()? != -559038737 {}
+            png_header_size(&head)
+        } else {
+            let id = input.read_int()?;
+            if id >= 24 {
+                input
+                    .input
+                    .read_exact(&mut head)
+                    .map_err(|e| e.to_string())?;
+                input
+                    .input
+                    .seek_relative(i64::from(id) - 24)
+                    .map_err(|e| e.to_string())?;
+                png_header_size(&head)
+            } else {
+                input
+                    .input
+                    .seek_relative(i64::from(id))
+                    .map_err(|e| e.to_string())?;
+                (0, 0)
+            }
+        };
         for info in sub {
             submap.insert(
                 info.name.clone(),
@@ -172,6 +206,8 @@ pub fn texture_pack_sub_textures(
                     pack_name: pack_name.to_string(),
                     page_name: page_name.clone(),
                     info,
+                    page_width,
+                    page_height,
                 },
             );
         }
@@ -347,6 +383,8 @@ pub struct Textures {
     root: PathBuf,
     /// GameWindow.texturePacks
     texture_packs: Vec<TexturePack>,
+    /// The pack pages' image sizes, by TextureID path ("@pack@/<pack>/<page>")
+    page_sizes: HashMap<String, (i32, i32)>,
     /// GameWindow.texturePackTextures
     pub texture_pack_textures: HashMap<String, SubTexture>,
     /// Texture.s_sharedTextureTable
@@ -368,6 +406,7 @@ impl Textures {
         Textures {
             root: root.to_path_buf(),
             texture_packs: Vec::new(),
+            page_sizes: HashMap::new(),
             texture_pack_textures: HashMap::new(),
             shared: HashMap::new(),
             null_textures: HashSet::new(),
@@ -428,8 +467,8 @@ impl Textures {
     /// What the render thread's TextureAssetManager does for every file texture asked for so far before the frame a
     /// host draws: the image loads (ImageData: its size, widthHw/heightHw the smallest encompassing powers of two),
     /// then Texture.onBeforeReady (an unsplit texture takes the image's size, xEnd/yEnd its share of the power of
-    /// two) and READY. A missing or unreadable file stays not ready. Pack sub-textures are not loaded yet (they stay
-    /// not ready). Nothing calls this without a renderer.
+    /// two) and READY. A missing or unreadable file stays not ready. A pack sub-texture takes its page's size (read
+    /// with the pack index) and its region. Nothing calls this without a renderer.
     pub fn finish_loading(&mut self) {
         let root = self.root.clone();
         for t in self
@@ -439,7 +478,40 @@ impl Textures {
             .chain(self.bucket.values())
         {
             let mut t = t.borrow_mut();
-            if t.ready || t.split_x != -1 || t.data_path.starts_with("@pack@/") {
+            if t.ready {
+                continue;
+            }
+            if t.data_path.starts_with("@pack@/") {
+                // Texture.onBeforeReady of a pack sub-texture: setRegion(splitX, splitY, splitW, splitH) on the
+                // page's power-of-two size
+                let Some(&(w, h)) = self.page_sizes.get(&t.data_path) else {
+                    continue;
+                };
+                if w <= 0 || h <= 0 || t.split_x == -1 {
+                    continue;
+                }
+                t.width_hw = smallest_encompassing_power_of_two(w);
+                t.height_hw = smallest_encompassing_power_of_two(h);
+                let (x, y, mut sw, mut sh) = (t.split_x, t.split_y, t.split_w, t.split_h);
+                if x >= 0 && x <= t.width_hw && y >= 0 && y <= t.height_hw && sw > 0 && sh > 0 {
+                    if sw + x > t.width_hw {
+                        sw = t.width_hw - x;
+                    }
+                    // `height > getHeightHW()` (not `height + y`), as in the original
+                    if sh > t.height_hw {
+                        sh = t.height_hw - y;
+                    }
+                    t.x_start = x as f32 / t.width_hw as f32;
+                    t.y_start = y as f32 / t.height_hw as f32;
+                    t.x_end = (x + sw) as f32 / t.width_hw as f32;
+                    t.y_end = (y + sh) as f32 / t.height_hw as f32;
+                    t.width = sw;
+                    t.height = sh;
+                }
+                t.ready = true;
+                continue;
+            }
+            if t.split_x != -1 {
                 continue;
             }
             let mut png = PngSize::default();
@@ -464,6 +536,12 @@ impl Textures {
         let file_name = fs.get_string_or(&path).to_string();
         let textures =
             texture_pack_sub_textures(pack, &self.root.join(file_name)).unwrap_or_default();
+        for s in textures.values() {
+            self.page_sizes.insert(
+                format!("@pack@/{}/{}", s.pack_name, s.page_name),
+                (s.page_width, s.page_height),
+            );
+        }
         self.texture_packs.push(TexturePack { textures });
     }
 

@@ -1,9 +1,12 @@
 ## Golden hashes per platform (2026-11-26)
 
-`tools/oracle.sh` writes `tests/golden/engine/<case>.<os>.sha256` (`windows` under Git Bash, `linux`, `macos`) and
+`tools/oracle.sh` writes `tests/golden/engine/<case>.<os>.sha256` (`windows` under Git Bash, `linux`) and
 `crates/zomboid-engine/tests/oracle_hashes.rs` reads the current platform's, skipping a case without one (`SKIPPED <case>:
 no <os> golden hash yet`): the outputs differ by platform (path separators, the class of a `Path`). The 89 earlier
-hashes, all measured on macOS, are kept as `<case>.macos.sha256`. `luagame` and `menudraw` hold the path of their scratch
+hashes, all measured on macOS, were dropped on 2026-11-27 (macOS is no longer a target; the measurements below that say
+"macOS" record where a fact was measured, not a supported platform); the Linux ones are UNKNOWN until `sh tools/oracle.sh`
+runs on a Linux install. `tools/oracle.sh` defaults to the Linux Steam layout (`$ROOT/jre64/bin/java`, `$ROOT/natives`)
+and passes `--enable-final-field-mutation` only to a java that accepts it (JDK 26+). `luagame` and `menudraw` hold the path of their scratch
 cache dir (the server settings label), so their test runs pz-dump on `tools/oracle.sh`'s own folder,
 `<repo>/target/oracle/pz-oracle-<case>`, made fresh (checked: a fresh folder gives the probe's output byte for byte); their
 hash holds for this checkout's location only.
@@ -22,16 +25,196 @@ hashed: `tiledefs`, `lotpack`, `collide`, `entitysprites`, `specialcollide`, `do
   (`metagrid`, `chunkobjects`, `erosion`, `zombie`, `actioncontext`, `zombieai`, `path*`, `zombiehit`, `clothingitems`,
   `outfitrandom`, `luacompile`, `luastring`, `luaos`, `fdlibm`, `mods`, `erosionini`, `mapver`, `txtmodels`, the model and
   animation scenes, `inventory`, `fmod*`, `glb*`; `radio` fails in pz-dump): not read yet.
-Linux: no hash yet (`sh tools/oracle.sh <case>` there makes them).
+Linux (2026-11-27, Ubuntu x86-64, Steam install, JDK 25.0.5 for the probes, the game's `jre64` (25.0.1) as `PZ_JRE`, rustc
+1.98.1, `sh tools/oracle.sh` with no argument): 65 cases identical and hashed: `tiledefs`, `fonts`, `lotheaders`, `lotpack`,
+`metagrid`, `chunkobjects`, `collide`, `entitysprites`, `specialcollide`, `basements`, `climate`, `erosion`, `zombie`,
+`actioncontext`, `zombieai`, `pathfind`, `pathgraph`, `pathsearch`, `zombiehit`, `clothingitems`, `outfitrandom`, `animsets`,
+`luacompile`, `luavm`, `luastring`, `luaos`, `javachars`, `translator`, `luaload`, `luaserver`, `luaclient`, `luaboot`,
+`luagame` (340482), `menudraw` (445), `loot`, `doortoggle`, `los`, `losdoors`, `stairs`, `items`, `recipes`, `vehicles`, `xui`,
+`mods`, `sounds`, `erosionini`, `mapver`, `txtmodels`, `xscene`, `animscene`, `xmodelscene`, `xmodels`, `animclips`, `body`,
+`inventory`, `fmodbanks`, `fmodstrings`, `fmodevents`, `fmodsamples`, the five `glb*`, `scriptparser`. The machine runs in
+pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`$LOC` in `tools/oracle.sh`; before, `items`, `recipes`,
+`xui` and `inventory` printed Portuguese names). Not hashed on Linux:
+- No input on this machine (the author's save `profile/Saves/Sandbox/2026-11-07_22-34-13` is not here): `sandbox`,
+  `worlddictionary`, `chunksave`, `mapmeta`, `mapzone`, `zoneoutlines`, `zonetriangles`, `animalzones`, `gametime`,
+  `moddata`, `outfits`, `gos`, `savemeta`, `visited`, `isoregion`, `invbytes`. `SaveMetaProbe` emptied the committed
+  `tests/savemeta_crafted` before failing on the missing save; it now checks the save first.
+- `fdlibm`: `tan`, `exp`, `log`, `log10`, `pow`, `tanh` differ in the last bit (102 to 350 inputs each). On x86-64 HotSpot,
+  `Math.tan/exp/log/log10/pow` are intrinsics (Intel libm stubs), not fdlibm, so the game's own JRE gives these values on
+  this platform; the port follows fdlibm (measured on macOS arm64). Not ported: the x86-64 stubs. UNKNOWN for `tanh`.
+- `fbx*` (the game's native Linux `libassimp`): `$mat.roughnessFactor` is computed in double on Linux (fixed, see
+  `fbx/converter.rs`; BookHand.fbx 0.8585786); left: 4 `channels` digests (`fbxscene`, `fbxmodelscene`, `fbxanimscene`)
+  and 8 to 11 `keyframes` digests (`fbxmodels`, `fbxanims`), rotation keys 1 ULP off (e.g. ModernCarWithDoors_Martin.fbx
+  `r 52.0 0.6532814 -0.6532815 0.27059814 -0.2705981`, port `0.65328133 -0.6532816 0.27059817`). Likely the order of the
+  sums in the compiled `GetRotationMatrix` (the port follows the macOS binary, `mul_in_library_order`): UNKNOWN until the
+  Linux library is read.
+- `radio`: fails in pz-dump (as on Windows).
+`cargo test --release --workspace --no-fail-fast`: all pass (oracle_hashes over the 65 Linux hashes); with `--ignored`, the
+real-content tests of `zomboid-lua` (6 of 7) and `zomboid-scene` (5 of 5) pass, `isolated_original_save_matches_java_load`
+fails for want of the isolated save.
 
 ## The menu in a window, with the mouse (2026-11-25)
+
+The game states (2026-11-27, Linux): `MenuSession` now follows GameWindow.init's state list after the boot events: the
+TermsOfServiceState (OnGameStateEnter) stays until its Lua sets `exit` (ACCEPT, or at once when `termsOfServiceVersion` is
+already accepted), then GameStateMachine.update runs TermsOfServiceState.exit (`UIManager.clearArrays`) and
+MainScreenState.enter (only its OnMainMenuEnter), in the frame's states.update between UIManager.update and the render
+(GameWindow.logic's order). Before, OnMainMenuEnter ran at boot and the main menu's buttons were drawn under the terms
+panel. Checked: a fresh cache dir's first frame (`--shot screenshots/port_tos_states.png`) against
+`screenshots/game_tos_1280x720.png`: 386 pixels differ, all by 1 level, all inside the spiffo image (as `uidraw`); after
+`--click 609 506` (ACCEPT) the frame is the main menu's buttons, version, LEGAL and Report Bug on black
+(`screenshots/port_menu_after_accept.png`). Not ported: TISLogoState (the logos before the terms), the rest of
+MainScreenState.enter/render (the PZ_Logo screen element, its alpha fade, the music state) and the menu's background
+(`getVideo`'s VideoTexture): the real menu (`screenshots/game_menu.png`, 1920x1050, Russian) shows both; no 1280x720
+capture of the real main menu yet (UNKNOWN: the button layout at that size). The launcher's Original mode was run on Linux
+on 2026-11-27: the game starts with the ProjectZomboid64.json arguments, `-nosteam` and `-cachedir=<game>/project_zomboid_rust/profile`
+(a new profile shows the terms once; after ACCEPT a second Play went straight to the menu).
+- The logo (2026-11-27, port only): `MainScreen:prerender` draws `PZ_Logo_New` (a `UI.pack` sub-texture) and lays out the
+  buttons under it only when `MainScreenState.getInstance()` is not null, and from its second frame reads
+  `UIManager.getMillisSinceLastRender()`. Ported: `MainScreenState.instance` (set after OnMainMenuEnter; still null in
+  the oracles' probes, which never enter the state), `UIManager.render`'s `uiRenderTimeMS`/`uiRenderIntervalMS` (from
+  System.currentTimeMillis, capped at 1 s; the client's clock now moves with the host's elapsed time),
+  `getMillisSinceLastRender`/`getSecondsSinceLastRender`, and a pack sub-texture's load (`Texture.onBeforeReady`'s
+  `setRegion` on the page's power-of-two size, the page size read from its PNG header with the pack index); `ui_raster`
+  decodes pack pages from `media/texturepacks/<pack>.pack`. The logo fades in with `warningFade` (1.5/60 x
+  getMultiplier per frame: about 400 frames); `--frames n` runs n more frames before `--shot`. Seen:
+  `screenshots/port_menu_after_accept.png` (`--click 609 506 --frames 450`): logo top left, the buttons under it.
+  `menudraw` 445, `luagame` 340482, `luaclient` 146715 still identical. NOT compared with the original at 1280x720
+  (no capture yet): UNKNOWN whether position, size and fade match. Not ported: the background (MainScreenState.render:
+  the Bink video `title_screen_background.bik`, or `renderOriginalBackground`'s Title*.png with lightning when the
+  video is not valid or `doVideoEffects` is off), the screen fader, OnFETick.
+- The menu video (2026-11-27, measured): `media/videos/title_screen_background.bik` is Bink 1 revision `i` (`BIKi`),
+  1920x1080, 1800 frames, 60/1 fps, no audio track, video flags 0, 87 MB. The game decodes it in `natives/libbink64.so`,
+  VideoTexture's JNI bridge, which links RAD's SDK statically: VideoTexture's static block loads `Bink2x64` then
+  `bink64` on Linux, but libbink64.so has no DT_NEEDED on it and calls its own copies directly (`call 8b30
+  <BinkCopyToBuffer>`, `jmp 9d80 <BinkDoFrame>`, no PLT); corrected 2026-11-27, an earlier note said the decode went
+  through libBink2x64.so. `BinkVideo::GetCurrentFrame`
+  calls `BinkCopyToBuffer(bink, buf, pitch = (w*4+15)&~15, h, 0, 0, 6)`: RGBA, 8294400 bytes a frame.
+  `tests/original_probe/BinkProbe.java` runs those natives headless (the VideoTexture allocated without its
+  constructor) as the synchronous RenderFrame does (processFrame, nextFrame) and prints `open 1`, then each frame's
+  size, FNV-1a digest and isEndOfVideo (true on frame 1799 only).
+- Compared (2026-11-27, Linux, the game's jre64, JDK 25.0.5 javac): `sh tools/oracle.sh bink` -> `OK   bink: 1801 lines
+  identical`: all 1800 frames of the menu video, RGBA bit-exact (`pz-dump bink`, `zomboid_engine::native::bink::video`,
+  test `oracle_hashes.rs::bink_matches_original`). Covered: this file only (block types 0-9 and the scaled subtypes
+  as far as this video uses them, keyframe and inter frames, no alpha, no grayscale, revision `i`). Not covered:
+  other revisions (the old colour bundle under flag 0x8000, `BIKk`'s XOR 0xbb), alpha planes, widths that are not a
+  multiple of 16 (the blit's tail), motion vectors that leave the frame (the port uses the plane width as the stride;
+  the SDK's buffer stride may be larger: UNKNOWN), the other menu videos, audio. Speed: 37 ms a frame on one core
+  then; now about 6 ms decode + 11 ms RGBA (64-bit bit reader, tabled products).
+- The background (2026-11-27, port only): `zombie::game_states::main_screen_state` ports MainScreenState.render around
+  UIManager.render (glBlendFunc(770, 771), the black screen quad, glBlendFunc(770, 770), renderBackground with its
+  lightning state machine and `Rand.Next(150)` on RandStandard, renderOriginalBackground's Title*.png and the additive
+  (770, 1) Title_lightning*.png, then the ScreenFader started from black: `zombie::ui::screen_fader`, 350 ms of
+  System.currentTimeMillis). `ui_raster` now follows the frame's glBlendFuncSeparate and GL_BLEND entries (every sprite
+  has the TransparentStyle, set up once). Seen: `screenshots/port_menu_after_accept.png` (Title art, logo, buttons).
+  The terms frame still differs from `screenshots/game_tos_1280x720.png` in the same 386 pixels by 1 level.
+  Compared (2026-11-27, Linux): the real menu in a 1280x720 window, `-nosteam`, a fresh cache dir with `width=1280
+  height=720 fullScreen=false language=EN uiRenderOffscreen=false doVideoEffects=false termsOfServiceVersion=1`,
+  `-Duser.language=en`, captured by the user (window, sent as lossy WebP, cropped at offset 0,0:
+  `screenshots/game_menu_novideo_1280x720.png`) against the port's `--click 609 506 --frames 450`: outside the logo
+  the mean difference is 1.9 levels (99th percentile 11), the size of WebP's loss; background art, button positions
+  and texts, version, LEGAL match. Differ: the logo (mean 31.6: the real capture was taken earlier in the
+  `warningFade` fade-in, both are frame-time dependent) and the Report Bug border (pure red 1 px in the Lua, smeared
+  by WebP's chroma subsampling in the capture). Not a pixel-exact check: a lossless capture at a known frame would be. Not
+  ported: lightningTime (nothing reads it), drawReloadingLua, ActiveMods.renderUI, JoypadManager.renderUI.
+- The menu video on screen (2026-11-27, port only): `zombie::core::textures::video_texture` ports VideoTexture over
+  the decoder (`getOrCreate` from `media/videos` with the tables of `natives/libbink64.so`, `isValid`, `RenderFrame`,
+  the Texture with UVs 0..1), and MainScreenState.renderVideo draws it 16:9 centred (the original's GL_NEAREST
+  upload, sampled nearest by `ui_raster`, which takes the frame through `ImageCache::set_rgba`). Measured: after the
+  last frame the SDK goes back to frame 0 (BinkProbe frames 1800-1802 equal 0-2; `pz-dump bink` loops the same).
+  PLACEHOLDER: the frame pacing (isReadyForNewFrame, shouldSkipFrame, the async decode one frame ahead): frames due
+  by the host clock at the header's 60 fps are decoded, at most 4 a call. Seen: `screenshots/port_menu_video.png`
+  (`zomboid-client .. --menu --shot ... --click 609 506 --frames 450`): the video's room behind the menu instead of
+  Title*.png. Cost: about 6 ms decode + 11 ms RGBA a frame (one core), so the windowed client keeps up only roughly.
+  Compared (2026-11-27, Linux, 42.21.0 `-nosteam`, a fresh cache dir with `width=1280 height=720 fullScreen=false
+  language=EN uiRenderOffscreen=false doVideoEffects=true termsOfServiceVersion=1`, mouse outside the window): four
+  lossless GNOME window captures, kept as their client areas (at 25,62 in the window shot):
+  `screenshots/game_menu_video_{1..4}_client.png`. Searching the 1800 decoded frames over a video-only region (x 480..1270, y 10..640) finds frames
+  1197, 1252, 1269, 1480 for captures taken at 15:18:27, :28, :28, :32 (consistent with 60 fps). Measured: the video
+  quad is sampled BILINEAR (GL_LINEAR, pixel centres, edges clamped), not nearest as RenderFrame's glTexParameteri
+  asks (nearest: mean 0.72 levels, 42% of pixels differ; bilinear: mean 0.06, the rest 1 level, the GPU's weight
+  rounding); `ui_raster` now samples the video bilinear (`ImageCache::set_rgba`). End to end: `zomboid-client ..
+  --menu --shot screenshots/port_menu_video_f1197.png --click 609 506 --frames 1200 --video-frame 1197` against
+  capture 1, with every texture sampled nearest except the video: 855500 of 921600 pixels identical, 59555 off by
+  1, all larger differences (6545 px, max 185) at the edges of the logo (`media/ui/PZ_Logo_New.png`, drawn scaled
+  by MainScreen:prerender). With `ui_raster` sampling every texture bilinear (GL_LINEAR, a power-of-two TextureID's
+  padding transparent past the image): 859360 identical, 62213 off by 1, 27 off by 2, none more: the real UI draws
+  its textures bilinear. The terms frame (`screenshots/game_tos_1280x720.png`) stays at 386 pixels off by 1 either
+  way (its quads are 1:1). With `--frames 450` the logo was still fading in (whites at 229). `--video-frame n` (not
+  the original's) holds the video on frame n for such comparisons.
+- Bink decoder (user's decision, 2026-11-27): our own Rust code from the SDK's code read with REA 6.10.1 + Ghidra 12.2
+  in `natives/libBink2x64.so` (the same SDK; its decoder tables are byte-identical to libbink64.so's) and the public
+  MultimediaWiki description; no FFmpeg (code or dependency). The SDK's fixed tables are read at run time from the
+  player's own `natives/libbink64.so` (sha256 `47497f4eb060801a7fca91cd2947066a8bf9d325215209cb101257ed3ee6b67b`,
+  offsets pinned to it in `video.rs`), never committed. Existing open decoders (searched 2026-11-27), none usable as
+  code under MIT: FFmpeg `libavcodec/bink.c` (LGPL, the clean-room original), ScummVM `video/bink_decoder.cpp` (GPL,
+  derived from FFmpeg's), NihAV `nihav-rad` (Rust, GPLv3/AGPL; its author offers relicensing on request). ffmpeg's
+  YUV of frame 0 was used once as a reading aid (the port's planes equalled it; the first stored chroma plane is V).
+  Reading notes (libBink2x64.so Ghidra addresses, image base 0x100000; file offsets there in brackets, libbink64.so's
+  in `video.rs`), all confirmed by the oracle above:
+  - Frame (`0x132de0`, no alpha): a 32-bit word = byte offset of the first chroma plane, the luma plane, then V at
+    that offset, then U at the 32-bit word after V's last bit. Planes: luma rounded to 8, chroma `ceil(x/2)` rounded
+    to 8 (`0x114080`); two buffers per plane, swapped each frame.
+  - Plane (`0x133180`): the trees in order block types, sub-block types, 16 colour-high trees, colours, pattern, x
+    and y motion, run. Per row of 8: each bundle refilled only when used up, in order block types, sub types,
+    colours, pattern, x, y, intra DC, inter DC, run; the count field is `bitlen(n + 511)` bits (n = blocks per row,
+    `w/16`, `64 * blocks`, `8 * blocks`, `48 * blocks`), 0 or over the capacity = dead bundle.
+  - Trees (`0x135da0`): 4 bits pick one of 16 direct lookup tables [`0x4760 + u32[0x4b40 + 4*t]`, `2^maxbits` bytes,
+    `maxbits = byte[0x3370 + t]`], each byte `(len << 4) | leaf`, LSB first (every one a complete prefix code; this is
+    why a search for 16-byte length tables found nothing). Tree 0: identity order. Else 1 bit: explicit order (3 bits
+    `n`, then `n + 1` symbols: MultimediaWiki says `n`) or 2 bits depth and the pair-swap/merge shuffle.
+  - Bundles: types (`0x135600`) 1 bit fill-with-4-bits or values where 12-15 repeat the last one 4/8/12/32 times
+    [`0x340c`]; colours (`0x135340`) high nibble with the tree picked by the previous high nibble (kept for the
+    plane), 1 bit = one value repeated; pattern two nibbles a byte, low first; motion (`0x135860`) values with a sign
+    bit after non-zero ones; DC (`0x135ac0`) an 11-bit start (inter: 10 bits + sign), then chunks of up to 8 deltas
+    with a 4-bit size each (0 = repeat).
+  - Blocks: 0 copy, 1 scaled 16x16 (only on even block rows with 16 px left; subtypes 3, 5, 6, 8, 9), 2 motion copy,
+    3 run fill over pattern order [`0xc520`, 16 x 64] (runs `run+1`, 1 bit copy/repeat, a last colour when 63 were
+    filled), 4 motion + residue, 5 intra DCT, 6 fill, 7 inter DCT, 8 two colours + 8 pattern bytes (bit 1 = second,
+    bit 0 = left pixel), 9 64 raw colours. Motion outside the reference (linear bound check) skips the block, no bits.
+  - Coefficients (`0x13aea0`): 4 bits `nbits`; a work list of `(index << 2) | mode`, starting with groups of 20 at
+    4, 24, 44 (mode 0: four singles now, then a mode-1 group of 16 after them) and singles at 1, 2, 3; mode 1 splits
+    into four groups of 4 (mode 2); a group of 4 gives each single 1 bit: 0 = value now, 1 = pushed to the front as a
+    pending single (mode 3) for the next pass. Passes from `nbits` down to 1; a value reads `bits` bits: low `bits-1`
+    under an implicit top bit, the top one the sign. List position to 8x8 order: the `SCAN` table in `video.rs` (the
+    copy at the function end; the residue's byte order in `0x13bb70` is the same permutation).
+  - Dequantisation and IDCT (`0x13a460`, scaled `0x13a7a0`, inter `0x13ab20`): `c * q >> 11` with 16 x 64 i32 tables
+    (intra [`0xb4e0`], inter [`0xa4e0`]), an 8-point integer IDCT (constants 0xb50, 0xec8, -0x14e8, 0x8a9, `>> 11`),
+    columns then rows, `(x + 0x7f) >> 8` low byte, no clamp (inter adds to the reference, wrapping).
+  - Residue (`0x13b720`): 7 bits count (in the block), 3 bits top plane; per plane first one bit per value found so
+    far (grow by the mask), then the list walk (groups of 20 at 4, 24, 44 and a 4-group at 0), new values `+-mask`;
+    stops after `count + 1` applied values; added wrapping to the reference.
+  - Colour (libbink64.so `BinkBlit_init` and the SSE2 kernel at file 0x2ad00, surface 6): chroma 9/3/3/1 (vertical
+    3 x row + the row above for even output rows, below for odd; horizontal 3 x column + the left neighbour for even
+    columns, the right for odd; edges repeat), the float matrix at file 0x2f480 turned to fixed point (`* 4096` for
+    the coefficients, `* 2048` for the offsets, rounded half away from zero), `pmulhw`, a 2x2 ordered dither (0, 4 /
+    6, 2 eighths), `>> 3`, saturated, alpha 255.
 
 `zomboid-client <game> --menu` (the launcher's Port mode) boots the port to the main menu (`zombie::lua::client_boot::MenuSession`: the steps of `luagame` without the probe inputs, with the host's wall clock; on 2026-11-25 what was not ported failed inside `OnMainMenuEnter`'s protected call at `CreditsRoleGroup.getAll` from `CreditsScreen:create`; since 2026-11-26 `luagame` runs the whole menu, the windowed client not run again since) and shows one frame per redraw: `UIManager.update` with the window's mouse, `SpriteRenderState.prePopulating`, `UIManager.render`, rasterized by `zomboid_scene::ui_raster` at 1280x720 and scaled to the window. `--shot out.png [--hover x y] [--click x y]` writes a frame without a window. Checked: the first frame equals `screenshots/game_tos_1280x720.png` as the `uidraw` image does (max difference 1 level, inside the spiffo image); `screenshots/port_menu_window.png` is the window.
 
 Menu preview (2026-11-25, NOT the original's behaviour, never used by an oracle): `zomboid-client <game> --menu --preview` runs `zombie::lua::client_boot::PREVIEW_SHIM` before `OnMainMenuEnter`: every global class table's `create` (but MainScreen's) runs in a `pcall`, so a sub-screen whose `create` reaches something not ported stays half-built and `MainScreen:instantiate` goes on; each failure is printed as `boot (not ported yet): preview: <Class>:create: <error>`. State: with the preview, `OnMainMenuEnter` now completes (MainScreen instantiated, added to the UIManager, `update` run). Failing creates: CreditsScreen (`CreditsRoleGroup.getAll`), LoadGameScreen (`isDesktopOpenSupported`), CoopOptionsScreen (`Colors.GetColorByName`), MultiplayerUI (`isPublicServerListAllowed`), MapSpawnSelect (a missing class table's `new`), ModSelector (`Texture.getWhite`), ServerSettingsScreen (`getServerSettingsManager`). Ported for it (past luagame's cut, no oracle covers them yet): `deleteAllGameModeSaves` (deletes `<cache>/Saves/<mode>`), `isSteamRunningOnSteamDeck` (false: no Steam), `getServerAddressFromArgs`/`getServerPasswordFromArgs` (null: no `-connect`). Still: after ACCEPT the frame is empty except the LEGAL/Report Bug buttons and the version (`screenshots/menu_preview_main.png`, `--shot ... --click 609 506`); UNKNOWN why (likely the TermsOfServiceState exit and MainScreenState's enter/update, the frame loop and MainScreen's fade-in, none ported). Next: find what the original does between ACCEPT and the visible menu (TermsOfServiceState.update/exit, MainScreenState.enter, `MainScreen.instance:setVisible`), then port the failing creates above one by one with the luagame cut (`CreditsRoleGroup.getAll` first).
 - Ported for the mouse: `UIManager.update` (the pending lists, always-on-top/toTop last, back-most first, the left button on the elements and the `OnMouseDown`/`OnMouseUp`/`OnRightMouseDown`/`OnRightMouseUp`/`OnKey*` events, the mouse move, `lastMouseX/Y`, `updateUIElements`), `UIElement.onMouseDown` (with `isDoubleClick`: 5 px, 500 ms of the host's clock), `onMouseDoubleClick`, `onMouseUp`, `onMouseUpOutside`, `onMouseDownOutside`, `onMouseMove`, `onMouseMoveOutside`, `update`, `isPointOver`, `isMouseOver`; `Mouse` (position and button states fed by the host); `UIManager.setShowPausedMessage/isShowPausedMessage/getSpeedControls` (null in the menu); `getSoundManager` = `DummySoundManager` (the `-nosound` client: `playUISound` 0, `isPlayingUISound` false, `stopUISound`), spliced into `exposed_table.rs` from the Linux measurement.
 - Seen working (port only, `--click 600 505` on ACCEPT): `ISButton:onMouseUp` → `ISTermsOfServiceUI:onButtonAccept` writes `termsOfServiceVersion=1` to the port's options.ini and removes the panel. The screen was then empty (2026-11-25): `MainScreen` stopped before `addToUIManager`.
-- NOT compared with the original: the input path has no oracle yet (a probe setting `Mouse`'s statics and running `UIManager.update` would give one). Not ported: the right and other buttons on elements, the wheel, picking, Gizmos, tooltips, the `UITransition` clock (`UpdateAll`: the buttons' hover fade stays at 0, so hovering changes no colour yet), keyboard input.
+- Compared (2026-11-27, Linux, JDK 25.0.5 probes, en_US, 1280x720, pinned calendar): `sh tools/oracle.sh menuinput` ->
+  `OK   menuinput: 137 lines identical` (130 before the keyboard frames). `MenuInputProbe` builds luagame's menu, marks LWJGL's two cached MouseStates
+  created with 8 buttons (headless none is, and `Mouse.getButtonCount()` is then 0: no click is handled), then runs 7
+  frames 1100 ms apart, each setting Mouse's x, y and left button (previous states kept as Mouse.update keeps them),
+  the whole UIManager.update, prePopulating and UIManager.render: still at (0,0); over ACCEPT; left down; left up
+  (`onButtonAccept`: the panel goes, 445 -> 122 sprites, `termsOfServiceVersion=1` written); still; over SOLO (its
+  hover quad: 123); still; over CREDITS (182, 655); left down; left up (the credits screen: 77); still; Escape
+  down; Escape up (MainScreen:onKeyRelease through ToggleEscapeMenu closes it: 123); still. It prints each frame's sprite counts and the last frame's TextureDraws; `pz-dump
+  menuinput` runs the same script on the port with System.currentTimeMillis moving 1100 ms a frame. The 1100 ms gaps
+  make the frames timing-free: every UITransition fade has run out and UIManager's render interval is at its 1000 ms
+  cap. Ported for it: `UITransition.UpdateAll` (in UIManager.render; `TransitionClock` on the UIManager, read by
+  `UITransition.update`; before, the clock stayed 0 and no hover fade ever rose), and MainScreenState.update's
+  `OnFETick` in the windowed client (no Lua of the game listens to it), and the keyboard: `GameKeyboard.update` (run
+  before UIManager.update, as GameWindow.logic does; `zombie::input::game_keyboard` holds its statics and the polled
+  KeyboardState, the probe marks LWJGL's KeyboardStates created as for the mouse), `UIManager.onKeyPress/onKeyRepeat/
+  onKeyRelease` and `UIElement.onConsumeKey*` with `isKeyConsumed`, and `org.lwjglx.input.KeyCodes.toLwjglKey` (the
+  GLFW to LWJGL table, from Vineflower on the class) for the window: the client maps winit's physical keys to GLFW
+  codes (host glue) and feeds the held keys each frame. Core.currentTextEntryBox is not ported (never typing). Not
+  covered: frames closer than a fade's length (the fade values in between), double clicks, the right button, the
+  wheel, held-key repeats, text entry, the windowed client's key mapping (not run with a real keyboard yet). Not ported: the right and other buttons on elements, the wheel, picking, Gizmos, tooltips, text entry.
 
 ## The first UI frame (UIManager.render) by direct port (2026-11-25)
 

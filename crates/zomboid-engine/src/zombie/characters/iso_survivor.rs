@@ -76,6 +76,7 @@ impl IsoSurvivor {
     /// 0,0,0 would throw in `getCell().addMovingObject(this)`: `Err`, not ported. `setFemale(desc.isFemale())` runs
     /// before `descriptor` is set and so changes nothing; `desc.setInstance(this)` is the caller's (the descriptor's
     /// back reference is not modelled); Dressup does nothing (`wornItems` is still null).
+    #[allow(clippy::too_many_arguments)] // the original constructor's parameters plus the explicit singletons
     pub fn new<R: JavaRandom>(
         startup: &ClientStartup,
         rand: &mut RandAbstract<R>,

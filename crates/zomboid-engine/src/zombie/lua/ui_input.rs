@@ -825,3 +825,133 @@ pub fn ui_manager_update(
     }
     Ok(())
 }
+
+/// zombie.ui.UIElement.onConsumeKeyPress / onConsumeKeyRepeat / onConsumeKeyRelease: the table's `handler` (key) by
+/// protectedCallVoid, then `isKeyConsumed` (key) by protectedCallBoolean (no function or no boolean: false).
+fn on_consume_key(
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    handler: &str,
+    key: usize,
+) -> Result<bool, Fail> {
+    let table = el(u)?.0.borrow().table.clone();
+    let k = Object::Number(key as f64);
+    let f = tableget(&table, handler)?;
+    if !f.is_nil() {
+        call_void(thread, &f, &[table_obj(&table), k.clone()])?;
+    }
+    let c = tableget(&table, "isKeyConsumed")?;
+    if c.is_nil() {
+        return Ok(false);
+    }
+    Ok(pcall_boolean(thread, &c, &[table_obj(&table), k])?.unwrap_or(false))
+}
+
+/// zombie.ui.UIManager.onKeyPress / onKeyRepeat / onKeyRelease: the top-level elements, last first; the first visible
+/// one that wants key events and consumes the key ends it (true).
+fn ui_manager_on_key(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    handler: &str,
+    key: usize,
+) -> Result<bool, Fail> {
+    let ui = ui_manager(s).borrow().ui.clone();
+    for u in ui.iter().rev() {
+        let wants = {
+            let m = el(u)?.0.borrow();
+            m.visible && m.want_key_events
+        };
+        if wants && on_consume_key(thread, u, handler, key)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// zombie.input.GameKeyboard.update: with a created keyboard, each key 1..255 against the last update: a release
+/// (unless eaten, loading, typing in a text box or a UI element consumes onKeyRelease) fires OnKeyPressed,
+/// OnCustomUIKey and OnCustomUIKeyReleased; a key held (unless consumed by onKeyRepeat) fires OnKeyKeepPressed; a
+/// press (unless consumed by onKeyPress) fires OnKeyStartPressed and OnCustomUIKeyPressed. LuaManager.thread is
+/// UIManager.defaultthread in the menu. Core.currentTextEntryBox is not ported (no text box takes focus in the
+/// menu frames run so far): never typing.
+pub fn game_keyboard_update(
+    s: &Rc<JavaStatics>,
+    env: &TableRef,
+    thread: &mut KahluaThread,
+) -> Result<(), Fail> {
+    let (created, state) = {
+        let k = s.state.keyboard.borrow();
+        (k.state_created, k.state)
+    };
+    if !created {
+        return Ok(());
+    }
+    {
+        let mut k = s.state.keyboard.borrow_mut();
+        if k.down.is_none() {
+            k.down = Some(vec![false; state.len()]);
+            k.last_down = vec![false; state.len()];
+            k.eat_key = vec![false; state.len()];
+        }
+    }
+    let fire = |thread: &mut KahluaThread, name: &str, n: usize| -> Result<(), Fail> {
+        s.events
+            .trigger_event(name, env, thread, &[Object::Number(n as f64)])
+            .map_err(Fail::Lua)?;
+        Ok(())
+    };
+    let doing_text_entry = false;
+    for n in 1..state.len() {
+        let (down, last, no_events, do_lua) = {
+            let mut k = s.state.keyboard.borrow_mut();
+            let last = k.down.as_ref().is_some_and(|d| d[n]);
+            k.last_down[n] = last;
+            if let Some(d) = k.down.as_mut() {
+                d[n] = state[n];
+            }
+            (
+                state[n],
+                last,
+                k.no_events_while_loading,
+                k.do_lua_key_pressed,
+            )
+        };
+        let eaten = |s: &Rc<JavaStatics>| s.state.keyboard.borrow().eat_key[n];
+        if !down && last {
+            if eaten(s) {
+                s.state.keyboard.borrow_mut().eat_key[n] = false;
+                continue;
+            }
+            if no_events || doing_text_entry || ui_manager_on_key(s, thread, "onKeyRelease", n)? {
+                continue;
+            }
+            if do_lua {
+                fire(thread, "OnKeyPressed", n)?;
+            }
+            fire(thread, "OnCustomUIKey", n)?;
+            fire(thread, "OnCustomUIKeyReleased", n)?;
+        }
+        if down && last {
+            if no_events || doing_text_entry || ui_manager_on_key(s, thread, "onKeyRepeat", n)? {
+                continue;
+            }
+            if do_lua {
+                fire(thread, "OnKeyKeepPressed", n)?;
+            }
+        }
+        if down
+            && !last
+            && !no_events
+            && !doing_text_entry
+            && !eaten(s)
+            && !ui_manager_on_key(s, thread, "onKeyPress", n)?
+            && !eaten(s)
+        {
+            if do_lua {
+                fire(thread, "OnKeyStartPressed", n)?;
+            }
+            fire(thread, "OnCustomUIKeyPressed", n)?;
+        }
+    }
+    Ok(())
+}

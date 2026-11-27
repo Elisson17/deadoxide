@@ -1,10 +1,11 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y]]`: the ported main
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y] [--frames n]] [--video-frame n]`: the ported main
 //! menu in a window. Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
 //! screen and shows the image scaled to the window. `--shot` writes a frame and exits (no window): the first one, or
 //! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
-//! release frames, then one more), in frame pixels.
+//! release frames, then one more), in frame pixels; `--frames n` runs n more frames before writing (the menu's
+//! fades run per frame); with both `--click` and `--hover`, the cursor then moves to the hover point for n more frames.
 use std::sync::Arc;
 
 use winit::{
@@ -49,9 +50,13 @@ struct App {
     /// The cursor in frame pixels and the button states (winit's left, right, middle, back, forward)
     cursor: (i32, i32),
     buttons: [bool; 8],
+    /// The keys held, as LWJGL key codes
+    keys: std::collections::BTreeSet<usize>,
     start: std::time::Instant,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
+    /// The menu video frame last copied into the cache
+    video_serial: u64,
 }
 
 impl App {
@@ -65,11 +70,32 @@ impl App {
         }
         self.session
             .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
-        let state = self
-            .session
-            .frame(do_tick)
-            .map_err(|e| anyhow::anyhow!(e))?;
-        Ok(rasterize(&state, W as usize, H as usize, &mut self.cache))
+        self.session
+            .keyboard(&self.keys.iter().copied().collect::<Vec<_>>());
+        drop(
+            self.session
+                .frame(do_tick)
+                .map_err(|e| anyhow::anyhow!(e))?,
+        );
+        // VideoTexture.RenderFrame's glTexImage2D: the menu video's new frame into its TextureID
+        if let Some(v) = self.session.video() {
+            if v.serial != self.video_serial && !v.rgba.is_empty() {
+                let t = v.texture.borrow();
+                self.cache
+                    .set_rgba(&t.data_path, &v.rgba, t.width as usize, t.height as usize);
+                self.video_serial = v.serial;
+            }
+        }
+        let rgba = rasterize(
+            &self.session.sprites(),
+            W as usize,
+            H as usize,
+            &mut self.cache,
+        );
+        for e in self.session.boot_errors.drain(..) {
+            eprintln!("boot (not ported yet): {e}");
+        }
+        Ok(rgba)
     }
 }
 
@@ -241,6 +267,19 @@ impl ApplicationHandler for App {
                 };
                 self.buttons[i] = state.is_pressed();
             }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let winit::keyboard::PhysicalKey::Code(c) = event.physical_key {
+                    let k =
+                        zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(c));
+                    if k > 0 {
+                        if event.state.is_pressed() {
+                            self.keys.insert(k as usize);
+                        } else {
+                            self.keys.remove(&(k as usize));
+                        }
+                    }
+                }
+            }
             WindowEvent::Resized(sz) => {
                 if let Some(l) = &mut self.live {
                     l.config.width = sz.width.max(1);
@@ -318,7 +357,9 @@ pub fn run(
     shot: Option<&str>,
     hover: Option<(i32, i32)>,
     click: Option<(i32, i32)>,
+    frames: u32,
     preview: bool,
+    video_frame: Option<usize>,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
@@ -330,18 +371,23 @@ pub fn run(
     for e in &session.boot_errors {
         eprintln!("boot (not ported yet): {e}");
     }
+    let mut session = session;
+    session.main_screen_state.video_hold = video_frame;
     let mut app = App {
         session,
-        cache: ImageCache::default(),
+        cache: ImageCache::with_root(root),
         live: None,
         cursor: (0, 0),
         buttons: [false; 8],
+        keys: Default::default(),
         start: std::time::Instant::now(),
         last_tick_ms: -100,
+        video_serial: 0,
     };
     if let Some(out) = shot {
         let mut rgba = app.frame()?;
-        if let Some(c) = hover.or(click) {
+        // the click comes first when both are given; the hover then follows the extra frames
+        if let Some(c) = click.or(hover) {
             app.cursor = c;
             rgba = app.frame()?;
         }
@@ -351,6 +397,15 @@ pub fn run(
             app.buttons[0] = false;
             app.frame()?;
             rgba = app.frame()?;
+        }
+        for _ in 0..frames {
+            rgba = app.frame()?;
+        }
+        if let (Some(_), Some(h)) = (click, hover) {
+            app.cursor = h;
+            for _ in 0..frames.max(1) {
+                rgba = app.frame()?;
+            }
         }
         let file = std::io::BufWriter::new(std::fs::File::create(out)?);
         let mut enc = png::Encoder::new(file, W, H);
@@ -363,4 +418,152 @@ pub fn run(
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app)?;
     Ok(())
+}
+
+/// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:
+/// GLFW_KEY_UNKNOWN). The game then maps it with org.lwjglx.input.KeyCodes.toLwjglKey.
+fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
+    use winit::keyboard::KeyCode as K;
+    let letters = [
+        K::KeyA,
+        K::KeyB,
+        K::KeyC,
+        K::KeyD,
+        K::KeyE,
+        K::KeyF,
+        K::KeyG,
+        K::KeyH,
+        K::KeyI,
+        K::KeyJ,
+        K::KeyK,
+        K::KeyL,
+        K::KeyM,
+        K::KeyN,
+        K::KeyO,
+        K::KeyP,
+        K::KeyQ,
+        K::KeyR,
+        K::KeyS,
+        K::KeyT,
+        K::KeyU,
+        K::KeyV,
+        K::KeyW,
+        K::KeyX,
+        K::KeyY,
+        K::KeyZ,
+    ];
+    if let Some(i) = letters.iter().position(|&k| k == c) {
+        return 65 + i as i32;
+    }
+    let digits = [
+        K::Digit0,
+        K::Digit1,
+        K::Digit2,
+        K::Digit3,
+        K::Digit4,
+        K::Digit5,
+        K::Digit6,
+        K::Digit7,
+        K::Digit8,
+        K::Digit9,
+    ];
+    if let Some(i) = digits.iter().position(|&k| k == c) {
+        return 48 + i as i32;
+    }
+    let numpad = [
+        K::Numpad0,
+        K::Numpad1,
+        K::Numpad2,
+        K::Numpad3,
+        K::Numpad4,
+        K::Numpad5,
+        K::Numpad6,
+        K::Numpad7,
+        K::Numpad8,
+        K::Numpad9,
+    ];
+    if let Some(i) = numpad.iter().position(|&k| k == c) {
+        return 320 + i as i32;
+    }
+    let f = [
+        K::F1,
+        K::F2,
+        K::F3,
+        K::F4,
+        K::F5,
+        K::F6,
+        K::F7,
+        K::F8,
+        K::F9,
+        K::F10,
+        K::F11,
+        K::F12,
+        K::F13,
+        K::F14,
+        K::F15,
+        K::F16,
+        K::F17,
+        K::F18,
+        K::F19,
+        K::F20,
+        K::F21,
+        K::F22,
+        K::F23,
+        K::F24,
+        K::F25,
+    ];
+    if let Some(i) = f.iter().position(|&k| k == c) {
+        return 290 + i as i32;
+    }
+    match c {
+        K::Space => 32,
+        K::Quote => 39,
+        K::Comma => 44,
+        K::Minus => 45,
+        K::Period => 46,
+        K::Slash => 47,
+        K::Semicolon => 59,
+        K::Equal => 61,
+        K::BracketLeft => 91,
+        K::Backslash => 92,
+        K::BracketRight => 93,
+        K::Backquote => 96,
+        K::IntlBackslash => 162,
+        K::Escape => 256,
+        K::Enter => 257,
+        K::Tab => 258,
+        K::Backspace => 259,
+        K::Insert => 260,
+        K::Delete => 261,
+        K::ArrowRight => 262,
+        K::ArrowLeft => 263,
+        K::ArrowDown => 264,
+        K::ArrowUp => 265,
+        K::PageUp => 266,
+        K::PageDown => 267,
+        K::Home => 268,
+        K::End => 269,
+        K::CapsLock => 280,
+        K::ScrollLock => 281,
+        K::NumLock => 282,
+        K::PrintScreen => 283,
+        K::Pause => 284,
+        K::NumpadDecimal => 330,
+        K::NumpadDivide => 331,
+        K::NumpadMultiply => 332,
+        K::NumpadSubtract => 333,
+        K::NumpadAdd => 334,
+        K::NumpadEnter => 335,
+        K::NumpadEqual => 336,
+        K::ShiftLeft => 340,
+        K::ControlLeft => 341,
+        K::AltLeft => 342,
+        K::SuperLeft => 343,
+        K::ShiftRight => 344,
+        K::ControlRight => 345,
+        K::AltRight => 346,
+        K::SuperRight => 347,
+        K::ContextMenu => 348,
+        _ => -1,
+    }
 }
