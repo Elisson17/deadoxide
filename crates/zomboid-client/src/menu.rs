@@ -1,5 +1,6 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--hover x y] [--click x y] [--frames n]] [--video-frame n]`: the ported main
-//! menu in a window. Each
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--logo] [--hover x y] [--click x y] [--frames n]] [--video-frame n]`: the ported main
+//! menu in a window, after the TISLogoState's logos (a click, Enter, Space or Escape skips them; a shot skips them with
+//! a click unless `--logo` is given, then `--frames n` counts logo frames). Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
 //! screen and shows the image scaled to the window. `--shot` writes a frame and exits (no window): the first one, or
@@ -350,7 +351,9 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Boots the port to the main menu, then opens the window (or writes one frame with `shot`).
+/// Boots the port to the main menu, then opens the window (or writes one frame with `shot`; `logo`: the shot does
+/// not skip the logos).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     root: &std::path::Path,
     cache_dir: &str,
@@ -360,6 +363,7 @@ pub fn run(
     frames: u32,
     preview: bool,
     video_frame: Option<usize>,
+    logo: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
@@ -385,6 +389,19 @@ pub fn run(
         video_serial: 0,
     };
     if let Some(out) = shot {
+        // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while
+        // the logos show (TISLogoState.update's Mouse.isLeftDown), released in the next state's first frame.
+        if !logo {
+            app.buttons[0] = true;
+            for _ in 0..1000 {
+                if !app.session.in_logo() {
+                    break;
+                }
+                app.frame()?;
+            }
+            anyhow::ensure!(!app.session.in_logo(), "the logo state did not end");
+            app.buttons[0] = false;
+        }
         let mut rgba = app.frame()?;
         // the click comes first when both are given; the hover then follows the extra frames
         if let Some(c) = click.or(hover) {

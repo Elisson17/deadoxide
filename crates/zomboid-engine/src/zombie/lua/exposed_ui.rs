@@ -1484,6 +1484,9 @@ pub fn ui_manager_render(
     env: &TableRef,
     thread: &mut KahluaThread,
 ) -> Result<(), Fail> {
+    if ui_manager(s).borrow().suspend {
+        return Ok(());
+    }
     {
         // `currentTimeMS = System.currentTimeMillis()`, the interval capped at 1 s
         let now = s.platform.current_time_millis.get();

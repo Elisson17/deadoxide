@@ -82,6 +82,30 @@ fails for want of the isolated save.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
+The logos before the terms (2026-11-28, Windows 11): `zombie::game_states::tis_logo_state` ports TISLogoState (enter,
+exit, update, render, renderAttribution, LogoElement) and `MenuSession` now runs GameWindow.init's whole state list
+(Core.debug off): the TISLogoState first (GameStateMachine's firstrun enter, `UIManager.suspend` while it is current:
+UIManager.update/render return at once), then the TermsOfServiceState, whose enter now fires OnGameStateEnter (before,
+the boot fired it), then the MainScreenState. Compared: `sh tools/oracle.sh tislogo` -> `OK   tislogo: 1492 lines
+identical` (JDK 27, `TISLogoProbe`: the original class allocated without its constructor, enter then update per frame
+over 8 runs: fpsMultiplier 1, 2.37, 0.5, a left click on frame 30 or 0, Space on 200, Escape on 5 at 2.37, Enter on
+120; stage, screenNumber, alpha, targetAlpha, logoDisplayTime as float bits, noRender). Covered: the state machine and
+its float arithmetic, GameTime.getMultiplier/getThirtyFPSMultiplier in the menu. Not compared with the original (port
+only, seen): the render, `screenshots/port_tis_logo.png` (`--shot ... --logo --frames 80`, the TIS logo at full alpha)
+and `screenshots/port_tis_attribution.png` (`--logo --frames 260`); UNKNOWN until a capture of the real logos: positions,
+the bilinear scaling of the logos, the FMOD line's font. Not ported: Core.StartFrame/EndFrame/StartFrameUI/EndFrameUI
+around the draws, FPSTracking (fpsMultiplier stays 1 in the port's menu, so the logos last about 330 frames whatever the
+frame rate: PLACEHOLDER), `PerformanceSettings.fboRenderChunk` false (SpriteRenderer.render's floor/ceil branch).
+`--shot` now skips the logos as a player does (the left button held on the first frame, released on the next state's
+first frame: one frame more than before, at (0, 0)); the terms frame after it is still 386 pixels off by 1 against
+`screenshots/game_tos_1280x720.png`. Found while checking: on Windows the menu shows `renderOriginalBackground`'s
+Title*.png, not the video: `VideoTexture::get_or_create` reads the SDK tables from `natives/libbink64.so`, and the
+Windows install has `natives/bink64.dll` (not ported: its tables' offsets).
+Same day, Windows (`PZ_NATIVES` = the game folder, where the DLLs are): `menudraw` 445 and `menuinput` 137 identical
+(`menuinput.windows.sha256` new); `luagame` (340482 lines) differs in 3 doubles of `BootstrapConnectPopup`'s children
+(`height`/`y` 1 ULP over, e.g. `d407b600000000000` vs `...001`): not from this slice (pz-dump does not run MenuSession).
+UNKNOWN which Math call; likely the x86-64 libm intrinsics already seen in `fdlibm`.
+
 The game states (2026-11-27, Linux): `MenuSession` now follows GameWindow.init's state list after the boot events: the
 TermsOfServiceState (OnGameStateEnter) stays until its Lua sets `exit` (ACCEPT, or at once when `termsOfServiceVersion` is
 already accepted), then GameStateMachine.update runs TermsOfServiceState.exit (`UIManager.clearArrays`) and

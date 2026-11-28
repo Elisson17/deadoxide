@@ -675,6 +675,9 @@ pub fn ui_manager_update(
     thread: &mut KahluaThread,
     do_tick: bool,
 ) -> Result<(), Fail> {
+    if ui_manager(s).borrow().suspend {
+        return Ok(());
+    }
     {
         let mut m = ui_manager(s).borrow_mut();
         let to_remove = std::mem::take(&mut m.to_remove);

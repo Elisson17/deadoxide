@@ -1,9 +1,9 @@
 //! The client's way to the main menu on the port, for a host with a window: GameWindow.init (the startup, LuaManager
 //! init, initShared, LoadDirBase of shared and client), the boot events (ZomboidGlobals.Load, OnLoadSoundBanks,
-//! GameWindow.enter, OnGameBoot, OnGameStateEnter of the TermsOfServiceState), then one UI frame per call; the frame
-//! runs GameWindow's states.update between UIManager.update and the render, so the TermsOfServiceState stays until its
-//! Lua says `exit` and the MainScreenState then enters (OnMainMenuEnter), as GameWindow.init's state list has it
-//! (TISLogoState before them is not ported). The steps `pz-dump luagame`/`menudraw` run for the oracles (which fire
+//! GameWindow.enter, OnGameBoot), then one UI frame per call; the frame runs GameWindow's states.update between
+//! UIManager.update and the render over GameWindow.init's state list: the TISLogoState first (the logos, until they end
+//! or a click or key skips them), then the TermsOfServiceState (its enter fires OnGameStateEnter) until its Lua says
+//! `exit`, then the MainScreenState (OnMainMenuEnter). The steps `pz-dump luagame`/`menudraw` run for the oracles (which fire
 //! OnMainMenuEnter right after OnGameStateEnter, as their probes do), without the probes' pinned clock (the
 //! `Calendar.getInstance()` the menu reads is the platform's `current_time_millis`); what the port does not have yet
 //! fails inside the event's protected call.
@@ -47,8 +47,12 @@ pub struct MenuSession {
     /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host; a frame
     /// that enters the MainScreenState adds OnMainMenuEnter's).
     pub boot_errors: Vec<String>,
-    /// GameStateMachine.current is the MainScreenState (false: the TermsOfServiceState).
+    /// GameStateMachine.current is the MainScreenState (false: the TISLogoState or the TermsOfServiceState).
     pub main_screen: bool,
+    /// The TISLogoState while it is GameStateMachine.current (None once it gave Continue)
+    pub tis_logo: Option<crate::zombie::game_states::tis_logo_state::TISLogoState>,
+    /// GameStateMachine.firstrun: the first update enters the first state
+    firstrun: bool,
     preview: bool,
     /// System.currentTimeMillis() at boot; `mouse` moves the clock on by the host's elapsed time.
     clock_ms: i64,
@@ -82,6 +86,8 @@ impl MenuSession {
             tos,
             boot_errors: Vec::new(),
             main_screen: false,
+            tis_logo: None,
+            firstrun: true,
             preview,
             clock_ms,
             main_screen_state: Default::default(),
@@ -95,9 +101,16 @@ impl MenuSession {
         s.fire("OnLoadSoundBanks", &[])?;
         super::exposed_game::enter(&s.lm.statics).map_err(|e| format!("enter: {e}"))?;
         s.fire("OnGameBoot", &[])?;
-        let tos = Object::Userdata(s.tos.clone());
-        s.fire("OnGameStateEnter", &[tos])?;
-        s.tos.0.borrow_mut().after_enter_event();
+        // GameWindow.init's `states.add(new TISLogoState())` (Core.debug is off): its LogoElements' getSharedTexture
+        let logo = s.lm.statics.state.client.borrow().as_ref().map(|c| {
+            let mut textures = c.textures.borrow_mut();
+            crate::zombie::game_states::tis_logo_state::TISLogoState::new(
+                &mut textures,
+                &c.fs,
+                root,
+            )
+        });
+        s.tis_logo = logo;
         // the render thread's texture loads, done by the time the first frame shows
         if let Some(c) = s.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
@@ -111,6 +124,40 @@ impl MenuSession {
     /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` and
     /// `instance = this` are ported: not the PZ_Logo screen element, the music state, the memory check).
     fn update_states(&mut self) -> Result<(), String> {
+        if self.firstrun {
+            self.firstrun = false;
+            match self.tis_logo.as_mut() {
+                Some(t) => {
+                    // TISLogoState.enter
+                    super::exposed_ui::ui_manager(&self.lm.statics)
+                        .borrow_mut()
+                        .suspend = true;
+                    t.enter();
+                }
+                None => return self.enter_terms_of_service(),
+            }
+        }
+        if self.tis_logo.is_some() {
+            use crate::zombie::game_states::tis_logo_state::StateAction;
+            let gt = self.game_time();
+            let left = self.lm.statics.state.mouse.borrow().is_button_down(0);
+            let action = {
+                let kb = self.lm.statics.state.keyboard.borrow();
+                match self.tis_logo.as_mut() {
+                    Some(t) => t.update(&gt, left, |k| kb.is_key_down(k)),
+                    None => StateAction::Remain,
+                }
+            };
+            if action == StateAction::Continue {
+                // TISLogoState.exit, then the next state's enter
+                super::exposed_ui::ui_manager(&self.lm.statics)
+                    .borrow_mut()
+                    .suspend = false;
+                self.tis_logo = None;
+                return self.enter_terms_of_service();
+            }
+            return Ok(());
+        }
         if self.main_screen {
             // MainScreenState.update: `triggerEvent("OnFETick", 0.0)` (no connectToServerState in the menu; the
             // restart debounce timer, the logo ScreenElement, DebugFileWatcher, ZomboidFileSystem.update and
@@ -136,6 +183,78 @@ impl MenuSession {
         // the render thread's texture loads, done by the time the next frame shows
         if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
+        }
+        Ok(())
+    }
+
+    /// zombie.gameStates.TermsOfServiceState.enter: `triggerEvent("OnGameStateEnter", this)`, then it leaves at once
+    /// when its Lua made no window.
+    fn enter_terms_of_service(&mut self) -> Result<(), String> {
+        let tos = Object::Userdata(self.tos.clone());
+        self.fire("OnGameStateEnter", &[tos])?;
+        self.tos.0.borrow_mut().after_enter_event();
+        // the render thread's texture loads, done by the time the next frame shows
+        if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
+            c.textures.borrow_mut().finish_loading();
+        }
+        Ok(())
+    }
+
+    /// GameTime.getInstance() (a default GameTime when the singleton is not there)
+    fn game_time(&self) -> crate::zombie::game_time::GameTime {
+        match super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.GameTime"),
+        ) {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_game_time::GameTimeObject>()
+                .map(|g| g.0.borrow().clone())
+                .unwrap_or_default(),
+            _ => Default::default(),
+        }
+    }
+
+    /// The logo state ended (GameStateMachine.current is no longer the TISLogoState)
+    pub fn in_logo(&self) -> bool {
+        self.tis_logo.is_some()
+    }
+
+    /// zombie.gameStates.TISLogoState.render (zombie::game_states::tis_logo_state).
+    fn tis_logo_render(&mut self) -> Result<(), String> {
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        use crate::zombie::game_states::tis_logo_state::LogoFrame;
+        let s = self.lm.statics.clone();
+        let client = s
+            .state
+            .client
+            .borrow()
+            .clone()
+            .ok_or("TISLogoState.render: no client")?;
+        let tm = super::exposed_methods::singleton(
+            &s,
+            super::exposer::class_named("zombie.ui.TextManager"),
+        );
+        let Object::Userdata(u) = tm else {
+            return Err("TISLogoState.render: no TextManager".into());
+        };
+        let text = u
+            .as_any()
+            .downcast_ref::<super::exposed_client::TextManagerObject>()
+            .ok_or("TISLogoState.render: no TextManager")?;
+        let text = text.0.borrow();
+        let mut textures = client.textures.borrow_mut();
+        let root = textures.root().to_path_buf();
+        let mut sr = s.state.sprite_renderer.borrow_mut();
+        if let Some(t) = self.tis_logo.as_mut() {
+            t.render(&mut LogoFrame {
+                sr: &mut sr,
+                text: &text,
+                screen_w: CORE_WIDTH,
+                screen_h: CORE_HEIGHT,
+                root: &root,
+                png: &mut textures.png_size,
+            });
         }
         Ok(())
     }
@@ -317,7 +436,9 @@ impl MenuSession {
             .sprite_renderer
             .borrow_mut()
             .pre_populating();
-        if self.main_screen {
+        if self.tis_logo.is_some() {
+            self.tis_logo_render()?;
+        } else if self.main_screen {
             self.main_screen_render(&env)?;
         } else {
             // TermsOfServiceState.render: UIManager.render

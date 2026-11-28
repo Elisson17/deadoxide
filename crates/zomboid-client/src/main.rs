@@ -615,6 +615,7 @@ fn main() -> anyhow::Result<()> {
             arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(0),
             a.iter().any(|s| s == "--preview"),
             arg("--video-frame").and_then(|n| n.parse().ok()),
+            a.iter().any(|s| s == "--logo"),
         );
     }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.

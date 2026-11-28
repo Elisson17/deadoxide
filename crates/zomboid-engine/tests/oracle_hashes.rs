@@ -963,6 +963,11 @@ fn luastring_matches_original() {
 }
 
 #[test]
+fn tislogo_matches_original() {
+    check("tislogo", &[]);
+}
+
+#[test]
 fn javachars_match_original() {
     check("javachars", &[]);
 }

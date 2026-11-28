@@ -15,6 +15,8 @@ pub struct UIManager {
     pub to_remove: Vec<Rc<dyn Userdata>>,
     /// `showPausedMessage` (true: read by render's paused message, which no menu frame reaches)
     pub show_paused_message: bool,
+    /// `suspend` (TISLogoState sets it while the logos show: update and render then do nothing)
+    pub suspend: bool,
     /// `lastMouseX`, `lastMouseY`
     pub last_mouse_x: i32,
     pub last_mouse_y: i32,
@@ -34,6 +36,7 @@ impl Default for UIManager {
             to_add: Vec::new(),
             to_remove: Vec::new(),
             show_paused_message: true,
+            suspend: false,
             last_mouse_x: 0,
             last_mouse_y: 0,
             ui_render_time_ms: 0,

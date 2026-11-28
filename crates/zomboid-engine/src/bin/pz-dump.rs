@@ -136,6 +136,7 @@ fn main() {
         Some("luastring") if a.len() == 4 => luavm(Path::new(&a[2]), Path::new(&a[3])),
         Some("luaos") if a.len() == 4 => luavm(Path::new(&a[2]), Path::new(&a[3])),
         Some("javachars") if a.len() == 3 => javachars(),
+        Some("tislogo") if a.len() == 3 => tislogo(),
         Some("fdlibm") if a.len() == 3 => fdlibm(),
         Some("luaload" | "luaserver" | "luaclient") if a.len() >= 4 => {
             luaload(Path::new(&a[2]), &a[3], &a[4..], false)
@@ -14177,4 +14178,50 @@ fn translator(root: &Path, commands: &Path) -> Result<String, String> {
         }
     }
     Ok(sb)
+}
+
+/// `pz-dump tislogo <game>`: TISLogoProbe's runs over zombie::game_states::tis_logo_state (enter, then update per
+/// frame; one input on one frame), printed in its format.
+pub fn tislogo() -> Result<String, String> {
+    use std::fmt::Write as _;
+    use zomboid_engine::zombie::game_states::tis_logo_state::{StateAction, TISLogoState};
+    // fpsMultiplier, the frame of the input (-1: none), the input (0 left, else the key): TISLogoProbe.RUNS
+    let runs: [(f32, i32, usize); 8] = [
+        (1.0, -1, 0),
+        (2.37, -1, 0),
+        (0.5, -1, 0),
+        (1.0, 30, 0),
+        (1.0, 200, 57),
+        (2.37, 5, 1),
+        (1.0, 120, 28),
+        (1.0, 0, 0),
+    ];
+    let mut out = String::new();
+    for (r, &(fps, at, input)) in runs.iter().enumerate() {
+        let gt = zomboid_engine::zombie::game_time::GameTime {
+            fps_multiplier: fps,
+            ..Default::default()
+        };
+        let mut s = TISLogoState::default();
+        s.enter();
+        for fr in 0..600 {
+            let hit = fr == at;
+            let act = s.update(&gt, hit && input == 0, |k| hit && input != 0 && k == input);
+            let _ = writeln!(
+                out,
+                "{r} {fr} {} {} {} {:x} {:x} {:x} {}",
+                act.name(),
+                s.stage,
+                s.screen_number,
+                s.alpha.to_bits(),
+                s.target_alpha.to_bits(),
+                s.logo_display_time.to_bits(),
+                s.no_render
+            );
+            if act == StateAction::Continue {
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
