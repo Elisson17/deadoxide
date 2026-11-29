@@ -102,6 +102,23 @@ impl Moodle {
         }
     }
 
+    /// zombie.characters.Moodles.Moodle.Update: endurance thresholds, with the
+    /// same dead/zero-health gating as the complete moodle update.
+    pub(super) fn update_endurance(&mut self, stats: &Stats, body: &BodyDamage, dead: bool) -> Result<bool, String> {
+        let level = if dead || body.overall_body_health == 0.0 {
+            MIN_LEVEL
+        } else {
+            let endurance = stats.get(CharacterStat::Endurance);
+            let s = threshold(MoodleType::Endurance)?;
+            if endurance > s.minimum { MIN_LEVEL }
+            else if endurance > s.lowest { LOW_LEVEL }
+            else if endurance > s.moderate { MODERATE_LEVEL }
+            else if endurance > s.highest { HIGH_LEVEL }
+            else { MAX_LEVEL }
+        };
+        Ok(self.update_moodle_level(level))
+    }
+
     /// zombie.characters.Moodles.Moodle.Update: true when the level changed. The paths that need the thermoregulator's
     /// chevrons, a building or a toxic-air protection answer `Err("not ported: ...")` when reached.
     pub fn update(&mut self, c: &mut MoodleCtx) -> Result<bool, String> {

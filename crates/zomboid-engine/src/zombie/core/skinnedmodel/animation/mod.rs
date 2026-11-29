@@ -6,3 +6,4 @@ pub mod animation_player;
 pub mod animation_track;
 pub mod bone_axis;
 pub mod keyframe;
+pub mod pose;

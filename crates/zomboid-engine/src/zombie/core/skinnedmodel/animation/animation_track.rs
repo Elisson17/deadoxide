@@ -1,7 +1,7 @@
 //! zombie.core.skinnedmodel.animation.AnimationTrack and AnimationMultiTrack: the time bookkeeping of the tracks an
 //! animator plays (current/previous time, speed, looping, the finish events, the blend weight the layers set). The
-//! bone poses and the bone masks the original also updates per tick need the skinned model and are not ported
-//! (UNKNOWN). The deferred (root) movement of the deferred bone's keyframes is (`updateDeferredValues`).
+//! Visual bone sampling and resolved sublayer masks are exposed separately. The deferred (root) movement of the
+//! deferred bone's keyframes is also ported (`updateDeferredValues`).
 use std::rc::Rc;
 
 use super::animation_clip::AnimationClip;
@@ -73,6 +73,9 @@ pub struct AnimationTrack {
     pub deferred_rotation_scale: f32,
     /// The track plays on a sub layer: its bone mask (`boneWeights`) is not ported, so neither is its deferred weight.
     pub bone_mask_unported: bool,
+    /// Java AnimLayer.getDepth at track creation (all supported sublayers attach to the root).
+    pub layer_depth: i32,
+    pub bone_weights: Option<Vec<f32>>,
     deferred_motion: DeferredMotionData,
     deferred_pose_span: KeyframeSpan,
 }
@@ -157,6 +160,8 @@ impl AnimationTrack {
             use_deferred_rotation: false,
             deferred_rotation_scale: 1.0,
             bone_mask_unported: false,
+            layer_depth: 0,
+            bone_weights: None,
             deferred_motion: DeferredMotionData::default(),
             deferred_pose_span: KeyframeSpan::new(),
         }
@@ -463,6 +468,80 @@ impl AnimationTrack {
         }
     }
 
+    /// AnimationTrack.get / KeyframeSpan.lerp(time, pos, rot, scale), without pose adjustments.
+    /// This is a fresh span lookup for the current time; the Java visual cache's history at an exact key
+    /// boundary with non-interpolated sampling is not reproduced.
+    pub fn sample_bone(
+        &self,
+        bone: usize,
+        interpolate: bool,
+    ) -> Result<super::pose::BonePose, String> {
+        use super::pose::BonePose;
+        if self.is_ragdoll() {
+            return Err("UNPORTED pose: ragdoll track".into());
+        }
+        if bone >= super::animation_clip::BONE_INDEX_SLOTS {
+            return Err("AnimationTrack.get: bone outside pose array".into());
+        }
+        let clip = self
+            .current_clip
+            .as_ref()
+            .ok_or("AnimationTrack.get: no clip")?;
+        let time = self.get_current_animation_time();
+        if !time.is_finite() {
+            return Err("AnimationTrack.get: non-finite time".into());
+        }
+        let span = Self::keyframe_span(clip, bone, time, &mut KeyframeSpan::new());
+        let frame = |i: i32| clip.bone_frame(bone, i as usize);
+        let take = |k: &super::keyframe::Keyframe| BonePose {
+            position: k.position.unwrap_or(Vector3f::of(0.0, 0.0, 0.0)),
+            rotation: k.rotation.unwrap_or_default(),
+            scale: k.scale.unwrap_or(Vector3f::of(1.0, 1.0, 1.0)),
+        };
+        if span.from == -1 && span.to == -1 {
+            return Ok(BonePose::default());
+        }
+        if span.to == -1 {
+            return Ok(take(frame(span.from)));
+        }
+        if span.from == -1 || span.from == span.to || !interpolate {
+            return Ok(take(frame(span.to)));
+        }
+        let (a, b) = (frame(span.from), frame(span.to));
+        if a.time == b.time {
+            return Ok(take(b));
+        }
+        let t = (time - a.time) / (b.time - a.time);
+        let lerp = |a: Option<Vector3f>, b: Option<Vector3f>| -> Result<Vector3f, String> {
+            let a = a.ok_or("java.lang.NullPointerException: keyframe vector")?;
+            let b = b.ok_or("java.lang.NullPointerException: keyframe vector")?;
+            let (x, y, z) = helper_functions::lerp3((a.x, a.y, a.z), (b.x, b.y, b.z), t);
+            Ok(Vector3f::of(x, y, z))
+        };
+        Ok(BonePose {
+            position: lerp(a.position, b.position)?,
+            rotation: helper_functions::slerp(
+                &a.rotation
+                    .ok_or("java.lang.NullPointerException: keyframe rotation")?,
+                &b.rotation
+                    .ok_or("java.lang.NullPointerException: keyframe rotation")?,
+                t,
+            ),
+            scale: lerp(a.scale, b.scale)?,
+        })
+    }
+
+    /// AnimationTrack.getCurrentDeferredCounterPosition: use the target saved by updateDeferredValues,
+    /// not a new time sample. Called by AnimationPlayer only on the deferred movement bone.
+    pub(super) fn deferred_counter_position(&self) -> Vector3f {
+        let pos = self.deferred_motion.target_deferred_position;
+        if self.deferred_bone_axis == Some(BoneAxis::Y) {
+            Vector3f::of(-pos.x, 0.0, pos.z)
+        } else {
+            Vector3f::of(-pos.x, -pos.y, 0.0)
+        }
+    }
+
     /// AnimationTrack.updateDeferredValuesInternal: the deferred movement and rotation between the previous and the
     /// current animation time (a looping track that wrapped is split in two spans).
     fn update_deferred_values(&mut self, server: bool) -> Result<(), String> {
@@ -639,17 +718,70 @@ impl AnimationTrack {
         self.deferred_motion.deferred_rotation_diff
     }
 
-    /// AnimationTrack.getDeferredBoneWeight: 0 without a deferred bone, else the bone mask's weight (1 without a mask).
-    pub fn get_deferred_bone_weight(&self) -> Result<f32, String> {
-        if self.deferred_bone.is_none() {
-            Ok(0.0)
-        } else if self.bone_mask_unported {
-            Err(
-                "AnimationTrack.getBoneWeight: the bone mask of a sub layer track is not ported"
-                    .into(),
-            )
+    /// zombie.core.skinnedmodel.animation.AnimationTrack.initBoneWeights: assign each
+    /// binding and its optional descendants the maximum weight of all applicable bindings.
+    pub fn init_bone_weights(
+        &mut self,
+        skin: &crate::zombie::core::skinnedmodel::model::skinning_data::SkinningData,
+        bindings: &[crate::zombie::core::skinnedmodel::advancedanimation::anim_bone_weight::AnimBoneWeight],
+    ) -> Result<(), String> {
+        let n = skin.num_bones();
+        let mut weights = if bindings.is_empty() {
+            Vec::new()
         } else {
-            Ok(1.0)
+            vec![0.0f32; n]
+        };
+        for binding in bindings {
+            let Some(name) = binding.bone_name.as_ref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let Some(&index) = skin.bone_indices.get(name) else {
+                continue;
+            }; // Java logs missing bone.
+            if index < 0 || index as usize >= n {
+                return Err("invalid mask bone index".into());
+            }
+            weights[index as usize] =
+                crate::java::math_max_f32(binding.weight, weights[index as usize]);
+            if binding.include_descendants {
+                for i in 0..n {
+                    let mut parent = skin.skeleton_hierarchy[i];
+                    let mut remaining = n;
+                    while parent >= 0 {
+                        if parent as usize >= n || remaining == 0 {
+                            return Err("invalid mask hierarchy".into());
+                        }
+                        if parent == index {
+                            weights[i] = crate::java::math_max_f32(binding.weight, weights[i]);
+                            break;
+                        }
+                        parent = skin.skeleton_hierarchy[parent as usize];
+                        remaining -= 1;
+                    }
+                }
+            }
+        }
+        self.bone_weights = Some(weights);
+        self.bone_mask_unported = false;
+        Ok(())
+    }
+
+    /// zombie.core.skinnedmodel.animation.AnimationTrack.getBoneWeight (normal debug settings).
+    pub fn get_bone_weight(&self, index: usize) -> Result<f32, String> {
+        if self.bone_mask_unported {
+            return Err("AnimationTrack.getBoneWeight: sublayer mask needs loaded skeleton".into());
+        }
+        Ok(self
+            .bone_weights
+            .as_ref()
+            .map_or(1.0, |w| w.get(index).copied().unwrap_or(0.0)))
+    }
+
+    /// zombie.core.skinnedmodel.animation.AnimationTrack.getDeferredBoneWeight.
+    pub fn get_deferred_bone_weight(&self) -> Result<f32, String> {
+        match self.deferred_bone {
+            None => Ok(0.0),
+            Some(i) => self.get_bone_weight(i as usize),
         }
     }
 

@@ -276,3 +276,19 @@ Connected `getFishAbundance` to restored and newly added chum where no eligible 
 ### World generation: simplex foundation (2026-11-21)
 
 First piece of zombie.iso.worldgen beyond WorldGenParams/WorldGenUtils: the 3D form of SimplexNoise (the climate port had the 2D form only) and WorldGenSimplexGenerator - six fields seeded from Random(seed+100..600), three nextDouble draws each (offsetX, offsetY, depth), scale 128.0, plus the selector (seed+700, scale 16.0, mapped to 0..1). Proven by the wgsimplex oracle (WorldGenSimplexProbe). WorldGenChunk, WorldGenReader, the biome registry, roads, blending and veins remain unported.
+
+## Local human player foundations (2026-11-29)
+
+First live runtime slice in `characters/player_runtime.rs` plus standard skeletal pose evaluation (`animation/pose.rs`), persistent AnimationPlayer pose stage, shared Human asset loading and CPU skinning. Five measured oracles: `bonepose` 156, `humanpose` 955, `skinning` 20, `playerinit` 10, `playermove` 138 lines byte-identical. See `docs/COMPATIBILITY.md` for scope/limitations and `docs/PLAYER_ROADMAP.md` for the dependency order. The saved-player DTO and red marker are unchanged; this is not yet an integrated playable/rendered survivor.
+
+### Desktop Human locomotion integration
+
+Added the real player action/animation graph, layered masks/counter-rotation (`maskedpose`, 168 identical lines), persistent collision bridge and original textured body in the desktop WGPU renderer. Added opt-in twist/reparent bindings following the Java player setup (`adjustedpose`, 153 identical lines on synthetic non-aiming poses). All seven player/pose golden hashes were rechecked. The desktop build, 180-tick map trace and offscreen WGPU smoke render passed. The legacy desktop marker is opt-in and old screenshot oracles are retained. Full player gameplay, clothing, lighting, shared world depth and save restoration are still incomplete.
+
+### Shared tile/model depth
+
+The desktop character now uses the original installed tile depth maps and assignments, presets and square-depth math, with a shared WGPU depth buffer. Corrected relative camera alignment via PlayerCamera.calculateFixForJigglyModels. Confirmed ordinary rug and outdoor ground in GPU screenshots; 20 client tests, classification and streaming equivalence passed. Full FBO and translucent/cutaway/attachment parity remain incomplete.
+
+### Standing endurance
+
+Ported the original local-player endurance update and its fitness, trait, nutritional, load, heat and sandbox modifiers; `playerendurance` compares 93 lines byte-identical (92 scenarios plus globals). All eight player oracles match (1693 lines). The live controller now updates endurance before new movement speed and refreshes its moodle in the base-update slice. Real Human asset locomotion passed with exhaustion-driven sprint/run/walk transitions and idle recovery (780 ticks). Other body ticks and save restoration remain incomplete.

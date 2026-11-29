@@ -60,6 +60,46 @@ fn tiledefs_match_original() {
 }
 
 #[test]
+fn playermove_matches_original() {
+    check("playermove", &[]);
+}
+
+#[test]
+fn playerendurance_matches_original() {
+    check("playerendurance", &[]);
+}
+
+#[test]
+fn playerinit_matches_original() {
+    check("playerinit", &[]);
+}
+
+#[test]
+fn adjustedpose_matches_original() {
+    check("adjustedpose", &[]);
+}
+
+#[test]
+fn maskedpose_matches_original() {
+    check("maskedpose", &[]);
+}
+
+#[test]
+fn bonepose_matches_original() {
+    check("bonepose", &[]);
+}
+
+#[test]
+fn humanpose_matches_original() {
+    check("humanpose", &[]);
+}
+
+#[test]
+fn skinning_matches_original() {
+    check("skinning", &[]);
+}
+
+#[test]
 fn fonts_matches_original() {
     // the second argument is the probe's scratch cache dir, unused by pz-dump
     check("fonts", &["-"]);

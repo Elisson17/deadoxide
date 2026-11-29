@@ -492,6 +492,14 @@ sel xmodels && ai_case xmodels ProcessedSceneProbe Normal,StaticMesh,Normal:last
 sel animclips && ai_case animclips ProcessedSceneProbe AnimationOnly,AnimationOnly:fbx,AnimationOnly:skin=media/models_X/Skinned/Cow_Skeleton.x anim x media/anims_X
 # zombie.characters.BodyDamage and the stat updates of IsoGameCharacter on a headless IsoPlayer in the booted server
 sel body && server_case body BodyProbe "$HERE/tests/body_cases.txt"
+sel playermove && server_case playermove PlayerMoveProbe
+sel playerendurance && server_case playerendurance PlayerEnduranceProbe
+sel playerinit && server_case playerinit PlayerInitProbe
+sel bonepose && run_case bonepose BonePoseProbe
+sel maskedpose && ai_case maskedpose MaskedPoseProbe
+sel adjustedpose && ai_case adjustedpose AdjustedPoseProbe
+sel skinning && run_case skinning SkinningProbe
+sel humanpose && ai_case humanpose HumanPoseProbe
 # zombie.inventory item classes and containers (E67): InventoryItemFactory.CreateItem and what the item and container classes report, in the booted server
 sel inventory && server_case inventory InventoryProbe "$HERE/tests/inventory_cases.txt"
 # the same item and container code over the bytes the real game wrote (E67): every container and item that the port's chunk, vehicle

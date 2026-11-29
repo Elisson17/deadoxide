@@ -47,6 +47,13 @@ pub struct Instance {
     pub layer: f32,
 }
 
+/// Fallback depth texture for an individual rendered sprite. The renderer
+/// resolves an original sprite-specific depth map before using this preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpriteDepthKind {
+    Floor, WallN, WallW, WallNW, WallSE, NDoorFrame, WDoorFrame, Default, Tree, WorldItem,
+}
+
 pub struct Scene {
     pub atlas: Atlas,
     pub instances: Vec<Instance>,
@@ -58,6 +65,11 @@ pub struct Scene {
     pub collision: Collision,
     /// per instance: (gx, gy, z, room_id), parallel to `instances` (used by `retain_room`)
     pub meta: Vec<(i32, i32, i32, i32)>,
+    /// Original renderFloor classification, including the owning object's overlays and attachments.
+    /// Parallel to instances and meta; preserved by streaming and room filtering.
+    pub floor_pass: Vec<bool>,
+    /// Fallback depth kind of the actual drawn sprite, parallel to instances.
+    pub depth_kind: Vec<SpriteDepthKind>,
     /// room id of every square that has one (room_id >= 0)
     pub rooms: std::collections::HashMap<(i32, i32, i32), i32>,
     pub clear: [f32; 3],
@@ -160,6 +172,54 @@ fn sprite_collision_flags(world: &IsoWorld, spr: SpriteRef) -> u16 {
         IsoFlagType::MAX => p.has_str(&world.alias, name),
         f => p.has(f) || p.has_str(&world.alias, name),
     })
+}
+
+/// zombie.iso.IsoGridSquare.renderFloorInternal: a solidfloor or RL_FLOOR
+/// sprite is drawn in the floor pass, before any standing characters on that level.
+/// Overlay/attached sprites are drawn by their owner's render call.
+fn sprite_in_floor_pass(sprite: &zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite) -> bool {
+    sprite.solidfloor || sprite.render_layer == zomboid_engine::zombie::iso::sprite::iso_sprite::RL_FLOOR
+}
+
+fn object_in_floor_pass(world: &IsoWorld, object: &zomboid_engine::zombie::iso::iso_object::IsoObject) -> bool {
+    object.sprite.is_none_or(|s| sprite_in_floor_pass(world.sprites.sprite(s)))
+}
+
+/// zombie.iso.sprite.IsoSprite.setupTileDepth/setupTileDepthWall and
+/// zombie.tileDepth.TileDepthModifier.setupWallDepth: owner exceptions and
+/// fallback presets. Assigned depth textures take precedence at render time.
+fn sprite_depth_kind(sprite: &zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite, owner: &ObjectKind) -> SpriteDepthKind {
+    use IsoFlagType as F;
+    use IsoObjectType as T;
+    use SpriteDepthKind as D;
+    let p = &sprite.properties;
+    match owner {
+        ObjectKind::IsoTree(_) => return D::Tree,
+        ObjectKind::IsoWorldInventoryObject => return D::WorldItem,
+        _ => {}
+    }
+    if p.has(F::solidfloor) || sprite.solidfloor || p.has(F::FloorOverlay)
+        || sprite.render_layer == zomboid_engine::zombie::iso::sprite::iso_sprite::RL_FLOOR {
+        return D::Floor;
+    }
+    // FBORenderCell.renderMinusFloor_DoorOrWall selects SE, NW, W, then N.
+    if p.has(F::WallSE) { return D::WallSE; }
+    if sprite.cut_w && sprite.cut_n { return D::WallNW; }
+    let west = sprite.cut_w || matches!(sprite.tile_type, T::doorFrW | T::doorW);
+    let north = sprite.cut_n || matches!(sprite.tile_type, T::doorFrN | T::doorN);
+    let window_n = p.has(F::windowN) || matches!(owner, ObjectKind::IsoWindowFrame { north: true });
+    let window_w = p.has(F::windowW) || matches!(owner, ObjectKind::IsoWindowFrame { north: false });
+    let direction = if west { Some(false) } else if north || window_n { Some(true) }
+        else if window_w || (p.has(F::WallOverlay) && p.has(F::attachedW)) { Some(false) }
+        else if p.has(F::WallOverlay) && p.has(F::attachedN) { Some(true) }
+        else { None };
+    match direction {
+        Some(true) if p.has(F::DoorWallN) && !p.has(F::doorN) => D::NDoorFrame,
+        Some(false) if p.has(F::DoorWallW) && !p.has(F::doorW) => D::WDoorFrame,
+        Some(true) => D::WallN,
+        Some(false) => D::WallW,
+        None => D::Default,
+    }
 }
 
 /// zombie.iso.IsoObject.overlaySprite: so far only objects loaded from a save carry one (loot spawning, which sets it
@@ -614,6 +674,8 @@ fn load_region_from_save_internal(
         unresolved: 0,
         collision: Collision::default(),
         meta: Vec::new(),
+        floor_pass: Vec::new(),
+        depth_kind: Vec::new(),
         rooms: std::collections::HashMap::new(),
         clear: [20.0 / 255.0, 24.0 / 255.0, 20.0 / 255.0],
         state: Some(state),
@@ -760,7 +822,7 @@ pub struct StreamReport {
 /// per-chunk parts in (z, y, x) painter order, without recalculating existing squares.
 #[derive(Clone, Default)]
 pub struct ChunkPresentation {
-    levels: BTreeMap<i32, BTreeMap<(i32, i32), Vec<(Instance, (i32, i32, i32, i32))>>>,
+    levels: BTreeMap<i32, BTreeMap<(i32, i32), Vec<(Instance, (i32, i32, i32, i32), bool, SpriteDepthKind)>>>,
     collision: Collision,
     unresolved: u64,
 }
@@ -817,6 +879,7 @@ fn present_chunk(
             let (px, py) = (p[0] as i32, p[1] as i32);
             let room = rooms.get(&(gx, gy, z)).copied().unwrap_or(-1);
             for object in &sq.objects {
+                let floor = object_in_floor_pass(world, object);
                 for (k, spr) in object.sprite.iter()
                     .chain(overlay_sprite(object).iter())
                     .chain(object.attached_anim_sprite.iter().flatten()).enumerate()
@@ -842,7 +905,7 @@ fn present_chunk(
                             (sprite.ay as i32 + sprite.h) as f32 / ah,
                         ],
                         layer: sprite.layer as f32,
-                    }, (gx, gy, z, room)));
+                    }, (gx, gy, z, room), floor, sprite_depth_kind(world.sprites.sprite(*spr), &object.kind)));
                 }
             }
         }
@@ -913,6 +976,8 @@ impl Scene {
         let (zmin, zmax) = state.levels;
         let mut instances = Vec::new();
         let mut meta = Vec::new();
+        let mut floor_pass = Vec::new();
+        let mut depth_kind = Vec::new();
         let mut ranges = Vec::new();
         for z in zmin..=zmax {
             ranges.push(instances.len() as u32);
@@ -927,15 +992,19 @@ impl Scene {
             }
             squares.sort_by_key(|(coordinate, _)| (coordinate.0, coordinate.1));
             for (_, sprites) in squares {
-                for &(sprite, location) in sprites {
+                for &(sprite, location, floor, depth) in sprites {
                     instances.push(sprite);
                     meta.push(location);
+                    floor_pass.push(floor);
+                    depth_kind.push(depth);
                 }
             }
         }
         ranges.push(instances.len() as u32);
         self.instances = instances;
         self.meta = meta;
+        self.floor_pass = floor_pass;
+        self.depth_kind = depth_kind;
         self.level_ranges = ranges;
         self.min_level = zmin;
         self.unresolved = state.missing + self.presentations.values()
@@ -1569,7 +1638,51 @@ pub struct Mover {
     pub z: f32,
 }
 
+/// Resolved world facts for the supported dry, unencumbered locomotion slice.
+/// Wet-ground, equipment, and bump events are supplied by their owning systems.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerTerrain {
+    pub in_room: bool,
+    pub outside: bool,
+    pub natural_floor: bool,
+    pub sand: bool,
+    pub tree_slow_factor: Option<f32>,
+}
+
+/// zombie.iso.IsoGridSquare.hasNaturalFloor / hasSand: use the actual floor sprite, not the atlas name.
+fn player_floor_flags(name: &str) -> (bool, bool) {
+    let natural = name.starts_with("blends_natural_01") || name.starts_with("floors_exterior_natural");
+    let sand = (name.contains("blends_natural_01") || name.contains("floors_exterior_natural_01"))
+        && (matches!(name, "blends_natural_01_0" | "blends_natural_01_5" | "blends_natural_01_6" | "blends_natural_01_7")
+            || name.contains("floors_exterior_natural_24"));
+    (natural, sand)
+}
+
 impl Scene {
+    /// zombie.characters.IsoGameCharacter.calculateBaseSpeed / calculateWalkSpeed: query the
+    /// resident square and its real floor/tree. No implicit default when a square is unavailable.
+    /// The first client slice uses an empty descriptor (no Park Ranger/Lumberjack bonus).
+    pub fn player_terrain(&self, at: (i32, i32, i32)) -> Option<PlayerTerrain> {
+        let st = self.state.as_ref()?;
+        let sq = st.get_grid_square(at.0, at.1, at.2)?;
+        let name = sq.get_floor(&st.world.sprites)
+            .and_then(|i| sq.objects.get(i))
+            .and_then(|o| o.sprite)
+            .and_then(|r| st.world.sprites.sprite(r).name.as_deref())
+            .unwrap_or("");
+        let (natural_floor, sand) = player_floor_flags(name);
+        let tree = sq.objects.iter().find_map(|o| match &o.kind {
+            ObjectKind::IsoTree(t) => Some(t),
+            _ => None,
+        });
+        let hedge = sq.properties.get(&st.world.alias, "Movement")
+            .is_some_and(|s| s.eq_ignore_ascii_case("HedgeLow") || s.eq_ignore_ascii_case("HedgeHigh"));
+        // IsoGameCharacter.isInTrees2(true), IsoTree.getSlowFactor, normal profession.
+        let tree_slow_factor = tree.filter(|t| sq.has_type(IsoObjectType::tree) && (t.size > 2 || hedge))
+            .map(|t| match t.size { 1 | 2 => 0.8, 3 | 4 => 0.5, _ => 1.0 });
+        Some(PlayerTerrain { in_room: sq.room.is_some(), outside: sq.has(IsoFlagType::exterior), natural_floor, sand, tree_slow_factor })
+    }
+
     /// True when this world-space chunk has completed load/attachment and is
     /// available to collision. A queued chunk is NOT yet safe to walk into.
     pub fn stream_chunk_resident(&self, wx: i32, wy: i32) -> bool {
@@ -2119,6 +2232,8 @@ impl Scene {
             let mut level_ranges = vec![];
             let mut unresolved = missing;
             let mut meta = Vec::new();
+            let mut floor_pass = Vec::new();
+            let mut depth_kind = Vec::new();
             // Room of every square inside a room rect (also squares without tiles), numbered by the meta grid's room handle.
             let mut rooms = std::collections::HashMap::new();
             for cy in y0..=y1 {
@@ -2163,6 +2278,7 @@ impl Scene {
                         let (px, py) = (p[0] as i32, p[1] as i32);
                         let room = rooms.get(&(gx, gy, z)).copied().unwrap_or(-1);
                         for o in &sq.objects {
+                            let floor = object_in_floor_pass(world, o);
                             // IsoObject.render: the sprite, then renderOverlaySprites, then renderAttachedSprites.
                             for (k, spr) in o
                                 .sprite
@@ -2192,6 +2308,8 @@ impl Scene {
                                 let y = (py + TILE_H - s.orig_h + s.off_y) as f32
                                     - o.render_y_offset * 2.0;
                                 meta.push((gx, gy, z, room));
+                                floor_pass.push(floor);
+                                depth_kind.push(sprite_depth_kind(world.sprites.sprite(*spr), &o.kind));
                                 instances.push(Instance {
                                     rect: [x, y, s.w as f32, s.h as f32],
                                     uv: [
@@ -2213,6 +2331,8 @@ impl Scene {
             self.unresolved = unresolved;
             self.collision = collision;
             self.meta = meta;
+            self.floor_pass = floor_pass;
+            self.depth_kind = depth_kind;
             self.rooms = rooms;
             pending = visions;
         }
@@ -2406,11 +2526,13 @@ impl Scene {
                 set.contains(&r) || (r < 0 && near(x, y, zz)) || (zz == z && seen.contains(&(x, y)))
             })
             .collect();
-        let (mut inst, mut meta) = (vec![], vec![]);
+        let (mut inst, mut meta, mut floor_pass, mut depth_kind) = (vec![], vec![], vec![], vec![]);
         for (i, k) in keep.iter().enumerate() {
             if *k {
                 inst.push(self.instances[i]);
                 meta.push(self.meta[i]);
+                floor_pass.push(self.floor_pass[i]);
+                depth_kind.push(self.depth_kind[i]);
             }
         }
         // rebuild level starts from the surviving instances' z (instances are already ordered by level)
@@ -2424,6 +2546,8 @@ impl Scene {
             .collect();
         self.instances = inst;
         self.meta = meta;
+        self.floor_pass = floor_pass;
+        self.depth_kind = depth_kind;
         self.level_ranges = starts;
         self.clear = [0.0, 0.0, 0.0];
         Some(rid)
@@ -2434,6 +2558,38 @@ impl Scene {
 mod collision_oracle_tests {
     use super::*;
     use zomboid_content::tiledefs::Props;
+
+    #[test]
+    fn original_floor_pass_uses_solidfloor_or_explicit_render_layer() {
+        use zomboid_engine::zombie::iso::sprite::iso_sprite::{IsoSprite, RL_FLOOR};
+        assert!(!sprite_in_floor_pass(&IsoSprite::default()));
+        assert!(sprite_in_floor_pass(&IsoSprite { solidfloor: true, ..Default::default() }));
+        assert!(sprite_in_floor_pass(&IsoSprite { render_layer: RL_FLOOR, ..Default::default() }));
+        // AttachedFloor is not itself the floor pass predicate in Java.
+        assert!(!sprite_in_floor_pass(&IsoSprite { attached_floor: true, ..Default::default() }));
+    }
+
+    #[test]
+    fn depth_fallback_is_independent_of_floor_pass() {
+        use zomboid_engine::zombie::iso::sprite::iso_sprite::IsoSprite;
+        use SpriteDepthKind as D;
+        let owner = ObjectKind::IsoObject;
+        let mut sprite = IsoSprite { attached_floor: true, ..Default::default() };
+        assert_eq!(sprite_depth_kind(&sprite, &owner), D::Default);
+        sprite.properties.set(IsoFlagType::FloorOverlay);
+        assert!(!sprite_in_floor_pass(&sprite));
+        assert_eq!(sprite_depth_kind(&sprite, &owner), D::Floor);
+        let mut wall = IsoSprite { cut_n: true, ..Default::default() };
+        wall.properties.set(IsoFlagType::DoorWallN);
+        assert_eq!(sprite_depth_kind(&wall, &owner), D::NDoorFrame);
+        wall.properties.set(IsoFlagType::doorN);
+        assert_eq!(sprite_depth_kind(&wall, &owner), D::WallN);
+        wall.cut_w = true;
+        assert_eq!(sprite_depth_kind(&wall, &owner), D::WallNW);
+        wall.properties.set(IsoFlagType::WallSE);
+        assert_eq!(sprite_depth_kind(&wall, &owner), D::WallSE);
+        assert_eq!(sprite_depth_kind(&sprite, &ObjectKind::IsoWorldInventoryObject), D::WorldItem);
+    }
 
     #[test]
     #[ignore = "real-content acceptance: loads a complete cell and texture atlas"]
@@ -3109,6 +3265,10 @@ mod async_stream_parity_tests {
             assert_eq!(a.min_level, b.min_level);
             assert_eq!(a.unresolved, b.unresolved);
             assert_eq!(a.meta, b.meta, "instance metadata order");
+            assert_eq!(a.floor_pass, b.floor_pass, "floor pass classification after streaming");
+            assert_eq!(a.floor_pass.len(), a.instances.len(), "floor metadata alignment");
+            assert_eq!(a.depth_kind, b.depth_kind, "depth metadata after streaming");
+            assert_eq!(a.depth_kind.len(), a.instances.len(), "depth metadata alignment");
             assert_eq!(a.rooms, b.rooms, "room cache changed");
             assert!(bytemuck::cast_slice::<Instance, u8>(&a.instances)
                 == bytemuck::cast_slice::<Instance, u8>(&b.instances),
@@ -3216,5 +3376,18 @@ mod async_stream_parity_tests {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod player_terrain_tests {
+    use super::*;
+    #[test]
+    fn floor_rules_follow_original_sprite_predicates() {
+        assert_eq!(player_floor_flags("blends_natural_01_5"), (true, true));
+        assert_eq!(player_floor_flags("blends_natural_01_8"), (true, false));
+        assert_eq!(player_floor_flags("floors_exterior_natural_01_24"), (true, false));
+        assert_eq!(player_floor_flags("floors_interior_tilesandwood_01_0"), (false, false));
+        assert_eq!(player_floor_flags(""), (false, false));
     }
 }

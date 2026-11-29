@@ -1,0 +1,354 @@
+//! Original 42.21 tile depth textures. CPU-side R8 rectangles, independent of the
+//! GPU atlas packing so append-only uploads and full repacks share the cache.
+//! TileDepthTexture.java:137-149,238-288; TilesetDepthTexture.java:82-104,142-155;
+//! TileDepthModifier.java:18-42; TileDepthTextureAssignments.java:145-159.
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use zomboid_content::atlas::{decode_png, Sprite};
+
+const TILE_W: usize = 128;
+const TILE_H: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepthPreset {
+    Floor,
+    WDoorFrame,
+    NDoorFrame,
+    WWall,
+    NWall,
+    NWWall,
+    SEWall,
+    WholeTile,
+}
+
+impl DepthPreset {
+    fn source(self) -> (&'static str, usize) {
+        match self {
+            Self::Floor => ("preset_depthmaps_01", 0),
+            Self::WDoorFrame => ("preset_depthmaps_01", 2),
+            Self::NDoorFrame => ("preset_depthmaps_01", 3),
+            Self::WWall => ("preset_depthmaps_01", 4),
+            Self::NWall => ("preset_depthmaps_01", 5),
+            Self::NWWall => ("preset_depthmaps_01", 6),
+            Self::SEWall => ("preset_depthmaps_01", 7),
+            Self::WholeTile => ("whole_tile", 0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct CropKey {
+    w: i32,
+    h: i32,
+    x: i32,
+    y: i32,
+    ox: i32,
+    oy: i32,
+    ow: i32,
+    oh: i32,
+}
+
+impl CropKey {
+    fn new(sprite: &Sprite, offset: [i32; 2]) -> Self {
+        Self {
+            w: sprite.w,
+            h: sprite.h,
+            x: sprite.off_x,
+            y: sprite.off_y,
+            ox: offset[0],
+            oy: offset[1],
+            ow: sprite.orig_w,
+            oh: sprite.orig_h,
+        }
+    }
+}
+
+struct Sheet {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+/// Lazy per-sheet decoding; cached R8 tiles and trimmed crops, including misses.
+/// No game assets are generated or modified. Original map wins over assignment;
+/// assignments are a single lookup, not recursively resolved.
+pub struct DepthAtlas {
+    directory: PathBuf,
+    assignments: HashMap<String, String>,
+    sheets: HashMap<String, Option<Sheet>>,
+    sheet_order: VecDeque<String>,
+    tiles: HashMap<(String, usize), Option<Arc<[u8]>>>,
+    crops: HashMap<(String, CropKey), Option<Arc<[u8]>>>,
+}
+
+impl DepthAtlas {
+    pub fn new(root: &Path) -> Result<Self, String> {
+        let media = root.join("media");
+        let path = media.join("tileDepthTextureAssignments.txt");
+        let assignments = match std::fs::read_to_string(&path) {
+            Ok(s) => parse_assignments(&s)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        Ok(Self {
+            directory: media.join("depthmaps"),
+            assignments,
+            sheets: HashMap::new(),
+            sheet_order: VecDeque::new(),
+            tiles: HashMap::new(),
+            crops: HashMap::new(),
+        })
+    }
+
+    /// Original sprite-specific map or assigned map, without a guessed fallback.
+    /// Returns tightly packed R8 bytes of exactly sprite.w * sprite.h.
+    pub fn pixels(&mut self, name: &str, sprite: &Sprite) -> Result<Option<Vec<u8>>, String> {
+        self.pixels_with_offset(name, sprite, [0, 0])
+    }
+
+    /// Static tiles normally have soffX/Y=0; explicit offsets are supported for
+    /// attached sprites. Unit sprite scale only (ordinary 2x world tiles).
+    pub fn pixels_with_offset(
+        &mut self,
+        name: &str,
+        sprite: &Sprite,
+        offset: [i32; 2],
+    ) -> Result<Option<Vec<u8>>, String> {
+        let key = (name.to_owned(), CropKey::new(sprite, offset));
+        if let Some(v) = self.crops.get(&key) {
+            return Ok(v.as_ref().map(|p| p.to_vec()));
+        }
+        let mut tile = self.named_tile(name)?;
+        if tile.is_none() {
+            if let Some(other) = self.assignments.get(name).cloned() {
+                tile = self.named_tile(&other)?;
+            }
+        }
+        let result = tile
+            .map(|t| crop(&t, key.1))
+            .transpose()?
+            .map(Arc::<[u8]>::from);
+        self.crops.insert(key, result.clone());
+        Ok(result.map(|p| p.to_vec()))
+    }
+
+    /// Choose fallback based on actual tile flags/render layer in caller.
+    pub fn preset_pixels(
+        &mut self,
+        sprite: &Sprite,
+        preset: DepthPreset,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (sheet, index) = preset.source();
+        let key = (
+            format!("__preset_{sheet}_{index}"),
+            CropKey::new(sprite, [0, 0]),
+        );
+        if let Some(v) = self.crops.get(&key) {
+            return Ok(v.as_ref().map(|p| p.to_vec()));
+        }
+        let result = self
+            .tile(sheet, index)?
+            .map(|t| crop(&t, key.1))
+            .transpose()?
+            .map(Arc::<[u8]>::from);
+        self.crops.insert(key, result.clone());
+        Ok(result.map(|p| p.to_vec()))
+    }
+
+    fn named_tile(&mut self, name: &str) -> Result<Option<Arc<[u8]>>, String> {
+        let Some((sheet, index)) = name.rsplit_once('_') else {
+            return Ok(None);
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            return Ok(None);
+        };
+        self.tile(sheet, index)
+    }
+
+    fn tile(&mut self, name: &str, index: usize) -> Result<Option<Arc<[u8]>>, String> {
+        // Names are tileset identifiers, never arbitrary file paths.
+        if name.is_empty() || name.contains('/') || name.contains('\\') || index >= 512 {
+            return Ok(None);
+        }
+        let key = (name.to_owned(), index);
+        if let Some(tile) = self.tiles.get(&key) {
+            return Ok(tile.clone());
+        }
+        if !self.sheets.contains_key(name) {
+            let path = self.directory.join(format!("DEPTH_{name}.png"));
+            let sheet = match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let (rgba, w, h) =
+                        decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                    // Alpha distinguishes missing depth from a valid zero.
+                    // Keep sheet as RGBA until per-tile upload conversion.
+                    Some(Sheet {
+                        pixels: rgba,
+                        width: w as usize,
+                        height: h as usize,
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            self.sheets.insert(name.to_owned(), sheet);
+        }
+        // Keep only three decoded RGBA sheets resident. Missing-sheet entries
+        // are tiny and retained, and tile/crop bytes remain reusable across repacks.
+        if self.sheets.get(name).is_some_and(Option::is_some) {
+            self.sheet_order.retain(|s| s != name);
+            self.sheet_order.push_back(name.to_owned());
+            while self.sheet_order.len() > 3 {
+                if let Some(old) = self.sheet_order.pop_front() {
+                    self.sheets.remove(&old);
+                }
+            }
+        }
+        let result = self
+            .sheets
+            .get(name)
+            .and_then(Option::as_ref)
+            .and_then(|s| extract(s, name, index))
+            .map(Arc::<[u8]>::from);
+        self.tiles.insert(key, result.clone());
+        Ok(result)
+    }
+}
+
+fn parse_assignments(s: &str) -> Result<HashMap<String, String>, String> {
+    // Actual file is one flat ScriptParser block (VERSION=1 plus assignments).
+    let root = zomboid_engine::zombie::scripting::script_parser::parse(s);
+    let block = root
+        .children
+        .first()
+        .ok_or("tileDepthTextureAssignments: missing block")?;
+    let version = block.get_value("VERSION").map(|v| v.get_value().trim());
+    if version != Some("1") {
+        return Err("tileDepthTextureAssignments: unsupported VERSION".into());
+    }
+    let mut result = HashMap::new();
+    for v in &block.values {
+        let a = v.get_key().trim();
+        let b = v.get_value().trim();
+        if a != "VERSION" && !a.is_empty() && !b.is_empty() && a != b {
+            result.insert(a.to_owned(), b.to_owned());
+        }
+    }
+    Ok(result)
+}
+
+fn extract(s: &Sheet, name: &str, index: usize) -> Option<Vec<u8>> {
+    // TilesetDepthTextures.createTileset uses 8 columns; whole_tile and
+    // billboard special cases use one. Original atlas never compacts indices.
+    let cols = if name == "whole_tile" || name == "billboard" {
+        1
+    } else {
+        8
+    };
+    let left = index % cols * TILE_W;
+    let top = index / cols * TILE_H;
+    if left + TILE_W > s.width || top + TILE_H > s.height {
+        return None;
+    }
+    let mut out = vec![0; TILE_W * TILE_H];
+    let mut valid = false;
+    for y in 0..TILE_H {
+        for x in 0..TILE_W {
+            let i = ((top + y) * s.width + left + x) * 4;
+            if s.pixels[i + 3] == 0 {
+                continue;
+            }
+            valid = true;
+            let mut p = f32::from(s.pixels[i + 2]) / 255.;
+            if y < 64 && !name.starts_with("roofs_") {
+                // TileGeometryUtils.calcMatricesForSquare/normalizedDepthOnPlane
+                // for the horizontal plane Y=2.44949: algebraically independent
+                // of X, 0.5-(y+0.5)/128 plus original 3/255 push-down. Analytic
+                // evaluation (not JOML ray/unproject); sub-ULP differences possible.
+                let clamp = 0.5 - (y as f32 + 0.5) / 128. + 0.011764706;
+                p = p.max(clamp);
+            }
+            out[y * TILE_W + x] = ((p.min(1.) * 255.).floor() as u8).max(1);
+        }
+    }
+    valid.then_some(out)
+}
+
+fn crop(tile: &[u8], key: CropKey) -> Result<Vec<u8>, String> {
+    if key.w <= 0 || key.h <= 0 {
+        return Err("invalid sprite size for depth crop".into());
+    }
+    let w = key.w as usize;
+    let h = key.h as usize;
+    // TileDepthModifier clamps the two UV endpoints and interpolates across
+    // the existing quad, rather than clipping its geometry. Nearest sampling
+    // at destination pixel centers reproduces that mapping for ordinary 2x.
+    let x0 = (key.x as f32 + key.ox as f32).max(0.);
+    let y0 = (key.y as f32 + key.oy as f32).max(0.);
+    let x1 = (key.x as f32 + key.ox as f32 + key.w as f32).min(TILE_W as f32);
+    let y1 = (key.y as f32 + key.oy as f32 + key.h as f32).min(TILE_H as f32);
+    let mut result = vec![0; w.checked_mul(h).ok_or("depth crop size overflow")?];
+    for y in 0..h {
+        let sy = (y0 + (y as f32 + 0.5) * (y1 - y0) / h as f32)
+            .floor()
+            .clamp(0., (TILE_H - 1) as f32) as usize;
+        for x in 0..w {
+            let sx = (x0 + (x as f32 + 0.5) * (x1 - x0) / w as f32)
+                .floor()
+                .clamp(0., (TILE_W - 1) as f32) as usize;
+            result[y * w + x] = tile[sy * TILE_W + sx];
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn valid_zero_is_one_and_empty_is_zero_with_upper_floor_clamp() {
+        let mut s = Sheet {
+            width: 128,
+            height: 256,
+            pixels: vec![0; 128 * 256 * 4],
+        };
+        s.pixels[3] = 255;
+        s.pixels[(64 * 128) * 4 + 3] = 255;
+        let p = extract(&s, "furniture", 0).unwrap();
+        assert!(p[0] > 120);
+        assert_eq!(p[1], 0);
+        assert_eq!(p[64 * 128], 1);
+        assert_eq!(extract(&s, "roofs_test", 0).unwrap()[0], 1);
+        assert!(extract(&s, "furniture", 1).is_none());
+    }
+    #[test]
+    fn crop_respects_original_trim_offset() {
+        let mut tile = vec![0; 128 * 256];
+        tile[200 * 128 + 30] = 17;
+        tile[200 * 128 + 31] = 19;
+        let k = CropKey {
+            w: 2,
+            h: 1,
+            x: 30,
+            y: 200,
+            ox: 0,
+            oy: 0,
+            ow: 128,
+            oh: 256,
+        };
+        assert_eq!(crop(&tile, k).unwrap(), vec![17, 19]);
+        assert_eq!(crop(&tile, CropKey { ox: 1, ..k }).unwrap(), vec![19, 0]);
+    }
+    #[test]
+    fn assignments_parse_original_flat_format() {
+        let a = parse_assignments(
+            "tileDepthTextureAssignments { VERSION = 1, foo_1 = bar_2, foo_2 = foo_2, }",
+        )
+        .unwrap();
+        assert_eq!(a.get("foo_1").map(String::as_str), Some("bar_2"));
+        assert!(!a.contains_key("foo_2"));
+    }
+}

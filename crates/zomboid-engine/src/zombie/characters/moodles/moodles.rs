@@ -40,4 +40,13 @@ impl Moodles {
         }
         Ok(())
     }
+
+    /// zombie.characters.Moodles.Moodles.Update: the endurance-only slice of
+    /// the live player update; other moodles still require their body lifecycle.
+    pub fn update_endurance(&mut self, stats: &super::super::stats::Stats, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) -> Result<(), String> {
+        if self.moodles[MoodleType::Endurance as usize].update_endurance(stats, body, dead)? {
+            self.moodles_state_changed = true;
+        }
+        Ok(())
+    }
 }

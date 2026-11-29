@@ -21,6 +21,18 @@ mod inventory_dump;
 mod models;
 #[path = "pz-dump-path/mod.rs"]
 mod path_dump;
+#[path = "pz-dump-player.rs"]
+mod player_dump;
+#[path = "pz-dump-player-move.rs"]
+mod player_move;
+#[path = "pz-dump-player-endurance.rs"]
+mod player_endurance;
+#[path = "pz-dump-human-pose.rs"]
+mod human_pose;
+#[path = "pz-dump-masked-pose.rs"]
+mod masked_pose;
+#[path = "pz-dump-adjusted-pose.rs"]
+mod adjusted_pose;
 #[path = "pz-dump-worldgen.rs"]
 mod worldgen_dump;
 
@@ -110,6 +122,14 @@ fn main() {
         Some("erosion") if a.len() >= 4 => erosion(Path::new(&a[2]), &a[3..]),
         Some("zombie") if a.len() >= 4 => zombie(Path::new(&a[2]), &a[3..]),
         Some("actioncontext") if a.len() >= 4 => actioncontext(Path::new(&a[2]), &a[3..]),
+        Some("playermove") if a.len() == 3 => player_move::playermove(),
+        Some("playerendurance") if a.len() == 3 => player_endurance::playerendurance(Path::new(&a[2])),
+        Some("playerinit") if a.len() == 3 => player_dump::playerinit(),
+        Some("adjustedpose") if a.len() == 3 => adjusted_pose::adjustedpose(),
+        Some("maskedpose") if a.len() == 3 => masked_pose::maskedpose(),
+        Some("bonepose") if a.len() == 3 => player_dump::bonepose(),
+        Some("skinning") if a.len() == 3 => player_dump::skinning(),
+        Some("humanpose") if a.len() == 3 => human_pose::humanpose(Path::new(&a[2])),
         Some("body") if a.len() == 4 => body(Path::new(&a[2]), Path::new(&a[3])),
         Some("inventory") if a.len() == 4 => {
             inventory_dump::inventory(Path::new(&a[2]), Path::new(&a[3]))

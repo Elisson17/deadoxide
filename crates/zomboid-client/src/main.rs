@@ -1,6 +1,13 @@
 //! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`
 mod light;
+mod player_scene;
+mod character_renderer;
+mod desktop_player;
+use character_renderer::{CharacterRenderer, CharacterView};
+use desktop_player::DesktopPlayer;
 mod stream_gpu;
+mod tile_depth;
+mod world_depth;
 use std::collections::BTreeMap;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
@@ -44,7 +51,11 @@ struct Gfx {
     bind_layout: wgpu::BindGroupLayout,
     atlas_sampler: wgpu::Sampler,
     cam_buf: wgpu::Buffer,
-    bands: BTreeMap<(i32, i32), GpuInstanceBand>,
+    bands: BTreeMap<(i32, u8, i32), GpuInstanceBand>,
+    painter_keys: Vec<stream_gpu::PainterKey>,
+    layered: bool,
+    world_depth: Option<world_depth::WorldDepth>,
+    depth_error: Option<String>,
     min_level: i32,
     atlas_tex: wgpu::Texture,
     player_buf: wgpu::Buffer,
@@ -55,6 +66,7 @@ struct GpuInstanceBand {
     buffer: wgpu::Buffer,
     capacity: usize,
     count: u32,
+    start: usize,
     /// CPU shadow: do not upload untouched bands after a new chunk is integrated.
     bytes: Vec<u8>,
 }
@@ -200,14 +212,26 @@ impl Gfx {
     /// eight-row bands. IsoChunkMap.doLoadGridsquare only changes local squares;
     /// wgpu likewise need not receive the entire 9x9 window for every chunk.
     fn set_instances(&mut self, scene: &Scene) {
+        if let Some(depth) = &mut self.world_depth {
+            self.depth_error = depth.sync(&self.device, &self.queue, &self.atlas_tex, scene).err();
+            if let Some(e) = &self.depth_error { log::error!("shared depth update: {e}"); }
+            self.min_level = scene.min_level;
+            return;
+        }
         let mut next = BTreeMap::new();
         let mut uploaded = 0usize;
         let mut unchanged = 0usize;
         let item_size = std::mem::size_of::<Instance>();
-        for slice in stream_gpu::partition_bands(&scene.meta) {
-            let key = (slice.z, slice.y_band);
-            let bytes: &[u8] = bytemuck::cast_slice(&scene.instances[slice.start..slice.end]);
-            let count = (slice.end - slice.start) as u32;
+        let order = stream_gpu::painter_order(&scene.meta, &scene.floor_pass, self.layered);
+        self.painter_keys = order.iter().map(|(_,key)| *key).collect();
+        let mut scratch = Vec::new();
+        for slice in stream_gpu::partition_bands(&self.painter_keys) {
+            let key = (slice.z, slice.phase, slice.y_band);
+            let (start, end) = (slice.start, slice.end);
+            scratch.clear();
+            scratch.extend(order[start..end].iter().map(|(i,_)| scene.instances[*i]));
+            let bytes: &[u8] = bytemuck::cast_slice(&scratch);
+            let count = (end - start) as u32;
             let mut band = if let Some(band) = self.bands.remove(&key) {
                 band
             } else {
@@ -221,6 +245,7 @@ impl Gfx {
                     }),
                     capacity,
                     count: 0,
+                    start,
                     bytes: Vec::new(),
                 }
             };
@@ -247,6 +272,7 @@ impl Gfx {
                 unchanged += 1;
             }
             band.count = count;
+            band.start = start;
             next.insert(key, band);
         }
         self.bands = next; // outgoing bands are freed with their buffers
@@ -259,7 +285,9 @@ impl Gfx {
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
         scene: &Scene,
-    ) -> Self {
+        layered: bool,
+        root: &std::path::Path,
+    ) -> Result<Self, String> {
         let a = &scene.atlas;
         let tex = device.create_texture_with_data(
             &queue,
@@ -389,6 +417,7 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let world_depth = if layered { Some(world_depth::WorldDepth::new(&device,format,root)?) } else { None };
         let mut gfx = Self {
             device,
             queue,
@@ -398,16 +427,30 @@ impl Gfx {
             atlas_sampler: samp,
             cam_buf,
             bands: BTreeMap::new(),
+            painter_keys: Vec::new(),
+            layered,
+            world_depth,
+            depth_error: None,
             min_level: scene.min_level,
             atlas_tex: tex,
             player_buf,
             clear: scene.clear.map(|c| c as f64),
         };
         gfx.set_instances(scene);
-        gfx
+        if let Some(e) = gfx.depth_error.take() { return Err(e); }
+        Ok(gfx)
     }
 
     fn draw(&self, view: &wgpu::TextureView, size: (u32, u32), cam: Camera, markers: &[Instance]) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.draw_tiles(&mut enc, view, size, cam, markers, 0..usize::MAX, true);
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Preserve the existing tile painter order around a character render pass.
+    /// This is a presentation approximation, not the original shared IsoDepthHelper depth buffer.
+    fn draw_tiles(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), cam: Camera,
+                  markers: &[Instance], range: std::ops::Range<usize>, clear: bool) {
         let markers = &markers[..markers.len().min(2048)];
         if !markers.is_empty() {
             self.queue
@@ -423,7 +466,6 @@ impl Gfx {
         };
         self.queue
             .write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&u));
-        let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -432,12 +474,12 @@ impl Gfx {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                        load: if clear { wgpu::LoadOp::Clear(wgpu::Color {
                             r: self.clear[0],
                             g: self.clear[1],
                             b: self.clear[2],
                             a: 1.0,
-                        }),
+                        }) } else { wgpu::LoadOp::Load },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -451,18 +493,47 @@ impl Gfx {
             let max_z = self.min_level.saturating_add(cam.max_level as i32);
             // BTreeMap iterates in (z, 8-row band) order, exactly preserving
             // the original flat (z, y, x) painter order and alpha blending.
-            for (&(z, _), band) in &self.bands {
+            for (&(z, _, _), band) in &self.bands {
                 if z > max_z { break; }
-                pass.set_vertex_buffer(0, band.buffer.slice(..));
-                pass.draw(0..4, 0..band.count);
+                let lo = range.start.max(band.start);
+                let hi = range.end.min(band.start + band.count as usize);
+                if lo < hi {
+                    pass.set_vertex_buffer(0, band.buffer.slice(..));
+                    pass.draw(0..4, (lo - band.start) as u32..(hi - band.start) as u32);
+                }
             }
             if !markers.is_empty() {
                 pass.set_vertex_buffer(0, self.player_buf.slice(..));
                 pass.draw(0..4, 0..markers.len() as u32);
             }
         }
-        self.queue.submit([enc.finish()]);
     }
+
+    fn draw_player(&mut self, target: &wgpu::TextureView, size: (u32,u32), cam: Camera,
+                   _scene: &Scene, markers: &[Instance], player: &DesktopPlayer,
+                   renderer: &mut CharacterRenderer) -> Result<(), String> {
+        if let Some(e)=&self.depth_error { return Err(e.clone()); }
+        let p = player.position();
+        let z = p.z.floor() as i32;
+        let max_z = self.min_level.saturating_add(cam.max_level as i32);
+        let center=[p.x,p.y];
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let depth=self.world_depth.as_mut().ok_or("missing world depth renderer")?
+            .draw(&self.device,&self.queue,&mut enc,target,size,cam,center,max_z,self.clear)?;
+        if z <= max_z {
+            renderer.render(&self.device, &self.queue, &mut enc, target, &player.palette()?,
+                CharacterView { position: [p.x,p.y,p.z], rendered_angle: player.angle(),
+                    camera_center: cam.center, zoom: cam.zoom, viewport: size, ambient: cam.ambient,
+                    square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth))?;
+        }
+        // Debug/placeholder markers are UI-like overlays, not physical character models.
+        if !markers.is_empty() {
+            self.draw_tiles(&mut enc, target, size, cam, markers, 0..0, false);
+        }
+        self.queue.submit([enc.finish()]);
+        Ok(())
+    }
+
 }
 
 fn init_device(
@@ -480,17 +551,19 @@ fn init_device(
 
 /// Offscreen render + readback to PNG (same draw path as the window).
 fn screenshot(
+    root: &std::path::Path,
     scene: &Scene,
     cam: Camera,
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
+    real_player: Option<&DesktopPlayer>,
     extra: Vec<Instance>,
     out: &str,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_a, device, queue) = init_device(&instance, None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let gfx = Gfx::new(device, queue, format, scene);
+    let mut gfx = Gfx::new(device, queue, format, scene, real_player.is_some(), root).map_err(anyhow::Error::msg)?;
     let extent = wgpu::Extent3d {
         width: size.0,
         height: size.1,
@@ -508,8 +581,13 @@ fn screenshot(
     });
     let view = tex.create_view(&Default::default());
     let mut mk: Vec<Instance> = extra;
-    mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
-    gfx.draw(&view, size, cam, &mk);
+    if let Some(p) = real_player {
+        let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
+        gfx.draw_player(&view, size, cam, scene, &mk, p, &mut renderer).map_err(anyhow::Error::msg)?;
+    } else {
+        mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
+        gfx.draw(&view, size, cam, &mk);
+    }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
     let buf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -556,14 +634,18 @@ struct Live {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     gfx: Gfx,
+    character_renderer: Option<CharacterRenderer>,
 }
 
 struct App {
+    root: std::path::PathBuf,
     scene: Scene,
     async_stream: Option<AsyncWorldStreamer>,
     live: Option<Live>,
     cam: Camera,
     world: World,
+    real_player: Option<DesktopPlayer>,
+    player_failed: bool,
     lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
@@ -606,12 +688,21 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gfx = Gfx::new(device, queue, format, &self.scene);
+        let gfx = match Gfx::new(device, queue, format, &self.scene, self.real_player.is_some(), &self.root) {
+            Ok(g) => g,
+            Err(e) => { log::error!("world renderer initialization: {e}"); el.exit(); return; }
+        };
+        let character_renderer = match self.real_player.as_ref()
+            .map(|p| p.renderer(&gfx.device, &gfx.queue, format)).transpose() {
+                Ok(renderer) => renderer,
+                Err(e) => { log::error!("Human renderer initialization: {e}"); el.exit(); return; }
+            };
         self.live = Some(Live {
             window,
             surface,
             config,
             gfx,
+            character_renderer,
         });
         self.last = std::time::Instant::now();
     }
@@ -620,6 +711,7 @@ impl ApplicationHandler for App {
         let Some(l) = &mut self.live else { return };
         match ev {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Focused(false) => { self.keys.clear(); self.drag = None; }
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
                 l.config.width = s.width;
                 l.config.height = s.height;
@@ -714,10 +806,38 @@ impl ApplicationHandler for App {
                 // fixed-step simulation (30 Hz), render interpolation not implemented
                 self.acc += dt.min(0.25);
                 while self.acc >= 1.0 / TICK_HZ {
-                    // The player moves through the scene's ported collision and stairs (4 squares per second is a
-                    // placeholder speed); the world step then only advances the clock and the placeholder zombies.
+                    // The local player owns animation root motion and the persistent collision state.
+                    // Only explicit legacy mode retains the fixed-speed marker; World::step receives no player input.
                     let len = (sx * sx + sy * sy).sqrt();
-                    if len > 0.0 {
+                    if let Some(player) = self.real_player.as_mut() {
+                        if !self.player_failed {
+                            let down = |a,b| self.keys.contains(&a) || self.keys.contains(&b);
+                            let keys = [down(KeyCode::KeyW,KeyCode::ArrowUp),down(KeyCode::KeyS,KeyCode::ArrowDown),
+                                down(KeyCode::KeyA,KeyCode::ArrowLeft),down(KeyCode::KeyD,KeyCode::ArrowRight)];
+                            let run = down(KeyCode::ShiftLeft,KeyCode::ShiftRight);
+                            let sprint = down(KeyCode::AltLeft,KeyCode::AltRight);
+                            let worker = &mut self.async_stream;
+                            if let Err(e) = player.tick(&self.scene, keys, run, sprint, |(wx,wy), pos| {
+                                if let Some(w) = worker {
+                                    if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
+                                        log::error!("stream movement priority: {e}");
+                                    }
+                                }
+                            }) {
+                                // Do not silently resume fixed-speed movement on an unsupported branch.
+                                log::error!("local player paused: {e}");
+                                self.player_failed = true;
+                            }
+                            let mirror = player.mirror();
+                            if mirror.z != self.world.player.z {
+                                let top = self.scene.level_ranges.len().saturating_sub(2);
+                                self.cam.max_level = ((mirror.z-self.scene.min_level).max(0) as usize).min(top);
+                            }
+                            self.world.player = mirror;
+                            self.height = Some(player.position().z);
+                        }
+                    } else if len > 0.0 {
+                        // Explicit legacy mode only.
                         let p = self.world.player;
                         let mut m = Mover {
                             x: p.x,
@@ -847,12 +967,9 @@ impl ApplicationHandler for App {
                     }
                 }
                 {
-                    let c = iso(
-                        self.world.player.x,
-                        self.world.player.y,
-                        self.world.player.z,
-                    );
-                    self.cam.center = [c[0], c[1] - CAM_OVER_FEET];
+                    let c = iso(self.world.player.x, self.world.player.y, self.world.player.z);
+                    let elevation = self.height.unwrap_or(self.world.player.z as f32) - self.world.player.z as f32;
+                    self.cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
                 }
                 let mut markers: Vec<Instance> = self
                     .world
@@ -860,18 +977,23 @@ impl ApplicationHandler for App {
                     .iter()
                     .map(|z| self.scene.marker("__zombie", z.x, z.y, self.world.player.z))
                     .collect();
-                markers.push(self.scene.marker(
-                    "__player",
-                    self.world.player.x,
-                    self.world.player.y,
-                    self.world.player.z,
-                ));
+                if self.real_player.is_none() {
+                    markers.push(self.scene.marker("__player", self.world.player.x, self.world.player.y, self.world.player.z));
+                }
                 use wgpu::CurrentSurfaceTexture as T;
                 match l.surface.get_current_texture() {
                     T::Success(f) | T::Suboptimal(f) => {
                         let view = f.texture.create_view(&Default::default());
-                        l.gfx
-                            .draw(&view, (l.config.width, l.config.height), self.cam, &markers);
+                        let size = (l.config.width,l.config.height);
+                        if let (Some(p), Some(renderer)) = (&self.real_player, &mut l.character_renderer) {
+                            if let Err(e) = l.gfx.draw_player(&view,size,self.cam,&self.scene,&markers,p,renderer) {
+                                log::error!("Human render: {e}");
+                                el.exit();
+                                return;
+                            }
+                        } else {
+                            l.gfx.draw(&view,size,self.cam,&markers);
+                        }
                         l.gfx.queue.present(f);
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
@@ -975,7 +1097,8 @@ fn main() -> anyhow::Result<()> {
     }
     // Stream by default in the interactive client. --shot keeps the old deterministic
     // full-cell scene for screenshot oracles; --no-stream opts out for debugging.
-    let streaming = !a.iter().any(|s| s == "--shot" || s == "--no-stream");
+    let streaming = !a.iter().any(|s| s == "--no-stream")
+        && (!a.iter().any(|s| s == "--shot") || a.iter().any(|s| s == "--stream-shot"));
     let stream_radius: i32 = a.iter().position(|s| s == "--stream-radius")
         .and_then(|i| a.get(i + 1)).map(|s| s.parse())
         .transpose().map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))?.unwrap_or(4);
@@ -990,7 +1113,7 @@ fn main() -> anyhow::Result<()> {
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
     let mut async_stream = if streaming && !persist_worldgen
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks") {
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -1104,17 +1227,25 @@ fn main() -> anyhow::Result<()> {
             );
             println!("zone overlay '{}': {} dots", a[j + 1], extra.len());
         }
+        let real_player = if a.iter().any(|s| s == "--real-player") {
+            let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
+            Some(DesktopPlayer::new(&root,&scene,Player{x,y,z}).map_err(anyhow::Error::msg)?)
+        } else { None };
         return screenshot(
+            &root,
             &scene,
             cam,
             (f(5, 1280.0) as u32, f(6, 720.0) as u32),
             pl,
+            real_player.as_ref(),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
         );
     }
-    let player = if streaming && a.iter().any(|v| v == "--player") {
-        Player { x: gx, y: gy, z: saved.as_ref().map_or(0, |p| p.z) }
+    let player = if a.iter().any(|v| v == "--player") {
+        let z = a.iter().position(|v| v == "--player-z").and_then(|i| a.get(i+1))
+            .map(|s| s.parse()).transpose()?.unwrap_or_else(|| saved.as_ref().map_or(0, |p| p.z));
+        Player { x: stream_player.0, y: stream_player.1, z }
     } else { match &saved {
         Some(p) => {
             println!(
@@ -1236,6 +1367,28 @@ fn main() -> anyhow::Result<()> {
         lua.load_file(std::path::Path::new(path))
             .map_err(|e| anyhow::anyhow!("Lua script {path}: {e}"))?;
     }
+    if a.iter().any(|s| s == "--player-trace") {
+        let mut p = DesktopPlayer::new(&root,&scene,world.player).map_err(anyhow::Error::msg)?;
+        for (name,keys,run,sprint) in [
+            ("idle",[false;4],false,false),
+            ("walk",[true,false,true,false],false,false),
+            ("run",[true,false,true,false],true,false),
+            ("sprint",[true,false,true,false],true,true),
+            ("turn",[true,false,false,false],false,false),
+            ("idle",[false;4],false,false),
+        ] {
+            for _ in 0..30 {
+                p.tick(&scene,keys,run,sprint,|_,_|{}).map_err(anyhow::Error::msg)?;
+            }
+            let pos = p.position();
+            use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType};
+            println!("PLAYER {name} state={} x={:.6} y={:.6} z={:.6} angle={:.6} bones={} collided={} endurance={:.6} endurance_moodle={}",
+                p.controller.action_state(),pos.x,pos.y,pos.z,p.angle(),p.palette().map_err(anyhow::Error::msg)?.len(),p.collision.collided(),
+                p.controller.player.stats.get(CharacterStat::Endurance),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Endurance));
+        }
+        return Ok(());
+    }
     if let Some(i) = a.iter().position(|s| s == "--headless-ticks") {
         let ticks: u32 = a
             .get(i + 1)
@@ -1277,14 +1430,24 @@ fn main() -> anyhow::Result<()> {
             persist_worldgen,
         ).map_err(anyhow::Error::msg)?);
     }
+    let real_player = if a.iter().any(|s| s == "--legacy-player") { None } else {
+        if saved.as_ref().is_some_and(|p| p.dead) {
+            anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
+        }
+        println!("player: experimental original Human locomotion; controlled male body, no outfit or full save restoration");
+        Some(DesktopPlayer::new(&root,&scene,world.player).map_err(anyhow::Error::msg)?)
+    };
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut App {
+        root,
         scene,
         async_stream,
         live: None,
         cam,
         world,
+        real_player,
+        player_failed: false,
         lua,
         acc: 0.0,
         keys: Default::default(),
