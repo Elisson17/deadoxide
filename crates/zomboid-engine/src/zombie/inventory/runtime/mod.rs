@@ -8,6 +8,7 @@
 //! processing list of the cell). Whatever an operation would reach beyond that (a character, a world object, the UI, a
 //! sound, the network) is not modelled: an operation that needs it returns `Err("not ported: ...")` instead of a value.
 pub mod container;
+pub mod fluid;
 pub mod food;
 pub mod item;
 pub mod save;
@@ -15,5 +16,6 @@ pub mod update;
 pub mod world;
 
 pub use container::{Container, Pred};
+pub use fluid::{FluidConsume, FluidContainer, FluidType};
 pub use item::{ContainerId, ItemId, LiveItem};
 pub use world::{Scripts, World};

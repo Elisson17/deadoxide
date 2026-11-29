@@ -49,4 +49,29 @@ impl Moodles {
         }
         Ok(())
     }
+
+    /// zombie.characters.Moodles.Moodles.Update: live awake needs slice.
+    pub fn update_awake_needs(&mut self, stats: &super::super::stats::Stats, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) -> Result<(), String> {
+        for t in [MoodleType::Hungry, MoodleType::Thirst, MoodleType::Tired] {
+            if self.moodles[t as usize].update_awake_need(stats, body, dead)? {
+                self.moodles_state_changed = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// FoodEaten is sampled before BodyDamage.Update advances the timer.
+    pub fn update_food_eaten(&mut self, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) {
+        if self.moodles[MoodleType::FoodEaten as usize].update_food_eaten(body, dead) {
+            self.moodles_state_changed = true;
+        }
+    }
+
+    /// zombie.characters.Moodles.Moodles.Update: the carried-weight slice.
+    pub fn update_heavy_load(&mut self, carried: f32, max_weight: i32, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) -> Result<(), String> {
+        if self.moodles[MoodleType::HeavyLoad as usize].update_heavy_load(carried, max_weight, body, dead)? {
+            self.moodles_state_changed = true;
+        }
+        Ok(())
+    }
 }

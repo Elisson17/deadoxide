@@ -52,6 +52,7 @@ impl PlayerCollision {
             natural_floor: t.natural_floor,
             sand: t.sand,
             tree_slow_factor: t.tree_slow_factor,
+            near_wall_crouching: scene.player_near_wall_sneak_bonus(square)? > 1.0,
             ..Default::default()
         }
         .with_body(&player.body_damage)

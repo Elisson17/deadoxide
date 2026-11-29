@@ -493,7 +493,12 @@ sel animclips && ai_case animclips ProcessedSceneProbe AnimationOnly,AnimationOn
 # zombie.characters.BodyDamage and the stat updates of IsoGameCharacter on a headless IsoPlayer in the booted server
 sel body && server_case body BodyProbe "$HERE/tests/body_cases.txt"
 sel playermove && server_case playermove PlayerMoveProbe
+sel playersneak && server_case playersneak PlayerSneakProbe
 sel playerendurance && server_case playerendurance PlayerEnduranceProbe
+sel playerdrink && server_case playerdrink PlayerDrinkProbe
+sel playerconsumption && server_case playerconsumption PlayerConsumptionProbe
+sel playerneeds && server_case playerneeds PlayerNeedsProbe
+sel playerinventory && server_case playerinventory PlayerInventoryProbe
 sel playerinit && server_case playerinit PlayerInitProbe
 sel bonepose && run_case bonepose BonePoseProbe
 sel maskedpose && ai_case maskedpose MaskedPoseProbe

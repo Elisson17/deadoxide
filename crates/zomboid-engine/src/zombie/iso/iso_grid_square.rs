@@ -351,6 +351,46 @@ impl IsoGridSquare {
     pub fn has(&self, flag: IsoFlagType) -> bool {
         self.properties.has(flag)
     }
+
+    /// zombie.iso.IsoGridSquare.getGridSneakModifier: the explicit tile
+    /// property overrides wall flags; the solid-translucent query is separate.
+    pub fn get_grid_sneak_modifier(&self, alias: &TilePropertyAliasMap, only_solid_trans: bool) -> Result<f32, String> {
+        if !only_solid_trans {
+            if let Some(value) = self.properties.get(alias, pt::CLOSE_SNEAK_BONUS) {
+                let bonus = java::parse_int(value).ok_or_else(|| format!("NumberFormatException: CloseSneakBonus {value}"))?;
+                return Ok(bonus as f32 / 100.0);
+            }
+            if [F::collideN, F::collideW, F::WindowN, F::WindowW, F::doorN, F::doorW].into_iter().any(|flag| self.has(flag)) {
+                return Ok(8.0);
+            }
+        } else if self.has(F::solidtrans) {
+            return Ok(4.0);
+        }
+        Ok(1.0)
+    }
+
+    /// zombie.characters.IsoGameCharacter.checkIsNearWall: the grid portion,
+    /// with adjacent squares looked up as in IsoGridSquare.doGridNav. The
+    /// caller gates this on sneaking; the separate nearby-vehicle branch is
+    /// not supported by the controlled vehicle-free player.
+    pub fn near_wall_sneak_bonus(&self, alias: &TilePropertyAliasMap, getter: &impl GetSquare) -> Result<f32, String> {
+        let adjacent = |dir: IsoDirections| getter.get_grid_square(self.x.wrapping_add(dir.dx()), self.y.wrapping_add(dir.dy()), self.z);
+        if let Some(north) = adjacent(IsoDirections::N) {
+            let result = north.get_grid_sneak_modifier(alias, true)?;
+            if result > 1.0 { return Ok(result); }
+        }
+        for dir in [IsoDirections::S, IsoDirections::E, IsoDirections::W] {
+            if let Some(square) = adjacent(dir) {
+                let result = square.get_grid_sneak_modifier(alias, false)?;
+                let result2 = square.get_grid_sneak_modifier(alias, true)?;
+                if result > 1.0 || result2 > 1.0 {
+                    return Ok(if result > 1.0 { result } else { result2 });
+                }
+            }
+        }
+        let result = self.get_grid_sneak_modifier(alias, false)?;
+        Ok(if result > 1.0 { result } else { 0.0 })
+    }
     /// zombie.iso.IsoGridSquare.has (IsoObjectType)
     pub fn has_type(&self, t: IsoObjectType) -> bool {
         self.has_types & (1u64 << t.index()) != 0

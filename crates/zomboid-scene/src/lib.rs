@@ -3,3 +3,4 @@
 pub mod async_stream;
 pub mod scene;
 pub mod sim;
+pub mod world_inventory;

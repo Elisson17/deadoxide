@@ -119,6 +119,59 @@ impl Moodle {
         Ok(self.update_moodle_level(level))
     }
 
+    /// zombie.characters.Moodles.Moodle.Update: the HeavyLoad branch for a live character.
+    pub(super) fn update_heavy_load(&mut self, carried: f32, max_weight: i32, body: &BodyDamage, dead: bool) -> Result<bool, String> {
+        let mut level = MIN_LEVEL;
+        if !dead && body.overall_body_health != 0.0 {
+            let ratio = carried / max_weight as f32;
+            let s = threshold(MoodleType::HeavyLoad)?;
+            if ratio >= s.maximum { level = MAX_LEVEL; }
+            else if ratio >= s.highest { level = HIGH_LEVEL; }
+            else if ratio >= s.moderate { level = MODERATE_LEVEL; }
+            else if ratio > s.lowest { level = LOW_LEVEL; }
+        }
+        Ok(self.update_moodle_level(level))
+    }
+
+    /// Shared awake needs thresholds, including the original thirst health exception.
+    fn awake_need_level(&self, stats: &Stats, alive: bool) -> Result<Option<i32>, String> {
+        let stat = match self.moodle_type {
+            MoodleType::Tired => CharacterStat::Fatigue,
+            MoodleType::Hungry => CharacterStat::Hunger,
+            MoodleType::Thirst => CharacterStat::Thirst,
+            _ => return Ok(None),
+        };
+        if !alive && self.moodle_type != MoodleType::Thirst {
+            return Ok(Some(MIN_LEVEL));
+        }
+        Ok(Some(rising(stats.get(stat), &threshold(self.moodle_type)?, MIN_LEVEL)))
+    }
+
+    pub(super) fn update_awake_need(&mut self, stats: &Stats, body: &BodyDamage, dead: bool) -> Result<bool, String> {
+        let level = if dead { MIN_LEVEL } else {
+            self.awake_need_level(stats, body.overall_body_health != 0.0)?
+                .ok_or("not an awake needs moodle")?
+        };
+        Ok(self.update_moodle_level(level))
+    }
+
+    /// Moodle.Update FOOD_EATEN, shared by the headless and live player.
+    fn food_eaten_level(body: &BodyDamage) -> i32 {
+        let timer = body.health_from_food_timer;
+        let standard = body.standard_health_from_food_time as f32;
+        if timer > standard * 3.0 { MAX_LEVEL }
+        else if timer > standard * 2.0 { HIGH_LEVEL }
+        else if timer > standard { MODERATE_LEVEL }
+        else if timer > 0.0 { LOW_LEVEL }
+        else { MIN_LEVEL }
+    }
+
+    pub(super) fn update_food_eaten(&mut self, body: &BodyDamage, dead: bool) -> bool {
+        let level = if dead || body.overall_body_health == 0.0 { MIN_LEVEL }
+            else { Self::food_eaten_level(body) };
+        self.update_moodle_level(level)
+    }
+
     /// zombie.characters.Moodles.Moodle.Update: true when the level changed. The paths that need the thermoregulator's
     /// chevrons, a building or a toxic-air protection answer `Err("not ported: ...")` when reached.
     pub fn update(&mut self, c: &mut MoodleCtx) -> Result<bool, String> {
@@ -132,6 +185,9 @@ impl Moodle {
         let health = c.body.overall_body_health;
         let alive = health != 0.0;
         let stats = c.stats;
+        if let Some(needs) = self.awake_need_level(stats, alive)? {
+            return Ok(self.update_moodle_level(needs));
+        }
         if t == T::CantSprint && c.ch.moodle_cant_sprint {
             level = LOW_LEVEL;
             self.cant_sprint_timer -= 1;
@@ -170,8 +226,6 @@ impl Moodle {
             }
         }
         let simple_stat = match t {
-            T::Tired => Some(CharacterStat::Fatigue),
-            T::Hungry => Some(CharacterStat::Hunger),
             T::Panic => Some(CharacterStat::Panic),
             T::Bored => Some(CharacterStat::Boredom),
             T::Unhappy => Some(CharacterStat::Unhappiness),
@@ -201,13 +255,6 @@ impl Moodle {
             } else if effective > s.lowest {
                 level = LOW_LEVEL;
             }
-        }
-        if t == T::Thirst {
-            level = rising(
-                stats.get(CharacterStat::Thirst),
-                &threshold(T::Thirst)?,
-                level,
-            );
         }
         if t == T::Bleeding && alive {
             level = c.body.get_num_parts_bleeding();
@@ -264,20 +311,7 @@ impl Moodle {
             level = MAX_LEVEL;
         }
         if t == T::FoodEaten && alive {
-            let timer = c.body.health_from_food_timer;
-            let standard = c.body.standard_health_from_food_time as f32;
-            if timer > 0.0 {
-                level = LOW_LEVEL;
-            }
-            if timer > standard {
-                level = MODERATE_LEVEL;
-            }
-            if timer > standard * 2.0 {
-                level = HIGH_LEVEL;
-            }
-            if timer > standard * 3.0 {
-                level = MAX_LEVEL;
-            }
+            level = Self::food_eaten_level(c.body);
         }
         let mut chev_count = self.chevron_count;
         let mut chev_is_up = self.chevron_is_up;

@@ -65,8 +65,33 @@ fn playermove_matches_original() {
 }
 
 #[test]
+fn playersneak_matches_original() {
+    check("playersneak", &[]);
+}
+
+#[test]
 fn playerendurance_matches_original() {
     check("playerendurance", &[]);
+}
+
+#[test]
+fn playerdrink_matches_original() {
+    check("playerdrink", &[]);
+}
+
+#[test]
+fn playerconsumption_matches_original() {
+    check("playerconsumption", &[]);
+}
+
+#[test]
+fn playerneeds_matches_original() {
+    check("playerneeds", &[]);
+}
+
+#[test]
+fn playerinventory_matches_original() {
+    check("playerinventory", &[]);
 }
 
 #[test]

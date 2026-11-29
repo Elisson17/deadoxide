@@ -3,6 +3,11 @@ mod light;
 mod player_scene;
 mod character_renderer;
 mod desktop_player;
+mod desktop_inventory;
+mod inventory_panel;
+mod lua_inventory;
+mod lua_ui_renderer;
+use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 mod stream_gpu;
@@ -556,7 +561,8 @@ fn screenshot(
     cam: Camera,
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
-    real_player: Option<&DesktopPlayer>,
+    real_player: Option<&mut DesktopPlayer>,
+    diagnostic_inventory: bool,
     extra: Vec<Instance>,
     out: &str,
 ) -> anyhow::Result<()> {
@@ -584,6 +590,18 @@ fn screenshot(
     if let Some(p) = real_player {
         let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
         gfx.draw_player(&view, size, cam, scene, &mk, p, &mut renderer).map_err(anyhow::Error::msg)?;
+        if p.inventory_ui.open {
+            if diagnostic_inventory {
+                let panel = inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, root).map_err(anyhow::Error::msg)?;
+                panel.draw(&gfx.device, &gfx.queue, &view, size.0, size.1, &p.inventory_ui.lines(&p.controller.player));
+            } else {
+                let snapshot = p.inventory_snapshot(scene, None).map_err(anyhow::Error::msg)?;
+                let mut ui = lua_inventory::LuaInventory::new(root, size, snapshot).map_err(anyhow::Error::msg)?;
+                let mut renderer = lua_ui_renderer::LuaUiRenderer::new(&gfx.device,&gfx.queue,format,root).map_err(anyhow::Error::msg)?;
+                let commands=ui.draw_commands(size).map_err(anyhow::Error::msg)?;
+                renderer.draw(&gfx.device,&gfx.queue,&view,size.0,size.1,&commands).map_err(anyhow::Error::msg)?;
+            }
+        }
     } else {
         mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
         gfx.draw(&view, size, cam, &mk);
@@ -635,6 +653,11 @@ struct Live {
     config: wgpu::SurfaceConfiguration,
     gfx: Gfx,
     character_renderer: Option<CharacterRenderer>,
+    inventory_panel: Option<inventory_panel::InventoryPanel>,
+    lua_inventory: Option<lua_inventory::LuaInventory>,
+    lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    cursor: [f64; 2],
+    modifiers: winit::keyboard::ModifiersState,
 }
 
 struct App {
@@ -646,6 +669,7 @@ struct App {
     world: World,
     real_player: Option<DesktopPlayer>,
     player_failed: bool,
+    diagnostic_inventory: bool,
     lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
@@ -697,12 +721,47 @@ impl ApplicationHandler for App {
                 Ok(renderer) => renderer,
                 Err(e) => { log::error!("Human renderer initialization: {e}"); el.exit(); return; }
             };
+        let inventory_panel = if self.real_player.is_some() && self.diagnostic_inventory {
+            match inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, &self.root) {
+                Ok(panel) => Some(panel),
+                Err(e) => { log::error!("inventory panel: {e}"); None }
+            }
+        } else { None };
+        let mut lua_ui_renderer = if self.real_player.is_some() && !self.diagnostic_inventory {
+            match lua_ui_renderer::LuaUiRenderer::new(&gfx.device, &gfx.queue, format, &self.root) {
+                Ok(renderer) => Some(renderer),
+                Err(e) => { log::error!("original Lua UI renderer: {e}"); None }
+            }
+        } else { None };
+        // The original UI VM and its first visible resources are initialized
+        // during startup, not in the keyboard callback for opening inventory.
+        let mut lua_inventory = None;
+        if let (Some(p), Some(renderer)) = (&mut self.real_player, &mut lua_ui_renderer) {
+            let start = std::time::Instant::now();
+            let result = (|| -> Result<lua_inventory::LuaInventory, String> {
+                p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
+                let snapshot = p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
+                let mut ui = lua_inventory::LuaInventory::new(&self.root, (config.width,config.height), snapshot)?;
+                let commands = ui.draw_commands((config.width,config.height))?;
+                renderer.prewarm(&gfx.device,&gfx.queue,&commands)?;
+                Ok(ui)
+            })();
+            match result {
+                Ok(ui) => { lua_inventory = Some(ui); println!("inventory: original Lua UI preloaded in {:.2}s", start.elapsed().as_secs_f64()); }
+                Err(e) => log::error!("inventory preload: {e}"),
+            }
+        }
         self.live = Some(Live {
             window,
             surface,
             config,
             gfx,
             character_renderer,
+            inventory_panel,
+            lua_inventory,
+            lua_ui_renderer,
+            cursor: [0.0; 2],
+            modifiers: winit::keyboard::ModifiersState::empty(),
         });
         self.last = std::time::Instant::now();
     }
@@ -711,7 +770,17 @@ impl ApplicationHandler for App {
         let Some(l) = &mut self.live else { return };
         match ev {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Focused(false) => { self.keys.clear(); self.drag = None; }
+            WindowEvent::Focused(false) => {
+                self.keys.clear(); self.drag = None;
+                l.modifiers = winit::keyboard::ModifiersState::empty();
+                if let Some(ui) = &l.lua_inventory { ui.set_modifiers(false,false,false); ui.set_select_all_key(false); }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                l.modifiers = modifiers.state();
+                if let Some(ui) = &l.lua_inventory {
+                    ui.set_modifiers(l.modifiers.shift_key(),l.modifiers.control_key(),l.modifiers.alt_key());
+                }
+            }
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
                 l.config.width = s.width;
                 l.config.height = s.height;
@@ -719,7 +788,78 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
+                    if k == KeyCode::KeyA {
+                        if let Some(ui) = &l.lua_inventory {
+                            ui.set_select_all_key(event.state == ElementState::Pressed);
+                        }
+                    }
                     if event.state == ElementState::Pressed {
+                        if let Some(p) = self.real_player.as_mut() {
+                            if k == KeyCode::KeyI && !event.repeat {
+                                if l.inventory_panel.is_some() || l.lua_ui_renderer.is_some() {
+                                    p.inventory_ui.open = !p.inventory_ui.open;
+                                    if self.diagnostic_inventory { self.keys.clear(); }
+                                    self.drag = None;
+                                    if p.inventory_ui.open {
+                                        let result = (|| -> Result<(), String> {
+                                            p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
+                                            if !self.diagnostic_inventory {
+                                                let snapshot = p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
+                                                if let Some(ui) = &mut l.lua_inventory {
+                                                    ui.refresh(snapshot)?;
+                                                } else {
+                                                    l.lua_inventory = Some(lua_inventory::LuaInventory::new(&self.root, (l.config.width,l.config.height), snapshot)?);
+                                                }
+                                                if let Some(ui) = &l.lua_inventory {
+                                                    ui.set_modifiers(l.modifiers.shift_key(),l.modifiers.control_key(),l.modifiers.alt_key());
+                                                }
+                                            }
+                                            Ok(())
+                                        })();
+                                        if let Err(e) = result {
+                                            log::error!("inventory initialization: {e}");
+                                            p.inventory_ui.status = e.clone();
+                                            if !self.diagnostic_inventory {
+                                                p.inventory_ui.open = false;
+                                                l.window.set_title(&format!("zomboid-rs | Lua inventory error: {e}"));
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            if p.inventory_ui.open {
+                                if !self.diagnostic_inventory {
+                                    if k == KeyCode::Escape { p.inventory_ui.open = false; return; }
+                                    if !event.repeat && matches!(k, KeyCode::Enter | KeyCode::KeyT) {
+                                        if let Some(ui)=&mut l.lua_inventory {
+                                            if let Err(e)=ui.transfer_selected(k == KeyCode::KeyT,p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua selected transfer: {e}"); }
+                                        }
+                                        return;
+                                    }
+                                    // Ctrl+A belongs to inventory selection, not movement.
+                                    if k == KeyCode::KeyA && l.modifiers.control_key() { return; }
+                                } else {
+                                    match k {
+                                        KeyCode::Escape => p.inventory_ui.open = false,
+                                        KeyCode::ArrowLeft => p.select_inventory_column(false),
+                                        KeyCode::ArrowRight => p.select_inventory_column(true),
+                                        KeyCode::ArrowUp => p.inventory_ui.move_selection(-1, &p.controller.player),
+                                        KeyCode::ArrowDown => p.inventory_ui.move_selection(1, &p.controller.player),
+                                        KeyCode::Tab if !event.repeat => {
+                                            p.inventory_ui.cycle_container(1);
+                                        }
+                                        KeyCode::Enter if !event.repeat => {
+                                            if let Err(e) = p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
+                                                p.inventory_ui.status = e;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    return;
+                                }
+                            }
+                        }
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
@@ -754,13 +894,29 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        if let Err(e) = ui.mouse(LuaMouseEvent::Wheel { x:l.cursor[0],y:l.cursor[1],delta:f64::from(y) },p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI wheel: {e}"); }
+                        return;
+                    }
+                }
                 self.cam.zoom = (self.cam.zoom * 1.1f32.powf(y)).clamp(0.05, 4.0);
             }
             WindowEvent::MouseInput {
-                button: MouseButton::Left,
+                button,
                 state,
                 ..
             } => {
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        let button = match button { MouseButton::Left=>0,MouseButton::Right=>1,_=>return };
+                        let [x,y] = l.cursor;
+                        let event = if state==ElementState::Pressed { LuaMouseEvent::Down{x,y,button} } else { LuaMouseEvent::Up{x,y,button} };
+                        if let Err(e)=ui.mouse(event,p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI button: {e}"); }
+                        return;
+                    }
+                }
+                if button != MouseButton::Left { return; }
                 self.drag = if state == ElementState::Pressed {
                     Some((f64::NAN, 0.0))
                 } else {
@@ -768,6 +924,13 @@ impl ApplicationHandler for App {
                 };
             }
             WindowEvent::CursorMoved { position, .. } => {
+                l.cursor = [position.x,position.y];
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        if let Err(e)=ui.mouse(LuaMouseEvent::Move{x:position.x,y:position.y},p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI move: {e}"); }
+                        return;
+                    }
+                }
                 if let Some(d) = &mut self.drag {
                     if !d.0.is_nan() {
                         self.cam.center[0] -= (position.x - d.0) as f32 / self.cam.zoom;
@@ -816,8 +979,10 @@ impl ApplicationHandler for App {
                                 down(KeyCode::KeyA,KeyCode::ArrowLeft),down(KeyCode::KeyD,KeyCode::ArrowRight)];
                             let run = down(KeyCode::ShiftLeft,KeyCode::ShiftRight);
                             let sprint = down(KeyCode::AltLeft,KeyCode::AltRight);
+                            // Installed keyBinding.lua: KeybindId.CROUCH = KEY_C.
+                            let crouch = self.keys.contains(&KeyCode::KeyC);
                             let worker = &mut self.async_stream;
-                            if let Err(e) = player.tick(&self.scene, keys, run, sprint, |(wx,wy), pos| {
+                            if let Err(e) = player.tick_with_crouch(&self.scene, keys, run, sprint, crouch, self.world.clock.as_ref(), |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
                                         log::error!("stream movement priority: {e}");
@@ -835,6 +1000,14 @@ impl ApplicationHandler for App {
                             }
                             self.world.player = mirror;
                             self.height = Some(player.position().z);
+                            if let Some(ui) = &mut l.lua_inventory {
+                                if player.inventory_ui.open || ui.timed_action_active() {
+                                    let moving = keys.iter().any(|pressed| *pressed);
+                                    if let Err(e) = ui.tick(player,&self.scene,self.world.clock.as_ref(),moving) {
+                                        log::error!("Lua inventory tick: {e}");
+                                    }
+                                }
+                            }
                         }
                     } else if len > 0.0 {
                         // Explicit legacy mode only.
@@ -994,6 +1167,27 @@ impl ApplicationHandler for App {
                         } else {
                             l.gfx.draw(&view,size,self.cam,&markers);
                         }
+                        if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
+                            if p.inventory_ui.open {
+                                let lines = p.inventory_ui.lines(&p.controller.player);
+                                panel.draw(&l.gfx.device, &l.gfx.queue, &view, size.0, size.1, &lines);
+                            }
+                        }
+                        if let (Some(p),Some(ui),Some(renderer)) = (&mut self.real_player,&mut l.lua_inventory,&mut l.lua_ui_renderer) {
+                            if p.inventory_ui.open {
+                                let result=ui.sync_world(p,&self.scene,self.world.clock.as_ref(),instances_dirty)
+                                    .and_then(|()| ui.draw_commands(size))
+                                    .and_then(|commands| renderer.draw(&l.gfx.device,&l.gfx.queue,&view,size.0,size.1,&commands));
+                                if let Err(e)=result {
+                                    log::error!("original inventory UI render: {e}");
+                                    p.inventory_ui.open=false;
+                                    l.window.set_title(&format!("zomboid-rs | Lua inventory error: {e}"));
+                                }
+                            }
+                        }
+                        if let Some(ui) = &l.lua_inventory {
+                            l.window.set_cursor_visible(ui.display_cursor());
+                        }
                         l.gfx.queue.present(f);
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
@@ -1113,7 +1307,7 @@ fn main() -> anyhow::Result<()> {
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
     let mut async_stream = if streaming && !persist_worldgen
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--shot") {
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--sneak-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -1227,9 +1421,17 @@ fn main() -> anyhow::Result<()> {
             );
             println!("zone overlay '{}': {} dots", a[j + 1], extra.len());
         }
-        let real_player = if a.iter().any(|s| s == "--real-player") {
+        let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
-            Some(DesktopPlayer::new(&root,&scene,Player{x,y,z}).map_err(anyhow::Error::msg)?)
+            let mut player = DesktopPlayer::new(&root,&scene,Player{x,y,z},None).map_err(anyhow::Error::msg)?;
+            if a.iter().any(|s| s == "--inventory-demo") {
+                anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
+                player.configure_inventory(None, true).map_err(anyhow::Error::msg)?;
+                player.refresh_inventory(&scene, None).map_err(anyhow::Error::msg)?;
+                player.select_inventory_column(true);
+                player.inventory_ui.open = true;
+            }
+            Some(player)
         } else { None };
         return screenshot(
             &root,
@@ -1237,7 +1439,8 @@ fn main() -> anyhow::Result<()> {
             cam,
             (f(5, 1280.0) as u32, f(6, 720.0) as u32),
             pl,
-            real_player.as_ref(),
+            real_player.as_mut(),
+            a.iter().any(|s| s == "--diagnostic-inventory"),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
         );
@@ -1367,8 +1570,48 @@ fn main() -> anyhow::Result<()> {
         lua.load_file(std::path::Path::new(path))
             .map_err(|e| anyhow::anyhow!("Lua script {path}: {e}"))?;
     }
+    if a.iter().any(|s| s == "--sneak-trace") {
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root, &scene, world.player, clock).map_err(anyhow::Error::msg)?;
+        // Exercise the same raw keyboard sampler as the interactive window.
+        // Held C must not retrigger the toggle on each fixed step.
+        for (label, keys, run, crouch, expected_sneak, expected_state, clip) in [
+            ("press", [false;4], false, true, true, "idle", "idle"),
+            ("hold", [true,false,true,false], false, true, true, "movement", "walk"),
+            ("release", [true,false,true,false], true, false, true, "run", "run"),
+            ("stop", [false;4], false, false, true, "idle", "idle"),
+            ("toggle-off", [false;4], false, true, false, "idle", "idle"),
+            ("standing-walk", [true,false,true,false], false, false, false, "movement", "walk"),
+        ] {
+            let mut clips = std::collections::BTreeSet::new();
+            let before = p.position();
+            for _ in 0..90 {
+                p.tick_with_crouch(&scene, keys, run, false, crouch, clock, |_,_|{}).map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(p.controller.player.sneaking == expected_sneak, "{label}: incorrect crouch toggle");
+                clips.extend(p.controller.active_root_animations());
+            }
+            let actual = p.controller.active_root_animations();
+            anyhow::ensure!(p.controller.action_state() == expected_state, "{label}: state {}", p.controller.action_state());
+            anyhow::ensure!(actual.iter().any(|name| {
+                let name = name.to_ascii_lowercase();
+                name.contains(clip) && name.contains("sneak") == expected_sneak
+            }), "{label}: wrong active clips {actual:?}; seen {clips:?}");
+            let pos = p.position();
+            let covered = scene.player_near_wall_sneak_bonus(p.collision.square().ok_or_else(||anyhow::anyhow!("missing square"))?).map_err(anyhow::Error::msg)? > 1.0;
+            // The controller samples cover before resolving deferred movement;
+            // stationary phases must agree with the exact current square.
+            if keys == [false;4] {
+                anyhow::ensure!(p.controller.player.near_wall_crouching == (expected_sneak && covered), "{label}: cover state mismatch");
+            }
+            anyhow::ensure!(p.palette().map_err(anyhow::Error::msg)?.len() == 35, "{label}: missing Human skin palette");
+            println!("SNEAK {label}: state={expected_state} sneaking={expected_sneak} cover={} clips={actual:?} delta=({:.6},{:.6})",
+                p.controller.player.near_wall_crouching, pos.x-before.x, pos.y-before.y);
+        }
+        println!("SNEAK TRACE OK");
+        return Ok(());
+    }
     if a.iter().any(|s| s == "--player-trace") {
-        let mut p = DesktopPlayer::new(&root,&scene,world.player).map_err(anyhow::Error::msg)?;
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         for (name,keys,run,sprint) in [
             ("idle",[false;4],false,false),
             ("walk",[true,false,true,false],false,false),
@@ -1378,15 +1621,382 @@ fn main() -> anyhow::Result<()> {
             ("idle",[false;4],false,false),
         ] {
             for _ in 0..30 {
-                p.tick(&scene,keys,run,sprint,|_,_|{}).map_err(anyhow::Error::msg)?;
+                p.tick(&scene,keys,run,sprint,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?;
             }
             let pos = p.position();
             use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType};
-            println!("PLAYER {name} state={} x={:.6} y={:.6} z={:.6} angle={:.6} bones={} collided={} endurance={:.6} endurance_moodle={}",
+            println!("PLAYER {name} state={} x={:.6} y={:.6} z={:.6} angle={:.6} bones={} collided={} endurance={:.6} endurance_moodle={} hunger={:.6} thirst={:.6} fatigue={:.6} needs_moodles={}/{}/{}",
                 p.controller.action_state(),pos.x,pos.y,pos.z,p.angle(),p.palette().map_err(anyhow::Error::msg)?.len(),p.collision.collided(),
                 p.controller.player.stats.get(CharacterStat::Endurance),
-                p.controller.player.moodles.get_moodle_level(MoodleType::Endurance));
+                p.controller.player.moodles.get_moodle_level(MoodleType::Endurance),
+                p.controller.player.stats.get(CharacterStat::Hunger),
+                p.controller.player.stats.get(CharacterStat::Thirst),
+                p.controller.player.stats.get(CharacterStat::Fatigue),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Hungry),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Thirst),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Tired));
         }
+        use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType};
+        for (stat, moodle, value) in [(CharacterStat::Hunger,MoodleType::Hungry,0.46),
+            (CharacterStat::Thirst,MoodleType::Thirst,0.71),
+            (CharacterStat::Fatigue,MoodleType::Tired,0.81)] {
+            anyhow::ensure!(p.controller.player.stats.get(stat)>0.0, "awake needs did not advance: {stat:?}");
+            p.controller.player.stats.set(stat,value);
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(moodle)<3, "unexpected initial moodle");
+        }
+        let capacity = p.controller.player.max_weight;
+        p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?;
+        for moodle in [MoodleType::Hungry,MoodleType::Thirst,MoodleType::Tired] {
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(moodle)==3, "awake needs moodle not updated: {moodle:?}");
+        }
+        anyhow::ensure!(p.controller.player.max_weight == (capacity-4).max(0), "hunger/thirst capacity reduction missing");
+        println!("PLAYER needs thresholds and carrying strength OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--inventory-trace") {
+        anyhow::ensure!(save_dir.is_none(), "inventory trace uses an explicit fresh-world fixture, not a save");
+        let mut p = DesktopPlayer::new(&root, &scene, world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None, true).map_err(anyhow::Error::msg)?;
+        p.refresh_inventory(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        use zomboid_engine::zombie::{characters::player_inventory::TransferOutcome, scripting::objects::moodle_type::MoodleType};
+        p.select_inventory_column(true);
+        for _ in 0..64 {
+            let result = p.transfer_inventory(&scene, world.clock.as_ref());
+            match result { Ok(TransferOutcome::Moved) => {}, _ => break }
+        }
+        for _ in 0..30 { p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?; }
+        let inventory = &p.controller.player.inventory;
+        let carried = inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        let count = inventory.containers()[inventory.root].items.len();
+        let level = p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad);
+        println!("INVENTORY take count={count} weight={carried} max={} heavy={level}", p.controller.player.max_weight);
+        anyhow::ensure!(count > 0 && level > 0, "fixture must exercise overburdened inventory");
+        p.select_inventory_column(false);
+        for _ in 0..count {
+            anyhow::ensure!(p.transfer_inventory(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)? == TransferOutcome::Moved, "return transfer did not move item");
+        }
+        for _ in 0..30 { p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?; }
+        let inventory = &p.controller.player.inventory;
+        anyhow::ensure!(inventory.containers()[inventory.root].items.is_empty() && inventory.current_carry_weight().map_err(anyhow::Error::msg)? == 0.0, "returned items still carried");
+        anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad) == 0, "heavy load did not clear");
+        println!("INVENTORY return count=0 weight=0 heavy=0");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--drink-trace") {
+        use zomboid_engine::zombie::{characters::stats::CharacterStat,lua::ui_runtime::DrawCommand};
+        anyhow::ensure!(save_dir.is_none(),"drink trace requires a fresh world");
+        let clock=world.clock.as_ref();
+        let mut p=DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.set_auto_drink(false);
+        p.seed_water_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.8);
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let initial=snapshot.items.iter().find(|i|i.full_type=="Base.CanteenMilitaryFull").cloned().ok_or_else(||anyhow::anyhow!("missing canteen"))?;
+        let handle=initial.handle;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels=|commands:&[DrawCommand]|->Vec<(String,[f32;2])>{
+            commands.iter().filter_map(|c|match c{
+                DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(text),*position)),
+                _=>None,
+            }).collect()
+        };
+        let select=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer,portion:&str|->anyhow::Result<()>{
+            let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=rows.iter().find(|(label,pos)|pos[0]<640.0 && label=="Water (Canteen)")
+                .ok_or_else(||anyhow::anyhow!("water row missing: {rows:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label=="Drink").ok_or_else(||anyhow::anyhow!("no Drink option: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            ui.mouse(LuaMouseEvent::Move{x,y},p,&scene,clock).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label==portion).ok_or_else(||anyhow::anyhow!("no {portion} option: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"Drink submenu did not start original action");
+            Ok(())
+        };
+        let amount=|p:&mut DesktopPlayer|->anyhow::Result<f32>{
+            let snap=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+            let it=snap.items.iter().find(|i|i.handle==handle).ok_or_else(||anyhow::anyhow!("canteen identity lost"))?;
+            Ok(it.fluid.as_ref().ok_or_else(||anyhow::anyhow!("canteen fluid lost"))?.amount)
+        };
+        let start=amount(&mut p)?;
+        select(&mut ui,&mut p,"1/2")?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        let partial=amount(&mut p)?;
+        anyhow::ensure!(ui.timed_action_active() && partial<start && partial>start*0.5,"drinking is not gradual or walking cancelled");
+        for _ in 0..2000{
+            if !ui.timed_action_active(){break;}
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let half=amount(&mut p)?;
+        anyhow::ensure!(!ui.timed_action_active() && (half-start*0.5).abs()<0.0001,"half amount {half}");
+        anyhow::ensure!((p.controller.player.stats.get(CharacterStat::Thirst)-(0.8-start*0.25)).abs()<0.0001,"half thirst mismatch");
+        println!("DRINK original half menu: {start} -> {half}, thirst={}",p.controller.player.stats.get(CharacterStat::Thirst));
+        select(&mut ui,&mut p,"1/4")?;
+        for _ in 0..20{ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;}
+        let before_run=amount(&mut p)?;
+        p.tick(&scene,[true,false,false,false],true,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && before_run<half && amount(&mut p)?==before_run,"run cancellation mismatch");
+        println!("DRINK partial running cancellation OK");
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.8);
+        ui.refresh(p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+        select(&mut ui,&mut p,"All")?;
+        for _ in 0..2000{
+            if !ui.timed_action_active(){break;}
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(!ui.timed_action_active() && amount(&mut p)?==0.0,"empty canteen not retained");
+        let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(rows.iter().any(|(label,_)|label=="Empty Canteen"),"empty name not updated: {rows:?}");
+        println!("DRINK empty container identity and UI name OK");
+        p.seed_water_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.2);
+        p.set_auto_drink(true);
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        let snap=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let remaining=snap.items.iter().find(|i|i.handle!=handle && i.full_type=="Base.CanteenMilitaryFull").and_then(|i|i.fluid.as_ref()).ok_or_else(||anyhow::anyhow!("auto drink fixture missing"))?.amount;
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Thirst)<0.0001 && remaining>0.49 && remaining<0.51,"autoDrink failed: {remaining}");
+        println!("DRINK original autoDrink after thirst: remaining={remaining}");
+        println!("DRINK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--food-trace") {
+        use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType, lua::ui_runtime::DrawCommand};
+        anyhow::ensure!(save_dir.is_none(), "food trace requires a fresh world");
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.seed_food_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Hunger, 0.8);
+        let snapshot = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let chocolate = snapshot.items.iter().find(|i| i.full_type == "Base.Chocolate").cloned().ok_or_else(|| anyhow::anyhow!("missing chocolate"))?;
+        let crisps = snapshot.items.iter().find(|i| i.full_type == "Base.Crisps").cloned().ok_or_else(|| anyhow::anyhow!("missing crisps"))?;
+        let granola = snapshot.items.iter().find(|i| i.full_type == "Base.GranolaBar").cloned().ok_or_else(|| anyhow::anyhow!("missing granola"))?;
+        let mut ui = lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels = |commands: &[DrawCommand]| -> Vec<(String,[f32;2])> {
+            commands.iter().filter_map(|cmd| match cmd {
+                DrawCommand::Text { text, position, .. } => Some((String::from_utf16_lossy(text), *position)),
+                _ => None,
+            }).collect()
+        };
+        let select = |ui: &mut lua_inventory::LuaInventory, p: &mut DesktopPlayer, name: &str, portion: &str| -> anyhow::Result<()> {
+            let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = rows.iter().find(|(label,pos)| pos[0] < 640.0 && label==name)
+                .ok_or_else(|| anyhow::anyhow!("food row {name}: {rows:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}] {
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = menu.iter().find(|(label,_)| label=="Eat").ok_or_else(|| anyhow::anyhow!("no Eat option: {menu:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            ui.mouse(LuaMouseEvent::Move{x,y},p,&scene,clock).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = menu.iter().find(|(label,_)| label==portion).ok_or_else(|| anyhow::anyhow!("no {portion} option: {menu:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"original Eat submenu did not start action");
+            Ok(())
+        };
+        let before = p.controller.player.stats.get(CharacterStat::Hunger);
+        select(&mut ui,&mut p,&chocolate.name,"1/2")?;
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Hunger)==before, "consumed before action completed");
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(ui.timed_action_active(), "walking interrupted eating");
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let half = after.items.iter().find(|i| i.handle==chocolate.handle).ok_or_else(|| anyhow::anyhow!("half removed whole chocolate"))?;
+        anyhow::ensure!(!ui.timed_action_active() && half.food.as_ref().unwrap().hung_change==chocolate.food.as_ref().unwrap().hung_change*0.5 && half.weight<chocolate.weight, "half portion mismatch");
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Hunger)<before, "half did not reduce hunger");
+        println!("FOOD original half menu: hunger={} remaining_weight={}",p.controller.player.stats.get(CharacterStat::Hunger),half.weight);
+        select(&mut ui,&mut p,&crisps.name,"1/4")?;
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let quarter = after.items.iter().find(|i| i.handle==crisps.handle).unwrap();
+        anyhow::ensure!(!ui.timed_action_active() && quarter.food.as_ref().unwrap().hung_change==crisps.food.as_ref().unwrap().hung_change*0.75, "quarter portion mismatch");
+        println!("FOOD original quarter menu OK");
+        select(&mut ui,&mut p,&granola.name,"All")?;
+        for _ in 0..20 { ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?; }
+        // Use actual input sampling for a run cancellation.
+        p.tick(&scene,[true,false,false,false],true,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let partial = after.items.iter().find(|i| i.handle==granola.handle).ok_or_else(|| anyhow::anyhow!("cancel removed granola"))?;
+        anyhow::ensure!(!ui.timed_action_active() && partial.weight < granola.weight && partial.weight>0.0,"run cancellation did not apply partial meal");
+        println!("FOOD run cancellation: weight={} -> {}",granola.weight,partial.weight);
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Hunger, 0.0);
+        select(&mut ui,&mut p,&chocolate.name,"All")?;
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && !after.items.iter().any(|i| i.handle==chocolate.handle), "full remaining chocolate not removed");
+        let timer = p.controller.player.body_damage.health_from_food_timer;
+        anyhow::ensure!(timer>0.0, "satiated meal did not set food timer");
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::FoodEaten)>0 && p.controller.player.body_damage.health_from_food_timer<timer, "food moodle/timer not updated");
+        let _ = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        println!("FOOD original full menu: consumed, food timer={}, moodle={}",timer,p.controller.player.moodles.get_moodle_level(MoodleType::FoodEaten));
+        println!("FOOD TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--lua-inventory-trace") {
+        anyhow::ensure!(save_dir.is_none(), "Lua inventory trace uses an explicit fresh-world fixture");
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None,true).map_err(anyhow::Error::msg)?;
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let snapshot=p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        println!("LUA INVENTORY snapshot containers={} items={}", snapshot.containers.len(),snapshot.items.len());
+        let expected = snapshot.items.clone();
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!commands.is_empty(), "original Lua emitted no draw commands");
+        println!("LUA INVENTORY commands={}",commands.len());
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        let labels = |commands: &[DrawCommand]| -> Vec<(String, [f32; 2])> {
+            commands.iter().filter_map(|cmd| match cmd {
+                DrawCommand::Text { text, position, .. } => Some((String::from_utf16_lossy(text), *position)),
+                _ => None,
+            }).collect()
+        };
+        let rows = labels(&commands);
+        println!("LUA INVENTORY labels={rows:?}");
+        for item in &expected {
+            anyhow::ensure!(rows.iter().any(|(label,pos)| pos[0] >= 640.0 && (label == &item.name || label.starts_with(&format!("{} (",item.name)))), "missing original loot row for {}",item.full_type);
+        }
+        let item = expected.iter().find(|item| item.full_type == "Base.Bandage").ok_or_else(|| anyhow::anyhow!("missing fixture bandage"))?;
+        let (_,pos) = rows.iter().find(|(label,pos)| pos[0] >= 640.0 && label == &item.name).ok_or_else(|| anyhow::anyhow!("missing selectable bandage row"))?;
+        let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+        // Java UIElement schedules Lua updates every 100 ms, including
+        // ISToolTipInv creation. This is UI wall time, not simulation time.
+        ui.mouse(LuaMouseEvent::Move { x,y },&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        let hover = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(hover.iter().filter(|(label,_)| label == &item.name).count() >= 2, "original hover tooltip title missing");
+        println!("LUA INVENTORY tooltip {}", item.full_type);
+        // Exercise every distinct item type in both original panes. No
+        // tolerance for missing Java APIs or an empty/failed context menu.
+        let check_contexts = |ui: &mut lua_inventory::LuaInventory, p: &mut DesktopPlayer, in_player: bool| -> anyhow::Result<()> {
+            let mut tested = std::collections::HashSet::new();
+            for entry in &expected {
+                if !tested.insert(&entry.full_type) { continue; }
+                let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                let (_,pos) = rows.iter().find(|(label,pos)|
+                    (pos[0] < 640.0) == in_player && (label == &entry.name || label.starts_with(&format!("{} (",entry.name))))
+                    .ok_or_else(|| anyhow::anyhow!("missing context row {}", entry.full_type))?;
+                let (x,y) = (f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+                for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:1}, LuaMouseEvent::Up {x,y,button:1}] {
+                    ui.mouse(event,p,&scene,world.clock.as_ref()).map_err(|e| anyhow::anyhow!("{} context: {e}",entry.full_type))?;
+                }
+                let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                anyhow::ensure!(menu.iter().any(|(name,_)| name=="More"), "missing rendered More option for {}: {menu:?}",entry.full_type);
+                if !in_player {
+                    anyhow::ensure!(menu.iter().any(|(name,_)| name.starts_with("Grab")), "missing Grab option for {}", entry.full_type);
+                }
+                for event in [LuaMouseEvent::Move {x:1200.0,y:650.0}, LuaMouseEvent::Down {x:1200.0,y:650.0,button:0}, LuaMouseEvent::Up {x:1200.0,y:650.0,button:0}] {
+                    ui.mouse(event,p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+                }
+                let closed = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                anyhow::ensure!(!closed.iter().any(|(name,_)| name=="More") && ui.display_cursor(), "context failed to close");
+                println!("LUA INVENTORY context {} {} OK",if in_player {"player"} else {"loot"},entry.full_type);
+            }
+            Ok(())
+        };
+        check_contexts(&mut ui,&mut p,false)?;
+        for event in [LuaMouseEvent::Move { x,y }, LuaMouseEvent::Down { x,y,button:1 }, LuaMouseEvent::Up { x,y,button:1 }] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        let (_,grab) = menu.iter().find(|(label,_)| label=="Grab").ok_or_else(|| anyhow::anyhow!("missing enabled Grab: {menu:?}"))?;
+        let (gx,gy) = (f64::from(grab[0])+2.0, f64::from(grab[1])+2.0);
+        for event in [LuaMouseEvent::Move { x:gx,y:gy }, LuaMouseEvent::Down { x:gx,y:gy,button:0 }, LuaMouseEvent::Up { x:gx,y:gy,button:0 }] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "original Grab did not start a timed action");
+        for _ in 0..3000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,world.clock.as_ref(),false).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(!ui.timed_action_active(),"Grab did not complete");
+        ui.mouse(LuaMouseEvent::Move { x:1279.0,y:719.0 },&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        let after = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let carried = after.containers.iter().find(|c| c.handle == after.player).ok_or_else(|| anyhow::anyhow!("missing player inventory"))?;
+        anyhow::ensure!(carried.items == [item.handle], "original mouse selection did not transfer the exact bandage");
+        let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(rows.iter().any(|(label,pos)| pos[0] < 640.0 && label == &item.name), "transferred item missing from original player pane");
+        println!("LUA INVENTORY selected and transferred {}",item.full_type);
+        // Reopening after moving away must retain resident item identity,
+        // but the original loot window must no longer expose the crate.
+        let anchor = p.controller.player.current_square;
+        let (sx,sy,sz) = anchor.ok_or_else(|| anyhow::anyhow!("missing demo anchor"))?;
+        p.controller.player.current_square = Some((sx+1,sy,sz));
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let away = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(away.accessible.is_empty() && away.containers.len()==2 && away.items.len()==9, "resident crate must survive leaving reach");
+        ui.refresh(away).map_err(anyhow::Error::msg)?;
+        let away_rows = labels(&ui.draw_commands((1920,1080)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(!away_rows.iter().any(|(label,_)| label=="Crate" || label.starts_with("Box of Nails")), "unreachable crate still displayed");
+        p.controller.player.current_square = anchor;
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let back = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(back.accessible.len()==1 && back.items.len()==9, "crate identity not restored");
+        ui.refresh(back).map_err(anyhow::Error::msg)?;
+        let _ = ui.draw_commands((1920,1080)).map_err(anyhow::Error::msg)?;
+        println!("LUA INVENTORY leave/reopen/resize/return OK");
+        // Exercise the actual original Take All button, not the host shortcut.
+        let commands = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        let rows = labels(&commands);
+        let (_,pos) = rows.iter().find(|(label,_)| label=="Take All").ok_or_else(|| anyhow::anyhow!("missing Take All after returning"))?;
+        let (x,y) = (f64::from(pos[0])+4.0,f64::from(pos[1])+4.0);
+        for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:0}, LuaMouseEvent::Up {x,y,button:0}] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "Take All did not start timed action");
+        let before = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(before.containers.iter().find(|c| c.handle==before.player).unwrap().items.len()==1,"Take All moved items immediately");
+        ui.tick(&mut p,&scene,world.clock.as_ref(),true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active(), "movement did not cancel Take All");
+        let cancelled = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(cancelled.containers == before.containers, "cancelled action changed item ownership");
+        println!("LUA INVENTORY movement cancellation OK");
+        for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:0}, LuaMouseEvent::Up {x,y,button:0}] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "Take All did not restart after movement");
+        let mut ticks = 0;
+        while ui.timed_action_active() && ticks < 3000 {
+            ui.tick(&mut p,&scene,world.clock.as_ref(),false).map_err(anyhow::Error::msg)?;
+            let _ = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+            ticks += 1;
+        }
+        let taken = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && taken.containers.iter().find(|c| c.handle==taken.player).unwrap().items.len()==9,"Take All did not finish all nine items");
+        println!("LUA INVENTORY Take All finished in {ticks} ticks");
+        check_contexts(&mut ui,&mut p,true)?;
         return Ok(());
     }
     if let Some(i) = a.iter().position(|s| s == "--headless-ticks") {
@@ -1430,12 +2040,26 @@ fn main() -> anyhow::Result<()> {
             persist_worldgen,
         ).map_err(anyhow::Error::msg)?);
     }
+    let water_demo=a.iter().any(|s|s=="--water-demo");
+    anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
+    let food_demo = a.iter().any(|s| s == "--food-demo");
+    anyhow::ensure!(!food_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "food demo requires a fresh world and real player");
+    let inventory_demo = a.iter().any(|s| s == "--inventory-demo");
+    anyhow::ensure!(!inventory_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "inventory demo requires a fresh world and real player");
     let real_player = if a.iter().any(|s| s == "--legacy-player") { None } else {
         if saved.as_ref().is_some_and(|p| p.dead) {
             anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
         }
-        println!("player: experimental original Human locomotion; controlled male body, no outfit or full save restoration");
-        Some(DesktopPlayer::new(&root,&scene,world.player).map_err(anyhow::Error::msg)?)
+        println!("player: experimental original Human locomotion (C toggles crouch); controlled male body, no outfit or full save restoration");
+        let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
+        if water_demo {player.seed_water_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
+        if a.iter().any(|s|s=="--no-auto-drink"){player.set_auto_drink(false);}
+        if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
+        if a.iter().any(|s| s == "--diagnostic-inventory") {
+            println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
+        } else { println!("inventory: I opens original Lua inventory (experimental)"); }
+        Some(player)
     };
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
@@ -1448,6 +2072,7 @@ fn main() -> anyhow::Result<()> {
         world,
         real_player,
         player_failed: false,
+        diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         lua,
         acc: 0.0,
         keys: Default::default(),

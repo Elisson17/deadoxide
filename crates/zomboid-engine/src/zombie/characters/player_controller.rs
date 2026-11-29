@@ -10,6 +10,7 @@ use super::action::{
 use super::player_runtime::{LocalPlayer, LocalPlayerInput, MovementRateInputs};
 use super::player_endurance::{update_endurance, EnduranceInputs};
 use super::stats::CharacterStat;
+use super::body_damage::body_sim::{update_awake_thirst, update_awake_hunger_fatigue, AwakeNeedsInput};
 use crate::java::Random;
 use crate::org::lwjgl::util::vector::matrix4f::Matrix4f;
 use crate::zombie::{
@@ -50,6 +51,7 @@ pub struct PlayerLocomotionAssets {
     pub rotation_scale: f32,
     globals: ZomboidGlobals,
     end_regen: i32,
+    sandbox: SandboxOptions,
 }
 
 impl PlayerLocomotionAssets {
@@ -80,7 +82,7 @@ impl PlayerLocomotionAssets {
             .map_err(|e| format!("Apocalypse sandbox preset: {e}"))?;
         sandbox.load_game_file(&String::from_utf8_lossy(&preset));
         let end_regen = sandbox.get_int("EndRegen").ok_or("missing EndRegen sandbox option")?;
-        Ok(Self { action_group, animation_set, clips: Rc::new(clips), motion_scale, rotation_scale, globals, end_regen })
+        Ok(Self { action_group, animation_set, clips: Rc::new(clips), motion_scale, rotation_scale, globals, end_regen, sandbox })
     }
 
     pub fn skinning(&self) -> &SkinningData {
@@ -89,6 +91,12 @@ impl PlayerLocomotionAssets {
 
     pub fn mesh(&self) -> &ImportedSkinnedMesh {
         self.clips.skinned_mesh().expect("validated Human mesh")
+    }
+
+    pub fn inventory_sandbox(&self) -> &SandboxOptions { &self.sandbox }
+
+    pub fn equipped_encumbrance_multiplier(&self) -> f64 {
+        self.globals.field("equippedOrWornEncumbranceMultiplier")
     }
 }
 
@@ -100,6 +108,7 @@ pub struct PlayerFrameTime {
     pub thirty_fps_multiplier: f32,
     pub real_seconds: f32,
     pub animation_delta: f32,
+    pub delta_minutes_per_day: f32,
 }
 
 impl PlayerFrameTime {
@@ -109,11 +118,12 @@ impl PlayerFrameTime {
             thirty_fps_multiplier: time.get_thirty_fps_multiplier(),
             real_seconds,
             animation_delta: time.get_time_delta(),
+            delta_minutes_per_day: time.get_delta_minutes_per_day(),
         }
     }
 
     fn validate(self) -> Result<(), String> {
-        if [self.multiplier, self.thirty_fps_multiplier, self.real_seconds, self.animation_delta]
+        if [self.multiplier, self.thirty_fps_multiplier, self.real_seconds, self.animation_delta, self.delta_minutes_per_day]
             .iter().any(|x| !x.is_finite() || *x < 0.0) {
             return Err("invalid player frame time".into());
         }
@@ -251,7 +261,7 @@ impl AnimState {
             "bumped" | "bknockeddown" | "hashitreaction" | "bdoshove" | "bdostomp"
             | "bisgrappling" | "bdograpple" | "bshoveaiming"
             | "initiateattack" | "isperforminganaction" | "isoverencumbered"
-            | "intrees" | "nearwallcrouching" | "attackanim" => (SlotValue::Bool(false), true),
+            | "intrees" | "attackanim" => (SlotValue::Bool(false), true),
             // WeaponType.UNARMED.getType() is the empty string.
             "weapon" => (SlotValue::String(Some(String::new())), false),
             _ => return player.get_variable(key),
@@ -282,12 +292,12 @@ impl IAnimationVariableSource for Owner<'_> {
 }
 
 impl Owner<'_> {
-    /// IsoGameCharacter.DoFootstepSound:5603-5670. No shoes, no ghost, no sneak,
+    /// IsoGameCharacter.DoFootstepSound:5603-5670. No shoes, no ghost,
     /// no FMOD; preserve the world-noise RNG draw and expose the sound to the scene.
     fn footstep(&mut self, kind: &str, rand: &mut RandAbstract<Random>) -> Result<(), String> {
         if self.player.current_square.is_none() { return Ok(()); }
         let mut volume = match kind {
-            "walk" => 0.5f32, "run" => 1.3, "sprint" => 1.8,
+            "sneak_walk" => 0.2f32, "sneak_run" | "walk" => 0.5, "run" => 1.3, "sprint" => 1.8,
             _ => return Err(not_ported(&format!("player footstep kind {kind}"))),
         };
         volume *= 1.4;
@@ -301,10 +311,19 @@ impl Owner<'_> {
             1=>1.1,2=>1.14,3=>1.18,4=>1.22,5=>1.26,6=>1.3,7=>1.34,8=>1.38,9=>1.42,10=>1.5,_=>1.0,
         };
         volume *= 2.0 - nimble;
+        if self.player.sneaking {
+            let sneak = match self.player.perk_level("Sneak") {
+                1=>0.9,2=>0.8,3=>0.75,4=>0.7,5=>0.65,6=>0.6,
+                7=>0.55,8=>0.5,9=>0.45,10=>0.4,_=>0.95,
+            };
+            volume *= sneak * 1.2;
+        }
         if volume <= 0.0 { return Ok(()); }
         let mut radius = (volume * 10.0).ceil() as i32;
+        if self.player.sneaking { radius = radius.max(1); }
         if self.state.indoors { radius = (radius as f32 * 0.5) as i32; }
-        let world_sound_radius = (rand.next(2) == 0).then_some(radius);
+        let chance = if self.player.sneaking { (4 + self.player.perk_level("Lightfoot")).min(12) } else { 2 };
+        let world_sound_radius = (rand.next(chance) == 0).then_some(radius);
         let p = &self.player.base.moving;
         self.state.footsteps.push(PlayerFootstep {
             kind: kind.to_string(), position: (p.x.floor() as i32,p.y.floor() as i32,p.z.floor() as i32),
@@ -363,6 +382,7 @@ pub struct PlayerController {
     input_prepared: bool,
     globals: ZomboidGlobals,
     end_regen: i32,
+    sandbox: SandboxOptions,
 }
 
 impl PlayerController {
@@ -394,7 +414,7 @@ impl PlayerController {
         player.on_floor = false;
         Ok(Self { player, animator, animation_player, clips: Rc::clone(&assets.clips),
             state: AnimState::default(), frame_time: None, input_prepared: false,
-            globals: assets.globals.clone(), end_regen: assets.end_regen })
+            globals: assets.globals.clone(), end_regen: assets.end_regen, sandbox: assets.sandbox.clone() })
     }
 
     /// Consume the root calculated by the previous postupdate; no dt multiplication.
@@ -420,9 +440,9 @@ impl PlayerController {
 
     fn validate_input(&self, input: &LocalPlayerInput, rates: &MovementRateInputs) -> Result<(), String> {
         if input.gamepad || input.aim_button || input.aim_vector.get_length_squared() != 0.0
-            || self.player.sneaking || self.player.aiming || self.player.force_aim
-            || !self.player.inventory.items.is_empty() || rates.tree_slow_factor.is_some()
-            || rates.near_wall_crouching || rates.sprint_obstacle || rates.foot_injury_update_required
+            || self.player.aiming || self.player.force_aim
+            || rates.tree_slow_factor.is_some()
+            || rates.sprint_obstacle || rates.foot_injury_update_required
             || !rates.bag_speed_modifiers.is_empty() || rates.equipped_no_sprint || rates.tutorial
             || self.player.on_floor || self.player.is_dead() || self.player.asleep
             || self.player.ignore_movement || self.player.block_movement || self.player.has_path
@@ -432,13 +452,15 @@ impl PlayerController {
         {
             return Err(not_ported("player controller outside unarmed standing keyboard locomotion"));
         }
+        self.player.inventory.current_carry_weight()?;
         if !input.move_vector.x.is_finite() || !input.move_vector.y.is_finite() {
             return Err("invalid player input vector".into());
         }
         Ok(())
     }
 
-    fn prepare_input(&mut self, mut input: LocalPlayerInput, rates: &MovementRateInputs, time: PlayerFrameTime) -> Result<(), String> {
+    fn prepare_input(&mut self, mut input: LocalPlayerInput, rates: &MovementRateInputs, time: PlayerFrameTime,
+        auto_drink: impl FnOnce(&mut LocalPlayer) -> Result<(), String>) -> Result<(), String> {
         self.validate_input(&input, rates)?;
         input.animation_ready = true;
         input.rendered_angle = Some(self.animation_player.get_rendered_angle());
@@ -459,10 +481,34 @@ impl PlayerController {
             update_endurance(&mut player.stats, &player.moodles, &player.traits, &player.nutrition, facts)
         })?;
         // IsoPlayer.updateInternal1:2075 -> IsoGameCharacter.update:8952 ->
-        // calculateStats:9059. Only the endurance portion of the base tick is ported here.
+        // calculateStats:9059. Moodles read the stats before calculateStats.
         let dead = self.player.is_dead();
         self.player.moodles.update_endurance(&self.player.stats, &self.player.body_damage, dead)?;
+        let carried = self.player.inventory.current_carry_weight()?;
+        self.player.moodles.update_heavy_load(carried, self.player.max_weight, &self.player.body_damage, dead)?;
+        self.player.moodles.update_awake_needs(&self.player.stats, &self.player.body_damage, dead)?;
+        self.player.moodles.update_food_eaten(&self.player.body_damage, dead);
+        self.player.update_carry_strength();
+        // BodyDamage.Update occurs after Moodles.Update and before calculateStats.
+        // Standing healthy slice: food healing is handled by the full body tick
+        // once injuries/health updates are live.
+        self.player.body_damage.advance_food_timer(time.multiplier);
         self.player.stats.last_endurance = self.player.stats.get(CharacterStat::Endurance);
+        // IsoGameCharacter.updateThirst / updateStats_Awake call IsRunning(), which
+        // observes the endurance moodle just updated above, not the raw input flag.
+        let needs = AwakeNeedsInput {
+            multiplier: time.multiplier,
+            delta_minutes_per_day: time.delta_minutes_per_day,
+            is_local_instance: true,
+            running: self.player.is_running(),
+            player_moving: self.player.player_moving,
+            ..Default::default()
+        };
+        update_awake_thirst(&mut self.player.stats, &self.player.traits,
+            &self.player.body_damage, &self.sandbox, &self.globals, needs);
+        auto_drink(&mut self.player)?;
+        update_awake_hunger_fatigue(&mut self.player.stats, &self.player.traits, &self.player.moodles,
+            &self.player.body_damage, &self.sandbox, &self.globals, needs);
         self.state.update_momentum(&self.player, time.animation_delta);
         self.input_prepared = true;
         Ok(())
@@ -471,11 +517,18 @@ impl PlayerController {
     /// Preferred source-order entry: preupdate -> previous root -> local input and momentum.
     /// Caller applies the returned root to its persistent scene mover, then updates the
     /// player's resolved position and calls finish_tick. Standing endurance and its moodle
-    /// are updated; the remaining body lifecycle is not simulated here.
+    /// and carried-weight moodle are updated, followed by awake needs. Other body lifecycle stages remain out of scope.
     pub fn begin_tick(&mut self, input: LocalPlayerInput, rates: &MovementRateInputs, time: PlayerFrameTime) -> Result<Vector2, String> {
+        self.begin_tick_with_auto_drink(input, rates, time, |_| Ok(()))
+    }
+
+    /// IsoGameCharacter.updateThirst invokes autoDrink before awake needs.
+    /// The desktop provides live inventory scripts at this exact stage.
+    pub fn begin_tick_with_auto_drink(&mut self, input: LocalPlayerInput, rates: &MovementRateInputs, time: PlayerFrameTime,
+        auto_drink: impl FnOnce(&mut LocalPlayer) -> Result<(), String>) -> Result<Vector2, String> {
         self.validate_input(&input, rates)?;
         let root = self.begin_frame(time)?;
-        self.prepare_input(input, rates, time)?;
+        self.prepare_input(input, rates, time, auto_drink)?;
         Ok(root)
     }
 
@@ -513,7 +566,7 @@ impl PlayerController {
         if self.frame_time != Some(time) || self.input_prepared {
             return Err("player finish_frame requires the matching begin_frame".into());
         }
-        self.prepare_input(input, rates, time)?;
+        self.prepare_input(input, rates, time, |_| Ok(()))?;
         self.finish_tick(time, rates.in_room, rand)
     }
 
@@ -529,10 +582,12 @@ impl PlayerController {
         &mut self, dt: f32, rand: &mut RandAbstract<Random>, ctx: &mut ActionContext,
     ) -> Result<(), String> {
         let dir = self.player.base.forward_direction;
-        // IsoPlayer.allowsTwist: true for a twisting, standing, non-attacking player.
+        // IsoPlayer.allowsTwist: sneaking disables twist; shoulder weight
+        // remains 0.6 rather than the standing non-aiming 0.75.
         self.animation_player.set_target_direction(dir.x, dir.y);
         let twisting = pz_math::rad_to_deg(self.animation_player.target_twist_angle).abs() > 1.0;
-        self.animation_player.update_forward_direction(dir, twisting, 0.75);
+        let shoulder_weight = if self.player.sneaking { 0.6 } else { 0.75 };
+        self.animation_player.update_forward_direction(dir, twisting && !self.player.sneaking, shoulder_weight);
         self.state.update_turning(&self.player, &self.animation_player, ctx);
         if ctx.update(&View { player: &self.player, state: &self.state }) {
             let root = ctx.get_current_state_name();
@@ -568,7 +623,7 @@ impl PlayerController {
         self.animation_player.angle_twist_delta = movement_turn * twist;
         self.animation_player.max_twist_angle = (std::f64::consts::PI / 180.0) as f32 * self.state.max_twist;
         let twisting = pz_math::rad_to_deg(self.animation_player.target_twist_angle).abs() > 1.0;
-        self.animation_player.update_forward_direction(self.player.base.forward_direction, twisting, 0.75);
+        self.animation_player.update_forward_direction(self.player.base.forward_direction, twisting && !self.player.sneaking, shoulder_weight);
         {
             let mut owner = Owner { player: &mut self.player, state: &mut self.state, ctx };
             let mut env = Env { owner: &mut owner, rand };
@@ -592,6 +647,14 @@ impl PlayerController {
     }
     pub fn rendered_angle(&self) -> f32 { self.animation_player.get_rendered_angle() }
     pub fn action_state(&self) -> String { self.player.action_context.get_current_state_name() }
+    /// Actual selected LiveAnimNode.getAnimName values in the root layer.
+    /// Excludes inactive nodes retained only for transition blend-out.
+    pub fn active_root_animations(&self) -> Vec<String> {
+        self.animator.root_layer().get_live_anim_nodes().iter()
+            .filter(|node| node.is_active())
+            .map(|node| self.animator.node_anim_name(node))
+            .collect()
+    }
     pub fn take_footsteps(&mut self) -> Vec<PlayerFootstep> { std::mem::take(&mut self.state.footsteps) }
 }
 
@@ -627,6 +690,62 @@ mod tests {
     /// Run explicitly with the pinned game's install directory; nothing from the game is committed.
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_sneak_locomotion() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let mut rand = RandAbstract::new(Random::new(42));
+        let p = test_player(&mut rand);
+        let mut c = PlayerController::new(p, &assets).unwrap();
+        let time = PlayerFrameTime { multiplier: 1.6, thirty_fps_multiplier: 1.0,
+            real_seconds: 1.0/30.0, animation_delta: 1.0/30.0, delta_minutes_per_day: 1.0 };
+        // Hold the first press across a whole idle phase, release for walking,
+        // run while crouched, repeat with wall geometry, then toggle off.
+        let mut sneak_steps = Vec::new();
+        for (moving, run, down, wall, sneaking, state, clip) in [
+            (false,false,true,false,true,"idle","Bob_IdleSneak"),
+            (true,false,false,false,true,"movement","Bob_WalkSneak"),
+            (true,true,false,false,true,"run","Bob_RunSneak"),
+            (false,false,false,true,true,"idle","Bob_IdleLowSneak"),
+            (true,false,false,true,true,"movement","Bob_WalkLowSneak"),
+            (true,true,false,true,true,"run","Bob_RunLowSneak"),
+            (false,false,true,true,false,"idle",""),
+        ] {
+            let rates = MovementRateInputs { near_wall_crouching: wall, ..Default::default() };
+            let mut distance = 0.0;
+            for tick in 0..90 {
+                let input = LocalPlayerInput {
+                    move_vector: LocalPlayerInput::keyboard_move_vector(moving,false,moving,false,run,true),
+                    run_button: run, crouch_button: down, ..Default::default()
+                };
+                let delta = c.begin_tick(input, &rates, time).unwrap();
+                distance += delta.get_length();
+                let p = &c.player.base.moving;
+                let (x,y,z) = (p.x+delta.x,p.y+delta.y,p.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time, false, &mut rand).unwrap_or_else(|e| panic!("{clip} tick={tick}: {e}"));
+                assert_eq!(c.player.sneaking, sneaking);
+                assert_eq!(c.player.near_wall_crouching, wall && sneaking);
+                sneak_steps.extend(c.take_footsteps().into_iter().map(|step| step.kind));
+            }
+            assert_eq!(c.action_state().to_ascii_lowercase(), state);
+            let active = c.active_root_animations();
+            if sneaking {
+                assert!(active.iter().any(|name| name == clip), "expected {clip}, actual {active:?}");
+            } else {
+                assert!(!active.is_empty() && active.iter().all(|name| !name.to_ascii_lowercase().contains("sneak")),
+                    "standing idle still selects sneak animations: {active:?}");
+            }
+            if moving { assert!(distance > 0.0, "{clip} has no animation root motion"); }
+            assert_eq!(c.skin_palette(assets.skinning()).unwrap().len(), assets.skinning().num_bones());
+        }
+        assert!(sneak_steps.iter().any(|kind| kind == "sneak_walk"));
+        assert!(sneak_steps.iter().any(|kind| kind == "sneak_run"));
+    }
+
+    /// Run explicitly with the pinned game's install directory; nothing from the game is committed.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
     fn real_player_asset_locomotion() {
         let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
@@ -634,7 +753,7 @@ mod tests {
         let mut rand = RandAbstract::new(Random::new(42));
         let p = test_player(&mut rand);
         let mut c = PlayerController::new(p,&assets).unwrap();
-        let time = PlayerFrameTime { multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0 };
+        let time = PlayerFrameTime { multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0 };
         let rates = MovementRateInputs::default();
         // First run the four root gait states; then exercise a right-angle and
         // an about-face with real turning child states/clip masks.

@@ -38,6 +38,8 @@ use crate::zombie::world_map::symbols::map_symbol_definitions::{
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
+    /// Live UI command recording and input state (inactive in headless boot probes).
+    pub ui_runtime: RefCell<super::ui_runtime::RuntimeState>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()

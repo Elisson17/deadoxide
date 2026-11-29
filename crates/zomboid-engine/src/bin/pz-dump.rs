@@ -25,8 +25,18 @@ mod path_dump;
 mod player_dump;
 #[path = "pz-dump-player-move.rs"]
 mod player_move;
+#[path = "pz-dump-player-sneak.rs"]
+mod player_sneak;
 #[path = "pz-dump-player-endurance.rs"]
 mod player_endurance;
+#[path = "pz-dump-player-inventory.rs"]
+mod player_inventory_dump;
+#[path = "pz-dump-player-needs.rs"]
+mod player_needs;
+#[path = "pz-dump-player-consumption.rs"]
+mod player_consumption;
+#[path = "pz-dump-player-drink.rs"]
+mod player_drink;
 #[path = "pz-dump-human-pose.rs"]
 mod human_pose;
 #[path = "pz-dump-masked-pose.rs"]
@@ -123,7 +133,12 @@ fn main() {
         Some("zombie") if a.len() >= 4 => zombie(Path::new(&a[2]), &a[3..]),
         Some("actioncontext") if a.len() >= 4 => actioncontext(Path::new(&a[2]), &a[3..]),
         Some("playermove") if a.len() == 3 => player_move::playermove(),
+        Some("playersneak") if a.len() == 3 => player_sneak::playersneak(),
         Some("playerendurance") if a.len() == 3 => player_endurance::playerendurance(Path::new(&a[2])),
+        Some("playerdrink") if a.len() == 3 => player_drink::playerdrink(Path::new(&a[2])),
+        Some("playerconsumption") if a.len() == 3 => player_consumption::playerconsumption(Path::new(&a[2])),
+        Some("playerneeds") if a.len() == 3 => player_needs::playerneeds(Path::new(&a[2])),
+        Some("playerinventory") if a.len() == 3 => player_inventory_dump::playerinventory(Path::new(&a[2])),
         Some("playerinit") if a.len() == 3 => player_dump::playerinit(),
         Some("adjustedpose") if a.len() == 3 => adjusted_pose::adjustedpose(),
         Some("maskedpose") if a.len() == 3 => masked_pose::maskedpose(),

@@ -1683,6 +1683,15 @@ impl Scene {
         Some(PlayerTerrain { in_room: sq.room.is_some(), outside: sq.has(IsoFlagType::exterior), natural_floor, sand, tree_slow_factor })
     }
 
+    /// IsoGameCharacter.checkIsNearWall: resident square/adjacent properties,
+    /// before the controller applies the current crouch toggle. Vehicles are
+    /// not part of this controlled player slice.
+    pub fn player_near_wall_sneak_bonus(&self, at: (i32, i32, i32)) -> std::result::Result<f32, String> {
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        let sq = st.get_grid_square(at.0, at.1, at.2).ok_or("player square unavailable")?;
+        sq.near_wall_sneak_bonus(&st.world.alias, st)
+    }
+
     /// True when this world-space chunk has completed load/attachment and is
     /// available to collision. A queued chunk is NOT yet safe to walk into.
     pub fn stream_chunk_resident(&self, wx: i32, wy: i32) -> bool {

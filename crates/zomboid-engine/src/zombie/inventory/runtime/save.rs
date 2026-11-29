@@ -79,6 +79,9 @@ impl World<'_> {
     /// zombie.inventory.InventoryItem.save
     fn save_base(&self, id: ItemId, w: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
         let it = &self.items[id];
+        if it.fluid.is_some() {
+            return Err(unported("InventoryItem.save entity components"));
+        }
         w.put_short(it.registry_id);
         w.put(-1);
         w.put_int(id_value);
@@ -549,7 +552,14 @@ impl World<'_> {
         let registry_id = b.get_short()?;
         let _save_type = b.get()?;
         let created = match self.scripts.registry_type(registry_id).map(str::to_string) {
-            Some(full_type) => self.create_item(&full_type)?,
+            Some(full_type) => {
+                if let Some(si) = self.scripts.find_item(&full_type) {
+                    if self.scripts.item(si).has_components() {
+                        return Err(unported("InventoryItem.load entity components"));
+                    }
+                }
+                self.create_item(&full_type)?
+            }
             None => None,
         };
         let mut item = created;

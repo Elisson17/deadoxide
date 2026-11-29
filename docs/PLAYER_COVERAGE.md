@@ -1,0 +1,65 @@
+# Local single-player character coverage (2026-11-29)
+
+Reference: pinned Project Zomboid Build 42.21.0, the original `IsoPlayer.initializeStates`, `IsoPlayer`, `IsoLivingCharacter`, `IsoGameCharacter`, their direct functional dependencies, and the implemented Rust controller/client and recorded tests. This snapshot accompanies the inventory, awake-needs, food, water and sneak milestone.
+
+## How to interpret the estimate
+
+The functional coverage index is **43 / 104 = 41.3% (approximately 40%)**. It is an engineering estimate, not a measured percentage of original methods, lines, time remaining, or full behavior parity. The denominator is 26 equally weighted functional areas of an ordinary local single-player human, including the player-side state/actions for specialized activities. It excludes complete multiplayer, vehicle simulation, animal simulation and every unrelated item or world subsystem. The groups deliberately have equal weight for repeatability, not equal implementation cost. Future audits should retain these groups or explicitly explain a changed denominator.
+
+Each area is assigned one score on the following conservative scale:
+
+- 0: no live player implementation or relevant player-side stage.
+- 1: partial data, algorithms, or reusable primitives, without the main live feature.
+- 2: bounded live implementation, important features still missing.
+- 3: principal controlled slice running and verified, remaining branches/integration incomplete.
+- 4: ordinary single-player scope complete and validated against the original, with no material known gaps.
+
+No area is scored 4 yet. The earlier dependency matrix in PLAYER_ROADMAP.md records its historical baseline; this table is the current coverage snapshot.
+
+| Functional area | Score | Current evidence | Main gaps |
+|---|---:|---|---|
+| Character creation and identity | 2/4 | Controlled male constructor, descriptor and bare hands; playerinit. | Character creation, professions/traits, full local registration, female descriptor and saved identity. |
+| Player lifecycle and components | 2/4 | Live pre/update/post controller and resolved position. | Complete IsoPlayer/IsoLivingCharacter/IsoGameCharacter update order, ECS component callbacks, lifecycle Lua events, state ownership. |
+| Input and controls | 3/4 | Keyboard locomotion, C edge, run/sprint and GameTime integration. | Mouse aiming, remapping, muted input, gamepad, interaction input and blocking rules. |
+| Locomotion and collision | 3/4 | Idle/walk/run/sprint, turning, root motion, resident square, doors/walls and stairs. | Trees, bumps, crowd separation, pushing, advanced obstacle responses and full collision parity. |
+| Sneak locomotion | 3/4 | C toggle, near-wall queries, six original animation variants, sneak footstep event parameters; playersneak. | Zombie detection, Sneak/Lightfoot XP, nearby vehicle branch, aiming while sneaking. |
+| Aim and strafing | 1/4 | Isolated input and speed math, original animation assets available. | PlayerAimState/PlayerStrafeState, mouse-to-world target, rotation, aim variables and unarmed/armed transitions. |
+| Traversal and world interactions | 1/4 | World doors/windows/stair collision and terrain primitives. | Player-specific open/close/smash window, climb fence/wall/window/rope, fall/get-up/bump states; reach and interaction gating. |
+| Skeletal animation | 3/4 | Actual Human clips, pose blending, masks, root motion, twist/reparent; bounded asset and differential tests. | Remaining action graphs, aiming pose, full action callbacks, animation/Java end-to-end parity. |
+| Rendering, camera and visibility | 2/4 | Live textured male body, shared world/model depth and follow camera. | Female mesh, original light/shadow, cutaway, FBO lifecycle, LOS/visibility and pixel parity. |
+| Appearance and clothing visuals | 1/4 | Visual/save data, clothing definitions, original skin and model asset primitives. | Live HumanVisual/ItemVisual, worn/attached rendering, hair/beard, masks and texture composition. |
+| Endurance and carrying | 3/4 | Original endurance, recovery, HeavyLoad, carry strength and gait gates. | Full equipment, temperature, fatigue, fitness and injury coupling. |
+| Awake needs and moodles | 3/4 | Live hunger/thirst/fatigue, needs thresholds, satiation and loaded tuning. | Remaining moodles, stress/panic/boredom and full stats/Lua ordering; original HUD. |
+| Food consumption | 2/4 | Bounded shelf-stable food, portions, original Eat menu, timers and cancellation; playerconsumption. | Perishable foods, cooking, spoilage, utensils, replacements, medical/custom callbacks, animation/audio. |
+| Water and fluid consumption | 2/4 | Clean Water/CarbonatedWater, actual containers, manual incremental drinking and autoDrink; playerdrink. | Refill from world, pour/transfer/empty, supported save/load, dirty/boiled water, other liquids, mixtures and full actions. |
+| Health, injuries and disease | 1/4 | BodyDamage/BodyPart data and isolated body update helpers. | Live wound/bleeding/infection/pain/sickness/healing/death, medical interactions and original health UI. |
+| Nutrition, temperature and wetness | 1/4 | Nutrition values, thermal/body helpers and consumption deltas. | Live metabolism, weight change, caloric expenditure, climate and worn-clothing wetness; resolve existing body discrepancy. |
+| Sleep and rest | 1/4 | Isolated body/sleep math; live fatigue. | Sit/lie/rest/sleep states, bed/furniture, fatigue/endurance recovery, wake conditions and time acceleration. |
+| Inventory and world containers | 2/4 | Live handles, ownership/weights, ordinary supported items, same-square loot and scoped transfers. | Authentic loot, adjacent reach, floor/drop, nested bags, item classes and full transfer/save lifecycle. |
+| Equipment and hands | 1/4 | BareHands, worn/attached locations and data models. | Equip/unequip, hand ownership, clothing/bags/weapon modifiers, held models and attachment lifecycle. |
+| Traits, skills, XP and progression | 1/4 | Trait/perk/XP data and read-side modifiers. | Character build, XP awards, leveling, fitness/exercise, books, trait effects and unlocks. |
+| Lua, UI and timed actions | 2/4 | Original inventory panes/menu, limited timed transfer/eat/drink driver. | Player lifecycle events, general action queue/animation, moodle/health/skills HUD, crafting and full Lua API. |
+| Combat and hit/death states | 0/4 | No live player combat; existing zombie combat code is not credited. | Unarmed attacks, targeting, shove/stomp, melee/ranged, weapon/ammo, hit reactions, grappling, knockdown/get-up and death. |
+| Audio, noise and zombie perception | 1/4 | Original footstep event and RNG/radius computation; no actual gameplay sound dispatch. | WorldSoundManager/emitter integration, zombie hearing/visibility and player stealth consequences. |
+| Save and restore | 1/4 | Read-side player coordinates, save models, limited inventory import. | Safe full player restoration and serialization, persistent ownership and stats, transactions and roundtrip tests. |
+| Pathfinding and autonomous walking | 1/4 | Existing pathfinding primitives, not live player path following. | Walk-to, auto-walk, path cancellation, path/animation and reachability integration. |
+| Specialized player actions | 0/4 | No live corresponding player states credited. | Emotes, fitness state, fishing, animal actions, corpse dragging and remaining player state callbacks; defer underlying activity systems as needed. |
+
+## Separate state-machine coverage metric
+
+The on-foot branch of the original `IsoPlayer.initializeStates()` registers 81 named state mappings (34 unique AI-state classes). The current live Rust `AiState` mapping accepts four root names, `idle`, `movement`, `run`, `sprint`, corresponding to two original classes, IdleState and PlayerMovementState.
+
+- Registered-name coverage: 4/81 (~4.9%).
+- Unique AI-state class coverage: 2/34 (~5.9%).
+
+These counts indicate the breadth of the implemented root-state dispatcher, not percentage of the player's behavior. Sneaking and turning already use the original animation variables and graphs without introducing extra AI-state classes; 26 original names map to PlayerDraggingCorpse alone. Even the two represented classes are scoped, not exhaustive. The original count includes specialized and PVP-only branches; it is deliberately reported separately from the single-player functional index.
+
+## Development priorities
+
+1. **Player control and ordinary interaction:** aim/strafe (including sneak), mouse targeting, state/animation callbacks; movement collision/bump states, opening windows, fence/window traversal and fall/get-up.
+2. **Survival loop in parallel:** live health, nutrition/metabolism, thermal/wetness, moodles and sleep/rest; continue food and water improvements, prioritizing perishable food, actual world water refilling, dirty water and supported consumption/transfer semantics. Expand only the item behavior needed for functional player survival, not every item in the game.
+3. **Equipment and character representation:** equip/unequip, hands, nested carried containers, worn clothing, attachments, male/female visuals, clothing effects and HUD.
+4. **Combat and perception:** unarmed attacks/shove/stomp, melee/ranged, hit reactions and injuries, noise/detection, XP; actual zombies and the corresponding player-side states.
+5. **Lifecycle, persistence and broader actions:** full player creation, original Lua events and generic timed actions, path following, save/load roundtrips and remaining specialized state integration. Persistence and lifecycle foundations should be developed alongside earlier steps where required, not deferred until all gameplay is done.
+
+These are priorities, not a rule that blocks parallel work on food, water or other player dependencies. For each milestone, use original Java/Lua as the behavioral reference, state the admitted scope, run an appropriate differential oracle and exercise the real client integration where feasible. Keep known pre-existing body and Lua startup mismatches visible; do not overwrite goldens to conceal them. No full tick, graphical or complete save parity is implied by the current scores.

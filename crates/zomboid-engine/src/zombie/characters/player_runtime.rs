@@ -8,6 +8,7 @@ use super::body_damage::body_part::BodyPart;
 use super::body_damage::{body_damage::BodyDamage, fitness::Fitness, nutrition::Nutrition};
 use super::iso_game_character::{IsoGameCharacterBase, Xp};
 use super::moodles::moodles::Moodles;
+use super::player_inventory::PlayerInventory;
 use super::stats::Stats;
 use super::survivor_desc::SurvivorDesc;
 use super::traits::character_traits::CharacterTraits;
@@ -19,7 +20,7 @@ use crate::zombie::core::skinnedmodel::advancedanimation::{
 };
 use crate::zombie::core::skinnedmodel::animation::animation_player::AnimationPlayer;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
-use crate::zombie::inventory::{inventory_item::not_ported, item_container::ItemContainer};
+use crate::zombie::inventory::inventory_item::not_ported;
 use crate::zombie::iso::{iso_directions::IsoDirections, vector2::Vector2};
 use crate::zombie::scripting::objects::{
     moodle_type::MoodleType, resource_location::ResourceLocation,
@@ -75,6 +76,8 @@ pub struct LocalPlayerInput {
     pub aim_vector: Vector2,
     pub run_button: bool,
     pub sprint_button: bool,
+    /// CharacterInputComponent.isCrouchButtonDown, not the toggled state.
+    pub crouch_button: bool,
     pub aim_button: bool,
     pub allow_run: bool,
     pub allow_sprint: bool,
@@ -94,6 +97,7 @@ impl Default for LocalPlayerInput {
             aim_vector: Vector2::default(),
             run_button: false,
             sprint_button: false,
+            crouch_button: false,
             aim_button: false,
             allow_run: true,
             allow_sprint: true,
@@ -349,7 +353,8 @@ pub struct LocalPlayer {
     pub fitness: Fitness,
     pub traits: CharacterTraits,
     pub xp: Xp,
-    pub inventory: ItemContainer,
+    pub inventory: PlayerInventory,
+    pub max_weight: i32,
     pub action_context: ActionContext,
     pub speak_colour: [i32; 4],
     pub max_weight_delta: f32,
@@ -376,6 +381,8 @@ pub struct LocalPlayer {
     pub sprinting: bool,
     pub aiming: bool,
     pub sneaking: bool,
+    pub near_wall_crouching: bool,
+    previous_crouch_button: bool,
     pub walking: bool,
     pub waiting: bool,
     pub current_speed: f32,
@@ -477,13 +484,8 @@ impl LocalPlayer {
             fitness,
             xp,
             traits: CharacterTraits::default(),
-            inventory: ItemContainer {
-                id: -1,
-                r#type: "none".into(),
-                explored: true,
-                capacity: 50,
-                ..ItemContainer::default()
-            },
+            inventory: PlayerInventory::new(0),
+            max_weight: 8,
             action_context: ActionContext::new(),
             speak_colour: [255; 4],
             max_weight_delta: 1.0,
@@ -508,6 +510,8 @@ impl LocalPlayer {
             sprinting: false,
             aiming: false,
             sneaking: false,
+            near_wall_crouching: false,
+            previous_crouch_button: false,
             walking: false,
             waiting: true,
             current_speed: 0.0,
@@ -632,6 +636,18 @@ impl LocalPlayer {
         self.sprinting && self.can_sprint()
     }
 
+    /// CharacterInputComponent.toggleCrouch (TimedInputHandler) and
+    /// IsoPlayer.updateSneakKey. Keyboard presses toggle once; holding or
+    /// releasing the key does not toggle. Returns the original pressed edge.
+    pub fn update_sneak_key(&mut self, crouch_down: bool) -> bool {
+        let pressed = crouch_down && !self.previous_crouch_button;
+        if pressed {
+            self.sneaking = !self.sneaking;
+        }
+        self.previous_crouch_button = crouch_down;
+        pressed
+    }
+
     /// zombie.iso.IsoMovingObject.preupdate, IsoGameCharacter.updateAnimationTimeDelta.
     /// zombie.characters.IsoPlayer never skips invisible animation frames (IsoPlayer:8412).
     pub fn preupdate(&mut self) {
@@ -702,6 +718,25 @@ impl LocalPlayer {
         self.next_x = x;
         self.next_y = y;
         self.current_square = square;
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.UpdateStrength and IsoGameCharacter.getWeightMod.
+    /// The live inventory slice runs after moodles, like the base body update.
+    pub fn update_carry_strength(&mut self) {
+        let lvl = |t| self.moodles.get_moodle_level(t);
+        let mut reducers = 0;
+        for t in [MoodleType::Hungry, MoodleType::Thirst] {
+            reducers += match lvl(t) { 2 => 1, 3 | 4 => 2, _ => 0 };
+        }
+        for t in [MoodleType::Sick, MoodleType::Injured] {
+            reducers += match lvl(t) { 2 => 1, 3 => 2, 4 => 3, _ => 0 };
+        }
+        if matches!(lvl(MoodleType::Bleeding), 2..=4) { reducers += 1; }
+        let weight_mod = match self.perk_level("Strength") {
+            1 => 0.9f32, 2 => 1.07, 3 => 1.24, 4 => 1.41, 5 => 1.58,
+            6 => 1.75, 7 => 1.92, 8 => 2.09, 9 => 2.26, 10 => 2.5, _ => 0.8,
+        };
+        self.max_weight = (((8.0f32 * weight_mod) as i32 - reducers).max(0) as f32 * self.max_weight_delta) as i32;
     }
 
     /// zombie.characters.IsoGameCharacter.calculateBaseSpeed and calculateWalkSpeed:9536-9590,9797-9854; calculateIdleSpeed:9531.
@@ -1046,6 +1081,10 @@ impl LocalPlayer {
         }
         self.pressed_run_button = Some(input.run_button);
         self.pressed_movement = Some(input.move_vector.get_length_squared() != 0.0);
+        self.update_sneak_key(input.crouch_button);
+        // IsoPlayer.updateInternal2 immediately follows updateSneakKey with
+        // checkIsNearWall. Geometry has already been sampled by the scene.
+        self.near_wall_crouching = self.sneaking && rates.near_wall_crouching;
         let mut delta = if self.just_moved {
             if self.is_running() || self.is_sprinting() {
                 1.5f32
@@ -1207,6 +1246,7 @@ impl IAnimationVariableSource for LocalPlayer {
             "aim" => (SlotValue::Bool(self.aiming), true),
             "isstrafing" => (SlotValue::Bool(self.aiming), true),
             "sneaking" => (SlotValue::Bool(self.sneaking), false),
+            "nearwallcrouching" => (SlotValue::Bool(self.near_wall_crouching), false),
             "blockmovement" => (SlotValue::Bool(self.block_movement), false),
             "walkspeed" => (SlotValue::Float(self.walk_speed), false),
             "runspeed" => (SlotValue::Float(self.run_speed), true),
@@ -1255,6 +1295,22 @@ mod tests {
     }
 
     #[test]
+    fn crouch_key_toggles_only_on_press_and_wall_state_follows_sneaking() {
+        let mut p = spawn(&mut RandAbstract::new(Random::new(42)), Some(SurvivorDesc::default()));
+        let rates = MovementRateInputs { near_wall_crouching: true, ..Default::default() };
+        for (down, expected) in [(false,false), (true,true), (true,true), (false,true), (true,false), (true,false), (false,false)] {
+            p.update_movement_input(LocalPlayerInput { crouch_button: down, ..Default::default() }, &rates, 1.6, 1.0, 1.0/30.0).unwrap();
+            assert_eq!(p.sneaking, expected);
+            assert_eq!(p.near_wall_crouching, expected);
+        }
+        assert!(p.update_sneak_key(true));
+        assert!(p.sneaking);
+        assert!(!p.update_sneak_key(true));
+        assert!(!p.update_sneak_key(false));
+        assert!(p.sneaking);
+    }
+
+    #[test]
     fn supplied_descriptor_constructor_preserves_rng_order_and_position() {
         let mut rand = RandAbstract::new(Random::new(1234));
         let mut expected = RandAbstract::new(Random::new(1234));
@@ -1282,8 +1338,8 @@ mod tests {
         );
         assert_eq!(p.base.forward_iso_direction(), IsoDirections::W);
         assert!(!p.is_dead());
-        assert_eq!(p.inventory.capacity, 50);
-        assert!(p.inventory.explored);
+        assert_eq!(p.inventory.containers()[p.inventory.root].capacity, 50);
+        assert!(p.inventory.containers()[p.inventory.root].explored);
     }
 
     #[test]

@@ -70,6 +70,17 @@ pub struct BodyDamage {
 }
 
 impl BodyDamage {
+    /// BodyDamage.Update: food timer countdown and its healing contribution.
+    /// Full body healing remains in BodySim; the standing healthy live player
+    /// advances the same timer without a second body simulation.
+    pub fn advance_food_timer(&mut self, multiplier: f32) -> f32 {
+        if self.health_from_food_timer > 0.0 {
+            let health = self.health_from_food * multiplier;
+            self.health_from_food_timer -= 1.0 * multiplier;
+            health
+        } else { 0.0 }
+    }
+
     /// `new BodyDamage(parent)` of a character: 17 new parts at full health, every field at its initialiser, a
     /// thermoregulator for a player.
     pub fn new(is_player: bool) -> Self {

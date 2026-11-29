@@ -132,6 +132,8 @@ pub struct LiveItem {
     pub script: usize,
     pub item_type: ItemType,
     pub kind: Kind,
+    /// Scoped live FluidContainer; None for items without this component.
+    pub fluid: Option<super::fluid::FluidContainer>,
     pub container: Option<ContainerId>,
     pub name: String,
     pub original_name: String,
@@ -247,6 +249,7 @@ impl LiveItem {
             script,
             item_type,
             kind: Kind::Combo,
+            fluid: None,
             container: None,
             name: display.clone(),
             original_name: display,

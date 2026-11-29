@@ -1,0 +1,145 @@
+//! Read-only discovery of previously explored, saved furniture containers.
+//! ISInventoryPage.refreshBackpacks:1667-1681,1729-1756 (42.21).
+//! Adjacent squares are intentionally excluded until IsoGridSquare.canReachTo
+//! (Java:939-962) is fully ported; collision/LOS is not an equivalent test.
+use crate::scene::Scene;
+use zomboid_engine::zombie::iso::chunk_save::ClassSave;
+use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
+use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
+
+/// Stable across chunk vector reordering, eviction/reload and stream snapshots
+/// with unchanged square objects. Not an identity across object insertion,
+/// deletion or replacement on this square.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WorldContainerKey {
+    pub square: (i32, i32, i32),
+    pub object_ordinal: usize,
+    pub container_ordinal: usize,
+}
+
+/// Exact saved container bytes (ItemContainer.load: type through capacity).
+/// A later importer must validate item classes and registry IDs from these
+/// bytes, not assume that the save DTO contains every serialized item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedWorldContainer {
+    pub key: WorldContainerKey,
+    pub type_name: String,
+    pub capacity: i32,
+    pub raw: Vec<u8>,
+}
+
+/// Deliberately allowlist ordinary non-temperature storage types observed in
+/// media/newtiledefinitions.tiles.txt. Unknown/modded types and appliances,
+/// special racks, ground, corpses, vending etc. are excluded.
+fn ordinary_storage_type(name: &str) -> bool {
+    matches!(name,
+        "counter" | "shelves" | "overhead" | "desk" | "wardrobe"
+        | "dresser" | "locker" | "metal_shelves" | "medicine"
+        | "crate" | "sidetable" | "toolcabinet" | "militarycrate"
+        | "militarylocker" | "filingcabinet" | "dishescabinet"
+        | "cardboardbox" | "smallbox" | "smallcrate")
+}
+
+fn discover_square(
+    square: &IsoGridSquare,
+    parent_allowed: impl Fn(&IsoObject) -> bool,
+) -> Vec<SavedWorldContainer> {
+    let mut result = Vec::new();
+    for (object_ordinal, object) in square.objects.iter().enumerate() {
+        // IsoObject.save is None for map-generated objects. Generic class only;
+        // reject special entity/lock/water/mod state instead of guessing.
+        let Some(save) = object.save.as_deref() else { continue; };
+        if !matches!(&object.kind, ObjectKind::IsoObject)
+            || !matches!(&save.class, ClassSave::None)
+            || object.special || save.key_id != -1
+            || save.uses_external_water_source || save.moved_thumpable
+            || !save.components.is_empty() || save.mod_data.is_some()
+            || !parent_allowed(object)
+        {
+            continue;
+        }
+        for (container_ordinal, c) in save.containers.iter().enumerate() {
+            if !c.explored || c.raw.is_empty() || c.capacity < 0
+                || !ordinary_storage_type(&c.r#type)
+            {
+                continue;
+            }
+            result.push(SavedWorldContainer {
+                key: WorldContainerKey {
+                    square: (square.x, square.y, square.z),
+                    object_ordinal, container_ordinal,
+                },
+                type_name: c.r#type.clone(),
+                capacity: c.capacity,
+                raw: c.raw.clone(),
+            });
+        }
+    }
+    result
+}
+
+impl Scene {
+    /// Only the player's actual current square, not an arbitrary selected
+    /// neighbour. No exploration, loot generation, raw save mutation, or
+    /// off-window/parked-chunk access. Caller supplies current resolved square.
+    pub fn explored_world_containers(&self, square: (i32, i32, i32)) -> Vec<SavedWorldContainer> {
+        let Some(state) = self.state.as_ref() else { return Vec::new(); };
+        let Some(sq) = state.get_grid_square(square.0, square.1, square.2) else { return Vec::new(); };
+        discover_square(sq, |object| {
+            let Some(sprite) = object.sprite else { return false; };
+            let p = &state.world.sprites.sprite(sprite).properties;
+            let alias = &state.world.alias;
+            // Require actual furniture container definition and reject
+            // ItemContainer.isItemAllowed special parent restrictions:
+            // Toaster, Coffee/Espresso groups, custom filters, temperature.
+            p.get(alias, "container").is_some_and(ordinary_storage_type)
+                && !matches!(p.get(alias, "CustomName"), Some("Toaster"))
+                && !matches!(p.get(alias, "GroupName"), Some("Coffee" | "Espresso"))
+                && !["OnlyAcceptCategory", "AcceptItemFunction", "CustomTemperature"]
+                    .iter().any(|name| p.has_str(alias, name))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zomboid_engine::zombie::inventory::item_container::ItemContainer;
+    use zomboid_engine::zombie::iso::chunk_save::ObjectSave;
+
+    fn container(kind: &str, explored: bool, raw: Vec<u8>) -> ItemContainer {
+        ItemContainer { r#type: kind.into(), explored, raw, capacity: 20, ..Default::default() }
+    }
+    fn object(containers: Vec<ItemContainer>) -> IsoObject {
+        let mut o = IsoObject::new(ObjectKind::IsoObject, None);
+        o.save = Some(Box::new(ObjectSave { containers, ..Default::default() }));
+        o
+    }
+
+    #[test]
+    fn saved_explored_ordinary_storage_only_and_stable_unfiltered_ordinals() {
+        let mut square = IsoGridSquare::new(-9, 23, 2);
+        square.objects.push(IsoObject::new(ObjectKind::IsoObject, None));
+        square.objects.push(object(vec![
+            container("crate", false, vec![1]),
+            container("fridge", true, vec![2]),
+            container("counter", true, vec![]),
+            container("dresser", true, vec![3, 4]),
+        ]));
+        let mut locked = object(vec![container("crate", true, vec![5])]);
+        locked.save.as_mut().unwrap().key_id = 7;
+        square.objects.push(locked);
+        let mut appliance = object(vec![container("crate", true, vec![6])]);
+        appliance.kind = ObjectKind::IsoStove;
+        square.objects.push(appliance);
+        let before = square.clone();
+        let found = discover_square(&square, |_| true);
+        assert_eq!(found, vec![SavedWorldContainer {
+            key: WorldContainerKey { square: (-9, 23, 2), object_ordinal: 1, container_ordinal: 3 },
+            type_name: "dresser".into(), capacity: 20, raw: vec![3, 4],
+        }]);
+        assert_eq!(discover_square(&square.clone(), |_| true), found);
+        assert_eq!(square, before);
+        assert!(discover_square(&square, |_| false).is_empty());
+    }
+}

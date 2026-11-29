@@ -292,3 +292,31 @@ The desktop character now uses the original installed tile depth maps and assign
 ### Standing endurance
 
 Ported the original local-player endurance update and its fitness, trait, nutritional, load, heat and sandbox modifiers; `playerendurance` compares 93 lines byte-identical (92 scenarios plus globals). All eight player oracles match (1693 lines). The live controller now updates endurance before new movement speed and refreshes its moodle in the base-update slice. Real Human asset locomotion passed with exhaustion-driven sprint/run/walk transitions and idle recovery (780 ticks). Other body ticks and save restoration remain incomplete.
+
+### Live local-player inventory (2026-11-29)
+- Persistent runtime arena on LocalPlayer, scoped Normal/Literature transfers, actor capacity/weight and HeavyLoad/strength integration. New `playerinventory` oracle: 66 identical lines from original Java; prior player and inventory hashes unchanged. Diagnostic desktop panel and session-only same-square explored-save container bridge, explicit demo/trace fixture. At this initial milestone, full map loot, floor, nested bags, clothing/equipment, timed actions and original UI remained unported. See COMPATIBILITY and PLAYER_ROADMAP.
+
+### Original Lua inventory UI (2026-11-29)
+- Installed ISInventoryPage/ISInventoryPane and dependencies execute unchanged on the Kahlua port, with scoped Java inventory projections, UIElement callbacks and WGPU UI draw commands. The real-asset trace verifies 183 draw commands, original grouping, Bandage tooltip and mouse selection, then exact completed transfer through the runtime arena. Original textures/fonts render in the offscreen screenshot. Host Enter/T transfer keys remain temporary; timed actions, drag/drop, loot generation, full HUD and full tooltip/visual parity are not claimed. See COMPATIBILITY and PLAYER_ROADMAP.
+
+### Inventory interaction follow-up
+- Live resident and accessible container projections separated. Preload original UI/assets at startup; allow walking with UI open and refresh reachable loot. Port bounded `timSort`, DummySoundManager and ordinary loot-to-player timed transfer host over original Lua queue. Real-asset click/cancel/restart trace passes (414 ticks for eight remaining items); no full action-animation/audio/Java timing parity claimed.
+
+### Scoped context menu interaction
+- Ordinary item and character projections plus original menu renderer/input fixes. Session-local exact-source guards for unavailable gameplay feature groups; unavailable callbacks disabled explicitly. Actual eight-menu mouse trace and timed Grab pass. No full item-action or unchanged in-memory context parity claimed.
+
+### Awake local player needs (2026-11-29)
+
+Shared existing BodySim formulas for hunger, thirst and fatigue with the live PlayerController. Preserved original moodle-before-stats ordering, effective running and movement predicates, tuning globals, sandbox and day-length factors. New `playerneeds` oracle: 95 byte-identical Java/Rust lines; previous four player movement/init/endurance/inventory hashes match and old BodySim Rust output unchanged (pre-existing golden difference remains). Rebuilt desktop client and passed real-asset player and original Lua inventory traces. Scope: awake standing single-player; no sleep, eating/drinking, thermal/nutrition updates, HUD moodle rendering or persistence.
+
+### Ordinary food consumption (2026-11-29)
+
+Ported original scoped Eat(false)/JustAteFood, live food ownership/portion/weight/stat/nutrition updates, FoodEaten thresholds and food timer. Original inventory Eat menu and constructor drive a native timed action with original run-cancellation fraction. `playerconsumption`: 294 identical Java/Rust lines (42 scenarios, 50 calls, 17 moodle samples); injected thirst values are test fixtures, not fluid-component support. Five previous player/inventory goldens and prior BodySim baseline unchanged. Explicit fresh-world `--food-demo` and headless `--food-trace`. See COMPATIBILITY and PLAYER_ROADMAP for bounds and validation.
+
+### Clean drinking water (2026-11-29)
+
+Bounded original Water/CarbonatedWater FluidContainer runtime, seeded initialization, amount/weight/epsilon and DrinkFluid stat/ownership semantics. Default-on autoDrink at the original needs stage, original Lua drink menu and incremental timed host. `--water-demo`, `--no-auto-drink`, `--drink-trace`. See PLAYER_ROADMAP and COMPATIBILITY for scope and verification; other components and full fluid save/load remain unported.
+
+### Local player keyboard sneaking (2026-11-29)
+
+Original non-muted Crouch key edge, IsoPlayer.updateSneakKey, actual grid sneak modifiers and ordered near-wall checks, original normal/low sneak animation selection, twist and step volume/WorldSound RNG branches. `playersneak`: 68 byte-identical Java/Rust lines. Desktop `--sneak-trace` passed in the house and exterior; standing locomotion and seven player golden hashes remain unchanged. See PLAYER_ROADMAP and COMPATIBILITY. Next work covers aiming/strafe, remaining movement states, live health/rest lifecycle and continued food and water integration. See [PLAYER_COVERAGE.md](PLAYER_COVERAGE.md) for the 26-area coverage audit and priorities.

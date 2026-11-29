@@ -1258,10 +1258,7 @@ impl PlayerBody {
             self.stats.remove(CharacterStat::Intoxication, v);
             let m = self.mult_f();
             let mut health_to_add = 0.0f32;
-            if self.body.health_from_food_timer > 0.0 {
-                health_to_add += self.body.health_from_food * m;
-                self.body.health_from_food_timer -= 1.0 * m;
-            }
+            health_to_add += self.body.advance_food_timer(m);
             let mut reduced = 0;
             let (hungry, sick, thirst) = (
                 self.lvl(MoodleType::Hungry),

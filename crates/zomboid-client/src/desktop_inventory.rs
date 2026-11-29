@@ -1,0 +1,787 @@
+//! Session-only, explicit local inventory panel. World furniture is imported
+//! from already explored saved containers, never generated or written back.
+use std::{collections::{HashMap, HashSet}, path::Path};
+use zomboid_engine::{
+    java::Random,
+    java_nio::{read_string, ByteBuffer},
+    se::krka::kahlua::j2se::kahlua_table_impl::LuaValue,
+    zombie::{
+        characters::{
+            player_inventory::{self, TransferOutcome},
+            player_runtime::LocalPlayer,
+        },
+        core::random::rand_abstract::RandAbstract,
+        game_time::GameTime,
+        inventory::{inventory_item::ItemType, runtime::{ContainerId, ItemId, LiveItem, Scripts, World}},
+        iso::chunk_save::WORLD_VERSION,
+        sandbox_options::SandboxOptions,
+        world::dictionary_data::DictionaryData,
+    },
+};
+use zomboid_scene::{
+    scene::Scene,
+    world_inventory::{SavedWorldContainer, WorldContainerKey},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventoryColumn { Player, Other }
+
+#[derive(Clone, Debug)]
+pub struct InventoryRow {
+    pub handle: ItemId,
+    pub id: i32,
+    pub full_type: String,
+    pub name: String,
+    pub favorite: bool,
+    pub condition: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct InventoryRows {
+    pub player: Vec<InventoryRow>,
+    pub other: Vec<InventoryRow>,
+    pub other_name: Option<String>,
+    pub selected_column: InventoryColumn,
+    pub selected_row: usize,
+    pub carry_weight: f32,
+    pub max_weight: i32,
+    pub other_index: usize,
+    pub other_count: usize,
+}
+
+#[derive(Clone)]
+struct CachedContainer {
+    // Exact bytes are the fingerprint: no hash collisions or reliance on a
+    // chunk vector index. A changed fingerprint is never silently reimported.
+    source: SavedWorldContainer,
+    result: Result<ContainerId, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisibleContainer {
+    handle: ContainerId,
+    key: Option<WorldContainerKey>,
+}
+
+pub struct DesktopInventory {
+    pub open: bool,
+    pub status: String,
+    dictionary: Option<DictionaryData>,
+    demo: bool,
+    demo_anchor: Option<(i32, i32, i32)>,
+    demo_handle: Option<ContainerId>,
+    cached: HashMap<WorldContainerKey, CachedContainer>,
+    visible: Vec<VisibleContainer>,
+    other_index: usize,
+    selected_column: InventoryColumn,
+    selected_row: usize,
+}
+
+impl DesktopInventory {
+    /// A saved world must supply its own dictionary. Without a save, only an
+    /// explicitly requested demo can create fixture items.
+    pub fn new(save_dir: Option<&Path>, demo: bool) -> Result<Self, String> {
+        let dictionary = save_dir.map(|dir| {
+            let path = dir.join("WorldDictionary.bin");
+            let bytes = zomboid_engine::vfs::read(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            DictionaryData::load_from_byte_buffer(&bytes)
+        }).transpose()?;
+        Ok(Self {
+            open: false, status: String::new(), dictionary, demo,
+            demo_anchor: None, demo_handle: None, cached: HashMap::new(),
+            visible: Vec::new(), other_index: 0,
+            selected_column: InventoryColumn::Player, selected_row: 0,
+        })
+    }
+
+    fn scripts<'a>(&self, scene: &'a Scene) -> Result<Scripts<'a>, String> {
+        let manager = &scene.state.as_ref().ok_or("missing engine world")?.world.scripts;
+        Ok(match &self.dictionary {
+            Some(dictionary) => Scripts::from_dictionary(manager, dictionary),
+            None => Scripts::new(manager),
+        })
+    }
+
+    /// Refresh access using the player's resolved square, not the camera.
+    /// Existing arena handles are reused when the original raw bytes agree.
+    /// Rejected containers are cached as well, so no repeated factory draws.
+    pub fn refresh(
+        &mut self, scene: &Scene, player: &mut LocalPlayer,
+        rng: &mut RandAbstract<Random>, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64,
+    ) -> Result<(), String> {
+        let previous = self.visible.get(self.other_index).copied();
+        self.visible.clear();
+        let Some(square) = player.current_square else {
+            self.other_index = 0;
+            self.clamp_selection(player);
+            return Ok(());
+        };
+        if self.demo {
+            if self.demo_handle.is_none() {
+                let scripts = self.scripts(scene)?;
+                let root = player.inventory.root;
+                let result = player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+                    player_inventory::carry_weight(w, root)?;
+                    // Validate fixture scripts and IDs with a staged load before
+                    // mutating the live arena or consuming caller RNG.
+                    let mut staged = stage_world(w);
+                    let c = make_demo(&mut staged)?;
+                    validate_container(&staged, c, Some(w))?;
+                    let handle = rollback_append(w, |w| {
+                        let c = make_demo(w)?;
+                        validate_container(w, c, None)?;
+                        Ok(c)
+                    })?;
+                    Ok(handle)
+                })?;
+                self.demo_handle = Some(result);
+                self.demo_anchor = Some(square);
+                self.status = "Demo crate (session only)".into();
+            }
+            if self.demo_anchor == Some(square) {
+                if let Some(handle) = self.demo_handle {
+                    self.visible.push(VisibleContainer { handle, key: None });
+                }
+            }
+        } else if self.dictionary.is_some() {
+            let scripts = self.scripts(scene)?;
+            let sources = scene.explored_world_containers(square);
+            let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
+                c.wx == square.0.div_euclid(8) && c.wy == square.1.div_euclid(8)))
+                .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
+            for source in sources {
+                let key = source.key;
+                if let Some(cached) = self.cached.get(&key) {
+                    if cached.source != source {
+                        self.status = format!("{}: saved container changed; session handle hidden", source.type_name);
+                        continue;
+                    }
+                    if let Ok(handle) = &cached.result {
+                        self.visible.push(VisibleContainer { handle: *handle, key: Some(key) });
+                    }
+                    continue;
+                }
+                let result = if version == Some(WORLD_VERSION) {
+                    player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+                        import_saved(w, &source)
+                    })
+                } else {
+                    Err("unsupported saved chunk version".into())
+                };
+                match &result {
+                    Ok(handle) => self.visible.push(VisibleContainer { handle: *handle, key: Some(key) }),
+                    Err(e) => {
+                        self.status = format!("{}: {e}", source.type_name);
+                        log::warn!("inventory container {key:?} rejected: {e}");
+                    }
+                }
+                self.cached.insert(key, CachedContainer { source, result });
+            }
+        }
+        self.other_index = previous.and_then(|p| self.visible.iter().position(|v| *v == p)).unwrap_or(0);
+        if previous != self.visible.get(self.other_index).copied() && self.selected_column == InventoryColumn::Other {
+            self.selected_row = 0;
+        }
+        self.clamp_selection(player);
+        Ok(())
+    }
+
+    pub fn cycle_container(&mut self, step: i32) {
+        if !self.visible.is_empty() {
+            self.other_index = (self.other_index as i64 + i64::from(step))
+                .rem_euclid(self.visible.len() as i64) as usize;
+            if self.selected_column == InventoryColumn::Other { self.selected_row = 0; }
+        }
+    }
+
+    pub fn select_column(&mut self, column: InventoryColumn) {
+        if self.selected_column != column {
+            self.selected_column = column;
+            self.selected_row = 0;
+        }
+    }
+
+    fn selected_handle(&self, player: &LocalPlayer) -> Option<ContainerId> {
+        match self.selected_column {
+            InventoryColumn::Player => Some(player.inventory.root),
+            InventoryColumn::Other => self.visible.get(self.other_index).map(|v| v.handle),
+        }
+    }
+
+    /// Resident external containers previously validated by refresh. The Lua UI
+    /// may select an existing handle, but cannot manufacture an accessible one.
+    pub fn accessible_handles(&self) -> Vec<ContainerId> {
+        self.visible.iter().map(|v| v.handle).collect()
+    }
+
+    pub fn external_handle(&self) -> Option<ContainerId> {
+        self.visible.get(self.other_index).map(|v| v.handle)
+    }
+
+    /// Read-only projection for Java/Lua-facing InventoryItem and ItemContainer
+    /// handles. All mutations remain on the persistent runtime arena.
+    /// Explicit opt-in demo only: actual installed shelf-stable food scripts.
+    pub fn seed_food_demo(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64, rng: &mut RandAbstract<Random>) -> Result<(), String> {
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+            for name in ["Base.Chocolate", "Base.Crisps", "Base.GranolaBar"] {
+                player_inventory::add_food_item_type(w, root, name)?
+                    .ok_or_else(|| format!("missing food demo item {name}"))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn consume_food(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64, item: ItemId, portion: f32) -> Result<zomboid_engine::zombie::characters::player_consumption::ConsumptionOutcome, String> {
+        use zomboid_engine::zombie::characters::player_consumption::consume_food;
+        if player.is_dead() || player.asleep { return Err("food action requires a living awake player".into()); }
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        let (stats, nutrition, body) = (&mut player.stats, &mut player.nutrition, &mut player.body_damage);
+        player.inventory.with_world(&scripts, sandbox, clock, multiplier, |w| {
+            consume_food(w, root, item, stats, nutrition, body, portion)
+        })
+    }
+
+    /// Deterministic full clean-water source from the original installed scripts.
+    pub fn seed_water_demo(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64, rng: &mut RandAbstract<Random>) -> Result<(), String> {
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+            player_inventory::add_water_item_type(w, root, "Base.CanteenMilitaryFull")?
+                .ok_or("missing water demo item Base.CanteenMilitaryFull")?;
+            Ok(())
+        })
+    }
+
+    pub fn drink_water(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64, item: ItemId, portion: f32) -> Result<zomboid_engine::zombie::inventory::runtime::FluidConsume, String> {
+        if player.is_dead() || player.asleep { return Err("drink action requires a living awake player".into()); }
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        let (stats, nutrition, body) = (&mut player.stats, &mut player.nutrition, &mut player.body_damage);
+        player.inventory.with_world(&scripts, sandbox, clock, multiplier, |w| {
+            zomboid_engine::zombie::characters::player_drink::validate_water_item(w, item)?;
+            zomboid_engine::zombie::characters::player_drink::drink_water(w, root, item, stats, nutrition, body, portion)
+        })
+    }
+
+    /// IsoGameCharacter.autoDrink, for the standing local player.
+    pub fn auto_drink(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64) -> Result<(), String> {
+        use zomboid_engine::zombie::characters::stats::CharacterStat;
+        // Climbing/knocked-down and grapple animations are excluded by the
+        // controlled controller's validation. Other original exclusions are
+        // checked explicitly; the AutoDrink Lua hook is not modelled here.
+        if player.is_dead() || player.asleep || player.grappling || player.on_floor
+            || player.falling || player.aiming || player.stats.get(CharacterStat::Thirst) <= 0.1
+            || !player.inventory.items().iter().any(|it| it.container == Some(player.inventory.root) && it.fluid.as_ref().is_some_and(|f| !f.is_empty()))
+        { return Ok(()); }
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        let (stats, nutrition, body) = (&mut player.stats, &mut player.nutrition, &mut player.body_damage);
+        player.inventory.with_world(&scripts, sandbox, clock, multiplier, |w| {
+            zomboid_engine::zombie::characters::player_drink::auto_drink_water(w, root, stats, nutrition, body)?;
+            Ok(())
+        })
+    }
+
+    pub fn lua_snapshot(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64) -> Result<zomboid_engine::zombie::lua::inventory_ui::InventorySnapshot, String> {
+        use zomboid_engine::zombie::{lua::inventory_ui::{InventorySnapshot, InventoryContainer, InventoryItem, InventoryLiterature, InventoryTiming, InventoryContext, InventoryBodyPart, InventoryItemContext, InventoryFood, InventoryFluid}, scripting::{item::Value, objects::{moodle_type::MoodleType, resource_location::ResourceLocation}}, inventory::runtime::item::Kind, characters::{body_damage::body_part_type, player_consumption::{validate_food_item, validate_food_action_item}, player_drink::validate_water_item, stats::CharacterStat}};
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        let accessible = self.accessible_handles();
+        let mut handles = vec![root];
+        // Java ItemContainer references survive leaving interaction range.
+        // Project live resident arena contents, not stale cached item copies.
+        handles.extend(self.demo_handle);
+        handles.extend(self.cached.values().filter_map(|c| c.result.as_ref().ok().copied()));
+        handles.sort_unstable();
+        handles.dedup();
+        let traits = &player.traits;
+        let square = player.current_square;
+        let max_weight = player.max_weight;
+        let perk_levels = player.xp.perk_list.iter().cloned().collect();
+        let has_trait = |name| ResourceLocation::of(name).is_ok_and(|id| traits.get(&id));
+        let severity = sandbox.get_int("InjurySeverity").ok_or("missing InjurySeverity")?;
+        // ISBaseTimedAction.adjustMaxTime and Thermoregulator.getTimedActionTimeModifier.
+        let hand_pain = player.body_damage.body_parts.iter().take(4).map(|part| part.get_pain(severity)).sum();
+        let mut time_modifier = 1.0f32;
+        if let Some(thermo) = &player.body_damage.thermoregulator {
+            for (&index, node) in &thermo.nodes {
+                let mut skin = 0.0f32;
+                if node.skin_celcius < 33.0 {
+                    skin = 1.0 - (node.skin_celcius - 20.0) / 13.0;
+                    skin *= skin;
+                }
+                let penalty = 0.25 * skin * body_part_type::get_skin_surface(index);
+                match index {
+                    0 | 1 => time_modifier += 0.3 * penalty,
+                    2 | 3 => time_modifier += 0.15 * penalty,
+                    4 | 5 => time_modifier += 0.1 * penalty,
+                    _ => {}
+                }
+            }
+        }
+        let timed = InventoryTiming {
+            dextrous: has_trait("Dextrous"), all_thumbs: has_trait("AllThumbs"),
+            unhappy: player.moodles.get_moodle_level(MoodleType::Unhappy),
+            drunk: player.moodles.get_moodle_level(MoodleType::Drunk),
+            hand_pain, time_modifier,
+        };
+        let context = InventoryContext {
+            body_parts: player.body_damage.body_parts.iter().map(|part| InventoryBodyPart {
+                scratched: part.scratched, deep_wounded: part.deep_wounded,
+                bitten: part.bitten, stitched: part.stitched, bleeding: part.bleeding,
+                bandaged: part.bandaged, burnt: part.burn_time > 0.0,
+                fracture_time: part.fracture_time, splint_factor: part.splint_factor,
+            }).collect(),
+            illiterate: has_trait("Illiterate"),
+            inventive: has_trait("Inventive") || has_trait("InventiveProf"),
+            disorganized: has_trait("Disorganized"),
+            food_eaten: player.moodles.get_moodle_level(MoodleType::FoodEaten),
+            thirst: player.stats.get(CharacterStat::Thirst),
+            // IsoPlayer.tooDarkToRead uses per-player square light, which
+            // is not available in the current renderer/world projection.
+            too_dark_to_read: None,
+        };
+        player.inventory.with_world(&scripts, sandbox, clock, multiplier, |w| {
+            let mut containers = Vec::new();
+            let mut items = Vec::new();
+            for handle in handles {
+                let c = w.containers.get(handle).ok_or("missing inventory container")?;
+                containers.push(InventoryContainer {
+                    handle, type_name: c.type_name.clone(), capacity: c.capacity,
+                    effective_capacity: player_inventory::effective_capacity(w, root, handle, traits)?,
+                    weight: player_inventory::carry_weight(w, handle)?, items: c.items.clone(),
+                    only_accept_category: c.only_accept_category.clone(),
+                });
+                for &id in &c.items {
+                    let it = w.items.get(id).ok_or("missing live inventory item")?;
+                    let script = w.scripts.item(it.script);
+                    let string = |key| match script.get(key) { Some(Value::Str(s)) => s.clone(), _ => None };
+                    items.push(InventoryItem {
+                        handle: id, id: it.id, full_type: it.full_type.clone(), name: it.name.clone(),
+                        category: w.category(id).into(), display_category: string("displayCategory"),
+                        icon: {
+                            let raw = script.unported.iter().find(|(key, _)| key == "icon").map(|(_, v)| v.as_str());
+                            let indexed = script.unported.iter().find(|(key, _)| key == "iconsfortexture").and_then(|(_, v)| {
+                                let index = it.model_index.max(0) as usize;
+                                v.split(';').nth(index).map(str::trim)
+                            });
+                            indexed.or(raw).map(|name| format!("Item_{name}"))
+                        }, weight: w.unequipped_weight(id), actual_weight: w.actual_weight(id),
+                        base_weight: w.weight(id), condition: it.condition,
+                        condition_max: it.condition_max, favorite: it.favorite,
+                        literature: it.item_type == ItemType::Literature,
+                        fluid: it.fluid.as_ref().map(|f| InventoryFluid {
+                            capacity: f.capacity(), amount: f.amount(), raw_amount: f.raw_amount(),
+                            filled_ratio: f.filled_ratio(),
+                            fluid_type: f.fluid_type().map(|t| t.name().to_owned()),
+                            container_name: f.container_name.clone().unwrap_or_else(|| "FluidContainer".into()),
+                            custom_drink_sound: f.custom_drink_sound.clone().unwrap_or_else(|| "DrinkingFromGeneric".into()),
+                            eligible: validate_water_item(w, id).is_ok(),
+                            can_player_empty: script.fluid.as_ref().is_some_and(|s| s.can_empty),
+                            eat_type: string("eatType"), custom_context_menu: string("customContextMenu"),
+                            opening_recipe: string("openingRecipe"),
+                            fluid_mask: script.unported.iter().rev().find(|(k,_)| k == "iconfluidmask").map(|(_,v)| format!("Item_{v}")),
+                            color_mask: string("iconColorMask").map(|v| format!("Item_{v}")),
+                        }),
+                        food: match &it.kind {
+                            Kind::Food(f) => Some(InventoryFood {
+                                base_hunger: f.base_hunger, hung_change: f.hung_change,
+                                hunger_change: w.food_hunger_change(id), thirst_change: w.food_thirst_change(id),
+                                unhappy_change: w.food_unhappy_change(id), boredom_change: w.food_boredom_change(id),
+                                endurance_change: w.food_endurance_change(id), stress_change: w.food_stress_change(id),
+                                fatigue_change: it.fatigue_change, heat: f.heat, age: it.age,
+                                cooking_time: it.cooking_time, minutes_to_cook: it.minutes_to_cook, minutes_to_burn: it.minutes_to_burn,
+                                calories: f.calories, carbohydrates: f.carbohydrates, proteins: f.proteins, lipids: f.lipids,
+                                current_uses_float: w.current_uses_float(id), frozen: f.frozen, tainted: f.is_tainted,
+                                cooked: it.cooked, burnt: it.burnt, cookable: it.is_cookable,
+                                rotten: w.food_is_rotten(id), fresh: w.food_is_fresh(id), dangerous_uncooked: f.dangerous_uncooked,
+                                good_hot: f.good_hot, bad_cold: f.bad_cold,
+                                ordinary: validate_food_item(w, id).is_ok(), eligible: validate_food_action_item(w, id).is_ok(), eat_type: string("eatType"),
+                                packaged: f.packaged,
+                                nutritionist: has_trait("Nutritionist") || has_trait("Nutritionist2"),
+                                label_illiterate: context.illiterate,
+                                label_too_dark: context.too_dark_to_read,
+                                custom_eat_sound: string("customEatSound"), custom_context_menu: string("customContextMenu"),
+                                opening_recipe: string("openingRecipe"), herbalist_type: f.herbalist_type.clone(),
+                                eat_time: match script.get("eatTime") { Some(Value::I32(v)) => *v, _ => 0 },
+                                require_in_hand_or_inventory: script.unported.iter().rev().find(|(key,_)| key == "requireinhandorinventory")
+                                    .map(|(_,v)| v.split_terminator('/').map(str::to_owned).collect()),
+                            }),
+                            _ => None,
+                        },
+                        literature_data: match &it.kind {
+                            Kind::Literature(book) => Some(InventoryLiterature {
+                                skill_trained: book.skill_trained.clone(),
+                                lvl_skill_trained: book.lvl_skill_trained,
+                                num_levels_trained: book.num_levels_trained,
+                                number_of_pages: book.number_of_pages,
+                                // This LocalPlayer has not restored or read literature.
+                                tooltip_read_pages: Some(0),
+                                // Literature.getLearnedRecipes -> Item.getLearnedRecipes;
+                                // Item.DoParam splits the original LearnedRecipes by ';'.
+                                learned_recipes: book.learned_recipes.clone().or_else(|| {
+                                    script.unported.iter().find(|(key, _)| key == "learnedrecipes")
+                                        .map(|(_, value)| value.split_terminator(';').map(|s| s.trim().to_owned()).collect())
+                                }),
+                            }),
+                            _ => None,
+                        },
+                        hidden: matches!(script.get("hidden"), Some(Value::Bool(true))),
+                        mod_data_custom_name: it.mod_data.as_ref().and_then(|data| data.entries.iter().find_map(|(k,v)| {
+                            match (k,v) {
+                                (LuaValue::String(key), LuaValue::String(value)) if key == "customName" => Some(value.clone()),
+                                _ => None,
+                            }
+                        })),
+                        tags: LiveItem::tags_of(script).iter().map(ToString::to_string).collect(),
+                        context: InventoryItemContext {
+                            can_be_activated: it.can_be_activated,
+                            max_ammo: it.max_ammo,
+                            replace_on_use: it.replace_on_use.clone(),
+                            can_be_write: matches!(&it.kind, Kind::Literature(book) if book.can_be_write),
+                            model_index: it.model_index,
+                            current_uses_float: w.current_uses_float(id),
+                        },
+                    });
+                }
+            }
+            Ok(InventorySnapshot { player: root, containers, accessible, items, square, max_weight, perk_levels, timed, context })
+        })
+    }
+
+    /// Resolve a Lua transfer request by exact arena identity, never by item
+    /// name, row index from another frame, or user-supplied coordinates.
+    pub fn select_transfer_handle(&mut self, player: &LocalPlayer, item: ItemId, destination: ContainerId) -> Result<(), String> {
+        let root = player.inventory.root;
+        let source = player.inventory.items().get(item).and_then(|it| it.container)
+            .ok_or("inventory item no longer has a source")?;
+        let (column, external) = if source == root && destination != root {
+            (InventoryColumn::Player, destination)
+        } else if destination == root && source != root {
+            (InventoryColumn::Other, source)
+        } else {
+            return Err("not ported: Lua transfer outside player and external container".into());
+        };
+        let index = self.visible.iter().position(|v| v.handle == external)
+            .ok_or("Lua transfer container is not accessible")?;
+        let row = player.inventory.containers().get(source)
+            .and_then(|c| c.items.iter().position(|&id| id == item))
+            .ok_or("Lua transfer item is not in its source")?;
+        self.other_index = index;
+        self.selected_column = column;
+        self.selected_row = row;
+        Ok(())
+    }
+
+    fn selected_len(&self, player: &LocalPlayer) -> usize {
+        self.selected_handle(player).and_then(|id| player.inventory.containers().get(id))
+            .map_or(0, |c| c.items.len())
+    }
+
+    fn clamp_selection(&mut self, player: &LocalPlayer) {
+        self.selected_row = self.selected_row.min(self.selected_len(player).saturating_sub(1));
+    }
+
+    pub fn move_selection(&mut self, step: i32, player: &LocalPlayer) {
+        let max = self.selected_len(player).saturating_sub(1);
+        self.selected_row = (self.selected_row as i64 + i64::from(step)).clamp(0, max as i64) as usize;
+    }
+
+    /// Transfer the exact selected object, revalidating the square and the
+    /// source fingerprint before use. Never transfer a cached hidden container.
+    pub fn transfer_selected(
+        &mut self, scene: &Scene, player: &mut LocalPlayer,
+        rng: &mut RandAbstract<Random>, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64,
+    ) -> Result<TransferOutcome, String> {
+        let previous = self.visible.get(self.other_index).copied();
+        let source_handle = self.selected_handle(player);
+        let selected = source_handle.and_then(|c| player.inventory.containers().get(c))
+            .and_then(|c| c.items.get(self.selected_row)).copied();
+        self.refresh(scene, player, rng, sandbox, clock, multiplier)?;
+        let Some(other) = self.visible.get(self.other_index).copied() else {
+            self.status = "No accessible container".into();
+            return Ok(TransferOutcome::Rejected);
+        };
+        if previous != Some(other) || selected.is_none() {
+            self.status = "Selection no longer accessible".into();
+            return Ok(TransferOutcome::Rejected);
+        }
+        let root = player.inventory.root;
+        let (src, dest) = match self.selected_column {
+            InventoryColumn::Player => (root, other.handle),
+            InventoryColumn::Other => (other.handle, root),
+        };
+        let scripts = self.scripts(scene)?;
+        let traits = &player.traits;
+        let item = selected.unwrap();
+        let outcome = player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+            player_inventory::transfer_item(w, root, src, dest, item, traits)
+        })?;
+        self.status = match outcome {
+            TransferOutcome::Moved => "Transferred (session only)",
+            TransferOutcome::AlreadyTransferred => "Already transferred",
+            TransferOutcome::MissingSource => "Item no longer in source",
+            TransferOutcome::FavoriteProtected => "Favorite item protected",
+            TransferOutcome::Rejected => "Transfer rejected (capacity or permission)",
+        }.into();
+        self.clamp_selection(player);
+        Ok(outcome)
+    }
+
+    pub fn rows(&self, player: &LocalPlayer) -> InventoryRows {
+        let rows = |c: ContainerId| {
+            player.inventory.containers().get(c).into_iter().flat_map(|c| &c.items)
+                .filter_map(|&handle| {
+                    let it = player.inventory.items().get(handle)?;
+                    Some(InventoryRow { handle, id: it.id, full_type: it.full_type.clone(),
+                        name: it.name.clone(), favorite: it.favorite, condition: it.condition })
+                }).collect::<Vec<_>>()
+        };
+        let other = self.visible.get(self.other_index);
+        InventoryRows {
+            player: rows(player.inventory.root),
+            other: other.map_or_else(Vec::new, |c| rows(c.handle)),
+            other_name: other.and_then(|c| player.inventory.containers().get(c.handle))
+                .map(|c| if self.demo { "Demo crate".into() } else { c.type_name.clone() }),
+            selected_column: self.selected_column, selected_row: self.selected_row,
+            carry_weight: player.inventory.current_carry_weight().unwrap_or(f32::NAN),
+            max_weight: player.max_weight,
+            other_index: self.other_index, other_count: self.visible.len(),
+        }
+    }
+
+    pub fn lines(&self, player: &LocalPlayer) -> Vec<String> {
+        let rows = self.rows(player);
+        let mut lines = vec![format!("Inventory  {:.2}/{}  [session only]", rows.carry_weight, rows.max_weight)];
+        let headings = [
+            (InventoryColumn::Player, "Player".to_string(), &rows.player),
+            (InventoryColumn::Other, format!("{} ({}/{})", rows.other_name.as_deref().unwrap_or("No container"),
+                if rows.other_count == 0 { 0 } else { rows.other_index + 1 }, rows.other_count), &rows.other),
+        ];
+        for (column, title, items) in headings {
+            lines.push(format!("{} {title}", if rows.selected_column == column { ">" } else { " " }));
+            if items.is_empty() { lines.push("  (empty)".into()); }
+            // Keep the selected item on screen even for larger containers.
+            let start = if rows.selected_column == column { rows.selected_row.saturating_sub(5) } else { 0 };
+            for (i, item) in items.iter().enumerate().skip(start).take(8) {
+                let selected = rows.selected_column == column && rows.selected_row == i;
+                lines.push(format!("{}{} {}", if selected { ">" } else { " " },
+                    if item.favorite { "*" } else { " " }, item.name));
+            }
+        }
+        lines.push("Arrows: select   Tab: container".into());
+        lines.push("Enter: transfer   Esc: close".into());
+        if !self.status.is_empty() { lines.push(self.status.clone()); }
+        lines
+    }
+}
+
+/// A throwaway copy of the caller's generator state. Rejected imports never
+/// reach the real RNG. On success the actual runtime load runs once in the
+/// live arena with the real generator, preserving its original draw counter.
+fn stage_world<'a>(w: &World<'a>) -> World<'a> {
+    let mut stage = World::new(w.scripts, w.sandbox.clone(), f64::from(w.equipped_multiplier), 0);
+    stage.rand = RandAbstract::new(w.rand.rand.clone());
+    stage.game_time = w.game_time.clone();
+    stage
+}
+
+/// Only append operations are allowed here. Rejected loads cannot leave
+/// invisible item handles, orphan processing entries or empty containers.
+fn rollback_append<R>(w: &mut World<'_>, f: impl FnOnce(&mut World<'_>) -> Result<R, String>) -> Result<R, String> {
+    let (ni, nc) = (w.items.len(), w.containers.len());
+    let (process, remove) = (w.process_items.clone(), w.process_items_remove.clone());
+    let result = f(w);
+    if result.is_err() {
+        w.items.truncate(ni);
+        w.containers.truncate(nc);
+        w.process_items = process;
+        w.process_items_remove = remove;
+    }
+    result
+}
+
+fn make_demo(w: &mut World<'_>) -> Result<ContainerId, String> {
+    let c = w.new_container("crate", 20);
+    w.containers[c].explored = true;
+    for name in ["Base.NailsBox"; 6].into_iter()
+        .chain(["Base.Bandage", "Base.BandageDirty", "Base.BookAiming1"]) {
+        if w.scripts.registry_id(name) < 0 { return Err(format!("unregistered demo item {name}")); }
+        player_inventory::add_normal_item_type(w, c, name)?
+            .ok_or_else(|| format!("missing demo item {name}"))?;
+    }
+    Ok(c)
+}
+
+/// Check framing, registry and class before runtime load. CompressIdenticalItems
+/// uses a short group count, int repetition count, one length-prefixed item and
+/// the remaining IDs. No large repetition allocation from a malformed count.
+fn check_raw(w: &World<'_>, source: &SavedWorldContainer) -> Result<usize, String> {
+    let mut b = ByteBuffer::wrap(&source.raw);
+    if read_string(&mut b)? != source.type_name || b.get()? == 0 {
+        return Err("saved container metadata mismatch".into());
+    }
+    let groups = b.get_short()?;
+    if groups < 0 { return Err("invalid compressed group count".into()); }
+    let mut total = 0usize;
+    for _ in 0..groups {
+        let count = b.get_int()?;
+        let len = b.get_int()?;
+        if count <= 0 || len < 8 { return Err("invalid saved item framing".into()); }
+        let payload = b.get_bytes(len as usize)?;
+        let mut item = ByteBuffer::wrap(payload);
+        let registry = item.get_short()?;
+        let full = w.scripts.registry_type(registry).ok_or("unknown saved registry ID")?;
+        let script = w.scripts.find_item(full).ok_or("missing saved item script")?;
+        if w.scripts.registry_id(full) != registry || w.scripts.is_obsolete(script)
+            || !matches!(w.script_class(script)?, ItemType::Normal | ItemType::Literature | ItemType::Food)
+            || w.scripts.item(script).has_components()
+        { return Err(format!("unsupported saved item {full}")); }
+        let count = count as usize;
+        total = total.checked_add(count).ok_or("saved item count overflow")?;
+        let tail = (count - 1).checked_mul(4).ok_or("saved item count overflow")?;
+        b.get_bytes(tail)?;
+    }
+    b.get()?;
+    if b.get_int()? != source.capacity || b.remaining() != 0 {
+        return Err("saved capacity or length mismatch".into());
+    }
+    Ok(total)
+}
+
+fn validate_container(w: &World<'_>, c: ContainerId, existing: Option<&World<'_>>) -> Result<(), String> {
+    let mut ids = HashSet::new();
+    if let Some(existing) = existing {
+        ids.extend(existing.items.iter().map(|it| it.id));
+    } else {
+        ids.extend(w.items.iter().filter(|it| it.container != Some(c)).map(|it| it.id));
+    }
+    for &id in &w.containers[c].items {
+        let item = &w.items[id];
+        // InstanceItem copies defaultModData and Tooltip from the actual script.
+        // These are ordinary factory metadata, not arbitrary saved Lua state.
+        let defaults = LiveItem::instance(item.script, w.scripts.item(item.script), item.item_type)?;
+        if !matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Food)
+            || item.fluid.is_some()
+            || item.registry_id < 0 || item.attached_slot >= 0
+            || item.attached_slot_type.is_some() || item.attached_to_model.is_some()
+            || item.activated || item.is_wet || item.byte_data.is_some()
+            || item.mod_data.as_ref().is_some_and(|table| table.entries.iter().any(|(key, value)| {
+                // InventoryItem.load calls setCustomName even for false (Java
+                // 2065,3256-3259); that writes the current name into modData.
+                // An empty factory table is also ordinary (hasModData:429).
+                !matches!((key, value), (LuaValue::String(k), LuaValue::String(v))
+                    if k == "customName" && v == &item.name)
+                    && !defaults.mod_data.as_ref().is_some_and(|t| t.entries.iter().any(|(k, v)| k == key && v == value))
+            }))
+            || !item.extra_items.is_empty()
+            || matches!(item.type_name.as_str(), "CandleLit" | "Lantern_HurricaneLit")
+        { return Err(format!("unsupported saved item state: {}", item.full_type)); }
+        if item.item_type == ItemType::Food {
+            if matches!(w.containers[c].type_name.as_str(), "fridge" | "freezer" | "microwave" | "stove") {
+                return Err("not ported: food in a temperature-controlled container".into());
+            }
+            zomboid_engine::zombie::characters::player_consumption::validate_food_item(w, id)?;
+        }
+        if !ids.insert(item.id) { return Err(format!("duplicate saved item ID {}", item.id)); }
+    }
+    player_inventory::carry_weight(w, c)?;
+    Ok(())
+}
+
+fn load_saved(w: &mut World<'_>, source: &SavedWorldContainer, count: usize) -> Result<ContainerId, String> {
+    let item_start = w.items.len();
+    let c = w.new_container(&source.type_name, source.capacity);
+    let mut b = ByteBuffer::wrap(&source.raw);
+    let saved = w.container_load(c, &mut b, WORLD_VERSION)?;
+    if b.remaining() != 0 || saved.len() != count || saved.iter().any(Option::is_none)
+        || w.items.len() - item_start != count || w.containers[c].items.len() != count
+        || !w.containers[c].explored || w.containers[c].type_name != source.type_name
+        || w.containers[c].capacity != source.capacity
+    { return Err("incomplete saved container import".into()); }
+    Ok(c)
+}
+
+fn import_saved(w: &mut World<'_>, source: &SavedWorldContainer) -> Result<ContainerId, String> {
+    let count = check_raw(w, source)?;
+    let mut staged = stage_world(w);
+    let c = load_saved(&mut staged, source, count)?;
+    validate_container(&staged, c, Some(w))?;
+    rollback_append(w, |w| {
+        let c = load_saved(w, source, count)?;
+        validate_container(w, c, None)?;
+        // Register loaded live items in this session's process list, just as
+        // when the original adds the loaded object to the world.
+        for id in w.containers[c].items.clone() { w.add_to_process_items(id); }
+        Ok(c)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zomboid_engine::{
+        java_nio::ByteBufferWriter,
+        zombie::scripting::{
+            item::{Item, Value},
+            script_manager::{ScriptManager, ScriptModule},
+        },
+    };
+
+    fn fixture_manager() -> ScriptManager {
+        let mut manager = ScriptManager::default();
+        manager.module_list.push(ScriptModule { name: "Base".into(), ..Default::default() });
+        let mut item = Item::new("Base", "TestNormal");
+        item.set("displayName", Value::Str(Some("Test Normal".into())));
+        manager.item_parse_order.push(item.full_name());
+        manager.items.push(item);
+        manager
+    }
+
+    #[test]
+    fn valid_import_keeps_identity_and_duplicate_rejection_is_transactional() {
+        let manager = fixture_manager();
+        let scripts = Scripts::new(&manager);
+        let mut saved = World::new(&scripts, SandboxOptions::default(), 1.0, 17);
+        let c = saved.new_container("crate", 20);
+        saved.containers[c].explored = true;
+        let item = player_inventory::add_normal_item_type(&mut saved, c, "Base.TestNormal")
+            .unwrap().unwrap();
+        let original_id = saved.items[item].id;
+        let registry = saved.items[item].registry_id;
+        let mut bytes = ByteBufferWriter::new();
+        saved.container_save(c, &mut bytes).unwrap();
+        let source = SavedWorldContainer {
+            key: WorldContainerKey { square: (4, 8, 0), object_ordinal: 2, container_ordinal: 0 },
+            type_name: "crate".into(), capacity: 20, raw: bytes.bytes().to_vec(),
+        };
+        let mut live = World::new(&scripts, SandboxOptions::default(), 1.0, 91);
+        let imported = import_saved(&mut live, &source).unwrap();
+        let id = live.containers[imported].items[0];
+        assert_eq!(live.items[id].id, original_id);
+        assert_eq!(live.items[id].registry_id, registry);
+        assert_eq!(live.items[id].container, Some(imported));
+        assert_eq!(live.items[id].mod_data.as_ref().unwrap().entries,
+            vec![(LuaValue::String("customName".into()), LuaValue::String(live.items[id].name.clone()))]);
+        assert_eq!(live.process_items, vec![id]);
+        let before = (live.items.len(), live.containers.len(), live.rand.id(), live.rand.rand.clone());
+        assert!(import_saved(&mut live, &source).is_err());
+        assert_eq!((live.items.len(), live.containers.len(), live.rand.id(), live.rand.rand.clone()), before);
+        let mut bad = source;
+        bad.raw.pop();
+        assert!(import_saved(&mut live, &bad).is_err());
+        assert_eq!((live.items.len(), live.containers.len(), live.rand.id(), live.rand.rand.clone()), before);
+    }
+}

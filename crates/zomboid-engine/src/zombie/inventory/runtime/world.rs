@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use super::container::Container;
+use super::fluid::FluidContainer;
 use super::item::{ItemId, Kind, LiveItem};
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -51,6 +52,15 @@ impl<'a> Scripts<'a> {
             registry,
             registry_types,
         }
+    }
+
+    /// zombie.world.WorldDictionary.getItemRegistryID/getItemTypeFromID: use
+    /// the loaded world's IDs rather than renumbering the scripts as a new world.
+    pub fn from_dictionary(manager: &'a ScriptManager, dictionary: &crate::zombie::world::dictionary_data::DictionaryData) -> Self {
+        let mut scripts = Self::new(manager);
+        scripts.registry = dictionary.item_types.clone();
+        scripts.registry_types = dictionary.items.iter().map(|(&id, info)| (id, info.full_type.clone())).collect();
+        scripts
     }
 
     /// `WorldDictionary.getItemTypeFromID` (the full type), `None` for the original's null.
@@ -132,27 +142,45 @@ impl<'a> World<'a> {
     /// random id; a drainable starts full). `Ok(None)` is the original's null (no such script). A script that
     /// `InstanceItem` would give a class, component, `OnCreate` or ammo type this port does not model is an `Err`.
     pub fn create_item(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
-        let Some(si) = self.scripts.find_item(item_type) else {
+        let mut empty_fluid = false;
+        let si = if let Some(si) = self.scripts.find_item(item_type) {
+            si
+        } else {
             // createItemInternal: a type ending in "Empty" is looked up again without it; the script found that way is
             // used only when it has a fluid container or a durability component (not modelled), else the result is null
             if let Some(stripped) = item_type.strip_suffix("Empty") {
                 if let Some(s2) = self.scripts.find_item(stripped) {
-                    if self.scripts.item(s2).has_components() {
-                        return Err(unported(format!("component ({stripped})")));
+                    let script = self.scripts.item(s2);
+                    if script.has_components() {
+                        FluidContainer::validate_script(script)?;
+                        empty_fluid = true;
+                        s2
+                    } else {
+                        return Ok(None);
                     }
+                } else {
+                    return Ok(None);
                 }
+            } else {
+                return Ok(None);
             }
-            return Ok(None);
         };
         let script = self.scripts.item(si);
         let class = self.script_class(si)?;
-        if script.has_components() {
-            return Err(unported(format!("component ({})", script.full_name())));
-        }
+        let fluid = if script.has_components() {
+            if class != ItemType::Normal {
+                return Err(unported(format!("fluid component class ({})", script.full_name())));
+            }
+            Some(FluidContainer::validate_script(script)?)
+        } else { None };
         if script_str(script, "luaCreate").is_some() {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
         let mut item = LiveItem::instance(si, script, class)?;
+        // GameEntityFactory.CreateInventoryItemEntity precedes OutfitRNG.
+        if let Some(fluid) = fluid {
+            item.fluid = Some(FluidContainer::from_script(fluid, &mut self.rand));
+        }
         // InstanceItem: `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `item.synchWithVisual()`
         self.rand.next(i32::MAX);
         self.synch_with_visual(&mut item, script)?;
@@ -160,6 +188,11 @@ impl<'a> World<'a> {
         // probe runs on the server's main thread): `setInitialised(true)`; the script's `OnCreate` is a Lua call, refused above
         item.registry_id = self.scripts.registry_id(&item.full_type);
         item.is_initialised = true;
+        if empty_fluid {
+            if let Some(fluid) = &mut item.fluid {
+                fluid.empty();
+            }
+        }
         // the factory: `item.id = Rand.Next(2146250223) + 1233423`
         item.id = self.rand.next(2_146_250_223).wrapping_add(1_233_423);
         // createItemInternal: `if (itemType.equals(Core.getInstance().getPoisonousBerry()))` the (Food) item gets detection
@@ -168,7 +201,7 @@ impl<'a> World<'a> {
             (&self.poisonous_berry, 1, 5),
             (&self.poisonous_mushroom, 2, 10),
         ] {
-            if named.as_deref() == Some(item_type) {
+            if named.as_deref() == Some(if empty_fluid { item.full_type.as_str() } else { item_type }) {
                 let Kind::Food(fd) = &mut item.kind else {
                     return Err("ClassCastException: not a Food".to_string());
                 };
@@ -345,13 +378,16 @@ impl<'a> World<'a> {
         it.weight.max(0.0f32)
     }
 
-    /// InventoryItem.getContentsWeight for an item without a fluid container: the rounds it holds.
+    /// InventoryItem.getContentsWeight: the rounds it holds, or fluid amount.
     pub fn contents_weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
         if let Some(key) = &it.ammo_item {
             if let Some(si) = self.scripts.find_item(key) {
                 return script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
             }
+        }
+        if let Some(fluid) = &it.fluid {
+            return fluid.amount();
         }
         0.0
     }
