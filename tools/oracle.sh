@@ -4,9 +4,10 @@
 # oracle output is kept in tests/golden/engine/<case>.sha256 so `cargo test` can check the port without Java.
 #   sh tools/oracle.sh            all cases
 #   sh tools/oracle.sh tiledefs   one case
+#   PZ_ROOT=/path/to/game sh tools/oracle.sh tiledefs   separate game directory
 cd "$(dirname "$0")/.." || exit 2
 export PATH="$HOME/.cargo/bin:$PATH"
-ROOT=$(cd .. && pwd)
+ROOT=$(cd "${PZ_ROOT:-..}" && pwd) || exit 2
 HERE=$(pwd)
 mkdir -p target/oracle target/original-probe tests/golden/engine
 cargo build -q --release -p zomboid-engine || exit 1
@@ -38,6 +39,9 @@ run_case() {
 }
 # jre_case <name> <ProbeClass> [probe args...]: like run_case, on the game's own bundled JRE (the JDK library
 # behaviour the game really has: UTF-8 decoding, Double.parseDouble), the probe compiled for it.
+if [ -z "${PZ_JRE:-}" ] && [ -x "$ROOT/jre64/bin/java" ]; then
+  PZ_JRE="$ROOT/jre64/bin/java"
+fi
 PZ_JRE=${PZ_JRE:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-$( [ "$(uname -m)" = arm64 ] && echo aarch64 || echo x86_64 )/Contents/Home/bin/java"}
 jre_case() {
   name=$1; probe=$2; shift 2
@@ -115,6 +119,9 @@ game_measure() {
 # ai_case <name> <ProbeClass> [args...]: the probe calls the game's NATIVE assimp (libjassimp through jassimp.Jassimp). The
 # x86-64 slice of the library is the reference (the arm64 slice contracts multiply-add and differs in the last bit of
 # some rotation keys): on an arm64 Mac the x86-64 JRE of the game bundle runs the probe under Rosetta (PZ_JRE_X86).
+if [ -z "${PZ_JRE_X86:-}" ] && [ "$(uname -m)" = x86_64 ] && [ -x "$ROOT/jre64/bin/java" ]; then
+  PZ_JRE_X86="$ROOT/jre64/bin/java"
+fi
 PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
 ai_case() {
   name=$1; probe=$2; shift 2

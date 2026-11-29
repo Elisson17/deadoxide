@@ -1,13 +1,22 @@
 //! Checks the port against the ORIGINAL game's output without needing Java: `tools/oracle.sh` stores the sha256 of
 //! each Java probe's output once it is byte-identical to `pz-dump`; here the Rust side is recomputed over the
-//! player's install and must still hash to the same value. Needs the game in the workspace's parent folder.
+//! player's install and must still hash to the same value. Set PZ_ROOT for a separate game install.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
 fn game_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = std::env::var_os("PZ_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    if std::env::var_os("PZ_ROOT").is_some() {
+        assert!(
+            root.join("media/newtiledefinitions.tiles").is_file(),
+            "invalid PZ_ROOT: {}",
+            root.display()
+        );
+    }
     root.join("media/newtiledefinitions.tiles")
         .exists()
         .then_some(root)
