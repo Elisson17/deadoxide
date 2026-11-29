@@ -238,7 +238,7 @@ impl DelaunayTriangulator {
 
     /// zombie.iso.worldgen.utils.triangulation.DelaunayTriangulator.getEdges: the three edges of every
     /// triangle (the third is `(a, c)`, not `(c, a)`) deduped. The original dedups into a
-    /// `HashSet<Edge2D>` whose iteration order follows the identity-hash of the Edge2D objects — NOT
+    /// `HashSet<Edge2D>` whose iteration order depends on the identity-hashes of its endpoints — NOT
     /// reproducible in Rust — so the port dedups by `Edge2D::java_equals` (what the HashSet's equals-based
     /// add does) keeping the FIRST insertion, and the returned order is the triangles' own. Callers must sort
     /// before any byte-for-byte comparison.

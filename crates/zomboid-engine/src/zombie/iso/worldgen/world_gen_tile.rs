@@ -1,6 +1,7 @@
 //! zombie.iso.worldgen.WorldGenTile: feature selection, pending multi-tile groups and object placement.
 
 use crate::java::{self, JavaRandom};
+use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::cell_loader::{self, LoadContext};
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
@@ -108,8 +109,9 @@ impl WorldGenTile {
         rnd: &mut java::Random,
         target_size: i32,
         sprites: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
     ) -> TileLookupRetValue {
-        self.get_biome_tile_depth(biome, feature_type, chunks, wx, wy, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, 0, sprites)
+        self.get_biome_tile_depth(biome, feature_type, chunks, wx, wy, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, 0, sprites, alias)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -130,6 +132,7 @@ impl WorldGenTile {
         target_size: i32,
         depth: i32,
         sprites: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
     ) -> TileLookupRetValue {
         use TileLookup as L;
         let mut tile = to_be_done.get(feature_type, tile_x, tile_y).map(str::to_owned);
@@ -166,7 +169,7 @@ impl WorldGenTile {
             let cx = x - wx * 8;
             let cy = y - wy * 8;
             if let Some(placements) = &biome.placements {
-                if !self.check_future_squares(group, chunks, cx, cy, z, placements.get(feature_type), sprites) {
+                if !self.check_future_squares(group, chunks, cx, cy, z, placements.get(feature_type), sprites, alias) {
                     return TileLookupRetValue::new(L::CantBePlaced, None);
                 }
             }
@@ -189,7 +192,7 @@ impl WorldGenTile {
             if tile.as_deref() == Some(ANY) {
                 to_be_done.set(feature_type, tile_x, tile_y, None);
                 if depth < 1 {
-                    return self.get_biome_tile_depth(biome, feature_type, chunks, wx, wy, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, depth + 1, sprites);
+                    return self.get_biome_tile_depth(biome, feature_type, chunks, wx, wy, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, depth + 1, sprites, alias);
                 }
             }
         }
@@ -208,6 +211,7 @@ impl WorldGenTile {
         z: i32,
         placement: &[String],
         sprites: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
     ) -> bool {
         if group.sx == 1 && group.sy == 1 {
             return true;
@@ -223,7 +227,7 @@ impl WorldGenTile {
                 let Some(floor_index) = square.get_floor(sprites) else {
                     return false;
                 };
-                if self.is_human_structure(square, sprites) {
+                if self.is_human_structure(square, sprites, alias) {
                     return false;
                 }
                 let floor = &square.objects[floor_index];
@@ -237,9 +241,9 @@ impl WorldGenTile {
     }
 
     /// WorldGenTile.isHumanStructure: more than a floor and natural groundcover, but no tree.
-    pub fn is_human_structure(&self, square: &IsoGridSquare, sprites: &IsoSpriteManager) -> bool {
+    pub fn is_human_structure(&self, square: &IsoGridSquare, sprites: &IsoSpriteManager, alias: &TilePropertyAliasMap) -> bool {
         let num_grasses = square.objects.iter().filter(|o| is_grass_like(o, sprites)).count();
-        let num_bushes = square.objects.iter().filter(|o| is_bush(o, sprites)).count();
+        let num_bushes = square.objects.iter().filter(|o| is_bush(o, sprites, alias)).count();
         let num_ores = square.objects.iter().filter(|o| is_ore(o, sprites)).count();
         let has_tree = square.objects.iter().any(|o| matches!(&o.kind, ObjectKind::IsoTree(_)));
         square.objects.len().saturating_sub(num_grasses + num_bushes + num_ores) > 1 && !has_tree
@@ -268,7 +272,7 @@ impl WorldGenTile {
             if target_size == 0 {
                 return Ok(TileReplacementRetValue::new(TileReplacement::Failure, None));
             }
-            let lookup = self.get_biome_tile(biome, feature_type, chunks, chunk.x, chunk.y, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, ctx.sprites);
+            let lookup = self.get_biome_tile(biome, feature_type, chunks, chunk.x, chunk.y, x, y, z, tile_x, tile_y, to_be_done, rnd, target_size, ctx.sprites, ctx.alias);
             if lookup.tile_lookup == TileLookup::AlreadyPlaced {
                 continue;
             }
@@ -361,7 +365,9 @@ impl WorldGenTile {
     pub fn set_ground(&self, sprite: SpriteRef, square: &mut IsoGridSquare, sprites: &mut IsoSpriteManager) {
         sprites.sprite_mut(sprite).solidfloor = true;
         if let Some(index) = square.get_floor(sprites) {
-            square.objects[index].attached_anim_sprite = None;
+            if let Some(attached) = &mut square.objects[index].attached_anim_sprite {
+                attached.clear();
+            }
             square.objects[index].sprite = Some(sprite);
         }
     }
@@ -387,10 +393,10 @@ pub fn is_pending_tile(tile: &str) -> bool {
 }
 
 /// IsoObject.isBush: the tileset name or the Bush sprite property.
-pub fn is_bush(object: &IsoObject, sprites: &IsoSpriteManager) -> bool {
+pub fn is_bush(object: &IsoObject, sprites: &IsoSpriteManager, alias: &TilePropertyAliasMap) -> bool {
     object.sprite.is_some_and(|spr| {
         let sprite = sprites.sprite(spr);
-        sprite.tileset_name.as_deref() == Some("f_bushes_1") || sprite.is_bush
+        sprite.tileset_name.as_deref() == Some("f_bushes_1") || sprite.properties.get(alias, "Bush").is_some()
     })
 }
 
@@ -418,4 +424,44 @@ pub fn is_ore(object: &IsoObject, sprites: &IsoSpriteManager) -> bool {
     object.sprite.and_then(|spr| sprites.sprite(spr).name.as_deref()).is_some_and(|name| {
         name.starts_with("boulders_") || name.starts_with("crafting_ore_")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn bush_classification_uses_lua_property_not_sprite_render_flag() {
+        let mut sprites = IsoSpriteManager::new();
+        let mut alias = TilePropertyAliasMap::default();
+        alias.generate(&BTreeMap::from([("Bush".to_owned(), vec!["false".to_owned()])]), &[]);
+        let flagged = sprites.get_sprite("custom_vegetation_1");
+        sprites.sprite_mut(flagged).properties.set_str(&alias, "Bush", "false", false);
+        let render_flag = sprites.get_sprite("f_bushes_other_1");
+        sprites.sprite_mut(render_flag).is_bush = true;
+        let tileset = sprites.get_sprite("f_bushes_1_63");
+        sprites.sprite_mut(tileset).tileset_name = Some("f_bushes_1".to_owned());
+        let object = |spr| IsoObject::new(ObjectKind::IsoObject, Some(spr));
+        assert!(is_bush(&object(flagged), &sprites, &alias));
+        assert!(!is_bush(&object(render_flag), &sprites, &alias));
+        assert!(is_bush(&object(tileset), &sprites, &alias));
+    }
+
+    #[test]
+    fn set_ground_preserves_allocated_empty_overlay_list() {
+        let mut sprites = IsoSpriteManager::new();
+        let old = sprites.get_sprite("old_floor");
+        let new = sprites.get_sprite("new_floor");
+        let overlay = sprites.get_sprite("overlay");
+        sprites.sprite_mut(old).properties.set(IsoFlagType::solidfloor);
+        let mut floor = IsoObject::new(ObjectKind::IsoObject, Some(old));
+        floor.attach(overlay);
+        let mut square = IsoGridSquare::new(0, 0, 0);
+        square.objects.push(floor);
+        WorldGenTile.set_ground(new, &mut square, &mut sprites);
+        assert_eq!(square.objects[0].sprite, Some(new));
+        assert_eq!(square.objects[0].attached_anim_sprite, Some(vec![]));
+        assert!(sprites.sprite(new).solidfloor);
+    }
 }

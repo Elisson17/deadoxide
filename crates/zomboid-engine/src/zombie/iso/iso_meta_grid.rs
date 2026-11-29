@@ -306,6 +306,16 @@ impl IsoMetaGrid {
             .find_map(|m| m.info_headers.get(&name))
     }
 
+    /// zombie.iso.IsoMetaGrid.isValidChunk: procedural cells are valid even without a lotheader.
+    pub fn is_valid_chunk(&self, wx: i32, wy: i32) -> bool {
+        let x = wx.wrapping_mul(8);
+        let y = wy.wrapping_mul(8);
+        x >= self.min_x.wrapping_mul(256)
+            && x < self.max_x.wrapping_add(1).wrapping_mul(256)
+            && y >= self.min_y.wrapping_mul(256)
+            && y < self.max_y.wrapping_add(1).wrapping_mul(256)
+    }
+
     /// The loader threads of `CreateStep1`, run one after another: every cell of every map folder, rows first.
     /// Errors are collected as the original logs them ("ERROR loading <file>") and loading goes on.
     pub fn load_all_cells(

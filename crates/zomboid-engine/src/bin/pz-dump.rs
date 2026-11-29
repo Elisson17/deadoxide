@@ -158,6 +158,7 @@ fn main() {
         Some("wgfullworld") if a.len() == 3 => worldgen_dump::fullworld(Path::new(&a[2])),
         Some("wgsavereload") if a.len() == 3 => worldgen_dump::savereload(Path::new(&a[2])),
         Some("wgstreamwindow") if a.len() == 3 => worldgen_dump::streamwindow(),
+        Some("wgchunkbounds") if a.len() == 3 => worldgen_dump::chunkbounds(),
         Some("wgspecialzones") if a.len() == 3 => worldgen_dump::specialzones(), 
         Some("wggenerate") if a.len() == 3 => worldgen_dump::generate(Path::new(&a[2])),
         Some("luaload" | "luaserver" | "luaclient") if a.len() >= 4 => {

@@ -24,9 +24,27 @@ impl Vector2i {
         Vector2i { x, y }
     }
 
-    /// org.joml.Vector2i.lengthSquared: `x * x + y * y`.
+    /// org.joml.Vector2i.lengthSquared: int multiply and add before widening to long
+    /// (verified with javap against the pinned jar).
     pub fn length_squared(&self) -> i32 {
-        self.x * self.x + self.y * self.y
+        self.x.wrapping_mul(self.x).wrapping_add(self.y.wrapping_mul(self.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_order_uses_java_int_overflow_before_widening() {
+        // 50_000 squared exceeds Java Integer.MAX_VALUE, so the nearby
+        // endpoint has the larger *signed* lengthSquared.
+        let distant = Vector2i::new(50_000, 0);
+        let nearby = Vector2i::new(1, 0);
+        assert_eq!(distant.length_squared(), -1_794_967_296);
+        let road = Road::new(distant, nearby, Vec::new(), 1.0);
+        assert_eq!(road.a, nearby);
+        assert_eq!(road.b, distant);
     }
 }
 

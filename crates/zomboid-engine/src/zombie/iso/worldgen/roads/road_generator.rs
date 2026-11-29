@@ -31,8 +31,8 @@ pub struct RoadGenerator {
     /// `HashSet&lt;Vector2D&gt;`, but Vector2D overrides neither hashCode nor equals, so the set is
     /// identity-keyed: it never actually dedups (every point is a fresh object) and its iteration order is
     /// the identity-hash bucket order, which is not reproducible. The port keeps INSERTION order (the loop
-    /// order, then the two fixed points); callers sort their output before comparing, so the difference is
-    /// not observable.
+    /// order, then the two fixed points). UNKNOWN: degenerate triangulations may depend on this order;
+    /// the sorted oracle output cannot establish parity for those cases.
     pub road_delaunay_points: Vec<Rc<Vector2D>>,
     /// RoadGenerator.roadDelaunayEdges: every edge of the triangulation, in `getEdges()` order.
     pub road_delaunay_edges: Vec<Edge2D>,
@@ -44,7 +44,7 @@ pub struct RoadGenerator {
     /// original's ChunkCoord carries. The original only ever calls `get` on it (getRoads), never iterates
     /// it, so Java's HashMap hash order is unobservable; each value is the HashSet's content as a Vec in
     /// insertion order, deduped by RoadEdge's value equals - that Vec order shows up only in the order
-    /// getRoads meets the roads, which the callers sort away.
+    /// getRoads meets the roads (the oracle sorts its output, but generation does not).
     pub road_edges: HashMap<(i32, i32), Vec<RoadEdge>>,
     /// `IsoWorld.instance.metaGrid.minX` as the constructor read it (getRoads re-reads it there).
     meta_min_x: i32,
@@ -133,8 +133,8 @@ impl RoadGenerator {
                 let mut rand = params.get_random_with_offset(x, y, offset);
                 if f64::from(rand.next_float()) < config.probability {
                     // x * 256 + (int)(256.0F * rand.nextFloat()), then the y draw
-                    let px = x * 256 + (256.0f32 * rand.next_float()) as i32;
-                    let py = y * 256 + (256.0f32 * rand.next_float()) as i32;
+                    let px = x.wrapping_mul(256).wrapping_add((256.0f32 * rand.next_float()) as i32);
+                    let py = y.wrapping_mul(256).wrapping_add((256.0f32 * rand.next_float()) as i32);
                     nexus.push(Rc::new(Vector2D {
                         x: f64::from(px),
                         y: f64::from(py),
@@ -269,8 +269,9 @@ impl RoadGenerator {
     /// WE roads whose chunk span `min(ca.x, cb.x) &lt;= cx &lt;= max(ca.x, cb.x)` covers cx. Then y runs
     /// likewise at ChunkCoord(cx, y) for the NS roads compared against cy. The result is Java's
     /// `HashSet&lt;Road&gt;` - deduped by Road's value equals (the same road is met at several chunks),
-    /// here keeping INSERTION order instead of the hash order; the callers sort before comparing. The
-    /// borrows come from `road_edges`' stored edges.
+    /// here keeping INSERTION order instead of the hash order. UNKNOWN: WorldGenChunk consumes this
+    /// order for RNG draws at overlaps; the sorted oracle only establishes membership, not order.
+    /// The borrows come from `road_edges`' stored edges.
     pub fn get_roads(&self, cx: i32, cy: i32) -> Vec<&Road> {
         let mut roads: Vec<&Road> = Vec::new();
         // roads.add(road): HashSet.add deduped by Road's value equals, the first insertion kept.
@@ -280,7 +281,7 @@ impl RoadGenerator {
             }
         }
 
-        for x in (self.meta_min_x * 32)..=(self.meta_max_x * 32) {
+        for x in self.meta_min_x.wrapping_mul(32)..=self.meta_max_x.wrapping_mul(32) {
             if let Some(edges) = self.road_edges.get(&(x, cy)) {
                 for re in edges {
                     for road in &re.roads {
@@ -295,7 +296,7 @@ impl RoadGenerator {
             }
         }
 
-        for y in (self.meta_min_y * 32)..=(self.meta_max_y * 32) {
+        for y in self.meta_min_y.wrapping_mul(32)..=self.meta_max_y.wrapping_mul(32) {
             if let Some(edges) = self.road_edges.get(&(cx, y)) {
                 for re in edges {
                     for road in &re.roads {

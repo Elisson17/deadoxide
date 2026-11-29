@@ -110,8 +110,7 @@ impl Blending {
                     sq.properties_dirty = true;
                     if rnd.next_int_bound(100) >= 25 {
                         let grass = Self::PLANTS_ADDED[rnd.next_int_bound(2) as usize];
-                        let sprite = sprites.get_sprite(grass);
-                        sq.objects.push(IsoObject::new(ObjectKind::IsoObject, Some(sprite)));
+                        add_tile_object(sq, grass, sprites);
                     }
                 }
             }
@@ -154,11 +153,9 @@ impl Blending {
                 generator.tile.set_ground(spr, sq, sprites);
                 let plants: Vec<String> = Self::PLANTS_ADDED.iter().map(|p| (*p).to_owned()).collect();
                 generator.tile.delete_named_tiles(sq, sprites, &plants);
-                if let Some(plant) = generator.tile.get_plant(&biome, &mut rnd)
-                    .and_then(|g| g.tiles.first()) {
-                    let spr = sprites.get_sprite(plant);
-                    sq.objects.push(IsoObject::new(ObjectKind::IsoObject, Some(spr)));
-                    sq.properties_dirty = true;
+                if let Some(group) = generator.tile.get_plant(&biome, &mut rnd) {
+                    let plant = group.tiles.first().ok_or("Blending: empty plant tile group")?;
+                    add_tile_object(sq, plant, sprites);
                 }
             }
         }
@@ -174,4 +171,38 @@ pub(crate) fn square_at(chunks: &ChunksCache, x: i32, y: i32) -> Option<&IsoGrid
 pub(crate) fn square_at_mut(chunks: &mut ChunksCache, x: i32, y: i32) -> Option<&mut IsoGridSquare> {
     let key = ChunkCoord::new(x.div_euclid(8), y.div_euclid(8));
     chunks.get_mut(key)?.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), 0)
+}
+
+/// IsoGridSquare.addTileObject(String) / IsoObject.getNew: look up the named sprite without
+/// creating a new sprite-manager entry, preserve the authored tile name and use AddTileObject's
+/// wall/door insertion rule. World callbacks and network transmission are not modelled here.
+fn add_tile_object(square: &mut IsoGridSquare, name: &str, sprites: &IsoSpriteManager) {
+    let mut object = IsoObject::new(ObjectKind::IsoObject, sprites.named_map.get(name).copied());
+    object.tile = Some(name.to_owned());
+    let index = square.place_wall_and_door_check(sprites, &object, -1);
+    if index >= 0 && index as usize <= square.objects.len() {
+        square.objects.insert(index as usize, object);
+    } else {
+        square.objects.push(object);
+    }
+    square.properties_dirty = true;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blending_add_tile_preserves_name_without_registering_missing_sprite() {
+        let mut sprites = IsoSpriteManager::new();
+        let existing = sprites.get_sprite("existing_overlay");
+        let mut square = IsoGridSquare::new(0, 0, 0);
+        add_tile_object(&mut square, "existing_overlay", &sprites);
+        add_tile_object(&mut square, "missing_overlay", &sprites);
+        assert_eq!(square.objects[0].sprite, Some(existing));
+        assert_eq!(square.objects[0].tile.as_deref(), Some("existing_overlay"));
+        assert_eq!(square.objects[1].sprite, None);
+        assert_eq!(square.objects[1].tile.as_deref(), Some("missing_overlay"));
+        assert!(!sprites.named_map.contains_key("missing_overlay"));
+    }
 }

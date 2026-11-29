@@ -138,7 +138,7 @@ pub fn tiles() -> Result<String, String> {
         let mut rnd = java::Random::new(9000 + i as i64);
         let result = wg.get_biome_tile(
             &lookup_biome(name), FeatureType::Ground, &chunks, 0, 0,
-            x, y, 0, x, y, &mut pending, &mut rnd, 8, &sprites,
+            x, y, 0, x, y, &mut pending, &mut rnd, 8, &sprites, &Default::default(),
         );
         let tile = result.tile.as_deref().unwrap_or("nil");
         let _ = writeln!(out, "LOOKUP {name} {} {tile} {} NEXT {:x}",
@@ -1386,6 +1386,27 @@ fn savereload_dump(
         }
     }
     Ok(())
+}
+
+/// IsoMetaGrid.isValidChunk, measured without any lotheaders by WgChunkBoundsProbe.
+pub fn chunkbounds() -> Result<String, String> {
+    use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
+    let positions = [-8001, -8000, -7999, -65, -64, -33, -32, -1, 0, 31, 32, 95,
+        96, 127, 128, 159, 160, 8031, 8032, i32::MIN, i32::MAX];
+    let mut out = String::new();
+    let mut grid = IsoMetaGrid::default();
+    for (i, (min_x, min_y, max_x, max_y)) in [(-250,-250,250,250), (-2,-1,3,4), (0,0,0,0)].into_iter().enumerate() {
+        grid.min_x = min_x;
+        grid.min_y = min_y;
+        grid.max_x = max_x;
+        grid.max_y = max_y;
+        for x in positions {
+            for y in positions {
+                writeln!(out, "{i} {x} {y} {}", i32::from(grid.is_valid_chunk(x,y))).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// IsoChunkMap.update / window-scroll scheduling compared with WgStreamWindowProbe.java.

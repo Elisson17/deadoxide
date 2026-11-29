@@ -49,7 +49,7 @@ impl BiomeMapSource {
             .map(|(relative, absolute)| (relative.to_lowercase(), PathBuf::from(absolute)))
             .collect();
         Self {
-            world_maps: world_map_names.split(';').map(str::to_owned).collect(),
+            world_maps: crate::java::split_char(world_map_names, ';').into_iter().map(str::to_owned).collect(),
             game_root: fs.base().to_path_buf(),
             raster_files,
         }

@@ -924,6 +924,20 @@ impl IsoWorld {
         world_seed: Option<i64>,
         rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
     ) -> Result<Self, String> {
+        Self::init_with_worldgen_bounds(root, game_map, has_texture, alarm, world_seed,
+            (-250, -250, 250, 250), rand)
+    }
+
+    /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams.
+    pub fn init_with_worldgen_bounds<R: crate::java::JavaRandom>(
+        root: &std::path::Path,
+        game_map: &str,
+        has_texture: &dyn Fn(&str) -> bool,
+        alarm: &crate::zombie::iso::iso_meta_grid::AlarmSettings,
+        world_seed: Option<i64>,
+        world_gen_bounds: (i32, i32, i32, i32),
+        rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
+    ) -> Result<Self, String> {
         use crate::zombie::iso::iso_meta_grid::IsoMetaGrid;
         let media = root.join("media");
         let mut log = Vec::new();
@@ -976,7 +990,7 @@ impl IsoWorld {
 
         let mut meta_grid = IsoMetaGrid::default();
         let dirs = IsoMetaGrid::lot_directories(&media, game_map);
-        meta_grid.create_step1(&media, &dirs, (-250, -250, 250, 250))?;
+        meta_grid.create_step1(&media, &dirs, world_gen_bounds)?;
         log.extend(meta_grid.load_all_cells(&mut |n| rand.next(n), &mut |_, _| Vec::new()));
         // Two closures over one generator: draws happen strictly one after another.
         let cell = std::cell::RefCell::new(rand);

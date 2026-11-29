@@ -15,7 +15,7 @@ use zomboid_engine::vfs;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use zomboid_engine::zombie::iso::cell_loader::{self, LoadContext};
-use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
+use zomboid_engine::zombie::iso::chunk_save::{ChunkSave, SaveLoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_grid_square::{
     line_clear, GetSquare, IsoGridSquare, TestResults,
@@ -221,14 +221,14 @@ impl SaveFiles {
         })
     }
 
-    /// zombie.iso.worldgen.WorldGenParams.load: the save's world seed (`None` without `map_worldgen.bin`).
-    fn world_seed(dir: &Path) -> Option<i64> {
+    /// zombie.iso.worldgen.WorldGenParams.load: retain seed text and generation bounds from the save.
+    fn world_params(dir: &Path) -> Option<WorldGenParams> {
         let data = vfs::read(&dir.join("map_worldgen.bin")).ok()?;
         let (params, err) = WorldGenParams::load(&data);
         if let Some(e) = err {
             log::warn!("map_worldgen.bin: {e}");
         }
-        Some(params.get_seed())
+        Some(params)
     }
 }
 
@@ -334,10 +334,11 @@ fn load_region_from_save_internal(
             &s.recorded_media_lua,
         )
     });
-    let world_seed = save
+    let params = save
         .as_ref()
-        .and_then(|s| SaveFiles::world_seed(&s.dir))
-        .unwrap_or(WORLD_SEED);
+        .and_then(|s| SaveFiles::world_params(&s.dir))
+        .unwrap_or_else(|| WorldGenParams { seed: WORLD_SEED as i32, ..WorldGenParams::default() });
+    let world_seed = params.get_seed();
     let mut rand = RandAbstract::new(java::Random::new(1));
     // zombie.SandboxOptions as its constructor leaves it: declared defaults, then the "Apocalypse" preset.
     let mut sandbox = SandboxOptions::new();
@@ -350,12 +351,13 @@ fn load_region_from_save_internal(
         alarm: sandbox.get_int("Alarm").unwrap_or(4),
         alarm_decay: sandbox.get_int("AlarmDecay").unwrap_or(2),
     };
-    let mut world = IsoWorld::init(
+    let mut world = IsoWorld::init_with_worldgen_bounds(
         root,
         "Muldraugh, KY",
         &|_| true,
         &alarm,
         Some(world_seed),
+        (params.min_x_cell, params.min_y_cell, params.max_x_cell, params.max_y_cell),
         &mut rand,
     )
     .map_err(|e| anyhow!(e))?;
@@ -367,8 +369,6 @@ fn load_region_from_save_internal(
     let mut worldgen = if cfg!(target_arch = "wasm32") {
         None
     } else {
-        let mut params = WorldGenParams::default();
-        params.seed = world_seed as i32;
         let bounds = (
             world.meta_grid.min_x, world.meta_grid.max_x,
             world.meta_grid.min_y, world.meta_grid.max_y,
@@ -403,7 +403,8 @@ fn load_region_from_save_internal(
     let (mut zmin, mut zmax) = (i32::MAX, i32::MIN);
     for cx in x0..=x1 {
         for cy in y0..=y1 {
-            if ctx.meta_grid.get_header(cx, cy).is_none() {
+            if !ctx.meta_grid.is_valid_chunk(cx * 32, cy * 32)
+                || (worldgen.is_none() && ctx.meta_grid.get_header(cx, cy).is_none()) {
                 continue;
             }
             for wx in cx * 32..cx * 32 + 32 {
@@ -416,6 +417,7 @@ fn load_region_from_save_internal(
                             .join(wx.to_string())
                             .join(format!("{wy}.bin"));
                         let data = vfs::read(&path).ok()?;
+                        let has_lot_header = ctx.meta_grid.get_header(cx, cy).is_some();
                         let mut sctx = SaveLoadContext {
                             sprites: &mut *ctx.sprites,
                             alias: ctx.alias,
@@ -423,7 +425,7 @@ fn load_region_from_save_internal(
                             items: f,
                             meta_grid: &mut *ctx.meta_grid,
                             rand: &mut *ctx.rand,
-                            has_lot_header: true,
+                            has_lot_header,
                         };
                         match IsoChunk::load_from_disk_or_buffer(&data, wx, wy, &mut sctx) {
                             Ok(ch) => Some(ch),
@@ -481,11 +483,17 @@ fn load_region_from_save_internal(
     }
     let missing = ctx.missing_tiles.len() as u64;
     drop(ctx);
+    let mut worldgen_dirty = HashSet::new();
     // IsoChunk.update: after all neighbours in this region have been loaded, run
     // blending handshakes followed by floor attachments on actual scene chunks.
     if let Some(runtime) = worldgen.as_mut() {
+        let before = if save.is_some() && stream_window.is_some() {
+            saved_worldgen_stamps(&chunks)
+        } else { HashMap::new() };
         runtime.postprocess_loaded(&mut chunks, &mut world.sprites, &world.alias)
             .map_err(|e| anyhow!("WorldGen post-processing: {e}"))?;
+        worldgen_dirty.extend(changed_worldgen_stamps(&chunks, &before)
+            .filter(|key| !generated_chunks.contains(key)));
     }
     if save.is_some() {
         log::info!(
@@ -582,7 +590,7 @@ fn load_region_from_save_internal(
         root: root.to_path_buf(), save, rand, locked_houses: sandbox.get_int("LockedHouses").unwrap_or(6),
         window, persist_worldgen, zones: special_zones,
         lotpack_cache: None, texture_catalog,
-        parked: HashMap::new(), parking_order: VecDeque::new(), dirty: HashSet::new(),
+        parked: HashMap::new(), parking_order: VecDeque::new(), dirty: worldgen_dirty,
         pending_save: HashSet::new(),
     });
     let chunk_index = chunks.iter().enumerate()
@@ -657,6 +665,50 @@ struct WorldStreamState {
     // Fresh generated chunks cannot be persisted until their neighbour handshakes
     // finish. Keep them in memory if they leave a partially loaded window.
     pending_save: HashSet<(i32, i32)>,
+}
+
+/// IsoChunk.update mutates the same blending and attachment flags that IsoChunk.Save
+/// serializes. Do not discard a changed, disk-backed chunk as a clean cached copy.
+#[derive(PartialEq, Eq)]
+struct WorldGenSaveStamp {
+    blending_done_full: bool,
+    blending_done_partial: bool,
+    blending_modified: [bool; 4],
+    blending_depth: [i8; 4],
+    attachments_done_full: bool,
+    attachments_state: [bool; 5],
+    attachments_partial: Option<Vec<(i32, i32, i32)>>,
+}
+
+impl From<&ChunkSave> for WorldGenSaveStamp {
+    fn from(save: &ChunkSave) -> Self {
+        Self {
+            blending_done_full: save.blending_done_full,
+            blending_done_partial: save.blending_done_partial,
+            blending_modified: save.blending_modified,
+            blending_depth: save.blending_depth,
+            attachments_done_full: save.attachments_done_full,
+            attachments_state: save.attachments_state,
+            attachments_partial: save.attachments_partial.clone(),
+        }
+    }
+}
+
+fn saved_worldgen_stamps(chunks: &[IsoChunk]) -> HashMap<(i32, i32), WorldGenSaveStamp> {
+    chunks.iter().filter_map(|ch| {
+        ch.save.as_deref().map(|save| ((ch.wx, ch.wy), WorldGenSaveStamp::from(save)))
+    }).collect()
+}
+
+fn changed_worldgen_stamps<'a>(
+    chunks: &'a [IsoChunk], before: &'a HashMap<(i32, i32), WorldGenSaveStamp>,
+) -> impl Iterator<Item = (i32, i32)> + 'a {
+    chunks.iter().filter_map(move |ch| {
+        let key = (ch.wx, ch.wy);
+        let old = before.get(&key)?;
+        let now = WorldGenSaveStamp::from(ch.save.as_deref()?);
+        (*old != now).then_some(key)
+    })
 }
 
 impl WorldStreamState {
@@ -1224,9 +1276,12 @@ impl Scene {
             if let Some(wanted) = priority {
                 ChunkWindow::prioritize_missing(&mut missing, wanted);
             }
+            // With a bounded batch, an unloaded destination must be scheduled
+            // first: otherwise a projected/explicit priority can consume the
+            // budget and the destination check below discards all additions.
+            ChunkWindow::prioritize_missing(&mut missing, (next.cx, next.cy));
             let needed: Vec<_> = missing.into_iter()
-                .filter(|(wx, wy)| state.world.meta_grid
-                    .get_header(wx.div_euclid(32), wy.div_euclid(32)).is_some())
+                .filter(|(wx, wy)| state.world.meta_grid.is_valid_chunk(*wx, *wy))
                 .collect();
             if next == stream.window && needed.is_empty() { return Ok(None); }
             let mut additions: Vec<IsoChunk> = Vec::new();
@@ -1248,9 +1303,8 @@ impl Scene {
                     lotpack_cache: stream.lotpack_cache.take(),
                 };
                 for (wx, wy) in needed.iter().take(budget) {
-                    // The original does not enqueue chunks without a lotheader. Negative
-                    // coordinates use Euclidean cell division, never C-style truncated division.
-                    if ctx.meta_grid.get_header(wx.div_euclid(32), wy.div_euclid(32)).is_none() {
+                    // IsoChunkMap.LoadChunkForLater tests world bounds, not lotheader presence.
+                    if !ctx.meta_grid.is_valid_chunk(*wx, *wy) {
                         continue;
                     }
                     if let Some(mut cached) = stream.parked.remove(&(*wx, *wy)) {
@@ -1265,6 +1319,7 @@ impl Scene {
                     let from_save = stream.save.as_ref().zip(factory.as_ref()).and_then(|(sv, f)| {
                         let path = sv.dir.join("map").join(wx.to_string()).join(format!("{wy}.bin"));
                         let data = vfs::read(&path).ok()?;
+                        let has_lot_header = ctx.meta_grid.get_header(wx.div_euclid(32), wy.div_euclid(32)).is_some();
                         let mut sctx = SaveLoadContext {
                             sprites: &mut *ctx.sprites,
                             alias: ctx.alias,
@@ -1272,7 +1327,7 @@ impl Scene {
                             items: f,
                             meta_grid: &mut *ctx.meta_grid,
                             rand: &mut *ctx.rand,
-                            has_lot_header: true,
+                            has_lot_header,
                         };
                         match IsoChunk::load_from_disk_or_buffer(&data, *wx, *wy, &mut sctx) {
                             Ok(c) => Some(c),
@@ -1314,7 +1369,7 @@ impl Scene {
             if !additions.iter().any(|c| (c.wx, c.wy) == player)
                 && !state.chunks.iter().any(|c| (c.wx, c.wy) == player)
             {
-                return Err(anyhow!("stream destination has no lotheader at chunk {},{}", player.0, player.1));
+                return Err(anyhow!("stream destination chunk {},{} is not loaded", player.0, player.1));
             }
             let load_ms = started.elapsed().as_secs_f64() * 1000.0;
             let count = additions.len();
@@ -1332,9 +1387,17 @@ impl Scene {
             state.chunks = resident;
             let removed = detached.len();
             if let Some(runtime) = state.worldgen.as_mut() {
+                let before = if stream.save.is_some() {
+                    saved_worldgen_stamps(&state.chunks)
+                } else { HashMap::new() };
                 runtime.postprocess_near(&mut state.chunks, &mut state.world.sprites,
                     &state.world.alias, &newly_loaded)
                     .map_err(|e| anyhow!("stream postprocess: {e}"))?;
+                if let Some(save) = &stream.save {
+                    stream.dirty.extend(changed_worldgen_stamps(&state.chunks, &before)
+                        .filter(|(wx, wy)| save.dir.join("map").join(wx.to_string())
+                            .join(format!("{wy}.bin")).is_file()));
+                }
             }
             let postprocess_ms = started.elapsed().as_secs_f64() * 1000.0 - load_ms;
             // Blending and attachments may change existing adjacent chunks.
@@ -1354,8 +1417,7 @@ impl Scene {
                 let present: HashSet<_> = state.chunks.iter()
                     .map(|ch| (ch.wx, ch.wy)).collect();
                 let pending_neighbours = next.missing_resident(&present).into_iter()
-                    .any(|(wx, wy)| state.world.meta_grid
-                        .get_header(wx.div_euclid(32), wy.div_euclid(32)).is_some());
+                    .any(|(wx, wy)| state.world.meta_grid.is_valid_chunk(wx, wy));
                 if !pending_neighbours && !stream.pending_save.is_empty() {
                     let sv = stream.save.as_ref().ok_or_else(|| anyhow!("missing stream save"))?;
                     let mut bytes = Vec::new();
@@ -1517,7 +1579,7 @@ impl Scene {
     /// Detect an absent chunk along the requested move or the original Java
     /// IsoMovingObject.DoCollide half-square feeler. This is NOT a collision
     /// override: movement still waits for its real IsoGridSquare and matrices.
-    /// Only valid lotheader-backed chunks inside the active streaming window
+    /// Only valid chunks inside the active streaming window
     /// are eligible for scheduling priority.
     pub fn stream_pending_move_chunk(&self, m: &Mover, dx: f32, dy: f32) -> Option<(i32, i32)> {
         if dx == 0.0 && dy == 0.0 { return None; }
@@ -1532,7 +1594,7 @@ impl Scene {
                 (y.floor() as i32).div_euclid(8));
             if window.contains(wx, wy)
                 && !state.chunk_index.contains_key(&(wx, wy))
-                && state.world.meta_grid.get_header(wx.div_euclid(32), wy.div_euclid(32)).is_some()
+                && state.world.meta_grid.is_valid_chunk(wx, wy)
             {
                 return Some((wx, wy));
             }
@@ -2870,6 +2932,17 @@ mod world_stream_unit_tests {
     use super::*;
 
     #[test]
+    fn worldgen_handshake_changes_mark_only_changed_saved_chunks() {
+        let mut chunks = [IsoChunk::new(1, 2), IsoChunk::new(1, 3), IsoChunk::new(1, 4)];
+        chunks[0].save = Some(Box::new(ChunkSave::default()));
+        chunks[1].save = Some(Box::new(ChunkSave::default()));
+        let before = saved_worldgen_stamps(&chunks);
+        chunks[0].save.as_mut().unwrap().blending_modified[0] = true;
+        chunks[2].save = Some(Box::new(ChunkSave::default()));
+        assert_eq!(changed_worldgen_stamps(&chunks, &before).collect::<Vec<_>>(), vec![(1, 2)]);
+    }
+
+    #[test]
     fn clean_chunk_cache_is_bounded_but_changed_chunks_are_never_dropped() {
         let mut stream = WorldStreamState {
             root: std::path::PathBuf::new(), save: None,
@@ -2894,6 +2967,32 @@ mod world_stream_unit_tests {
 mod async_stream_parity_tests {
     use super::*;
     use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
+
+    /// Exercise the real client-side loader in a cell with no authored lotheader.
+    #[test]
+    #[ignore = "requires the player's installed Project Zomboid data"]
+    fn procedural_chunks_stream_without_lotheaders() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")
+            .map_err(|_| anyhow!("set DEADOXIDE_GAME_ROOT to the installed game directory"))?);
+        let (x, y) = (-1000.0, -1000.0);
+        let mut scene = load_streaming(&root, None, x, y, 1, false)?;
+        let state = scene.state.as_ref().ok_or_else(|| anyhow!("missing scene state"))?;
+        assert!(state.world.meta_grid.get_header(-4, -4).is_none());
+        assert_eq!(state.chunks.len(), 9);
+        assert!(state.chunks.iter().all(|ch| (0..8).all(|sy| (0..8).all(|sx|
+            ch.get_grid_square(sx, sy, 0).is_some_and(|sq| !sq.objects.is_empty())))));
+        let (dest_x, dest_y) = (x + 32.0, y + 32.0);
+        let dest = ChunkWindow::for_player(dest_x, dest_y, 1).map_err(|e| anyhow!(e))?;
+        scene.stream_around_budget_projected(dest_x, dest_y, x, y, 1)?;
+        assert!(scene.stream_chunk_resident(dest.cx, dest.cy), "destination must load in the first batch");
+        for _ in 0..9 {
+            if scene.stream_around_budget(dest_x, dest_y, 1)?.is_none() { break; }
+        }
+        let state = scene.state.as_ref().ok_or_else(|| anyhow!("missing scene state"))?;
+        assert_eq!(state.chunks.len(), 9);
+        assert!(state.chunks.iter().all(|ch| dest.contains(ch.wx, ch.wy)));
+        Ok(())
+    }
 
     /// Convert sprite references to common handles keyed by the actual sprite
     /// names. Only the test uses this: production translation is done in

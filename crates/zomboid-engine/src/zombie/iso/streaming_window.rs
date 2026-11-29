@@ -72,10 +72,13 @@ impl ChunkWindow {
         self, resident: &HashSet<(i32, i32)>,
         player: (f32, f32), previous: (f32, f32),
     ) -> Vec<(i32, i32)> {
-        let (dx, dy) = (player.0 - previous.0, player.1 - previous.1);
-        let length = (dx * dx + dy * dy).sqrt();
-        let target = if length > 0.0 {
-            (player.0 + dx / length * 10.0, player.1 + dy / length * 10.0)
+        // Vector2.setLength calls normalize again, and normalize preserves an
+        // already unit-length vector within 1e-5. Keep the Java float operation order.
+        let target = if player != previous {
+            let mut delta = super::vector2::Vector2::new(player.0 - previous.0, player.1 - previous.1);
+            delta.normalize();
+            delta.set_length(10.0);
+            (delta.x + player.0, delta.y + player.1)
         } else { player };
         let mut missing: Vec<_> = self.coords().into_iter()
             .filter(|key| !resident.contains(key)).collect();

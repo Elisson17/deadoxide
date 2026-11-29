@@ -12,8 +12,8 @@ use super::grass::Grass;
 use super::probability::Probability;
 use super::tile_group::TileGroup;
 
-/// `Map<String, List<Feature>>` of the biome's tile replacements, shared through the parent merge (see
-/// WorldGenReader.loadBiomes: the merge `putAll`s into the root ancestor's map object).
+/// `Map<String, List<Feature>>` of the biome's tile replacements. Clones of one biome share the map;
+/// WorldGenReader.loadBiomes creates a new map for every merged child.
 pub type SharedReplacements = Rc<RefCell<JavaHashMap<Vec<Feature>>>>;
 
 /// `Map<FeatureType, List<Feature>>`: a slot per type, present only when the Lua (or the parent merge) put it.
@@ -112,9 +112,8 @@ impl SubBiomes {
 
 /// zombie.iso.worldgen.biomes.Biome, the fields of BiomeAbstract plus the two the subclass owns. A `None`
 /// feature set, placements or grass is the original's null; the six EnumSets always have a value (the
-/// constructor keeps the allOf default when the reader passes null). `replacements` is shared: the parent
-/// merge of WorldGenReader.loadBiomes reuses the root ancestor's map object and `putAll`s into it, so every
-/// merged biome of one ancestry observes the same, accumulating map - the port keeps that aliasing.
+/// constructor keeps the allOf default when the reader passes null). `replacements` is shared by clones
+/// of a biome, but each merged child has its own map (WorldGenReader.java:53,90-93).
 #[derive(Clone, Debug)]
 pub struct Biome {
     pub name: String,

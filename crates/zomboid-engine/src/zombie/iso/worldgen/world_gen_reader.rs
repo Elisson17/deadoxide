@@ -70,8 +70,76 @@ fn cast_str(o: &Object) -> R<Option<String>> {
 /// as a 0-based index, the ClassCastException for a key that is not a Double.
 fn double_key_index(key: &Object) -> R<i32> {
     match key {
-        Object::Number(d) => Ok(*d as i32 - 1),
+        Object::Number(d) => Ok((*d as i32).wrapping_sub(1)),
         o => Err(Throwable::class_cast(o, "java.lang.Double")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn biome(parent: Option<&str>, replacement_key: &str, replacement_tile: &str) -> TableRef {
+        let biome = KahluaTableImpl::new_ref();
+        let params = KahluaTableImpl::new_ref();
+        KahluaTableImpl::rawset(&biome, Object::str("params"), Object::Table(params));
+        if let Some(parent) = parent {
+            KahluaTableImpl::rawset(&biome, Object::str("parent"), Object::str(parent));
+        }
+        let replacements = KahluaTableImpl::new_ref();
+        let entries = KahluaTableImpl::new_ref();
+        let entry = KahluaTableImpl::new_ref();
+        let feature = KahluaTableImpl::new_ref();
+        let main = KahluaTableImpl::new_ref();
+        KahluaTableImpl::rawset_int(&main, 1, Object::str(replacement_tile));
+        KahluaTableImpl::rawset(&feature, Object::str("main"), Object::Table(main));
+        KahluaTableImpl::rawset(&entry, Object::str("f"), Object::Table(feature));
+        KahluaTableImpl::rawset(&entry, Object::str("p"), Object::Number(1.0));
+        KahluaTableImpl::rawset_int(&entries, 1, Object::Table(entry));
+        KahluaTableImpl::rawset(&replacements, Object::str(replacement_key), Object::Table(entries));
+        KahluaTableImpl::rawset(&biome, Object::str("replacements"), Object::Table(replacements));
+        biome
+    }
+
+    #[test]
+    fn child_replacements_override_parent_without_leaking_into_siblings() {
+        let world = KahluaTableImpl::new_ref();
+        let biomes = KahluaTableImpl::new_ref();
+        for (name, parent, key, tile) in [
+            ("root", None, "floor", "root_tile"),
+            ("child", Some("root"), "floor", "child_tile"),
+            ("sibling", Some("root"), "other", "sibling_tile"),
+        ] {
+            KahluaTableImpl::rawset(&biomes, Object::str(name), Object::Table(biome(parent, key, tile)));
+        }
+        KahluaTableImpl::rawset(&world, Object::str("biomes"), Object::Table(biomes));
+        let sandbox = SandboxOptions::default();
+        let result = WorldGenReader { sandbox: &sandbox }.load_biomes(&world, "biomes").expect("biomes");
+        let tile = |name: &str, key: &str| -> Option<String> {
+            let map = result.get(name).expect("biome").replacements.as_ref().expect("map").borrow();
+            map.get(key).map(|features| features[0].tile_groups[0].tiles[0].clone())
+        };
+        assert_eq!(tile("root", "floor").as_deref(), Some("root_tile"));
+        assert_eq!(tile("child", "floor").as_deref(), Some("child_tile"));
+        assert_eq!(tile("sibling", "floor").as_deref(), Some("root_tile"));
+        assert_eq!(tile("sibling", "other").as_deref(), Some("sibling_tile"));
+        assert_eq!(tile("child", "other"), None);
+        assert_eq!(tile("root", "other"), None);
+    }
+
+    #[test]
+    fn prefab_index_conversion_wraps_like_java() {
+        assert_eq!(double_key_index(&Object::Number(f64::NEG_INFINITY)).expect("index"), i32::MAX);
+    }
+
+    #[test]
+    fn replacement_map_put_all_presizes_like_java() {
+        let mut source = JavaHashMap::default();
+        for key in ["a", "h", "p"] { source.put(key.to_owned(), 1); }
+        let mut merged = JavaHashMap::default();
+        merged.put_all(&source);
+        // Measured on JDK 25: source [p, a, h], putAll target [p, h, a].
+        assert_eq!(merged.iter().map(|(key, _)| key).collect::<Vec<_>>(), vec!["p", "h", "a"]);
     }
 }
 
@@ -107,9 +175,8 @@ pub struct WorldGenReader<'a> {
 impl WorldGenReader<'_> {
     /// WorldGenReader.loadBiomes(KahluaTable, String): every biome of the table (the Kahlua iteration order
     /// into a java.util.HashMap), then the parent merge of `forEach` - each biome, in the HashMap's own
-    /// iteration order, walks to its parentless ancestor and rebuilds from the chain. The merge reuses the
-    /// root ancestor's replacements map object (`putAll` into it), so one ancestry shares one accumulating
-    /// map; the port keeps that aliasing with `Rc<RefCell<..>>`. A biome that merges may read an
+    /// iteration order, walks to its parentless ancestor and rebuilds from the chain. The merge creates a
+    /// fresh replacements map for each child (WorldGenReader.java:53,90-93). A biome that merges may read an
     /// already-merged parent, so the port applies the merges in the same order it iterates the keys.
     pub fn load_biomes(&self, worldgen_table: &TableRef, table_key: &str) -> R<JavaHashMap<Biome>> {
         let main_table = rawget_table_or_npe(worldgen_table, table_key)?;
@@ -151,7 +218,7 @@ impl WorldGenReader<'_> {
                 continue;
             }
             let mut features = BiomeFeatures::default();
-            let replacements = chain[0].replacements.clone();
+            let replacements = Rc::new(RefCell::new(JavaHashMap::default()));
             let mut landscape = chain[0].landscape.clone();
             let mut plant = chain[0].plant.clone();
             let mut bush = chain[0].bush.clone();
@@ -172,19 +239,8 @@ impl WorldGenReader<'_> {
                     }
                 }
                 if let Some(biome_replacements) = &biomex.replacements {
-                    // replacements.putAll(biomeReplacements): into the shared root map when the root has
-                    // one, the NPE the original throws when it does not
-                    let Some(target) = &replacements else {
-                        return Err(Throwable::npe("replacements putAll of a null map"));
-                    };
-                    let entries: Vec<(String, Vec<Feature>)> = biome_replacements
-                        .borrow()
-                        .iter()
-                        .map(|(rk, rv)| (rk.to_string(), rv.clone()))
-                        .collect();
-                    for (rk, rv) in entries {
-                        target.borrow_mut().put(rk, rv);
-                    }
+                    // replacements.putAll(biomeReplacements): each child's independent map.
+                    replacements.borrow_mut().put_all(&biome_replacements.borrow());
                 }
                 if !biomex.landscape.is_all_of() {
                     landscape = biomex.landscape.clone();
@@ -225,7 +281,7 @@ impl WorldGenReader<'_> {
                 v.parent.clone(),
                 v.generate,
                 Some(features),
-                replacements,
+                Some(replacements),
                 Some(landscape),
                 Some(plant),
                 Some(bush),
@@ -695,14 +751,14 @@ impl WorldGenReader<'_> {
         let mut dimensions = [0; 2];
         for (dim_key, dim_value) in KahluaTableImpl::iterate_snapshot(&dimension_table) {
             let i = double_key_index(&dim_key)?;
-            // dimensions[i] = ..: the store's bounds check runs before the right-hand side (JLS 15.26.1)
-            if !(0..2).contains(&i) {
-                return Err(aioobe(i, 2));
-            }
+            // The original bytecode casts and unboxes the RHS before iastore checks bounds.
             let value = match dim_value {
                 Object::Number(d) => d as i32,
                 o => return Err(Throwable::class_cast(&o, "java.lang.Double")),
             };
+            if !(0..2).contains(&i) {
+                return Err(aioobe(i, 2));
+            }
             dimensions[i as usize] = value;
         }
         let tiles = Self::load_list_strings(cast_table_opt(&KahluaTableImpl::rawget(
@@ -728,10 +784,7 @@ impl WorldGenReader<'_> {
             let mut sub_schem = vec![vec![0; dimensions[0] as usize]; dimensions[1] as usize];
             for (row_key, row_value) in KahluaTableImpl::iterate_snapshot(&value_table) {
                 let i = double_key_index(&row_key)?;
-                // subSchem[i] = ..: the store's bounds check runs before the row parses (JLS 15.26.1)
-                if i < 0 || i >= dimensions[1] {
-                    return Err(aioobe(i, dimensions[1]));
-                }
+                // The original parses the row before aastore checks bounds.
                 // ((String) value).split(","): a nil row passes the cast and NPEs at the split
                 let row_str = cast_str(&row_value)?
                     .ok_or_else(|| Throwable::npe("schematic row is null"))?;
@@ -743,6 +796,9 @@ impl WorldGenReader<'_> {
                         message: Some(java::number_format_message(part)),
                     })?;
                     row.push(value);
+                }
+                if i < 0 || i >= dimensions[1] {
+                    return Err(aioobe(i, dimensions[1]));
                 }
                 sub_schem[i as usize] = row;
             }

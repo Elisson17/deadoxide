@@ -80,22 +80,22 @@ impl ChunksCache {
 
     /// ChunksCache.getMinTileX.
     pub fn get_min_tile_x(&self) -> i32 {
-        if self.initialized { self.min_chunk_x * 8 } else { i32::MAX }
+        if self.initialized { self.min_chunk_x.wrapping_mul(8) } else { i32::MAX }
     }
 
     /// ChunksCache.getMaxTileX.
     pub fn get_max_tile_x(&self) -> i32 {
-        if self.initialized { (self.max_chunk_x + 1) * 8 } else { i32::MIN }
+        if self.initialized { self.max_chunk_x.wrapping_add(1).wrapping_mul(8) } else { i32::MIN }
     }
 
     /// ChunksCache.getMinTileY.
     pub fn get_min_tile_y(&self) -> i32 {
-        if self.initialized { self.min_chunk_y * 8 } else { i32::MAX }
+        if self.initialized { self.min_chunk_y.wrapping_mul(8) } else { i32::MAX }
     }
 
     /// ChunksCache.getMaxTileY.
     pub fn get_max_tile_y(&self) -> i32 {
-        if self.initialized { (self.max_chunk_y + 1) * 8 } else { i32::MIN }
+        if self.initialized { self.max_chunk_y.wrapping_add(1).wrapping_mul(8) } else { i32::MIN }
     }
 
     /// ChunksCache.getGridSquare: cache-local coordinates, not absolute world coordinates. Java's

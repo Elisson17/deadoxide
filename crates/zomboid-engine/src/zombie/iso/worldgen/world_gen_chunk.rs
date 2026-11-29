@@ -438,12 +438,12 @@ impl WorldGenChunk {
                     }
                 }
                 NO_TREE => delete_first(square, |o| matches!(&o.kind, ObjectKind::IsoTree(_))),
-                NO_BUSH => delete_first(square, |o| is_bush(o, ctx.sprites)),
+                NO_BUSH => delete_first(square, |o| is_bush(o, ctx.sprites, ctx.alias)),
                 NO_GRASS => delete_first(square, |o| is_grass(o, ctx.sprites)),
                 _ => {
-                    delete_first(square, |o| matches!(&o.kind, ObjectKind::IsoTree(_)));
-                    delete_first(square, |o| is_bush(o, ctx.sprites));
-                    delete_first(square, |o| is_grass(o, ctx.sprites));
+                    // Java captures all three object references before deleting any of them.
+                    let current = vegetation_indices(square, ctx.sprites, ctx.alias);
+                    delete_vegetation_snapshot(square, current);
                     self.tile.apply_tile(&tile, square, ctx)?;
                 }
             }
@@ -544,7 +544,7 @@ impl WorldGenChunk {
         let Some(square) = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)) else { return Ok(()); };
         let Some(floor_index) = square.get_floor(ctx.sprites) else { return Ok(()); };
         let Some(lookup) = map.get_entry(pixel) else { return Ok(()); };
-        let floor_name = square.objects[floor_index].sprite.and_then(|s| ctx.sprites.sprite(s).name.clone()).unwrap_or_default();
+        let original_floor_name = square.objects[floor_index].sprite.and_then(|s| ctx.sprites.sprite(s).name.clone()).unwrap_or_default();
         let biome_filter = lookup.biome.as_deref();
         let ore_filter = lookup.ore.as_deref();
         if biome_filter == Some("$random") {
@@ -562,31 +562,36 @@ impl WorldGenChunk {
         let lookup_ore = self.get_map_biome(x, y, ore_filter)?;
         let mut sub_biomes = HashMap::new();
         self.do_pending(chunks, key, x, y, cx, cy, done, lookup_biome.as_ref(), lookup_ore.as_ref(), &mut sub_biomes, ctx, &mut rnd)?;
-        let initial_tiles = {
+        let (floor_name, initial_tiles) = {
             let sq = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)).ok_or("missing square")?;
-            [find_first(sq, |o| matches!(&o.kind, ObjectKind::IsoTree(_))),
-             find_first(sq, |o| is_bush(o, ctx.sprites)),
-             find_first(sq, |o| is_grass(o, ctx.sprites))]
+            // doPending can replace the existing floor's sprite before Java reads floorName.
+            let floor_name = sq.get_floor(ctx.sprites)
+                .and_then(|i| sq.objects[i].sprite)
+                .and_then(|s| ctx.sprites.sprite(s).name.clone())
+                .unwrap_or(original_floor_name);
+            let initial_tiles = vegetation_indices(sq, ctx.sprites, ctx.alias)
+                .map(|index| index.map(|i| sq.objects[i].clone()));
+            (floor_name, initial_tiles)
         };
         for feature_type in FeatureType::ALL {
             let index = match feature_type {
                 FeatureType::Tree => Some(0), FeatureType::Bush => Some(1), FeatureType::Plant => Some(2), _ => None,
             };
-            if let Some(Some(original_index)) = index.map(|i| initial_tiles[i]) {
+            if let Some(original) = index.and_then(|i| initial_tiles[i].as_ref()) {
+                // Java holds object references, not their original array indices. Earlier
+                // feature deletions shift subsequent objects; resolve the surviving tile again.
+                let sq = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)).ok_or("missing square")?;
+                let Some(original_index) = find_original_tile(sq, original) else { continue; };
+                let Some(sprite) = sq.objects[original_index].sprite else { continue; };
                 let Some(biome) = sub_biomes.get(&feature_type.index()).cloned().or_else(|| lookup_biome.clone()) else { return Ok(()); };
-                if let Some(sq) = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)) {
-                    if let Some(current) = sq.objects.get(original_index) {
-                        if let Some(sprite) = current.sprite {
-                            let name = ctx.sprites.sprite(sprite).name.as_deref().unwrap_or("");
-                            if self.is_protected(&biome.protected_list, name) {
-                                continue;
-                            }
-                        }
-                    }
+                let name = ctx.sprites.sprite(sprite).name.as_deref().unwrap_or("");
+                if self.is_protected(&biome.protected_list, name) {
+                    continue;
                 }
                 if !biome.placements.as_ref().is_some_and(|p| can_place(p.get(*feature_type), &floor_name)) {
                     let sq = chunks.get_mut(key).and_then(|c| c.get_grid_square_mut(lx, ly, 0)).ok_or("missing square")?;
-                    if original_index < sq.objects.len() { sq.objects.remove(original_index); }
+                    sq.objects.remove(original_index);
+                    sq.properties_dirty = true;
                     continue;
                 }
                 let mut result = self.apply_biome(chunks, key, x, y, cx, cy, &biome, *feature_type, done, &mut rnd, ctx)?;
@@ -602,7 +607,7 @@ impl WorldGenChunk {
                     let mut i = 1;
                     while i < sq.objects.len() {
                         let object = &sq.objects[i];
-                        if object.sprite != result.placed && (matches!(&object.kind, ObjectKind::IsoTree(_)) || is_bush(object, ctx.sprites) || is_grass_like(object, ctx.sprites)) {
+                        if object.sprite != result.placed && (matches!(&object.kind, ObjectKind::IsoTree(_)) || is_bush(object, ctx.sprites, ctx.alias) || is_grass_like(object, ctx.sprites)) {
                             sq.objects.remove(i);
                         }
                         i += 1;
@@ -611,7 +616,7 @@ impl WorldGenChunk {
                     let mut i = 1;
                     while i < sq.objects.len() {
                         let obj = &sq.objects[i];
-                        if matches!(&obj.kind, ObjectKind::IsoTree(_)) || is_bush(obj, ctx.sprites) || is_ore(obj, ctx.sprites) || is_grass_like(obj, ctx.sprites) {
+                        if matches!(&obj.kind, ObjectKind::IsoTree(_)) || is_bush(obj, ctx.sprites, ctx.alias) || is_ore(obj, ctx.sprites) || is_grass_like(obj, ctx.sprites) {
                             sq.objects.remove(i);
                         }
                         i += 1;
@@ -621,22 +626,25 @@ impl WorldGenChunk {
         }
         let grasses = {
             let sq = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)).ok_or("missing square")?;
-            sq.objects.iter().enumerate().filter(|(_, o)| is_grass_like(o, ctx.sprites)).map(|(i, _)| i).collect::<Vec<_>>()
+            sq.objects.iter().filter(|o| is_grass_like(o, ctx.sprites)).cloned().collect::<Vec<_>>()
         };
         let eligible_for_ore = chunks.get(key).and_then(|c| c.get_grid_square(lx, ly, 0)).is_some_and(|s| s.objects.len().saturating_sub(grasses.len()) == 1);
         if eligible_for_ore {
-            let Some(ore_biome) = sub_biomes.get(&FeatureType::Ore.index()).cloned().or(lookup_ore) else { return Ok(()); };
+            let Some(ore_biome) = sub_biomes.get(&FeatureType::Ore.index()).cloned().or_else(|| lookup_ore.clone()) else { return Ok(()); };
             if ore_biome.placements.as_ref().is_some_and(|p| can_place(p.get(FeatureType::Ore), &floor_name)) && rocks {
                 let mut result = self.apply_biome(chunks, key, x, y, cx, cy, &ore_biome, FeatureType::Ore, done, &mut rnd, ctx)?;
                 if result.retval == TileReplacement::Pending {
-                    self.do_pending(chunks, key, x, y, cx, cy, done, lookup_biome.as_ref(), Some(&ore_biome), &mut sub_biomes, ctx, &mut rnd)?;
+                    self.do_pending(chunks, key, x, y, cx, cy, done, lookup_biome.as_ref(), lookup_ore.as_ref(), &mut sub_biomes, ctx, &mut rnd)?;
                     let Some(biome) = sub_biomes.get(&FeatureType::Ore.index()).cloned().or_else(|| lookup_biome.clone()) else { return Ok(()); };
                     result = self.apply_biome(chunks, key, x, y, cx, cy, &biome, FeatureType::Ore, done, &mut rnd, ctx)?;
                 }
                 if result.retval == TileReplacement::Success {
                     if let Some(sq) = chunks.get_mut(key).and_then(|c| c.get_grid_square_mut(lx, ly, 0)) {
-                        for i in grasses.into_iter().rev() {
-                            if i < sq.objects.len() { sq.objects.remove(i); }
+                        for grass in &grasses {
+                            if let Some(i) = find_original_tile(sq, grass) {
+                                sq.objects.remove(i);
+                                sq.properties_dirty = true;
+                            }
                         }
                     }
                 }
@@ -803,5 +811,72 @@ fn delete_first(square: &mut IsoGridSquare, pred: impl Fn(&IsoObject) -> bool) {
     if let Some(index) = find_first(square, pred) {
         square.objects.remove(index);
         square.properties_dirty = true;
+    }
+}
+
+/// WorldGenChunk.doPending and genMapSquare: capture the three Java object references before mutation.
+fn vegetation_indices(
+    square: &IsoGridSquare,
+    sprites: &IsoSpriteManager,
+    alias: &crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+) -> [Option<usize>; 3] {
+    [
+        find_first(square, |o| matches!(&o.kind, ObjectKind::IsoTree(_))),
+        find_first(square, |o| is_bush(o, sprites, alias)),
+        find_first(square, |o| is_grass(o, sprites)),
+    ]
+}
+
+/// Java's three references can point to the same object (e.g. a tree with the Bush property).
+/// In owned Vec storage delete each original index at most once, from the end to avoid shifts.
+fn delete_vegetation_snapshot(square: &mut IsoGridSquare, indices: [Option<usize>; 3]) {
+    let mut indices: Vec<_> = indices.into_iter().flatten().collect();
+    indices.sort_unstable();
+    indices.dedup();
+    for index in indices.into_iter().rev() {
+        square.objects.remove(index);
+        square.properties_dirty = true;
+    }
+}
+
+/// WorldGenChunk.genMapSquare uses object references across mutations. The owned object model
+/// currently lacks identity and Java's CellLoader object pool; match the original tile descriptor
+/// rather than a stale index. Indistinguishable duplicates/reused pooled objects remain unresolved.
+fn find_original_tile(square: &IsoGridSquare, original: &IsoObject) -> Option<usize> {
+    square.objects.iter().position(|o| {
+        o.sprite == original.sprite && o.kind == original.kind && o.tile == original.tile
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
+
+    #[test]
+    fn mapped_tile_reference_survives_earlier_removal() {
+        let mut square = IsoGridSquare::new(1, 2, 0);
+        let floor = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(0)));
+        let plant = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(1)));
+        let bush = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(2)));
+        let furniture = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(3)));
+        square.objects = vec![floor.clone(), plant.clone(), bush.clone(), furniture.clone()];
+        square.objects.remove(1);
+        let bush_index = find_original_tile(&square, &bush).expect("bush still exists");
+        square.objects.remove(bush_index);
+        assert_eq!(square.objects, vec![floor, furniture]);
+        assert_eq!(find_original_tile(&square, &plant), None);
+    }
+
+    #[test]
+    fn pending_tile_deletes_overlapping_references_once() {
+        let mut square = IsoGridSquare::new(1, 2, 0);
+        let floor = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(0)));
+        let tree_and_bush = IsoObject::new(ObjectKind::IsoTree(Default::default()), Some(SpriteRef(1)));
+        let grass = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(2)));
+        let second_bush = IsoObject::new(ObjectKind::IsoObject, Some(SpriteRef(3)));
+        square.objects = vec![floor.clone(), tree_and_bush, grass, second_bush.clone()];
+        delete_vegetation_snapshot(&mut square, [Some(1), Some(1), Some(2)]);
+        assert_eq!(square.objects, vec![floor, second_bush]);
     }
 }

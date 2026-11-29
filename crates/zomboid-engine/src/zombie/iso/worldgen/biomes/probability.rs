@@ -23,7 +23,7 @@ impl Probability {
     /// cast to DoubleSandboxOption and its `getValue()`. The port has no statics, so the instance is passed in
     /// (the caller resolves it at the same point the original's lazy static would first run).
     pub fn proba_string(value: &str, sandbox: &SandboxOptions) -> Result<Self, String> {
-        let mut parts = value.split('.');
+        let mut parts = crate::java::split_char(value, '.').into_iter();
         let clazz = parts.next().unwrap_or("");
         let field = parts.next();
         // `value.split("\\.")[0]` / `[1]`: a value without a '.' is an ArrayIndexOutOfBoundsException.

@@ -31,14 +31,16 @@ impl WorldGenUtils {
     pub fn get_files(&mut self, game_root: &Path, base_path: &str) -> Option<String> {
         self.files = Vec::new();
         let main_file = game_root.join("media").join(base_path);
-        if !main_file.exists() {
+        if std::fs::symlink_metadata(&main_file).is_err() {
             return Some(format!(
                 "java.nio.file.NoSuchFileException: {}",
                 main_file.to_string_lossy()
             ));
         }
         let mut paths = vec![main_file.clone()];
-        walk(&main_file, &mut paths);
+        if std::fs::symlink_metadata(&main_file).is_ok_and(|m| m.is_dir()) {
+            walk(&main_file, &mut paths);
+        }
         for f in paths {
             // Files.isRegularFile follows links
             if !f.is_file() || !f.to_string_lossy().ends_with("lua") {
@@ -87,6 +89,8 @@ pub fn can_place(placement: &[String], floor_name: &str) -> bool {
 /// escaping '.' and rewriting '*' to `.*` and '?' to `.?`. `*` matches zero or more arbitrary
 /// characters; `?` matches zero or one arbitrary character.
 pub fn matches_tile_pattern(pattern: &str, name: &str) -> bool {
+    // Java Pattern's default dot excludes all five line terminators.
+    let dot = |c| !matches!(c, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}');
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
     let mut dp = vec![false; n.len() + 1];
@@ -95,14 +99,14 @@ pub fn matches_tile_pattern(pattern: &str, name: &str) -> bool {
         match c {
             '*' => {
                 for i in 1..=n.len() {
-                    dp[i] = dp[i] || dp[i - 1];
+                    dp[i] = dp[i] || (dp[i - 1] && dot(n[i - 1]));
                 }
             }
             '?' => {
                 let previous = dp.clone();
                 dp[0] = previous[0];
                 for i in 1..=n.len() {
-                    dp[i] = previous[i] || previous[i - 1];
+                    dp[i] = previous[i] || (previous[i - 1] && dot(n[i - 1]));
                 }
             }
             literal => {
@@ -130,5 +134,15 @@ mod pattern_tests {
         let rules = ["blends_*".to_owned(), "!blends_street_*".to_owned()];
         assert!(can_place(&rules, "blends_natural_01_0"));
         assert!(!can_place(&rules, "blends_street_01"));
+    }
+
+    #[test]
+    fn java_dot_does_not_match_line_terminators() {
+        for c in ['\n', '\r', '\u{0085}', '\u{2028}', '\u{2029}'] {
+            assert!(!matches_tile_pattern("a*b", &format!("a{c}b")));
+            assert!(!matches_tile_pattern("a?b", &format!("a{c}b")));
+        }
+        assert!(matches_tile_pattern("a*b", "a😀b"));
+        assert!(matches_tile_pattern("a?b", "a😀b"));
     }
 }

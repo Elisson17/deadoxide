@@ -390,6 +390,7 @@ sel wgfullworld && server_case wgfullworld WgFullWorldProbe
 sel wgsavereload && server_case wgsavereload WgSaveReloadProbe
 # IsoChunkMap resident-window scheduling: one-step scroll, reverse, teleport, negative coords.
 sel wgstreamwindow && server_case wgstreamwindow WgStreamWindowProbe
+sel wgchunkbounds && run_case wgchunkbounds WgChunkBoundsProbe
 # WorldGen zone Rocks, polygon and boundary semantics, including negative coordinates.
 sel wgspecialzones && server_case wgspecialzones WgSpecialZonesProbe
 # WorldGenChunk.generateChunks: a controlled empty 2x2 cache (one pre-existing object) on the

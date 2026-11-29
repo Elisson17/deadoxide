@@ -354,6 +354,31 @@ impl<V> JavaHashMap<V> {
         }
     }
 
+    /// java.util.HashMap.putAll: pre-size the first table (including small
+    /// tables), or grow an allocated table to accommodate the source size
+    /// before inserting its entries. WorldGenReader uses this on fresh maps.
+    /// Like iter(), this models ordinary buckets, not tree-bin collisions.
+    pub fn put_all(&mut self, source: &Self)
+    where
+        V: Clone,
+    {
+        if source.is_empty() {
+            return;
+        }
+        let mut capacity = if self.is_empty() {
+            ((source.len() as f64 / 0.75).ceil() as usize).next_power_of_two()
+        } else {
+            self.initial_capacity
+        };
+        while self.len().max(source.len()) as f64 > capacity as f64 * 0.75 {
+            capacity *= 2;
+        }
+        self.initial_capacity = capacity;
+        for (key, value) in source.iter() {
+            self.put(key.to_owned(), value.clone());
+        }
+    }
+
     /// java.util.HashMap.get
     pub fn get(&self, key: &str) -> Option<&V> {
         self.keys
