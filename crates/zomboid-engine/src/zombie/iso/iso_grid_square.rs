@@ -1352,6 +1352,19 @@ impl IsoGridSquare {
                     VisionResult::NoEffect
                 }
             }
+            // IsoBarricade.TestVision: three or four wood planks obscure
+            // vision, on the actual N/S/W/E edge of its own square.
+            ObjectKind::IsoBarricade(b) => {
+                let (a,z)=if at_owner {(from,to)}else{(to,from)};
+                let crosses=match b.direction {
+                    IsoDirections::N=>z.y<a.y,
+                    IsoDirections::S=>z.y>a.y,
+                    IsoDirections::W=>z.x<a.x,
+                    IsoDirections::E=>z.x>a.x,
+                    _=>false,
+                };
+                if b.num_planks()>2 && crosses {VisionResult::Blocked}else{VisionResult::NoEffect}
+            }
             _ => VisionResult::NoEffect,
         }
     }
@@ -1470,7 +1483,7 @@ impl IsoGridSquare {
                             }
                             (
                                 VisionResult::Blocked,
-                                ObjectKind::IsoCurtain(_) | ObjectKind::IsoWindow(_),
+                                ObjectKind::IsoCurtain(_) | ObjectKind::IsoWindow(_) | ObjectKind::IsoBarricade(_),
                             ) => return TestResults::Blocked,
                             _ => {}
                         }

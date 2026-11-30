@@ -47,6 +47,8 @@ impl World<'_> {
             Kind::Food(_) => self.save_food(id, w),
             Kind::Literature(_) => self.save_literature(id, w),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
+            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
         }
     }
 
@@ -595,6 +597,8 @@ impl World<'_> {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
+            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
         }
     }
 

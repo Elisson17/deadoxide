@@ -17,6 +17,7 @@ use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFact
 use zomboid_engine::zombie::iso::cell_loader::{self, LoadContext};
 use zomboid_engine::zombie::iso::chunk_save::{ChunkSave, SaveLoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::{
     line_clear, GetSquare, IsoGridSquare, TestResults,
 };
@@ -607,16 +608,22 @@ fn load_region_from_save_internal(
                     {
                         wanted.extend(world.sprites.sprite(*s).name.clone());
                     }
-                    // both states of a door, so that it can be opened later
-                    if let ObjectKind::IsoDoor(d) = &o.kind {
-                        for s in d.open_sprite.iter().chain(d.closed_sprite.iter()) {
-                            wanted.extend(world.sprites.sprite(*s).name.clone());
-                        }
+                    // Both states must already be in the atlas at the animation event.
+                    let alternatives = match &o.kind {
+                        ObjectKind::IsoDoor(d) => [d.open_sprite, d.closed_sprite, None, None],
+                        ObjectKind::IsoWindow(w) => [w.open_sprite, w.closed_sprite, w.smashed_sprite, w.glass_removed_sprite],
+                        ObjectKind::IsoCurtain(c) => [c.open_sprite,c.closed_sprite,None,None],
+                        _ => [None;4],
+                    };
+                    for s in alternatives.into_iter().flatten() {
+                        wanted.extend(world.sprites.sprite(s).name.clone());
                     }
                 }
             }
         }
     }
+    // Runtime-added window objects use fixed original tile families.
+    wanted.extend(window_runtime_sprite_names());
     // Texture packs through the engine's file access (disk natively, the mounted files in the browser), 2x packs first.
     let pack_dir = root.join("media").join("texturepacks");
     let mut names: Vec<String> = vfs::read_dir(&pack_dir)?
@@ -932,6 +939,8 @@ pub struct StreamSnapshot {
     pub rooms: Option<HashMap<(i32, i32, i32), i32>>,
     pub window: ChunkWindow,
     pub loaded_from_save: usize,
+    /// Authoritative in-memory edits, including those to parked chunks.
+    pub dirty_chunks: HashSet<(i32, i32)>,
 }
 
 /// Keep a per-worker copy of last published objects. Unchanged chunks never
@@ -1119,6 +1128,7 @@ impl Scene {
             min_level: state.levels.0, missing: state.missing,
             rooms: rooms_changed.then(|| self.rooms.clone()),
             window, loaded_from_save: state.loaded_from_save,
+            dirty_chunks: state.stream.as_ref().map(|s| s.dirty.clone()).unwrap_or_default(),
         })
     }
 
@@ -1160,6 +1170,33 @@ impl Scene {
                                 translate(&mut w.closed_sprite)?;
                                 translate(&mut w.smashed_sprite)?;
                                 translate(&mut w.glass_removed_sprite)?;
+                                // IsoWindow's map constructor mutates the shared
+                                // sprite definitions. A newly streamed window type
+                                // may not have run that constructor in the foreground.
+                                // Repeat the same normalization before querying it.
+                                if object.save.is_none() {
+                                    if let Some(closed) = w.closed_sprite {
+                                        let sm = &mut state.world.sprites;
+                                        let p = &mut sm.sprite_mut(closed).properties;
+                                        p.unset(IsoFlagType::cutN);
+                                        p.unset(IsoFlagType::cutW);
+                                        if w.north {
+                                            p.set(IsoFlagType::cutN);
+                                            p.set(IsoFlagType::windowN);
+                                        } else {
+                                            p.set(IsoFlagType::cutW);
+                                            p.set(IsoFlagType::windowW);
+                                        }
+                                        let base = sm.sprite(closed).clone();
+                                        for alternate in [w.smashed_sprite,w.open_sprite,w.glass_removed_sprite].into_iter().flatten() {
+                                            if alternate != closed {
+                                                let sprite = sm.sprite_mut(alternate);
+                                                sprite.properties.add_properties(&base.properties);
+                                                sprite.tile_type = base.tile_type;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             ObjectKind::IsoCurtain(c) => {
                                 translate(&mut c.open_sprite)?;
@@ -1192,6 +1229,7 @@ impl Scene {
         // worker fails. Keep evicted edited chunks instead of silently losing
         // their object state on that fallback path.
         if let Some(stream) = state.stream.as_mut() {
+            stream.dirty.extend(snapshot.dirty_chunks.iter().copied());
             for chunk in parked { stream.park(chunk); }
         }
         let existing: HashMap<_, _> = state.chunks.iter().enumerate()
@@ -1523,12 +1561,16 @@ impl Scene {
                                     }
                                 }
                             }
-                            if let ObjectKind::IsoDoor(d) = &o.kind {
-                                for spr in d.open_sprite.iter().chain(d.closed_sprite.iter()) {
-                                    if let Some(name) = state.world.sprites.sprite(*spr).name.as_ref() {
-                                        if !self.atlas.sprites.contains_key(name) {
-                                            missing_sprites.insert(name.clone());
-                                        }
+                            let alternatives = match &o.kind {
+                                ObjectKind::IsoDoor(d) => [d.open_sprite, d.closed_sprite, None, None],
+                                ObjectKind::IsoWindow(w) => [w.open_sprite, w.closed_sprite, w.smashed_sprite, w.glass_removed_sprite],
+                                ObjectKind::IsoCurtain(c) => [c.open_sprite,c.closed_sprite,None,None],
+                                _ => [None;4],
+                            };
+                            for spr in alternatives.into_iter().flatten() {
+                                if let Some(name) = state.world.sprites.sprite(spr).name.as_ref() {
+                                    if !self.atlas.sprites.contains_key(name) {
+                                        missing_sprites.insert(name.clone());
                                     }
                                 }
                             }
@@ -1638,6 +1680,659 @@ pub struct Mover {
     pub z: f32,
 }
 
+/// Contact observed in the player's original separate() pass, before applying
+/// its displacement. The controller owns bump state, RNG, and animation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CharacterContact {
+    pub zombie_index: usize,
+    pub position: Mover,
+    pub heading: f32,
+    /// Distance between the two proposed next positions, not current centres.
+    pub distance: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharacterSeparation {
+    pub delta: [f32;2],
+    pub contacts: Vec<CharacterContact>,
+}
+
+/// IsoMovingObject.width=.24, IsoZombie constructor/setWidth=.3.
+const PLAYER_SEPARATION_WIDTH: f32=0.24;
+const ZOMBIE_SEPARATION_WIDTH: f32=0.3;
+
+/// Character branch of IsoMovingObject.separate, not CollisionManager's
+/// polygon/weight solver (that branch is for non-character contacts).
+fn character_separation_step(next:&mut [f32;2],other:[f32;2],width_sum:f32)->Option<f32> {
+    use zomboid_engine::zombie::iso::vector2::Vector2;
+    let mut diff=Vector2::new(next[0]-other[0],next[1]-other[1]);
+    let len=diff.get_length();
+    if len>=width_sum {return None;}
+    // Exact original zero-vector behavior: setLength normalizes zero to
+    // zero; no arbitrary direction or teleport out of coincident centres.
+    diff.set_length((len-width_sum)/8.0);
+    next[0]-=diff.x;
+    next[1]-=diff.y;
+    Some(len)
+}
+
+impl Scene {
+    /// Scoped live player vs standing, non-attacking harness zombies.
+    /// World::prepare_zombie_steps supplies their desired movements before
+    /// this pass; their corrected proposals are consumed by World::step.
+    /// The player's correction is passed to the existing static postupdate.
+    ///
+    /// Only resident current/adjacent squares are considered, in original
+    /// navigation order N,NW,W,SW,S,SE,E,NE,current. No fake static blockers.
+    /// No zombie-vs-zombie, attack, grapple, ragdoll or network simulation.
+    pub fn separate_player_zombies(&self,player:Mover,delta:[f32;2],
+        zombies:&mut [crate::sim::Zombie],pushable:bool)->std::result::Result<CharacterSeparation,String> {
+        if ![player.x,player.y,player.z,delta[0],delta[1]].into_iter().all(f32::is_finite) {
+            return Err("non-finite character separation input".into());
+        }
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let p=(player.x.floor() as i32,player.y.floor() as i32,player.z.floor() as i32);
+        let ps=st.get_grid_square(p.0,p.1,p.2).ok_or("player separation square not resident")?;
+        let width=PLAYER_SEPARATION_WIDTH+ZOMBIE_SEPARATION_WIDTH;
+        let mut next=[player.x+delta[0],player.y+delta[1]];
+        // Prepare only admissible pairs before mutating proposals; an invalid
+        // harness proposal cannot leave half of the contact pass applied.
+        let mut pairs=Vec::new();
+        for (index,z) in zombies.iter().enumerate() {
+            if ![z.x,z.y,z.heading].into_iter().all(f32::is_finite) {
+                return Err("non-finite harness zombie position".into());
+            }
+            if (player.z-z.z as f32).abs()>0.3 {continue;}
+            let c=(z.x.floor() as i32,z.y.floor() as i32,z.z);
+            if c.2!=p.2 || c.0.abs_diff(p.0)>1 || c.1.abs_diff(p.1)>1 {continue;}
+            let Some(zs)=st.get_grid_square(c.0,c.1,c.2) else {continue;};
+            // The original checks isBlockedTo from each actor's own current
+            // square. Keep the asymmetric stair-top predicate.
+            let same=c==p;
+            let forward=same || !ps.is_blocked_to(zs,st);
+            let backward=same || !zs.is_blocked_to(ps,st);
+            if !forward && !backward {continue;}
+            // The existing isBlockedTo port lacks barricade-aware window/door
+            // checks. Refuse this exceptional edge rather than invent contact.
+            if !same && [ps,zs].into_iter().any(|sq|sq.objects.iter().any(|o|matches!(o.kind,ObjectKind::IsoBarricade(_)))) {continue;}
+            let Some(d)=z.pending_move else {return Err("harness zombie proposals must be prepared before separation".into());};
+            if !d.into_iter().all(f32::is_finite) {return Err("non-finite harness zombie proposal".into());}
+            let rank=if same {8}else{
+                (0..8).find(|&i|{
+                    let dir=IsoDirections::from_index(i);
+                    dir.dx()==c.0-p.0 && dir.dy()==c.1-p.1
+                }).unwrap_or(8)
+            };
+            pairs.push((rank,index,forward,backward,[z.x+d[0],z.y+d[1]]));
+        }
+        pairs.sort_by_key(|p|(p.0,p.1));
+        let mut contacts=Vec::new();
+        if pushable {
+            for &(_,index,forward,_,zn) in &pairs {
+                if !forward {continue;}
+                if let Some(distance)=character_separation_step(&mut next,zn,width) {
+                    let z=&zombies[index];
+                    contacts.push(CharacterContact{zombie_index:index,position:Mover{x:z.x,y:z.y,z:z.z as f32},
+                        heading:z.heading,distance});
+                }
+            }
+        }
+        // Run the reciprocal character pass against the updated player next,
+        // not a hard split of the first actor's correction. Original separation
+        // is sequential and each actor moves only one eighth of penetration.
+        for &(_,index,_,backward,mut zn) in &pairs {
+            if backward && character_separation_step(&mut zn,next,width).is_some() {
+                let z=&mut zombies[index];
+                z.pending_move=Some([zn[0]-z.x,zn[1]-z.y]);
+            }
+        }
+        // Preserve the supplied root-motion bits when there is no contact;
+        // converting through absolute coordinates loses tiny movement.
+        let delta=if contacts.is_empty(){delta}else{[next[0]-player.x,next[1]-player.y]};
+        Ok(CharacterSeparation{delta,contacts})
+    }
+}
+
+/// The two cardinally adjacent squares of a checked traversal. This is not
+/// global noclip: the original state ignores only crossings within this span.
+pub type TraversalSpan = ((i32, i32, i32), (i32, i32, i32));
+
+/// Resident window identity and expected state at the time of contextual selection.
+/// Sprite IDs are original tile-definition IDs, independent of local SpriteRef allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowTarget {
+    pub square: (i32, i32, i32),
+    pub object_index: usize,
+    pub span: TraversalSpan,
+    pub open: bool,
+    pub locked: bool,
+    pub perma_locked: bool,
+    /// IsoFlagType.exterior of the approach square, not the window owner.
+    pub exterior: bool,
+    pub smashed: bool,
+    pub glass_removed: bool,
+    pub health: i32,
+    /// Glass on the square opposite the actor (the original smash landing side).
+    pub floor_glass: Option<u8>,
+    pub curtain: Option<WindowCurtainTarget>,
+    pub barricade: Option<WindowBarricadeTarget>,
+    pub opposite_barricade: Option<WindowBarricadeTarget>,
+    pub north: bool,
+    closed_sprite_id: i32,
+    open_sprite_id: i32,
+    smashed_sprite_id: Option<i32>,
+    glass_removed_sprite_id: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowCurtainTarget {
+    pub square: (i32,i32,i32),
+    pub object_index: usize,
+    pub open: bool,
+    closed_sprite_id: i32,
+    open_sprite_id: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowBarricadeTarget {
+    pub square: (i32,i32,i32),
+    pub object_index: usize,
+    pub plank_health: [i32;4],
+}
+
+/// Exact resident floor-glass pickup target. IDs are original tile IDs,
+/// not process-local SpriteRefs; the object count guards index shifts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloorGlassTarget {
+    pub square: (i32,i32,i32),
+    pub object_index: usize,
+    pub variant: u8,
+    sprite_id: i32,
+    object_count: usize,
+}
+
+impl WindowBarricadeTarget {
+    pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
+    pub fn last_plank_health(&self) -> Option<i32> { self.plank_health.iter().rev().copied().find(|h|*h>0) }
+}
+
+impl WindowTarget {
+    /// Acknowledgement of the precise requested action, after the FIFO
+    /// authoritative snapshot has been accepted by the foreground scene.
+    pub fn mutation_observed(self,mutation:zomboid_engine::zombie::characters::player_window::WindowMutation,after:Self) -> bool {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        // Object indices of adjacent curtains can change when a barricade
+        // is inserted/removed before them. The window's own index is stable.
+        let mut expected=self;
+        match mutation {
+            M::Toggle{open} => {
+                if self.open==open || self.perma_locked || self.smashed {return false;}
+                expected.open=open;
+                expected.locked=false;
+            }
+            M::BreakLock => {
+                if self.perma_locked || !self.locked || !self.exterior || self.open {return false;}
+                expected.perma_locked=true;
+            }
+            M::Smash{floor_glass} => {
+                if self.smashed || self.open {return false;}
+                expected.smashed=true;
+                expected.health=0;
+                if floor_glass.is_some(){expected.floor_glass=floor_glass;}
+            }
+            M::RemoveGlass => {
+                if !self.smashed || self.glass_removed {return false;}
+                expected.glass_removed=true;
+            }
+            M::ToggleCurtain => {
+                let Some(mut c)=self.curtain else {return false;};
+                c.open=!c.open;
+                expected.curtain=Some(c);
+            }
+            M::AddSheet => {
+                if self.curtain.is_some() || !after.curtain.is_some_and(|c|c.square==self.span.0 && c.open) {return false;}
+                expected.curtain=after.curtain;
+            }
+            M::RemoveSheet => {
+                if self.curtain.is_none(){return false;}
+                expected.curtain=None;
+            }
+            M::Barricade{plank_health} => {
+                let mut health=self.barricade.map_or([0;4],|b|b.plank_health);
+                let Some(slot)=health.iter_mut().find(|h|**h<=0) else {return false;};
+                if plank_health<=0 {return false;}
+                *slot=plank_health;
+                let Some(b)=after.barricade else {return false;};
+                if b.square!=self.span.0 || b.plank_health!=health {return false;}
+                expected.barricade=Some(b);
+            }
+            M::Unbarricade => {
+                let Some(mut b)=self.barricade else {return false;};
+                let Some(slot)=b.plank_health.iter_mut().rev().find(|h|**h>0) else {return false;};
+                *slot=0;
+                expected.barricade=(b.num_planks()>0).then_some(b);
+            }
+        }
+        if let (Some(mut c),Some(observed))=(expected.curtain,after.curtain) {
+            c.object_index=observed.object_index;
+            expected.curtain=Some(c);
+        }
+        expected==after
+    }
+}
+
+fn window_runtime_sprite_names() -> impl Iterator<Item=String> {
+    (0..4).map(|i|format!("brokenglass_1_{i}"))
+        .chain((16..24).map(|i|format!("fixtures_windows_curtains_01_{i}")))
+        .chain((0..16).map(|i|format!("carpentry_01_{i}")))
+}
+
+fn curtain_type(dir:IsoDirections) -> zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType {
+    use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
+    match dir { IsoDirections::N=>T::curtainN,IsoDirections::S=>T::curtainS,
+        IsoDirections::W=>T::curtainW,IsoDirections::E=>T::curtainE,_=>T::MAX }
+}
+
+fn curtain_tile_index(dir:IsoDirections) -> i32 {
+    match dir { IsoDirections::W=>16,IsoDirections::E=>17,IsoDirections::N=>18,IsoDirections::S=>19,_=>unreachable!() }
+}
+
+fn plank_sprite_name(dir:IsoDirections,count:usize) -> String {
+    let base = match dir { IsoDirections::W=>8,IsoDirections::N=>9,IsoDirections::E=>0,IsoDirections::S=>1,_=>unreachable!() };
+    format!("carpentry_01_{}",base+(count-1)*2)
+}
+
+/// World mutations emitted by the corresponding original action events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowObjectMutation { Toggle, BreakLock, RemoveGlass }
+
+/// Resident ordinary door selected by the original contextual lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DoorTarget {
+    pub square: (i32,i32,i32),
+    pub object_index: usize,
+    pub open: bool,
+    pub north: bool,
+    pub direction: IsoDirections,
+    start: (i32,i32,i32),
+    closed_sprite_id: i32,
+    open_sprite_id: i32,
+}
+
+/// zombie.iso.objects.IsoDoor.getSpriteEdge: contextual door precedence.
+fn door_context_edge(st: &SceneState, o: &zomboid_engine::zombie::iso::iso_object::IsoObject, ignore_open: bool) -> Option<IsoDirections> {
+    use IsoDirections as D;
+    use IsoFlagType as F;
+    let ObjectKind::IsoDoor(d) = &o.kind else { return None; };
+    if d.open && !ignore_open {
+        let p = o.sprite.map(|s| &st.world.sprites.sprite(s).properties);
+        if p.is_some_and(|p| p.has_str(&st.world.alias, "GarageDoor")) {
+            return Some(if d.north { D::N } else { D::W });
+        }
+        if p.is_some_and(|p| p.has(F::attachedE)) { return Some(D::E); }
+        if p.is_some_and(|p| p.has(F::attachedS)) { return Some(D::S); }
+        return Some(if d.north { D::W } else { D::N });
+    }
+    Some(if d.north { D::N } else { D::W })
+}
+
+#[derive(Clone, Copy)]
+enum WindowContextEdge {
+    None,
+    Other,
+    Window { square: (i32, i32, i32), index: usize },
+    Door { square: (i32, i32, i32), index: usize },
+}
+
+/// zombie.characters.IsoPlayer.getContextDoorOrWindowOrWindowFrame and
+/// zombie.iso.IsoGridSquare.getDoorOrWindowOrWindowFrame: open door first,
+/// then reverse object order on the edge owner, then original-direction door fallback.
+fn window_context_edge(st: &SceneState, start: (i32,i32,i32), dir: IsoDirections) -> WindowContextEdge {
+    use IsoDirections as D;
+    use WindowContextEdge as C;
+    if !dir.is_cardinal() { return C::None; }
+    let end = (start.0.wrapping_add(dir.dx()), start.1.wrapping_add(dir.dy()), start.2);
+    let Some(a) = st.get_grid_square(start.0,start.1,start.2) else { return C::None; };
+    let Some(b) = st.get_grid_square(end.0,end.1,end.2) else { return C::None; };
+    let open_door = |sq: &IsoGridSquare, d| sq.objects.iter().position(|o| {
+        o.special && matches!(&o.kind, ObjectKind::IsoDoor(door) if door.open)
+            && door_context_edge(st,o,false) == Some(d)
+    });
+    if let Some(index) = open_door(a,dir) { return C::Door { square:start,index }; }
+    let from_owner = matches!(dir,D::N|D::W);
+    let owner = if from_owner { a } else { b };
+    let north = matches!(dir,D::N|D::S);
+    let edge = if north { D::N } else { D::W };
+    let ignore_open = from_owner || a.is_blocked_to(b,st);
+    for (index,o) in owner.objects.iter().enumerate().rev() {
+        match &o.kind {
+            ObjectKind::IsoWindow(w) if w.north == north =>
+                return C::Window { square:(owner.x,owner.y,owner.z), index },
+            ObjectKind::IsoWindowFrame { north:n } if *n == north => return C::Other,
+            ObjectKind::IsoDoor(_) if door_context_edge(st,o,ignore_open) == Some(edge) =>
+                return C::Door { square:(owner.x,owner.y,owner.z),index },
+            _ => {}
+        }
+    }
+    if let Some(index) = owner.objects.iter().position(|o| o.special && matches!(&o.kind,ObjectKind::IsoDoor(d) if d.north == north)) {
+        return C::Door { square:(owner.x,owner.y,owner.z),index };
+    }
+    if from_owner && !a.is_blocked_to(b,st) {
+        if let Some(index) = open_door(b,dir.rot180()) {
+            return C::Door { square:end,index };
+        }
+    }
+    C::None
+}
+
+/// zombie.iso.objects.IsoDoor.ToggleDoorActual/isDoorObstructed: admit only
+/// the ordinary unlocked, unobstructed single-door branch.
+fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
+                square:(i32,i32,i32),index:usize) -> std::result::Result<DoorTarget,String> {
+    use IsoFlagType as F;
+    let reject = |why:&str| format!("unsupported door {square:?} object {index}: {why}");
+    if st.stream.as_ref().is_some_and(|s|s.persist_worldgen) {
+        return Err(reject("persistent world generation is outside in-memory mutation scope"));
+    }
+    let end = (start.0.wrapping_add(dir.dx()),start.1.wrapping_add(dir.dy()),start.2);
+    if !dir.is_cardinal() || (square!=start && square!=end) { return Err(reject("not adjacent")); }
+    let owner = st.get_grid_square(square.0,square.1,square.2).ok_or_else(|| reject("owner not resident"))?;
+    let obj = owner.objects.get(index).ok_or_else(|| reject("stale object index"))?;
+    let ObjectKind::IsoDoor(d) = &obj.kind else { return Err(reject("not an IsoDoor")); };
+    if !obj.special || obj.save.is_some() || d.locked || d.locked_by_key {
+        return Err(reject("locked, save-backed or non-special door"));
+    }
+    let (Some(closed),Some(open)) = (d.closed_sprite,d.open_sprite) else { return Err(reject("missing sprite state")); };
+    let sm = &st.world.sprites;
+    let cs = sm.sprite(closed);
+    let os = sm.sprite(open);
+    if closed==open || cs.id==os.id || cs.name.is_none() || os.name.is_none()
+        || obj.sprite!=Some(if d.open { open } else { closed })
+    { return Err(reject("invalid open/closed sprite pair")); }
+    for s in [cs,os] {
+        let p = &s.properties;
+        if ["DoubleDoor","GarageDoor","forceLocked","CustomLock"].into_iter().any(|k| p.has_str(&st.world.alias,k))
+            || [F::HoppableN,F::HoppableW,F::TallHoppableN,F::TallHoppableW].into_iter().any(|f|p.has(f))
+        { return Err(reject("nonordinary or forced-lock door")); }
+    }
+    let opposite = if d.north { (square.0,square.1.wrapping_sub(1),square.2) }
+        else { (square.0.wrapping_sub(1),square.1,square.2) };
+    for p in [start,end,square,opposite] {
+        let sq = st.get_grid_square(p.0,p.1,p.2).ok_or_else(|| reject("adjacent square not resident"))?;
+        if sq.save.is_some() || !sq.has(F::solidfloor) || sq.get_floor(sm).is_none()
+            || sq.has_stairs() || sq.has_tree || sq.get_sloped_surface_direction(&st.world.alias).is_some()
+            || [F::solid,F::solidtrans,F::water,F::bed,F::climbSheetN,F::climbSheetS,F::climbSheetW,F::climbSheetE,
+                F::climbSheetTopN,F::climbSheetTopS,F::climbSheetTopW,F::climbSheetTopE].into_iter().any(|f|sq.has(f))
+        { return Err(reject("obstructed or unsupported square")); }
+        for o in &sq.objects {
+            if std::ptr::eq(o,obj) { continue; }
+            if o.save.is_some() || matches!(o.kind,ObjectKind::IsoDoor(_) | ObjectKind::IsoWindow(_) | ObjectKind::IsoWindowFrame {..} | ObjectKind::IsoCurtain(_))
+                || o.sprite.is_some_and(|s| sm.sprite(s).name.as_deref().unwrap_or_default().to_ascii_lowercase().contains("barricade"))
+            { return Err(reject("competing edge or unsupported saved object")); }
+        }
+        if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+            st,&st.world.alias,p.0 as f32+0.5,p.1 as f32+0.5,p.2 as f32,19)?
+        { return Err(reject("cannot stand at square centre")); }
+    }
+    Ok(DoorTarget { square,object_index:index,open:d.open,north:d.north,direction:dir,start,
+        closed_sprite_id:cs.id,open_sprite_id:os.id })
+}
+
+/// zombie.iso.objects.IsoWindow.canClimbThroughHelper: the original uses an
+/// offset of .3 on the owner side, .7 on the opposite side and stand flags 19.
+/// Restrict to ordinary windows over two clear, resident solid floors;
+/// locked and destroyed states remain visible to the contextual action layer.
+fn checked_window(st: &SceneState, start:(i32,i32,i32), dir:IsoDirections,
+                  square:(i32,i32,i32), index:usize) -> std::result::Result<WindowTarget,String> {
+    use IsoDirections as D;
+    use IsoFlagType as F;
+    let reject = |why:&str| format!("unsupported window {square:?} object {index}: {why}");
+    if st.stream.as_ref().is_some_and(|s|s.persist_worldgen) {
+        return Err(reject("persistent world generation is outside in-memory mutation scope"));
+    }
+    let end = (start.0.wrapping_add(dir.dx()),start.1.wrapping_add(dir.dy()),start.2);
+    let a = st.get_grid_square(start.0,start.1,start.2).ok_or_else(|| reject("start not resident"))?;
+    let b = st.get_grid_square(end.0,end.1,end.2).ok_or_else(|| reject("destination not resident"))?;
+    let owner = st.get_grid_square(square.0,square.1,square.2).ok_or_else(|| reject("owner not resident"))?;
+    let object = owner.objects.get(index).ok_or_else(|| reject("stale object index"))?;
+    let ObjectKind::IsoWindow(w) = &object.kind else { return Err(reject("not an IsoWindow")); };
+    let north = matches!(dir,D::N|D::S);
+    let expected_owner = if matches!(dir,D::N|D::W) { start } else { end };
+    if !dir.is_cardinal() || square != expected_owner || w.north != north {
+        return Err(reject("not the adjacent edge"));
+    }
+    if !object.special { return Err(reject("non-special window")); }
+    if object.save.is_some() { return Err(reject("save-backed window")); }
+    if w.glass_removed && !w.smashed { return Err(reject("glass removed from intact window")); }
+    let (Some(closed),Some(open)) = (w.closed_sprite,w.open_sprite) else { return Err(reject("missing sprite state")); };
+    let sm = &st.world.sprites;
+    let cs = sm.sprite(closed);
+    let os = sm.sprite(open);
+    if closed == open || cs.id == os.id || cs.name.is_none() || os.name.is_none()
+    { return Err(reject("invalid open/closed sprite pair")); }
+    let shown = if w.smashed {
+        if w.glass_removed { w.glass_removed_sprite } else { w.smashed_sprite }
+    } else { Some(if w.open { open } else { closed }) };
+    if shown.is_none() || object.sprite != shown {
+        return Err(reject("invalid displayed window sprite"));
+    }
+    let flag = if north { F::windowN } else { F::windowW };
+    if !cs.properties.has(flag) || !os.properties.has(flag) || !owner.has(flag)
+        || shown.is_some_and(|s|!sm.sprite(s).properties.has(flag) || sm.sprite(s).name.is_none())
+    {
+        return Err(reject("missing window edge flags"));
+    }
+    let forbidden = [F::water,F::solid,F::solidtrans,F::bed,F::FloorHeightOneThird,F::FloorHeightTwoThirds,
+        F::climbSheetN,F::climbSheetS,F::climbSheetW,F::climbSheetE,F::climbSheetTopN,F::climbSheetTopS,F::climbSheetTopW,F::climbSheetTopE,
+        F::makeWindowInvincible];
+    let mut curtains = [None,None];
+    let mut barricades = [None,None];
+    let mut floor_glass = None;
+    for (side,sq) in [a,b].into_iter().enumerate() {
+        if sq.save.is_some() { return Err(reject("save-backed square")); }
+        if !sq.has(F::solidfloor) || sq.get_floor(sm).is_none() { return Err(reject("no actual solid floor")); }
+        if sq.has_stairs() || sq.get_sloped_surface_direction(&st.world.alias).is_some() {
+            return Err(reject("stairs or slope"));
+        }
+        if let Some(flag) = forbidden.into_iter().find(|f| sq.has(*f)) {
+            return Err(reject(&format!("unsafe square flag {flag:?}")));
+        }
+        if let Some(room) = sq.room.and_then(|r| st.world.meta_grid.iso_rooms.get(r)) {
+            if let Some(building) = st.world.meta_grid.iso_buildings.get(room.building) {
+                if st.world.meta_grid.building(building.def).alarmed {
+                    return Err(reject("building alarm not ported"));
+                }
+            }
+        }
+        let face = if side==0 {dir} else {dir.rot180()};
+        for (oi,o) in sq.objects.iter().enumerate() {
+            if std::ptr::eq(o,object) { continue; }
+            let coords = (sq.x,sq.y,sq.z);
+            // These objects can belong to the window itself. Other edge objects
+            // and unknown/saved barricades still follow the original scope gates.
+            if let ObjectKind::IsoCurtain(c) = &o.kind {
+                if o.get_type(sm)==curtain_type(face) {
+                    let (Some(closed),Some(open)) = (c.closed_sprite,c.open_sprite) else {return Err(reject("missing curtain sprite pair"));};
+                    if !o.special || o.save.is_some() || c.north!=north || closed==open
+                        || o.sprite!=Some(if c.open {open} else {closed})
+                        || [closed,open].into_iter().any(|s|sm.sprite(s).tile_type!=curtain_type(face) || sm.sprite(s).name.is_none())
+                        || curtains[side].is_some()
+                    {return Err(reject("ambiguous or unsupported curtain"));}
+                    curtains[side]=Some(WindowCurtainTarget {square:coords,object_index:oi,open:c.open,
+                        closed_sprite_id:sm.sprite(closed).id,open_sprite_id:sm.sprite(open).id});
+                    continue;
+                }
+            }
+            if let ObjectKind::IsoBarricade(barricade) = &o.kind {
+                if !o.special || o.save.is_some() || barricade.direction!=face
+                    || barricade.num_planks()==0 || barricades[side].is_some()
+                    || o.sprite.and_then(|s|sm.sprite(s).name.as_deref())!=Some(plank_sprite_name(face,barricade.num_planks()).as_str())
+                {return Err(reject("unsupported or competing barricade"));}
+                barricades[side]=Some(WindowBarricadeTarget {square:coords,object_index:oi,plank_health:barricade.plank_health});
+                continue;
+            }
+            if o.special && matches!(o.kind,ObjectKind::IsoBrokenGlass) && o.save.is_none() {
+                if side==1 {
+                    let variant=o.sprite.and_then(|s|sm.sprite(s).name.as_deref())
+                        .and_then(|s|s.strip_prefix("brokenglass_1_")).and_then(|s|s.parse::<u8>().ok())
+                        .filter(|n|*n<4).ok_or_else(||reject("unknown floor glass sprite"))?;
+                    if floor_glass.replace(variant).is_some() {return Err(reject("duplicate floor glass"));}
+                }
+                continue;
+            }
+            // IsoWindow's constructor deliberately reroutes its host wall's
+            // collision, including an actual IsoWindowFrame created by CellLoader.
+            // The frame and the glass are one edge, not two competing traversals.
+            let host_frame = std::ptr::eq(sq,owner) && o.reroute_collide
+                && matches!(o.kind,ObjectKind::IsoWindowFrame { north:n } if n==north);
+            // Barricades and moved thumpables from saves are outside the current
+            // object model. Reject saved objects and any actual competing edge object.
+            if o.save.is_some() || (!host_frame && matches!(o.kind,ObjectKind::IsoWindowFrame {..}))
+                || matches!(o.kind,ObjectKind::IsoWindow(_) | ObjectKind::IsoDoor(_) | ObjectKind::IsoBrokenGlass) {
+                return Err(reject("competing edge, broken glass or unsupported saved object"));
+            }
+            if let Some(sprite) = o.sprite {
+                let p = &sm.sprite(sprite).properties;
+                let name = sm.sprite(sprite).name.as_deref().unwrap_or_default();
+                if name.to_ascii_lowercase().contains("barricade")
+                    || p.has(F::makeWindowInvincible) || p.has(F::HoppableN) || p.has(F::HoppableW)
+                    || p.has(F::TallHoppableN) || p.has(F::TallHoppableW)
+                { return Err(reject("barricade, invincible wall or fence")); }
+                // The map loader marks the actual wall hosting an IsoWindow as
+                // reroute_collide. Other independent walls on that edge are unsupported.
+                let on_owner = std::ptr::eq(sq,owner);
+                if on_owner && p.has(if north { F::collideN } else { F::collideW })
+                    && !o.reroute_collide
+                { return Err(reject("separate wall on window edge")); }
+            }
+        }
+        if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+            st,&st.world.alias,sq.x as f32+0.5,sq.y as f32+0.5,sq.z as f32,19)?
+        { return Err(reject("cannot stand at square centre")); }
+    }
+    let offset = if end == square { 0.3 } else { 0.7 };
+    let (dx,dy) = if north { (0.5,offset) } else { (offset,0.5) };
+    if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+        st,&st.world.alias,end.0 as f32+dx,end.1 as f32+dy,end.2 as f32,19)?
+    { return Err(reject("cannot stand at original landing point")); }
+    // HasCurtains prefers the geometrical opposite side, regardless of approach.
+    if curtains[0].is_some() && curtains[1].is_some() {
+        return Err(reject("multiple curtains on window outside bounded action scope"));
+    }
+    let curtain = if square==start {curtains[1].or(curtains[0])} else {curtains[0].or(curtains[1])};
+    Ok(WindowTarget { square,object_index:index,span:(start,end),open:w.open,
+        locked:w.locked,perma_locked:w.perma_locked,exterior:a.has(F::exterior),
+        smashed:w.smashed,glass_removed:w.glass_removed,north,health:w.health,floor_glass,
+        curtain,barricade:barricades[0],opposite_barricade:barricades[1],
+        closed_sprite_id:cs.id,open_sprite_id:os.id,
+        smashed_sprite_id:w.smashed_sprite.map(|s|sm.sprite(s).id),
+        glass_removed_sprite_id:w.glass_removed_sprite.map(|s|sm.sprite(s).id) })
+}
+
+// IsoPlayer.doContextHopOverFence: N/W edge owner is the current square;
+// S/E is the destination. Admission is intentionally narrower than Java's
+// complete contextual action system: only an ordinary, unambiguous low fence.
+fn low_fence_geometry(
+    grid: &impl GetSquare,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    start: (i32, i32, i32),
+    dir: IsoDirections,
+) -> std::result::Result<Option<TraversalSpan>, String> {
+    use IsoDirections as D;
+    use IsoFlagType as F;
+    use IsoObjectType as T;
+    if !dir.is_cardinal() { return Ok(None); }
+    let end = (start.0.wrapping_add(dir.dx()), start.1.wrapping_add(dir.dy()), start.2);
+    let Some(a) = grid.get_grid_square(start.0, start.1, start.2) else { return Ok(None); };
+    let Some(b) = grid.get_grid_square(end.0, end.1, end.2) else { return Ok(None); };
+    let owner = if matches!(dir, D::N | D::W) { a } else { b };
+    let north = matches!(dir, D::N | D::S);
+    let (hop, other_hop, collide, other_collide, other_trans) = if north {
+        (F::HoppableN, F::HoppableW, F::collideN, F::collideW, F::WallWTrans)
+    } else {
+        (F::HoppableW, F::HoppableN, F::collideW, F::collideN, F::WallNTrans)
+    };
+    let mut objects = owner.objects.iter().filter(|o| o.sprite.is_some_and(|s| sprites.sprite(s).properties.has(hop)));
+    let first = objects.next();
+    if first.is_none() && !owner.has(hop) { return Ok(None); }
+    let reject = |why: &str| Err(format!("unsupported low fence {start:?} {}: {why}", dir.name()));
+    let Some(fence) = first else { return reject("square Hoppable flag without an edge object"); };
+    if objects.next().is_some() || !owner.has(hop) || !owner.has(collide) {
+        return reject("multiple or overridden edge objects");
+    }
+    let Some(sprite) = fence.sprite else { return reject("missing fence sprite"); };
+    let sp = sprites.sprite(sprite);
+    let p = &sp.properties;
+    let forbidden = [F::TallHoppableN,F::TallHoppableW,F::CantClimb,F::climbSheetN,F::climbSheetS,F::climbSheetW,F::climbSheetE,
+        F::climbSheetTopN,F::climbSheetTopS,F::climbSheetTopW,F::climbSheetTopE,F::windowN,F::windowW,F::WindowN,F::WindowW,
+        F::doorN,F::doorW,F::DoorWallN,F::DoorWallW,F::WallN,F::WallW,F::WallNW,F::WallSE,F::solid,F::solidtrans,F::water];
+    // IsoWorld.LoadTileDefinitions also stores several edge names as alias
+    // properties, not flags. WallNTrans/WallWTrans alone are valid on a low
+    // fence; opaque walls, door frames and unbreakable windows are not.
+    let forbidden_props = |p: &zomboid_engine::zombie::core::properties::property_container::PropertyContainer| {
+        ["WallN","WallW","WallNW","WallNWTrans","DoorWallN","DoorWallW","DoorWallNTrans","DoorWallWTrans",
+            "UnbreakableWindowN","UnbreakableWindowW","UnbreakableWindowNW"]
+            .into_iter().any(|k| p.has_str(alias,k))
+    };
+    if !matches!(fence.kind, ObjectKind::IsoObject) || fence.special || fence.reroute_collide
+        || fence.save.as_ref().is_some_and(|s| s.sheet_rope_health.is_some() || s.moved_thumpable)
+        || p.has(other_hop) || p.has(other_collide) || p.has(other_trans)
+        || !p.has(collide) || forbidden.into_iter().any(|f| p.has(f)) || forbidden_props(p)
+        || !matches!(sp.tile_type, T::normal | T::wall | T::MAX)
+    {
+        return reject("not an ordinary single-direction low fence");
+    }
+    for sq in [a,b] {
+        if !sq.has(F::solidfloor) || sq.get_floor(sprites).is_none() || sq.has_stairs()
+            || sq.get_sloped_surface_direction(alias).is_some()
+            || [F::FloorHeightOneThird,F::FloorHeightTwoThirds,F::bed].into_iter().any(|f| sq.has(f))
+            || forbidden.into_iter().any(|f| sq.has(f)) || forbidden_props(&sq.properties)
+        {
+            return reject("non-clear floor, rope, tall fence, solid, wall, door or window");
+        }
+        // Check actual objects as well as the aggregate flags: open doors or
+        // overridden properties may not retain their original collision flag.
+        for object in &sq.objects {
+            if std::ptr::eq(object, fence) { continue; }
+            if matches!(object.kind, ObjectKind::IsoDoor(_) | ObjectKind::IsoWindow(_) | ObjectKind::IsoWindowFrame {..} | ObjectKind::IsoCurtain(_))
+                || object.save.as_ref().is_some_and(|s| s.sheet_rope_health.is_some() || s.moved_thumpable)
+            { return reject("competing door, window, curtain or rope object"); }
+            if let Some(s) = object.sprite {
+                let other = sprites.sprite(s);
+                let props = &other.properties;
+                if forbidden.into_iter().any(|f| props.has(f)) || forbidden_props(props) { return reject("conflicting object properties"); }
+                // Low fences on a different edge may be separate candidates.
+                // An ordinary wall is never the selected low fence.
+                let low = props.has(F::HoppableN) != props.has(F::HoppableW);
+                if (other.tile_type == T::wall || props.has(F::collideN) || props.has(F::collideW)
+                    || props.has(F::WallNTrans) || props.has(F::WallWTrans)) && !low
+                { return reject("separate wall/edge object"); }
+            }
+        }
+        // zombie.pathfind.LineClearCollideMain.canStandAtOld, flags 19
+        // (ignore doors + close to walls, original fence landing query).
+        if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(
+            grid, alias, sq.x as f32 + 0.5, sq.y as f32 + 0.5, sq.z as f32, 19)?
+        { return reject("cannot stand at tile centre"); }
+    }
+    Ok(Some((start,end)))
+}
+
+/// ClimbOverFenceState.isIgnoreCollide, inclusive bounds and same-level gate.
+fn traversal_ignores_collision(span: TraversalSpan, from: (i32,i32,i32), to: (i32,i32,i32)) -> bool {
+    let (a,b) = span;
+    if a.2 != b.2 || a.2 != from.2 || a.2 != to.2 { return false; }
+    // The supported traversal may only suppress the one admitted cardinal
+    // edge, even if a stale or malformed span reaches this collision layer.
+    if a.0.abs_diff(b.0).saturating_add(a.1.abs_diff(b.1)) != 1 { return false; }
+    let inside = |p: (i32,i32,i32)| {
+        (a.0.min(b.0)..=a.0.max(b.0)).contains(&p.0) &&
+        (a.1.min(b.1)..=a.1.max(b.1)).contains(&p.1)
+    };
+    inside(from) && inside(to)
+}
+
 /// Resolved world facts for the supported dry, unencumbered locomotion slice.
 /// Wet-ground, equipment, and bump events are supplied by their owning systems.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1647,6 +2342,19 @@ pub struct PlayerTerrain {
     pub natural_floor: bool,
     pub sand: bool,
     pub tree_slow_factor: Option<f32>,
+    /// IsoGameCharacter.isInTrees2(false), including bushes and hedges.
+    pub in_trees: bool,
+    /// IsoGameCharacter.isInTrees2(true), excludes small trees and bushes.
+    pub in_trees_no_bush: bool,
+}
+
+/// Current/feeler square vegetation contacts from getGlobalMovementMod.
+/// Rendering rustle and tree sounds are consumers of these world facts;
+/// they do not change the numerical movement modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VegetationContact {
+    pub current: Option<(i32,i32,i32)>,
+    pub feeler: Option<(i32,i32,i32)>,
 }
 
 /// zombie.iso.IsoGridSquare.hasNaturalFloor / hasSand: use the actual floor sprite, not the atlas name.
@@ -1659,6 +2367,784 @@ fn player_floor_flags(name: &str) -> (bool, bool) {
 }
 
 impl Scene {
+    /// zombie.characters.IsoPlayer.getContextDoorOrWindowOrWindowFrame:
+    /// resolve the actual adjacent ordinary window, if selected on this edge.
+    pub fn window_in_direction(&self, start:(i32,i32,i32), dir:IsoDirections) -> std::result::Result<Option<WindowTarget>,String> {
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        match window_context_edge(st,start,dir) {
+            WindowContextEdge::Window { square,index } => checked_window(st,start,dir,square,index).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// zombie.characters.IsoPlayer.doContext: same-priority window actions
+    /// retain the first front candidate, otherwise the first behind candidate.
+    /// Unsupported competing actions prevent a window from replacing them.
+    fn player_context_edge(&self,pos:Mover,dir:IsoDirections) -> std::result::Result<Option<((i32,i32,i32),IsoDirections,WindowContextEdge)>,String> {
+        use zomboid_engine::zombie::characters::player_context::context_direction_order;
+        use IsoFlagType as F;
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() || pos.z.fract()!=0.0 { return Ok(None); }
+        let start = (pos.x.floor() as i32,pos.y.floor() as i32,pos.z as i32);
+        let Some(current) = st.get_grid_square(start.0,start.1,start.2) else { return Ok(None); };
+        let adjacent = |d:IsoDirections| st.get_grid_square(start.0.wrapping_add(d.dx()),start.1.wrapping_add(d.dy()),start.2);
+        let Some(order) = context_direction_order(pos.x,pos.y,dir,|d| adjacent(d).is_some()) else { return Ok(None); };
+        let mut competing = false;
+        for (behind, dirs) in [(false,&order.front),(true,&order.behind)] {
+            for d in dirs.iter().copied() {
+                match window_context_edge(st,start,d) {
+                    WindowContextEdge::Other => competing = true,
+                    candidate @ (WindowContextEdge::Window {..} | WindowContextEdge::Door {..}) => {
+                        if competing {
+                            return Err("unsupported contextual action precedes door/window".into());
+                        }
+                        return Ok(Some((start,d,candidate)));
+                    }
+                    WindowContextEdge::None if !behind => {
+                        if let Some(next) = adjacent(d) {
+                            let north = matches!(d,IsoDirections::N|IsoDirections::S);
+                            let owner = if matches!(d,IsoDirections::N|IsoDirections::W) { current } else { next };
+                            competing |= owner.has(if north { F::HoppableN } else { F::HoppableW })
+                                || owner.has(if north { F::TallHoppableN } else { F::TallHoppableW });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn player_window_context(&self,pos:Mover,dir:IsoDirections) -> std::result::Result<Option<WindowTarget>,String> {
+        let Some((start,d,WindowContextEdge::Window {square,index})) = self.player_context_edge(pos,dir)? else { return Ok(None); };
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        checked_window(st,start,d,square,index).map(Some)
+    }
+
+    /// zombie.characters.IsoPlayer.doContextDoor: actual first contextual
+    /// candidate, with no distance-based search.
+    pub fn player_door_context(&self,pos:Mover,dir:IsoDirections) -> std::result::Result<Option<DoorTarget>,String> {
+        let Some((start,d,WindowContextEdge::Door {square,index})) = self.player_context_edge(pos,dir)? else { return Ok(None); };
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        checked_door(st,start,d,square,index).map(Some)
+    }
+
+    /// zombie.characters.IsoPlayer.getContextDoorOrWindowOrWindowFrame.
+    pub fn door_in_direction(&self,start:(i32,i32,i32),dir:IsoDirections) -> std::result::Result<Option<DoorTarget>,String> {
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        match window_context_edge(st,start,dir) {
+            WindowContextEdge::Door {square,index} => checked_door(st,start,dir,square,index).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Observe the same window after a queued animation event, allowing its
+    /// mutable state to change but rejecting a replaced or unsupported object.
+    pub fn observe_window(&self, target:WindowTarget) -> std::result::Result<WindowTarget,String> {
+        let (a,b) = target.span;
+        let dir = match (b.0.checked_sub(a.0),b.1.checked_sub(a.1),a.2==b.2) {
+            (Some(0),Some(-1),true) => IsoDirections::N,
+            (Some(0),Some(1),true) => IsoDirections::S,
+            (Some(-1),Some(0),true) => IsoDirections::W,
+            (Some(1),Some(0),true) => IsoDirections::E,
+            _ => return Err("invalid window traversal span".into()),
+        };
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        let current = checked_window(st,a,dir,target.square,target.object_index)?;
+        if current != (WindowTarget { open:current.open,locked:current.locked,perma_locked:current.perma_locked,
+            smashed:current.smashed,glass_removed:current.glass_removed,exterior:current.exterior,
+            health:current.health,floor_glass:current.floor_glass,curtain:current.curtain,barricade:current.barricade,opposite_barricade:current.opposite_barricade,..target }) {
+            return Err("stale window identity".into());
+        }
+        Ok(current)
+    }
+
+    fn revalidate_window(&self, target:WindowTarget) -> std::result::Result<(),String> {
+        if self.observe_window(target)? != target { return Err("stale window state".into()); }
+        Ok(())
+    }
+
+    /// zombie.iso.objects.IsoDoor.ToggleDoorActual: exact ordinary door mutation.
+    pub fn toggle_door(&mut self,target:DoorTarget) -> std::result::Result<(),String> {
+        self.toggle_door_target_unrebuilt(target)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Worker-side directional door mutation.
+    pub fn toggle_door_target_unrebuilt(&mut self,target:DoorTarget) -> std::result::Result<(),String> {
+        if self.door_in_direction(target.start,target.direction)? != Some(target) {
+            return Err("stale door identity or state".into());
+        }
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        let (x,y,z) = target.square;
+        let ci = st.chunk(x,y).ok_or("door chunk not resident")?;
+        let sq = st.chunks[ci].get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z).ok_or("door square not resident")?;
+        let obj = sq.objects.get_mut(target.object_index).ok_or("door object removed")?;
+        let ObjectKind::IsoDoor(d) = &mut obj.kind else { return Err("door object replaced".into()); };
+        d.locked = false;
+        d.locked_by_key = false;
+        d.open = !d.open;
+        obj.sprite = if d.open { d.open_sprite } else { d.closed_sprite };
+        sq.recalc_properties(&st.world.sprites);
+        let key = (x.div_euclid(8),y.div_euclid(8));
+        if let Some(stream) = st.stream.as_mut() { stream.dirty.insert(key); }
+        self.stream_touched.insert(key);
+        Ok(())
+    }
+
+    /// zombie.iso.objects.IsoWindow.canClimbThrough: intact open windows or
+    /// destroyed windows; injury decision is owned by the character controller.
+    pub fn window_climb_span(&self,target:WindowTarget) -> std::result::Result<TraversalSpan,String> {
+        self.revalidate_window(target)?;
+        if target.barricade.is_some() || target.opposite_barricade.is_some() {return Err("window is barricaded".into());}
+        if !target.open && !target.smashed { return Err("window is closed".into()); }
+        Ok(target.span)
+    }
+
+    /// zombie.iso.objects.IsoWindow.ToggleWindow: mutate the exact checked
+    /// object at the animation event, invalidate the resident presentation.
+    pub fn toggle_window(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.toggle_window_unrebuilt(target)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Worker-side mutation; stream_snapshot rebuilds this chunk and its neighbours.
+    pub fn toggle_window_unrebuilt(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.mutate_window_object_unrebuilt(target,WindowObjectMutation::Toggle)
+    }
+
+    /// Apply exactly the event's intended resulting state; never reinterpret a
+    /// duplicate success event as a toggle in the opposite direction.
+    pub fn mutate_window(&mut self,target:WindowTarget,
+        mutation:zomboid_engine::zombie::characters::player_window::WindowMutation) -> std::result::Result<(),String> {
+        self.mutate_window_unrebuilt(target,mutation)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn mutate_window_unrebuilt(&mut self,target:WindowTarget,
+        mutation:zomboid_engine::zombie::characters::player_window::WindowMutation) -> std::result::Result<(),String> {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation;
+        match mutation {
+            WindowMutation::Toggle {open} => {
+                if target.open==open { return Err("window success event does not change expected open state".into()); }
+                self.toggle_window_unrebuilt(target)
+            }
+            WindowMutation::BreakLock => self.break_window_lock_unrebuilt(target),
+            WindowMutation::Smash {floor_glass} => self.smash_window_unrebuilt(target,floor_glass),
+            WindowMutation::RemoveGlass => self.remove_window_glass_unrebuilt(target),
+            WindowMutation::ToggleCurtain => self.mutate_window_curtain_unrebuilt(target,0),
+            WindowMutation::AddSheet => self.mutate_window_curtain_unrebuilt(target,1),
+            WindowMutation::RemoveSheet => self.mutate_window_curtain_unrebuilt(target,2),
+            WindowMutation::Barricade {plank_health} => self.mutate_window_barricade_unrebuilt(target,Some(plank_health)),
+            WindowMutation::Unbarricade => self.mutate_window_barricade_unrebuilt(target,None),
+        }
+    }
+
+    /// Read-only action preflight. Timed-action callers must also retain the
+    /// expected target and validate inventory, tools, and actor state themselves.
+    pub fn validate_window_mutation(&self,target:WindowTarget,
+        mutation:zomboid_engine::zombie::characters::player_window::WindowMutation) -> std::result::Result<(),String> {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        self.revalidate_window(target)?;
+        let side=target.span.0;
+        let dir=if target.square==side {if target.north {IsoDirections::N}else{IsoDirections::W}}
+            else {if target.north {IsoDirections::S}else{IsoDirections::E}};
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let sm=&st.world.sprites;
+        match mutation {
+            M::Toggle{open} if target.open!=open && !target.smashed && !target.perma_locked && target.health>0 && target.barricade.is_none()=>Ok(()),
+            M::BreakLock if !target.perma_locked && target.locked && target.exterior && !target.open
+                && !target.smashed && target.barricade.is_none()=>Ok(()),
+            M::Smash{floor_glass} => {
+                let spawn=self.window_smash_spawns_glass(target)?;
+                if spawn==floor_glass.is_some() && floor_glass.is_none_or(|i|i<4) {Ok(())}
+                else {Err("smash event glass variant disagrees with original debris preflight".into())}
+            }
+            M::RemoveGlass if target.smashed && !target.glass_removed => {
+                let sprite=target.glass_removed_sprite_id.and_then(|id|sm.get_sprite_by_id(id)).ok_or("missing glass-removed sprite")?;
+                if sm.sprite(sprite).name.is_none() || !sm.sprite(sprite).properties.has(if target.north {IsoFlagType::windowN}else{IsoFlagType::windowW}) {
+                    Err("invalid glass-removed sprite".into())
+                } else {Ok(())}
+            }
+            M::ToggleCurtain if target.curtain.is_some_and(|c|c.square==side)=>Ok(()),
+            M::RemoveSheet if target.curtain.is_some_and(|c|c.square==side && (side!=target.square || c.object_index>target.object_index))=>Ok(()),
+            M::AddSheet if target.curtain.is_none()=>{
+                let base=curtain_tile_index(dir);
+                if [base,base+4].into_iter().all(|i|sm.named_map.get(&format!("fixtures_windows_curtains_01_{i}"))
+                    .is_some_and(|s|sm.sprite(*s).tile_type==curtain_type(dir))) {Ok(())}
+                else {Err("missing original sheet sprites".into())}
+            }
+            M::Barricade{plank_health} if (1..=i16::MAX as i32).contains(&plank_health)=>{
+                let count=target.barricade.map_or(0,|b|b.num_planks());
+                if count<4 && sm.named_map.contains_key(&plank_sprite_name(dir,count+1)) {Ok(())}
+                else {Err("full barricade or missing original plank sprite".into())}
+            }
+            M::Unbarricade=>{
+                let b=target.barricade.ok_or("no character-side barricade")?;
+                let count=b.num_planks();
+                if count==1 && (side!=target.square || b.object_index>target.object_index)
+                    || count>1 && sm.named_map.contains_key(&plank_sprite_name(dir,count-1)) {Ok(())}
+                else {Err("invalid removal or missing original plank sprite".into())}
+            }
+            _=>Err("window action is unsupported in current state".into()),
+        }
+    }
+
+    /// Record a modified square in both the native state and streamer cache.
+    fn touch_window_square(&mut self,coords:(i32,i32,i32)) {
+        let key = (coords.0.div_euclid(8),coords.1.div_euclid(8));
+        if let Some(stream) = self.state.as_mut().and_then(|st|st.stream.as_mut()) {
+            stream.dirty.insert(key);
+        }
+        self.stream_touched.insert(key);
+    }
+
+    /// IsoWindow.WeaponHit(owner,null) -> damage(100,owner).
+    /// The player action separately applies the original hand injury.
+    fn window_smash_plan(&self,target:WindowTarget) -> std::result::Result<(SpriteRef,Vec<usize>,bool),String> {
+        self.revalidate_window(target)?;
+        if target.open || target.smashed || target.health<=0 || target.health>100
+            || target.barricade.is_some() || target.opposite_barricade.is_some() {
+            return Err("smash requires an intact closed ordinary unbarricaded window".into());
+        }
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        let owner = target.square;
+        let debris_square = target.span.1; // addBrokenGlass(owner): opposite the actor.
+        let (smashed,remove_indices,add_debris) = {
+            let sm = &st.world.sprites;
+            let sq = st.get_grid_square(owner.0,owner.1,owner.2).ok_or("window square not resident")?;
+            let obj = &sq.objects[target.object_index];
+            let ObjectKind::IsoWindow(w)=&obj.kind else {return Err("window replaced".into());};
+            let smashed=w.smashed_sprite.ok_or("missing smashed sprite")?;
+            let removed=w.glass_removed_sprite.ok_or("missing glass-removed sprite")?;
+            if [smashed,removed].into_iter().any(|s| sm.sprite(s).name.as_ref().is_none()
+                || !sm.sprite(s).properties.has(if target.north {IsoFlagType::windowN} else {IsoFlagType::windowW}))
+            {return Err("invalid damaged window sprites".into());}
+            // IsoGridSquare.removeGlassAttachments: same square only.
+            let indices:Vec<_>=sq.objects.iter().enumerate().filter_map(|(i,o)|{
+                if i==target.object_index {return None;}
+                let s=sm.sprite(o.sprite?);
+                let p=&s.properties;
+                let alias=&st.world.alias;
+                let attached=p.has_str(alias,"AttachedToGlass");
+                let wall_object=p.has_str(alias,"IsMoveAble")
+                    && (p.has_str(alias,"IsHigh") || p.get(alias,"MoveType")==Some("WallObject"));
+                let facing=p.get(alias,"Facing");
+                let light=matches!(o.kind,ObjectKind::IsoLightSwitch) && wall_object
+                    && if target.north {matches!(facing,Some("N"|"S"))} else {matches!(facing,Some("W"|"E"))};
+                (attached||light).then_some(i)
+            }).collect();
+            // This slice uses original square/object indices as stable handles.
+            // Do not silently retarget a pending action if removal would shift it.
+            if indices.iter().any(|i|*i<target.object_index) {
+                return Err("glass attachment removal would shift the window identity".into());
+            }
+            let dest=st.get_grid_square(debris_square.0,debris_square.1,debris_square.2).ok_or("debris square not resident")?;
+            let add=dest.is_free(false,false) && !dest.objects.iter().any(|o|o.special && matches!(o.kind,ObjectKind::IsoBrokenGlass));
+            if add && (0..4).any(|i|!sm.named_map.contains_key(&format!("brokenglass_1_{i}"))) {
+                return Err("missing original broken glass sprites".into());
+            }
+            (smashed,indices,add)
+        };
+        Ok((smashed,remove_indices,add_debris))
+    }
+
+    /// Exact preflight for the conditional IsoBrokenGlass constructor Rand.Next(4).
+    pub fn window_smash_spawns_glass(&self,target:WindowTarget) -> std::result::Result<bool,String> {
+        self.window_smash_plan(target).map(|(_,_,spawn)|spawn)
+    }
+
+    pub fn smash_window_unrebuilt(&mut self,target:WindowTarget,floor_glass:Option<u8>) -> std::result::Result<(),String> {
+        let (smashed,remove_indices,add_debris)=self.window_smash_plan(target)?;
+        if add_debris!=floor_glass.is_some() || floor_glass.is_some_and(|i|i>=4) {
+            return Err("smash event glass variant disagrees with original debris preflight".into());
+        }
+        let st=self.state.as_mut().ok_or("player world unavailable")?;
+        let owner=target.square;
+        let debris_square=target.span.1;
+        let debris_sprite=floor_glass.map(|i|st.world.sprites.named_map[&format!("brokenglass_1_{i}")]);
+        {
+            let ci=st.chunk(owner.0,owner.1).ok_or("window chunk not resident")?;
+            let sq=st.chunks[ci].get_grid_square_mut(owner.0.rem_euclid(8),owner.1.rem_euclid(8),owner.2).ok_or("window square not resident")?;
+            let obj=&mut sq.objects[target.object_index];
+            let ObjectKind::IsoWindow(w)=&mut obj.kind else {return Err("window replaced".into());};
+            w.health=0;
+            w.smashed=true;
+            obj.sprite=Some(smashed);
+            if let Some(attachments)=obj.attached_anim_sprite.as_mut() {
+                attachments.retain(|s|!st.world.sprites.sprite(*s).properties.has_str(&st.world.alias,"AttachedToGlass"));
+            }
+            for index in remove_indices.into_iter().rev() {sq.objects.remove(index);}
+            sq.recalc_properties(&st.world.sprites);
+        }
+        if let Some(sprite)=debris_sprite {
+            let ci=st.chunk(debris_square.0,debris_square.1).ok_or("debris chunk not resident")?;
+            let sq=st.chunks[ci].get_grid_square_mut(debris_square.0.rem_euclid(8),debris_square.1.rem_euclid(8),debris_square.2).ok_or("debris square not resident")?;
+            let mut glass=zomboid_engine::zombie::iso::iso_object::IsoObject::new(ObjectKind::IsoBrokenGlass,Some(sprite));
+            glass.special=true;
+            sq.objects.push(glass);
+            sq.recalc_properties(&st.world.sprites);
+        }
+        self.touch_window_square(owner);
+        if add_debris {self.touch_window_square(debris_square);}
+        Ok(())
+    }
+
+    fn mutate_window_curtain_unrebuilt(&mut self,target:WindowTarget,action:u8) -> std::result::Result<(),String> {
+        use zomboid_engine::zombie::iso::iso_object::{IsoObject,IsoCurtain};
+        self.revalidate_window(target)?;
+        let side=target.span.0;
+        let dir=if target.square==side {if target.north {IsoDirections::N}else{IsoDirections::W}}
+            else {if target.north {IsoDirections::S}else{IsoDirections::E}};
+        let st=self.state.as_mut().ok_or("player world unavailable")?;
+        let ci=st.chunk(side.0,side.1).ok_or("curtain chunk not resident")?;
+        let sq=st.chunks[ci].get_grid_square_mut(side.0.rem_euclid(8),side.1.rem_euclid(8),side.2).ok_or("curtain square not resident")?;
+        match action {
+            1 => {
+                if target.curtain.is_some() {return Err("window already has a curtain".into());}
+                // IsoWindow.addSheet(chr): side of the actor; new sheet starts open.
+                let base=curtain_tile_index(dir);
+                let sprite=|index|st.world.sprites.named_map.get(&format!("fixtures_windows_curtains_01_{index}")).copied()
+                    .ok_or("missing original sheet sprite");
+                let (closed,open)=(sprite(base)?,sprite(base+4)?);
+                if [closed,open].into_iter().any(|s|st.world.sprites.sprite(s).tile_type!=curtain_type(dir)) {
+                    return Err("invalid sheet sprite direction".into());
+                }
+                let mut obj=IsoObject::new(ObjectKind::IsoCurtain(IsoCurtain{north:target.north,open:true,
+                    closed_sprite:Some(closed),open_sprite:Some(open)}),Some(open));
+                obj.special=true;
+                obj.outline_on_mouseover=true;
+                sq.objects.push(obj);
+            }
+            0|2 => {
+                let curtain=target.curtain.ok_or("window has no curtain")?;
+                if curtain.square!=side {return Err("curtain is on the opposite side of the window".into());}
+                if action==0 {
+                    let obj=&mut sq.objects[curtain.object_index];
+                    let ObjectKind::IsoCurtain(c)=&mut obj.kind else {return Err("curtain replaced".into());};
+                    c.open=!c.open;
+                    obj.sprite=if c.open {c.open_sprite}else{c.closed_sprite};
+                } else {
+                    if side==target.square && curtain.object_index<target.object_index {
+                        return Err("curtain removal would shift the window identity".into());
+                    }
+                    sq.objects.remove(curtain.object_index);
+                }
+            }
+            _=>return Err("invalid curtain mutation".into()),
+        }
+        sq.recalc_properties(&st.world.sprites);
+        self.touch_window_square(side);
+        Ok(())
+    }
+
+    fn mutate_window_barricade_unrebuilt(&mut self,target:WindowTarget,health:Option<i32>) -> std::result::Result<(),String> {
+        use zomboid_engine::zombie::iso::iso_object::{IsoObject,IsoBarricade};
+        self.revalidate_window(target)?;
+        let side=target.span.0;
+        let dir=if target.square==side {if target.north {IsoDirections::N}else{IsoDirections::W}}
+            else {if target.north {IsoDirections::S}else{IsoDirections::E}};
+        let mut planks=target.barricade.map_or([0;4],|b|b.plank_health);
+        match health {
+            Some(health) if health>0 && health<=i16::MAX as i32 => {
+                let slot=planks.iter_mut().find(|h|**h<=0).ok_or("wood barricade already has four planks")?;
+                *slot=health;
+            }
+            Some(_)=>return Err("invalid original plank health".into()),
+            None=>{*planks.iter_mut().rev().find(|h|**h>0).ok_or("no character-side plank to remove")?=0;}
+        }
+        let count=planks.iter().filter(|h|**h>0).count();
+        let st=self.state.as_mut().ok_or("player world unavailable")?;
+        let sprite=if count>0 {Some(*st.world.sprites.named_map.get(&plank_sprite_name(dir,count)).ok_or("missing original barricade sprite")?)}else{None};
+        let ci=st.chunk(side.0,side.1).ok_or("barricade chunk not resident")?;
+        let sq=st.chunks[ci].get_grid_square_mut(side.0.rem_euclid(8),side.1.rem_euclid(8),side.2).ok_or("barricade square not resident")?;
+        if let Some(old)=target.barricade {
+            if count==0 {
+                if side==target.square && old.object_index<target.object_index {return Err("barricade removal would shift the window identity".into());}
+                sq.objects.remove(old.object_index);
+            } else {
+                let obj=&mut sq.objects[old.object_index];
+                let ObjectKind::IsoBarricade(b)=&mut obj.kind else {return Err("barricade replaced".into());};
+                b.plank_health=planks;
+                obj.sprite=sprite;
+            }
+        } else {
+            let mut obj=IsoObject::new(ObjectKind::IsoBarricade(IsoBarricade{direction:dir,plank_health:planks}),sprite);
+            obj.special=true;
+            // IsoBarricade.getNewBarricadeIndex: after owner window, or
+            // before matching opposite curtain, otherwise after floor.
+            let index=if side==target.square {target.object_index+1}
+                else if let Some(c)=target.curtain.filter(|c|c.square==side){c.object_index}
+                else {sq.objects.iter().rposition(|o|o.has_property(&st.world.sprites,IsoFlagType::solidfloor)).map_or(sq.objects.len(),|i|i+1)};
+            sq.objects.insert(index,obj);
+        }
+        sq.recalc_properties(&st.world.sprites);
+        self.touch_window_square(side);
+        Ok(())
+    }
+
+    /// OpenWindowState.onAttemptFinished: BreakLockOnWindow jams the window
+    /// permanently. It does not clear locked or change the sprite/open state.
+    pub fn break_window_lock(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.break_window_lock_unrebuilt(target)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn break_window_lock_unrebuilt(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.mutate_window_object_unrebuilt(target,WindowObjectMutation::BreakLock)
+    }
+
+    /// ISRemoveBrokenGlass.complete -> IsoWindow.removeBrokenGlass:
+    /// clear glass at successful timed-action completion, not at its start.
+    pub fn remove_window_glass(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.remove_window_glass_unrebuilt(target)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn remove_window_glass_unrebuilt(&mut self,target:WindowTarget) -> std::result::Result<(),String> {
+        self.mutate_window_object_unrebuilt(target,WindowObjectMutation::RemoveGlass)
+    }
+
+    fn mutate_window_object_unrebuilt(&mut self,target:WindowTarget,mutation:WindowObjectMutation) -> std::result::Result<(),String> {
+        self.revalidate_window(target)?;
+        match mutation {
+            WindowObjectMutation::Toggle if target.perma_locked || target.smashed =>
+                return Err("cannot toggle permanently locked or destroyed window".into()),
+            WindowObjectMutation::Toggle if target.barricade.is_some() =>
+                return Err("character-side barricade blocks window toggle".into()),
+            WindowObjectMutation::BreakLock if target.perma_locked || !target.locked || !target.exterior || target.open || target.smashed =>
+                return Err("lock break requires a closed, exterior-facing locked intact window".into()),
+            WindowObjectMutation::BreakLock if target.barricade.is_some() =>
+                return Err("character-side barricade blocks window attempt".into()),
+            WindowObjectMutation::RemoveGlass if !target.smashed || target.glass_removed =>
+                return Err("glass removal requires a smashed window with remaining glass".into()),
+            _ => {}
+        }
+        let st = self.state.as_mut().ok_or("player world unavailable")?;
+        let (x,y,z) = target.square;
+        let ci = st.chunk(x,y).ok_or("window chunk not resident")?;
+        let sq = st.chunks[ci].get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z).ok_or("window square not resident")?;
+        let obj = sq.objects.get_mut(target.object_index).ok_or("window object removed")?;
+        let ObjectKind::IsoWindow(w) = &mut obj.kind else { return Err("window object replaced".into()); };
+        match mutation {
+            WindowObjectMutation::Toggle => {
+                // ToggleWindow itself does not check locked: the animation's
+                // outcome already decided success, including interior unlock.
+                w.locked = false;
+                w.open = !w.open;
+                obj.sprite = if w.open { w.open_sprite } else { w.closed_sprite };
+            }
+            WindowObjectMutation::BreakLock => w.perma_locked = true,
+            WindowObjectMutation::RemoveGlass => {
+                let sprite = w.glass_removed_sprite.ok_or("missing glass-removed sprite")?;
+                let def = st.world.sprites.sprite(sprite);
+                if def.name.is_none() || !def.properties.has(if w.north { IsoFlagType::windowN } else { IsoFlagType::windowW }) {
+                    return Err("invalid glass-removed sprite".into());
+                }
+                w.glass_removed = true;
+                obj.sprite = Some(sprite);
+            }
+        }
+        sq.recalc_properties(&st.world.sprites);
+        let key = (x.div_euclid(8),y.div_euclid(8));
+        if let Some(stream) = st.stream.as_mut() { stream.dirty.insert(key); }
+        self.stream_touched.insert(key);
+        Ok(())
+    }
+
+    /// Deterministic real map fixture search for an ordinary window.
+    pub fn find_window_fixture(&self) -> Option<(Mover,IsoDirections,WindowTarget)> {
+        self.find_window_fixture_matching(|t|!t.locked && !t.perma_locked && !t.smashed
+            && t.barricade.is_none() && t.opposite_barricade.is_none())
+    }
+
+    /// Fixture for the complete ordinary smash/sheet/wooden barricade trace.
+    pub fn find_window_aux_fixture(&self) -> Option<(Mover,IsoDirections,WindowTarget)> {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        self.find_window_fixture_matching(|t| !t.open && !t.smashed && t.curtain.is_none()
+            && t.barricade.is_none() && t.opposite_barricade.is_none()
+            && self.window_smash_spawns_glass(t).is_ok()
+            && self.validate_window_mutation(t,M::AddSheet).is_ok()
+            && self.validate_window_mutation(t,M::Barricade{plank_health:1000}).is_ok())
+    }
+
+    /// IsoGridSquare.getBrokenGlass: inspect specialObjects, not all objects.
+    /// Includes saved glass for the footwear injury rule; no mutation here.
+    pub fn has_floor_glass(&self,coords:(i32,i32,i32)) -> bool {
+        self.state.as_ref().and_then(|st|st.get_grid_square(coords.0,coords.1,coords.2))
+            .is_some_and(|sq|sq.objects.iter().any(|o|o.special && matches!(o.kind,ObjectKind::IsoBrokenGlass)))
+    }
+
+    /// World-side portion of ISPickupBrokenGlass / ISMoveableSpriteProps:
+    /// only a unique, ordinary unsaved original floor-glass object.
+    /// Reach, action timing, actual Moveable creation and hand injuries are
+    /// caller responsibilities. Never use this as an independent live pickup.
+    pub fn floor_glass_target(&self,coords:(i32,i32,i32)) -> std::result::Result<Option<FloorGlassTarget>,String> {
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let sq=st.get_grid_square(coords.0,coords.1,coords.2).ok_or("floor glass square not resident")?;
+        let mut candidates=sq.objects.iter().enumerate().filter(|(_,o)|o.special && matches!(o.kind,ObjectKind::IsoBrokenGlass));
+        let Some((index,obj))=candidates.next() else {return Ok(None);};
+        if candidates.next().is_some() {return Err("ambiguous multiple floor glass objects".into());}
+        if st.stream.as_ref().is_some_and(|s|s.persist_worldgen) || sq.save.is_some() || obj.save.is_some() {
+            return Err("persistent or save-backed floor glass pickup not ported".into());
+        }
+        // All existing world actions identify objects by square and index.
+        // Original runtime debris is appended. Reject a removal that would
+        // shift any subsequent object's identity until stable IDs are ported.
+        if index+1!=sq.objects.len() {return Err("floor glass removal would shift another object identity".into());}
+        if obj.attached_anim_sprite.as_ref().is_some_and(|a|!a.is_empty()) {
+            return Err("floor glass with attached objects is outside pickup scope".into());
+        }
+        let sm=&st.world.sprites;
+        let sprite=obj.sprite.ok_or("floor glass has no sprite")?;
+        let s=sm.sprite(sprite);
+        let variant=(0u8..4).find(|v|s.name.as_deref()==Some(format!("brokenglass_1_{v}").as_str()))
+            .ok_or("not an original floor glass sprite")?;
+        let p=&s.properties;
+        let alias=&st.world.alias;
+        // ISMoveableTools.isObjectMoveable and ISMoveableSpriteProps.new.
+        if !p.has_str(alias,"IsMoveAble") || p.get(alias,"CustomItem")!=Some("Base.BrokenGlass")
+            || p.get(alias,"IsoType")!=Some("IsoBrokenGlass") || p.get(alias,"MoveType")!=Some("FloorRug")
+            || p.has_str(alias,"PickUpTool") || s.sprite_grid.is_some()
+        {return Err("unsupported original floor glass moveable properties".into());}
+        if sm.named_map.get(s.name.as_deref().unwrap())!=Some(&sprite) || sm.get_sprite_by_id(s.id)!=Some(sprite) {
+            return Err("floor glass sprite identity is not registered".into());
+        }
+        // findOnSquare searches by sprite name; avoid an ambiguous sprite
+        // match rather than deleting a different object.
+        if sq.objects.iter().enumerate().any(|(i,o)|i!=index &&
+            (matches!(o.kind,ObjectKind::IsoBrokenGlass) || o.sprite==Some(sprite)
+                || o.attached_anim_sprite.as_ref().is_some_and(|a|a.contains(&sprite))))
+        {return Err("ambiguous floor glass sprite on square".into());}
+        Ok(Some(FloorGlassTarget {square:coords,object_index:index,variant,sprite_id:s.id,object_count:sq.objects.len()}))
+    }
+
+    /// Revalidate exactly the selected object before the completion mutation.
+    pub fn validate_floor_glass_pickup(&self,target:FloorGlassTarget) -> std::result::Result<(),String> {
+        if self.floor_glass_target(target.square)?!=Some(target) {return Err("stale floor glass target".into());}
+        Ok(())
+    }
+
+    /// Already-adjacent branch of luautils.walkAdj and IsoGridSquare.canReachTo.
+    /// Supports same-square and unobstructed cardinal, same-level reach.
+    /// No pathfinding, diagonal reach, wall-square redirection or stair actions.
+    pub fn floor_glass_pickup_context(&self,pos:Mover,target:FloorGlassTarget) -> std::result::Result<(),String> {
+        use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
+        self.validate_floor_glass_pickup(target)?;
+        if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite()
+            || pos.z!=target.square.2 as f32 {
+            return Err("floor glass pickup requires a finite same-level position".into());
+        }
+        let (x,y,z)=target.square;
+        let from=(pos.x.floor() as i32,pos.y.floor() as i32,z);
+        let dx=x.abs_diff(from.0);
+        let dy=y.abs_diff(from.1);
+        let same_square=dx==0 && dy==0;
+        if !(same_square||(dx==1 && dy==0)||(dx==0 && dy==1))
+            || (x as f32+0.5-pos.x).abs()>1.6 || (y as f32+0.5-pos.y).abs()>1.6 {
+            return Err("floor glass pickup requires same-square or cardinal adjacency within original walkAdj bounds".into());
+        }
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let a=st.get_grid_square(from.0,from.1,z).ok_or("actor square not resident")?;
+        let b=st.get_grid_square(x,y,z).ok_or("floor glass square not resident")?;
+        let sm=&st.world.sprites;
+        // Original getCorrectSquareForWall would redirect the target to a
+        // different square. That path requires walk-to support, not this API.
+        if (b.has(F::collideW) && pos.x<x as f32)||(b.has(F::collideN) && pos.y<y as f32) {
+            return Err("floor glass pickup requires unsupported wall-square redirection".into());
+        }
+        // Conservative ordinary-world admission applies to both branches.
+        // No unsupported save-backed objects, stairs/slopes or solid floors
+        // obstructed by furniture. These are scope limits, not canReachTo.
+        for sq in [a,b] {
+            if sq.save.is_some() || sq.objects.iter().any(|o|o.save.is_some() || matches!(o.kind,ObjectKind::IsoBarricade(_)))
+                || !sq.has(F::solidfloor) || sq.get_floor(sm).is_none()
+                || sq.has_stairs() || sq.get_sloped_surface_direction(&st.world.alias).is_some()
+                || [F::solid,F::solidtrans,F::water,F::bed,F::FloorHeightOneThird,F::FloorHeightTwoThirds].into_iter().any(|f|sq.has(f))
+            {return Err("floor glass reach requires ordinary unobstructed floor squares".into());}
+        }
+        // IsoGridSquare.canReachTo returns true immediately when other==this.
+        // No edge is crossed; walls on this square's boundaries do not block
+        // picking up glass on the square the actor already occupies.
+        if same_square {return Ok(());}
+        // canReachTo: blocked window/door, directional wall excluding
+        // DoorWallN/W and WallSE, stair-top and aggregate isWallTo checks.
+        if a.is_blocked_to(b,st) {
+            return Err("floor glass reach blocked by original wall, door, window or stairs".into());
+        }
+        let north=dy==1;
+        let edge=if (north && from.1>y)||(!north && from.0>x) {a}else{b};
+        let door_wall=if north {F::DoorWallN}else{F::DoorWallW};
+        let wall=if north {F::WallN}else{F::WallW};
+        if edge.objects.iter().any(|o|o.sprite.is_some_and(|r|{
+            let s=sm.sprite(r);
+            !o.is_wall_se(sm) && !s.properties.has(door_wall)
+                && ((if north {s.cut_n}else{s.cut_w}) || s.properties.has(wall))
+        })) {
+            return Err("floor glass reach blocked by directional wall object".into());
+        }
+        // Conservative scope: do not reach across even open windows/frames.
+        if a.is_window_to(b,st) || a.test_collide_special_objects(&st.world.alias,Some(b),st).is_some()
+            || a.calculate_collide(&st.world.alias,Some(b),false,false,false,false,st)
+        {return Err("floor glass reach crosses an obstructed edge".into());}
+        Ok(())
+    }
+
+    /// Only the scene side of a completed pickup. No item reward or injury
+    /// is produced here; the caller must coordinate those before using it.
+    pub fn pickup_floor_glass(&mut self,target:FloorGlassTarget) -> std::result::Result<(),String> {
+        self.pickup_floor_glass_unrebuilt(target)?;
+        self.rebuild();
+        Ok(())
+    }
+
+    pub fn pickup_floor_glass_unrebuilt(&mut self,target:FloorGlassTarget) -> std::result::Result<(),String> {
+        self.validate_floor_glass_pickup(target)?;
+        let st=self.state.as_mut().ok_or("player world unavailable")?;
+        let (x,y,z)=target.square;
+        let ci=st.chunk(x,y).ok_or("floor glass chunk not resident")?;
+        let sq=st.chunks[ci].get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z).ok_or("floor glass square not resident")?;
+        sq.objects.remove(target.object_index);
+        sq.recalc_properties(&st.world.sprites);
+        self.touch_window_square(target.square);
+        Ok(())
+    }
+
+    /// Poll after accepting the authoritative FIFO snapshot. A missing
+    /// resident square or a replacement object is not acknowledgement.
+    /// Like WindowTarget, this is a bounded session handle, not a globally
+    /// unique object ID. Serialize actions on this square until acknowledged.
+    pub fn floor_glass_pickup_observed(&self,target:FloorGlassTarget) -> std::result::Result<bool,String> {
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let sq=st.get_grid_square(target.square.0,target.square.1,target.square.2).ok_or("floor glass square not resident")?;
+        match self.floor_glass_target(target.square)? {
+            Some(current) if current==target=>Ok(false),
+            Some(_)=>Err("floor glass identity changed before acknowledgement".into()),
+            None if sq.objects.len()+1==target.object_count && target.object_index==sq.objects.len()
+                && !sq.objects.iter().any(|o|matches!(o.kind,ObjectKind::IsoBrokenGlass))=>Ok(true),
+            None=>Err("floor glass square changed before acknowledgement".into()),
+        }
+    }
+
+    /// An intact closed window for actual lock handling traces. In the original
+    /// ordinary lock attempts struggle only from an exterior approach.
+    pub fn find_locked_window_fixture(&self,perma_locked:bool,exterior:bool) -> Option<(Mover,IsoDirections,WindowTarget)> {
+        self.find_window_fixture_matching(|t|!t.open && !t.smashed && t.exterior==exterior
+            && t.perma_locked==perma_locked && (t.locked || t.perma_locked)
+            && t.barricade.is_none() && t.opposite_barricade.is_none())
+    }
+
+    fn find_window_fixture_matching(&self,accept:impl Fn(WindowTarget)->bool) -> Option<(Mover,IsoDirections,WindowTarget)> {
+        let st = self.state.as_ref()?;
+        let mut chunks:Vec<_> = st.chunks.iter().collect();
+        chunks.sort_by_key(|ch|(ch.wy,ch.wx));
+        let mut count = 0usize;
+        let mut rejections: BTreeMap<String,(usize,String)> = BTreeMap::new();
+        for ch in chunks {
+            for z in ch.get_min_level()..=ch.get_max_level() {
+                for i in 0..64 {
+                    let Some(sq) = ch.get_grid_square(i%8,i/8,z) else { continue; };
+                    for d in [IsoDirections::N,IsoDirections::W] {
+                        let Some(index) = sq.get_window(d == IsoDirections::N) else { continue; };
+                        count += 1;
+                        let owner = (sq.x,sq.y,z);
+                        let sprite = sq.objects[index].sprite.and_then(|s|st.world.sprites.sprite(s).name.as_deref()).unwrap_or("unnamed");
+                        // Both approaches are original contextual directions;
+                        // the owner may be obstructed or have another selected edge.
+                        for (start,facing) in [(owner,d),((sq.x+d.dx(),sq.y+d.dy(),z),d.rot180())] {
+                            let pos = Mover{x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:z as f32};
+                            let reason = match self.player_window_context(pos,facing) {
+                                Ok(Some(target)) if target.square == owner && target.object_index == index =>
+                                    if accept(target) { return Some((pos,facing,target)); } else { "different window state than requested".to_owned() },
+                                Ok(Some(_)) => "different window selected".to_owned(),
+                                Ok(None) => match checked_window(st,start,facing,owner,index) {
+                                    Err(e) => e,
+                                    Ok(_) => "no window selected by context".to_owned(),
+                                },
+                                Err(e) => e,
+                            };
+                            let key = reason.split_once(": ").map_or(reason.as_str(),|(_,why)|why).to_owned();
+                            let entry = rejections.entry(key).or_insert_with(||(0,format!("{owner:?} {sprite} facing {}",facing.name())));
+                            entry.0 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        log::warn!("ordinary window fixture unavailable: {count} resident windows, rejection counts per approach: {rejections:?}");
+        #[cfg(test)]
+        eprintln!("ordinary window fixture unavailable: {count} resident windows, rejection counts per approach: {rejections:?}");
+        None
+    }
+
+    /// IsoPlayer.doContextHopOverFence: checked, resident ordinary low fence.
+    /// None means no candidate; Err means an apparent fence is outside scope.
+    pub fn low_fence_in_direction(&self, start: (i32,i32,i32), dir: IsoDirections) -> std::result::Result<Option<TraversalSpan>, String> {
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        low_fence_geometry(st, &st.world.alias, &st.world.sprites, start, dir)
+    }
+
+    /// IsoPlayer.doContext: first supported front fence in original order.
+    /// Opposite directions only query door/window/frame, never low fences.
+    /// Competing unsupported contextual objects prevent admission, rather than
+    /// silently choosing a fence in their place.
+    pub fn player_low_fence_context(&self, pos: Mover, dir: IsoDirections) -> std::result::Result<Option<TraversalSpan>, String> {
+        use zomboid_engine::zombie::characters::player_context::context_direction_order;
+        use IsoFlagType as F;
+        let st = self.state.as_ref().ok_or("player world unavailable")?;
+        if !pos.x.is_finite() || !pos.y.is_finite() || !pos.z.is_finite() || pos.z.fract() != 0.0 { return Ok(None); }
+        let start = (pos.x.floor() as i32,pos.y.floor() as i32,pos.z as i32);
+        let Some(current) = st.get_grid_square(start.0,start.1,start.2) else { return Ok(None); };
+        let adjacent = |d: IsoDirections| st.get_grid_square(start.0.wrapping_add(d.dx()),start.1.wrapping_add(d.dy()),start.2);
+        let Some(order) = context_direction_order(pos.x,pos.y,dir,|d| adjacent(d).is_some()) else { return Ok(None); };
+        let mut chosen = None;
+        for d in order.front.iter().copied() {
+            let candidate = self.low_fence_in_direction(start,d)?;
+            if chosen.is_none() { chosen = candidate; }
+        }
+        if chosen.is_none() { return Ok(None); }
+        // A conservative competing-action gate. Open doors are represented by
+        // their objects even when collision flags no longer describe the edge.
+        let competing = |sq: &IsoGridSquare| {
+            [F::bed,F::climbSheetN,F::climbSheetS,F::climbSheetW,F::climbSheetE,F::climbSheetTopN,F::climbSheetTopS,F::climbSheetTopW,F::climbSheetTopE,
+                F::TallHoppableN,F::TallHoppableW,F::doorN,F::doorW,F::DoorWallN,F::DoorWallW,F::windowN,F::windowW,F::WindowN,F::WindowW]
+                .into_iter().any(|f| sq.has(f)) || sq.objects.iter().any(|o| {
+                matches!(o.kind,ObjectKind::IsoDoor(_) | ObjectKind::IsoWindow(_) | ObjectKind::IsoWindowFrame {..} | ObjectKind::IsoCurtain(_))
+                || o.save.as_ref().is_some_and(|s| s.sheet_rope_health.is_some() || s.moved_thumpable)
+            })
+        };
+        if competing(current) || order.front.iter().chain(&order.behind).copied().filter_map(adjacent).any(competing) {
+            return Err("unsupported competing contextual action near low fence".into());
+        }
+        Ok(chosen)
+    }
+
+    /// Deterministic resident fixture search for the first admitted ordinary
+    /// fence; no world streaming, mutation or fabricated geometry.
+    pub fn find_low_fence_fixture(&self) -> Option<(Mover,IsoDirections,TraversalSpan)> {
+        let st = self.state.as_ref()?;
+        let mut chunks: Vec<_> = st.chunks.iter().collect();
+        chunks.sort_by_key(|ch| (ch.wy,ch.wx));
+        for ch in chunks {
+            for z in ch.get_min_level()..=ch.get_max_level() {
+                for i in 0..64 {
+                    let Some(sq) = ch.get_grid_square(i%8,i/8,z) else { continue; };
+                    if !sq.has(IsoFlagType::HoppableN) && !sq.has(IsoFlagType::HoppableW) { continue; }
+                    let pos = Mover{x:sq.x as f32+0.5,y:sq.y as f32+0.5,z:z as f32};
+                    for dir in [IsoDirections::N,IsoDirections::W] {
+                        if let Ok(Some(span)) = self.player_low_fence_context(pos,dir) { return Some((pos,dir,span)); }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// zombie.characters.IsoGameCharacter.calculateBaseSpeed / calculateWalkSpeed: query the
     /// resident square and its real floor/tree. No implicit default when a square is unavailable.
     /// The first client slice uses an empty descriptor (no Park Ranger/Lumberjack bonus).
@@ -1677,10 +3163,38 @@ impl Scene {
         });
         let hedge = sq.properties.get(&st.world.alias, "Movement")
             .is_some_and(|s| s.eq_ignore_ascii_case("HedgeLow") || s.eq_ignore_ascii_case("HedgeHigh"));
-        // IsoGameCharacter.isInTrees2(true), IsoTree.getSlowFactor, normal profession.
-        let tree_slow_factor = tree.filter(|t| sq.has_type(IsoObjectType::tree) && (t.size > 2 || hedge))
+        let has_tree=sq.has_type(IsoObjectType::tree);
+        let bush=sq.objects.iter().any(|o|zomboid_engine::zombie::iso::worldgen::world_gen_tile::is_bush(o,&st.world.sprites,&st.world.alias));
+        // IsoGameCharacter.isInTrees2: if the square's tree type is set but
+        // no actual IsoTree is found, both predicates still return true.
+        let in_trees=has_tree || hedge || bush;
+        let in_trees_no_bush=(has_tree && tree.is_none_or(|t|t.size>2)) || hedge;
+        // IsoTree.getSlowFactor applies only with an actual tree and the
+        // no-bush predicate, not to arbitrary bushes or hedge-only squares.
+        let tree_slow_factor = tree.filter(|_|has_tree && in_trees_no_bush)
             .map(|t| match t.size { 1 | 2 => 0.8, 3 | 4 => 0.5, _ => 1.0 });
-        Some(PlayerTerrain { in_room: sq.room.is_some(), outside: sq.has(IsoFlagType::exterior), natural_floor, sand, tree_slow_factor })
+        Some(PlayerTerrain { in_room: sq.room.is_some(), outside: sq.has(IsoFlagType::exterior), natural_floor, sand, tree_slow_factor,in_trees,in_trees_no_bush })
+    }
+
+    /// IsoMovingObject.getGlobalMovementMod: vegetation rustles/sounds on
+    /// current and 0.5-tile feeler squares, only below the half-level.
+    /// delta is the original getNext()-getLast() vector at that phase.
+    pub fn player_vegetation_contact(&self,pos:Mover,delta:[f32;2])->Option<VegetationContact> {
+        use zomboid_engine::zombie::iso::vector2::Vector2;
+        if ![pos.x,pos.y,pos.z,delta[0],delta[1]].into_iter().all(f32::is_finite) {return None;}
+        let st=self.state.as_ref()?;
+        let coords=(pos.x.floor() as i32,pos.y.floor() as i32,pos.z.floor() as i32);
+        let sq=st.get_grid_square(coords.0,coords.1,coords.2)?;
+        if pos.z-pos.z.floor()>=0.5 {return Some(VegetationContact{current:None,feeler:None});}
+        let vegetated=|sq:&IsoGridSquare|sq.has_type(IsoObjectType::tree) ||
+            sq.objects.iter().any(|o|zomboid_engine::zombie::iso::worldgen::world_gen_tile::is_bush(o,&st.world.sprites,&st.world.alias));
+        let mut feeler=Vector2::new(delta[0],delta[1]);
+        feeler.set_length(0.5);
+        let fc=((pos.x+feeler.x).floor() as i32,(pos.y+feeler.y).floor() as i32,coords.2);
+        Some(VegetationContact {
+            current:vegetated(sq).then_some(coords),
+            feeler:(fc!=coords && st.get_grid_square(fc.0,fc.1,fc.2).is_some_and(vegetated)).then_some(fc),
+        })
     }
 
     /// IsoGameCharacter.checkIsNearWall: resident square/adjacent properties,
@@ -1876,6 +3390,8 @@ pub struct MovingObject {
     pub collided_w: bool,
     pub collided_e: bool,
     pub collided_this_frame: bool,
+    /// Actual collided IsoDoor from the static special-object query.
+    pub collided_door_north: Option<bool>,
 }
 
 impl MovingObject {
@@ -1896,6 +3412,7 @@ impl MovingObject {
             collided_w: false,
             collided_e: false,
             collided_this_frame: false,
+            collided_door_north:None,
         }
     }
 }
@@ -1930,6 +3447,53 @@ impl Scene {
         (matrix >> ((x + 1) + (y + 1) * 3 + (z + 1) * 9)) & 1 == 1
     }
 
+    /// Capture the actual blocking special object chosen by the existing
+    /// testCollideAdjacent path. Do not classify generic solids as doors.
+    fn collision_door_north(&self,from:(i32,i32,i32),to:(i32,i32,i32))->Option<bool>{
+        let st=self.state.as_ref()?;
+        let a=st.get_grid_square(from.0,from.1,from.2)?;
+        let b=st.get_grid_square(to.0,to.1,to.2)?;
+        let matrix=self.collision.collide_matrix(from.0,from.1,from.2)?;
+        if matrix == -1{return None;}
+        let (x,y,z,index)=a.test_collide_special_objects(&st.world.alias,Some(b),st)?;
+        let object=st.get_grid_square(x,y,z)?.objects.get(index)?;
+        match &object.kind{ObjectKind::IsoDoor(d)=>Some(d.north),_=>None}
+    }
+
+    /// IsoMovingObject.checkHitWall and IsoGridSquare.getWallType.
+    /// Use the square at checkHitWall (before the final stairs/height step).
+    /// Safe ordinary vault candidates are excluded from wall impacts;
+    /// actually initiating an automatic vault remains a separate milestone.
+    pub fn player_wall_contact(&self,o:&MovingObject,dir:IsoDirections)
+        ->zomboid_engine::zombie::characters::player_collision::WallContact{
+        use zomboid_engine::zombie::characters::player_collision::WallContact;
+        use IsoFlagType as F;
+        let mut c=WallContact{north:o.collided_n,south:o.collided_s,west:o.collided_w,east:o.collided_e,
+            door_north:o.collided_door_north,..Default::default()};
+        if !c.any(){return c;}
+        let Some(at)=o.last.or(o.current)else{return c;};
+        let Some(st)=self.state.as_ref()else{return c;};
+        let Some(sq)=st.get_grid_square(at.0,at.1,at.2)else{return c;};
+        let has_n=|sq:&IsoGridSquare|sq.has(F::WallN)||sq.has(F::WallNW);
+        let has_w=|sq:&IsoGridSquare|sq.has(F::WallW)||sq.has(F::WallNW);
+        if has_n(sq){c.wall_type|=1;}
+        if has_w(sq){c.wall_type|=4;}
+        if st.get_grid_square(at.0,at.1+1,at.2).is_some_and(has_n){c.wall_type|=2;}
+        if st.get_grid_square(at.0+1,at.1,at.2).is_some_and(has_w){c.wall_type|=8;}
+        let vault_dir=if c.north&&!c.west&&!c.east&&dir.dy()==-1{Some(IsoDirections::N)}
+            else if c.south&&!c.west&&!c.east&&dir.dy()==1{Some(IsoDirections::S)}
+            else if c.west&&!c.north&&!c.south&&dir.dx()==-1{Some(IsoDirections::W)}
+            else if c.east&&!c.north&&!c.south&&dir.dx()==1{Some(IsoDirections::E)}
+            else{None};
+        if let Some(d)=vault_dir{
+            // Original SE double Hoppable corner is not an auto-vault.
+            let se=dir==IsoDirections::SE&&st.get_grid_square(at.0+1,at.1+1,at.2)
+                .is_some_and(|s|s.has(F::HoppableN)&&s.has(F::HoppableW));
+            if !se{c.vault_over=self.low_fence_in_direction(at,d).is_ok_and(|r|r.is_some());}
+        }
+        c
+    }
+
     /// zombie.iso.IsoMovingObject.findCurrentGridSquare: the square at the position, searching towards level 0.
     fn find_current_grid_square(&self, x: f32, y: f32, z: f32) -> Option<(i32, i32, i32)> {
         let st = self.state.as_ref()?;
@@ -1949,7 +3513,7 @@ impl Scene {
     /// zombie.iso.IsoMovingObject.DoCollide: does the step to (nx, ny) cross into a blocked square, or does the
     /// "feeler" half a square ahead touch one? Sets the collided-direction flags; `favour` 1 keeps the north/south
     /// flags of a diagonal hit, 2 keeps east/west.
-    fn do_collide(&self, o: &mut MovingObject, favour: i32) -> bool {
+    fn do_collide(&self, o: &mut MovingObject, favour: i32, traversal: Option<TraversalSpan>) -> bool {
         let Some(st) = self.state.as_ref() else {
             return false;
         };
@@ -1983,8 +3547,12 @@ impl Scene {
         };
         if let (Some(cur), Some(last)) = (o.current, o.last) {
             if cur != last {
+                if traversal.is_some_and(|span| traversal_ignores_collision(span,last,cur)) {
+                    return false;
+                }
                 if self.test_collide_adjacent(last, cur.0 - last.0, cur.1 - last.1, cur.2 - last.2)
                 {
+                    if let Some(north)=self.collision_door_north(last,cur){o.collided_door_north=Some(north);}
                     o.collided_e |= last.0 < cur.0;
                     o.collided_w |= last.0 > cur.0;
                     o.collided_s |= last.1 < cur.1;
@@ -2019,8 +3587,10 @@ impl Scene {
             .filter(|f| st.get_grid_square(f.0, f.1, f.2).is_some());
             if let (Some(f), Some(cur)) = (feeler, o.current) {
                 if f != cur
+                    && !traversal.is_some_and(|span| traversal_ignores_collision(span,cur,f))
                     && self.test_collide_adjacent(cur, f.0 - cur.0, f.1 - cur.1, f.2 - cur.2)
                 {
+                    if let Some(north)=self.collision_door_north(cur,f){o.collided_door_north=Some(north);}
                     if o.last.is_some() {
                         o.collided_e |= cur.0 < f.0;
                         o.collided_w |= cur.0 > f.0;
@@ -2045,10 +3615,17 @@ impl Scene {
 
     /// `postupdate` with the character variants of `doStairs` and of the height snap (which a character skips).
     pub fn postupdate_for(&self, o: &mut MovingObject, is_character: bool) {
+        self.postupdate_with_traversal(o,is_character,None)
+    }
+
+    /// The caller supplies a checked active traversal state, otherwise None.
+    /// Missing resident squares are still rejected by the ordinary mover.
+    pub fn postupdate_with_traversal(&self, o: &mut MovingObject, is_character: bool, traversal: Option<TraversalSpan>) {
         if o.current.is_none() {
             // ensureOnTile does nothing for a non-player without a square; the rest still runs.
         }
         o.collided_this_frame = false;
+        o.collided_door_north=None;
         o.collided_n = false;
         o.collided_s = false;
         o.collided_w = false;
@@ -2063,14 +3640,14 @@ impl Scene {
         let (onx, ony) = (o.nx, o.ny);
         let pass = |s: &Scene, o: &mut MovingObject, first: i32, second: i32| -> bool {
             let mut did = false;
-            s.do_collide(o, first);
+            s.do_collide(o, first,traversal);
             if o.collided_n || o.collided_s {
                 o.ny = o.ly;
             }
             if o.collided_w || o.collided_e {
                 o.nx = o.lx;
             }
-            s.do_collide(o, second);
+            s.do_collide(o, second,traversal);
             if o.collided_n || o.collided_s {
                 o.ny = o.ly;
                 did = true;
@@ -3398,5 +4975,703 @@ mod player_terrain_tests {
         assert_eq!(player_floor_flags("floors_exterior_natural_01_24"), (true, false));
         assert_eq!(player_floor_flags("floors_interior_tilesandwood_01_0"), (false, false));
         assert_eq!(player_floor_flags(""), (false, false));
+    }
+}
+
+#[cfg(test)]
+mod low_fence_tests {
+    use super::*;
+    use zomboid_engine::zombie::iso::{iso_object::{IsoObject,IsoDoor}, sprite::iso_sprite_manager::IsoSpriteManager};
+    use IsoDirections as D;
+    use IsoFlagType as F;
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 assets"]
+    fn real_ordinary_window_fixture() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")
+            .map_err(|_| anyhow!("set DEADOXIDE_GAME_ROOT"))?);
+        let scene = load_streaming(&root,None,8306.85,11686.85,4,false)?;
+        let fixture = scene.find_window_fixture().ok_or_else(||anyhow!("no supported resident window"))?;
+        eprintln!("ordinary real window fixture: {fixture:?}");
+        Ok(())
+    }
+
+    fn fixture() -> Scene {
+        let mut sprites = IsoSpriteManager::new();
+        let floor = sprites.add_sprite("test_floor");
+        sprites.sprite_mut(floor).properties.set(F::solidfloor);
+        sprites.sprite_mut(floor).tile_type = IsoObjectType::normal;
+        let n = sprites.add_sprite("test_fence_n");
+        let w = sprites.add_sprite("test_fence_w");
+        for (r,hop,collide,wall_trans) in [(n,F::HoppableN,F::collideN,F::WallNTrans),(w,F::HoppableW,F::collideW,F::WallWTrans)] {
+            let s = sprites.sprite_mut(r);
+            s.tile_type = IsoObjectType::wall;
+            for f in [hop,collide,wall_trans] { s.properties.set(f); }
+        }
+        let mut chunk = IsoChunk::new(0,0);
+        for y in 1..=3 { for x in 1..=3 {
+            let mut sq=IsoGridSquare::new(x,y,0);
+            sq.objects.push(IsoObject::new(ObjectKind::IsoObject,Some(floor)));
+            if (x,y)==(2,2) {
+                sq.objects.push(IsoObject::new(ObjectKind::IsoObject,Some(n)));
+                sq.objects.push(IsoObject::new(ObjectKind::IsoObject,Some(w)));
+            }
+            sq.recalc_properties(&sprites);
+            chunk.set_square(x,y,0,Some(sq));
+        }}
+        chunk.set_loaded();
+        let state = SceneState {
+            world:IsoWorld{sprites,alias:Default::default(),tile_definitions:Default::default(),meta_grid:Default::default(),scripts:Default::default(),log:Vec::new()},
+            chunks:vec![chunk],chunk_index:HashMap::from([((0,0),0)]),bounds:(0,0,0,0),levels:(0,0),missing:0,loaded_from_save:0,worldgen:None,stream:None,
+        };
+        let mut collision=Collision::default();
+        for y in 1..=3 { for x in 1..=3 {
+            // Deliberately block every crossing: test only the traversal exception.
+            collision.set_collide_matrix(x,y,0,0x7ffffff);
+        }}
+        Scene { atlas:Atlas{rgba:Vec::new(),width:1,height:1,layers:1,sprites:HashMap::new(),append_cursor:(0,0,0,0)},
+            instances:Vec::new(),level_ranges:Vec::new(),min_level:0,unresolved:0,collision,meta:Vec::new(),floor_pass:Vec::new(),depth_kind:Vec::new(),rooms:HashMap::new(),clear:[0.;3],state:Some(state),presentations:HashMap::new(),stream_touched:HashSet::new(),pending_atlas_delta:AtlasDelta::default(),gpu_atlas_patches:Vec::new(),gpu_atlas_full:false }
+    }
+
+    #[test]
+    fn character_separation_uses_original_one_eighth_penetration() {
+        use crate::sim::Zombie;
+        let scene=fixture();
+        let p=Mover{x:1.25,y:1.5,z:0.0};
+        let mut zombies=[Zombie::new(1.75,1.5,0,0.0)];
+        zombies[0].pending_move=Some([0.0,0.0]);
+        let result=scene.separate_player_zombies(p,[0.1,0.0],&mut zombies,true).unwrap();
+        assert_eq!(result.contacts.len(),1);
+        assert_eq!(result.contacts[0].zombie_index,0);
+        // Proposed centres 1.35/1.75: distance .4, width sum .54.
+        // Player separates .14/8, then zombie separates the remaining
+        // .1225/8 against the already-adjusted player next position.
+        assert!((result.contacts[0].distance-0.4).abs()<1e-6);
+        assert!((result.delta[0]-0.0825).abs()<1e-6);
+        assert!((zombies[0].pending_move.unwrap()[0]-0.0153125).abs()<1e-6);
+        assert_eq!(result.delta[1],0.0);
+        assert_eq!(zombies[0].pending_move.unwrap()[1],0.0);
+        // The original zero-vector normalization never fabricates a direction.
+        zombies[0]=Zombie::new(p.x,p.y,0,0.0);
+        zombies[0].pending_move=Some([0.0,0.0]);
+        let result=scene.separate_player_zombies(p,[0.0,0.0],&mut zombies,true).unwrap();
+        assert_eq!(result.contacts[0].distance,0.0);
+        assert_eq!(result.delta,[0.0,0.0]);
+        assert_eq!(zombies[0].pending_move,Some([0.0,0.0]));
+    }
+
+    #[test]
+    fn character_separation_matches_original_probe_bits() {
+        use crate::sim::Zombie;
+        let scene=fixture();
+        // Actual IsoPlayer.separate / IsoZombie.separate results from
+        // PlayerSeparationProbe.java (Build 42.21.0), not derived expectations.
+        let cases=[
+            ([1.25,1.5,1.75,1.5,0.1,0.0,0.0,0.0],[0x3faa8f5c,0x3fc00000,0x3fe1f5c3,0x3fc00000]),
+            ([1.25,1.5,1.25,1.5,0.0,0.0,0.0,0.0],[0x3fa00000,0x3fc00000,0x3fa00000,0x3fc00000]),
+            ([1.1,1.1,1.8,1.8,0.0,0.0,0.0,0.0],[0x3f8ccccd,0x3f8ccccd,0x3fe66666,0x3fe66666]),
+            ([1.25,1.25,1.5,1.5,0.02,0.03,-0.02,0.0],[0x3f9ff44c,0x3fa11c36,0x3fbfb852,0x3fc26379]),
+        ];
+        for (c,expected) in cases {
+            let p=Mover{x:c[0],y:c[1],z:0.0};
+            let mut zombies=[Zombie::new(c[2],c[3],0,0.0)];
+            zombies[0].pending_move=Some([c[6],c[7]]);
+            let r=scene.separate_player_zombies(p,[c[4],c[5]],&mut zombies,true).unwrap();
+            let z=zombies[0].pending_move.unwrap();
+            assert_eq!([(p.x+r.delta[0]).to_bits(),(p.y+r.delta[1]).to_bits(),
+                (c[2]+z[0]).to_bits(),(c[3]+z[1]).to_bits()],expected);
+        }
+    }
+
+    #[test]
+    fn wall_contact_uses_real_wall_and_door_identity() {
+        let mut scene=fixture();
+        let st=scene.state.as_mut().unwrap();
+        let wall=st.world.sprites.add_sprite("test_wall_n");
+        st.world.sprites.sprite_mut(wall).properties.set(F::WallN);
+        st.world.sprites.sprite_mut(wall).properties.set(F::collideN);
+        let sq=st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        sq.objects.truncate(1);
+        sq.objects.push(IsoObject::new(ObjectKind::IsoObject,Some(wall)));
+        sq.recalc_properties(&st.world.sprites);
+        let mut m=MovingObject::new(2.5,2.25,0.0,Some((2,2,0)));
+        m.ny-=0.35;
+        scene.postupdate_for(&mut m,true);
+        let c=scene.player_wall_contact(&m,D::N);
+        assert!(c.valid(D::N));
+        assert!(!c.valid(D::NE));
+        assert_eq!(c.door_north,None);
+        let st=scene.state.as_mut().unwrap();
+        let door=st.world.sprites.add_sprite("test_door_n");
+        st.world.sprites.sprite_mut(door).properties.set(F::collideN);
+        let sq=st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        sq.objects.truncate(1);
+        let mut o=IsoObject::new(ObjectKind::IsoDoor(IsoDoor{north:true,open:false,..Default::default()}),Some(door));
+        o.special=true;
+        sq.objects.push(o);
+        sq.recalc_properties(&st.world.sprites);
+        let mut m=MovingObject::new(2.5,2.25,0.0,Some((2,2,0)));
+        m.ny-=0.35;
+        scene.postupdate_for(&mut m,true);
+        let c=scene.player_wall_contact(&m,D::N);
+        assert_eq!(c.door_north,Some(true));
+        assert!(c.valid(D::N));
+        let mut m=MovingObject::new(1.5,2.25,0.0,Some((1,2,0)));
+        m.ny-=0.35;
+        scene.postupdate_for(&mut m,true);
+        assert!(!scene.player_wall_contact(&m,D::N).valid(D::N));
+    }
+
+    #[test]
+    fn character_separation_respects_walls_levels_and_pushability() {
+        use crate::sim::Zombie;
+        let scene=fixture();
+        let p=Mover{x:2.1,y:2.1,z:0.0};
+        let mut zombies=[Zombie::new(2.1,1.9,0,0.0),Zombie::new(2.1,2.2,1,0.0),
+            Zombie::new(2.2,2.1,0,0.0)];
+        for z in &mut zombies {z.pending_move=Some([0.0,0.0]);}
+        // Fixture's north fence is a collideN edge, not a character contact.
+        // The different-level zombie is also not a contact.
+        let result=scene.separate_player_zombies(p,[0.0,0.0],&mut zombies,true).unwrap();
+        assert_eq!(result.contacts.iter().map(|c|c.zombie_index).collect::<Vec<_>>(),vec![2]);
+        assert!(result.delta[0]<0.0);
+        assert_eq!(zombies[0].pending_move,Some([0.0,0.0]));
+        assert_eq!(zombies[1].pending_move,Some([0.0,0.0]));
+        zombies[2].pending_move=Some([0.0,0.0]);
+        let result=scene.separate_player_zombies(p,[0.0,0.0],&mut zombies,false).unwrap();
+        assert!(result.contacts.is_empty());
+        assert_eq!(result.delta,[0.0,0.0]);
+        assert!(zombies[2].pending_move.unwrap()[0]>0.0);
+    }
+
+    fn window_fixture(north:bool) -> Scene {
+        use zomboid_engine::zombie::iso::iso_object::IsoWindow;
+        let mut scene = fixture();
+        let st = scene.state.as_mut().unwrap();
+        let closed = st.world.sprites.add_sprite_with_id("window_closed",1001);
+        let open = st.world.sprites.add_sprite_with_id("window_open",1002);
+        for (sprite,name) in [(closed,"window_closed"),(open,"window_open")] {
+            let s = st.world.sprites.sprite_mut(sprite);
+            s.name = Some(name.into());
+            s.properties.set(if north { F::windowN } else { F::windowW });
+            s.properties.set(if north { F::collideN } else { F::collideW });
+        }
+        let sq = st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        sq.objects.truncate(1);
+        let mut window = IsoObject::new(ObjectKind::IsoWindow(IsoWindow {
+            north,closed_sprite:Some(closed),open_sprite:Some(open),..Default::default()
+        }),Some(closed));
+        window.special = true;
+        sq.objects.push(window);
+        sq.recalc_properties(&st.world.sprites);
+        scene
+    }
+
+    fn streaming_window_fixture(north:bool) -> Scene {
+        let mut scene = window_fixture(north);
+        let st = scene.state.as_mut().unwrap();
+        let floor = st.world.sprites.get_sprite("test_floor");
+        st.world.sprites.sprite_mut(floor).name = Some("test_floor".into());
+        st.stream = Some(WorldStreamState {
+            root: std::path::PathBuf::new(), save: None,
+            rand: RandAbstract::new(java::Random::new(1)), locked_houses: 6,
+            window: ChunkWindow { cx: 0, cy: 0, radius: 1 },
+            persist_worldgen: false, zones: Vec::new(),
+            lotpack_cache: None, texture_catalog: None,
+            parked: HashMap::new(), parking_order: VecDeque::new(), dirty: HashSet::new(),
+            pending_save: HashSet::new(),
+        });
+        scene
+    }
+
+    #[test]
+    fn window_identity_mutation_climb_and_reverse_query() {
+        for (north,front,behind,other) in [(true,D::N,D::S,(2,1,0)),(false,D::W,D::E,(1,2,0))] {
+            let mut scene = window_fixture(north);
+            let owner = (2,2,0);
+            let pos = Mover{x:2.5,y:2.5,z:0.};
+            let target = scene.player_window_context(pos,front).unwrap().unwrap();
+            assert_eq!(target.square,owner);
+            assert_eq!(target.object_index,1);
+            assert_eq!(target.span,(owner,other));
+            assert!(!target.open);
+            assert!(scene.window_climb_span(target).is_err());
+            assert_eq!(scene.player_window_context(pos,behind).unwrap(),Some(target));
+            let reverse = scene.window_in_direction(other,behind).unwrap().unwrap();
+            assert_eq!(reverse.span,(other,owner));
+            assert_eq!(reverse.square,owner);
+            scene.toggle_window_unrebuilt(target).unwrap();
+            let opened = scene.window_in_direction(owner,front).unwrap().unwrap();
+            assert!(opened.open);
+            assert_eq!(scene.observe_window(target).unwrap(),opened);
+            assert_eq!(scene.window_climb_span(opened).unwrap(),(owner,other));
+            assert!(scene.toggle_window_unrebuilt(target).is_err());
+            let st = scene.state.as_ref().unwrap();
+            let obj = &st.get_grid_square(2,2,0).unwrap().objects[1];
+            let ObjectKind::IsoWindow(w) = &obj.kind else { panic!("missing window"); };
+            assert_eq!(obj.sprite,w.open_sprite);
+            assert!(scene.stream_touched.contains(&(0,0)));
+            scene.toggle_window_unrebuilt(opened).unwrap();
+            assert_eq!(scene.window_in_direction(owner,front).unwrap(),Some(target));
+            assert_eq!(scene.observe_window(opened).unwrap(),target);
+            let st = scene.state.as_ref().unwrap();
+            let obj = &st.get_grid_square(2,2,0).unwrap().objects[1];
+            let ObjectKind::IsoWindow(w) = &obj.kind else { panic!("missing window"); };
+            assert_eq!(obj.sprite,w.closed_sprite);
+        }
+    }
+
+    #[test]
+    fn window_rejects_stale_locked_and_unsafe_geometry() {
+        let mut scene = window_fixture(true);
+        let target = scene.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        let st = scene.state.as_mut().unwrap();
+        let sq = st.square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        w.locked = true;
+        assert!(scene.toggle_window_unrebuilt(target).is_err());
+        let st = scene.state.as_mut().unwrap();
+        let sq = st.square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        w.locked = false;
+        w.perma_locked = true;
+        let jammed = scene.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(jammed.perma_locked);
+        assert!(scene.toggle_window_unrebuilt(jammed).is_err());
+        let st = scene.state.as_mut().unwrap();
+        let sq = st.square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        w.perma_locked = false;
+        st.square_mut(2,1,0).unwrap().properties.set(F::water);
+        assert!(scene.toggle_window_unrebuilt(target).is_err());
+        let st = scene.state.as_mut().unwrap();
+        st.square_mut(2,1,0).unwrap().properties.unset(F::water);
+        st.square_mut(2,2,0).unwrap().objects.insert(0,IsoObject::new(ObjectKind::IsoObject,None));
+        assert!(scene.toggle_window_unrebuilt(target).is_err());
+        assert!(scene.observe_window(target).is_err());
+    }
+
+    #[test]
+    fn locked_window_success_and_permanent_jam_are_distinct_events() {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation;
+        let mut scene = window_fixture(true);
+        let st = scene.state.as_mut().unwrap();
+        let sq = st.square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        w.locked = true;
+        sq.properties.set(F::exterior);
+        let locked = scene.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(locked.locked && locked.exterior && !locked.perma_locked && !locked.open);
+        assert_eq!(scene.find_locked_window_fixture(false,true).unwrap().2,locked);
+        assert!(scene.mutate_window_unrebuilt(locked,WindowMutation::Toggle {open:false}).is_err());
+        scene.mutate_window_unrebuilt(locked,WindowMutation::BreakLock).unwrap();
+        let jammed = scene.observe_window(locked).unwrap();
+        assert!(jammed.perma_locked && jammed.locked && !jammed.open);
+        assert!(scene.mutate_window_unrebuilt(locked,WindowMutation::Toggle {open:true}).is_err());
+        assert!(scene.mutate_window_unrebuilt(jammed,WindowMutation::Toggle {open:true}).is_err());
+        assert!(scene.mutate_window_unrebuilt(jammed,WindowMutation::BreakLock).is_err());
+        let st = scene.state.as_mut().unwrap();
+        let sq = st.square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        // Separate fixture state: a normally locked window approached from inside.
+        w.perma_locked = false;
+        sq.room_id = 1;
+        sq.properties.unset(F::exterior);
+        let interior = scene.observe_window(locked).unwrap();
+        assert!(interior.locked && !interior.exterior && !interior.perma_locked);
+        assert!(scene.break_window_lock_unrebuilt(interior).is_err());
+        scene.mutate_window_unrebuilt(interior,WindowMutation::Toggle {open:true}).unwrap();
+        let opened = scene.observe_window(interior).unwrap();
+        assert!(opened.open && !opened.locked && !opened.perma_locked);
+        assert!(scene.mutate_window_unrebuilt(interior,WindowMutation::Toggle {open:true}).is_err());
+    }
+
+    #[test]
+    fn locked_window_jam_is_published_in_worker_snapshot() {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation;
+        let mut worker = streaming_window_fixture(true);
+        let mut main = streaming_window_fixture(true);
+        let sq = worker.state.as_mut().unwrap().square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w) = &mut sq.objects[1].kind else { panic!("missing window"); };
+        w.locked = true;
+        sq.properties.set(F::exterior);
+        let mut cache = StreamSnapshotCache::default();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),true).unwrap()).unwrap();
+        let locked = main.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(locked.locked && locked.exterior && !locked.perma_locked);
+        worker.mutate_window_unrebuilt(locked,WindowMutation::BreakLock).unwrap();
+        assert_eq!(main.observe_window(locked).unwrap(),locked);
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        let jammed = main.observe_window(locked).unwrap();
+        assert_eq!(jammed,WindowTarget {perma_locked:true,..locked});
+        assert!(main.state.as_ref().unwrap().stream.as_ref().unwrap().dirty.contains(&(0,0)));
+    }
+
+    #[test]
+    fn smashed_window_glass_removal_is_exact_and_allows_clean_traversal() {
+        let mut scene = window_fixture(true);
+        let st = scene.state.as_mut().unwrap();
+        let smashed = st.world.sprites.add_sprite_with_id("window_smashed",1003);
+        let removed = st.world.sprites.add_sprite_with_id("window_removed",1004);
+        for (sprite,name) in [(smashed,"window_smashed"),(removed,"window_removed")] {
+            let s = st.world.sprites.sprite_mut(sprite);
+            s.name = Some(name.into());
+            s.properties.set(F::windowN);
+            s.properties.set(F::collideN);
+        }
+        let sq = st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        let obj = &mut sq.objects[1];
+        let ObjectKind::IsoWindow(w) = &mut obj.kind else { panic!("missing window"); };
+        w.smashed = true;
+        w.health = 0;
+        w.smashed_sprite = Some(smashed);
+        w.glass_removed_sprite = Some(removed);
+        obj.sprite = Some(smashed);
+        sq.recalc_properties(&st.world.sprites);
+        let target = scene.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(target.smashed && !target.glass_removed && !target.open);
+        // The controller owns the glass scratch decision, not collision.
+        assert_eq!(scene.window_climb_span(target).unwrap(),target.span);
+        assert!(scene.toggle_window_unrebuilt(target).is_err());
+        scene.remove_window_glass_unrebuilt(target).unwrap();
+        let cleared = scene.observe_window(target).unwrap();
+        assert!(cleared.smashed && cleared.glass_removed && !cleared.open);
+        assert_eq!(scene.window_climb_span(cleared).unwrap(),target.span);
+        assert_eq!(scene.state.as_ref().unwrap().get_grid_square(2,2,0).unwrap().objects[1].sprite,Some(removed));
+        assert!(scene.remove_window_glass_unrebuilt(target).is_err());
+        assert!(scene.remove_window_glass_unrebuilt(cleared).is_err());
+    }
+
+    fn auxiliary_window_fixture(north:bool) -> Scene {
+        let mut scene=streaming_window_fixture(north);
+        let st=scene.state.as_mut().unwrap();
+        let smashed=st.world.sprites.add_sprite_with_id("window_smashed",1003);
+        let removed=st.world.sprites.add_sprite_with_id("window_removed",1004);
+        for (sprite,name) in [(smashed,"window_smashed"),(removed,"window_removed")] {
+            let s=st.world.sprites.sprite_mut(sprite);
+            s.name=Some(name.into());
+            s.properties.set(if north {F::windowN}else{F::windowW});
+            s.properties.set(if north {F::collideN}else{F::collideW});
+        }
+        let sq=st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        let ObjectKind::IsoWindow(w)=&mut sq.objects[1].kind else {panic!("window fixture missing");};
+        w.smashed_sprite=Some(smashed);
+        w.glass_removed_sprite=Some(removed);
+        for (index,name) in window_runtime_sprite_names().enumerate() {
+            let r=st.world.sprites.add_sprite_with_id(&name,3000+index as i32);
+            let s=st.world.sprites.sprite_mut(r);
+            s.name=Some(name.clone());
+            if let Some(i)=name.strip_prefix("fixtures_windows_curtains_01_") {
+                s.tile_type=curtain_type([D::W,D::E,D::N,D::S][(i.parse::<usize>().unwrap()-16)%4]);
+            }
+        }
+        scene
+    }
+
+    fn floor_glass_fixture() -> Scene {
+        let mut scene=auxiliary_window_fixture(true);
+        let st=scene.state.as_mut().unwrap();
+        let props=BTreeMap::from([
+            ("IsMoveAble".to_owned(),vec![String::new()]),
+            ("CustomItem".to_owned(),vec!["Base.BrokenGlass".to_owned()]),
+            ("IsoType".to_owned(),vec!["IsoBrokenGlass".to_owned()]),
+            ("MoveType".to_owned(),vec!["FloorRug".to_owned()]),
+        ]);
+        st.world.alias.generate(&props,&[]);
+        for i in 0..4 {
+            let r=st.world.sprites.named_map[&format!("brokenglass_1_{i}")];
+            let p=&mut st.world.sprites.sprite_mut(r).properties;
+            for (key,values) in &props {p.set_str(&st.world.alias,key,&values[0],false);}
+        }
+        scene
+    }
+
+    #[test]
+    fn floor_glass_pickup_validates_identity_and_worker_ack() {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        let mut worker=floor_glass_fixture();
+        let mut main=floor_glass_fixture();
+        let mut cache=StreamSnapshotCache::default();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),true).unwrap()).unwrap();
+        let window=worker.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        let coords=window.span.1;
+        worker.mutate_window_unrebuilt(window,M::Smash{floor_glass:Some(2)}).unwrap();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        let target=main.floor_glass_target(coords).unwrap().unwrap();
+        assert_eq!(target.variant,2);
+        assert!(main.has_floor_glass(coords));
+        assert!(!main.floor_glass_pickup_observed(target).unwrap());
+        assert!(worker.pickup_floor_glass_unrebuilt(FloorGlassTarget{variant:1,..target}).is_err());
+        worker.pickup_floor_glass_unrebuilt(target).unwrap();
+        assert!(worker.pickup_floor_glass_unrebuilt(target).is_err());
+        assert!(!main.floor_glass_pickup_observed(target).unwrap());
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        assert!(main.floor_glass_pickup_observed(target).unwrap());
+        assert!(!main.has_floor_glass(coords));
+        let after=main.observe_window(window).unwrap();
+        assert!(after.smashed && !after.glass_removed && after.floor_glass.is_none());
+        assert!(main.state.as_ref().unwrap().stream.as_ref().unwrap().dirty.contains(&(0,0)));
+    }
+
+    #[test]
+    fn floor_glass_hazard_is_special_only_and_pickup_rejects_index_shifts() {
+        let mut scene=floor_glass_fixture();
+        let coords=(2,1,0);
+        let st=scene.state.as_mut().unwrap();
+        let sprite=st.world.sprites.named_map["brokenglass_1_0"];
+        let sq=st.square_mut(coords.0,coords.1,coords.2).unwrap();
+        sq.objects.push(IsoObject::new(ObjectKind::IsoBrokenGlass,Some(sprite)));
+        assert!(!scene.has_floor_glass(coords));
+        assert!(scene.floor_glass_target(coords).unwrap().is_none());
+        let st=scene.state.as_mut().unwrap();
+        st.square_mut(coords.0,coords.1,coords.2).unwrap().objects.last_mut().unwrap().special=true;
+        let target=scene.floor_glass_target(coords).unwrap().unwrap();
+        assert!(scene.has_floor_glass(coords));
+        let st=scene.state.as_mut().unwrap();
+        let sq=st.square_mut(coords.0,coords.1,coords.2).unwrap();
+        sq.objects.push(IsoObject::new(ObjectKind::IsoObject,None));
+        assert!(scene.pickup_floor_glass_unrebuilt(target).is_err());
+        assert!(scene.has_floor_glass(coords));
+        assert!(scene.floor_glass_pickup_observed(target).is_err());
+    }
+
+    #[test]
+    fn floor_glass_pickup_context_requires_same_square_or_cardinal_clear_reach() {
+        let mut scene=floor_glass_fixture();
+        let coords=(2,1,0);
+        let st=scene.state.as_mut().unwrap();
+        let sprite=st.world.sprites.named_map["brokenglass_1_0"];
+        let mut obj=IsoObject::new(ObjectKind::IsoBrokenGlass,Some(sprite));
+        obj.special=true;
+        st.square_mut(coords.0,coords.1,coords.2).unwrap().objects.push(obj);
+        let target=scene.floor_glass_target(coords).unwrap().unwrap();
+        // West is a plain floor edge; south has an actual window.
+        assert!(scene.floor_glass_pickup_context(Mover{x:1.5,y:1.5,z:0.0},target).is_ok());
+        assert!(scene.floor_glass_pickup_context(Mover{x:2.5,y:1.5,z:0.0},target).is_ok());
+        for pos in [Mover{x:2.5,y:2.5,z:0.0},Mover{x:1.5,y:2.5,z:0.0},
+            Mover{x:2.5,y:1.5,z:1.0},Mover{x:1.5,y:1.5,z:1.0},Mover{x:0.5,y:1.5,z:0.0},
+            Mover{x:f32::NAN,y:1.5,z:0.0}] {
+            assert!(scene.floor_glass_pickup_context(pos,target).is_err(),"{pos:?}");
+        }
+        let st=scene.state.as_mut().unwrap();
+        let sq=st.square_mut(2,1,0).unwrap();
+        sq.properties.set(F::collideW);
+        sq.properties.set(F::collideN);
+        assert!(scene.floor_glass_pickup_context(Mover{x:1.5,y:1.5,z:0.0},target).is_err());
+        // The same square does not redirect or cross either boundary.
+        assert!(scene.floor_glass_pickup_context(Mover{x:2.0,y:1.0,z:0.0},target).is_ok());
+        assert!(scene.floor_glass_pickup_context(Mover{x:2.99,y:1.99,z:0.0},target).is_ok());
+        assert!(scene.floor_glass_pickup_context(Mover{x:2.5,y:0.99,z:0.0},target).is_err());
+        scene.pickup_floor_glass_unrebuilt(target).unwrap();
+        assert!(scene.floor_glass_pickup_context(Mover{x:2.5,y:1.5,z:0.0},target).is_err());
+    }
+
+    #[test]
+    fn smash_sheet_and_wooden_barricades_acknowledge_exact_worker_mutations() {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        let mut worker=auxiliary_window_fixture(true);
+        let mut main=auxiliary_window_fixture(true);
+        let mut cache=StreamSnapshotCache::default();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),true).unwrap()).unwrap();
+        let target=main.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(main.window_smash_spawns_glass(target).unwrap());
+        assert!(worker.mutate_window_unrebuilt(target,M::Smash{floor_glass:None}).is_err());
+        let mut target=target;
+        for mutation in [M::Smash{floor_glass:Some(2)},M::RemoveGlass,M::AddSheet,M::ToggleCurtain,
+            M::Barricade{plank_health:750},M::Barricade{plank_health:950},M::Barricade{plank_health:1000},
+            M::Unbarricade,M::Unbarricade,M::Unbarricade,M::RemoveSheet] {
+            assert!(main.validate_window_mutation(target,mutation).is_ok(),"{mutation:?}");
+            worker.mutate_window_unrebuilt(target,mutation).unwrap();
+            assert_eq!(main.observe_window(target).unwrap(),target);
+            main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+            let after=main.observe_window(target).unwrap();
+            assert!(target.mutation_observed(mutation,after),"{mutation:?}: {target:?} -> {after:?}");
+            assert!(worker.mutate_window_unrebuilt(target,mutation).is_err(),"duplicate {mutation:?}");
+            assert_eq!(after.square,target.square);
+            assert_eq!(after.object_index,target.object_index);
+            if after.barricade.is_some(){assert!(main.window_climb_span(after).is_err());}
+            target=after;
+        }
+        assert_eq!(target.health,0);
+        assert!(target.smashed && target.glass_removed && !target.open);
+        assert_eq!(target.floor_glass,Some(2));
+        assert!(target.barricade.is_none() && target.curtain.is_none());
+        assert_eq!(main.window_climb_span(target).unwrap(),target.span);
+        assert!(main.state.as_ref().unwrap().stream.as_ref().unwrap().dirty.contains(&(0,0)));
+    }
+
+    #[test]
+    fn opposite_side_barricade_blocks_traversal_but_not_character_side_removal() {
+        use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+        let mut scene=auxiliary_window_fixture(false);
+        let target=scene.window_in_direction((1,2,0),D::E).unwrap().unwrap();
+        scene.mutate_window_unrebuilt(target,M::AddSheet).unwrap();
+        let target=scene.observe_window(target).unwrap();
+        scene.mutate_window_unrebuilt(target,M::Barricade{plank_health:650}).unwrap();
+        let after=scene.observe_window(target).unwrap();
+        assert!(target.mutation_observed(M::Barricade{plank_health:650},after));
+        assert_eq!(after.barricade.unwrap().last_plank_health(),Some(650));
+        let reverse=scene.window_in_direction((2,2,0),D::W).unwrap().unwrap();
+        assert!(reverse.barricade.is_none());
+        assert_eq!(reverse.opposite_barricade,after.barricade);
+        assert!(scene.mutate_window_unrebuilt(reverse,M::Unbarricade).is_err());
+        scene.mutate_window_unrebuilt(after,M::Unbarricade).unwrap();
+        let removed=scene.observe_window(after).unwrap();
+        assert!(after.mutation_observed(M::Unbarricade,removed));
+        assert!(removed.curtain.is_some() && removed.barricade.is_none());
+    }
+
+    #[test]
+    fn edited_window_chunk_survives_parking_and_clean_cache_pressure() {
+        let mut worker = streaming_window_fixture(true);
+        let mut main = streaming_window_fixture(true);
+        // Raw installed open window sprites lack windowN/W until the
+        // constructor copies the closed sprite properties.
+        let sm = &mut main.state.as_mut().unwrap().world.sprites;
+        let open = sm.get_sprite("window_open");
+        sm.sprite_mut(open).properties.unset(F::windowN);
+        let mut cache = StreamSnapshotCache::default();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),true).unwrap()).unwrap();
+        let target = main.window_in_direction((2,2,0),D::N).unwrap().unwrap();
+        worker.toggle_window_unrebuilt(target).unwrap();
+        assert!(!main.observe_window(target).unwrap().open);
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        assert!(main.observe_window(target).unwrap().open);
+        assert!(main.state.as_ref().unwrap().stream.as_ref().unwrap().dirty.contains(&(0,0)));
+        let st = worker.state.as_mut().unwrap();
+        let stream = st.stream.as_mut().unwrap();
+        assert!(stream.dirty.contains(&(0,0)));
+        stream.park(st.chunks.pop().unwrap());
+        st.chunk_index.clear();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        assert!(main.observe_window(target).is_err());
+        for scene in [&mut worker,&mut main] {
+            let stream = scene.state.as_mut().unwrap().stream.as_mut().unwrap();
+            for x in 1..300 { stream.park(IsoChunk::new(x,0)); }
+            assert!(stream.parked.contains_key(&(0,0)));
+        }
+        // Same cached-chunk path used by stream_around_budget, prior to
+        // optional WorldGen registration and neighbour postprocessing.
+        for scene in [&mut worker,&mut main] {
+            let st = scene.state.as_mut().unwrap();
+            let stream = st.stream.as_mut().unwrap();
+            let mut restored = stream.parked.remove(&(0,0)).unwrap();
+            stream.parking_order.retain(|key|*key!=(0,0));
+            restored.set_loaded();
+            st.chunks.push(restored);
+            st.chunk_index.insert((0,0),0);
+            scene.stream_touched.insert((0,0));
+            assert!(scene.observe_window(target).unwrap().open);
+        }
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),false).unwrap()).unwrap();
+        assert!(main.observe_window(target).unwrap().open);
+    }
+
+    #[test]
+    fn directional_door_uses_owner_and_open_sprite_edge_without_nearest_search() {
+        let mut scene = window_fixture(true);
+        let st = scene.state.as_mut().unwrap();
+        let closed = st.world.sprites.add_sprite_with_id("door_closed",2001);
+        let open = st.world.sprites.add_sprite_with_id("door_open",2002);
+        for (sprite,name,flag) in [(closed,"door_closed",F::doorN),(open,"door_open",F::doorW)] {
+            let s = st.world.sprites.sprite_mut(sprite);
+            s.name = Some(name.into());
+            s.properties.set(flag);
+        }
+        let sq = st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
+        let mut door = IsoObject::new(ObjectKind::IsoDoor(IsoDoor {
+            north:true,closed_sprite:Some(closed),open_sprite:Some(open),..Default::default()
+        }),Some(closed));
+        door.special = true;
+        sq.objects[1] = door;
+        sq.recalc_properties(&st.world.sprites);
+        let pos = Mover{x:2.5,y:2.5,z:0.};
+        assert_eq!(scene.player_window_context(pos,D::N).unwrap(),None);
+        assert_eq!(scene.player_door_context(pos,D::E).unwrap(),None);
+        let target = scene.player_door_context(pos,D::N).unwrap().unwrap();
+        assert_eq!(target.square,(2,2,0));
+        assert_eq!(target.object_index,1);
+        assert_eq!(scene.door_in_direction((2,1,0),D::S).unwrap().unwrap().square,target.square);
+        assert!(!target.open);
+        scene.toggle_door_target_unrebuilt(target).unwrap();
+        assert!(scene.toggle_door_target_unrebuilt(target).is_err());
+        let opened = scene.player_door_context(pos,D::W).unwrap().unwrap();
+        assert!(opened.open);
+        assert_eq!(opened.square,target.square);
+        assert_eq!(opened.direction,D::W);
+        scene.toggle_door_target_unrebuilt(opened).unwrap();
+        assert_eq!(scene.player_door_context(pos,D::N).unwrap(),Some(target));
+    }
+
+    #[test]
+    fn low_fence_context_uses_original_order_and_edge_owner() {
+        let scene=fixture();
+        let north=((2,2,0),(2,1,0));let west=((2,2,0),(1,2,0));
+        assert_eq!(scene.low_fence_in_direction(north.0,D::N).unwrap(),Some(north));
+        assert_eq!(scene.low_fence_in_direction(north.1,D::S).unwrap(),Some((north.1,north.0)));
+        assert_eq!(scene.low_fence_in_direction(west.1,D::E).unwrap(),Some((west.1,west.0)));
+        assert_eq!(scene.player_low_fence_context(Mover{x:2.75,y:2.25,z:0.},D::NW).unwrap(),Some(north));
+        assert_eq!(scene.player_low_fence_context(Mover{x:2.25,y:2.75,z:0.},D::NW).unwrap(),Some(west));
+        assert_eq!(scene.player_low_fence_context(Mover{x:2.5,y:2.5,z:0.},D::NW).unwrap(),Some(west));
+        assert_eq!(scene.player_low_fence_context(Mover{x:2.5,y:2.5,z:0.},D::S).unwrap(),None);
+    }
+
+    #[test]
+    fn low_fence_rejects_conflicting_geometry_and_missing_floor() {
+        let mut scene=fixture();
+        let st=scene.state.as_mut().unwrap();
+        st.square_mut(2,1,0).unwrap().properties.set(F::water);
+        assert!(scene.low_fence_in_direction((2,2,0),D::N).is_err());
+        let st=scene.state.as_mut().unwrap();
+        st.square_mut(2,1,0).unwrap().properties.unset(F::water);
+        st.square_mut(2,3,0).unwrap().objects.push(IsoObject::new(ObjectKind::IsoDoor(IsoDoor::default()),None));
+        assert!(scene.player_low_fence_context(Mover{x:2.5,y:2.5,z:0.},D::N).is_err());
+        let st=scene.state.as_mut().unwrap();
+        st.chunks[0].set_square(2,1,0,None);
+        assert_eq!(scene.low_fence_in_direction((2,2,0),D::N).unwrap(),None);
+    }
+
+    #[test]
+    fn low_fence_rejects_tall_duplicate_and_flag_only_edges() {
+        let mut scene=fixture();
+        let st=scene.state.as_mut().unwrap();
+        let center=st.square_mut(2,2,0).unwrap();
+        center.properties.set(F::TallHoppableN);
+        assert!(scene.low_fence_in_direction((2,2,0),D::N).is_err());
+        let center=scene.state.as_mut().unwrap().square_mut(2,2,0).unwrap();
+        center.properties.unset(F::TallHoppableN);
+        center.objects.push(center.objects[1].clone());
+        assert!(scene.low_fence_in_direction((2,2,0),D::N).is_err());
+        let center=scene.state.as_mut().unwrap().square_mut(2,2,0).unwrap();
+        center.objects.pop();center.objects.remove(1);
+        assert!(scene.low_fence_in_direction((2,2,0),D::N).is_err());
+        let mut scene=fixture();
+        scene.state.as_mut().unwrap().square_mut(2,1,0).unwrap().objects.clear();
+        assert!(scene.low_fence_in_direction((2,2,0),D::N).is_err());
+    }
+
+    #[test]
+    fn traversal_bypasses_only_the_admitted_two_square_span() {
+        let scene=fixture();
+        let span=scene.low_fence_in_direction((2,2,0),D::N).unwrap().unwrap();
+        assert!(traversal_ignores_collision(span,span.0,span.1));
+        assert!(traversal_ignores_collision(span,span.1,span.0));
+        assert!(!traversal_ignores_collision(span,span.0,(1,2,0)));
+        assert!(!traversal_ignores_collision(span,span.1,(2,0,0)));
+        assert!(!traversal_ignores_collision(span,span.1,(2,2,1)));
+        assert!(!traversal_ignores_collision(((2,2,0),(1,1,0)),(2,2,0),(1,2,0)));
+        assert!(!traversal_ignores_collision(((2,2,0),(2,0,0)),(2,2,0),(2,1,0)));
+        let mut normal=MovingObject::new(2.5,2.5,0.,Some(span.0));normal.ny=1.75;
+        scene.postupdate_with_traversal(&mut normal,true,None);
+        assert_eq!(normal.current,Some(span.0));assert!(normal.collided_this_frame);
+        let mut moving=MovingObject::new(2.5,2.5,0.,Some(span.0));moving.ny=1.75;
+        scene.postupdate_with_traversal(&mut moving,true,Some(span));
+        assert_eq!(moving.current,Some(span.1));assert!(!moving.collided_this_frame);
+        let mut sideways=MovingObject::new(2.5,2.5,0.,Some(span.0));sideways.nx=1.75;
+        scene.postupdate_with_traversal(&mut sideways,true,Some(span));
+        assert_eq!(sideways.current,Some(span.0));assert!(sideways.collided_this_frame);
+        let mut missing=MovingObject::new(2.5,1.25,0.,Some(span.1));missing.ny=0.75;
+        scene.postupdate_with_traversal(&mut missing,true,Some(span));
+        assert_eq!(missing.current,Some(span.1));assert!(missing.collided_this_frame);
     }
 }

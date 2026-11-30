@@ -155,6 +155,27 @@ impl Moodle {
         Ok(self.update_moodle_level(level))
     }
 
+    /// zombie.characters.Moodles.Moodle.Update: the live injury projection.
+    pub(super) fn update_injury(&mut self, stats: &Stats, body: &BodyDamage, dead: bool) -> Result<bool, String> {
+        use MoodleType as T;
+        if dead { return Ok(self.update_moodle_level(MIN_LEVEL)); }
+        let alive=body.overall_body_health!=0.0;
+        let level=match self.moodle_type {
+            T::Bleeding if alive => {
+                if body.is_neck_bleeding(){MAX_LEVEL}else{body.get_num_parts_bleeding().min(MAX_LEVEL)}
+            }
+            T::Injured if alive => rising(100.0-body.overall_body_health,&threshold(T::Injured)?,MIN_LEVEL),
+            T::Pain => {
+                self.pain_timer+=1;
+                if self.pain_timer<PAIN_TIMER_DURATION {return Ok(false);}
+                self.pain_timer=0;
+                if alive {rising(stats.get(CharacterStat::Pain),&threshold(T::Pain)?,MIN_LEVEL)}else{MIN_LEVEL}
+            }
+            _=>MIN_LEVEL,
+        };
+        Ok(self.update_moodle_level(level))
+    }
+
     /// Moodle.Update FOOD_EATEN, shared by the headless and live player.
     fn food_eaten_level(body: &BodyDamage) -> i32 {
         let timer = body.health_from_food_timer;

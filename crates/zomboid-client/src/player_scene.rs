@@ -3,7 +3,7 @@
 use zomboid_engine::zombie::characters::player_runtime::{LocalPlayer, MovementRateInputs};
 use zomboid_engine::zombie::iso::vector2::Vector2;
 use zomboid_scene::{
-    scene::{Mover, MovingObject, Scene},
+    scene::{Mover, MovingObject, Scene, TraversalSpan},
     sim::Player,
 };
 
@@ -52,6 +52,8 @@ impl PlayerCollision {
             natural_floor: t.natural_floor,
             sand: t.sand,
             tree_slow_factor: t.tree_slow_factor,
+            in_trees:t.in_trees,
+            in_trees_no_bush:t.in_trees_no_bush,
             near_wall_crouching: scene.player_near_wall_sneak_bonus(square)? > 1.0,
             ..Default::default()
         }
@@ -62,6 +64,11 @@ impl PlayerCollision {
     /// asynchronous chunk replacement; retain only coordinates, never references
     /// into an unloaded chunk. Caller consumes deferred movement before input.
     pub fn resolve(&mut self, scene: &Scene, delta: Vector2) -> Result<(), String> {
+        self.resolve_traversal(scene, delta, None, None)
+    }
+
+    pub fn resolve_traversal(&mut self, scene: &Scene, delta: Vector2,
+        span: Option<TraversalSpan>, correction: Option<([f32;2],[f32;2])>) -> Result<(), String> {
         if !delta.x.is_finite() || !delta.y.is_finite() {
             return Err("non-finite player root motion".into());
         }
@@ -75,7 +82,17 @@ impl PlayerCollision {
         m.ly = m.y;
         m.nx = m.x + delta.x;
         m.ny = m.y + delta.y;
-        scene.postupdate_for(m, true);
+        if let Some((current,next)) = correction {
+            let (start,end) = span.ok_or("climb correction without active traversal")?;
+            let inside = |p: [f32;2]| p.iter().all(|v| v.is_finite()) &&
+                (start.0.min(end.0)..=start.0.max(end.0)).contains(&(p[0].floor() as i32)) &&
+                (start.1.min(end.1)..=start.1.max(end.1)).contains(&(p[1].floor() as i32));
+            if !inside(current) { return Err("climb correction outside validated span".into()); }
+            if !next.iter().all(|v| v.is_finite()) { return Err("non-finite climb target".into()); }
+            m.x = current[0]; m.y = current[1];
+            m.nx = next[0]; m.ny = next[1];
+        }
+        scene.postupdate_with_traversal(m, true, span);
         if m.current.is_none() {
             return Err("player collision did not resolve a resident square".into());
         }
@@ -96,6 +113,11 @@ impl PlayerCollision {
             y: m.y,
             z: m.z.floor() as i32,
         }
+    }
+
+    pub fn wall_contact(&self,scene:&Scene,dir:zomboid_engine::zombie::iso::iso_directions::IsoDirections)
+        ->zomboid_engine::zombie::characters::player_collision::WallContact {
+        scene.player_wall_contact(&self.moving,dir)
     }
 
     pub fn collided(&self) -> bool {

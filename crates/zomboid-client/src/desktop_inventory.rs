@@ -348,6 +348,7 @@ impl DesktopInventory {
             disorganized: has_trait("Disorganized"),
             food_eaten: player.moodles.get_moodle_level(MoodleType::FoodEaten),
             thirst: player.stats.get(CharacterStat::Thirst),
+            aiming: player.aiming,
             // IsoPlayer.tooDarkToRead uses per-player square light, which
             // is not available in the current renderer/world projection.
             too_dark_to_read: None,
@@ -381,6 +382,9 @@ impl DesktopInventory {
                         base_weight: w.weight(id), condition: it.condition,
                         condition_max: it.condition_max, favorite: it.favorite,
                         literature: it.item_type == ItemType::Literature,
+                        window_tool: matches!(it.kind,Kind::WindowTool),
+                        tool_head: it.tool_head.as_ref().map(|h| (h.condition,h.max,h.times_repaired)),
+                        broken_glass: if let Kind::BrokenGlass(variant) = it.kind { Some(variant) } else { None },
                         fluid: it.fluid.as_ref().map(|f| InventoryFluid {
                             capacity: f.capacity(), amount: f.amount(), raw_amount: f.raw_amount(),
                             filled_ratio: f.filled_ratio(),

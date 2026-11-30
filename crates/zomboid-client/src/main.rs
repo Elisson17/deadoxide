@@ -1,6 +1,7 @@
 //! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`
 mod light;
 mod player_scene;
+mod player_collision_trace;
 mod character_renderer;
 mod desktop_player;
 mod desktop_inventory;
@@ -10,6 +11,7 @@ mod lua_ui_renderer;
 use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
+use zomboid_engine::zombie::characters::player_window::WindowMutation;
 mod stream_gpu;
 mod tile_depth;
 mod world_depth;
@@ -46,6 +48,20 @@ struct Camera {
     zoom: f32,
     max_level: usize,
     ambient: f32,
+}
+
+/// AimingReticle.getX/getY and the inverse of the actual desktop tile camera.
+/// The original Core zoom is world pixels per display pixel; this renderer
+/// uses its reciprocal. Camera panning on aim is not yet implemented.
+fn desktop_aim_vector(cam: Camera, viewport: (u32, u32), cursor: [f64; 2], p: Mover)
+    -> zomboid_engine::zombie::iso::vector2::Vector2 {
+    let offscreen_zoom = 1.0 / cam.zoom;
+    let reticle = cursor.map(|v| ((v as i32) as f32 * offscreen_zoom) as i32);
+    let offset = [
+        (cam.center[0] - viewport.0 as f32 * 0.5 * offscreen_zoom) as i32 as f32,
+        (cam.center[1] - viewport.1 as f32 * 0.5 * offscreen_zoom) as i32 as f32,
+    ];
+    zomboid_engine::zombie::characters::player_aim::mouse_aim_vector(reticle, offset, [p.x, p.y, p.z])
 }
 
 struct Gfx {
@@ -657,6 +673,9 @@ struct Live {
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
     cursor: [f64; 2],
+    /// Right-button press that was not consumed by an original UI widget.
+    world_aim_button: bool,
+    world_right_down: Option<(std::time::Instant,[f64;2])>,
     modifiers: winit::keyboard::ModifiersState,
 }
 
@@ -761,6 +780,8 @@ impl ApplicationHandler for App {
             lua_inventory,
             lua_ui_renderer,
             cursor: [0.0; 2],
+            world_aim_button: false,
+            world_right_down: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
         });
         self.last = std::time::Instant::now();
@@ -772,6 +793,10 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Focused(false) => {
                 self.keys.clear(); self.drag = None;
+                if let Some(p) = &mut self.real_player { p.clear_context_key(); }
+                l.world_aim_button = false;
+                l.world_right_down = None;
+                if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
                 l.modifiers = winit::keyboard::ModifiersState::empty();
                 if let Some(ui) = &l.lua_inventory { ui.set_modifiers(false,false,false); ui.set_select_all_key(false); }
             }
@@ -794,10 +819,22 @@ impl ApplicationHandler for App {
                         }
                     }
                     if event.state == ElementState::Pressed {
+                        if l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) {
+                            if k==KeyCode::Escape {
+                                if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                                return;
+                            }
+                            // Movement closes a world menu before normal keyboard handling.
+                            if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                        }
                         if let Some(p) = self.real_player.as_mut() {
                             if k == KeyCode::KeyI && !event.repeat {
+                                if p.window_action_busy(){return;}
                                 if l.inventory_panel.is_some() || l.lua_ui_renderer.is_some() {
                                     p.inventory_ui.open = !p.inventory_ui.open;
+                                    if let Some(ui)=&mut l.lua_inventory {
+                                        if let Err(e)=ui.set_inventory_visible(p.inventory_ui.open){log::error!("inventory visibility: {e}");}
+                                    }
                                     if self.diagnostic_inventory { self.keys.clear(); }
                                     self.drag = None;
                                     if p.inventory_ui.open {
@@ -830,7 +867,7 @@ impl ApplicationHandler for App {
                             }
                             if p.inventory_ui.open {
                                 if !self.diagnostic_inventory {
-                                    if k == KeyCode::Escape { p.inventory_ui.open = false; return; }
+                                    if k == KeyCode::Escape { p.inventory_ui.open = false; if let Some(ui)=&mut l.lua_inventory {let _=ui.set_inventory_visible(false);} return; }
                                     if !event.repeat && matches!(k, KeyCode::Enter | KeyCode::KeyT) {
                                         if let Some(ui)=&mut l.lua_inventory {
                                             if let Err(e)=ui.transfer_selected(k == KeyCode::KeyT,p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua selected transfer: {e}"); }
@@ -860,6 +897,14 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
+                        if k == KeyCode::Escape {
+                            if let Some(p) = self.real_player.as_mut() {
+                                if p.controller.window_action_pending_or_active() {
+                                    p.controller.cancel_window_action();
+                                    return;
+                                }
+                            }
+                        }
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
@@ -867,7 +912,7 @@ impl ApplicationHandler for App {
                             KeyCode::PageUp => {
                                 self.cam.max_level = (self.cam.max_level + 1).min(top)
                             }
-                            KeyCode::KeyE if !event.repeat => {
+                            KeyCode::KeyE if !event.repeat && self.real_player.is_none() => {
                                 let p = self.world.player;
                                 if let Some(worker) = &self.async_stream {
                                     if let Err(e) = worker.toggle_door(p.x, p.y, p.z) {
@@ -907,14 +952,76 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => {
+                if button == MouseButton::Right {
+                    l.world_aim_button = false;
+                }
+                if let (Some(p),Some(ui))=(&mut self.real_player,&mut l.lua_inventory) {
+                    if ui.window_menu_open() {
+                        let b=match button {MouseButton::Left=>0,MouseButton::Right=>1,_=>return};
+                        let [x,y]=l.cursor;
+                        let event=if state==ElementState::Pressed{LuaMouseEvent::Down{x,y,button:b}}else{LuaMouseEvent::Up{x,y,button:b}};
+                        match ui.window_menu_mouse(event) {
+                            Ok(Some(lua_inventory::WorldMenuSelection::Window(target,action)))=>{
+                                match p.request_window_menu_action(&self.scene,target,action) {
+                                    Ok(Some(mutation))=>{
+                                        let result=if let Some(worker)=&self.async_stream {
+                                            worker.mutate_window(target,mutation).map(|()|p.await_window_mutation(target,mutation))
+                                        } else {
+                                            self.scene.mutate_window(target,mutation).map(|()|l.gfx.set_instances(&self.scene))
+                                        };
+                                        if let Err(e)=result {log::error!("window context mutation: {e}");}
+                                    }
+                                    Ok(None)=>{}
+                                    Err(e)=>{log::error!("window context request: {e}");}
+                                }
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::FloorGlass(target)))=>{
+                                if let Err(e)=p.request_floor_glass_pickup(&self.scene,target){log::error!("floor glass pickup: {e}");}
+                            }
+                            Ok(None)=>{}
+                            Err(e)=>{log::error!("window menu: {e}");let _=ui.close_window_menu();}
+                        }
+                        return;
+                    }
+                }
                 if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
                     if p.inventory_ui.open && !self.diagnostic_inventory {
                         let button = match button { MouseButton::Left=>0,MouseButton::Right=>1,_=>return };
                         let [x,y] = l.cursor;
                         let event = if state==ElementState::Pressed { LuaMouseEvent::Down{x,y,button} } else { LuaMouseEvent::Up{x,y,button} };
-                        if let Err(e)=ui.mouse(event,p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI button: {e}"); }
+                        match ui.mouse(event,p,&self.scene,self.world.clock.as_ref()) {
+                            Ok(consumed) => {
+                                if button == 1 && state == ElementState::Pressed {
+                                    l.world_aim_button = !consumed && !ui.mouse_over_inventory(l.cursor);
+                                }
+                            }
+                            Err(e) => log::error!("Lua UI button: {e}"),
+                        }
                         return;
                     }
+                }
+                if button == MouseButton::Right {
+                    l.world_aim_button = state == ElementState::Pressed;
+                    if state==ElementState::Pressed {
+                        l.world_right_down=Some((std::time::Instant::now(),l.cursor));
+                    } else if let Some((pressed,origin))=l.world_right_down.take() {
+                        // Distinguish a short world context click from held RMB aim.
+                        let moved=(l.cursor[0]-origin[0]).hypot(l.cursor[1]-origin[1]);
+                        if pressed.elapsed().as_secs_f32()<0.25 && moved<=6.0 {
+                            if let (Some(p),Some(ui))=(&self.real_player,&mut l.lua_inventory) {
+                                let world_pixel=[
+                                    self.cam.center[0]+(l.cursor[0] as f32-l.config.width as f32*0.5)/self.cam.zoom,
+                                    self.cam.center[1]+(l.cursor[1] as f32-l.config.height as f32*0.5)/self.cam.zoom,
+                                ];
+                                match (p.pick_adjacent_window(&self.scene,world_pixel),p.pick_adjacent_floor_glass(&self.scene,world_pixel)) {
+                                    (Some(target),None)=>if let Err(e)=ui.open_window_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("window menu: {e}");},
+                                    (None,Some(target))=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
+                                    _=>{}
+                                }
+                            }
+                        }
+                    }
+                    return;
                 }
                 if button != MouseButton::Left { return; }
                 self.drag = if state == ElementState::Pressed {
@@ -925,6 +1032,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 l.cursor = [position.x,position.y];
+                if let Some(ui)=&mut l.lua_inventory {
+                    if ui.window_menu_open(){
+                        if let Err(e)=ui.window_menu_mouse(LuaMouseEvent::Move{x:position.x,y:position.y}){log::error!("window menu mouse: {e}");}
+                        return;
+                    }
+                }
                 if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
                     if p.inventory_ui.open && !self.diagnostic_inventory {
                         if let Err(e)=ui.mouse(LuaMouseEvent::Move{x:position.x,y:position.y},p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI move: {e}"); }
@@ -981,8 +1094,52 @@ impl ApplicationHandler for App {
                             let sprint = down(KeyCode::AltLeft,KeyCode::AltRight);
                             // Installed keyBinding.lua: KeybindId.CROUCH = KEY_C.
                             let crouch = self.keys.contains(&KeyCode::KeyC);
+                            // CharacterInputKeyBinding.Aim.isKeyDownInWorld.
+                            // Keep the original inventory hit test authoritative.
+                            let aim_blocked = l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) || (player.inventory_ui.open && (self.diagnostic_inventory ||
+                                l.lua_inventory.as_ref().is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
+                            let aim = (!aim_blocked && (l.world_aim_button || self.keys.contains(&KeyCode::ControlLeft)))
+                                .then(|| desktop_aim_vector(self.cam, (l.config.width,l.config.height), l.cursor, player.position()));
+                            let context_allowed = !player.inventory_ui.open && !l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) && !keys.iter().any(|v| *v)
+                                && !sprint && !crouch && aim.is_none()
+                                && !l.lua_inventory.as_ref().is_some_and(|ui| ui.timed_action_active());
+                            if run {
+                                match player.update_curtain_context_key(&self.scene,self.keys.contains(&KeyCode::KeyE),context_allowed) {
+                                    Ok(Some(t))=>{
+                                        let mutation=WindowMutation::ToggleCurtain;
+                                        let result=if let Some(worker)=&self.async_stream {
+                                            worker.mutate_window(t,mutation).map(|()|player.await_window_mutation(t,mutation))
+                                        }else{
+                                            self.scene.mutate_window(t,mutation).map(|()|l.gfx.set_instances(&self.scene))
+                                        };
+                                        if let Err(e)=result{log::error!("curtain context: {e}");}
+                                    }
+                                    Ok(None)=>{}
+                                    Err(e)=>log::error!("curtain context: {e}"),
+                                }
+                            } else { match player.update_context_key(&self.scene, self.keys.contains(&KeyCode::KeyE), context_allowed) {
+                                Ok(true) => {
+                                    let f = player.controller.player.base.forward_direction;
+                                    let dir = zomboid_engine::zombie::iso::iso_directions::IsoDirections::from_angle_xy(f.x,f.y);
+                                    match self.scene.player_door_context(player.position(),dir) {
+                                        Ok(Some(target)) => {
+                                            let result = if let Some(worker) = &self.async_stream {
+                                                worker.toggle_door_target(target)
+                                            } else {
+                                                self.scene.toggle_door(target).map(|()| l.gfx.set_instances(&self.scene))
+                                            };
+                                            if let Err(e) = result { log::error!("context door: {e}"); }
+                                        }
+                                        Ok(None) => {}
+                                        Err(e) => log::error!("context door: {e}"),
+                                    }
+                                }
+                                Ok(false) => {}
+                                Err(e) => log::error!("player context: {e}"),
+                            }}
+                            self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
-                            if let Err(e) = player.tick_with_crouch(&self.scene, keys, run, sprint, crouch, self.world.clock.as_ref(), |(wx,wy), pos| {
+                            if let Err(e) = player.tick_with_contacts(&self.scene, keys, run, sprint, crouch, aim, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
                                         log::error!("stream movement priority: {e}");
@@ -992,6 +1149,35 @@ impl ApplicationHandler for App {
                                 // Do not silently resume fixed-speed movement on an unsupported branch.
                                 log::error!("local player paused: {e}");
                                 self.player_failed = true;
+                            }
+                            if !self.player_failed {
+                                let mutation = player.take_window_mutation().and_then(|target| {
+                                    if let Some((target,mutation)) = target {
+                                        if let Some(worker) = &self.async_stream {
+                                            worker.mutate_window(target,mutation)?;
+                                            player.await_window_mutation(target,mutation);
+                                        } else {
+                                            self.scene.mutate_window(target,mutation)?;
+                                            player.complete_window_materials(&self.scene,self.world.clock.as_ref())?;
+                                            l.gfx.set_instances(&self.scene);
+                                        }
+                                    }
+                                    if let Some((target,item))=player.take_floor_glass_pickup(&self.scene,self.world.clock.as_ref())? {
+                                        if let Some(worker)=&self.async_stream {
+                                            worker.pickup_floor_glass(target)?;
+                                            player.await_floor_glass_pickup(target,item);
+                                        } else {
+                                            self.scene.pickup_floor_glass(target)?;
+                                            player.complete_floor_glass_pickup(&self.scene,self.world.clock.as_ref(),item)?;
+                                            l.gfx.set_instances(&self.scene);
+                                        }
+                                    }
+                                    Ok(())
+                                });
+                                if let Err(e) = mutation {
+                                    log::error!("window mutation failed: {e}");
+                                    self.player_failed = true;
+                                }
                             }
                             let mirror = player.mirror();
                             if mirror.z != self.world.player.z {
@@ -1101,7 +1287,13 @@ impl ApplicationHandler for App {
                         }
                     }
                 }
-                if stream_failed { self.async_stream = None; }
+                if stream_failed {
+                    self.async_stream = None;
+                    if self.real_player.as_ref().is_some_and(DesktopPlayer::window_mutation_pending) {
+                        log::error!("local player paused: window mutation not acknowledged by stream");
+                        self.player_failed = true;
+                    }
+                }
                 let gpu_update_started = std::time::Instant::now();
                 if instances_dirty {
                     // Upload once per render frame even when the Java consumption
@@ -1148,7 +1340,7 @@ impl ApplicationHandler for App {
                     .world
                     .zombies
                     .iter()
-                    .map(|z| self.scene.marker("__zombie", z.x, z.y, self.world.player.z))
+                    .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
                     .collect();
                 if self.real_player.is_none() {
                     markers.push(self.scene.marker("__player", self.world.player.x, self.world.player.y, self.world.player.z));
@@ -1174,10 +1366,11 @@ impl ApplicationHandler for App {
                             }
                         }
                         if let (Some(p),Some(ui),Some(renderer)) = (&mut self.real_player,&mut l.lua_inventory,&mut l.lua_ui_renderer) {
-                            if p.inventory_ui.open {
+                            if p.inventory_ui.open || ui.window_menu_open() {
                                 let result=ui.sync_world(p,&self.scene,self.world.clock.as_ref(),instances_dirty)
                                     .and_then(|()| ui.draw_commands(size))
                                     .and_then(|commands| renderer.draw(&l.gfx.device,&l.gfx.queue,&view,size.0,size.1,&commands));
+                                ui.apply_aim_request(p);
                                 if let Err(e)=result {
                                     log::error!("original inventory UI render: {e}");
                                     p.inventory_ui.open=false;
@@ -1307,7 +1500,7 @@ fn main() -> anyhow::Result<()> {
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
     let mut async_stream = if streaming && !persist_worldgen
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--sneak-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -1570,6 +1763,329 @@ fn main() -> anyhow::Result<()> {
         lua.load_file(std::path::Path::new(path))
             .map_err(|e| anyhow::anyhow!("Lua script {path}: {e}"))?;
     }
+    if a.iter().any(|s| s == "--window-work-trace") {
+        use desktop_player::WindowMenuAction as A;
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        let clock=world.clock.as_ref();
+        let (_,dir,target)=scene.find_window_aux_fixture().ok_or_else(||anyhow::anyhow!("no window work fixture"))?;
+        let (start,end)=target.span;
+        let mut p=DesktopPlayer::new(&root,&scene,Player{x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2},clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        p.seed_window_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+        let count=|p:&DesktopPlayer,name:&str| {
+            let inv=&p.controller.player.inventory;
+            inv.containers()[inv.root].items.iter().filter(|&&id|inv.items()[id].full_type==name).count()
+        };
+        // Exercise the actual original ISContextMenu and callback before the sequence.
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        ui.open_window_menu(&p,&scene,target,100.0,100.0).map_err(anyhow::Error::msg)?;
+        let mut label=None;
+        for _ in 0..30 {
+            let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+            label=commands.iter().find_map(|cmd|match cmd {
+                DrawCommand::Text{text,position,..} if String::from_utf16_lossy(text)=="Add sheet"=>Some(*position),
+                _=>None,
+            });
+            if label.is_some(){break;}
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        let pos=label.ok_or_else(||anyhow::anyhow!("original window menu missing Add sheet label"))?;
+        let (x,y)=(f64::from(pos[0])+3.0,f64::from(pos[1])+6.0);
+        let mut selected=None;
+        for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+            if let Some(action)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)? {selected=Some(action);}
+        }
+        anyhow::ensure!(selected==Some(lua_inventory::WorldMenuSelection::Window(target,A::AddSheet)),"original window menu selection mismatch {selected:?}");
+        println!("WINDOW WORK MENU OK");
+        let mut current=target;
+        for action in [A::AddSheet,A::ToggleCurtain,A::ToggleCurtain,A::RemoveSheet,A::Barricade,A::Barricade,A::Unbarricade,A::Unbarricade,A::Smash,A::RemoveGlass] {
+            let before=current;
+            let immediate=p.request_window_menu_action(&scene,before,action).map_err(|e|anyhow::anyhow!("{action:?}: {e}"))?;
+            let mut seen=0;
+            let mut clips=std::collections::BTreeSet::new();
+            for tick in 0..600 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("{action:?} tick {tick}: {e}"))?;
+                clips.extend(p.controller.active_window_aux_animations());
+                clips.extend(p.controller.active_root_animations());
+                let event=if tick==0 && immediate.is_some(){immediate.map(|m|(before,m))}else{p.take_window_mutation().map_err(anyhow::Error::msg)?};
+                if let Some((t,m))=event {
+                    anyhow::ensure!(t==before && seen==0,"duplicate or incorrect event");
+                    scene.mutate_window(t,m).map_err(anyhow::Error::msg)?;
+                    p.complete_window_materials(&scene,clock).map_err(anyhow::Error::msg)?;
+                    current=scene.observe_window(t).map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(t.mutation_observed(m,current),"mutation acknowledgement mismatch {m:?}");
+                    seen+=1;
+                }
+                if !p.window_action_busy(){break;}
+            }
+            anyhow::ensure!(seen==1 && !p.window_action_busy(),"{action:?} incomplete");
+            if current.barricade.is_some(){anyhow::ensure!(scene.window_climb_span(current).is_err(),"barricade did not block traversal");}
+            println!("WINDOW WORK {action:?} clips={clips:?} sheets={} planks={} nails={} target={current:?}",count(&p,"Base.Sheet"),count(&p,"Base.Plank"),count(&p,"Base.Nails"));
+        }
+        anyhow::ensure!(count(&p,"Base.Sheet")==1 && count(&p,"Base.Plank")==2 && count(&p,"Base.Nails")==0,"materials mismatch");
+        anyhow::ensure!(current.smashed && current.glass_removed && current.health==0 && current.barricade.is_none() && current.curtain.is_none(),"final object state mismatch");
+        let injuries=p.controller.player.body_damage.body_parts[..4].iter().filter(|part|part.health<100.0).count();
+        anyhow::ensure!(injuries==1,"expected one initial glass injury, got {injuries}");
+        p.request_window_menu_action(&scene,current,A::Climb).map_err(anyhow::Error::msg)?;
+        for _ in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+            if !p.window_action_busy(){break;}
+        }
+        anyhow::ensure!(!p.window_action_busy() && p.collision.square()==Some(end),"cleared window traversal incomplete");
+        anyhow::ensure!(p.controller.player.body_damage.body_parts[..4].iter().filter(|part|part.health<100.0).count()==injuries,"clean traversal caused new arm injury");
+        if scene.has_floor_glass(end) {
+            for _ in 0..30 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+            anyhow::ensure!(p.controller.player.body_damage.body_parts[15..17].iter().all(|part|part.deep_wounded && part.have_glass),"barefoot floor glass wounds missing");
+            println!("WINDOW WORK FLOOR GLASS INJURY OK");
+            let debris=scene.floor_glass_target(end).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow::anyhow!("missing debris target"))?;
+            // The original walkAdj admits the player's current square.
+            ui.refresh(p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+            ui.open_floor_glass_menu(&p,&scene,debris,100.0,100.0).map_err(anyhow::Error::msg)?;
+            let mut label=None;
+            for _ in 0..30 {
+                let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+                label=commands.iter().find_map(|cmd|match cmd {
+                    DrawCommand::Text{text,position,..} if String::from_utf16_lossy(text)=="Pick up broken glass"=>Some(*position),
+                    _=>None,
+                });
+                if label.is_some(){break;}
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+            let pos=label.ok_or_else(||anyhow::anyhow!("original floor glass menu missing label"))?;
+            let (x,y)=(f64::from(pos[0])+3.0,f64::from(pos[1])+6.0);
+            let mut selected=None;
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+                if let Some(action)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)? {selected=Some(action);}
+            }
+            anyhow::ensure!(selected==Some(lua_inventory::WorldMenuSelection::FloorGlass(debris)),"floor glass menu selection mismatch {selected:?}");
+            p.request_floor_glass_pickup(&scene,debris).map_err(anyhow::Error::msg)?;
+            let mut seen=0;
+            let mut clips=std::collections::BTreeSet::new();
+            for _ in 0..600 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                clips.extend(p.controller.active_window_aux_animations());
+                if let Some((t,item))=p.take_floor_glass_pickup(&scene,clock).map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(t==debris && seen==0,"incorrect pickup event");
+                    scene.pickup_floor_glass(t).map_err(anyhow::Error::msg)?;
+                    p.complete_floor_glass_pickup(&scene,clock,item).map_err(anyhow::Error::msg)?;
+                    seen+=1;
+                }
+                if !p.window_action_busy(){break;}
+            }
+            anyhow::ensure!(seen==1 && count(&p,"Base.BrokenGlass")==1 && !scene.has_floor_glass(end),"floor glass pickup incomplete");
+            anyhow::ensure!(clips.iter().any(|c|c.contains("Looting_Low")),"missing original low loot animation: {clips:?}");
+            println!("WINDOW WORK FLOOR GLASS PICKUP OK clips={clips:?}");
+
+        }
+        println!("WINDOW WORK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--window-lock-trace") {
+        use zomboid_engine::zombie::characters::stats::CharacterStat;
+        let clock=world.clock.as_ref();
+        // Exterior lock attempts must either succeed or jam the original lock.
+        // Interior attempts on another locked window go straight to success.
+        for exterior in [true,false] {
+            let (_,dir,target)=scene.find_locked_window_fixture(false,exterior)
+                .ok_or_else(||anyhow::anyhow!("no locked window fixture exterior={exterior}"))?;
+            let (start,_)=target.span;
+            let spawn=Player{x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2};
+            let mut p=DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+            p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+            for _ in 0..90 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+            let before=p.controller.player.stats.get(CharacterStat::Endurance);
+            p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+            p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(p.controller.window_action_pending_or_active(),"locked window context not admitted");
+            let mut struggled=false;
+            let mut event=None;
+            for tick in 0..3000 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("locked window exterior={exterior} tick {tick}: {e}"))?;
+                struggled |= p.controller.active_root_animations().iter().any(|n|n=="Bob_WindowStruggleLoop");
+                anyhow::ensure!(p.controller.collision_ignore_span().is_none(),"lock action disabled collision");
+                if let Some((actual,mutation))=p.take_window_mutation().map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(actual==target && event.is_none(),"incorrect duplicate lock event");
+                    scene.mutate_window(actual,mutation).map_err(anyhow::Error::msg)?;
+                    let expected=DesktopPlayer::expected_window_mutation(actual,mutation);
+                    anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"lock mutation not visible");
+                    event=Some(mutation);
+                    println!("WINDOW LOCK exterior={exterior} tick={tick} mutation={mutation:?} target={expected:?}");
+                }
+                if !p.controller.window_action_pending_or_active(){break;}
+            }
+            anyhow::ensure!(!p.controller.window_action_pending_or_active() && event.is_some(),"lock action incomplete");
+            anyhow::ensure!(struggled==exterior,"unexpected lock struggle branch");
+            if exterior {
+                anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Endurance)<before,"struggle did not exert");
+            } else {
+                anyhow::ensure!(event==Some(WindowMutation::Toggle{open:true}),"interior lock did not open");
+            }
+            if event==Some(WindowMutation::BreakLock) {
+                // Permanent locks reject a long E, but short E still starts a fail action.
+                for _ in 0..17 {
+                    p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(!p.controller.window_action_pending_or_active(),"held E accepted permanent lock");
+                }
+                p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+                p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+                p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(p.controller.window_action_pending_or_active(),"short E did not attempt permanent lock");
+                let mut failed=false;
+                for tick in 0..300 {
+                    p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("permanent lock tick {tick}: {e}"))?;
+                    failed |= p.controller.active_root_animations().iter().any(|n|n=="Bob_WindowStruggle_Fail");
+                    anyhow::ensure!(p.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"permanent lock mutated");
+                    if !p.controller.window_action_pending_or_active(){break;}
+                }
+                anyhow::ensure!(failed && !p.controller.window_action_pending_or_active(),"permanent lock fail sequence incomplete");
+            }
+        }
+        println!("WINDOW LOCK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--window-trace") {
+        let clock = world.clock.as_ref();
+        let (_,dir,target) = scene.find_window_fixture().ok_or_else(|| anyhow::anyhow!("no supported ordinary window in resident map"))?;
+        let (start,end) = target.span;
+        let spawn = Player { x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2 };
+        let mut p = DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 { p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?; }
+        // Three short presses ensure both toggle directions and leave it open for climbing.
+        let phases = if target.open { vec![false,true] } else { vec![true,false,true] };
+        let ordinary_blocked = |scene:&Scene| {
+            let mut m = Mover {x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2 as f32};
+            for _ in 0..12 { scene.move_character(&mut m,(end.0-start.0) as f32*0.1,(end.1-start.1) as f32*0.1); }
+            scene.current_square(m.x,m.y,m.z)==Some(start)
+        };
+        anyhow::ensure!(ordinary_blocked(&scene),"window did not block ordinary movement");
+        let mut expected = target;
+        for open in phases {
+            anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"fixture identity/state changed");
+            p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(!p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?,"unexpected door");
+            anyhow::ensure!(p.controller.window_action_pending_or_active(),"short press did not request toggle");
+            let mut mutations=0;
+            let mut saw_success=false;
+            for tick in 0..300 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("window toggle {open} tick {tick}: {e}"))?;
+                let clips=p.controller.active_root_animations();
+                saw_success |= clips.iter().any(|n| n==if open {"Bob_WindowStruggleSuccess"} else {"Bob_WindowCloseSuccess"});
+                anyhow::ensure!(p.controller.collision_ignore_span().is_none(),"toggle disabled collision");
+                if let Some((event,mutation))=p.take_window_mutation().map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(event==expected && mutation== (WindowMutation::Toggle {open}) && saw_success,"incorrect mutation event");
+                    scene.mutate_window(event,mutation).map_err(anyhow::Error::msg)?;
+                    expected=DesktopPlayer::expected_window_mutation(expected,mutation);
+                    anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"toggle not visible");
+                    anyhow::ensure!(ordinary_blocked(&scene),"window toggle removed ordinary collision");
+                    mutations+=1;
+                    println!("WINDOW toggle open={open} tick={tick} target={expected:?}");
+                }
+                if !p.controller.window_action_pending_or_active(){break;}
+            }
+            anyhow::ensure!(mutations==1 && saw_success && !p.controller.window_action_pending_or_active(),"toggle incomplete");
+        }
+        // Hold the actual context key to enter the climb path.
+        for _ in 0..17 {
+            anyhow::ensure!(!p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?,"unexpected door during hold");
+            if p.controller.window_action_pending_or_active(){break;}
+        }
+        anyhow::ensure!(p.controller.window_action_pending_or_active(),"long press did not request climb");
+        p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+        let (mut saw_start,mut saw_end,mut crossed)=(false,false,false);
+        for tick in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("window climb tick {tick}: {e}"))?;
+            let clips=p.controller.active_root_animations();
+            saw_start |= clips.iter().any(|n|n=="Bob_ClimbWindowStart");
+            saw_end |= clips.iter().any(|n|n=="Bob_ClimbWindowEnd");
+            crossed |= p.collision.square()==Some(end);
+            anyhow::ensure!(matches!(p.collision.square(),Some(s) if s==start || s==end),"left window traversal span");
+            anyhow::ensure!(p.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"climb toggled window");
+            if !p.controller.window_action_pending_or_active(){break;}
+        }
+        anyhow::ensure!(saw_start && saw_end && crossed && p.collision.square()==Some(end)
+            && !p.controller.window_action_pending_or_active() && p.controller.collision_ignore_span().is_none(),"window climb incomplete at {:?}",p.position());
+        println!("WINDOW TRACE OK {start:?} -> {end:?} at {:?}",p.position());
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--fence-trace") {
+        use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
+        let clock = world.clock.as_ref();
+        let (_,_,(start,end)) = scene.find_low_fence_fixture().ok_or_else(|| anyhow::anyhow!("no supported low fence in resident map"))?;
+        let spawn = Player { x: start.0 as f32+0.5, y:start.1 as f32+0.5,z:start.2 };
+        let mut p = DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        let dir = IsoDirections::from_angle_xy((end.0-start.0) as f32,(end.1-start.1) as f32);
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 { p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?; }
+        anyhow::ensure!(scene.player_low_fence_context(p.position(),dir).map_err(anyhow::Error::msg)?==Some((start,end)), "fixture context mismatch");
+        anyhow::ensure!(!p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?,"unexpected door fallback");
+        anyhow::ensure!(!p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?,"unexpected door fallback");
+        anyhow::ensure!(p.controller.fence_climb_pending_or_active(),"context did not initiate climb");
+        let mut saw_start=false; let mut saw_end=false;
+        let mut reached=false;
+        for tick in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("fence tick {tick}: {e}"))?;
+            let clips=p.controller.active_root_animations();
+            if !saw_start && clips.iter().any(|n| n=="Bob_VaultOver_Start") { println!("FENCE start tick={tick} at {:?}",p.position()); saw_start=true; }
+            if !saw_end && clips.iter().any(|n| n=="Bob_VaultOver_End") { println!("FENCE end tick={tick} at {:?}",p.position()); saw_end=true; }
+            reached |= p.collision.square()==Some(end);
+            anyhow::ensure!(matches!(p.collision.square(),Some(s) if s==start || s==end),"left fence span: {:?}",p.position());
+            if !p.controller.fence_climb_pending_or_active() { break; }
+        }
+        anyhow::ensure!(saw_start && saw_end && reached && !p.controller.fence_climb_pending_or_active() && p.collision.square()==Some(end) && p.controller.collision_ignore_span().is_none(),"fence traversal incomplete at {:?}",p.position());
+        println!("FENCE TRACE OK {start:?} -> {end:?} at {:?}",p.position());
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--aim-trace") {
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root, &scene, world.player, clock).map_err(anyhow::Error::msg)?;
+        let viewport = (1280,720);
+        for (label, keys, direction, crouch, sneaking, expected) in [
+            ("north", [false;4], Some((0.0,-4.0)), false, false, "aim"),
+            ("west-strafe", [true,false,true,false], Some((0.0,-4.0)), false, false, "strafe"),
+            ("turn-east", [false;4], Some((4.0,0.0)), false, false, "aim"),
+            ("sneak-aim", [false;4], Some((4.0,0.0)), true, true, "aim"),
+            ("sneak-strafe", [false,true,false,true], Some((4.0,0.0)), false, true, "strafe"),
+            ("release", [false;4], None, false, true, "idle"),
+            ("stand", [false;4], None, true, false, "idle"),
+        ] {
+            let before = p.position();
+            for tick in 0..90 {
+                let pos = p.position();
+                let feet = iso(pos.x, pos.y, 0);
+                let mut frame_cam = cam;
+                frame_cam.center = [feet[0], feet[1] - pos.z * LEVEL_PX as f32 - CAM_OVER_FEET];
+                let aim = direction.map(|(dx,dy)| {
+                    let target = iso(pos.x+dx, pos.y+dy, 0);
+                    let world = [target[0],target[1]-(pos.z+0.495)*LEVEL_PX as f32];
+                    let cursor = [(viewport.0 as f32*0.5+(world[0]-frame_cam.center[0])*frame_cam.zoom) as f64,
+                        (viewport.1 as f32*0.5+(world[1]-frame_cam.center[1])*frame_cam.zoom) as f64];
+                    desktop_aim_vector(frame_cam, viewport, cursor, pos)
+                });
+                p.tick_with_controls(&scene, keys, false, false, crouch, aim, clock, |_,_|{}).map_err(|e|anyhow::anyhow!("{label} tick {tick}: {e}"))?;
+                anyhow::ensure!(p.controller.player.sneaking == sneaking, "{label}: sneak toggle");
+                if tick >= 60 {
+                    anyhow::ensure!(p.controller.player.aiming == aim.is_some(), "{label}: aim state");
+                    if let Some(v) = aim {
+                        let f = p.controller.player.base.forward_direction;
+                        anyhow::ensure!(f.x*v.x+f.y*v.y > 0.999, "{label}: aim direction {f:?} != {v:?}");
+                    }
+                }
+            }
+            anyhow::ensure!(p.controller.action_state() == expected, "{label}: state {}",p.controller.action_state());
+            if expected == "strafe" {
+                anyhow::ensure!(p.controller.player.action_context.get_child_state_names().iter().any(|s|s.eq_ignore_ascii_case("aim-strafe")), "{label}: missing aim-strafe layer");
+            }
+            let pos = p.position();
+            let facing = p.controller.player.base.forward_direction;
+            println!("AIM {label}: root={expected} sneak={sneaking} facing=({:.6},{:.6}) delta=({:.6},{:.6}) clips={:?}", facing.x,facing.y,pos.x-before.x,pos.y-before.y,p.controller.active_root_animations());
+            anyhow::ensure!(p.palette().map_err(anyhow::Error::msg)?.len() == 35, "{label}: missing skin palette");
+        }
+        println!("AIM TRACE OK");
+        return Ok(());
+    }
     if a.iter().any(|s| s == "--sneak-trace") {
         let clock = world.clock.as_ref();
         let mut p = DesktopPlayer::new(&root, &scene, world.player, clock).map_err(anyhow::Error::msg)?;
@@ -1609,6 +2125,9 @@ fn main() -> anyhow::Result<()> {
         }
         println!("SNEAK TRACE OK");
         return Ok(());
+    }
+    if a.iter().any(|s| s == "--collision-trace") {
+        return player_collision_trace::run(&root,&scene,world.clock.as_ref());
     }
     if a.iter().any(|s| s == "--player-trace") {
         let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
@@ -2050,15 +2569,19 @@ fn main() -> anyhow::Result<()> {
         if saved.as_ref().is_some_and(|p| p.dead) {
             anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
         }
-        println!("player: experimental original Human locomotion (C toggles crouch); controlled male body, no outfit or full save restoration");
+        println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
         let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
         if water_demo {player.seed_water_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
         if a.iter().any(|s|s=="--no-auto-drink"){player.set_auto_drink(false);}
+        if a.iter().any(|s|s=="--window-demo") {
+            anyhow::ensure!(save_dir.is_none(),"window demo requires a fresh world");
+            player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
             println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
-        } else { println!("inventory: I opens original Lua inventory (experimental)"); }
+        } else { println!("inventory: I opens original Lua inventory (experimental); short right click adjacent window opens context menu"); }
         Some(player)
     };
     let el = EventLoop::new()?;

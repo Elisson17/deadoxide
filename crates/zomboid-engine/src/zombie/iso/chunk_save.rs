@@ -710,6 +710,8 @@ impl IsoObject {
                     w.glass_removed_sprite = s;
                 }
                 let max_health = b.get_int()?;
+                w.health = health;
+                w.max_health = max_health;
                 window_sprites(
                     ctx.sprites,
                     w.north,
@@ -811,6 +813,7 @@ impl IsoObject {
                 ClassSave::Mannequin(Box::new(load_mannequin(b, world_version, ctx, s)?))
             }
             ObjectKind::IsoJukebox => return Err("loading saved jukeboxes is not ported".into()),
+            ObjectKind::IsoBarricade(_) => return Err("loading saved barricades is not ported".into()),
             ObjectKind::IsoObject
             | ObjectKind::IsoBrokenGlass
             | ObjectKind::IsoWorldInventoryObject => ClassSave::None,

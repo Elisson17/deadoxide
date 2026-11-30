@@ -337,6 +337,12 @@ impl Item {
                 .any(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
     }
 
+    /// Attribute parameters are implicit Attributes component members.
+    pub fn attribute_params(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.unported.iter().filter(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     /// `module.name`, the original's `moduleDotType`.
     pub fn full_name(&self) -> String {
         format!("{}.{}", self.module, self.name)

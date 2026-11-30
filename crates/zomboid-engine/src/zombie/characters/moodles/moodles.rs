@@ -60,6 +60,16 @@ impl Moodles {
         Ok(())
     }
 
+    /// Moodle.Update for the live window injury fields.
+    pub fn update_injuries(&mut self, stats: &super::super::stats::Stats, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) -> Result<(), String> {
+        for t in [MoodleType::Bleeding,MoodleType::Injured,MoodleType::Pain] {
+            if self.moodles[t as usize].update_injury(stats,body,dead)? {
+                self.moodles_state_changed=true;
+            }
+        }
+        Ok(())
+    }
+
     /// FoodEaten is sampled before BodyDamage.Update advances the timer.
     pub fn update_food_eaten(&mut self, body: &super::super::body_damage::body_damage::BodyDamage, dead: bool) {
         if self.moodles[MoodleType::FoodEaten as usize].update_food_eaten(body, dead) {

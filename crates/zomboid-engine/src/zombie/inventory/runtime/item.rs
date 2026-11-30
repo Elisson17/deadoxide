@@ -115,11 +115,29 @@ pub struct LiteratureData {
     pub learned_recipes: Option<Vec<String>>,
 }
 
+/// Only these actual scripts have a bounded non-combat live representation.
+pub fn is_window_tool(name: &str) -> bool {
+    matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank")
+}
+
+/// The three original integer attributes of a fresh hammer's tool head.
+/// AttributeContainer copies these values from the script; no RNG is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolHead {
+    pub condition: i32,
+    pub max: i32,
+    pub times_repaired: i32,
+}
+
 /// The class of an item (what `Item.InstanceItem` made of the script) with the fields only that class has.
 #[derive(Clone, Debug)]
 pub enum Kind {
     /// zombie.inventory.types.ComboItem
     Combo,
+    /// Unequipped ordinary HandWeapon used as a window construction tool/material.
+    WindowTool,
+    /// Base.BrokenGlass Moveable, retaining its actual original world sprite variant.
+    BrokenGlass(u8),
     Drainable(DrainableData),
     Food(Box<FoodData>),
     Literature(LiteratureData),
@@ -143,6 +161,8 @@ pub struct LiveItem {
     pub id: i32,
     pub condition: i32,
     pub condition_max: i32,
+    /// Original Attributes component for the admitted hammer.
+    pub tool_head: Option<ToolHead>,
     pub uses: i32,
     pub count: i32,
     pub age: f32,
@@ -237,7 +257,9 @@ impl LiveItem {
         if !matches!(
             item_type,
             ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature
-        ) {
+        ) && !(item_type == ItemType::Weapon && is_window_tool(&item.full_name()))
+            && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
+                && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
             return Err(unported(format!("item class {item_type:?}")));
         }
         let display = match item.get("displayName") {
@@ -248,7 +270,11 @@ impl LiveItem {
         let mut it = LiveItem {
             script,
             item_type,
-            kind: Kind::Combo,
+            kind: match item_type {
+                ItemType::Weapon => Kind::WindowTool,
+                ItemType::Moveable => Kind::BrokenGlass(0),
+                _ => Kind::Combo,
+            },
             fluid: None,
             container: None,
             name: display.clone(),
@@ -259,6 +285,7 @@ impl LiveItem {
             id: 0,
             condition: 10,
             condition_max: 10,
+            tool_head: None,
             uses: 1,
             count: 1,
             age: 0.0,
@@ -536,6 +563,7 @@ impl LiveItem {
         match self.kind {
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
+            Kind::WindowTool => "Weapon",
             _ => "Item",
         }
     }
@@ -544,6 +572,8 @@ impl LiveItem {
     pub fn class_name(&self) -> &'static str {
         match self.kind {
             Kind::Combo => "ComboItem",
+            Kind::WindowTool => "HandWeapon",
+            Kind::BrokenGlass(_) => "Moveable",
             Kind::Drainable(_) => "DrainableComboItem",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",

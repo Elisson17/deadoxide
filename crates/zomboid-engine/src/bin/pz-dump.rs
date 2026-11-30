@@ -25,6 +25,20 @@ mod path_dump;
 mod player_dump;
 #[path = "pz-dump-player-move.rs"]
 mod player_move;
+#[path = "pz-dump-player-aim.rs"]
+mod player_aim;
+#[path = "pz-dump-player-context.rs"]
+mod player_context;
+#[path = "pz-dump-player-window.rs"]
+mod player_window;
+#[path = "pz-dump-player-window-lock.rs"]
+mod player_window_lock;
+#[path = "pz-dump-player-window-injury.rs"]
+mod player_window_injury;
+#[path = "pz-dump-player-collision-injury.rs"]
+mod player_collision_injury;
+#[path = "pz-dump-player-foot-injury.rs"]
+mod player_foot_injury;
 #[path = "pz-dump-player-sneak.rs"]
 mod player_sneak;
 #[path = "pz-dump-player-endurance.rs"]
@@ -133,6 +147,13 @@ fn main() {
         Some("zombie") if a.len() >= 4 => zombie(Path::new(&a[2]), &a[3..]),
         Some("actioncontext") if a.len() >= 4 => actioncontext(Path::new(&a[2]), &a[3..]),
         Some("playermove") if a.len() == 3 => player_move::playermove(),
+        Some("playeraim") if a.len() == 3 => player_aim::playeraim(),
+        Some("playercontext") if a.len() == 3 => player_context::playercontext(),
+        Some("playerwindow") if a.len() == 3 => player_window::playerwindow(),
+        Some("playerwindowlock") if a.len() == 3 => player_window_lock::playerwindowlock(),
+        Some("playerwindowinjury") if a.len() == 3 => player_window_injury::playerwindowinjury(),
+        Some("playercollisioninjury") if a.len() == 3 => player_collision_injury::playercollisioninjury(),
+        Some("playerfootinjury") if a.len() == 3 => player_foot_injury::playerfootinjury(),
         Some("playersneak") if a.len() == 3 => player_sneak::playersneak(),
         Some("playerendurance") if a.len() == 3 => player_endurance::playerendurance(Path::new(&a[2])),
         Some("playerdrink") if a.len() == 3 => player_drink::playerdrink(Path::new(&a[2])),

@@ -73,11 +73,15 @@ pub struct LocalPlayerSpawn {
 #[derive(Clone, Copy, Debug)]
 pub struct LocalPlayerInput {
     pub move_vector: Vector2,
+    /// IsoPlayer.getAimVector: normalized mouse-reticle minus aim-origin in
+    /// world XY; zero when effective aim is not down. No ballistic pitch.
     pub aim_vector: Vector2,
     pub run_button: bool,
     pub sprint_button: bool,
     /// CharacterInputComponent.isCrouchButtonDown, not the toggled state.
     pub crouch_button: bool,
+    /// Sampled CharacterInputComponent.isAnyAimKeyDown, after the input
+    /// layer's hold/toggle semantics, rather than a raw mouse button.
     pub aim_button: bool,
     pub allow_run: bool,
     pub allow_sprint: bool,
@@ -143,9 +147,26 @@ impl LocalPlayerInput {
     }
 }
 
+/// Actual queries of IsoPlayer.updateFootInjuries, sampled on the current
+/// square before scene collision. This controlled slice has no invulnerability
+/// or vehicle seating. A broken shoe is equivalent to no shoe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FootInjuryInputs {
+    pub barefoot: bool,
+    pub broken_glass: bool,
+    /// 2: blends_natural_01 floor and zone type endsWith("Forest");
+    /// 1: non-natural named floor and no building; 0: all other cases.
+    pub terrain_modifier: u8,
+    /// PerformanceSettings.getLockFPS(), not the measured frame rate.
+    pub lock_fps: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MovementStage { FootInjuries, Separate }
+
 /// External queries of calculateBaseSpeed/calculateWalkSpeed. Callers must supply the actual resolved values;
 /// Default describes an uninjured, unencumbered player on an ordinary indoor square with no equipment penalty.
-/// For now the foot-injury damage/RNG branch must be excluded or implemented by the caller before using this stage.
+/// The movement-only API requires no RNG-bearing foot-injury branch.
 #[derive(Clone, Debug)]
 pub struct MovementRateInputs {
     /// (HasInjury(), bandaged()) in Torso_Upper, Torso_Lower, Head, Neck order.
@@ -162,9 +183,14 @@ pub struct MovementRateInputs {
     pub natural_floor: bool,
     pub wet_ground: f32,
     pub sand: bool,
+    /// Actual IsoGameCharacter.isInTrees()/isInTreesNoBush() terrain facts.
+    pub in_trees:bool,
+    pub in_trees_no_bush:bool,
     pub tree_slow_factor: Option<f32>,
+    /// Actual collapsed fence on current square, not a generic blocked tile.
     pub sprint_obstacle: bool,
     pub foot_injury_update_required: bool,
+    pub foot_injury: Option<FootInjuryInputs>,
     pub tutorial: bool,
     pub equipped_no_sprint: bool,
     pub near_wall_crouching: bool,
@@ -186,9 +212,12 @@ impl Default for MovementRateInputs {
             natural_floor: false,
             wet_ground: 0.0,
             sand: false,
+            in_trees:false,
+            in_trees_no_bush:false,
             tree_slow_factor: None,
             sprint_obstacle: false,
             foot_injury_update_required: false,
+            foot_injury: None,
             tutorial: false,
             equipped_no_sprint: false,
             near_wall_crouching: false,
@@ -394,8 +423,12 @@ pub struct LocalPlayer {
     pub slow_factor: f32,
     pub closest_zombie: f32,
     pub walk_speed: f32,
+    pub in_trees_no_bush:bool,
+    pub walk_speed_trees:Option<f32>,
+    pub tree_trip_pending:bool,
     pub run_speed: f32,
     pub walk_injury: f32,
+    pub foot_injury_timer: f32,
     pub idle_speed: f32,
     pub full_speed_mod: f32,
     pub sneak_limp_speed_scale: f32,
@@ -523,8 +556,12 @@ impl LocalPlayer {
             slow_factor: 0.0,
             closest_zombie: 1000000.0,
             walk_speed: 0.0,
+            in_trees_no_bush:false,
+            walk_speed_trees:None,
+            tree_trip_pending:false,
             run_speed: 0.0,
             walk_injury: 0.0,
+            foot_injury_timer: 0.0,
             idle_speed: 0.0,
             full_speed_mod: 1.0,
             sneak_limp_speed_scale: 1.0,
@@ -819,7 +856,7 @@ impl LocalPlayer {
             self.strafe_speed = strafe.max(0.48) * 0.8;
             self.strafe_speed_set = true;
         }
-        if let Some(factor) = r.tree_slow_factor {
+        if let Some(factor) = r.tree_slow_factor.filter(|_|r.in_trees_no_bush) {
             walk *= factor;
             run *= factor;
         }
@@ -829,12 +866,71 @@ impl LocalPlayer {
         Ok(())
     }
 
+    /// IsoPlayer.updateFootInjuries, local single-player branch. Movement
+    /// flags must be those at updateMovementRates (walking from last tick,
+    /// running/sprinting just sampled), not the post-movement flags.
+    pub fn update_foot_injuries<R: JavaRandom>(&mut self, facts: FootInjuryInputs,
+        thirty_fps_multiplier: f32, severity: i32, rand: &mut RandAbstract<R>) -> Result<(), String> {
+        if facts.terrain_modifier > 2 || facts.lock_fps <= 0 || !thirty_fps_multiplier.is_finite()
+            || thirty_fps_multiplier < 0.0 || !self.foot_injury_timer.is_finite() {
+            return Err("invalid original foot injury inputs".into());
+        }
+        if self.in_vehicle { return Err(not_ported("foot injuries in vehicle")); }
+        if !facts.barefoot || self.current_square.is_none() { return Ok(()); }
+        let fast = self.has_trait("FastHealer");
+        let slow = self.has_trait("SlowHealer");
+        if facts.broken_glass {
+            self.body_damage.generate_foot_glass_injury(rand, fast, slow, severity)?;
+        }
+        // possiblyPlayVoiceSound has no Rand draw in the dummy vocal emitter.
+        let modifier = i32::from(facts.terrain_modifier);
+        if modifier == 0 { return Ok(()); }
+        let m = thirty_fps_multiplier * 2.0;
+        if self.walking && !self.is_running() && !self.is_sprinting() {
+            self.foot_injury_timer += modifier as f32 * m;
+        } else if self.is_running() && !self.is_sprinting() {
+            self.foot_injury_timer += modifier as f32 + 2.0 * m;
+        } else if !self.is_sprinting() {
+            if self.foot_injury_timer > 0.0 { self.foot_injury_timer -= m / 3.0; }
+            return Ok(());
+        } else {
+            self.foot_injury_timer += modifier as f32 + 5.0 * m;
+        }
+        let chance = 8500_i32.wrapping_sub(self.foot_injury_timer.floor() as i32);
+        let chance = (chance as f32 * (facts.lock_fps as f32 / 30.0)) as i32;
+        if rand.next(chance) <= 0 {
+            self.foot_injury_timer = 0.0;
+            self.body_damage.generate_foot_terrain_injury(rand, fast, slow, severity)?;
+        }
+        Ok(())
+    }
+
+    /// Completion injury of ISPickupBrokenGlass: actual worn hands item
+    /// presence (even broken gloves) is the original eligibility predicate.
+    pub fn apply_floor_glass_pickup_injury<R: JavaRandom,L: JavaRandom>(&mut self,
+        gloves:bool,severity:i32,rand:&mut RandAbstract<R>,lua_rand:&mut RandAbstract<L>)->Result<Option<usize>,String>{
+        let fast=self.has_trait("FastHealer");
+        let slow=self.has_trait("SlowHealer");
+        self.body_damage.apply_floor_glass_pickup_injury(gloves,fast,slow,severity,rand,lua_rand)
+    }
+
     /// zombie.characters.IsoPlayer.UpdateInputState:3978-4051, unarmed local no-combat branch, followed by updateInternal2:2356-2415.
     pub fn update_input_state(
         &mut self,
         i: LocalPlayerInput,
         r: &MovementRateInputs,
         multiplier: f32,
+    ) -> Result<(), String> {
+        self.update_input_state_with_foot_stage(i,r,multiplier, |_| {
+            if r.foot_injury.is_some_and(|f|f.barefoot && (f.broken_glass || f.terrain_modifier!=0)) {
+                Err(not_ported("IsoPlayer.updateFootInjuries requires explicit RNG"))
+            } else { Ok(()) }
+        })
+    }
+
+    fn update_input_state_with_foot_stage(
+        &mut self, i: LocalPlayerInput, r: &MovementRateInputs, multiplier: f32,
+        foot_stage: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         if i.attack_pressed || i.interact_pressed || self.block_movement || self.grappling {
             return Err(not_ported(
@@ -867,6 +963,7 @@ impl LocalPlayer {
         self.aiming = sampled.aiming;
         self.charging = sampled.charging;
         self.update_movement_rates(r)?;
+        foot_stage(self)?;
         self.waiting = false;
         if self.aiming {
             self.moving = false;
@@ -1050,10 +1147,31 @@ impl LocalPlayer {
         real_seconds: f32,
         endurance: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<MoveVars, String> {
+        self.update_movement_input_with_hooks(input,rates,multiplier,thirty_fps_multiplier,real_seconds,false,
+            |_, stage| {
+                if stage==MovementStage::FootInjuries && rates.foot_injury.is_some_and(|f|f.barefoot && (f.broken_glass || f.terrain_modifier!=0)) {
+                    Err(not_ported("IsoPlayer.updateFootInjuries requires explicit RNG"))
+                } else { Ok(()) }
+            },endurance)
+    }
+
+    pub(crate) fn update_movement_input_with_hooks(
+        &mut self,
+        input: LocalPlayerInput,
+        rates: &MovementRateInputs,
+        multiplier: f32,
+        thirty_fps_multiplier: f32,
+        real_seconds: f32,
+        allow_blocked:bool,
+        mut movement_stage: impl FnMut(&mut Self, MovementStage) -> Result<(), String>,
+        endurance: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<MoveVars, String> {
+        self.tree_trip_pending=false;
+        self.in_trees_no_bush=rates.in_trees_no_bush;
         if self.is_dead()
             || self.asleep
             || self.ignore_movement
-            || self.block_movement
+            || (self.block_movement&&!allow_blocked)
             || self.has_path
             || self.in_vehicle
             || self.timed_action_active
@@ -1094,14 +1212,27 @@ impl LocalPlayer {
         } else {
             0.0
         };
-        self.update_input_state(input, rates, multiplier)?;
+        // IsoPlayer.updateInternal2 still clears running/sprinting when
+        // BlockMovement is set, but skips UpdateInputState and movement
+        // rates. Its subsequent zero MoveVars still run endurance and the
+        // movement/timer tail (BumpedState is not IgnoreMovement).
+        if self.block_movement {
+            self.running=false;
+            self.sprinting=false;
+            self.use_charge_time=self.charge_time;
+        } else {
+            self.update_input_state_with_foot_stage(input,rates,multiplier,|p|movement_stage(p,MovementStage::FootInjuries))?;
+        }
         if self.player_move_dir.get_length_squared() == 0.0 {
             self.force_run = false;
             self.force_sprint = false;
         }
         self.movement_last_frame = self.player_move_dir;
         self.just_moved = false;
-        let mut v = self.movement_from_input(input)?;
+        let mut v = if self.block_movement {
+            MoveVars{move_x:0.0,move_y:0.0,strafe_x:0.0,strafe_y:0.0,
+                new_facing:self.base.forward_iso_direction()}
+        }else{self.movement_from_input(input)?};
         self.update_moving_timers(multiplier);
         if delta > 1.0 {
             let level = self.perk_level("Sprinting");
@@ -1201,10 +1332,25 @@ impl LocalPlayer {
         }
         self.closest_zombie = 1000000.0;
         self.base.moving.weight = 0.3;
+        // IsoPlayer.updateInternal2: separate() runs here, before
+        // isPlayerMoving, inTrees/sprint downgrade, and the base stats stage.
+        movement_stage(self,MovementStage::Separate)?;
         self.player_moving = self.just_moved;
+        // IsoPlayer.calculateInTreesSpeed: profession and current running
+        // state, before the sprint downgrade. The original variable persists
+        // after leaving a tree square.
+        if rates.in_trees {
+            let profession=self.base.descriptor.as_ref()
+                .and_then(|d|ResourceLocation::of(&d.profession).ok());
+            let is_profession=|name:&str|profession.as_ref().is_some_and(|p|p.namespace=="base"&&p.path==name);
+            let mut speed=if is_profession("parkranger"){1.3}else{1.0};
+            if is_profession("lumberjack"){speed=1.15;}
+            if self.is_running(){speed*=1.1;}
+            self.walk_speed_trees=Some(speed);
+        }
         if self.is_sprinting()
             && (rates.sprint_obstacle
-                || rates.tree_slow_factor.is_some()
+                || rates.in_trees
                 || self.walk_speed < 0.4
                 || self.walk_injury > 0.5)
         {
@@ -1213,8 +1359,9 @@ impl LocalPlayer {
             }
             self.sprinting = false;
             self.running = true;
-            if rates.sprint_obstacle || rates.tree_slow_factor.is_some() {
-                return Err(not_ported("IsoPlayer sprint obstacle/bump event"));
+            if rates.sprint_obstacle || rates.in_trees_no_bush {
+                self.force_sprint=false;
+                self.tree_trip_pending=true;
             }
         }
         self.delta_x = v.strafe_x;
@@ -1245,10 +1392,16 @@ impl IAnimationVariableSource for LocalPlayer {
             "issprinting" | "sprint" => (SlotValue::Bool(self.is_sprinting()), false),
             "aim" => (SlotValue::Bool(self.aiming), true),
             "isstrafing" => (SlotValue::Bool(self.aiming), true),
+            // Horizontal unarmed aim without a ballistic controller or
+            // combat target: the original target/current pitch and floor
+            // aim amount stay at their initialized zero values.
+            "verticalaimangle" | "aimatflooramount" => (SlotValue::Float(0.0), true),
             "sneaking" => (SlotValue::Bool(self.sneaking), false),
             "nearwallcrouching" => (SlotValue::Bool(self.near_wall_crouching), false),
             "blockmovement" => (SlotValue::Bool(self.block_movement), false),
             "walkspeed" => (SlotValue::Float(self.walk_speed), false),
+            "intrees" => (SlotValue::Bool(self.in_trees_no_bush),true),
+            "walkspeedtrees" => (SlotValue::Float(self.walk_speed_trees?),false),
             "runspeed" => (SlotValue::Float(self.run_speed), true),
             "walkinjury" => (SlotValue::Float(self.walk_injury), true),
             "idlespeed" => (SlotValue::Float(self.idle_speed), false),

@@ -169,7 +169,7 @@ fn write_object(
         ObjectKind::IsoWindow(win) => {
             let (health, max_health) = match &s.class {
                 ClassSave::Window { health, max_health } => (*health, *max_health),
-                ClassSave::None => (50, 50),
+                ClassSave::None => (win.health, win.max_health),
                 _ => return Err("window's saved class is incompatible".into()),
             };
             w.put(byte(win.open)); w.put(byte(win.north)); w.put_int(health);

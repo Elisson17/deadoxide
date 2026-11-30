@@ -537,7 +537,35 @@ impl Rng {
 pub struct Zombie {
     pub x: f32,
     pub y: f32,
+    /// The harness owns its level; changing the player's floor must not
+    /// teleport every zombie to that floor.
+    pub z: i32,
     pub heading: f32,
+    /// Desired next movement for the current fixed update. Character
+    /// separation modifies this before either actor resolves static collision.
+    pub pending_move: Option<[f32;2]>,
+}
+
+impl Zombie {
+    pub fn new(x:f32,y:f32,z:i32,heading:f32)->Self {
+        Self {x,y,z,heading,pending_move:None}
+    }
+
+    /// Existing harness chase/wander, deliberately not the original zombie AI.
+    fn prepare_move(&mut self,p:Player,rng:&mut Rng) {
+        if self.pending_move.is_some(){return;}
+        let (dx,dy)=(p.x-self.x,p.y-self.y);
+        let dist=(dx*dx+dy*dy).sqrt();
+        let speed=if p.z==self.z && dist<12.0 {
+            self.heading=dy.atan2(dx);
+            1.2
+        } else {
+            if rng.unit()<0.02 {self.heading+=(rng.unit()-0.5)*2.0;}
+            0.5
+        };
+        let dt=1.0/TICK_HZ;
+        self.pending_move=Some([self.heading.cos()*speed*dt,self.heading.sin()*speed*dt]);
+    }
 }
 
 pub struct World {
@@ -561,11 +589,7 @@ impl World {
             let x = player.x as i32 + (rng.unit() * (2 * radius) as f32) as i32 - radius;
             let y = player.y as i32 + (rng.unit() * (2 * radius) as f32) as i32 - radius;
             if !c.blocked(x, y, player.z) {
-                zombies.push(Zombie {
-                    x: x as f32 + 0.5,
-                    y: y as f32 + 0.5,
-                    heading: rng.unit() * std::f32::consts::TAU,
-                });
+                zombies.push(Zombie::new(x as f32+0.5,y as f32+0.5,player.z,rng.unit()*std::f32::consts::TAU));
             }
         }
         World {
@@ -578,6 +602,13 @@ impl World {
         }
     }
 
+    /// Predict the existing harness's next positions once, before the live
+    /// player's character separation. step() consumes them without another
+    /// AI/RNG update. The old simulation path does not need to call this.
+    pub fn prepare_zombie_steps(&mut self) {
+        for z in &mut self.zombies {z.prepare_move(self.player,&mut self.rng);}
+    }
+
     /// One fixed step. `input` = desired player move direction in world axes (will be normalised), speed in tiles/s.
     pub fn step(&mut self, c: &Collision, input: (f32, f32)) {
         let dt = 1.0 / TICK_HZ;
@@ -588,23 +619,12 @@ impl World {
         }
         let p = self.player;
         for z in &mut self.zombies {
-            let (dx, dy) = (p.x - z.x, p.y - z.y);
-            let dist = (dx * dx + dy * dy).sqrt();
-            // PLACEHOLDER: chase within 12 tiles, otherwise wander
-            let speed = if dist < 12.0 {
-                z.heading = dy.atan2(dx);
-                1.2
-            } else {
-                if self.rng.unit() < 0.02 {
-                    z.heading += (self.rng.unit() - 0.5) * 2.0;
-                }
-                0.5
-            };
-            let (sx, sy) = (z.heading.cos() * speed * dt, z.heading.sin() * speed * dt);
+            z.prepare_move(p,&mut self.rng);
+            let [sx,sy]=z.pending_move.take().expect("prepared harness movement");
             let mut zp = Player {
                 x: z.x,
                 y: z.y,
-                z: p.z,
+                z: z.z,
             };
             if !zp.step(c, sx, sy) {
                 z.heading += 1.0;
@@ -975,6 +995,23 @@ mod world_tests {
     fn same_seed_same_state_different_seed_differs() {
         assert_eq!(run(7).0, run(7).0);
         assert_ne!(run(7).0, run(8).0);
+    }
+    #[test]
+    fn prepared_zombie_motion_is_consumed_once_and_keeps_its_level() {
+        let c=Collision::default();
+        let mut w=World::new(7,Player{x:1.5,y:1.5,z:0},&c,0,0);
+        w.zombies.push(Zombie::new(2.5,1.5,0,0.0));
+        w.prepare_zombie_steps();
+        let pending=w.zombies[0].pending_move;
+        w.prepare_zombie_steps();
+        assert_eq!(w.zombies[0].pending_move,pending);
+        // Simulate the contact solver's correction.
+        w.zombies[0].pending_move=Some([0.025,0.0]);
+        w.player.z=1;
+        w.step(&c,(0.0,0.0));
+        assert_eq!(w.zombies[0].x,2.5+0.025);
+        assert_eq!(w.zombies[0].z,0);
+        assert_eq!(w.zombies[0].pending_move,None);
     }
     #[test]
     fn zombies_stay_inside_walls_and_approach() {

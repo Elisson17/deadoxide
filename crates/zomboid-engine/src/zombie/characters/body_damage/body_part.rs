@@ -4,6 +4,8 @@
 //! would draw, but the draws themselves cannot be reproduced.
 use super::body_part_type;
 use crate::java;
+use crate::java::JavaRandom;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::inventory::inventory_item::not_ported;
 
@@ -72,6 +74,94 @@ pub struct BodyPart {
 type R = Result<(), String>;
 
 impl BodyPart {
+    /// zombie.characters.BodyDamage.BodyPart.SetScratchedWindow: glass injury, with all Rand draws
+    /// including the first bleeding generation in generateDeepShardWound.
+    pub fn set_scratched_window<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
+        fast_healer: bool, slow_healer: bool, injury_severity: i32) {
+        self.set_bandaged(false, 0.0);
+        self.reopen_stitches(rand);
+        if rand.next(7) == 0 {
+            self.generate_deep_shard_wound(rand, fast_healer, slow_healer, injury_severity);
+        } else {
+            self.scratched = true;
+            let mut time = rand.next_float(12.0, 20.0);
+            if fast_healer { time = rand.next_float(5.0, 10.0); }
+            else if slow_healer { time = rand.next_float(20.0, 30.0); }
+            self.set_scratch_time(injury_time(time, injury_severity));
+        }
+        self.generate_bleeding_with_rand(rand, injury_severity);
+    }
+
+    /// BodyPart.setStitched(false), including the original wound-reopening draws.
+    fn reopen_stitches<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>) {
+        if self.stitched {
+            self.stitched = false;
+            if self.stitch_time < 40.0 {
+                self.deep_wound_time = rand.next_float(10.0, self.stitch_time);
+                self.set_bleeding_time(rand.next_float(10.0, self.stitch_time));
+                self.stitch_time = 0.0;
+                self.set_deep_wounded(true);
+            } else {
+                self.set_scratch_time(rand.next_float(2.0, self.stitch_time - 40.0));
+                self.scratched = true;
+                self.stitch_time = 0.0;
+            }
+        }
+    }
+
+    /// BodyPart.generateDeepShardWound. Unlike SetScratchedWindow, this
+    /// method has no direct health loss or second bleeding generation.
+    pub fn generate_deep_shard_wound<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
+        fast_healer: bool, slow_healer: bool, injury_severity: i32) {
+        let mut time = rand.next_float(15.0, 20.0);
+        if fast_healer { time = rand.next_float(11.0, 15.0); }
+        else if slow_healer { time = rand.next_float(20.0, 32.0); }
+        self.deep_wound_time = injury_time(time, injury_severity);
+        self.have_glass = true;
+        self.set_deep_wounded(true);
+        self.generate_bleeding_with_rand(rand, injury_severity);
+    }
+
+    /// BodyPart.setCut(true, true), the non-zombie-infectious foot injury path.
+    pub fn set_foot_cut<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
+        fast_healer: bool, slow_healer: bool, injury_severity: i32) {
+        self.cut = true;
+        self.reopen_stitches(rand);
+        self.set_bandaged(false, 0.0);
+        let mut time = rand.next_float(10.0, 20.0);
+        if fast_healer { time = rand.next_float(5.0, 10.0); }
+        else if slow_healer { time = rand.next_float(20.0, 30.0); }
+        self.set_cut_time(injury_time(time, injury_severity));
+        self.generate_bleeding_with_rand(rand, injury_severity);
+    }
+
+    /// BodyPart.setScratched(true, true), the non-zombie-infectious foot injury path.
+    pub fn set_foot_scratch<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
+        fast_healer: bool, slow_healer: bool, injury_severity: i32) {
+        self.scratched = true;
+        self.reopen_stitches(rand);
+        self.set_bandaged(false, 0.0);
+        let mut time = rand.next_float(7.0, 15.0);
+        if fast_healer { time = rand.next_float(4.0, 10.0); }
+        else if slow_healer { time = rand.next_float(15.0, 25.0); }
+        self.set_scratch_time(injury_time(time, injury_severity));
+    }
+
+    /// zombie.characters.BodyDamage.BodyPart.generateBleeding: accumulate each active wound in order.
+    pub fn generate_bleeding_with_rand<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>, injury_severity: i32) {
+        let mut time = 0.0f32;
+        if self.scratched { time = rand.next_float(self.scratch_time * 0.3, self.scratch_time * 0.6); }
+        if self.cut { time += rand.next_float(self.cut_time * 0.7, self.cut_time * 1.0); }
+        if self.burn_time > 0.0 { time += rand.next_float(self.burn_time * 0.3, self.burn_time * 0.6); }
+        if self.deep_wounded { time += rand.next_float(self.deep_wound_time * 0.7, self.deep_wound_time); }
+        if self.have_glass { time += rand.next_float(5.0, 10.0); }
+        if self.have_bullet { time += rand.next_float(5.0, 10.0); }
+        if self.bitten { time += rand.next_float(7.5, 15.0); }
+        time = injury_time(time, injury_severity);
+        time *= body_part_type::get_bleeding_time_modifyer(self.index);
+        self.set_bleeding_time(time);
+    }
+
     /// zombie.characters.BodyDamage.BodyPart(BodyPartType, IsoGameCharacter): the field initialisers.
     pub fn new(index: i32) -> Self {
         BodyPart {
@@ -363,6 +453,10 @@ impl BodyPart {
         self.set_bleeding_time(bleeding_time);
         Ok(())
     }
+}
+
+fn injury_time(time: f32, severity: i32) -> f32 {
+    match severity { 1 => time * 0.5, 3 => time * 1.5, _ => time }
 }
 
 impl BodyPart {

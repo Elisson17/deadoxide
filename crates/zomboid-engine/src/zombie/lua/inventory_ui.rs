@@ -41,6 +41,7 @@ pub struct InventoryContext {
     pub inventive: bool,
     pub food_eaten: i32,
     pub thirst: f32,
+    pub aiming: bool,
     pub disorganized: bool,
     /// None when square lighting has not been projected.
     pub too_dark_to_read: Option<bool>,
@@ -106,6 +107,9 @@ pub struct InventoryItem {
     pub condition_max: i32,
     pub favorite: bool,
     pub literature: bool,
+    pub window_tool: bool,
+    pub tool_head: Option<(i32,i32,i32)>,
+    pub broken_glass: Option<u8>,
     pub literature_data: Option<InventoryLiterature>,
     pub food: Option<InventoryFood>,
     pub fluid: Option<InventoryFluid>,
@@ -267,6 +271,7 @@ struct State {
     inv_dirty: bool,
     pages: Option<[Object; 2]>,
     requests: Vec<TransferRequest>,
+    nullify_aiming_requested: bool,
     modifiers: [bool; 3],
     select_all_key: bool,
     selecting_all: bool,
@@ -275,6 +280,7 @@ struct State {
     highlights: HashMap<usize, ContainerHighlight>,
     timed: timed::State,
     removed_since_refresh: bool,
+    window_menu_selection: Option<usize>,
 }
 impl State {
     fn snapshot(&self) -> R<&InventorySnapshot> {
@@ -396,6 +402,7 @@ fn context_item(script: &crate::zombie::scripting::item::Item, item: &InventoryI
             let e = u.as_any().downcast_ref::<super::exposer::JavaEnum>().ok_or_else(|| unsupported("ComponentType enum"))?;
             if e.class.name != "zombie.entity.ComponentType" { return Err(unsupported("ComponentType class")); }
             if item.fluid.is_some() { return Ok(Object::Boolean(e.name == "FluidContainer")); }
+            if item.tool_head.is_some() { return Ok(Object::Boolean(matches!(e.name, "Attributes" | "Script"))); }
             if !script.components.is_empty() { return Err(unsupported("live item component projection")); }
             Ok(Object::Boolean(false))
         }
@@ -802,7 +809,7 @@ impl InventoryUi {
             let state = s.upgrade().ok_or_else(|| unsupported("expired session"))?;
             let s = state.borrow();
             let yes = match kind {
-                Kind::Item(id) => name == "InventoryItem" || if s.item(id)?.food.is_some() { name == "Food" } else if s.item(id)?.literature { name == "Literature" } else { name == "ComboItem" },
+                Kind::Item(id) => name == "InventoryItem" || if s.item(id)?.food.is_some() { name == "Food" } else if s.item(id)?.literature { name == "Literature" } else if s.item(id)?.window_tool { name == "HandWeapon" } else if s.item(id)?.broken_glass.is_some() { name == "Moveable" } else { name == "ComboItem" },
                 Kind::Player => matches!(name.as_str(), "IsoPlayer" | "IsoGameCharacter" | "IsoMovingObject" | "IsoObject"),
                 _ => kind.class().name.rsplit('.').next() == Some(name.as_str()),
             };
@@ -1179,6 +1186,34 @@ impl InventoryUi {
         }
         Ok(())
     }
+    /// Use the installed ISContextMenu widget for the scoped adjacent-world actions.
+    pub fn open_window_menu(&self, manager: &mut LuaManager, x:f64,y:f64,options:&[(&str,bool)]) -> R<()> {
+        self.state.borrow_mut().window_menu_selection=None;
+        let class=get(&manager.env,"ISContextMenu")?;
+        let getter=manager.thread.tableget(&class,&Object::str("get"))?;
+        let menu=manager.thread.call_args(&getter,&[number(0),number(x),number(y)])?;
+        for (index,(label,enabled)) in options.iter().enumerate() {
+            let state=Rc::downgrade(&self.state);
+            let callback=function("window context action",move |_,_,_|{
+                if let Some(state)=state.upgrade() {state.borrow_mut().window_menu_selection=Some(index);}
+                Ok(0)
+            });
+            let option=invoke(&mut manager.thread,&menu,"addOption",&[Object::str(label),Object::Nil,callback])?;
+            if let Object::Table(t)=option {put(&t,"notAvailable",Object::Boolean(!enabled));}
+        }
+        Ok(())
+    }
+    pub fn take_window_menu_selection(&self)->Option<usize> {self.state.borrow_mut().window_menu_selection.take()}
+    pub fn window_menu_visible(&self, manager:&mut LuaManager)->R<bool>{
+        let accessor=get(&manager.env,"getPlayerContextMenu")?;
+        let context=manager.thread.call_args(&accessor,&[number(0)])?;
+        if context.is_nil(){return Ok(false);}
+        boolean(&invoke(&mut manager.thread,&context,"getIsVisible",&[])?)
+    }
+    pub fn set_inventory_pages_visible(&self, manager:&mut LuaManager, visible:bool)->R<()>{
+        if let Some(pages)=self.pages(){for page in pages {invoke(&mut manager.thread,&page,"setVisible",&[Object::Boolean(visible)])?;}}
+        Ok(())
+    }
     /// Current projected IsoObject highlight state, keyed by furniture container.
     pub fn container_highlights(&self) -> HashMap<usize, ContainerHighlight> {
         self.state.borrow().highlights.clone()
@@ -1219,6 +1254,14 @@ impl InventoryUi {
         if let Some(snapshot) = &mut self.state.borrow_mut().snapshot {
             snapshot.context.thirst = thirst;
         }
+    }
+    pub fn set_aiming(&self, aiming: bool) {
+        if let Some(snapshot) = &mut self.state.borrow_mut().snapshot {
+            snapshot.context.aiming = aiming;
+        }
+    }
+    pub fn take_nullify_aiming(&self) -> bool {
+        std::mem::take(&mut self.state.borrow_mut().nullify_aiming_requested)
     }
     pub fn timed_action_active(&self) -> bool { self.state.borrow().timed.current.is_some() }
     /// Host keyboard modifier state for the next original mouse callback.
@@ -1374,6 +1417,12 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 // No crafting or consumed items in the admitted arena.
                 "getIsCraftingConsumed" => Object::Boolean(false),
                 "getCondition" => number(i.condition), "getConditionMax" => number(i.condition_max),
+                "CanBeDroppedOnFloor" if i.broken_glass.is_some() => Object::Boolean(false),
+                "getSpriteGrid" if i.broken_glass.is_some() => Object::Nil,
+                "getWorldSprite" if i.broken_glass.is_some() => Object::str(&format!("brokenglass_1_{}", i.broken_glass.unwrap())),
+                "hasHeadCondition" => Object::Boolean(i.tool_head.is_some()),
+                "getHeadCondition" => number(i.tool_head.map_or(0, |h| h.0)),
+                "getHeadConditionMax" => number(i.tool_head.map_or(0, |h| h.1)),
                 "isFavorite" => Object::Boolean(i.favorite), "isHidden" => Object::Boolean(i.hidden),
                 "isBroken" => Object::Boolean(i.condition <= 0),
                 "IsLiterature" => Object::Boolean(i.literature),
@@ -1401,7 +1450,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 "IsFood" | "isFood" => Object::Boolean(i.food.is_some()),
                 "isItemType" => {
                     let name = registry_id(&cf.get(1))?;
-                    Object::Boolean(if i.food.is_some() { name.ends_with("food") } else if i.literature { name.ends_with("literature") } else { name.ends_with("normal") })
+                    Object::Boolean(if i.food.is_some() { name.ends_with("food") } else if i.literature { name.ends_with("literature") } else if i.window_tool { name.ends_with("weapon") } else if i.broken_glass.is_some() { name.ends_with("moveable") } else { name.ends_with("normal") })
                 }
                 "getModule" => Object::str(i.full_type.split_once('.').map_or("Base", |(m,_)| m)),
                 "getBaseHunger" | "getHungChange" | "getHungerChange" | "getThirstChange" | "getUnhappyChange" | "getBoredomChange" | "getEnduranceChange" | "getStressChange" | "getFatigueChange" |
@@ -1588,14 +1637,22 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
             }
             "getCurrentSquare" | "getSquare" => if snapshot.square.is_some() { s.proxy(Kind::Square)? } else { Object::Nil },
             "getVehicle" | "getPrimaryHandItem" | "getSecondaryHandItem" => Object::Nil,
-            // IsoPlayer.nullifyAiming:1097-1103 clears force aim, charging
-            // and aiming; all three are absent in this scoped inventory view.
-            "nullifyAiming" => return Ok(None),
+            // IsoPlayer.nullifyAiming clears force aim, charging and aiming.
+            // Project the mutation immediately to subsequent Lua getters and
+            // let the host commit it to the authoritative player.
+            "nullifyAiming" => {
+                drop(s);
+                let mut s = state.borrow_mut();
+                if let Some(snapshot) = &mut s.snapshot { snapshot.context.aiming = false; }
+                s.nullify_aiming_requested = true;
+                return Ok(None);
+            }
             // Scope: same square, no adjacent look selection.
             "getDir" => Object::Nil,
             "getWornItems" => list(Vec::new()),
             "getWornItem" => Object::Nil, // current player is unequipped
-            "isEquipped" | "isKnownPoison" | "hasReadMap" | "isAsleep" | "isAiming" => Object::Boolean(false),
+            "isEquipped" | "isKnownPoison" | "hasReadMap" | "isAsleep" => Object::Boolean(false),
+            "isAiming" => Object::Boolean(snapshot.context.aiming),
             "isLocalPlayer" => Object::Boolean(true), "getJoypadBind" => number(-1),
             "isInvPageDirty" => Object::Boolean(s.inv_dirty),
             "setInvPageDirty" => {

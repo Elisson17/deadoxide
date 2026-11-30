@@ -65,6 +65,41 @@ fn playermove_matches_original() {
 }
 
 #[test]
+fn playeraim_matches_original() {
+    check("playeraim", &[]);
+}
+
+#[test]
+fn playercontext_matches_original() {
+    check("playercontext", &[]);
+}
+
+#[test]
+fn playerwindow_matches_original() {
+    check("playerwindow", &[]);
+}
+
+#[test]
+fn playerwindowlock_matches_original() {
+    check("playerwindowlock", &[]);
+}
+
+#[test]
+fn playerwindowinjury_matches_original() {
+    check("playerwindowinjury", &[]);
+}
+
+#[test]
+fn playercollisioninjury_matches_original() {
+    check("playercollisioninjury", &[]);
+}
+
+#[test]
+fn playerfootinjury_matches_original() {
+    check("playerfootinjury", &[]);
+}
+
+#[test]
 fn playersneak_matches_original() {
     check("playersneak", &[]);
 }

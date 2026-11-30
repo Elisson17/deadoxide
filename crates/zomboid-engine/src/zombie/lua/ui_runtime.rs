@@ -667,19 +667,24 @@ pub(super) fn static_method(name: &str) -> Option<Imp> {
         },
         "isMouseOverInventory" => |s, _, cf, n| {
             super::exposed_client::static_args(n, 0)?;
-            let (pointer, tooltips, inventory) = {
-                let state = s.state.ui_runtime.borrow();
-                (state.pointer, state.player_inventory_tooltip.clone(), state.player_inventory.clone())
-            };
-            let over = |u: &Rc<dyn Userdata>| point_over(s, u, pointer[0], pointer[1]);
-            let over_open = |u: &Rc<dyn Userdata>| {
-                ui_element(u).is_some_and(|e| e.0.borrow().max_draw_height == -1) && over(u)
-            };
-            let hit = tooltips.iter().flatten().any(over)
-                || (inventory.iter().all(Option::is_some) && inventory.iter().flatten().any(over_open));
-            ret_bool(cf, hit)
+            let pointer = s.state.ui_runtime.borrow().pointer;
+            ret_bool(cf, is_mouse_over_inventory(s, pointer))
         },
     ))
+}
+
+/// UIManager.isMouseOverInventory: shared by Lua and the desktop aim key.
+pub fn is_mouse_over_inventory(s: &Rc<JavaStatics>, pointer: [f64; 2]) -> bool {
+    let (tooltips, inventory) = {
+        let state = s.state.ui_runtime.borrow();
+        (state.player_inventory_tooltip.clone(), state.player_inventory.clone())
+    };
+    let over = |u: &Rc<dyn Userdata>| point_over(s, u, pointer[0], pointer[1]);
+    let over_open = |u: &Rc<dyn Userdata>| {
+        ui_element(u).is_some_and(|e| e.0.borrow().max_draw_height == -1) && over(u)
+    };
+    tooltips.iter().flatten().any(over)
+        || (inventory.iter().all(Option::is_some) && inventory.iter().flatten().any(over_open))
 }
 
 fn callback(

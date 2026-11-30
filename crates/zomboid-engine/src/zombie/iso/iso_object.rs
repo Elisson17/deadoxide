@@ -17,7 +17,7 @@ pub struct IsoDoor {
 
 /// zombie.iso.objects.IsoWindow: the fields set when the map loader creates a window. `smashed` is the original's
 /// `destroyed` (`isSmashed()`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IsoWindow {
     pub north: bool,
     pub open: bool,
@@ -25,10 +25,31 @@ pub struct IsoWindow {
     pub perma_locked: bool,
     pub smashed: bool,
     pub glass_removed: bool,
+    pub health: i32,
+    pub max_health: i32,
     pub closed_sprite: Option<SpriteRef>,
     pub open_sprite: Option<SpriteRef>,
     pub smashed_sprite: Option<SpriteRef>,
     pub glass_removed_sprite: Option<SpriteRef>,
+}
+
+impl Default for IsoWindow {
+    fn default() -> Self {
+        Self { north:false, open:false, locked:false, perma_locked:false, smashed:false,
+            glass_removed:false, health:50, max_health:50, closed_sprite:None, open_sprite:None,
+            smashed_sprite:None, glass_removed_sprite:None }
+    }
+}
+
+/// Ordinary wooden barricade; metal variants remain outside the runtime scope.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IsoBarricade {
+    pub direction: super::iso_directions::IsoDirections,
+    pub plank_health: [i32;4],
+}
+
+impl IsoBarricade {
+    pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
 }
 
 /// zombie.iso.objects.IsoCurtain
@@ -69,6 +90,7 @@ pub enum ObjectKind {
         north: bool,
     },
     IsoCurtain(IsoCurtain),
+    IsoBarricade(IsoBarricade),
     IsoLightSwitch,
     IsoFireplace,
     IsoCombinationWasherDryer,
@@ -99,6 +121,7 @@ impl ObjectKind {
             ObjectKind::IsoWindow(_) => "IsoWindow",
             ObjectKind::IsoWindowFrame { .. } => "IsoWindowFrame",
             ObjectKind::IsoCurtain(_) => "IsoCurtain",
+            ObjectKind::IsoBarricade(_) => "IsoBarricade",
             ObjectKind::IsoLightSwitch => "IsoLightSwitch",
             ObjectKind::IsoFireplace => "IsoFireplace",
             ObjectKind::IsoCombinationWasherDryer => "IsoCombinationWasherDryer",

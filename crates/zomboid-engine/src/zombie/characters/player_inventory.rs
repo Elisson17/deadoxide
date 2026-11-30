@@ -144,7 +144,8 @@ fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w LiveItem, 
         validate_live_water_container(world, id)?;
         return Ok(item);
     }
-    if !matches!(item.item_type, ItemType::Normal | ItemType::Literature)
+    if !(matches!(item.item_type, ItemType::Normal | ItemType::Literature)
+        || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::WindowTool | crate::zombie::inventory::runtime::item::Kind::BrokenGlass(_)))
         || item.attached_slot >= 0
         || matches!(item.type_name.as_str(), "CandleLit" | "Lantern_HurricaneLit") {
         return Err(unsupported("non-normal/literature, attached or transforming inventory item"));

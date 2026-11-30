@@ -475,7 +475,7 @@ impl<'a> Scenario<'a> {
             Kind::Literature(l) => {
                 let _ = write!(b, " pages={}", l.number_of_pages);
             }
-            Kind::Combo => {}
+            Kind::Combo | Kind::WindowTool | Kind::BrokenGlass(_) => {}
         }
         b
     }

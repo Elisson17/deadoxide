@@ -5,8 +5,14 @@ use zomboid_engine::zombie::{
     game_window::ClientStartup,
     lua::{exposed_game, inventory_ui::{InventoryRect, InventorySnapshot, InventoryUi, TimedInventoryRequest}, lua_manager::LuaManager, ui_runtime::{self, DrawCommand, MouseEvent}},
 };
-use crate::desktop_player::DesktopPlayer;
-use zomboid_scene::{scene::Scene, sim::GameClock};
+use crate::desktop_player::{DesktopPlayer,WindowMenuAction};
+use zomboid_scene::{scene::{Scene,WindowTarget,FloorGlassTarget}, sim::GameClock};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldMenuSelection {
+    Window(WindowTarget,WindowMenuAction),
+    FloorGlass(FloorGlassTarget),
+}
 
 pub struct LuaInventory {
     manager: LuaManager,
@@ -16,6 +22,7 @@ pub struct LuaInventory {
     food_eaten: i32,
     max_weight: i32,
     carried_weight: f32,
+    window_menu: Option<Vec<WorldMenuSelection>>,
 }
 
 fn lua_error(e: impl std::fmt::Debug) -> String { format!("original inventory Lua: {e:?}") }
@@ -53,7 +60,7 @@ impl LuaInventory {
         ui.set_snapshot(snapshot)?;
         ui.boot(&mut manager, inventory_rects(viewport.0, viewport.1)).map_err(lua_error)?;
         if let Some(handle) = external { ui.select_container(&mut manager, handle).map_err(lua_error)?; }
-        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight })
+        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None })
     }
 
     pub fn refresh(&mut self, snapshot: InventorySnapshot) -> Result<(), String> {
@@ -75,8 +82,47 @@ impl LuaInventory {
         Ok(())
     }
 
+    pub fn window_menu_open(&self)->bool{self.window_menu.is_some()}
+    pub fn open_window_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:WindowTarget,x:f64,y:f64)->Result<(),String>{
+        if self.timed_action_active() || p.window_action_busy(){return Err("player is busy".into());}
+        let options=p.window_menu_options(scene,target);
+        if options.is_empty(){return Ok(());}
+        let labels:Vec<_>=options.iter().map(|(_,label,enabled)|(*label,*enabled)).collect();
+        self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
+        self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
+        self.window_menu=Some(options.into_iter().map(|(action,_,_)|WorldMenuSelection::Window(target,action)).collect());
+        Ok(())
+    }
+    pub fn open_floor_glass_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:FloorGlassTarget,x:f64,y:f64)->Result<(),String>{
+        if self.timed_action_active() || p.window_action_busy(){return Err("player is busy".into());}
+        scene.floor_glass_pickup_context(p.position(),target)?;
+        self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
+        self.ui.open_window_menu(&mut self.manager,x,y,&[("Pick up broken glass",true)]).map_err(lua_error)?;
+        self.window_menu=Some(vec![WorldMenuSelection::FloorGlass(target)]);
+        Ok(())
+    }
+    pub fn close_window_menu(&mut self)->Result<(),String>{
+        self.window_menu=None;
+        self.ui.close_context_menu(&mut self.manager).map_err(lua_error)
+    }
+    pub fn window_menu_mouse(&mut self,event:MouseEvent)->Result<Option<WorldMenuSelection>,String>{
+        ui_runtime::mouse(&mut self.manager,event)?;
+        if let Some(index)=self.ui.take_window_menu_selection(){
+            let actions=self.window_menu.take().ok_or("window context expired")?;
+            return Ok(Some(*actions.get(index).ok_or("unknown window action")?));
+        }
+        if !self.ui.window_menu_visible(&mut self.manager).map_err(lua_error)? {self.window_menu=None;}
+        Ok(None)
+    }
+    pub fn set_inventory_visible(&mut self,visible:bool)->Result<(),String>{
+        self.ui.set_inventory_pages_visible(&mut self.manager,visible).map_err(lua_error)
+    }
+
     pub fn timed_action_active(&self) -> bool { self.ui.timed_action_active() }
     pub fn display_cursor(&self) -> bool { self.ui.display_cursor() }
+    pub fn mouse_over_inventory(&self, pointer: [f64; 2]) -> bool {
+        ui_runtime::is_mouse_over_inventory(&self.manager.statics, pointer)
+    }
 
     pub fn tick(&mut self, player: &mut DesktopPlayer, scene: &Scene, clock: Option<&GameClock>, moving: bool) -> Result<(), String> {
         self.sync_world(player, scene, clock, false)?;
@@ -85,6 +131,7 @@ impl LuaInventory {
         let running = runtime.current_speed > 0.0 && (runtime.is_running() || runtime.is_sprinting());
         let thirst = runtime.stats.get(zomboid_engine::zombie::characters::stats::CharacterStat::Thirst);
         self.ui.set_thirst(thirst);
+        self.ui.set_aiming(runtime.aiming);
         let carried_weight = runtime.inventory.current_carry_weight()?;
         if self.food_eaten != food_eaten || self.max_weight != runtime.max_weight || self.carried_weight != carried_weight {
             self.refresh(player.inventory_snapshot(scene, clock)?)?;
@@ -137,6 +184,7 @@ impl LuaInventory {
     }
 
     fn apply_requests(&mut self, player: &mut DesktopPlayer, scene: &Scene, clock: Option<&GameClock>) -> Result<(), String> {
+        self.apply_aim_request(player);
         let requests = self.ui.take_transfer_requests();
         if !requests.is_empty() {
             let mut failure = None;
@@ -151,6 +199,15 @@ impl LuaInventory {
             if let Some(error) = failure { return Err(error); }
         }
         Ok(())
+    }
+
+    pub fn apply_aim_request(&self, player: &mut DesktopPlayer) {
+        if self.ui.take_nullify_aiming() {
+            let p = &mut player.controller.player;
+            p.force_aim = false;
+            p.charging = false;
+            p.aiming = false;
+        }
     }
 }
 

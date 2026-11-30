@@ -242,6 +242,8 @@ fn new_window<R: JavaRandom>(
             perma_locked,
             smashed: false,
             glass_removed: false,
+            health: 50,
+            max_health: 50,
             closed_sprite: Some(closed_sprite),
             open_sprite,
             smashed_sprite,

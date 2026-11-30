@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use super::container::Container;
 use super::fluid::FluidContainer;
-use super::item::{ItemId, Kind, LiveItem};
+use super::item::{ItemId, Kind, LiveItem, ToolHead};
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_time::GameTime;
@@ -14,6 +14,31 @@ use crate::zombie::inventory::item_picker_roll::{
 use crate::zombie::sandbox_options::SandboxOptions;
 use crate::zombie::scripting::item::{Item, Value};
 use crate::zombie::scripting::script_manager::{BucketIndex, ScriptManager};
+
+/// The only component-bearing weapon admitted here is the original Hammer
+/// with implicit HeadCondition attributes. Explicit component blocks and
+/// unrelated attributes still require their own runtime implementation.
+fn window_tool_head(script: &Item) -> Result<Option<ToolHead>, String> {
+    if !script.has_components() { return Ok(None); }
+    if script.full_name() != "Base.Hammer" || !script.components.is_empty() {
+        return Err(unported(format!("window tool components ({})", script.full_name())));
+    }
+    let mut condition = None;
+    let mut max = None;
+    let mut times_repaired = 0;
+    for (key, value) in script.attribute_params() {
+        let n = crate::java::parse_int(crate::java::trim(value)).unwrap_or(if key == "timesheadrepaired" {0} else {10}).clamp(0, 1000);
+        match key {
+            "headcondition" => { condition = Some(n); times_repaired = 0; }
+            "headconditionmax" => max = Some(n),
+            "timesheadrepaired" => times_repaired = n,
+            _ => return Err(unported(format!("window tool attribute {key}"))),
+        }
+    }
+    let condition = condition.ok_or_else(|| unported("hammer without HeadCondition"))?;
+    let max = max.unwrap_or_else(|| crate::zombie::inventory::item_picker_roll::script_int(script, "conditionMax"));
+    Ok(Some(ToolHead { condition, max, times_repaired }))
+}
 
 /// `ScriptManager.instance`'s items with the lookups `ScriptManager.FindItem`/`getItem` use.
 pub struct Scripts<'a> {
@@ -167,7 +192,10 @@ impl<'a> World<'a> {
         };
         let script = self.scripts.item(si);
         let class = self.script_class(si)?;
-        let fluid = if script.has_components() {
+        let tool_head = if class == ItemType::Weapon && super::item::is_window_tool(&script.full_name()) {
+            window_tool_head(script)?
+        } else { None };
+        let fluid = if script.has_components() && tool_head.is_none() {
             if class != ItemType::Normal {
                 return Err(unported(format!("fluid component class ({})", script.full_name())));
             }
@@ -177,6 +205,8 @@ impl<'a> World<'a> {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
         let mut item = LiveItem::instance(si, script, class)?;
+        // AttributeContainer.readFromScript copies the template before OutfitRNG.
+        item.tool_head = tool_head;
         // GameEntityFactory.CreateInventoryItemEntity precedes OutfitRNG.
         if let Some(fluid) = fluid {
             item.fluid = Some(FluidContainer::from_script(fluid, &mut self.rand));
@@ -219,6 +249,19 @@ impl<'a> World<'a> {
         Ok(Some(id))
     }
 
+    /// ISMoveableSpriteProps.instanceItem for the validated ordinary glass
+    /// sprites: custom item retains script weight (0.5 in vanilla), not
+    /// PickUpWeight/10. Caller must validate actual scene sprite properties.
+    pub fn create_floor_glass_item(&mut self, variant: u8) -> Result<ItemId, String> {
+        if variant > 3 { return Err("invalid original glass sprite variant".into()); }
+        let id = self.create_item("Base.BrokenGlass")?.ok_or("missing Base.BrokenGlass")?;
+        let Kind::BrokenGlass(ref mut world_sprite) = self.items[id].kind else {
+            return Err("Base.BrokenGlass is not the original Moveable".into());
+        };
+        *world_sprite = variant;
+        Ok(id)
+    }
+
     /// InventoryItem.synchWithVisual for the classes modelled here (not a HandWeapon, Clothing or InventoryContainer): a
     /// fresh item whose script lists `StaticModelsByIndex` or `WorldStaticModelsByIndex` picks its model index (the
     /// larger of the two lists), and the icon of that index replaces its texture. The texture is not modelled; a script
@@ -237,7 +280,9 @@ impl<'a> World<'a> {
             list("staticmodelsbyindex"),
             list("worldstaticmodelsbyindex"),
         );
-        if (a.is_some() || b.is_some()) && item.model_index == -1 {
+        if matches!(item.kind, Kind::WindowTool) && item.model_index == -1 && list("weaponspritesbyindex").is_some() {
+            item.model_index = self.rand.next(list("weaponspritesbyindex").unwrap() as i32);
+        } else if (a.is_some() || b.is_some()) && item.model_index == -1 {
             let max_index = match (a, b) {
                 (Some(a), Some(b)) => a.max(b),
                 (Some(a), None) => a,
@@ -400,5 +445,49 @@ impl<'a> World<'a> {
     /// InventoryItem.getEquippedWeight
     pub fn equipped_weight(&self, id: ItemId) -> f32 {
         (self.actual_weight(id) + self.contents_weight(id)) * self.equipped_multiplier
+    }
+}
+
+#[cfg(test)]
+mod window_tool_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 scripts"]
+    fn real_window_material_factory() {
+        let root = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let manager = ScriptManager::load(&root).unwrap();
+        let scripts = Scripts::new(&manager);
+        let mut world = World::new(&scripts, SandboxOptions::default(), 1.0, 1234);
+        for (name, class, weight, condition, head, draws) in [
+            ("Base.Hammer", ItemType::Weapon, 1.5, 10, Some(ToolHead { condition: 10, max: 10, times_repaired: 0 }), 3),
+            ("Base.Crowbar", ItemType::Weapon, 2.0, 15, None, 3),
+            ("Base.Plank", ItemType::Weapon, 3.0, 10, None, 2),
+            ("Base.Nails", ItemType::Normal, 0.05, 10, None, 2),
+            ("Base.Sheet", ItemType::Normal, 1.0, 10, None, 2),
+            ("Base.BrokenGlass", ItemType::Moveable, 0.5, 10, None, 2),
+        ] {
+            let before = world.rand.id();
+            let id = world.create_item(name).unwrap().unwrap();
+            let item = &world.items[id];
+            assert_eq!(item.item_type, class, "{name}");
+            assert_eq!(item.actual_weight, weight, "{name}");
+            assert_eq!(item.condition, condition, "{name}");
+            assert_eq!(item.tool_head, head, "{name}");
+            assert_eq!(world.rand.id() - before, draws, "{name}");
+        }
+        let glass = world.create_floor_glass_item(3).unwrap();
+        assert!(matches!(world.items[glass].kind, Kind::BrokenGlass(3)));
+        assert_eq!(world.items[glass].actual_weight, 0.5);
+        assert!(world.create_floor_glass_item(4).is_err());
+    }
+
+    #[test]
+    fn unsupported_hammer_attributes_are_not_ignored() {
+        let mut item = Item::new("Base", "Hammer");
+        item.do_param("HeadCondition", "10").unwrap();
+        assert!(window_tool_head(&item).unwrap().is_some());
+        item.do_param("Sharpness", "1.0").unwrap();
+        assert!(window_tool_head(&item).is_err());
     }
 }

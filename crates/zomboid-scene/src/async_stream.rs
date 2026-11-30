@@ -9,7 +9,7 @@
 //! No GPU resources or game window handles cross this channel. The render-side
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
-use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache};
+use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -20,6 +20,12 @@ use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 enum Command {
     Move { x: f32, y: f32 },
     Door { x: f32, y: f32, z: i32 },
+    DoorTarget { target: DoorTarget },
+    Window { target: WindowTarget },
+    WindowMutation { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation },
+    BreakWindowLock { target: WindowTarget },
+    RemoveWindowGlass { target: WindowTarget },
+    PickupFloorGlass { target: FloorGlassTarget },
     Priority { wx: i32, wy: i32 },
 }
 
@@ -95,6 +101,42 @@ impl AsyncWorldStreamer {
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
+    /// Context-selected exact door; never search for a different nearby door.
+    pub fn toggle_door_target(&self, target: DoorTarget) -> Result<(), String> {
+        self.sender.send(Command::DoorTarget { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// The worker owns the authoritative chunk. Apply only there and publish
+    /// through the same FIFO as older snapshots, avoiding optimistic overwrite.
+    pub fn toggle_window(&self, target: WindowTarget) -> Result<(), String> {
+        self.sender.send(Command::Window { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    pub fn mutate_window(&self, target: WindowTarget,
+        mutation:zomboid_engine::zombie::characters::player_window::WindowMutation) -> Result<(), String> {
+        self.sender.send(Command::WindowMutation { target, mutation })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    pub fn break_window_lock(&self, target: WindowTarget) -> Result<(), String> {
+        self.sender.send(Command::BreakWindowLock { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    pub fn remove_window_glass(&self, target: WindowTarget) -> Result<(), String> {
+        self.sender.send(Command::RemoveWindowGlass { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
+    /// World half of a completed floor pickup. The future inventory action
+    /// must coordinate its item reward with the authoritative snapshot.
+    pub fn pickup_floor_glass(&self, target: FloorGlassTarget) -> Result<(), String> {
+        self.sender.send(Command::PickupFloorGlass { target })
+            .map_err(|e| format!("world streaming thread stopped: {e}"))
+    }
+
     /// IsoChunkMap.updateInternal: `count = 1 + ready * 3 / chunkGridWidth`.
     /// `WorldStreamer.threadLoop` prepares one job at a time independently;
     /// the main thread consumes a queue-sized budget of completed jobs per frame.
@@ -151,6 +193,42 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
             if scene.toggle_door_near_unrebuilt(x, y, z) {
                 publish(scene, cache, tx, StreamReport::default(), false)
             } else { true }
+        }
+        Command::DoorTarget { target } => {
+            match scene.toggle_door_target_unrebuilt(target) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("door mutation: {e}"))).is_ok(),
+            }
+        }
+        Command::Window { target } => {
+            match scene.toggle_window_unrebuilt(target) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("window mutation: {e}"))).is_ok(),
+            }
+        }
+        Command::WindowMutation { target,mutation } => {
+            match scene.mutate_window_unrebuilt(target,mutation) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("window event mutation: {e}"))).is_ok(),
+            }
+        }
+        Command::BreakWindowLock { target } => {
+            match scene.break_window_lock_unrebuilt(target) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("window lock mutation: {e}"))).is_ok(),
+            }
+        }
+        Command::RemoveWindowGlass { target } => {
+            match scene.remove_window_glass_unrebuilt(target) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("window glass mutation: {e}"))).is_ok(),
+            }
+        }
+        Command::PickupFloorGlass { target } => {
+            match scene.pickup_floor_glass_unrebuilt(target) {
+                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+                Err(e) => tx.send(Completion::Failed(format!("floor glass pickup mutation: {e}"))).is_ok(),
+            }
         }
     }
 }
