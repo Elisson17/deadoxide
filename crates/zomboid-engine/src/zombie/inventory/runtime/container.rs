@@ -191,7 +191,12 @@ impl World<'_> {
     /// ItemContainer.isItemAllowed for a container with no parent object: the OnlyAcceptCategory; the accept function
     /// of a bag (Lua) is not modelled, and these containers have none.
     pub fn is_item_allowed(&self, c: ContainerId, item: ItemId) -> bool {
+        if self.would_create_container_cycle(c,item){return false;}
         let it = &self.items[item];
+        // AcceptItemFunction.KeyRing: category Key or FitsKeyRing tag.
+        if self.items.iter().any(|owner|matches!(owner.kind,Kind::KeyRing{container:Some(inner),..} if inner==c)) {
+            if self.category(item)!="Key" && !self.has_tag(item,"base:fitskeyring"){return false;}
+        }
         // `item.getType().contains("Corpse") && parent instanceof IsoDeadBody` needs a parent
         if let Some(cat) = &self.containers[c].only_accept_category {
             if !java::equals_ignore_case(cat, self.category(item)) {
@@ -206,6 +211,21 @@ impl World<'_> {
             return false;
         }
         true
+    }
+
+    fn would_create_container_cycle(&self,c:ContainerId,item:ItemId)->bool{
+        let Kind::KeyRing{container:Some(inner),..}=self.items[item].kind else{return false;};
+        let mut seen=std::collections::HashSet::new();
+        let mut pending=vec![inner];
+        while let Some(i)=pending.pop(){
+            if i==c||!seen.insert(i){return true;}
+            let Some(container)=self.containers.get(i)else{return true;};
+            for &id in &container.items{
+                if let Some(it)=self.items.get(id){if let Kind::KeyRing{container:Some(next),..}=it.kind{pending.push(next);}}
+                else{return true;}
+            }
+        }
+        false
     }
 
     /// ItemContainer.hasRoomFor(null, item): a container with no parent, no containing item and no world item.
@@ -283,6 +303,7 @@ impl World<'_> {
 
     /// ItemContainer.AddItem(InventoryItem): an item whose id the container already holds gives that item back.
     pub fn add_item(&mut self, c: ContainerId, item: ItemId) -> Result<ItemId, String> {
+        if self.would_create_container_cycle(c,item){return Err("cyclic inventory containment".into());}
         let id = self.items[item].id;
         if self.contains_id(c, id) {
             // DebugType.General.error("Error, container already has id")

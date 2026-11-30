@@ -1,7 +1,9 @@
-//! Live unequipped Normal/Literature and scoped shelf-stable Food inventory.
+//! Live Normal/Literature and scoped shelf-stable Food inventory, with
+//! stable ordinary equipment references into the same arena.
 //! ItemContainer and InventoryItem remain the runtime arena's objects, never
 //! converted to/from the save DTO by this module.
 use super::traits::character_traits::CharacterTraits;
+use super::player_equipment::PlayerEquipment;
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_time::GameTime;
@@ -22,6 +24,7 @@ pub struct PlayerInventory {
     containers: Vec<Container>,
     process_items: Vec<ItemId>,
     process_items_remove: Vec<ItemId>,
+    equipment: PlayerEquipment,
     // Derived once after every arena operation, not a second item store.
     // Movement/body ticks do not need to rebuild the script registry.
     carry_weight_cache: Result<f32, String>,
@@ -49,13 +52,34 @@ impl PlayerInventory {
         Self {
             root: 0, rand, items: Vec::new(), containers: vec![inventory],
             process_items: Vec::new(), process_items_remove: Vec::new(),
+            equipment: PlayerEquipment::default(),
             carry_weight_cache: Ok(0.0),
         }
     }
 
     pub fn items(&self) -> &[LiveItem] { &self.items }
     pub fn containers(&self) -> &[Container] { &self.containers }
+    /// ItemContainer.haveThisKeyId searches direct Key instances and only
+    /// key-ring InventoryContainers, not arbitrary bags in the inventory.
+    pub fn key_ids(&self) -> Vec<i32> {
+        fn collect(inv:&PlayerInventory,c:ContainerId,seen:&mut std::collections::HashSet<ContainerId>,out:&mut Vec<i32>){
+            if !seen.insert(c){return;}
+            let Some(container)=inv.containers.get(c) else{return;};
+            for &id in &container.items {
+                let Some(item)=inv.items.get(id) else{continue;};
+                if item.container!=Some(c){continue;}
+                use crate::zombie::inventory::runtime::item::Kind;
+                match item.kind {
+                    Kind::Key{key_id,..}=>out.push(key_id),
+                    Kind::KeyRing{container:Some(inner),..}=>collect(inv,inner,seen,out),
+                    _=>{},
+                }
+            }
+        }
+        let mut out=Vec::new();collect(self,self.root,&mut Default::default(),&mut out);out
+    }
     pub fn random_draws(&self) -> i32 { self.rand.id() }
+    pub fn equipment(&self) -> &PlayerEquipment { &self.equipment }
     /// Last measured root getInventoryWeight. The arena is exposed read-only
     /// except through with_world, which refreshes this after every operation.
     pub fn current_carry_weight(&self) -> Result<f32, String> {
@@ -76,6 +100,20 @@ impl PlayerInventory {
         equipped_multiplier: f64,
         f: impl FnOnce(&mut World<'a>) -> Result<R, String>,
     ) -> Result<R, String> {
+        self.with_equipment_world(scripts, sandbox, game_time, equipped_multiplier, |world, _| f(world))
+    }
+
+    /// Borrow the live inventory and its equipment together. The equipment
+    /// refers only to root-owned arena entries; removed references are
+    /// reconciled even if the operation returns Err.
+    pub fn with_equipment_world<'a, R>(
+        &mut self,
+        scripts: &'a Scripts<'a>,
+        sandbox: &SandboxOptions,
+        game_time: &GameTime,
+        equipped_multiplier: f64,
+        f: impl FnOnce(&mut World<'a>, &mut PlayerEquipment) -> Result<R, String>,
+    ) -> Result<R, String> {
         let mut world = World {
             scripts,
             rand: std::mem::replace(&mut self.rand, RandAbstract::new(Random::new(0))),
@@ -89,8 +127,9 @@ impl PlayerInventory {
             process_items: std::mem::take(&mut self.process_items),
             process_items_remove: std::mem::take(&mut self.process_items_remove),
         };
-        let result = f(&mut world);
-        self.carry_weight_cache = carry_weight(&world, self.root);
+        let result = f(&mut world, &mut self.equipment);
+        self.equipment.reconcile(&mut world, self.root);
+        self.carry_weight_cache = self.equipment.carry_weight(&world, self.root);
         self.rand = world.rand;
         self.items = world.items;
         self.containers = world.containers;
@@ -113,13 +152,27 @@ impl PlayerInventory {
         result
     }
 
-    /// Unequipped inventory weight. Script context is necessary for ammo weight.
+    /// Equipment-aware variant using the caller's existing random stream.
+    pub fn with_equipment_world_rng<'a, R>(
+        &mut self, scripts: &'a Scripts<'a>, sandbox: &SandboxOptions,
+        game_time: &GameTime, equipped_multiplier: f64,
+        rand: &mut RandAbstract<Random>,
+        f: impl FnOnce(&mut World<'a>, &mut PlayerEquipment) -> Result<R, String>,
+    ) -> Result<R, String> {
+        std::mem::swap(&mut self.rand, rand);
+        let result = self.with_equipment_world(scripts, sandbox, game_time, equipped_multiplier, f);
+        std::mem::swap(&mut self.rand, rand);
+        result
+    }
+
+    /// Character inventory weight including its equipment discount.
+    /// Script context is necessary for ammo weight.
     pub fn carry_weight<'a>(
         &mut self, scripts: &'a Scripts<'a>, sandbox: &SandboxOptions,
         game_time: &GameTime, equipped_multiplier: f64,
     ) -> Result<f32, String> {
         let root = self.root;
-        self.with_world(scripts, sandbox, game_time, equipped_multiplier, |w| carry_weight(w, root))
+        self.with_equipment_world(scripts, sandbox, game_time, equipped_multiplier, |w, e| e.carry_weight(w, root))
     }
 }
 
@@ -134,7 +187,7 @@ fn ordinary_container<'w>(world: &'w World<'_>, id: ContainerId) -> Result<&'w C
     Ok(c)
 }
 
-fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w LiveItem, String> {
+pub(super) fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w LiveItem, String> {
     let item = world.items.get(id).ok_or_else(|| "unknown item handle".to_owned())?;
     if item.item_type == ItemType::Food {
         super::player_consumption::validate_food_item(world, id)?;
@@ -144,13 +197,29 @@ fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w LiveItem, 
         validate_live_water_container(world, id)?;
         return Ok(item);
     }
-    if !(matches!(item.item_type, ItemType::Normal | ItemType::Literature)
+    if !(matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Key)
+        || (item.item_type == ItemType::Clothing && item.is_clothing())
+        || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::KeyRing{container:Some(_),..})
         || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::WindowTool | crate::zombie::inventory::runtime::item::Kind::BrokenGlass(_)))
         || item.attached_slot >= 0
         || matches!(item.type_name.as_str(), "CandleLit" | "Lantern_HurricaneLit") {
         return Err(unsupported("non-normal/literature, attached or transforming inventory item"));
     }
     Ok(item)
+}
+
+/// Actual runtime Clothing insertion, not a save DTO or a ComboItem.
+/// The factory remains authoritative for unsupported components and visuals.
+pub fn add_clothing_item_type(world: &mut World<'_>, container: ContainerId, full_type: &str) -> Result<Option<ItemId>, String> {
+    if ordinary_container(world, container)?.type_name == "floor" {
+        return Err(unsupported("ground clothing insertion"));
+    }
+    let Some(script) = world.scripts.find_item(full_type) else { return Ok(None); };
+    if world.scripts.is_obsolete(script) { return Ok(None); }
+    if world.script_class(script)? != ItemType::Clothing {
+        return Err(unsupported("non-clothing wearable factory"));
+    }
+    world.add_item_type(container, full_type)
 }
 
 /// Admission for a live bounded water container, including empty containers.
@@ -324,6 +393,16 @@ pub fn transfer_item(
     world: &mut World<'_>, root: ContainerId, src: ContainerId, dest: ContainerId,
     item: ItemId, traits: &CharacterTraits,
 ) -> Result<TransferOutcome, String> {
+    transfer_item_with_equipment(world, root, src, dest, item, traits, None)
+}
+
+/// Shared transfer implementation; the explicit equipment-aware entry
+/// supplies character capacity semantics, unlike the legacy unequipped
+/// slice. It validates unequip in PlayerEquipment before reaching here.
+pub(super) fn transfer_item_with_equipment(
+    world: &mut World<'_>, root: ContainerId, src: ContainerId, dest: ContainerId,
+    item: ItemId, traits: &CharacterTraits, equipment: Option<&PlayerEquipment>,
+) -> Result<TransferOutcome, String> {
     ordinary_container(world, root)?;
     if ordinary_container(world, src)?.type_name == "floor"
         || ordinary_container(world, dest)?.type_name == "floor" {
@@ -344,7 +423,12 @@ pub fn transfer_item(
     if src == dest || it.container != Some(src) {
         return Ok(TransferOutcome::Rejected);
     }
-    if !has_room_for_item(world, root, dest, item, traits)? {
+    let has_room = if let Some(equipment) = equipment {
+        equipment.has_room_for_item(world, root, dest, item, traits)?
+    } else {
+        has_room_for_item(world, root, dest, item, traits)?
+    };
+    if !has_room {
         return Ok(TransferOutcome::Rejected);
     }
     if it.favorite && dest != root { return Ok(TransferOutcome::FavoriteProtected); }
@@ -374,6 +458,56 @@ mod tests {
         manager.item_parse_order.push(item.full_name());
         manager.items.push(item);
         manager
+    }
+
+    #[test]
+    fn key_ring_identity_ownership_and_serialized_contents(){
+        use crate::zombie::inventory::runtime::item::Kind;
+        use crate::java_nio::{ByteBuffer,ByteBufferWriter};
+        let mut manager=manager();
+        for (name,ty) in [("Key1","base:key"),("KeyRing","base:container")]{
+            let mut item=Item::new("Base",name);
+            item.unported.push(("itemtype".into(),ty.into()));
+            item.unported.push(("weight".into(),"0.05".into()));
+            if name=="KeyRing"{
+                item.unported.push(("capacity".into(),"1".into()));
+                item.set("weightReduction",Value::I32(85));
+            }
+            manager.item_parse_order.push(item.full_name());
+            manager.items.push(item);
+        }
+        let scripts=Scripts::new(&manager);
+        let mut inv=PlayerInventory::new(123);
+        let root=inv.root;
+        let (ring,chest)=inv.with_world(&scripts,&SandboxOptions::default(),&GameTime::default(),1.0,|w|{
+            let chest=w.new_container("crate",20);
+            let ring=w.create_item("Base.KeyRing")?.unwrap();
+            let key=w.create_item("Base.Key1")?.unwrap();
+            let Kind::KeyRing{container:Some(inner),..}=w.items[ring].kind else{panic!("missing ring");};
+            assert_eq!(w.containers[inner].capacity,1);
+            let Kind::Key{ref mut key_id,..}=w.items[key].kind else{panic!("missing key");};
+            *key_id=7341;
+            assert!(w.is_item_allowed(inner,key));
+            assert!(!w.is_item_allowed(inner,ring));
+            w.add_item(inner,key)?;
+            w.add_item(root,ring)?;
+            let mut bytes=ByteBufferWriter::new();
+            w.container_save(root,&mut bytes)?;
+            let mut restored=World::new(&scripts,SandboxOptions::default(),1.0,111);
+            let dest=restored.new_container("none",50);
+            restored.container_load(dest,&mut ByteBuffer::wrap(bytes.bytes()),249)?;
+            let ring2=restored.containers[dest].items[0];
+            let Kind::KeyRing{container:Some(inner2),..}=restored.items[ring2].kind else{panic!("missing restored ring");};
+            let key2=restored.containers[inner2].items[0];
+            assert!(matches!(restored.items[key2].kind,Kind::Key{key_id:7341,..}));
+            Ok((ring,chest))
+        }).unwrap();
+        assert_eq!(inv.key_ids(),vec![7341]);
+        inv.with_world(&scripts,&SandboxOptions::default(),&GameTime::default(),1.0,|w|{
+            assert_eq!(transfer_item(w,root,root,chest,ring,&CharacterTraits::default())?,TransferOutcome::Moved);
+            Ok(())
+        }).unwrap();
+        assert!(inv.key_ids().is_empty());
     }
 
     #[test]

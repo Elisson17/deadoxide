@@ -1,0 +1,348 @@
+//! Exact authored-door context and worker acknowledgement diagnostics.
+use crate::desktop_player::DesktopPlayer;
+use anyhow::{anyhow,ensure,Result};
+use std::{path::Path,time::{Duration,Instant}};
+use zomboid_engine::zombie::iso::{iso_directions::IsoDirections as D,iso_grid_square::GetSquare,iso_object::ObjectKind};
+use zomboid_scene::{async_stream::{AsyncWorldStreamer,Completion},scene::{self,DoorOutcome,DoorTarget,Scene,Mover,WindowTarget},sim::Player};
+use zomboid_engine::zombie::characters::player_window::WindowMutation as M;
+
+fn player(root:&Path,scene:&Scene,p:(i32,i32,i32),dir:D)->Result<DesktopPlayer>{
+    let mut player=DesktopPlayer::new(root,scene,Player{x:p.0 as f32+0.5,y:p.1 as f32+0.5,z:p.2},None).map_err(anyhow::Error::msg)?;
+    player.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+    Ok(player)
+}
+
+fn press(player:&mut DesktopPlayer,scene:&Scene)->Result<Option<DoorTarget>>{
+    ensure!(player.update_context_key_with_zombies(scene,true,true,&[]).map_err(anyhow::Error::msg)?.is_none());
+    player.update_context_key_with_zombies(scene,false,true,&[]).map_err(anyhow::Error::msg)
+}
+
+fn state(scene:&Scene,p:(i32,i32,i32),index:usize,open:bool)->Result<()> {
+    let st=scene.state.as_ref().ok_or_else(||anyhow!("missing world"))?;
+    let o=st.get_grid_square(p.0,p.1,p.2).ok_or_else(||anyhow!("missing door square"))?.objects.get(index).ok_or_else(||anyhow!("missing door"))?;
+    let ObjectKind::IsoDoor(d)=&o.kind else{anyhow::bail!("door replaced")};
+    ensure!(d.open==open,"{p:?} open mismatch");
+    ensure!(o.sprite==if open{d.open_sprite}else{d.closed_sprite},"{p:?} sprite mismatch");
+    if open{ensure!(!d.locked&&!d.locked_by_key,"opened door still locked");}
+    Ok(())
+}
+
+fn target(player:&mut DesktopPlayer,scene:&Scene,p:(i32,i32,i32),index:usize,outcome:DoorOutcome)->Result<DoorTarget>{
+    let t=press(player,scene)?.ok_or_else(||anyhow!("E did not select door {p:?} #{index}"))?;
+    ensure!((t.square,t.object_index,t.outcome)==(p,index,outcome),"unexpected E target: {t:?}");
+    Ok(t)
+}
+
+fn closing_actor(root:&Path,scene:&Scene,p:(i32,i32,i32),index:usize,other:(i32,i32,i32))->Result<DesktopPlayer>{
+    for at in [p,other]{
+        let pos=Mover{x:at.0 as f32+0.5,y:at.1 as f32+0.5,z:at.2 as f32};
+        for dir in [D::N,D::S,D::W,D::E]{
+            if scene.player_door_context(pos,dir).is_ok_and(|t|t.is_some_and(|t|t.square==p&&t.object_index==index&&t.open&&t.outcome==DoorOutcome::Toggle)){
+                return player(root,scene,at,dir);
+            }
+        }
+    }
+    Err(anyhow!("no contextual close approach {p:?} #{index}"))
+}
+
+fn wait_door(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:DoorTarget)->Result<Result<bool,String>>{
+    let deadline=Instant::now()+Duration::from_secs(120);
+    loop {
+        for completion in worker.poll(){match completion{
+            Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
+            Completion::DoorResult{target,result}=>{ensure!(target==wanted,"unexpected door acknowledgement");return Ok(result);}
+            Completion::WindowResult{..}=>return Err(anyhow!("unexpected window acknowledgement")),
+            Completion::Failed(e)=>return Err(anyhow!(e)),
+        }}
+        ensure!(Instant::now()<deadline,"door acknowledgement timeout");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+pub fn run(root:&Path)->Result<()> {
+    for (center,radius,cases) in [
+        ((8284.5,11658.5),6,vec![((8287,11660,0),3,D::N,false),((8251,11670,0),3,D::W,true)]),
+        ((8139.5,11664.5),2,vec![((8136,11670,0),2,D::N,true),((8135,11670,0),3,D::N,true)]),
+    ]{
+        let mut scene=scene::load_streaming(root,None,center.0,center.1,radius,false)?;
+        for (p,index,dir,exterior) in cases {
+            let other=(p.0+dir.dx(),p.1+dir.dy(),p.2);
+            state(&scene,p,index,false)?;
+            if exterior{
+                let mut actor=player(root,&scene,p,dir)?;
+                let denied=target(&mut actor,&scene,p,index,DoorOutcome::Locked)?;
+                ensure!(!scene.toggle_door(denied).map_err(anyhow::Error::msg)?);
+                state(&scene,p,index,false)?;
+            }
+            let mut actor=player(root,&scene,other,dir.rot180())?;
+            let t=target(&mut actor,&scene,p,index,DoorOutcome::Toggle)?;
+            ensure!(scene.toggle_door(t).map_err(anyhow::Error::msg)?);
+            state(&scene,p,index,true)?;
+            let mut actor=closing_actor(root,&scene,p,index,other)?;
+            let t=target(&mut actor,&scene,p,index,DoorOutcome::Toggle)?;
+            ensure!(t.open&&scene.toggle_door(t).map_err(anyhow::Error::msg)?);
+            state(&scene,p,index,false)?;
+            println!("DOOR CONTEXT OK {p:?} #{index} open/close, exterior lock tested={exterior}");
+        }
+    }
+    let p=(8136,11670,0);let other=(8136,11669,0);let index=2;
+    let mut scene=scene::load_streaming(root,None,8139.5,11664.5,2,false)?;
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),None,(8139.5,11664.5),2,false).map_err(anyhow::Error::msg)?;
+    let mut outside=player(root,&scene,p,D::N)?;
+    let denied=target(&mut outside,&scene,p,index,DoorOutcome::Locked)?;
+    worker.toggle_door_target(denied).map_err(anyhow::Error::msg)?;
+    outside.await_door_mutation(denied);
+    ensure!(press(&mut outside,&scene)?.is_none(),"pending request repeated");
+    ensure!(!wait_door(&mut worker,&mut scene,denied)?.map_err(anyhow::Error::msg)?);
+    outside.complete_door_mutation(denied);
+    state(&scene,p,index,false)?;
+    let mut inside=player(root,&scene,other,D::S)?;
+    let open=target(&mut inside,&scene,p,index,DoorOutcome::Toggle)?;
+    worker.toggle_door_target(open).map_err(anyhow::Error::msg)?;
+    inside.await_door_mutation(open);
+    ensure!(scene.test_collide_adjacent(other,0,1,0));
+    ensure!(wait_door(&mut worker,&mut scene,open)?.map_err(anyhow::Error::msg)?);
+    inside.complete_door_mutation(open);
+    state(&scene,p,index,true)?;
+    ensure!(!scene.test_collide_adjacent(other,0,1,0));
+    // A duplicated stale request must be rejected without terminating the worker.
+    worker.toggle_door_target(open).map_err(anyhow::Error::msg)?;
+    ensure!(wait_door(&mut worker,&mut scene,open)?.is_err());
+    let mut actor=closing_actor(root,&scene,p,index,other)?;
+    let close=target(&mut actor,&scene,p,index,DoorOutcome::Toggle)?;
+    worker.toggle_door_target(close).map_err(anyhow::Error::msg)?;
+    ensure!(wait_door(&mut worker,&mut scene,close)?.map_err(anyhow::Error::msg)?);
+    state(&scene,p,index,false)?;
+    ensure!(scene.test_collide_adjacent(other,0,1,0));
+    println!("DOOR TRACE OK (async denial, pending gate, open, stale rejection, close)");
+    drop(actor); drop(inside); drop(outside); drop(worker); drop(scene);
+    grouped_doors(root)?;
+    Ok(())
+}
+
+/// Real multi-section fixtures, observed through the foreground scene after
+/// FIFO worker mutation and after the entire edited group is parked/reloaded.
+fn grouped_doors(root:&Path)->Result<()> {
+    type Section=((i32,i32,i32),i32);
+    fn check(scene:&Scene,parts:&[Section],family:&str,open:bool)->Result<()> {
+        let st=scene.state.as_ref().ok_or_else(||anyhow!("missing group scene"))?;
+        for &(p,tile) in parts {
+            let name=format!("{family}_{tile}");
+            let sq=st.get_grid_square(p.0,p.1,p.2).ok_or_else(||anyhow!("group square absent {p:?}"))?;
+            ensure!(sq.objects.iter().any(|o|o.sprite.is_some_and(|s|st.world.sprites.sprite(s).name.as_deref()==Some(name.as_str()))
+                && matches!(&o.kind,ObjectKind::IsoDoor(d) if d.open==open && (!open||(!d.locked&&!d.locked_by_key)))),
+                "missing actual group section {name} {p:?} open={open}");
+            ensure!(scene.atlas.sprites.contains_key(&name),"group sprite not prefetched {name}");
+        }
+        Ok(())
+    }
+    fn wait_window_chunks(worker:&mut AsyncWorldStreamer,scene:&mut Scene,parts:&[Section],resident:bool)->Result<()> {
+        let deadline=Instant::now()+Duration::from_secs(120);
+        loop {
+            for c in worker.poll(){match c {
+                Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;},
+                Completion::Failed(e)=>return Err(anyhow!(e)),
+                _=>return Err(anyhow!("unexpected mutation during group streaming")),
+            }}
+            if parts.iter().all(|&(p,_)|scene.stream_chunk_resident(p.0.div_euclid(8),p.1.div_euclid(8))==resident){return Ok(());}
+            ensure!(Instant::now()<deadline,"group streaming timeout, resident={resident}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    for (center,p,dir,family,closed,opened) in [
+        ((8336.5,11551.5),(8335,11551,0),D::N,"fixtures_doors_fences_01",
+         vec![((8335,11551,0),66),((8336,11551,0),67),((8337,11551,0),74),((8338,11551,0),75)],
+         vec![((8335,11551,0),71),((8335,11552,0),70),((8338,11552,0),78),((8338,11551,0),79)]),
+        ((8293.5,11714.5),(8293,11714,0),D::W,"walls_garage_02",
+         vec![((8293,11716,0),48),((8293,11715,0),49),((8293,11714,0),49),((8293,11713,0),50)],
+         vec![((8293,11716,0),56),((8293,11715,0),57),((8293,11714,0),57),((8293,11713,0),58)]),
+    ] {
+        let radius=2;
+        let mut scene=scene::load_streaming(root,None,center.0,center.1,radius,false)?;
+        check(&scene,&closed,family,false)?;
+        // Search only the actual authored selected section and both sides,
+        // using the same DesktopPlayer E dispatch as the ordinary trace.
+        let st=scene.state.as_ref().unwrap();
+        let selected_name=format!("{family}_{}",closed.iter().find(|s|s.0==p).unwrap().1);
+        let index=st.get_grid_square(p.0,p.1,p.2).unwrap().objects.iter().position(|o|o.sprite.is_some_and(|s|st.world.sprites.sprite(s).name.as_deref()==Some(selected_name.as_str()))).ok_or_else(||anyhow!("selected group section missing"))?;
+        let other=(p.0+dir.dx(),p.1+dir.dy(),p.2);
+        let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),None,center,radius,false).map_err(anyhow::Error::msg)?;
+        let mut actor=None;
+        for (at,face) in [(p,dir),(other,dir.rot180())] {
+            let mut a=player(root,&scene,at,face)?;
+            if let Some(t)=press(&mut a,&scene)? {
+                if (t.square,t.object_index,t.outcome)==(p,index,DoorOutcome::Toggle){actor=Some((a,t));break;}
+            }
+        }
+        let (mut actor,open)=actor.ok_or_else(||anyhow!("no original contextual group open {family}"))?;
+        worker.toggle_door_target(open).map_err(anyhow::Error::msg)?;
+        actor.await_door_mutation(open);
+        check(&scene,&closed,family,false)?;
+        ensure!(wait_door(&mut worker,&mut scene,open)?.map_err(anyhow::Error::msg)?);
+        actor.complete_door_mutation(open);
+        check(&scene,&opened,family,true)?;
+        worker.toggle_door_target(open).map_err(anyhow::Error::msg)?;
+        ensure!(wait_door(&mut worker,&mut scene,open)?.is_err(),"stale group request accepted");
+        worker.request(center.0+64.0,center.1).map_err(anyhow::Error::msg)?;
+        wait_window_chunks(&mut worker,&mut scene,&opened,false)?;
+        worker.request(center.0,center.1).map_err(anyhow::Error::msg)?;
+        wait_window_chunks(&mut worker,&mut scene,&opened,true)?;
+        check(&scene,&opened,family,true)?;
+        let mut actor=closing_actor(root,&scene,p,index,other)?;
+        let close=target(&mut actor,&scene,p,index,DoorOutcome::Toggle)?;
+        ensure!(close.open);
+        worker.toggle_door_target(close).map_err(anyhow::Error::msg)?;
+        ensure!(wait_door(&mut worker,&mut scene,close)?.map_err(anyhow::Error::msg)?);
+        check(&scene,&closed,family,false)?;
+        println!("GROUP DOOR TRACE OK {family} (all four sections, FIFO, stale rejection, unload/reload, close)");
+    }
+    Ok(())
+}
+
+fn wait_window(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:WindowTarget,mutation:M)->Result<Result<(),String>>{
+    let deadline=Instant::now()+Duration::from_secs(120);
+    loop {
+        for completion in worker.poll(){match completion{
+            Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
+            Completion::WindowResult{target,mutation:m,result}=>{ensure!(target==wanted&&m==mutation,"unexpected window acknowledgement");return Ok(result);}
+            Completion::DoorResult{..}=>return Err(anyhow!("unexpected door acknowledgement")),
+            Completion::Failed(e)=>return Err(anyhow!(e)),
+        }}
+        ensure!(Instant::now()<deadline,"window acknowledgement timeout");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn window_action(actor:&mut DesktopPlayer,scene:&mut Scene,mut worker:Option<&mut AsyncWorldStreamer>,expect:Option<M>)->Result<()> {
+    let mut event=None;
+    let mut fail_clip=false;
+    ensure!(actor.controller.window_action_pending_or_active(),"window action not requested");
+    for _ in 0..300 {
+        actor.tick(scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        fail_clip|=actor.controller.active_root_animations().iter().any(|n|n=="Bob_WindowStruggle_Fail");
+        ensure!(actor.controller.collision_ignore_span().is_none(),"stationary window action ignored collision");
+        if let Some((target,m))=actor.take_window_mutation().map_err(anyhow::Error::msg)?{
+            ensure!(event.is_none(),"duplicate window event");
+            // The glass variant is chosen by the original controller's RNG.
+            ensure!(Some(m)==expect || matches!((m,expect),(M::Smash{..},Some(M::Smash{..}))),"unexpected window event {m:?}");
+            if let Some(worker)=worker.as_deref_mut(){
+                worker.mutate_window(target,m).map_err(anyhow::Error::msg)?;
+                actor.await_window_mutation(target,m);
+                let result=wait_window(worker,scene,target,m)?;
+                actor.complete_window_mutation(scene,None,target,m,result).map_err(anyhow::Error::msg)?;
+            }else{
+                scene.mutate_window(target,m).map_err(anyhow::Error::msg)?;
+                actor.complete_window_materials(scene,None).map_err(anyhow::Error::msg)?;
+            }
+            ensure!(target.mutation_observed(m,scene.observe_window(target).map_err(anyhow::Error::msg)?));
+            event=Some(m);
+        }
+        if !actor.controller.window_action_pending_or_active(){break;}
+    }
+    ensure!(!actor.window_action_busy(),"window action did not complete");
+    ensure!(event.is_some()==expect.is_some(),"window mutation missing/unexpected");
+    if expect.is_none(){ensure!(fail_clip,"fixed window did not use original failure clip");}
+    Ok(())
+}
+
+/// Drive the actual desktop controller and scene collision resolver, rather
+/// than supplying the controller's desired position as the resolved one.
+fn counter_climb(actor:&mut DesktopPlayer,scene:&Scene,t:WindowTarget,landing:(i32,i32,i32),menu:bool)->Result<()> {
+    use crate::desktop_player::WindowMenuAction as A;
+    let start=t.span.0;
+    ensure!(scene.window_climb_span(t).is_err(),"ordinary adjacent landing unexpectedly admitted");
+    ensure!(scene.window_climb_positioning(t).map_err(anyhow::Error::msg)?==((start,landing),true),"counter positioning differs from WindowPositionProbe");
+    if menu {
+        ensure!(actor.request_window_menu_action(scene,t,A::Climb).map_err(anyhow::Error::msg)?.is_none());
+    } else {
+        // The real E context handler dispatches the long press while held.
+        for _ in 0..120 {
+            ensure!(actor.update_context_key_with_zombies(scene,true,true,&[]).map_err(anyhow::Error::msg)?.is_none());
+            if actor.controller.window_action_pending_or_active(){break;}
+        }
+        ensure!(actor.update_context_key_with_zombies(scene,false,true,&[]).map_err(anyhow::Error::msg)?.is_none());
+    }
+    ensure!(actor.controller.window_action_pending_or_active(),"counter climb not requested");
+    ensure!(actor.controller.collision_ignore_span().is_none(),"collision disabled before climb state");
+    let (mut start_clip,mut loop_clip,mut end_clip,mut active_span,mut crossed)=(false,false,false,false,false);
+    for _ in 0..600 {
+        actor.tick(scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        let clips=actor.controller.active_root_animations();
+        start_clip|=clips.iter().any(|n|n=="Bob_ClimbWindowStart");
+        loop_clip|=clips.iter().any(|n|n=="Bob_ClimbWindowObs_Loop");
+        end_clip|=clips.iter().any(|n|n=="Bob_ClimbWindowObs_End");
+        if let Some(span)=actor.controller.collision_ignore_span(){
+            ensure!(span==(start,landing),"incorrect active counter collision span {span:?}");
+            active_span=true;
+        }
+        if actor.controller.player.current_square==Some(t.span.1){crossed=true;}
+        ensure!(actor.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"traversal unexpectedly mutated window");
+        if !actor.controller.window_action_pending_or_active(){break;}
+    }
+    ensure!(start_clip&&loop_clip&&end_clip&&active_span&&crossed,"counter events missing: start={start_clip} loop={loop_clip} end={end_clip} span={active_span} crossed={crossed}");
+    ensure!(!actor.window_action_busy(),"counter climb did not complete");
+    ensure!(actor.controller.player.current_square==Some(landing),"counter landed at {:?}, expected {landing:?}",actor.controller.player.current_square);
+    ensure!(actor.controller.collision_ignore_span().is_none()&&!actor.controller.player.ignore_movement,"counter collision or input gate persisted");
+    println!("COUNTER WINDOW TRACE OK {:?} -> {landing:?} via {} (start/loop/end, exact span, landing)",t.square,if menu{"menu"}else{"held E"});
+    Ok(())
+}
+
+pub fn run_windows(root:&Path)->Result<()> {
+    use crate::desktop_player::WindowMenuAction as A;
+    let mut scene=scene::load_streaming(root,None,8285.5,11696.5,4,false)?;
+    for (start,dir,owner,index,landing) in [
+        ((8278,11696,0),D::N,(8278,11696,0),2,(8278,11693,0)),
+        ((8302,11687,0),D::S,(8302,11688,0),2,(8302,11689,0)),
+    ] {
+        // Isolate the original unlocked opening branch, as in the Java probe;
+        // the ordinary locked-animation regression covers independent RNG.
+        let st=scene.state.as_mut().unwrap();
+        let sq=st.chunks.iter_mut().find(|c|c.wx==owner.0/8&&c.wy==owner.1/8).unwrap().get_grid_square_mut(owner.0%8,owner.1%8,owner.2).unwrap();
+        let ObjectKind::IsoWindow(w)=&mut sq.objects[index].kind else{anyhow::bail!("window replaced")};
+        w.locked=false;
+        let mut actor=player(root,&scene,start,dir)?;
+        let initial=scene.player_window_context(actor.position(),dir).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("window absent"))?;
+        ensure!((initial.square,initial.object_index)==(owner,index));
+        for open in [true,false]{
+            ensure!(press(&mut actor,&scene)?.is_none());
+            window_action(&mut actor,&mut scene,None,Some(M::Toggle{open}))?;
+            let current=scene.observe_window(initial).map_err(anyhow::Error::msg)?;
+            ensure!(current.open==open&&scene.window_climb_span(current).is_err());
+        }
+        println!("WINDOW STATIONARY CONTEXT OK {owner:?} #{index}");
+        ensure!(press(&mut actor,&scene)?.is_none());
+        window_action(&mut actor,&mut scene,None,Some(M::Toggle{open:true}))?;
+        let opened=scene.observe_window(initial).map_err(anyhow::Error::msg)?;
+        for menu in [false,true] {
+            let mut climber=player(root,&scene,start,dir)?;
+            counter_climb(&mut climber,&scene,opened,landing,menu)?;
+        }
+    }
+    drop(scene);
+    let mut scene=scene::load_streaming(root,None,8139.5,11664.5,2,false)?;
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),None,(8139.5,11664.5),2,false).map_err(anyhow::Error::msg)?;
+    let mut actor=player(root,&scene,(8139,11664,0),D::W)?;
+    let initial=scene.player_window_context(actor.position(),D::W).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("fixed window absent"))?;
+    ensure!((initial.square,initial.object_index)==((8139,11664,0),2)&&initial.perma_locked&&!initial.open);
+    ensure!(press(&mut actor,&scene)?.is_none());
+    ensure!(actor.take_context_feedback()==Some("Window permanently locked"));
+    window_action(&mut actor,&mut scene,None,None)?;
+    ensure!(scene.observe_window(initial).map_err(anyhow::Error::msg)?==initial);
+    // A direct illegal toggle is a normal rejected worker mutation. Its
+    // acknowledgement must not terminate the following real smash action.
+    worker.mutate_window(initial,M::Toggle{open:true}).map_err(anyhow::Error::msg)?;
+    actor.await_window_mutation(initial,M::Toggle{open:true});
+    let denied=wait_window(&mut worker,&mut scene,initial,M::Toggle{open:true})?;
+    ensure!(denied.is_err());
+    ensure!(actor.complete_window_mutation(&scene,None,initial,M::Toggle{open:true},denied).is_err());
+    ensure!(!actor.window_action_busy());
+    for (action,expect) in [(A::Smash,M::Smash{floor_glass:None}),(A::RemoveGlass,M::RemoveGlass)]{
+        let t=scene.observe_window(initial).map_err(anyhow::Error::msg)?;
+        ensure!(actor.request_window_menu_action(&scene,t,action).map_err(anyhow::Error::msg)?.is_none());
+        window_action(&mut actor,&mut scene,Some(&mut worker),Some(expect))?;
+    }
+    let cleared=scene.observe_window(initial).map_err(anyhow::Error::msg)?;
+    ensure!(cleared.smashed&&cleared.glass_removed&&!cleared.open);
+    println!("REPORTED WINDOW TRACE OK (stationary open/close, counter traversal by E/menu, fixed lock failure, async denial, smash and clear)");
+    Ok(())
+}

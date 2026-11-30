@@ -95,6 +95,21 @@ fn playercollisioninjury_matches_original() {
 }
 
 #[test]
+fn playerlanding_matches_original() {
+    check("playerlanding", &[]);
+}
+
+#[test]
+fn playerclimb_matches_original() {
+    check("playerclimb", &[]);
+}
+
+#[test]
+fn playercombat_matches_original() {
+    check("playercombat", &[]);
+}
+
+#[test]
 fn playerfootinjury_matches_original() {
     check("playerfootinjury", &[]);
 }

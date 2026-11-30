@@ -10,14 +10,20 @@ pub(super) struct State {
     pub(super) current: Option<Action>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentAction { Primary, Secondary, Both, Wear, Unequip }
+
 #[derive(Clone, Copy, Debug)]
 pub enum TimedInventoryRequest {
     Transfer(TransferRequest),
     Consume { item: usize, portion: f32 },
     Drink { item: usize, portion: f32 },
+    Equipment { item:usize, action:EquipmentAction },
 }
 
 pub(super) struct Action {
+    pub(super) equipment: Option<EquipmentAction>,
+    stop_on_walk:bool,
     consume_portion: Option<f64>,
     drink_ratios: Option<(f64,f64)>,
     lua: Object,
@@ -141,7 +147,7 @@ pub(super) fn install(ui: &InventoryUi, manager: &mut LuaManager) -> R<()> {
             set(thread, &lua, "jobType", Object::str(&format!("{job_type}: {item_name}")))?;
         }
         set(thread, &lua, "started", Object::Boolean(started))?;
-        state.borrow_mut().timed.current = Some(Action { consume_portion: None, drink_ratios: None, lua, source, dest, square, item,
+        state.borrow_mut().timed.current = Some(Action { equipment:None,stop_on_walk:false,consume_portion: None, drink_ratios: None, lua, source, dest, square, item,
             delta: 0.0, job_type, current_time: if started { 0.0 } else { -2.0 }, max_time, started });
         Ok(0)
     }));
@@ -189,7 +195,7 @@ pub(super) fn install(ui: &InventoryUi, manager: &mut LuaManager) -> R<()> {
         } else { str_obj(&custom)? };
         set(thread, &lua, "started", Object::Boolean(started))?;
         state.borrow_mut().timed.current = Some(Action {
-            consume_portion: Some(portion), drink_ratios: None, lua, source: root, dest: root, square, item,
+            equipment:None,stop_on_walk:false,consume_portion: Some(portion), drink_ratios: None, lua, source: root, dest: root, square, item,
             delta: 0.0, job_type, current_time: if started { 0.0 } else { -2.0 },
             max_time: duration as i32, started,
         });
@@ -236,7 +242,7 @@ pub(super) fn install(ui: &InventoryUi, manager: &mut LuaManager) -> R<()> {
         } else {str_obj(&custom)?};
         set(thread,&lua,"started",Object::Boolean(started))?;
         state.borrow_mut().timed.current=Some(Action {
-            consume_portion:None,drink_ratios:Some((start_ratio,target_ratio)),lua,source:root,dest:root,square,item,
+            equipment:None,stop_on_walk:false,consume_portion:None,drink_ratios:Some((start_ratio,target_ratio)),lua,source:root,dest:root,square,item,
             delta:0.0,job_type,current_time:if started{0.0}else{-2.0},max_time:duration as i32,started,
         });
         Ok(0)
@@ -245,6 +251,56 @@ pub(super) fn install(ui: &InventoryUi, manager: &mut LuaManager) -> R<()> {
         if n!=1{return Err(unsupported("drink isStarted arguments"));}
         cf.push(Object::Boolean(matches!(field(thread,&cf.get(0),"started")?,Object::Boolean(true))))
     }));
+    // Keep original constructors and isValid methods; the scoped host owns
+    // BaseAction's time and native inventory commit. Hotbar and activation
+    // are outside the admitted item slice.
+    for (name,mode) in [("ISEquipWeaponAction",EquipmentAction::Primary),
+        ("ISUnequipAction",EquipmentAction::Unequip),("ISWearClothing",EquipmentAction::Wear)] {
+        let class=get(&manager.env,name)?;
+        let Object::Table(table)=class else {return Err(unsupported(name));};
+        let weak=Rc::downgrade(&ui.state);
+        put(&table,"begin",function("equipment.begin",move |thread,cf,n|{
+            if n!=1{return Err(unsupported("equipment begin args"));}
+            let state=weak.upgrade().ok_or_else(||unsupported("expired equipment session"))?;
+            let lua=cf.get(0);
+            let item=handle(&field(thread,&lua,"item")?,true)?;
+            if proxy_kind(&field(thread,&lua,"character")?)!=Some(Kind::Player){
+                return Err(unsupported("nonlocal equipment action"));
+            }
+            let action=if mode==EquipmentAction::Primary {
+                if matches!(field(thread,&lua,"twoHands")?,Object::Boolean(true)){EquipmentAction::Both}
+                else if matches!(field(thread,&lua,"primary")?,Object::Boolean(true)){EquipmentAction::Primary}
+                else{EquipmentAction::Secondary}
+            }else{mode};
+            let (root,square,input,name)={
+                let s=state.borrow();let snap=s.snapshot()?;let i=s.item(item)?;
+                let eq=snap.context.primary_hand==Some(item)||snap.context.secondary_hand==Some(item)||snap.context.worn.iter().any(|(_,id)|*id==item);
+                let eligible=match action{EquipmentAction::Wear=>i.wear_location.is_some()&&i.condition>0,
+                    EquipmentAction::Unequip=>eq,_=>i.hand_equip_eligible};
+                if s.timed.current.is_some()||s.owner(item)?!=snap.player||!eligible{return Err(unsupported("equipment action not admitted"));}
+                (snap.player,snap.square.ok_or_else(||unsupported("equipment square"))?,snap.timed,i.name.clone())
+            };
+            let ignore=matches!(field(thread,&lua,"ignoreHandsWounds")?,Object::Boolean(true));
+            let input=if ignore{InventoryTiming{hand_pain:0.0,..input}}else{input};
+            let duration=adjust_time(num_obj(&field(thread,&lua,"maxTime")?)?,input)?;
+            set(thread,&lua,"maxTime",number(duration))?;
+            let started=valid(thread,&lua)?;
+            let stop_on_walk=matches!(field(thread,&lua,"stopOnWalk")?,Object::Boolean(true));
+            let key=match action{EquipmentAction::Primary=>"ContextMenu_Equip_Primary",EquipmentAction::Secondary=>"ContextMenu_Equip_Secondary",
+                EquipmentAction::Both=>"ContextMenu_Equip_Two_Hands",EquipmentAction::Wear=>"ContextMenu_Wear",EquipmentAction::Unequip=>"ContextMenu_Unequip"};
+            let env=thread.get_environment();
+            let text=str_obj(&thread.call_args(&get(&env,"getText")?,&[Object::str(key)])?)?;
+            set(thread,&lua,"started",Object::Boolean(started))?;
+            state.borrow_mut().timed.current=Some(Action{equipment:Some(action),stop_on_walk,consume_portion:None,drink_ratios:None,
+                lua,source:root,dest:root,square,item,delta:0.0,job_type:format!("{text} {name}"),
+                current_time:if started{0.0}else{-2.0},max_time:duration as i32,started});
+            Ok(0)
+        }));
+        put(&table,"isStarted",function("equipment.isStarted",|thread,cf,n|{
+            if n!=1{return Err(unsupported("equipment isStarted"));}
+            cf.push(Object::Boolean(matches!(field(thread,&cf.get(0),"started")?,Object::Boolean(true))))
+        }));
+    }
     Ok(())
 }
 
@@ -274,7 +330,9 @@ pub(super) fn tick(ui: &InventoryUi, manager: &mut LuaManager, multiplier: f32, 
     };
     let Some(a) = action else { return Ok(()); };
     let lua = a.lua.clone();
-    let result = if a.drink_ratios.is_some() {
+    let result = if a.equipment.is_some(){
+        tick_equipment(ui,manager,multiplier,moving,running,apply,a)
+    } else if a.drink_ratios.is_some() {
         tick_drink(ui, manager, multiplier, running, apply, a)
     } else if a.consume_portion.is_some() {
         tick_eat(ui, manager, multiplier, running, apply, a)
@@ -468,5 +526,27 @@ fn tick_drink(ui: &InventoryUi, manager: &mut LuaManager, multiplier:f32, runnin
     invoke(&mut manager.thread,&q,"onCompleted",&[a.lua.clone()]).map_err(err)?;
     set(&mut manager.thread,&a.lua,"started",Object::Boolean(false)).map_err(err)?;
     ui.refresh(manager).map_err(err)?;
+    Ok(())
+}
+
+fn tick_equipment(ui:&InventoryUi,manager:&mut LuaManager,multiplier:f32,moving:bool,running:bool,
+    mut apply:impl FnMut(TimedInventoryRequest)->Result<InventorySnapshot,String>,mut a:Action)->Result<(),String>{
+    let err=|e:Throwable|format!("original equipment action: {e:?}");
+    let owned={let s=ui.state.borrow();s.owner(a.item).ok()==Some(a.source)};
+    if !a.started||!owned||running||(moving&&a.stop_on_walk)||!valid(&mut manager.thread,&a.lua).map_err(err)?{
+        return reset(ui,manager,&a.lua).map_err(err);
+    }
+    a.current_time=(a.current_time+multiplier).max(0.0);
+    a.delta=if a.max_time<=0{1.0}else{(a.current_time/a.max_time as f32).min(1.0)};
+    if a.current_time<a.max_time as f32{
+        ui.state.borrow_mut().timed.current=Some(a);return Ok(());
+    }
+    let snapshot=apply(TimedInventoryRequest::Equipment{item:a.item,action:a.equipment.expect("equipment mode")})?;
+    ui.set_snapshot(snapshot)?;
+    ui.refresh(manager).map_err(err)?;
+    let character=ui.state.borrow().proxy(Kind::Player).map_err(err)?;
+    let q=queue(&mut manager.thread,&manager.env,character).map_err(err)?;
+    invoke(&mut manager.thread,&q,"onCompleted",&[a.lua.clone()]).map_err(err)?;
+    set(&mut manager.thread,&a.lua,"started",Object::Boolean(false)).map_err(err)?;
     Ok(())
 }

@@ -12,6 +12,12 @@ use zomboid_engine::zombie::core::skinnedmodel::model::{
     software_skinning::skin_vertices,
     vertex_buffer_object::{VertexArray, VertexType},
 };
+use zomboid_engine::zombie::core::skinnedmodel::{
+    animation::pose::SkeletonPose, model::skinning_data::SkinningData,
+};
+#[path = "equipment_visual.rs"]
+pub mod equipment_visual;
+use equipment_visual::{EquipmentVisual,EquipmentBinding};
 
 /// Original HumanVisual.getSkinTexture name (including optional body-hair suffix).
 /// ModelInstanceTextureCreator.java:170 resolves it to this exact path.
@@ -221,6 +227,23 @@ fn vertex_data(array: &VertexArray) -> Result<Vec<Vertex>, String> {
     Ok(result)
 }
 
+fn rigid_vertices(source:&VertexArray,m:&Matrix4f)->Result<Vec<Vertex>,String> {
+    let mut vertices=vertex_data(source)?;
+    let transform=|v:[f32;3],w:f32|[
+        m.m00*v[0]+m.m01*v[1]+m.m02*v[2]+m.m03*w,
+        m.m10*v[0]+m.m11*v[1]+m.m12*v[2]+m.m13*w,
+        m.m20*v[0]+m.m21*v[1]+m.m22*v[2]+m.m23*w,
+    ];
+    for v in &mut vertices {
+        v.position=transform(v.position,1.);
+        v.normal=transform(v.normal,0.);
+        if v.position.iter().chain(v.normal.iter()).any(|n|!n.is_finite()){
+            return Err("non-finite rigid equipment transform".into());
+        }
+    }
+    Ok(vertices)
+}
+
 struct DepthTarget {
     size: (u32, u32),
     _texture: wgpu::Texture,
@@ -262,6 +285,7 @@ pub struct CharacterRenderer {
     pipeline: wgpu::RenderPipeline,
     _texture: wgpu::Texture,
     depth: Option<DepthTarget>,
+    equipment: Vec<(CharacterRenderer,EquipmentBinding)>,
 }
 
 impl CharacterRenderer {
@@ -276,6 +300,18 @@ impl CharacterRenderer {
         rgba: &[u8],
         texture_size: (u32, u32),
     ) -> Result<Self, String> {
+        Self::new_mesh(device,queue,format,&mesh.vertices,&mesh.elements,rgba,texture_size)
+    }
+
+    fn new_mesh(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        source: &VertexArray,
+        elements: &[i32],
+        rgba: &[u8],
+        texture_size: (u32,u32),
+    )->Result<Self,String>{
         let (w, h) = texture_size;
         let expected = u64::from(w)
             .checked_mul(u64::from(h))
@@ -288,18 +324,16 @@ impl CharacterRenderer {
         {
             return Err("invalid Human body texture".into());
         }
-        let data = vertex_data(&mesh.vertices)?;
-        if mesh.elements.is_empty()
-            || mesh.elements.len() % 3 != 0
-            || mesh.elements.len() > u32::MAX as usize
-            || mesh
-                .elements
-                .iter()
+        let data = vertex_data(source)?;
+        if elements.is_empty()
+            || elements.len() % 3 != 0
+            || elements.len() > u32::MAX as usize
+            || elements.iter()
                 .any(|&i| i < 0 || i as usize >= data.len())
         {
             return Err("invalid Human triangle indices".into());
         }
-        let indices: Vec<u32> = mesh.elements.iter().map(|&i| i as u32).collect();
+        let indices: Vec<u32> = elements.iter().map(|&i| i as u32).collect();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("character dynamic vertices"),
             contents: bytemuck::cast_slice(&data),
@@ -450,7 +484,7 @@ impl CharacterRenderer {
             cache: None,
         });
         Ok(Self {
-            source: mesh.vertices.clone(),
+            source: source.clone(),
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
@@ -459,7 +493,20 @@ impl CharacterRenderer {
             pipeline,
             _texture: texture,
             depth: None,
+            equipment:Vec::new(),
         })
+    }
+
+    /// Atomically replace GPU equipment resources after a real loadout change.
+    /// A failed upload leaves the previously successful resources intact.
+    pub fn set_equipment(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,format:wgpu::TextureFormat,visuals:&[EquipmentVisual])->Result<(),String>{
+        let mut equipment=Vec::with_capacity(visuals.len());
+        for visual in visuals{
+            let mesh=Self::new_mesh(device,queue,format,&visual.vertices,&visual.elements,&visual.rgba,visual.size)?;
+            equipment.push((mesh,visual.binding.clone()));
+        }
+        self.equipment=equipment;
+        Ok(())
     }
 
     /// Record one character after the world pass, before submit. The renderer
@@ -475,6 +522,37 @@ impl CharacterRenderer {
         view: CharacterView,
         shared_depth: Option<&wgpu::TextureView>,
     ) -> Result<(), String> {
+        self.render_inner(device,queue,encoder,target,palette,view,shared_depth,None)
+    }
+
+    /// Body and equipment share the exact same camera and depth attachment.
+    /// Rigid meshes use the model transform, not a skin-offset palette.
+    pub fn render_equipped(
+        &mut self,
+        device:&wgpu::Device,
+        queue:&wgpu::Queue,
+        encoder:&mut wgpu::CommandEncoder,
+        target:&wgpu::TextureView,
+        palette:&[Matrix4f],
+        view:CharacterView,
+        shared_depth:Option<&wgpu::TextureView>,
+        pose:&SkeletonPose,
+        skinning:&SkinningData,
+    )->Result<(),String>{
+        self.render_inner(device,queue,encoder,target,palette,view,shared_depth,Some((pose,skinning)))
+    }
+
+    fn render_inner(
+        &mut self,
+        device:&wgpu::Device,
+        queue:&wgpu::Queue,
+        encoder:&mut wgpu::CommandEncoder,
+        target:&wgpu::TextureView,
+        palette:&[Matrix4f],
+        view:CharacterView,
+        shared_depth:Option<&wgpu::TextureView>,
+        equipment_pose:Option<(&SkeletonPose,&SkinningData)>,
+    )->Result<(),String>{
         let u = uniforms(view)?;
         let (w, h) = view.viewport;
         if w > device.limits().max_texture_dimension_2d
@@ -486,6 +564,19 @@ impl CharacterRenderer {
         let data = vertex_data(&skinned)?;
         queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&data));
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        if let Some((pose,skin))=equipment_pose {
+            for (mesh,binding) in &self.equipment{
+                let data=match binding {
+                    EquipmentBinding::Rigid(binding)=>rigid_vertices(&mesh.source,&binding.matrix(pose,skin)?)?,
+                    EquipmentBinding::Skinned(target)=>{
+                        let palette=pose.skin_transforms(skin,target)?;
+                        vertex_data(&skin_vertices(&mesh.source,&palette)?)?
+                    }
+                };
+                queue.write_buffer(&mesh.vertices,0,bytemuck::cast_slice(&data));
+                queue.write_buffer(&mesh.uniform,0,bytemuck::bytes_of(&u));
+            }
+        }
         if shared_depth.is_none() && self.depth.as_ref().is_none_or(|d| d.size != view.viewport) {
             self.depth = Some(DepthTarget::new(device, view.viewport));
         }
@@ -511,7 +602,13 @@ impl CharacterRenderer {
                     } else {
                         wgpu::LoadOp::Clear(1.0)
                     },
-                    store: wgpu::StoreOp::Discard,
+                    // The subsequent FBO translucent pass loads the world/model
+                    // depth again. Discard is only legal for our private target.
+                    store: if shared_depth.is_some() {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
                 }),
                 stencil_ops: None,
             }),
@@ -524,6 +621,15 @@ impl CharacterRenderer {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.index_count, 0, 0..1);
+        if equipment_pose.is_some(){
+            for (mesh,_) in &self.equipment{
+                pass.set_pipeline(&mesh.pipeline);
+                pass.set_bind_group(0,&mesh.bind,&[]);
+                pass.set_vertex_buffer(0,mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..),wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count,0,0..1);
+            }
+        }
         Ok(())
     }
 }

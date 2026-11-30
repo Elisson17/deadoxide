@@ -223,6 +223,67 @@ impl AnimationPlayer {
         self.standard_pose.as_ref().map(|s| &s.pose)
     }
 
+    /// zombie.core.skinnedmodel.animation.AnimationPlayer.transformRootChildBones:
+    /// multiply the named bone's current local matrix, then rebuild every model
+    /// transform in parent order. Preserve that matrix for the current frame and
+    /// the corresponding PRS for the remaining-weight blend on the next frame.
+    pub fn transform_root_child_bones(
+        &mut self,
+        bone_name: &str,
+        rotation: crate::org::lwjgl::util::vector::quaternion::Quaternion,
+    ) -> Result<(), String> {
+        let state = self.standard_pose.as_mut().ok_or("AnimationPlayer: no standard pose evaluated")?;
+        let n = state.skinning.num_bones();
+        let mut pose = state.pose.clone();
+        if pose.local_transforms.len()!=n || pose.local_prs.len()!=n || pose.model_transforms.len()!=n || n==0 {
+            return Err("AnimationPlayer.transformRootChildBones: invalid pose size".into());
+        }
+        let index = state.skinning.bone_indices.iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(bone_name))
+            .map(|(_, &index)| index)
+            .min();
+        if let Some(index)=index {
+            let index=usize::try_from(index).map_err(|_|"AnimationPlayer.transformRootChildBones: invalid bone index")?;
+            let local=pose.local_transforms.get_mut(index).ok_or("AnimationPlayer.transformRootChildBones: invalid bone index")?;
+            let matrix=pose_adjustments::rotation_matrix(rotation);
+            *local=Matrix4f::mul(&matrix,local);
+            pose.local_prs[index]=pose_adjustments::prs(local);
+        }
+        for i in 0..n {
+            let parent=state.skinning.skeleton_hierarchy[i];
+            pose.model_transforms[i]=if i==0 && parent == -1 {pose.local_transforms[i]}
+                else if parent>=0 && (parent as usize)<i {
+                    Matrix4f::mul(&pose.local_transforms[i],&pose.model_transforms[parent as usize])
+                } else {return Err("AnimationPlayer.transformRootChildBones: invalid hierarchy".into());};
+        }
+        state.pose=pose;
+        Ok(())
+    }
+
+    /// zombie.characters.IsoGameCharacter.OnAnimEvent_TurnAroundFlipSkeleton:
+    /// the visual half of the event; the caller first reverses the character's
+    /// forward direction and calls set_target_and_current_direction. The track
+    /// uses SkeletonBone's ordinal; the cached pose uses the name lookup.
+    pub fn turn_around_flip_skeleton(&mut self, track:&mut AnimationTrack, bone_name:&str) -> Result<(),String> {
+        use crate::org::lwjgl::util::vector::vector3f::Vector3f;
+        use super::pose::BonePose;
+        // SkeletonBone.java declaration order (case-sensitive Enum.valueOf).
+        const BONES: [&str;36]=["Dummy01","Bip01","Bip01_Pelvis","Bip01_Spine","Bip01_Spine1","Bip01_Neck","Bip01_Head",
+            "Bip01_L_Clavicle","Bip01_L_UpperArm","Bip01_L_Forearm","Bip01_L_Hand","Bip01_L_Finger0","Bip01_L_Finger1",
+            "Bip01_R_Clavicle","Bip01_R_UpperArm","Bip01_R_Forearm","Bip01_R_Hand","Bip01_R_Finger0","Bip01_R_Finger1",
+            "Bip01_BackPack","Bip01_L_Thigh","Bip01_L_Calf","Bip01_L_Foot","Bip01_L_Toe0","Bip01_R_Thigh","Bip01_R_Calf",
+            "Bip01_R_Foot","Bip01_R_Toe0","Bip01_DressFront","Bip01_DressFront02","Bip01_DressBack","Bip01_DressBack02",
+            "Bip01_Prop1","Bip01_Prop2","Translation_Data","BONE_COUNT"];
+        let Some(bone)=BONES.iter().position(|&name|name==bone_name) else {
+            // Original logs a warning for an unknown enum and skips the flip.
+            return Ok(());
+        };
+        let rotation=pose_adjustments::axis_angle(Vector3f::of(0.,1.,0.),PI);
+        if self.standard_pose.is_none() {return Err("AnimationPlayer: no standard pose evaluated".into());}
+        track.set_bone_pose_adjustment(bone,BonePose{rotation,..BonePose::default()})?;
+        self.transform_root_child_bones(bone_name,rotation)
+    }
+
     pub fn standard_skinning(&self) -> Option<&SkinningData> {
         self.standard_pose.as_ref().map(|s| s.skinning.as_ref())
     }
@@ -271,6 +332,14 @@ impl AnimationPlayer {
                 pz_math::get_closest_angle(target_twist_clamped, self.target_twist_angle);
             self.target_dir = Vector2::new(dir_x, dir_y);
         }
+    }
+
+    /// zombie.core.skinnedmodel.animation.AnimationPlayer.setTargetAndCurrentDirection.
+    pub fn set_target_and_current_direction(&mut self,dir_x:f32,dir_y:f32) {
+        self.target_angle=vector2_get_direction(dir_x,dir_y);
+        self.angle=self.target_angle;
+        self.target_twist_angle=0.0;
+        self.target_dir.set(dir_x,dir_y);
     }
 
     /// AnimationPlayer.getRenderedAngle: `angle + (float) (Math.PI / 2)`.

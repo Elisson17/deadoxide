@@ -91,6 +91,8 @@ pub struct LocalPlayerInput {
     pub animation_ready: bool,
     pub rendered_angle: Option<f32>,
     pub attack_pressed: bool,
+    /// CharacterInputComponent.isMeleeButtonDown (held Space).
+    pub melee_pressed: bool,
     pub interact_pressed: bool,
 }
 
@@ -111,6 +113,7 @@ impl Default for LocalPlayerInput {
             animation_ready: false,
             rendered_angle: None,
             attack_pressed: false,
+            melee_pressed: false,
             interact_pressed: false,
         }
     }
@@ -191,6 +194,10 @@ pub struct MovementRateInputs {
     pub sprint_obstacle: bool,
     pub foot_injury_update_required: bool,
     pub foot_injury: Option<FootInjuryInputs>,
+    /// Resident floor facts for IsoGameCharacter.updateFalling.
+    pub fall_floor: Option<super::player_gravity::FallFloorInputs>,
+    pub rope_here:bool,
+    pub rope_zombie_penalty:f32,
     pub tutorial: bool,
     pub equipped_no_sprint: bool,
     pub near_wall_crouching: bool,
@@ -218,6 +225,9 @@ impl Default for MovementRateInputs {
             sprint_obstacle: false,
             foot_injury_update_required: false,
             foot_injury: None,
+            fall_floor:None,
+            rope_here:false,
+            rope_zombie_penalty:0.0,
             tutorial: false,
             equipped_no_sprint: false,
             near_wall_crouching: false,
@@ -464,6 +474,9 @@ pub struct LocalPlayer {
     pub animating_backwards: bool,
     pub fall_time: f32,
     pub falling: bool,
+    pub last_fall_speed: f32,
+    pub fall_min_z: i32,
+    pub is_on_ground: bool,
     pub grappling: bool,
     pub moodle_cant_sprint: bool,
     pub animation_updating_this_frame: bool,
@@ -597,6 +610,9 @@ impl LocalPlayer {
             animating_backwards: false,
             fall_time: 0.0,
             falling: false,
+            last_fall_speed:0.0,
+            fall_min_z:0,
+            is_on_ground:true,
             grappling: false,
             moodle_cant_sprint: false,
             animation_updating_this_frame: true,
@@ -656,6 +672,11 @@ impl LocalPlayer {
 
     pub fn is_dead(&self) -> bool {
         self.base.health <= 0.0 || self.body_damage.overall_body_health <= 0.0
+    }
+
+    pub fn is_falling(&self)->bool {
+        (self.falling || self.last_fall_speed>super::player_landing::iso_impact_speed_from_height(0.35))
+            && self.base.moving.z>self.fall_min_z as f32
     }
 
     pub fn is_running(&self) -> bool {
@@ -725,9 +746,9 @@ impl LocalPlayer {
         &mut self,
         anim: &mut AnimationPlayer,
     ) -> Result<Vector2, String> {
-        if self.has_path || self.grappling || self.in_vehicle || self.falling || self.is_dead() {
+        if self.has_path || self.grappling || self.in_vehicle || self.is_dead() {
             return Err(not_ported(
-                "IsoGameCharacter.doDeferredMovement path/grapple/vehicle/falling/dead branch",
+                "IsoGameCharacter.doDeferredMovement path/grapple/vehicle/dead branch",
             ));
         }
         Ok(self.consume_deferred_movement(anim))
@@ -1044,10 +1065,8 @@ impl LocalPlayer {
         if self.block_movement
             || self.grappling
             || self.has_path
-            || self.falling
             || self.auto_walk
             || self.animating_backwards
-            || self.fall_time > 2.0
         {
             return Err(not_ported(
                 "IsoPlayer.updateMovementFromInput restricted branch",
@@ -1060,6 +1079,9 @@ impl LocalPlayer {
             strafe_y: 0.0,
             new_facing: self.base.forward_iso_direction(),
         };
+        // Original updateMovementFromInput initializes zero MoveVars and
+        // skips movement input when fallTime exceeds two seconds.
+        if self.fall_time > 2.0 {return Ok(v);}
         let m = i.move_vector;
         self.auto_walk_direction = m;
         let a = i.aim_vector;
@@ -1177,8 +1199,6 @@ impl LocalPlayer {
             || self.timed_action_active
             || self.auto_walk
             || self.animating_backwards
-            || self.fall_time > 2.0
-            || self.falling
             || self.grappling
             || input.attack_pressed
             || input.interact_pressed
@@ -1382,7 +1402,8 @@ impl IAnimationVariableSource for LocalPlayer {
             "ismoving" => (SlotValue::Bool(self.player_moving), true),
             "bmoving" => (SlotValue::Bool(self.moving), false),
             "bdead" => (SlotValue::Bool(self.is_dead()), true),
-            "bfalling" => (SlotValue::Bool(self.falling), true),
+            "bfalling" => (SlotValue::Bool(self.is_falling()), true),
+            "fallspeedseverity" => (SlotValue::String(Some(format!("{:?}",super::player_landing::FallDamage::from_speed(self.last_fall_speed).severity))),true),
             "falltime" => (SlotValue::Float(self.fall_time), true),
             "hastimedactions" => (SlotValue::Bool(self.timed_action_active), true),
             "pressedmovement" => (SlotValue::Bool(self.pressed_movement?), false),

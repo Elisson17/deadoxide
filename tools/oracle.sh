@@ -499,6 +499,8 @@ sel playerwindow && server_case playerwindow PlayerWindowProbe
 sel playerwindowlock && server_case playerwindowlock PlayerWindowLockProbe
 sel playerwindowinjury && server_case playerwindowinjury PlayerWindowInjuryProbe
 sel playercollisioninjury && server_case playercollisioninjury PlayerCollisionInjuryProbe
+sel playerclimb && server_case playerclimb PlayerClimbProbe
+sel playercombat && server_case playercombat PlayerCombatProbe
 sel playerfootinjury && server_case playerfootinjury PlayerFootInjuryProbe
 sel playersneak && server_case playersneak PlayerSneakProbe
 sel playerendurance && server_case playerendurance PlayerEnduranceProbe

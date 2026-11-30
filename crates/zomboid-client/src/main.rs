@@ -2,9 +2,14 @@
 mod light;
 mod player_scene;
 mod player_collision_trace;
+mod player_door_trace;
+mod player_shove_trace;
+mod player_fall_trace;
+mod player_climb_trace;
 mod character_renderer;
 mod desktop_player;
 mod desktop_inventory;
+mod saved_player_keys;
 mod inventory_panel;
 mod lua_inventory;
 mod lua_ui_renderer;
@@ -15,7 +20,12 @@ use zomboid_engine::zombie::characters::player_window::WindowMutation;
 mod stream_gpu;
 mod tile_depth;
 mod world_depth;
-use std::collections::BTreeMap;
+mod gpu_pages;
+mod fbo_trace;
+mod texture_upload;
+mod frame_profile;
+mod visual_interpolation;
+use std::collections::{BTreeMap,VecDeque};
 use scene::*;
 use sim::{Player, World, TICK_HZ};
 use std::sync::Arc;
@@ -50,6 +60,31 @@ struct Camera {
     ambient: f32,
 }
 
+/// Core.initOptionsINI / MultiTextureFBO2.getMaxZoom: the default 2x
+/// zoom options end at 200% (2 world pixels per display pixel). Our camera
+/// uses the reciprocal, so interactive zoom-out stops at 0.5 instead of 0.05.
+/// Keep existing zoom-in and continuous scrolling; diagnostic shots are free.
+fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
+    (zoom * 1.1f32.powf(delta)).clamp(1.0 / 2.0, 4.0)
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::desktop_scroll_zoom;
+
+    #[test]
+    fn zoom_out_stops_at_original_default_200_percent() {
+        let mut zoom = 1.0;
+        for _ in 0..100 {
+            zoom = desktop_scroll_zoom(zoom, -1.0);
+        }
+        assert_eq!(zoom, 0.5);
+        assert_eq!(desktop_scroll_zoom(1.0, -1000.0), 0.5);
+        assert!(desktop_scroll_zoom(zoom, 1.0) > zoom);
+        assert_eq!(desktop_scroll_zoom(4.0, 10.0), 4.0);
+    }
+}
+
 /// AimingReticle.getX/getY and the inverse of the actual desktop tile camera.
 /// The original Core zoom is world pixels per display pixel; this renderer
 /// uses its reciprocal. Camera panning on aim is not yet implemented.
@@ -65,6 +100,7 @@ fn desktop_aim_vector(cam: Camera, viewport: (u32, u32), cursor: [f64; 2], p: Mo
 }
 
 struct Gfx {
+    format:wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
@@ -95,6 +131,9 @@ struct GpuInstanceBand {
 impl Gfx {
     /// Replace the atlas for an initial snapshot or a non-append-only change.
     fn set_atlas(&mut self, scene: &Scene) {
+        // The original-page renderer owns source textures independently;
+        // the only texture in this legacy pipeline is the marker swatch.
+        if self.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages){return;}
         let a = &scene.atlas;
         // Reuse the allocated texture and bind group if a repack retains its extent.
         // This avoids an extra GPU allocation and pipeline rebind on such updates.
@@ -147,26 +186,16 @@ impl Gfx {
     /// Growing an append-only atlas must not re-upload its previously known
     /// pixels from the CPU. Copy them on the GPU and upload only new rectangles.
     /// Existing sprite placements remain stable in the streaming atlas.
-    fn grow_atlas_and_patch(&mut self, scene: &Scene) {
+    fn grow_stream_atlas(&mut self, layers:u32) -> Result<(),String> {
         let old = self.atlas_tex.size();
-        let a = &scene.atlas;
-        if old.width == a.width && old.height == a.height
-            && old.depth_or_array_layers == a.layers
-        {
-            self.patch_atlas(scene);
-            return;
-        }
-        if a.width < old.width || a.height < old.height
-            || a.layers < old.depth_or_array_layers
-        {
-            // A shrinking/non-append-only atlas needs a complete replacement.
-            self.set_atlas(scene);
-            return;
+        if old.depth_or_array_layers == layers { return Ok(()); }
+        if layers < old.depth_or_array_layers || layers>self.device.limits().max_texture_array_layers {
+            return Err("invalid streamed atlas growth".into());
         }
         let grown = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("grown stream atlas"),
             size: wgpu::Extent3d {
-                width: a.width, height: a.height, depth_or_array_layers: a.layers,
+                width: old.width, height: old.height, depth_or_array_layers: layers,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -204,29 +233,15 @@ impl Gfx {
             ],
         });
         self.atlas_tex = grown;
-        self.patch_atlas(scene);
+        Ok(())
     }
 
-    /// Upload only the new rectangles appended by the World Streamer.
-    fn patch_atlas(&mut self, scene: &Scene) {
-        for patch in &scene.gpu_atlas_patches {
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.atlas_tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x: patch.x, y: patch.y, z: patch.layer },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &patch.rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(patch.width * 4),
-                    rows_per_image: Some(patch.height),
-                },
-                wgpu::Extent3d { width: patch.width, height: patch.height,
-                    depth_or_array_layers: 1 },
-            );
-        }
+    /// One staging buffer and submission for a group of append-only rectangles.
+    fn patch_atlas(&self, patches:&[zomboid_content::atlas::AtlasPatch]) -> Result<(),String> {
+        texture_upload::upload_rects(&self.device,&self.queue,&self.atlas_tex,4,
+            patches.iter().map(|p|texture_upload::TextureRect {
+                layer:p.layer,x:p.x,y:p.y,width:p.width,height:p.height,bytes:&p.rgba,
+            }))
     }
 
     /// Keep the exact (z, y, x) painter order with separate GPU buffers for
@@ -301,6 +316,15 @@ impl Gfx {
         log::trace!("World Streamer GPU instances: {} bands, {} unchanged, {} bytes uploaded",
             self.bands.len(), unchanged, uploaded);
     }
+
+    fn set_prepared_instances(&mut self,scene:&Scene)->Result<(),String>{
+        if let Some(depth)=&mut self.world_depth{
+            depth.sync_prepared(&self.device,&self.queue,&self.atlas_tex,scene)?;
+            self.depth_error=None;
+            self.min_level=scene.min_level;
+        }else{self.set_instances(scene);}
+        Ok(())
+    }
     fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -308,16 +332,21 @@ impl Gfx {
         scene: &Scene,
         layered: bool,
         root: &std::path::Path,
+        fbo:bool,
     ) -> Result<Self, String> {
         let a = &scene.atlas;
+        let page_mode=layered&&fbo;
+        let marker_rgba=[255u8,40,40,255,40,200,60,255];
+        let (width,height,layers,rgba)=if page_mode{(2,1,1,marker_rgba.as_slice())}
+            else{(a.width,a.height,a.layers,a.rgba.as_slice())};
         let tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
                 label: Some("atlas"),
                 size: wgpu::Extent3d {
-                    width: a.width,
-                    height: a.height,
-                    depth_or_array_layers: a.layers,
+                    width,
+                    height,
+                    depth_or_array_layers: layers,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
@@ -327,7 +356,7 @@ impl Gfx {
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &a.rgba,
+            rgba,
         );
         let view = tex.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -438,8 +467,14 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let world_depth = if layered { Some(world_depth::WorldDepth::new(&device,format,root)?) } else { None };
+        let world_depth = if layered {
+            let mut depth=world_depth::WorldDepth::new(&device,format,root)?;
+            depth.set_fbo_cache_enabled(fbo);
+            depth.set_gpu_pages_enabled(root,page_mode)?;
+            Some(depth)
+        } else { None };
         let mut gfx = Self {
+            format,
             device,
             queue,
             pipeline,
@@ -533,8 +568,14 @@ impl Gfx {
     fn draw_player(&mut self, target: &wgpu::TextureView, size: (u32,u32), cam: Camera,
                    _scene: &Scene, markers: &[Instance], player: &DesktopPlayer,
                    renderer: &mut CharacterRenderer) -> Result<(), String> {
+        self.draw_player_sample(target,size,cam,_scene,markers,player,renderer,None)
+    }
+
+    fn draw_player_sample(&mut self,target:&wgpu::TextureView,size:(u32,u32),cam:Camera,
+        scene:&Scene,markers:&[Instance],player:&DesktopPlayer,renderer:&mut CharacterRenderer,
+        sample:Option<&visual_interpolation::VisualSample>)->Result<(),String>{
         if let Some(e)=&self.depth_error { return Err(e.clone()); }
-        let p = player.position();
+        let p = sample.map_or_else(||player.position(),|s|s.position);
         let z = p.z.floor() as i32;
         let max_z = self.min_level.saturating_add(cam.max_level as i32);
         let center=[p.x,p.y];
@@ -542,14 +583,34 @@ impl Gfx {
         let depth=self.world_depth.as_mut().ok_or("missing world depth renderer")?
             .draw(&self.device,&self.queue,&mut enc,target,size,cam,center,max_z,self.clear)?;
         if z <= max_z {
-            renderer.render(&self.device, &self.queue, &mut enc, target, &player.palette()?,
-                CharacterView { position: [p.x,p.y,p.z], rendered_angle: player.angle(),
+            player.sync_equipment_visuals(scene,renderer,&self.device,&self.queue,self.format)?;
+            let skin=player.skinning();
+            let pose=sample.map(|s|&s.pose).or_else(||player.controller.pose()).ok_or("missing animated pose")?;
+            let palette=if sample.is_some(){pose.skin_transforms(skin,skin)?}else{player.palette()?};
+            renderer.render_equipped(&self.device, &self.queue, &mut enc, target, &palette,
+                CharacterView { position: [p.x,p.y,p.z], rendered_angle: sample.map_or_else(||player.angle(),|s|s.angle),
                     camera_center: cam.center, zoom: cam.zoom, viewport: size, ambient: cam.ambient,
-                    square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth))?;
+                    square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth),pose,skin)?;
         }
+        // FBORenderCell.performRenderTiles: translucent floors/objects
+        // follow the player and other opaque moving models.
+        self.world_depth.as_mut().ok_or("missing world depth renderer")?
+            .draw_translucent(&mut enc,target)?;
         // Debug/placeholder markers are UI-like overlays, not physical character models.
         if !markers.is_empty() {
-            self.draw_tiles(&mut enc, target, size, cam, markers, 0..0, false);
+            if self.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages){
+                let a=&scene.atlas;
+                let mapped:Vec<_>=markers.iter().map(|i|{
+                    let mut v=*i;
+                    let zombie=a.sprites.get("__zombie").is_some_and(|s|i.layer==s.layer as f32
+                        && (i.uv[0]*a.width as f32-s.ax as f32-1.).abs()<0.25
+                        && (i.uv[1]*a.height as f32-s.ay as f32-1.).abs()<0.25);
+                    let u=if zombie{0.75}else{0.25};
+                    v.uv=[u,0.5,u,0.5];v.layer=0.;
+                    v
+                }).collect();
+                self.draw_tiles(&mut enc,target,size,cam,&mapped,0..0,false);
+            }else{self.draw_tiles(&mut enc, target, size, cam, markers, 0..0, false);}
         }
         self.queue.submit([enc.finish()]);
         Ok(())
@@ -581,11 +642,12 @@ fn screenshot(
     diagnostic_inventory: bool,
     extra: Vec<Instance>,
     out: &str,
+    fbo:bool,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_a, device, queue) = init_device(&instance, None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut gfx = Gfx::new(device, queue, format, scene, real_player.is_some(), root).map_err(anyhow::Error::msg)?;
+    let mut gfx = Gfx::new(device, queue, format, scene, real_player.is_some(), root,fbo).map_err(anyhow::Error::msg)?;
     let extent = wgpu::Extent3d {
         width: size.0,
         height: size.1,
@@ -663,6 +725,35 @@ fn screenshot(
     Ok(())
 }
 
+// Host feedback until original door audio, render effects and halo notes are
+// connected. The same message is used for synchronous and worker outcomes.
+fn door_feedback(window:&Window,target:DoorTarget,result:Result<bool,String>){
+    let message=match result {
+        Err(e)=>format!("Door interaction cancelled: {e}"),
+        Ok(_)=>match target.outcome {
+            DoorOutcome::Toggle=>if target.open {"Door closed"}else{"Door opened"}.to_owned(),
+            DoorOutcome::Locked=>"Door locked".to_owned(),
+            DoorOutcome::Barricaded=>"Door barricaded".to_owned(),
+            DoorOutcome::Obstructed=>"Door blocked".to_owned(),
+        },
+    };
+    log::info!("{message} at {:?} object {}",target.square,target.object_index);
+    window.set_title(&format!("zomboid-rs | {message}"));
+}
+
+fn window_feedback(window:&Window,mutation:WindowMutation,result:Result<(),String>){
+    let message=match result{
+        Err(e)=>format!("Window interaction cancelled: {e}"),
+        Ok(())=>match mutation{
+            WindowMutation::Toggle{open:true}=>"Window opened".to_owned(),
+            WindowMutation::Toggle{open:false}=>"Window closed".to_owned(),
+            WindowMutation::BreakLock=>"Window lock jammed".to_owned(),
+            _=>format!("Window action completed: {mutation:?}"),
+        },
+    };
+    log::info!("{message}");window.set_title(&format!("zomboid-rs | {message}"));
+}
+
 struct Live {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -677,6 +768,187 @@ struct Live {
     world_aim_button: bool,
     world_right_down: Option<(std::time::Instant,[f64;2])>,
     modifiers: winit::keyboard::ModifiersState,
+}
+
+/// Pending FIFO publications retain their staged color cursor across redraws.
+/// The same scheduler is used by the desktop and the offscreen benchmark.
+struct StreamPublication{
+    pending:VecDeque<Completion>,
+    door_results:Vec<(scene::DoorTarget,Result<bool,String>)>,
+    window_results:Vec<(scene::WindowTarget,WindowMutation,Result<(),String>)>,
+    color_cursor:usize,
+    page_stage_started:bool,
+    budget_ms:f64,
+}
+impl StreamPublication{
+    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
+    fn advance(&mut self,worker:&mut AsyncWorldStreamer,scene:&mut Scene,gfx:&mut Gfx,
+        profile:&mut frame_profile::Frame)->Result<(bool,bool),String>{
+        let started=std::time::Instant::now();
+        if self.pending.is_empty(){self.pending.extend(worker.poll());}
+        let (mut atlas_dirty,mut instances_dirty)=(false,false);
+        while let Some(front)=self.pending.front(){
+            let snapshot=match front{
+                Completion::Prepared(s)=>s,
+                Completion::DoorResult{..}=>{
+                    if let Some(Completion::DoorResult{target,result})=self.pending.pop_front(){self.door_results.push((target,result));}
+                    break;
+                }
+                Completion::WindowResult{..}=>{
+                    if let Some(Completion::WindowResult{target,mutation,result})=self.pending.pop_front(){self.window_results.push((target,mutation,result));}
+                    // Acknowledge this exact publication before accepting any
+                    // later snapshot that could remove the target's chunk.
+                    break;
+                }
+                Completion::Failed(e)=>return Err(e.clone()),
+            };
+            let depth_ready=match gfx.world_depth.as_mut(){
+                Some(depth)=>{
+                    let t=std::time::Instant::now();
+                    let ready=if depth.uses_gpu_pages(){
+                        if self.page_stage_started{
+                            depth.prepare_gpu_pending(&gfx.device,&gfx.queue)?
+                        }else{
+                            let ready=depth.prepare_gpu_snapshot(&gfx.device,&gfx.queue,snapshot,scene)?;
+                            self.page_stage_started=true;
+                            ready
+                        }
+                    }else{depth.prepare_snapshot(snapshot,&scene.atlas)?};
+                    profile.color+=frame_profile::ms(t);
+                    ready
+                },
+                None=>true,
+            };
+            let pages=gfx.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages);
+            let mut color_ready=true;
+            if let Some(delta)=snapshot.atlas_delta.as_ref().filter(|_|!pages){
+                let t=std::time::Instant::now();
+                if self.color_cursor==0{gfx.grow_stream_atlas(delta.layers)?;}
+                let end=texture_upload::batch_end(&delta.patches,self.color_cursor,2*1024*1024,128);
+                if end>self.color_cursor{
+                    let batch=&delta.patches[self.color_cursor..end];
+                    gfx.patch_atlas(batch)?;
+                    profile.color_patches+=batch.len();
+                    profile.color_bytes+=batch.iter().map(|p|p.rgba.len()).sum::<usize>();
+                    self.color_cursor=end;
+                }
+                color_ready=end==delta.patches.len();
+                profile.color+=frame_profile::ms(t);
+            }
+            // The old scene and its graphics remain coherent until the
+            // actual color and depth data for this snapshot are available.
+            if !depth_ready||!color_ready{break;}
+            if let Some(Completion::Prepared(snapshot))=self.pending.pop_front(){
+                let full=snapshot.atlas.is_some();
+                let t=std::time::Instant::now();
+                let report=scene.accept_stream_snapshot(snapshot).map_err(|e|e.to_string())?;
+                self.color_cursor=0;
+                self.page_stage_started=false;
+                profile.commits+=1;
+                instances_dirty=true;
+                atlas_dirty|=report.atlas_changed;
+                log::debug!("World Streamer: +{} -{} disk {} teleport {} atlas {} commit {:.1}ms",
+                    report.loaded,report.unloaded,report.restored_from_disk,report.teleported,
+                    report.atlas_changed,frame_profile::ms(t));
+                // Only a full replacement uploads the full color atlas;
+                // append-only deltas were transferred before publication.
+                if full&&report.atlas_changed&&!pages{
+                    let t=std::time::Instant::now();
+                    gfx.set_atlas(scene);
+                    profile.color_bytes+=scene.atlas.rgba.len();
+                    profile.color+=frame_profile::ms(t);
+                }
+                if full { scene.enable_gpu_atlas_deltas(); }
+                scene.gpu_atlas_full=false;
+                scene.gpu_atlas_patches.clear();
+                let t=std::time::Instant::now();
+                gfx.set_prepared_instances(scene)?;
+                profile.depth+=frame_profile::ms(t);
+            }
+            if frame_profile::ms(started)>=self.budget_ms{break;}
+        }
+        profile.pending=self.pending.len();
+        Ok((atlas_dirty,instances_dirty))
+    }
+}
+
+/// Real map, same GPU world renderer and same async publication scheduler as
+/// the desktop. A fixed camera route isolates streaming from player input,
+/// collision, animation and UI; no save or world mutation is performed.
+fn stream_benchmark(root:&std::path::Path,scene:&mut Scene,worker:&mut AsyncWorldStreamer,
+    spawn:Player,mut cam:Camera,frames:u32,budget:f64,path:&std::path::Path,bundles:bool,fbo:bool)->anyhow::Result<()>{
+    anyhow::ensure!(frames>=60,"stream benchmark requires at least 60 frames");
+    let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let (adapter,device,queue)=init_device(&instance,None)?;
+    println!("STREAM BENCHMARK GPU {}",adapter.get_info().name);
+    let format=wgpu::TextureFormat::Rgba8Unorm;
+    let mut gfx=Gfx::new(device,queue,format,scene,true,root,fbo).map_err(anyhow::Error::msg)?;
+    if let Some(depth)=&mut gfx.world_depth{depth.set_render_bundle_cache_enabled(bundles);}
+    let size=(1280,720);
+    let tex=gfx.device.create_texture(&wgpu::TextureDescriptor{
+        label:Some("stream benchmark target"),size:wgpu::Extent3d{width:size.0,height:size.1,depth_or_array_layers:1},
+        mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
+        usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+    });
+    let view=tex.create_view(&Default::default());
+    let mut publication=StreamPublication::new(budget);
+    let started=std::time::Instant::now();
+    loop{
+        let mut profile=frame_profile::Frame::default();
+        publication.advance(worker,scene,&mut gfx,&mut profile).map_err(anyhow::Error::msg)?;
+        if profile.commits>0{break;}
+        anyhow::ensure!(started.elapsed().as_secs()<60,"initial stream snapshot timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
+    let mut profiler=frame_profile::Profiler::new(path)?;
+    let mut last=std::time::Instant::now();
+    let period=std::time::Duration::from_secs_f64(1./60.);
+    let mut total_commits=0u64;
+    // Follow the same area as the reported hitch (west then north from the
+    // supplied spawn). Finish with one stationary second for queued chunks.
+    for i in 0..frames+60{
+        let now=std::time::Instant::now();
+        let progress=(i as f32/(frames-1) as f32).min(1.0);
+        let x=spawn.x-21.0*(progress/0.37).min(1.0);
+        let y=spawn.y-36.0*((progress-0.37)/0.63).clamp(0.0,1.0);
+        let mut p=frame_profile::Frame{interval:(now-last).as_secs_f64()*1000.,x,y,..Default::default()};
+        last=now;
+        worker.request(x,y).map_err(anyhow::Error::msg)?;
+        publication.advance(worker,scene,&mut gfx,&mut p).map_err(anyhow::Error::msg)?;
+        total_commits+=u64::from(p.commits);
+        p.stream=(frame_profile::ms(now)-p.color-p.depth).max(0.0);
+        let c=iso(x,y,spawn.z);
+        cam.center=[c[0],c[1]-CAM_OVER_FEET];
+        let draw=std::time::Instant::now();
+        let mut encoder=gfx.device.create_command_encoder(&Default::default());
+        gfx.world_depth.as_mut().ok_or_else(||anyhow::anyhow!("missing benchmark renderer"))?
+            .draw(&gfx.device,&gfx.queue,&mut encoder,&view,size,cam,[x,y],spawn.z,gfx.clear)
+            .map_err(anyhow::Error::msg)?;
+        gfx.world_depth.as_mut().unwrap().draw_translucent(&mut encoder,&view).map_err(anyhow::Error::msg)?;
+        gfx.queue.submit([encoder.finish()]);
+        p.draw=frame_profile::ms(draw);
+        let wait=std::time::Instant::now();
+        // Explicit GPU completion avoids benchmarking a growing submit queue.
+        gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
+        p.gpu_wait=frame_profile::ms(wait);
+        p.submitted=true;
+        p.cpu=frame_profile::ms(now);
+        profiler.record(p)?;
+        if let Some(remaining)=period.checked_sub(now.elapsed()){std::thread::sleep(remaining);}
+    }
+    anyhow::ensure!(total_commits>0,"benchmark did not consume any streaming snapshots");
+    if fbo {
+        let depth=gfx.world_depth.as_ref().ok_or_else(||anyhow::anyhow!("missing benchmark FBO renderer"))?;
+        let cache=depth.cache_stats();
+        let pages=depth.page_stats();
+        anyhow::ensure!(cache.hits>0&&cache.builds>0,"benchmark did not reuse FBO rasters");
+        anyhow::ensure!(pages.pinned_pages>0&&pages.resident_bytes<=pages.budget_bytes,"invalid benchmark source-page residency");
+        println!("STREAM FBO {cache:?}");
+        println!("STREAM GPU PAGES {pages:?}");
+    }
+    println!("STREAM BENCHMARK OK {total_commits} commits, {} frames -> {}",frames+60,path.display());
+    Ok(())
 }
 
 struct App {
@@ -696,6 +968,12 @@ struct App {
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
     height: Option<f32>,
+    stream_publication:StreamPublication,
+    profiler:Option<frame_profile::Profiler>,
+    interpolate_visuals:bool,
+    previous_visual:Option<visual_interpolation::VisualSample>,
+    depth_bundles:bool,
+    fbo:bool,
 }
 
 impl ApplicationHandler for App {
@@ -731,10 +1009,11 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gfx = match Gfx::new(device, queue, format, &self.scene, self.real_player.is_some(), &self.root) {
+        let mut gfx = match Gfx::new(device, queue, format, &self.scene, self.real_player.is_some(), &self.root,self.fbo) {
             Ok(g) => g,
             Err(e) => { log::error!("world renderer initialization: {e}"); el.exit(); return; }
         };
+        if let Some(depth)=&mut gfx.world_depth{depth.set_render_bundle_cache_enabled(self.depth_bundles);}
         let character_renderer = match self.real_player.as_ref()
             .map(|p| p.renderer(&gfx.device, &gfx.queue, format)).transpose() {
                 Ok(renderer) => renderer,
@@ -945,7 +1224,7 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                self.cam.zoom = (self.cam.zoom * 1.1f32.powf(y)).clamp(0.05, 4.0);
+                self.cam.zoom = desktop_scroll_zoom(self.cam.zoom, y);
             }
             WindowEvent::MouseInput {
                 button,
@@ -1056,6 +1335,7 @@ impl ApplicationHandler for App {
                 let now = std::time::Instant::now();
                 let dt = (now - self.last).as_secs_f32();
                 self.last = now;
+                let mut profile=frame_profile::Frame{interval:f64::from(dt)*1000.0,..Default::default()};
                 // WASD = screen directions; world axes are rotated 45 degrees in the isometric view
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
                 for k in &self.keys {
@@ -1079,14 +1359,19 @@ impl ApplicationHandler for App {
                         _ => {}
                     }
                 }
-                // fixed-step simulation (30 Hz), render interpolation not implemented
+                // Fixed-step simulation (30 Hz); the renderer samples the
+                // completed poses independently without feeding them back.
                 self.acc += dt.min(0.25);
                 while self.acc >= 1.0 / TICK_HZ {
+                    profile.ticks+=1;
                     // The local player owns animation root motion and the persistent collision state.
                     // Only explicit legacy mode retains the fixed-speed marker; World::step receives no player input.
                     let len = (sx * sx + sy * sy).sqrt();
                     if let Some(player) = self.real_player.as_mut() {
                         if !self.player_failed {
+                            if self.interpolate_visuals{
+                                self.previous_visual=visual_interpolation::VisualSample::capture(player);
+                            }
                             let down = |a,b| self.keys.contains(&a) || self.keys.contains(&b);
                             let keys = [down(KeyCode::KeyW,KeyCode::ArrowUp),down(KeyCode::KeyS,KeyCode::ArrowDown),
                                 down(KeyCode::KeyA,KeyCode::ArrowLeft),down(KeyCode::KeyD,KeyCode::ArrowRight)];
@@ -1100,8 +1385,12 @@ impl ApplicationHandler for App {
                                 l.lua_inventory.as_ref().is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
                             let aim = (!aim_blocked && (l.world_aim_button || self.keys.contains(&KeyCode::ControlLeft)))
                                 .then(|| desktop_aim_vector(self.cam, (l.config.width,l.config.height), l.cursor, player.position()));
+                            // Installed keyBinding.lua: KeybindId.MELEE = KEY_SPACE.
+                            let melee = !aim_blocked && !player.inventory_ui.open
+                                && !l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active())
+                                && self.keys.contains(&KeyCode::Space);
                             let context_allowed = !player.inventory_ui.open && !l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) && !keys.iter().any(|v| *v)
-                                && !sprint && !crouch && aim.is_none()
+                                && !sprint && !crouch && aim.is_none() && !melee
                                 && !l.lua_inventory.as_ref().is_some_and(|ui| ui.timed_action_active());
                             if run {
                                 match player.update_curtain_context_key(&self.scene,self.keys.contains(&KeyCode::KeyE),context_allowed) {
@@ -1117,29 +1406,29 @@ impl ApplicationHandler for App {
                                     Ok(None)=>{}
                                     Err(e)=>log::error!("curtain context: {e}"),
                                 }
-                            } else { match player.update_context_key(&self.scene, self.keys.contains(&KeyCode::KeyE), context_allowed) {
-                                Ok(true) => {
-                                    let f = player.controller.player.base.forward_direction;
-                                    let dir = zomboid_engine::zombie::iso::iso_directions::IsoDirections::from_angle_xy(f.x,f.y);
-                                    match self.scene.player_door_context(player.position(),dir) {
-                                        Ok(Some(target)) => {
-                                            let result = if let Some(worker) = &self.async_stream {
-                                                worker.toggle_door_target(target)
-                                            } else {
-                                                self.scene.toggle_door(target).map(|()| l.gfx.set_instances(&self.scene))
-                                            };
-                                            if let Err(e) = result { log::error!("context door: {e}"); }
+                            } else { match player.update_context_key_with_zombies(&self.scene, self.keys.contains(&KeyCode::KeyE), context_allowed,&self.world.zombies) {
+                                Ok(Some(target)) => {
+                                    if let Some(worker)=&self.async_stream {
+                                        match worker.toggle_door_target(target){
+                                            Ok(())=>player.await_door_mutation(target),
+                                            Err(e)=>door_feedback(&l.window,target,Err(e)),
                                         }
-                                        Ok(None) => {}
-                                        Err(e) => log::error!("context door: {e}"),
+                                    }else{
+                                        let result=self.scene.toggle_door(target);
+                                        if matches!(result,Ok(true)){l.gfx.set_instances(&self.scene);}
+                                        door_feedback(&l.window,target,result);
                                     }
                                 }
-                                Ok(false) => {}
+                                Ok(None) => {}
                                 Err(e) => log::error!("player context: {e}"),
                             }}
+                            if let Some(message)=player.take_context_feedback(){
+                                log::info!("{message}");l.window.set_title(&format!("zomboid-rs | {message}"));
+                            }
                             self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
-                            if let Err(e) = player.tick_with_contacts(&self.scene, keys, run, sprint, crouch, aim, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
+                            player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
+                            if let Err(e) = player.tick_with_melee(&self.scene, keys, run, sprint, crouch, aim, melee, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
                                         log::error!("stream movement priority: {e}");
@@ -1154,12 +1443,19 @@ impl ApplicationHandler for App {
                                 let mutation = player.take_window_mutation().and_then(|target| {
                                     if let Some((target,mutation)) = target {
                                         if let Some(worker) = &self.async_stream {
-                                            worker.mutate_window(target,mutation)?;
-                                            player.await_window_mutation(target,mutation);
+                                            match worker.mutate_window(target,mutation){
+                                                Ok(())=>player.await_window_mutation(target,mutation),
+                                                Err(e)=>{player.cancel_rejected_window_mutation();window_feedback(&l.window,mutation,Err(e));}
+                                            }
                                         } else {
-                                            self.scene.mutate_window(target,mutation)?;
-                                            player.complete_window_materials(&self.scene,self.world.clock.as_ref())?;
-                                            l.gfx.set_instances(&self.scene);
+                                            match self.scene.mutate_window(target,mutation){
+                                                Ok(())=>{
+                                                    player.complete_window_materials(&self.scene,self.world.clock.as_ref())?;
+                                                    l.gfx.set_instances(&self.scene);
+                                                    window_feedback(&l.window,mutation,Ok(()));
+                                                }
+                                                Err(e)=>{player.cancel_rejected_window_mutation();window_feedback(&l.window,mutation,Err(e));}
+                                            }
                                         }
                                     }
                                     if let Some((target,item))=player.take_floor_glass_pickup(&self.scene,self.world.clock.as_ref())? {
@@ -1244,6 +1540,8 @@ impl ApplicationHandler for App {
                     }
                     self.acc -= 1.0 / TICK_HZ;
                 }
+                profile.sim=frame_profile::ms(now);
+                let stream_start=std::time::Instant::now();
                 // IsoChunkMap.update: move the residency window when the player
                 // changes chunk. The window itself already includes surrounding
                 // chunks, so an extra hard-coded eight-tile lookahead is not Java's
@@ -1253,87 +1551,81 @@ impl ApplicationHandler for App {
                         log::error!("stream request: {e}");
                     }
                 }
-                // IsoChunkMap.updateInternal incorporates 1 + ready * 3 / width
-                // completed chunks, in FIFO order, not a constant two-chunk batch.
-                let completed = self.async_stream.as_mut()
-                    .map(AsyncWorldStreamer::poll).unwrap_or_default();
-                let mut atlas_dirty = false;
-                let mut instances_dirty = false;
-                let mut stream_failed = false;
-                for completion in completed {
-                    match completion {
-                        Completion::Prepared(snapshot) => {
-                            let commit_start = std::time::Instant::now();
-                            match self.scene.accept_stream_snapshot(snapshot) {
-                                Ok(report) => {
-                                    atlas_dirty |= report.atlas_changed;
-                                    instances_dirty = true;
-                                    log::debug!("World Streamer: +{} -{} disk {} teleport {} atlas {} commit {:.1}ms",
-                                        report.loaded, report.unloaded, report.restored_from_disk,
-                                        report.teleported, report.atlas_changed,
-                                        commit_start.elapsed().as_secs_f64() * 1000.0);
-                                }
-                                Err(e) => {
-                                    log::error!("stream merge: {e}; reverting to synchronous streaming");
-                                    stream_failed = true;
-                                    break;
-                                }
-                            }
-                        }
-                        Completion::Failed(e) => {
-                            log::error!("async streaming failed: {e}; reverting to synchronous streaming");
-                            stream_failed = true;
-                            break;
+                // Java's render-context queue has a soft time budget. Keep
+                // the FIFO snapshot unpublished until its CPU depth data and
+                // append-only color transfers are ready. Existing geometry
+                // never samples a newly staged rectangle before publication.
+                let (atlas_dirty,mut instances_dirty)=if let Some(worker)=&mut self.async_stream{
+                    match self.stream_publication.advance(worker,&mut self.scene,&mut l.gfx,&mut profile){
+                        Ok(dirty)=>dirty,
+                        Err(e)=>{
+                            // Never draw a partially published atlas or fall
+                            // back to unbounded blocking streaming on error.
+                            log::error!("stream publication failed: {e}");
+                            el.exit();
+                            return;
                         }
                     }
+                }else{(false,false)};
+                for (target,result) in self.stream_publication.door_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){player.complete_door_mutation(target);}
+                    door_feedback(&l.window,target,result);
                 }
-                if stream_failed {
-                    self.async_stream = None;
-                    if self.real_player.as_ref().is_some_and(DesktopPlayer::window_mutation_pending) {
-                        log::error!("local player paused: window mutation not acknowledged by stream");
-                        self.player_failed = true;
+                for (target,mutation,result) in self.stream_publication.window_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){
+                        let accepted=result.is_ok();
+                        let result=player.complete_window_mutation(&self.scene,self.world.clock.as_ref(),target,mutation,result);
+                        // Failure after a committed mutation indicates an
+                        // invariant/material error, not a normal denial.
+                        if accepted&&result.is_err(){self.player_failed=true;}
+                        window_feedback(&l.window,mutation,result);
                     }
                 }
-                let gpu_update_started = std::time::Instant::now();
-                if instances_dirty {
-                    // Upload once per render frame even when the Java consumption
-                    // quota incorporates several completed chunks.
-                    if atlas_dirty {
-                        if self.scene.gpu_atlas_full {
-                            if self.scene.gpu_atlas_patches.is_empty() {
-                                // Initial worker snapshot may contain a different
-                                // full atlas; copying the previous one is not safe.
-                                l.gfx.set_atlas(&self.scene);
-                            } else {
-                                l.gfx.grow_atlas_and_patch(&self.scene);
-                            }
-                        } else { l.gfx.patch_atlas(&self.scene); }
-                        self.scene.gpu_atlas_full = false;
-                        self.scene.gpu_atlas_patches.clear();
-                    }
-                    l.gfx.set_instances(&self.scene);
-                    let top = self.scene.level_ranges.len().saturating_sub(2);
-                    self.cam.max_level = ((self.world.player.z - self.scene.min_level).max(0) as usize).min(top);
+                if instances_dirty{
+                    let top=self.scene.level_ranges.len().saturating_sub(2);
+                    self.cam.max_level=((self.world.player.z-self.scene.min_level).max(0) as usize).min(top);
                 }
-                let gpu_update_ms = gpu_update_started.elapsed().as_secs_f64() * 1000.0;
+                let gpu_update_ms=profile.color+profile.depth;
                 if gpu_update_ms > 16.0 {
                     log::warn!("World Streamer render upload {:.1}ms (atlas_changed={}, instances_changed={})",
                         gpu_update_ms, atlas_dirty, instances_dirty);
                 }
                 if self.async_stream.is_none() {
-                    // Explicit --no-async-stream, or a worker initialization error.
+                    // Explicit synchronous diagnostic mode only.
                     match self.scene.stream_around(self.world.player.x, self.world.player.y) {
                         Ok(Some(report)) => {
-                            if report.atlas_changed { l.gfx.set_atlas(&self.scene); }
+                            if report.atlas_changed {
+                                let t=std::time::Instant::now();
+                                l.gfx.set_atlas(&self.scene);
+                                profile.color+=frame_profile::ms(t);
+                            }
+                            let t=std::time::Instant::now();
                             l.gfx.set_instances(&self.scene);
+                            profile.depth+=frame_profile::ms(t);
+                            profile.commits+=1;
+                            instances_dirty=true;
                         }
                         Ok(None) => {}
                         Err(e) => log::error!("synchronous stream fallback: {e}"),
                     }
                 }
+                profile.stream=(frame_profile::ms(stream_start)-profile.color-profile.depth).max(0.0);
+                let visual_sample=if self.interpolate_visuals&&!self.player_failed{
+                    match (&self.previous_visual,&self.real_player){
+                        (Some(previous),Some(player))=>match previous.interpolate(player,self.acc*TICK_HZ){
+                            Ok(sample)=>sample,
+                            Err(e)=>{log::error!("visual interpolation: {e}");None}
+                        },
+                        _=>None,
+                    }
+                }else{None};
                 {
-                    let c = iso(self.world.player.x, self.world.player.y, self.world.player.z);
-                    let elevation = self.height.unwrap_or(self.world.player.z as f32) - self.world.player.z as f32;
+                    let (x,y,z)=visual_sample.as_ref().map_or(
+                        (self.world.player.x,self.world.player.y,self.height.unwrap_or(self.world.player.z as f32)),
+                        |sample|(sample.position.x,sample.position.y,sample.position.z));
+                    let floor=z.floor() as i32;
+                    let c = iso(x,y,floor);
+                    let elevation = z-floor as f32;
                     self.cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
                 }
                 let mut markers: Vec<Instance> = self
@@ -1346,12 +1638,16 @@ impl ApplicationHandler for App {
                     markers.push(self.scene.marker("__player", self.world.player.x, self.world.player.y, self.world.player.z));
                 }
                 use wgpu::CurrentSurfaceTexture as T;
-                match l.surface.get_current_texture() {
+                let acquire_start=std::time::Instant::now();
+                let acquired=l.surface.get_current_texture();
+                profile.acquire=frame_profile::ms(acquire_start);
+                match acquired {
                     T::Success(f) | T::Suboptimal(f) => {
+                        let draw_start=std::time::Instant::now();
                         let view = f.texture.create_view(&Default::default());
                         let size = (l.config.width,l.config.height);
                         if let (Some(p), Some(renderer)) = (&self.real_player, &mut l.character_renderer) {
-                            if let Err(e) = l.gfx.draw_player(&view,size,self.cam,&self.scene,&markers,p,renderer) {
+                            if let Err(e) = l.gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,visual_sample.as_ref()) {
                                 log::error!("Human render: {e}");
                                 el.exit();
                                 return;
@@ -1359,6 +1655,8 @@ impl ApplicationHandler for App {
                         } else {
                             l.gfx.draw(&view,size,self.cam,&markers);
                         }
+                        profile.draw=frame_profile::ms(draw_start);
+                        let ui_start=std::time::Instant::now();
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
                             if p.inventory_ui.open {
                                 let lines = p.inventory_ui.lines(&p.controller.player);
@@ -1381,12 +1679,25 @@ impl ApplicationHandler for App {
                         if let Some(ui) = &l.lua_inventory {
                             l.window.set_cursor_visible(ui.display_cursor());
                         }
+                        profile.ui=frame_profile::ms(ui_start);
+                        let present_start=std::time::Instant::now();
                         l.gfx.queue.present(f);
+                        profile.present=frame_profile::ms(present_start);
+                        profile.submitted=true;
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
                     _ => {}
                 }
                 let frame_ms = now.elapsed().as_secs_f64() * 1000.0;
+                profile.cpu=frame_ms;
+                profile.x=self.world.player.x;
+                profile.y=self.world.player.y;
+                if let Some(profiler)=&mut self.profiler{
+                    if let Err(e)=profiler.record(profile){
+                        log::error!("frame profiler: {e}");
+                        self.profiler=None;
+                    }
+                }
                 if frame_ms > 33.0 {
                     log::warn!("World Streamer frame {:.1}ms (render upload {:.1}ms, player {:.2},{:.2})",
                         frame_ms, gpu_update_ms, self.world.player.x, self.world.player.y);
@@ -1402,6 +1713,12 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if a.iter().any(|s| s == "--door-trace") {
+        return player_door_trace::run(&root);
+    }
+    if a.iter().any(|s| s == "--reported-window-trace") {
+        return player_door_trace::run_windows(&root);
+    }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
     let saved = a
         .iter()
@@ -1499,8 +1816,8 @@ fn main() -> anyhow::Result<()> {
     // the isolated Rust loading context while the foreground's initial region
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
-    let mut async_stream = if streaming && !persist_worldgen
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
+    let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -1636,6 +1953,7 @@ fn main() -> anyhow::Result<()> {
             a.iter().any(|s| s == "--diagnostic-inventory"),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
+            !a.iter().any(|s|s=="--direct-depth"),
         );
     }
     let player = if a.iter().any(|v| v == "--player") {
@@ -1665,7 +1983,14 @@ fn main() -> anyhow::Result<()> {
         cam.center = [position[0], position[1] - CAM_OVER_FEET];
         cam.max_level = (player.z - scene.min_level).clamp(0, top as i32) as usize;
     }
-    let mut world = World::new(1, player, &scene.collision, 40, 20);
+    if a.iter().any(|s|s=="--fbo-trace"){
+        anyhow::ensure!(save_dir.is_none()&&!persist_worldgen,"FBO trace needs a fresh nonpersistent world");
+        return fbo_trace::run(&root,&mut scene,player,cam);
+    }
+    // The sandbox-style no-zombie option only changes the simulation's initial
+    // population. The existing empty-zombie update/contact paths work unchanged.
+    let no_zombies = a.iter().any(|s| s == "--no-zombies");
+    let mut world = World::new(1, player, &scene.collision, if no_zombies { 0 } else { 40 }, 20);
     if let (Some(time), Some(day)) = (&saved_time, &saved_day) {
         world.clock = sim::GameClock::from_save(time, day);
         if world.clock.is_some() {
@@ -2126,6 +2451,15 @@ fn main() -> anyhow::Result<()> {
         println!("SNEAK TRACE OK");
         return Ok(());
     }
+    if a.iter().any(|s| s == "--climb-trace") {
+        return player_climb_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--fall-trace") {
+        return player_fall_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--shove-trace") {
+        return player_shove_trace::run(&root,&scene,world.clock.as_ref());
+    }
     if a.iter().any(|s| s == "--collision-trace") {
         return player_collision_trace::run(&root,&scene,world.clock.as_ref());
     }
@@ -2288,6 +2622,88 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Thirst)<0.0001 && remaining>0.49 && remaining<0.51,"autoDrink failed: {remaining}");
         println!("DRINK original autoDrink after thirst: remaining={remaining}");
         println!("DRINK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--equipment-trace") {
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        anyhow::ensure!(save_dir.is_none(), "equipment trace requires a fresh world");
+        let clock=world.clock.as_ref();
+        let mut p=DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.seed_equipment_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let item=|name:&str| snapshot.items.iter().find(|i|i.full_type==name).cloned().ok_or_else(||anyhow::anyhow!("missing {name}"));
+        let hammer=item("Base.Hammer")?;
+        let crowbar=item("Base.Crowbar")?;
+        let glasses=item("Base.Glasses_Aviators")?;
+        let weight=p.controller.player.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels=|commands:&[DrawCommand]|->Vec<(String,[f32;2])>{
+            commands.iter().filter_map(|cmd|match cmd{
+                DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(text),*position)),
+                _=>None,
+            }).collect()
+        };
+        let select=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer,name:&str,option:&str|->anyhow::Result<()>{
+            let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=rows.iter().find(|(label,pos)|pos[0]<640.0 && label==name).ok_or_else(||anyhow::anyhow!("equipment row {name}: {rows:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.,f64::from(pos[1])+2.);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label.eq_ignore_ascii_case(option)).ok_or_else(||anyhow::anyhow!("missing option {option}: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.,f64::from(pos[1])+2.);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"action {option} did not start");
+            Ok(())
+        };
+        let complete=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer|->anyhow::Result<()>{
+            for _ in 0..500{
+                if !ui.timed_action_active(){break;}
+                p.controller.set_inventory_action(ui.equipment_animation());
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                ui.tick(p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+            }
+            p.controller.set_inventory_action(None);
+            anyhow::ensure!(!ui.timed_action_active(),"equipment action timed out");
+            Ok(())
+        };
+        // Exercise a held weapon while the glasses remain worn, as in the
+        // interactive equipment demo. The optional offscreen check uses the
+        // same GPU draw path as the desktop window.
+        select(&mut ui,&mut p,&glasses.name,"Wear")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().worn().iter().any(|w|w.item==glasses.handle),"wear mismatch");
+        println!("EQUIPMENT WEAR OK");
+        select(&mut ui,&mut p,&hammer.name,"Equip Primary")?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary().is_none(),"equip happened before completion");
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(hammer.handle),"primary mismatch");
+        let after=p.controller.player.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(after<weight,"equipped weight did not decrease");
+        println!("EQUIPMENT PRIMARY OK {weight} -> {after}");
+        if a.iter().any(|s|s=="--equipment-trace-render") {
+            screenshot(&root,&scene,cam,(1280,720),None,Some(&mut p),false,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            println!("EQUIPMENT HAMMER RENDER OK");
+        }
+        select(&mut ui,&mut p,&crowbar.name,"Equip in Both Hands")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(crowbar.handle)&&p.controller.player.inventory.equipment().secondary()==Some(crowbar.handle),"both hands mismatch");
+        println!("EQUIPMENT BOTH HANDS OK");
+        if a.iter().any(|s|s=="--equipment-trace-render") {
+            screenshot(&root,&scene,cam,(1280,720),None,Some(&mut p),false,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            println!("EQUIPMENT CROWBAR RENDER OK");
+        }
+        select(&mut ui,&mut p,&crowbar.name,"Unequip")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary().is_none()&&p.controller.player.inventory.equipment().secondary().is_none(),"unequip mismatch");
+        select(&mut ui,&mut p,&glasses.name,"Unequip")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().worn().is_empty(),"remove mismatch");
+        println!("EQUIPMENT TRACE OK");
         return Ok(());
     }
     if a.iter().any(|s| s == "--food-trace") {
@@ -2559,8 +2975,25 @@ fn main() -> anyhow::Result<()> {
             persist_worldgen,
         ).map_err(anyhow::Error::msg)?);
     }
+    let stream_budget_ms=a.iter().position(|s|s=="--stream-budget-ms")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--stream-budget-ms requires a value"))?.parse::<f64>().map_err(anyhow::Error::from))
+        .transpose()?.unwrap_or(4.0);
+    anyhow::ensure!(stream_budget_ms.is_finite()&&stream_budget_ms>0.0,"invalid stream budget");
+    let depth_bundles=a.iter().any(|s|s=="--depth-bundles");
+    let fbo=!a.iter().any(|s|s=="--direct-depth");
+    if let Some(i)=a.iter().position(|s|s=="--stream-benchmark"){
+        anyhow::ensure!(save_dir.is_none()&&!persist_worldgen,"benchmark requires a fresh non-persistent world");
+        let frames=a.get(i+1).ok_or_else(||anyhow::anyhow!("--stream-benchmark requires frame count"))?.parse()?;
+        let path=a.iter().position(|s|s=="--profile-output")
+            .map(|i|a.get(i+1).map(String::as_str).ok_or_else(||anyhow::anyhow!("--profile-output requires a path")))
+            .transpose()?.unwrap_or("target/stream-benchmark.csv");
+        let worker=async_stream.as_mut().ok_or_else(||anyhow::anyhow!("benchmark requires async streaming"))?;
+        return stream_benchmark(&root,&mut scene,worker,world.player,cam,frames,stream_budget_ms,std::path::Path::new(path),depth_bundles,fbo);
+    }
     let water_demo=a.iter().any(|s|s=="--water-demo");
     anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
+    let equipment_demo=a.iter().any(|s|s=="--equipment-demo");
+    anyhow::ensure!(!equipment_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"equipment demo requires a fresh world and real player");
     let food_demo = a.iter().any(|s| s == "--food-demo");
     anyhow::ensure!(!food_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "food demo requires a fresh world and real player");
     let inventory_demo = a.iter().any(|s| s == "--inventory-demo");
@@ -2572,12 +3005,22 @@ fn main() -> anyhow::Result<()> {
         println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
         let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
+        if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
+            let db=a.iter().position(|s|s=="--save").map(|j|std::path::PathBuf::from(&a[j+1]))
+                .filter(|p|p.is_file()).unwrap_or_else(||dir.join("players.db"));
+            match i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id|
+                player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())) {
+                Ok(n)=>println!("player: restored {n} saved key/key-ring items (session only)"),
+                Err(e)=>log::warn!("player saved key restoration rejected: {e}"),
+            }
+        }
         if water_demo {player.seed_water_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
         if a.iter().any(|s|s=="--no-auto-drink"){player.set_auto_drink(false);}
         if a.iter().any(|s|s=="--window-demo") {
             anyhow::ensure!(save_dir.is_none(),"window demo requires a fresh world");
             player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         }
+        if equipment_demo {player.seed_equipment_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
             println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
@@ -2585,6 +3028,13 @@ fn main() -> anyhow::Result<()> {
         Some(player)
     };
     let el = EventLoop::new()?;
+    let profiler=if a.iter().any(|s|s=="--profile"){
+        let path=a.iter().position(|s|s=="--profile-output")
+            .map(|i|a.get(i+1).map(String::as_str).ok_or_else(||anyhow::anyhow!("--profile-output requires a path")))
+            .transpose()?.unwrap_or("target/frame-profile.csv");
+        println!("frame profiler -> {path}");
+        Some(frame_profile::Profiler::new(std::path::Path::new(path))?)
+    }else{None};
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut App {
         root,
@@ -2602,6 +3052,12 @@ fn main() -> anyhow::Result<()> {
         drag: None,
         last: std::time::Instant::now(),
         height: None,
+        stream_publication:StreamPublication::new(stream_budget_ms),
+        profiler,
+        interpolate_visuals:!a.iter().any(|s|s=="--no-interpolation"),
+        previous_visual:None,
+        depth_bundles,
+        fbo,
     })?;
     Ok(())
 }

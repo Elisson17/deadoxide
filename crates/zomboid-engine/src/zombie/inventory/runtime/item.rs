@@ -2,6 +2,8 @@
 //! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food and Literature.
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::inventory::inventory_item::ItemType;
+use crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem;
+use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::inventory::item_picker_roll::firearm::ammo_item_key;
 use crate::zombie::inventory::item_picker_roll::{
     script_bool, script_complex, script_float, script_int, script_str, script_weight_capacity,
@@ -14,6 +16,10 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 pub type ItemId = usize;
 /// A container of `World::containers`.
 pub type ContainerId = usize;
+
+pub fn is_key_ring_script(item:&Item)->bool {
+    item.name=="KeyRing" || ResourceLocation::of("base:keyring").is_ok_and(|tag|item.tags.contains(&tag))
+}
 
 /// `StringUtils.moduleDotType(module, type)`: a type that holds a '.' is already a full type.
 pub fn module_dot_type(module: &str, type_name: Option<&str>) -> Option<String> {
@@ -129,11 +135,91 @@ pub struct ToolHead {
     pub times_repaired: i32,
 }
 
+/// The bounded clean Clothing runtime class. Unlike ClothingSave this is
+/// created from the script and actual installed asset, with live condition,
+/// wetness and visual state. Dirty/bloody clothing and patch mechanics are
+/// outside the admitted accessory slice.
+#[derive(Clone, Debug)]
+pub struct ClothingData {
+    pub body_location: ResourceLocation,
+    pub sprite_name: Option<String>,
+    pub temperature: f32,
+    pub insulation: f32,
+    pub wind_resistance: f32,
+    pub water_resistance: f32,
+    pub blood_level: f32,
+    pub dirtiness: f32,
+    pub wetness: f32,
+    pub weight_wet: f32,
+    pub last_wetness_update: f32,
+    pub condition_lower_chance: i32,
+    pub stomp_power: f32,
+    pub run_speed_modifier: f32,
+    pub combat_speed_modifier: f32,
+    pub remove_on_broken: bool,
+    pub can_have_holes: bool,
+    pub bite_defense: f32,
+    pub scratch_defense: f32,
+    pub bullet_defense: f32,
+    pub neck_protection_modifier: f32,
+    pub chance_to_fall: i32,
+    pub asset: ClothingItem,
+    pub visual: ItemVisual,
+}
+
+/// The original static clean glasses, without visual tints, decals, palettes,
+/// blood clothing coverage or special item components.
+pub fn is_clean_clothing(name: &str) -> bool {
+    matches!(name, "Base.Glasses_Aviators" | "Base.Glasses" | "Base.Glasses_Sun")
+}
+
+impl ClothingData {
+    pub(super) fn from_script(script: &Item) -> Result<Self, String> {
+        let defense = |key| -> Result<f32, String> {
+            let value = match script_complex(script, key) {
+                None => 0.0,
+                Some(v) => crate::java::parse_float(crate::java::trim(v))
+                    .ok_or_else(|| format!("invalid clothing defense {key}"))?,
+            };
+            Ok(value.min(100.0))
+        };
+        let location = script_complex(script, "bodylocation").ok_or("missing clothing body location")?;
+        Ok(Self {
+            body_location: ResourceLocation::of(crate::java::trim(location))?,
+            sprite_name: text(script, "spriteName"),
+            temperature: script_float(script, "temperature"),
+            insulation: script_float(script, "insulation"),
+            wind_resistance: script_float(script, "windresist"),
+            water_resistance: script_float(script, "waterresist"),
+            blood_level: 0.0, dirtiness: 0.0, wetness: 0.0,
+            weight_wet: script_float(script, "weightWet"),
+            last_wetness_update: 0.0,
+            condition_lower_chance: script_int(script, "conditionLowerChance"),
+            stomp_power: script_float(script, "stompPower"),
+            run_speed_modifier: script_float(script, "runSpeedModifier"),
+            combat_speed_modifier: script_float(script, "combatSpeedModifier"),
+            remove_on_broken: script_bool(script, "removeOnBroken"),
+            can_have_holes: script_bool(script, "canHaveHoles"),
+            bite_defense: defense("bitedefense")?,
+            scratch_defense: defense("scratchdefense")?,
+            bullet_defense: defense("bulletdefense")?,
+            neck_protection_modifier: script_float(script, "neckProtectionModifier"),
+            chance_to_fall: script_int(script, "chanceToFall"),
+            asset: ClothingItem::default(),
+            visual: ItemVisual::default(),
+        })
+    }
+}
+
 /// The class of an item (what `Item.InstanceItem` made of the script) with the fields only that class has.
 #[derive(Clone, Debug)]
 pub enum Kind {
     /// zombie.inventory.types.ComboItem
     Combo,
+    /// Key's subclass fields (the base InventoryItem key_id is separate).
+    Key { key_id:i32, number_of_key:i8, padlock:bool, digital_padlock:bool },
+    /// Original InventoryContainer restricted to scripts marked keyring.
+    KeyRing { container:Option<ContainerId>, weight_reduction:i32 },
     /// Unequipped ordinary HandWeapon used as a window construction tool/material.
     WindowTool,
     /// Base.BrokenGlass Moveable, retaining its actual original world sprite variant.
@@ -141,6 +227,7 @@ pub enum Kind {
     Drainable(DrainableData),
     Food(Box<FoodData>),
     Literature(LiteratureData),
+    Clothing(Box<ClothingData>),
 }
 
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
@@ -163,6 +250,10 @@ pub struct LiveItem {
     pub condition_max: i32,
     /// Original Attributes component for the admitted hammer.
     pub tool_head: Option<ToolHead>,
+    /// Key Attributes component, ordered by native attribute insertion order.
+    pub key_origin: Option<Vec<(u8,i32)>>,
+    /// EntityScriptInfo (original item script), appended by GameEntityFactory.
+    pub key_script_info: Option<String>,
     pub uses: i32,
     pub count: i32,
     pub age: f32,
@@ -256,8 +347,10 @@ impl LiveItem {
         };
         if !matches!(
             item_type,
-            ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature
-        ) && !(item_type == ItemType::Weapon && is_window_tool(&item.full_name()))
+            ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature | ItemType::Key
+        ) && !(item_type == ItemType::Clothing && is_clean_clothing(&item.full_name()))
+            && !(item_type == ItemType::Container && is_key_ring_script(item))
+            && !(item_type == ItemType::Weapon && is_window_tool(&item.full_name()))
             && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
                 && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
             return Err(unported(format!("item class {item_type:?}")));
@@ -271,8 +364,11 @@ impl LiveItem {
             script,
             item_type,
             kind: match item_type {
+                ItemType::Key => Kind::Key {key_id:-1,number_of_key:if script_bool(item,"padlock"){2}else{0},padlock:script_bool(item,"padlock"),digital_padlock:script_bool(item,"digitalPadlock")},
+                ItemType::Container => Kind::KeyRing {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100)},
                 ItemType::Weapon => Kind::WindowTool,
                 ItemType::Moveable => Kind::BrokenGlass(0),
+                ItemType::Clothing => Kind::Clothing(Box::new(ClothingData::from_script(item)?)),
                 _ => Kind::Combo,
             },
             fluid: None,
@@ -286,6 +382,8 @@ impl LiveItem {
             condition: 10,
             condition_max: 10,
             tool_head: None,
+            key_origin: None,
+            key_script_info: None,
             uses: 1,
             count: 1,
             age: 0.0,
@@ -507,6 +605,7 @@ impl LiveItem {
         it.color_blue = cb as f32 / 255.0f32;
         it.remote_range = script_int(item, "remoteRange");
         it.item_capacity = script_int(item, "itemCapacity") as f32;
+        if matches!(it.kind,Kind::KeyRing{..}) {it.item_capacity=script_weight_capacity(item).1 as f32;}
         it.max_capacity = script_int(item, "maxCapacity");
         // `item.copyModData(this.defaultModData)` (the parameters `DoParam` has no branch for: a number when the value
         // parses as a double, else the text), then `item.setTooltip(this.tooltip)`: `getModData().rawset("Tooltip", tooltip)`
@@ -553,17 +652,31 @@ impl LiveItem {
         };
     }
 
-    /// `instanceof Clothing`: none of the classes modelled here.
+    /// `instanceof Clothing`.
     pub fn is_clothing(&self) -> bool {
-        false
+        matches!(self.kind, Kind::Clothing(_))
+    }
+
+    pub fn clothing(&self) -> Option<&ClothingData> {
+        match &self.kind {
+            Kind::Clothing(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    pub fn visual(&self) -> Option<&ItemVisual> {
+        self.clothing().map(|data| &data.visual)
     }
 
     /// InventoryItem.getCategory (`mainCategory` is never set by a script) and the overrides of the classes.
     pub fn category(&self) -> &'static str {
         match self.kind {
+            Kind::Key{..} => "Key",
+            Kind::KeyRing{..} => "Container",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
             Kind::WindowTool => "Weapon",
+            Kind::Clothing(_) => "Clothing",
             _ => "Item",
         }
     }
@@ -572,11 +685,14 @@ impl LiveItem {
     pub fn class_name(&self) -> &'static str {
         match self.kind {
             Kind::Combo => "ComboItem",
+            Kind::Key{..} => "Key",
+            Kind::KeyRing{..} => "InventoryContainer",
             Kind::WindowTool => "HandWeapon",
             Kind::BrokenGlass(_) => "Moveable",
             Kind::Drainable(_) => "DrainableComboItem",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
+            Kind::Clothing(_) => "Clothing",
         }
     }
 

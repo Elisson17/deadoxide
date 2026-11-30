@@ -48,9 +48,13 @@ impl World<'_> {
     pub fn update_item(&mut self, id: ItemId) -> Result<(), String> {
         match &self.items[id].kind {
             Kind::Literature(_) => Ok(()),
+            // Clothing.update only deactivates activated clothing that is
+            // not worn. The admitted clean glasses cannot activate.
+            Kind::Clothing(_) if !self.items[id].activated => Ok(()),
+            Kind::Clothing(_) => Err("not ported: activated Clothing update".into()),
             Kind::Food(_) => self.food_update(id),
             Kind::Drainable(_) => self.drainable_update(id),
-            Kind::Combo | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
+            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
         }
     }
 

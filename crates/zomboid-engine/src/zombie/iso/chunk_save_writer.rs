@@ -46,6 +46,7 @@ fn write_object(
         ObjectKind::IsoFireplace => 15,
         ObjectKind::IsoStove => 16,
         ObjectKind::IsoDoor(_) => 17,
+        ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
         ObjectKind::IsoWindow(_) => 26,
         ObjectKind::IsoTree(_) => 28,
@@ -57,7 +58,7 @@ fn write_object(
     let saved = obj.save.as_deref();
     let empty = ObjectSave::default();
     let s = saved.unwrap_or(&empty);
-    if !s.containers.is_empty() || s.mod_data.is_some() || !s.components.is_empty()
+    if !s.containers.is_empty() || !s.components.is_empty()
         || !s.wall_blood_splats.is_empty() || s.sprite_model_name.is_some()
     {
         return Err(format!("cannot persist unsupported dynamic state on {}", obj.kind.class_name()));
@@ -121,8 +122,18 @@ fn write_object(
     if s.do_not_sync { header.add_flags(16); }
     if obj.outline_on_mouseover { header.add_flags(32); }
     let mut extra = BitHeaderWrite::alloc_write(HeaderSize::Short, w);
+    // IsoObject.save: nonempty base Kahlua table, independently of subclass data.
+    if let Some(table) = s.mod_data.as_ref().filter(|t| !t.entries.is_empty()) {
+        extra.add_flags(4);
+        table.save(w);
+    }
     if s.special_tooltip { extra.add_flags(8); }
-    if s.key_id != -1 { extra.add_flags(16); w.put_int(s.key_id); }
+    let base_key_id = match &obj.kind {
+        ObjectKind::IsoDoor(d) => d.key_id,
+        ObjectKind::IsoThumpable(t) => t.key_id,
+        _ => s.key_id,
+    };
+    if base_key_id != -1 { extra.add_flags(16); w.put_int(base_key_id); }
     if s.uses_external_water_source { extra.add_flags(32); }
     if let Some(h) = s.sheet_rope_health { extra.add_flags(64); w.put_float(h); }
     if obj.render_y_offset != 0.0 { extra.add_flags(128); w.put_float(obj.render_y_offset); }
@@ -155,16 +166,63 @@ fn write_object(
         ObjectKind::IsoTree(t) => { w.put(t.log_yield as i8); w.put((t.damage / 10) as i8); }
         ObjectKind::IsoWindowFrame { north } => w.put(byte(*north)),
         ObjectKind::IsoDoor(d) => {
-            let (health, max_health, key_id, curtain) = match &s.class {
-                ClassSave::Door { health, max_health, key_id, has_curtain, curtain_open, curtain_inside } =>
-                    (*health, *max_health, *key_id, u8::from(*has_curtain) | (u8::from(*curtain_open) << 1) | (u8::from(*curtain_inside) << 2)),
-                ClassSave::None => (500, 500, -1, 0),
+            let (health, max_health, curtain) = match &s.class {
+                ClassSave::Door { health, max_health, has_curtain, curtain_open, curtain_inside, .. } =>
+                    (*health, *max_health, u8::from(*has_curtain) | (u8::from(*curtain_open) << 1) | (u8::from(*curtain_inside) << 2)),
+                ClassSave::None => (500, 500, 0),
                 _ => return Err("door's saved class is incompatible".into()),
             };
             w.put(byte(d.open)); w.put(byte(d.locked)); w.put(byte(d.north));
             w.put_int(health); w.put_int(max_health);
             w.put_int(sprite_id(d.closed_sprite, sprites)); w.put_int(sprite_id(d.open_sprite, sprites));
-            w.put_int(key_id); w.put(byte(d.locked_by_key)); w.put(curtain as i8);
+            w.put_int(d.key_id); w.put(byte(d.locked_by_key)); w.put(curtain as i8);
+        }
+        // zombie.iso.objects.IsoThumpable.save
+        ObjectKind::IsoThumpable(t) => {
+            let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Long, w);
+            if t.open { bits.add_flags(1i64 << 0); }
+            if t.locked { bits.add_flags(1i64 << 1); }
+            if t.north { bits.add_flags(1i64 << 2); }
+            if t.max_health != 500 { bits.add_flags(1i64 << 3); w.put_int(t.max_health); }
+            if t.health != t.max_health { bits.add_flags(1i64 << 4); w.put_int(t.health); }
+            if t.closed_sprite.is_some() { bits.add_flags(1i64 << 5); w.put_int(sprite_id(t.closed_sprite, sprites)); }
+            if t.open_sprite.is_some() { bits.add_flags(1i64 << 6); w.put_int(sprite_id(t.open_sprite, sprites)); }
+            if t.thump_dmg != 8 { bits.add_flags(1i64 << 7); w.put_int(t.thump_dmg); }
+            if t.is_door { bits.add_flags(1i64 << 9); }
+            if t.is_door_frame { bits.add_flags(1i64 << 10); }
+            if t.is_corner { bits.add_flags(1i64 << 11); }
+            if t.is_stairs { bits.add_flags(1i64 << 12); }
+            if t.is_container { bits.add_flags(1i64 << 13); }
+            if t.is_floor { bits.add_flags(1i64 << 14); }
+            if t.can_barricade { bits.add_flags(1i64 << 15); }
+            if t.can_pass_through { bits.add_flags(1i64 << 16); }
+            if t.dismantable { bits.add_flags(1i64 << 17); }
+            if t.can_be_plastered { bits.add_flags(1i64 << 18); }
+            if t.paintable { bits.add_flags(1i64 << 19); }
+            if t.cross_speed != 1.0 { bits.add_flags(1i64 << 20); w.put_float(t.cross_speed); }
+            if t.table.as_ref().is_some_and(|v| !v.entries.is_empty()) { bits.add_flags(1i64 << 21); if let Some(v) = &t.table { v.save(w); } }
+            if t.mod_data.as_ref().is_some_and(|v| !v.entries.is_empty()) { bits.add_flags(1i64 << 22); if let Some(v) = &t.mod_data { v.save(w); } }
+            if t.block_all_the_square { bits.add_flags(1i64 << 23); }
+            if t.is_thumpable { bits.add_flags(1i64 << 24); }
+            if t.is_hoppable { bits.add_flags(1i64 << 25); }
+            if t.light_source_life != -1 { bits.add_flags(1i64 << 26); w.put_int(t.light_source_life); }
+            if t.light_source_radius != -1 { bits.add_flags(1i64 << 27); w.put_int(t.light_source_radius); }
+            if t.light_source_x_offset != 0 { bits.add_flags(1i64 << 28); w.put_int(t.light_source_x_offset); }
+            if t.light_source_y_offset != 0 { bits.add_flags(1i64 << 29); w.put_int(t.light_source_y_offset); }
+            if t.light_source_fuel_id.is_some() { bits.add_flags(1i64 << 30); if let Some(v) = t.light_source_fuel_id { w.put_short(v); } }
+            if t.life_delta != 0.0 { bits.add_flags(1i64 << 31); w.put_float(t.life_delta); }
+            if t.life_left != -1.0 { bits.add_flags(1i64 << 32); w.put_float(t.life_left); }
+            if t.key_id != -1 { bits.add_flags(1i64 << 33); w.put_int(t.key_id); }
+            if t.locked_by_key { bits.add_flags(1i64 << 34); }
+            if t.locked_by_padlock { bits.add_flags(1i64 << 35); }
+            if t.can_be_lock_by_padlock { bits.add_flags(1i64 << 36); }
+            if t.locked_by_code != 0 { bits.add_flags(1i64 << 37); w.put_int(t.locked_by_code); }
+            if t.thump_sound != "ZombieThumbGeneric" { bits.add_flags(1i64 << 38); write_string(w, Some(&t.thump_sound)); }
+            if t.last_update_hours != -1.0 { bits.add_flags(1i64 << 39); w.put_float(t.last_update_hours); }
+            if t.have_fuel { bits.add_flags(1i64 << 40); }
+            if t.light_source_on { bits.add_flags(1i64 << 41); }
+            if t.build_materials.as_ref().is_some_and(|v| !v.entries.is_empty()) { bits.add_flags(1i64 << 42); if let Some(v) = &t.build_materials { v.save(w); } }
+            bits.write(w)?;
         }
         ObjectKind::IsoWindow(win) => {
             let (health, max_health) = match &s.class {
@@ -404,8 +462,98 @@ impl IsoChunk {
 mod tests {
     use super::*;
     use crate::java_nio::ByteBuffer;
+    use super::super::chunk_save::SaveLoadContext;
+    use crate::zombie::core::random::rand_abstract::RandAbstract;
+    use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+    use crate::zombie::inventory::inventory_item::{ItemFactory, ItemTemplate};
+    use crate::zombie::iso::iso_meta_grid::IsoMetaGrid;
+    use crate::zombie::iso::iso_object::{IsoDoor, IsoThumpable};
     use crate::zombie::iso::iso_grid_square::IsoGridSquare;
     use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
+
+    struct NoItems;
+    impl ItemFactory for NoItems {
+        fn create_item(&self, _: i16) -> Option<ItemTemplate> { None }
+        fn is_obsolete(&self, _: &str) -> bool { false }
+        fn media_data_from_index(&self, _: i16) -> Option<String> { None }
+    }
+
+    fn read_native_object(bytes: &[u8], sprites: &mut IsoSpriteManager) -> IsoObject {
+        let dictionary = DictionaryData {
+            version: WORLD_VERSION, next_info_id: 0, next_object_name_id: 0, next_sprite_name_id: 0,
+            mod_ids: vec![], modules: vec![], items: Default::default(), item_types: Default::default(),
+            entities: Default::default(), entity_types: Default::default(), object_names: Default::default(),
+            object_ids: Default::default(), sprite_names: Default::default(), sprite_ids: Default::default(),
+            string_registers: vec![], script_registers: vec![],
+        };
+        let mut grid = IsoMetaGrid::default();
+        let mut rand = RandAbstract::new(java::Random::new(0));
+        let alias = TilePropertyAliasMap::default();
+        let mut ctx = SaveLoadContext { sprites, alias: &alias, dictionary: &dictionary,
+            items: &NoItems, meta_grid: &mut grid, rand: &mut rand, has_lot_header: false };
+        let mut b = ByteBuffer::wrap(bytes);
+        let kind = IsoObject::factory_from_file_input(&mut b).expect("factory").expect("object");
+        let mut obj = IsoObject::new(kind, None);
+        obj.load(&mut b, WORLD_VERSION, &mut ctx, None).expect("native object load");
+        assert_eq!(b.remaining(), 0);
+        obj
+    }
+
+    #[test]
+    fn native_keyed_door_roundtrip() {
+        let mut sprites = IsoSpriteManager::new();
+        let mut obj = IsoObject::new(ObjectKind::IsoDoor(IsoDoor {
+            key_id: 123456, north: true, locked: true, locked_by_key: true, ..Default::default()
+        }), None);
+        obj.outline_on_mouseover = true;
+        let mut w = ByteBufferWriter::new();
+        write_object(&mut w, &obj, &sprites, None, -1).expect("native door");
+        // Java IsoObject.save then IsoDoor.save: base key and class key are both current.
+        assert_eq!(w.bytes(), &[1,17,255,255,255,255,96,0,16,0,1,226,64,
+            0,1,1,0,0,1,244,0,0,1,244,255,255,255,255,255,255,255,255,0,1,226,64,1,0]);
+        let loaded = read_native_object(w.bytes(), &mut sprites);
+        assert_eq!(loaded.kind, obj.kind);
+        let save = loaded.save.expect("metadata");
+        assert_eq!(save.key_id, 123456);
+        assert!(matches!(save.class, ClassSave::Door {key_id:123456,..}));
+    }
+
+    #[test]
+    fn native_custom_lock_roundtrip() {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
+        let mut sprites = IsoSpriteManager::new();
+        let mut obj = IsoObject::new(ObjectKind::IsoDoor(IsoDoor {
+            key_id: 54321, locked: true, locked_by_key: true, ..Default::default()
+        }), None);
+        let mut table = KahluaTable::default();
+        table.rawset(LuaValue::String("CustomLock".into()), LuaValue::Boolean(true));
+        obj.save = Some(Box::new(ObjectSave { key_id: 54321, mod_data: Some(table.clone()), ..Default::default() }));
+        let mut w = ByteBufferWriter::new();
+        write_object(&mut w, &obj, &sprites, None, -1).expect("native custom lock");
+        let loaded = read_native_object(w.bytes(), &mut sprites);
+        assert_eq!(loaded.kind, obj.kind);
+        assert_eq!(loaded.save.unwrap().mod_data, Some(table));
+    }
+
+    #[test]
+    fn native_thumpable_roundtrip() {
+        let mut sprites = IsoSpriteManager::new();
+        let t = IsoThumpable { north:true, locked:true, is_door:true, max_health:800,
+            health:650, key_id:123456, locked_by_key:true,
+            ..Default::default() };
+        let mut obj = IsoObject::new(ObjectKind::IsoThumpable(Box::new(t)), None);
+        obj.outline_on_mouseover = true;
+        let mut w = ByteBufferWriter::new();
+        write_object(&mut w, &obj, &sprites, None, -1).expect("native thumpable");
+        // Java's omission check misspells the default sound, so the sound is serialized too.
+        let mut expected_bytes = vec![1,18,255,255,255,255,96,0,16,0,1,226,64,
+            0,0,0,70,1,0,2,30,0,0,3,32,0,0,2,138,0,1,226,64,0,18];
+        expected_bytes.extend_from_slice(b"ZombieThumpGeneric");
+        assert_eq!(w.bytes(), expected_bytes.as_slice());
+        let loaded = read_native_object(w.bytes(), &mut sprites);
+        assert_eq!(loaded.kind, obj.kind);
+        assert_eq!(loaded.save.expect("metadata").key_id, 123456);
+    }
 
     #[test]
     fn native_world_version_and_crc() {

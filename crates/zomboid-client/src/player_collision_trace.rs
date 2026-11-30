@@ -15,6 +15,104 @@ fn keys_for(dir:IsoDirections)->[bool;4]{
     }
 }
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires installed Project Zomboid 42.21 assets"]
+fn authored_roadside_bin_player_movement() -> anyhow::Result<()> {
+    use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
+    let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+    let mut scene=zomboid_scene::scene::load_streaming(&root,None,8268.5,11659.5,2,false)?;
+    let st=scene.state.as_ref().ok_or_else(||anyhow::anyhow!("missing scene"))?;
+    // The authored pair and adjacent mailbox identify this roadside fixture.
+    for (x,y,name) in [(8268,11658,"trashcontainers_01_16"),
+        (8268,11659,"trashcontainers_01_16"),(8268,11653,"street_decoration_01_20")] {
+        let sq=st.chunks.iter().find(|c|c.wx==x/8&&c.wy==y/8)
+            .and_then(|c|c.get_grid_square(x%8,y%8,0)).ok_or_else(||anyhow::anyhow!("missing fixture square {x},{y}"))?;
+        let sprite=sq.objects.iter().filter_map(|o|o.sprite).map(|s|st.world.sprites.sprite(s))
+            .find(|s|s.name.as_deref()==Some(name)).ok_or_else(||anyhow::anyhow!("missing {name}"))?;
+        assert!(sprite.properties.has(F::container));
+        assert!(!sprite.properties.has(F::solid)&&!sprite.properties.has(F::solidtrans));
+        assert!(!sq.has(F::solid)&&!sq.has(F::solidtrans));
+    }
+    for (spawn,dir,expected) in [
+        (Player{x:8267.5,y:11659.5,z:0},IsoDirections::E,vec![(8268,11659,0),(8269,11659,0)]),
+        (Player{x:8268.5,y:11657.5,z:0},IsoDirections::S,vec![(8268,11658,0),(8268,11659,0),(8268,11660,0)]),
+    ] {
+        let mut player=DesktopPlayer::new(&root,&scene,spawn,None).map_err(anyhow::Error::msg)?;
+        player.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        for _ in 0..30 {player.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;}
+        let mut next=0;
+        for tick in 0..180 {
+            player.tick(&scene,keys_for(dir),false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+            if player.collision.square()==Some(expected[next]) {
+                eprintln!("BIN PLAYER {dir:?} tick {tick}: {:?}",player.position());
+                next+=1;
+                if next==expected.len(){break;}
+            }
+        }
+        assert_eq!(next,expected.len(),"roadside bin movement {dir:?} at {:?}",player.position());
+    }
+    // The original MovedBinPlayerProbe marks this exact authored bin moved.
+    // Apply the corresponding loaded-state field, not a synthetic sprite flag.
+    let st=scene.state.as_mut().unwrap();
+    let sq=st.chunks.iter_mut().find(|c|c.wx==8268/8&&c.wy==11659/8).unwrap()
+        .get_grid_square_mut(8268%8,11659%8,0).unwrap();
+    sq.objects[1].save=Some(Box::new(zomboid_engine::zombie::iso::chunk_save::ObjectSave{moved_thumpable:true,..Default::default()}));
+    let mut actor=DesktopPlayer::new(&root,&scene,Player{x:8267.5,y:11659.5,z:0},None).map_err(anyhow::Error::msg)?;
+    actor.controller.player.base.set_forward_iso_direction(IsoDirections::E).map_err(anyhow::Error::msg)?;
+    let mut collided=false;
+    for _ in 0..60{
+        actor.tick(&scene,keys_for(IsoDirections::E),false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        assert_eq!(actor.collision.square(),Some((8267,11659,0)),"moved bin crossed by desktop player");
+        collided|=actor.collision.collided();
+    }
+    assert!(collided);
+    eprintln!("MOVED BIN PLAYER blocked at {:?}",actor.position());
+    Ok(())
+}
+
+/// Actual authored seats previously compared with MoverCollideProbe. Drive
+/// the animated desktop controller in both initial and streamed residency.
+#[cfg(test)]
+#[test]
+#[ignore = "requires installed Project Zomboid 42.21 assets"]
+fn authored_seating_player_initial_and_streamed() -> anyhow::Result<()> {
+    use zomboid_engine::zombie::iso::{iso_grid_square::GetSquare,sprite_details::iso_flag_type::IsoFlagType as F};
+    let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+    for streamed in [false,true]{
+        let center=if streamed{(8276.5,11690.5)}else{(8300.5,11690.5)};
+        let mut scene=zomboid_scene::scene::load_streaming(&root,None,center.0,center.1,2,false)?;
+        if streamed{
+            assert!(!scene.stream_chunk_resident(1038,1461));
+            scene.stream_around(8300.5,11690.5)?;
+        }
+        let st=scene.state.as_ref().unwrap();
+        for (to,name,from,dir,solidtrans,enter) in [
+            ((8306,11689,0),"furniture_seating_indoor_01_48",(8305,11689,0),IsoDirections::E,false,true),
+            ((8303,11688,0),"furniture_seating_indoor_02_49",(8303,11689,0),IsoDirections::N,true,false),
+            ((8302,11688,0),"furniture_seating_indoor_02_48",(8302,11689,0),IsoDirections::N,true,true),
+        ] {
+            let sq=st.get_grid_square(to.0,to.1,to.2).ok_or_else(||anyhow::anyhow!("missing seat square {to:?}"))?;
+            let sprite=sq.objects.iter().filter_map(|o|o.sprite).map(|s|st.world.sprites.sprite(s)).find(|s|s.name.as_deref()==Some(name)).ok_or_else(||anyhow::anyhow!("missing {name}"))?;
+            assert_eq!(sprite.properties.has(F::solidtrans),solidtrans);
+            assert_eq!(sq.has(F::solidtrans),solidtrans);
+            let mut actor=DesktopPlayer::new(&root,&scene,Player{x:from.0 as f32+0.5,y:from.1 as f32+0.5,z:0},None).map_err(anyhow::Error::msg)?;
+            actor.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+            let mut entered=false;let mut collided=false;
+            for _ in 0..60{
+                actor.tick(&scene,keys_for(dir),false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+                entered|=actor.collision.square()==Some(to);
+                collided|=actor.collision.collided();
+                if entered{break;}
+            }
+            assert_eq!(entered,enter,"{name} streamed={streamed}, position {:?}",actor.position());
+            if !enter{assert!(collided);assert_eq!(actor.collision.square(),Some(from));}
+            eprintln!("SEAT PLAYER {name} streamed={streamed} entered={entered} collided={collided}");
+        }
+    }
+    Ok(())
+}
+
 pub fn run(root:&Path,scene:&Scene,clock:Option<&GameClock>)->anyhow::Result<()>{
     let st=scene.state.as_ref().ok_or_else(||anyhow::anyhow!("no resident map"))?;
     let mut wall=None;

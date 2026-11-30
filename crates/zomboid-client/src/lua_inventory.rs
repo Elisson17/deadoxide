@@ -118,6 +118,7 @@ impl LuaInventory {
         self.ui.set_inventory_pages_visible(&mut self.manager,visible).map_err(lua_error)
     }
 
+    pub fn equipment_animation(&self)->Option<(&'static str,&'static str)>{self.ui.equipment_animation()}
     pub fn timed_action_active(&self) -> bool { self.ui.timed_action_active() }
     pub fn display_cursor(&self) -> bool { self.ui.display_cursor() }
     pub fn mouse_over_inventory(&self, pointer: [f64; 2]) -> bool {
@@ -138,11 +139,13 @@ impl LuaInventory {
         } else if self.ui.timed_action_active() {
             self.ui.set_snapshot(player.inventory_snapshot(scene, clock)?)?;
         }
+        let body_group=self.manager.statics.state.body_locations.borrow().get_all_groups().iter().find(|g|g.id=="Human").cloned();
         self.ui.tick_timed_actions(&mut self.manager, DesktopPlayer::inventory_clock(clock).get_multiplier(), moving, running, |request| {
             match request {
                 TimedInventoryRequest::Transfer(r) => { player.transfer_inventory_handle(scene, clock, r.item, r.source, r.destination)?; }
                 TimedInventoryRequest::Consume { item, portion } => { player.consume_food_handle(scene, clock, item, portion)?; }
                 TimedInventoryRequest::Drink {item,portion} => {player.drink_water_handle(scene,clock,item,portion)?;}
+                TimedInventoryRequest::Equipment{item,action}=>{player.complete_equipment(scene,clock,body_group.as_deref().ok_or("original Human body locations unavailable")?,item,action)?;}
             }
             let snapshot = player.inventory_snapshot(scene,clock)?;
             self.carried_weight = snapshot.containers.iter().find(|c|c.handle==snapshot.player).map_or(0.0,|c|c.weight);

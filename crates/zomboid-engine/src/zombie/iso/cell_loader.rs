@@ -151,6 +151,7 @@ fn new_door<R: JavaRandom>(
             north,
             locked,
             locked_by_key,
+            key_id: -1,
             closed_sprite,
             open_sprite,
         }),

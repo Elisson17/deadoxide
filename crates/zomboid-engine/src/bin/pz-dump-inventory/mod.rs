@@ -117,7 +117,7 @@ fn fields_text(it: &LiveItem) -> String {
         ),
     );
     put("itemCapacity", f(it.item_capacity));
-    put("keyId", it.key_id.to_string());
+    put("keyId", match it.kind {Kind::Key{key_id,..}=>key_id,_=>it.key_id}.to_string());
     put("remoteControlId", it.remote_control_id.to_string());
     put("remoteRange", it.remote_range.to_string());
     put("colorRed", f(it.color_red));
@@ -475,7 +475,7 @@ impl<'a> Scenario<'a> {
             Kind::Literature(l) => {
                 let _ = write!(b, " pages={}", l.number_of_pages);
             }
-            Kind::Combo | Kind::WindowTool | Kind::BrokenGlass(_) => {}
+            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::WindowTool | Kind::BrokenGlass(_) | Kind::Clothing(_) => {}
         }
         b
     }

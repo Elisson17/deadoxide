@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::{Rc, Weak}};
 use super::{exposed_methods::ArrayListObject, lua_manager::LuaManager};
 #[path = "inventory_timed.rs"]
 mod timed;
-pub use timed::TimedInventoryRequest;
+pub use timed::{TimedInventoryRequest,EquipmentAction};
 #[path = "inventory_context.rs"]
 mod context_menu;
 use crate::se::krka::kahlua::{
@@ -37,6 +37,9 @@ pub struct InventorySnapshot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InventoryContext {
     pub body_parts: Vec<InventoryBodyPart>,
+    pub primary_hand: Option<usize>,
+    pub secondary_hand: Option<usize>,
+    pub worn: Vec<(String,usize)>,
     pub illiterate: bool,
     pub inventive: bool,
     pub food_eaten: i32,
@@ -87,6 +90,7 @@ pub struct InventoryContainer {
     pub capacity: i32,
     pub effective_capacity: i32,
     pub weight: f32,
+    pub contents_weight:f32,
     pub items: Vec<usize>,
     pub only_accept_category: Option<String>,
 }
@@ -107,7 +111,15 @@ pub struct InventoryItem {
     pub condition_max: i32,
     pub favorite: bool,
     pub literature: bool,
+    pub key_id: Option<i32>,
+    pub key_ring: Option<usize>,
+    pub key_is_padlock: bool,
+    pub key_is_digital_padlock: bool,
     pub window_tool: bool,
+    pub hand_equip_eligible: bool,
+    pub wear_location: Option<String>,
+    pub clothing_wetness: Option<f32>,
+    pub clothing_world_render: bool,
     pub tool_head: Option<(i32,i32,i32)>,
     pub broken_glass: Option<u8>,
     pub literature_data: Option<InventoryLiterature>,
@@ -222,6 +234,8 @@ impl Default for ContainerHighlight {
 // These classes are missing from the boot-only exposer table. Register their
 // metatables in this inventory session, without changing measured global boot.
 static ITEM: JavaClass = JavaClass { name: "zombie.inventory.InventoryItem", superclass: Some(&classes::OBJECT), interfaces: &[] };
+static WORN_ITEMS: JavaClass = JavaClass { name: "zombie.characters.WornItems.WornItems", superclass: Some(&classes::OBJECT), interfaces: &[] };
+static WORN_ITEM: JavaClass = JavaClass { name: "zombie.characters.WornItems.WornItem", superclass: Some(&classes::OBJECT), interfaces: &[] };
 static CONTAINER: JavaClass = JavaClass { name: "zombie.inventory.ItemContainer", superclass: Some(&classes::OBJECT), interfaces: &[] };
 static PLAYER: JavaClass = JavaClass { name: "zombie.characters.IsoPlayer", superclass: Some(&classes::OBJECT), interfaces: &[] };
 static CELL: JavaClass = JavaClass { name: "zombie.iso.IsoCell", superclass: Some(&classes::OBJECT), interfaces: &[] };
@@ -244,10 +258,11 @@ static CHARACTER_STAT: JavaClass = JavaClass { name: "zombie.characters.Characte
 const FLOOR: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Kind { Item(usize), Container(usize), Player, Cell, Square, Parent(usize), ScriptItem(usize), BodyDamage, BodyPart(usize), Moodles, Stats, FluidContainer(usize), FluidProperties(usize), FluidWater, FluidCarbonatedWater, FluidBleach, FluidTaintedWater }
+enum Kind { WornItems, WornItem(usize), Item(usize), Container(usize), Player, Cell, Square, Parent(usize), ScriptItem(usize), BodyDamage, BodyPart(usize), Moodles, Stats, FluidContainer(usize), FluidProperties(usize), FluidWater, FluidCarbonatedWater, FluidBleach, FluidTaintedWater }
 impl Kind {
     fn class(self) -> &'static JavaClass {
         match self {
+            Self::WornItems => &WORN_ITEMS, Self::WornItem(_) => &WORN_ITEM,
             Self::Item(_) => &ITEM, Self::Container(_) => &CONTAINER, Self::Player => &PLAYER,
             Self::Cell => &CELL, Self::Square => &SQUARE, Self::Parent(_) => &PARENT,
             Self::ScriptItem(_) => &SCRIPT_ITEM, Self::BodyDamage => &BODY_DAMAGE, Self::BodyPart(_) => &BODY_PART,
@@ -297,6 +312,29 @@ impl State {
     fn owner(&self, id: usize) -> R<usize> {
         self.snapshot()?.containers.iter().find(|c| c.items.contains(&id)).map(|c| c.handle)
             .ok_or_else(|| Throwable::runtime(format!("no live owner of item {id}")))
+    }
+    fn containing_item(&self,c:usize)->R<Option<usize>>{
+        Ok(self.snapshot()?.items.iter().find(|i|i.key_ring==Some(c)).map(|i|i.handle))
+    }
+    fn outermost_container(&self,mut c:usize)->R<usize>{
+        let mut seen=HashSet::new();
+        while let Some(i)=self.containing_item(c)? {
+            if !seen.insert(c){return Err(unsupported("cyclic inventory snapshot"));}
+            c=self.owner(i)?;
+        }
+        Ok(c)
+    }
+    fn recursive_items(&self,c:usize)->R<Vec<usize>>{
+        let mut pending=vec![c];let mut seen=HashSet::new();let mut result=Vec::new();
+        while let Some(c)=pending.pop(){
+            if !seen.insert(c){return Err(unsupported("cyclic inventory snapshot"));}
+            let container=self.container(c)?;
+            result.extend(&container.items);
+            for &id in container.items.iter().rev(){
+                if let Some(inner)=self.item(id)?.key_ring{pending.push(inner);}
+            }
+        }
+        Ok(result)
     }
     fn proxy(&self, kind: Kind) -> R<Object> {
         self.proxies.get(&kind).cloned().ok_or_else(|| Throwable::runtime(format!("missing inventory proxy {kind:?}")))
@@ -385,7 +423,7 @@ fn context_item(script: &crate::zombie::scripting::item::Item, item: &InventoryI
         "isRemoteController" => script_bool(script, "remoteController"),
         "isTwoHandWeapon" => script_bool(script, "twoHandWeapon"),
         "isRequiresEquippedBothHands" => script_bool(script, "requiresEquippedBothHands"),
-        "getClothingItemExtraOption" => Ok(script.unported.iter().rev().find(|(k,_)| k == "clothingitemextraoption")
+        "getClothingItemExtra" | "getClothingItemExtraOption" => Ok(script.unported.iter().rev().find(|(k,_)| k == if method=="getClothingItemExtra"{"clothingitemextra"}else{"clothingitemextraoption"})
             .map(|(_,v)| list(v.split_terminator(';').map(Object::str).collect())).unwrap_or(Object::Nil)),
         "getWorldStaticItem" => {
             if item.context.model_index >= 0 {
@@ -667,7 +705,7 @@ impl InventoryUi {
                 }
             }));
         }
-        for class in [&ITEM, &CONTAINER, &PLAYER, &CELL, &SQUARE, &PARENT, &SCRIPT_ITEM, &BODY_DAMAGE, &BODY_PART, &MOODLES, &STATS, &FLUID_CONTAINER, &FLUID_PROPERTIES, &FLUID] {
+        for class in [&ITEM, &WORN_ITEMS, &WORN_ITEM, &CONTAINER, &PLAYER, &CELL, &SQUARE, &PARENT, &SCRIPT_ITEM, &BODY_DAMAGE, &BODY_PART, &MOODLES, &STATS, &FLUID_CONTAINER, &FLUID_PROPERTIES, &FLUID] {
             let key = manager.platform.class_object(class);
             // Kahlua caches class metatables by Java class name. Preserve
             // existing tables/methods (notably ScriptItem) for original
@@ -809,7 +847,7 @@ impl InventoryUi {
             let state = s.upgrade().ok_or_else(|| unsupported("expired session"))?;
             let s = state.borrow();
             let yes = match kind {
-                Kind::Item(id) => name == "InventoryItem" || if s.item(id)?.food.is_some() { name == "Food" } else if s.item(id)?.literature { name == "Literature" } else if s.item(id)?.window_tool { name == "HandWeapon" } else if s.item(id)?.broken_glass.is_some() { name == "Moveable" } else { name == "ComboItem" },
+                Kind::Item(id) => name == "InventoryItem" || if s.item(id)?.key_ring.is_some() { name == "InventoryContainer" } else if s.item(id)?.key_id.is_some() { name == "Key" } else if s.item(id)?.food.is_some() { name == "Food" } else if s.item(id)?.literature { name == "Literature" } else if s.item(id)?.wear_location.is_some() { name == "Clothing" } else if s.item(id)?.window_tool { name == "HandWeapon" } else if s.item(id)?.broken_glass.is_some() { name == "Moveable" } else { name == "ComboItem" },
                 Kind::Player => matches!(name.as_str(), "IsoPlayer" | "IsoGameCharacter" | "IsoMovingObject" | "IsoObject"),
                 _ => kind.class().name.rsplit('.').next() == Some(name.as_str()),
             };
@@ -968,6 +1006,27 @@ impl InventoryUi {
         if snapshot.accessible.iter().any(|id| *id == snapshot.player || !containers.contains(id) || !accessible.insert(*id)) {
             return Err("invalid accessible inventory handles".into());
         }
+        // Nested inventory containers have one containing item and cannot
+        // point at the player root, share ownership, or form a cycle.
+        let owners: HashMap<usize, usize> = snapshot.containers.iter()
+            .flat_map(|c| c.items.iter().map(move |&i| (i, c.handle))).collect();
+        let mut parents = HashMap::new();
+        for i in &snapshot.items {
+            if let Some(inner) = i.key_ring {
+                if inner == snapshot.player || !containers.contains(&inner)
+                    || parents.insert(inner, owners[&i.handle]).is_some() {
+                    return Err("invalid nested inventory ownership".into());
+                }
+            }
+        }
+        for &inner in parents.keys() {
+            let mut current = inner;
+            let mut seen = HashSet::new();
+            while let Some(&parent) = parents.get(&current) {
+                if !seen.insert(current) { return Err("cyclic nested inventory ownership".into()); }
+                current = parent;
+            }
+        }
         for i in &snapshot.items {
             add_proxy(&self.state, Kind::Item(i.handle));
             if i.fluid.is_some() {
@@ -978,6 +1037,8 @@ impl InventoryUi {
         for k in [Kind::Stats, Kind::FluidWater, Kind::FluidCarbonatedWater, Kind::FluidBleach, Kind::FluidTaintedWater] { add_proxy(&self.state, k); }
         add_proxy(&self.state, Kind::BodyDamage);
         add_proxy(&self.state, Kind::Moodles);
+        add_proxy(&self.state, Kind::WornItems);
+        for (_,id) in &snapshot.context.worn {add_proxy(&self.state,Kind::WornItem(*id));}
         for index in 0..snapshot.context.body_parts.len() { add_proxy(&self.state, Kind::BodyPart(index)); }
         for c in &snapshot.containers {
             add_proxy(&self.state, Kind::Container(c.handle));
@@ -990,7 +1051,7 @@ impl InventoryUi {
             // Lua refreshContainer rebuilds itemslist and restores selection.
             state.removed_since_refresh |= state.snapshot.as_ref()
                 .is_some_and(|old| old.items.iter().any(|i| !handles.contains(&i.handle)));
-            if state.snapshot.as_ref().is_none_or(|old| old.items != snapshot.items || old.containers != snapshot.containers || old.accessible != snapshot.accessible) {
+            if state.snapshot.as_ref().is_none_or(|old| old.items != snapshot.items || old.containers != snapshot.containers || old.accessible != snapshot.accessible || old.context.primary_hand!=snapshot.context.primary_hand || old.context.secondary_hand!=snapshot.context.secondary_hand || old.context.worn!=snapshot.context.worn) {
                 state.dirty.extend(containers);
             }
             state.snapshot = Some(snapshot);
@@ -1219,14 +1280,14 @@ impl InventoryUi {
         self.state.borrow().highlights.clone()
     }
     pub fn select_container(&self, manager: &mut LuaManager, handle: usize) -> R<()> {
-        let page = self.pages().ok_or_else(|| unsupported("select before boot"))?[1].clone();
-        let container = {
+        let pages = self.pages().ok_or_else(|| unsupported("select before boot"))?;
+        let (container,on_character) = {
             let state = self.state.borrow();
             state.container(handle)?;
             if !state.snapshot()?.accessible.contains(&handle) { return Err(unsupported("inaccessible loot container")); }
-            state.proxy(Kind::Container(handle))?
+            (state.proxy(Kind::Container(handle))?,state.outermost_container(handle)?==state.snapshot()?.player)
         };
-        invoke(&mut manager.thread, &page, "selectButtonForContainer", &[container])?;
+        invoke(&mut manager.thread, &pages[usize::from(!on_character)], "selectButtonForContainer", &[container])?;
         Ok(())
     }
     pub fn resize(&self, manager: &mut LuaManager, rects: [InventoryRect; 2]) -> R<()> {
@@ -1262,6 +1323,27 @@ impl InventoryUi {
     }
     pub fn take_nullify_aiming(&self) -> bool {
         std::mem::take(&mut self.state.borrow_mut().nullify_aiming_requested)
+    }
+    pub fn equipment_animation(&self)->Option<(&'static str,&'static str)>{
+        let s=self.state.borrow();
+        let a=s.timed.current.as_ref()?;
+        let mode=a.equipment?;
+        let item=s.snapshot.as_ref()?.items.iter().find(|i|i.handle==a.item)?;
+        let loc=item.wear_location.as_deref().unwrap_or("").trim_start_matches("base:");
+        let location=match loc{
+            "eyes"|"hat"|"fullhat"=>"Face",
+            "pants"|"pantsskinny"|"shortpants"=>"Legs",
+            "shoes"|"socks"=>"Feet",
+            "jacket"|"shirt"|"shortsleeveshirt"=>"Jacket",
+            "tshirt"|"sweater"=>"Pullover",
+            _=>"",
+        };
+        match mode{
+            EquipmentAction::Wear=>Some(("WearClothing",location)),
+            EquipmentAction::Unequip if item.wear_location.is_some()=>Some(("WearClothing",location)),
+            EquipmentAction::Unequip=>Some(("UnequipItem","")),
+            _=>Some(("EquipItem","")),
+        }
     }
     pub fn timed_action_active(&self) -> bool { self.state.borrow().timed.current.is_some() }
     /// Host keyboard modifier state for the next original mouse callback.
@@ -1347,7 +1429,36 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
     kind: Kind, method: &str) -> R<Option<Object>> {
     let s = state.borrow();
     let snapshot = s.snapshot()?;
+    let equipped = |id:usize| snapshot.context.primary_hand==Some(id)||snapshot.context.secondary_hand==Some(id)||snapshot.context.worn.iter().any(|(_,i)|*i==id);
+    let hand = |id:Option<usize>| id.map(|i|s.proxy(Kind::Item(i))).transpose().map(|o|o.unwrap_or(Object::Nil));
+    let mut body_location = |name:&str| -> R<Object> {
+        // Use the original registered singleton, not a newly allocated key.
+        let env=thread.get_environment();
+        let table=get(&env,"ItemBodyLocation")?;
+        let name=name.trim_start_matches("base:").to_ascii_lowercase().replace('_',"");
+        let key=match name.as_str(){
+            "tshirt"=>"TSHIRT","shirt"=>"SHIRT","shortsleeveshirt"=>"SHORT_SLEEVE_SHIRT",
+            "pants"=>"PANTS","pantsskinny"=>"PANTS_SKINNY","shortpants"=>"SHORT_PANTS","shoes"=>"SHOES","socks"=>"SOCKS",
+            "eyes"=>"EYES","hands"=>"HANDS","hat"=>"HAT","fullhat"=>"FULL_HAT","jacket"=>"JACKET","sweater"=>"SWEATER",
+            "underwear"=>"UNDERWEAR","underwearbottom"=>"UNDERWEAR_BOTTOM","underweartop"=>"UNDERWEAR_TOP",
+            _=>return Err(unsupported(&format!("wear location {name}"))),
+        };
+        let result=thread.tableget(&table,&Object::str(key))?;
+        if result.is_nil(){return Err(unsupported("body location singleton"));}
+        Ok(result)
+    };
     let value = match kind {
+        Kind::WornItems => match method {
+            "size"=>number(snapshot.context.worn.len() as i32),
+            "get"=>{let index=num_obj(&cf.get(1))? as usize; let (_,id)=snapshot.context.worn.get(index).ok_or_else(||unsupported("worn index"))?;s.proxy(Kind::WornItem(*id))?},
+            "contains"=>Object::Boolean(matches!(proxy_kind(&cf.get(1)),Some(Kind::Item(id)) if snapshot.context.worn.iter().any(|(_,i)|*i==id))),
+            _=>return Err(unsupported(method)),
+        },
+        Kind::WornItem(id)=>match method{
+            "getItem"=>s.proxy(Kind::Item(id))?,
+            "getLocation"=>body_location(&snapshot.context.worn.iter().find(|(_,i)|*i==id).ok_or_else(||unsupported("stale worn item"))?.0)?,
+            _=>return Err(unsupported(method)),
+        },
         Kind::Item(id) => {
             if s.item(id).is_err() && s.proxies.contains_key(&Kind::Item(id))
                 && matches!(method, "getWorldItem" | "getContainer") {
@@ -1363,7 +1474,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     add_proxy(state, Kind::ScriptItem(index));
                     return Ok(Some(state.borrow().proxy(Kind::ScriptItem(index))?));
                 }
-                "getClothingItemExtraOption" | "isCanBandage" | "getMakeUpType" | "isTrap" | "isRemoteController" |
+                "getClothingItemExtra" | "getClothingItemExtraOption" | "isCanBandage" | "getMakeUpType" | "isTrap" | "isRemoteController" |
                 "isTwoHandWeapon" | "isRequiresEquippedBothHands" | "getWorldStaticItem" | "hasComponent" => {
                     let client = statics.state.client.borrow().clone().ok_or_else(|| unsupported("script client unavailable"))?;
                     let shared = client.shared.get().ok_or_else(|| unsupported("item scripts unavailable"))?;
@@ -1407,6 +1518,11 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 "getFullType" => Object::str(&i.full_type),
                 "getType" => Object::str(i.full_type.split_once('.').map_or(i.full_type.as_str(), |(_, n)| n)),
                 "getID" => number(i.id),
+                "getKeyId" if i.key_id.is_some()=>number(i.key_id.unwrap()),
+                "isPadlock" if i.key_id.is_some()=>Object::Boolean(i.key_is_padlock),
+                "isDigitalPadlock" if i.key_id.is_some()=>Object::Boolean(i.key_is_digital_padlock),
+                "getInventory" if i.key_ring.is_some()=>s.proxy(Kind::Container(i.key_ring.unwrap()))?,
+                "getVisual" if i.key_ring.is_some()=>Object::Nil,
                 "getCategory" => Object::str(&i.category),
                 "getDisplayCategory" => option_text(&i.display_category),
                 "getUnequippedWeight" => number(i.weight),
@@ -1450,7 +1566,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 "IsFood" | "isFood" => Object::Boolean(i.food.is_some()),
                 "isItemType" => {
                     let name = registry_id(&cf.get(1))?;
-                    Object::Boolean(if i.food.is_some() { name.ends_with("food") } else if i.literature { name.ends_with("literature") } else if i.window_tool { name.ends_with("weapon") } else if i.broken_glass.is_some() { name.ends_with("moveable") } else { name.ends_with("normal") })
+                    Object::Boolean(if i.key_id.is_some(){name.ends_with("key")}else if i.key_ring.is_some(){name.ends_with("container")}else if i.food.is_some() { name.ends_with("food") } else if i.literature { name.ends_with("literature") } else if i.window_tool { name.ends_with("weapon") } else if i.broken_glass.is_some() { name.ends_with("moveable") } else if i.wear_location.is_some() {name.ends_with("clothing")} else { name.ends_with("normal") })
                 }
                 "getModule" => Object::str(i.full_type.split_once('.').map_or("Base", |(m,_)| m)),
                 "getBaseHunger" | "getHungChange" | "getHungerChange" | "getThirstChange" | "getUnhappyChange" | "getBoredomChange" | "getEnduranceChange" | "getStressChange" | "getFatigueChange" |
@@ -1496,9 +1612,24 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 // Java InventoryItem.updateAge is empty. The live host owns
                 // age of the admitted shelf-stable Food; no UI-side aging.
                 "updateAge" if i.food.as_ref().is_none_or(|f| f.ordinary) => return Ok(None),
+                // Admitted eyewear has null BloodClothingType and is always
+                // dry. Clothing.updateWetness either skips worn items or
+                // sets wetness to zero; this snapshot already reflects that.
+                "updateWetness" if i.clothing_wetness==Some(0.0) => return Ok(None),
+                "getWetness" if i.clothing_wetness.is_some() => number(i.clothing_wetness.unwrap()),
+                "canBe3DRender" if i.clothing_wetness.is_some()=>Object::Boolean(i.clothing_world_render),
                 "getWorldItem" => Object::Nil,
                 "getFluidContainer" => if i.fluid.is_some() { s.proxy(Kind::FluidContainer(id))? } else { Object::Nil },
-                "isWorn" => Object::Boolean(false),
+                "isWorn" => Object::Boolean(snapshot.context.worn.iter().any(|(_,i)|*i==id)),
+                "isEquipped" => Object::Boolean(equipped(id)),
+                "IsClothing" => Object::Boolean(i.wear_location.is_some()),
+                "IsInventoryContainer" => Object::Boolean(i.key_ring.is_some()),
+                "getBodyLocation"=>match &i.wear_location{Some(location)=>body_location(location)?,None=>Object::Nil},
+                "canBeEquipped"|"getClothingExtraSubmenu"=>Object::Nil,
+                "getClothingItem" if i.wear_location.is_some()=>s.proxy(Kind::Item(id))?,
+                "getClothingItem"=>Object::Nil,
+                "canBeRemote" if i.window_tool=>Object::Boolean(false),
+
                 // No timed job, active heating, or player recipe state is
                 // installed in this naked, ordinary-item session.
                 "getItemHeat" => number(1.0),
@@ -1526,23 +1657,60 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     }
                     list(result)
                 }
+                "getDisplayType" if !floor&&s.containing_item(id)?.is_some()=>Object::str(&s.item(s.containing_item(id)?.unwrap())?.name),
                 "getType" | "getDisplayType" => Object::str(c.map_or("floor", |c| c.type_name.as_str())),
-                "getCapacityWeight" | "getContentsWeight" => number(c.map_or(0.0, |c| c.weight)),
+                "getCapacityWeight" => number(c.map_or(0.0, |c| c.weight)),
+                "getContentsWeight"=>number(c.map_or(0.0,|c|c.contents_weight)),
                 "getCapacity" => number(c.map_or(50, |c| c.capacity)),
                 "getEffectiveCapacity" => number(c.map_or(50, |c| c.effective_capacity)),
                 "getMaxWeight" => number(if id == snapshot.player { snapshot.max_weight } else { c.map_or(50, |c| c.capacity) }),
-                "getParent" => if floor { Object::Nil } else if id == snapshot.player { s.proxy(Kind::Player)? } else { s.proxy(Kind::Parent(id))? },
-                "getContainingItem" | "getCustomName" | "getOpenSound" | "getCloseSound" | "getVehiclePart" => Object::Nil,
-                "getOutermostContainer" => s.proxy(kind)?,
+                "getParent" => if floor || s.containing_item(id)?.is_some() { Object::Nil } else if id == snapshot.player { s.proxy(Kind::Player)? } else { s.proxy(Kind::Parent(id))? },
+                "getContainingItem" => hand(s.containing_item(id)?)?,
+                "getCustomName" | "getOpenSound" | "getCloseSound" | "getVehiclePart" => Object::Nil,
+                "getOutermostContainer" => s.proxy(Kind::Container(s.outermost_container(id)?))?,
+                "isInside" => {
+                    let target=proxy_kind(&cf.get(1));let mut c=id;let mut found=false;let mut seen=HashSet::new();
+                    while let Some(i)=s.containing_item(c)? {
+                        if !seen.insert(c){return Err(unsupported("cyclic inventory snapshot"));}
+                        if target==Some(Kind::Item(i)){found=true;break;}
+                        c=s.owner(i)?;
+                    }
+                    Object::Boolean(found)
+                },
                 "isEmpty" | "isEmptyOrUnwanted" => Object::Boolean(items.is_empty()),
-                "contains" => Object::Boolean(matches!(proxy_kind(&cf.get(1)), Some(Kind::Item(i)) if items.contains(&i))),
+                "contains" => {
+                    let recurse=n>2&&matches!(cf.get(2),Object::Boolean(true));
+                    let ids=if recurse&&!floor{s.recursive_items(id)?}else{items.to_vec()};
+                    Object::Boolean(matches!(proxy_kind(&cf.get(1)), Some(Kind::Item(i)) if ids.contains(&i)))
+                },
+                "haveThisKeyId" => {
+                    let key=num_obj(&cf.get(1))?;
+                    // Java ItemContainer.haveThisKeyId descends each key ring
+                    // at its position in the outer inventory, before the next item.
+                    let mut pending=if floor{Vec::new()}else{s.container(id)?.items.iter().rev().copied().collect::<Vec<_>>()};
+                    let mut seen=HashSet::from([id]);
+                    let mut found=None;
+                    while let Some(item)=pending.pop(){
+                        let i=s.item(item)?;
+                        if i.key_id.is_some_and(|k|f64::from(k)==key){found=Some(item);break;}
+                        if let Some(inner)=i.key_ring {
+                            if !seen.insert(inner){return Err(unsupported("cyclic inventory snapshot"));}
+                            pending.extend(s.container(inner)?.items.iter().rev().copied());
+                        }
+                    }
+                    hand(found)?
+                },
+                "getItemWithID"|"getItemById"=> {
+                    let id=num_obj(&cf.get(1))?;
+                    hand(items.iter().copied().find(|i|s.item(*i).is_ok_and(|item|f64::from(item.id)==id)))?
+                }
                 "containsID" => Object::Boolean(items.iter().any(|id| s.item(*id).is_ok_and(|i| f64::from(i.id) == num_obj(&cf.get(1)).unwrap_or(f64::NAN)))),
                 "getFirstTagEvalRecurse" | "getFirstTypeEvalRecurse" => {
                     if n != 3 { return Err(unsupported("inventory predicate query arguments")); }
                     let needle = if method == "getFirstTagEvalRecurse" { registry_id(&cf.get(1))? } else { str_obj(&cf.get(1))? };
                     let mut candidates = Vec::new();
-                    for id in items {
-                        let item = s.item(*id)?;
+                    for id in if floor{Vec::new()}else{s.recursive_items(id)?} {
+                        let item = s.item(id)?;
                         let matches = if method == "getFirstTagEvalRecurse" {
                             item.tags.iter().any(|tag| tag.trim_start_matches("base:") == needle.trim_start_matches("base:"))
                         } else {
@@ -1550,7 +1718,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                             let name = item.full_type.split_once('.').map_or(item.full_type.as_str(), |(_,t)| t);
                             needle.split('/').any(|part| part == name || (needle.contains('.') && part == item.full_type))
                         };
-                        if matches { candidates.push(s.proxy(Kind::Item(*id))?); }
+                        if matches { candidates.push(s.proxy(Kind::Item(id))?); }
                     }
                     // No nested containers in the admitted arena. Evaluate
                     // actual Lua predicate on matching live proxies in list order.
@@ -1561,7 +1729,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     }
                     return Ok(Some(Object::Nil));
                 }
-                "isInCharacterInventory" => Object::Boolean(id == snapshot.player),
+                "isInCharacterInventory" => Object::Boolean(s.outermost_container(id)? == snapshot.player),
                 "isVehicleSeat" => Object::Boolean(false),
                 "isItemAllowed" | "hasRoomFor" | "isRemoveItemAllowed" => {
                     let arg = if method == "hasRoomFor" { cf.get(2) } else { cf.get(1) };
@@ -1569,7 +1737,13 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     let i = s.item(item)?;
                     let c = c.ok_or_else(|| unsupported("timed ground container"))?;
                     if method == "hasRoomFor" && proxy_kind(&cf.get(1)) != Some(Kind::Player) { return Err(unsupported(method)); }
-                    let allowed = timed::item_allowed(c, i);
+                    let mut allowed=timed::item_allowed(c,i);
+                    if s.containing_item(id)?.is_some(){
+                        allowed &= i.category=="Key"||i.tags.iter().any(|t|t.trim_start_matches("base:").eq_ignore_ascii_case("fitskeyring"));
+                    }
+                    if let Some(inner)=i.key_ring{
+                        allowed &= inner!=id&&!s.recursive_items(inner)?.iter().any(|child|s.item(*child).is_ok_and(|item|item.key_ring==Some(id)));
+                    }
                     Object::Boolean(match method {
                         "hasRoomFor" => allowed && crate::zombie::inventory::item_picker_roll::floating_point_correction(c.weight) + i.weight <= c.effective_capacity as f32,
                         "isRemoveItemAllowed" => true, // ordinary furniture, no special removal callback
@@ -1577,7 +1751,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     })
                 }
                 "isExplored" | "isExistYet" => Object::Boolean(true),
-                "isLockedToCharacter" | "isOccupiedVehicleSeat" | "isInside" => Object::Boolean(false),
+                "isLockedToCharacter" | "isOccupiedVehicleSeat" => Object::Boolean(false),
                 "isDrawDirty" => Object::Boolean(s.dirty.contains(&id)),
                 "setDrawDirty" => {
                     let value = boolean(&cf.get(1))?;
@@ -1595,10 +1769,16 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
             "getMoodles" => s.proxy(Kind::Moodles)?,
             "getStats" => s.proxy(Kind::Stats)?,
             "tooDarkToRead" => Object::Boolean(snapshot.context.too_dark_to_read.ok_or_else(|| unsupported("square reading light not projected"))?),
-            // Naked LocalPlayer projection has no equipped or attached items.
-            "isPrimaryHandItem" | "isSecondaryHandItem" | "isHandItem" | "isAttachedItem" | "isItemInBothHands" => {
-                if !matches!(proxy_kind(&cf.get(1)), Some(Kind::Item(_))) { return Err(unsupported(method)); }
-                Object::Boolean(false)
+            "isPrimaryHandItem" | "isSecondaryHandItem" | "isHandItem" | "isAttachedItem" | "isItemInBothHands" | "isEquipped" | "isEquippedClothing" => {
+                let Some(Kind::Item(id))=proxy_kind(&cf.get(1)) else {return Err(unsupported(method));};
+                let primary=snapshot.context.primary_hand==Some(id);
+                let secondary=snapshot.context.secondary_hand==Some(id);
+                Object::Boolean(match method{
+                    "isPrimaryHandItem"=>primary,"isSecondaryHandItem"=>secondary,
+                    "isHandItem"=>primary||secondary,"isItemInBothHands"=>primary&&secondary,
+                    "isEquipped"=>equipped(id),"isEquippedClothing"=>snapshot.context.worn.iter().any(|(_,i)|*i==id),
+                    _=>false,
+                })
             }
             "getInventory" => s.proxy(Kind::Container(snapshot.player))?,
             "getMaxWeight" => number(snapshot.max_weight),
@@ -1636,7 +1816,9 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 number(match method { "getX" => x, "getY" => y, _ => z })
             }
             "getCurrentSquare" | "getSquare" => if snapshot.square.is_some() { s.proxy(Kind::Square)? } else { Object::Nil },
-            "getVehicle" | "getPrimaryHandItem" | "getSecondaryHandItem" => Object::Nil,
+            "getVehicle" => Object::Nil,
+            "getPrimaryHandItem"=>hand(snapshot.context.primary_hand)?,
+            "getSecondaryHandItem"=>hand(snapshot.context.secondary_hand)?,
             // IsoPlayer.nullifyAiming clears force aim, charging and aiming.
             // Project the mutation immediately to subsequent Lua getters and
             // let the host commit it to the authoritative player.
@@ -1649,9 +1831,12 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
             }
             // Scope: same square, no adjacent look selection.
             "getDir" => Object::Nil,
-            "getWornItems" => list(Vec::new()),
-            "getWornItem" => Object::Nil, // current player is unequipped
-            "isEquipped" | "isKnownPoison" | "hasReadMap" | "isAsleep" => Object::Boolean(false),
+            "getWornItems" => s.proxy(Kind::WornItems)?,
+            "getWornItem" => {
+                let location=registry_id(&cf.get(1))?;
+                hand(snapshot.context.worn.iter().find(|(loc,_)|loc.trim_start_matches("base:").eq_ignore_ascii_case(location.trim_start_matches("base:"))).map(|(_,id)|*id))?
+            }
+            "isKnownPoison" | "hasReadMap" | "isAsleep" => Object::Boolean(false),
             "isAiming" => Object::Boolean(snapshot.context.aiming),
             "isLocalPlayer" => Object::Boolean(true), "getJoypadBind" => number(-1),
             "isInvPageDirty" => Object::Boolean(s.inv_dirty),
@@ -1792,8 +1977,13 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 let (x,y,z) = snapshot.square.ok_or_else(|| unsupported("unresolved square"))?;
                 number(match method { "getX" => x, "getY" => y, _ => z })
             }
-            "getObjects" => list(snapshot.accessible.iter()
-                .map(|id| s.proxy(Kind::Parent(*id))).collect::<R<_>>()?),
+            "getObjects" => {
+                let mut parents=Vec::new();
+                for &id in &snapshot.accessible {
+                    if s.containing_item(id)?.is_none(){parents.push(s.proxy(Kind::Parent(id))?);}
+                }
+                list(parents)
+            },
             "getWorldObjects" | "getStaticMovingObjects" => list(Vec::new()),
             "getVehicleContainer" => Object::Nil,
             "canReachTo" => Object::Boolean(proxy_kind(&cf.get(1)) == Some(Kind::Square)),

@@ -544,16 +544,44 @@ pub struct Zombie {
     /// Desired next movement for the current fixed update. Character
     /// separation modifies this before either actor resolves static collision.
     pub pending_move: Option<[f32;2]>,
+    /// Original ordinary StaggerBackState timer. The placeholder actor can
+    /// suspend its chase but does not yet own a zombie animation player.
+    pub stagger_delay: f32,
+    /// Most recent combat contact, retained for diagnostics. No synthetic
+    /// health reduction or knockback displacement is applied to the marker.
+    pub last_shove: Option<ShoveContact>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShoveContact {
+    pub hit_force: f32,
+    pub hit_direction: [f32; 2],
+    pub stagger_time_mod: f32,
+    pub knocked_down: bool,
 }
 
 impl Zombie {
     pub fn new(x:f32,y:f32,z:i32,heading:f32)->Self {
-        Self {x,y,z,heading,pending_move:None}
+        Self {x,y,z,heading,pending_move:None,stagger_delay:0.0,last_shove:None}
+    }
+
+    /// zombie.ai.states.StaggerBackState.getMaxStaggerTime / enter. Only the
+    /// ordinary non-knockdown branch is represented by this marker harness.
+    pub fn receive_shove(&mut self, contact: ShoveContact) {
+        self.last_shove = Some(contact);
+        if !contact.knocked_down {
+            self.stagger_delay = (35.0 * contact.hit_force * contact.stagger_time_mod).clamp(20.0,30.0);
+            self.pending_move = Some([0.0,0.0]);
+        }
     }
 
     /// Existing harness chase/wander, deliberately not the original zombie AI.
     fn prepare_move(&mut self,p:Player,rng:&mut Rng) {
         if self.pending_move.is_some(){return;}
+        if self.stagger_delay > 0.0 {
+            self.pending_move = Some([0.0,0.0]);
+            return;
+        }
         let (dx,dy)=(p.x-self.x,p.y-self.y);
         let dist=(dx*dx+dy*dy).sqrt();
         let speed=if p.z==self.z && dist<12.0 {
@@ -626,11 +654,14 @@ impl World {
                 y: z.y,
                 z: z.z,
             };
-            if !zp.step(c, sx, sy) {
+            if !zp.step(c, sx, sy) && z.stagger_delay <= 0.0 {
                 z.heading += 1.0;
             }
             z.x = zp.x;
             z.y = zp.y;
+            // 30 Hz harness; original GameTime thirty-FPS multiplier is 1
+            // at normal speed. No zombie animation/root-motion bridge yet.
+            z.stagger_delay = (z.stagger_delay - 1.0).max(0.0);
         }
         self.clock_events = self
             .clock
@@ -694,6 +725,27 @@ mod world_tests {
         }
         (w.state_hash(), w)
     }
+    #[test]
+    fn standing_shove_pauses_harness_chase_without_fake_displacement() {
+        let c=Collision::default();
+        let mut w=World::new(1,Player{x:0.5,y:0.5,z:0},&c,0,0);
+        let mut z=Zombie::new(2.0,0.5,0,3.0);
+        z.pending_move=Some([-0.04,0.0]);
+        let contact=ShoveContact{hit_force:0.4,hit_direction:[0.5,0.0],
+            stagger_time_mod:0.5,knocked_down:false};
+        z.receive_shove(contact);
+        assert_eq!(z.last_shove,Some(contact));
+        assert_eq!(z.stagger_delay,20.0);
+        w.zombies.push(z);
+        for _ in 0..20 {
+            w.step(&c,(0.0,0.0));
+            assert_eq!((w.zombies[0].x,w.zombies[0].y,w.zombies[0].heading),(2.0,0.5,3.0));
+        }
+        assert_eq!(w.zombies[0].stagger_delay,0.0);
+        w.step(&c,(0.0,0.0));
+        assert!(w.zombies[0].x<2.0);
+    }
+
     #[test]
     fn saved_world_clock_event_trace_matches_original() {
         let saved = zomboid_content::save::SavedGameTime {

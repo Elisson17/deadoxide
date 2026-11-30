@@ -593,6 +593,11 @@ impl AdvancedAnimator {
         self.tracks.iter().find(|t| t.id == id)
     }
 
+    /// Mutate the exact live track identified by an animation event.
+    pub fn track_mut(&mut self, id: u32) -> Option<&mut AnimationTrack> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
     /// `AnimationPlayer.getMultiTrack().getTracks()`
     pub fn tracks(&self) -> &[AnimationTrack] {
         &self.tracks
@@ -691,10 +696,6 @@ impl AdvancedAnimator {
 
     fn ti(&self, id: u32) -> Option<usize> {
         self.tracks.iter().position(|t| t.id == id)
-    }
-
-    fn track_mut(&mut self, id: u32) -> Option<&mut AnimationTrack> {
-        self.tracks.iter_mut().find(|t| t.id == id)
     }
 
     /// AnimationSet.GetState: the set's state, else a new empty `AnimState`.

@@ -1,21 +1,25 @@
-//! Desktop integration of the controlled, naked local human. Saved-player rows
-//! supply only spawn coordinates; no save writer, clothing, Lua lifecycle or
-//! complete character restoration is implied.
+//! Desktop integration of the controlled local human. Saved-player rows
+//! supply spawn coordinates and a bounded key inventory restore; no player
+//! save writer or complete character restoration is implied.
 use crate::{
     character_renderer::{load_body_texture, CharacterRenderer},
     desktop_inventory::{DesktopInventory, InventoryColumn},
     player_scene::PlayerCollision,
 };
-use std::path::Path;
+use std::{path::{Path,PathBuf},cell::{Cell,RefCell}};
+use crate::character_renderer::equipment_visual::{EquipmentAssetLoader,EquipmentVisual,Hand};
 use zomboid_engine::{
     java::Random,
     org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng,
     org::lwjgl::util::vector::matrix4f::Matrix4f,
     zombie::{
         characters::{
-            player_controller::{PlayerController, PlayerFrameTime, PlayerLocomotionAssets},
+            player_controller::{PlayerController, PlayerFrameTime, PlayerLocomotionAssets, ShoveInitiationFacts},
+            player_combat::{self,ShoveOwner,ShoveTarget,ShoveWeapon,ShoveDamageInput,ShoveForceInput},
+            stats::CharacterStat,
             player_collision::CharacterContact,
             player_context::{ContextKey, ContextAction, intact_window_context},
+            player_rope::RopeExit,
             player_window::{WindowMutation, WindowAuxAction},
             player_runtime::{BareHandsIdentity, FootInjuryInputs, LocalPlayer, LocalPlayerInput, LocalPlayerSpawn},
             survivor_desc::SurvivorDesc,
@@ -24,14 +28,15 @@ use zomboid_engine::{
             random::rand_abstract::RandAbstract, skinnedmodel::visual::human_visual::HumanVisual,
         },
         game_time::GameTime,
+        scripting::objects::moodle_type::MoodleType,
         inventory::runtime::world::Scripts,
         iso::{iso_directions::IsoDirections, iso_grid_square::GetSquare},
         zomboid_file_system::ZomboidFileSystem,
     },
 };
 use zomboid_scene::{
-    scene::{FloorGlassTarget, Mover, Scene, WindowTarget},
-    sim::{GameClock, Player, Zombie, TICK_HZ},
+    scene::{DoorTarget,FloorGlassTarget, Mover, Scene, WindowTarget,RopeTarget,RopeTransition},
+    sim::{GameClock, Player, Zombie, ShoveContact, TICK_HZ},
 };
 
 /// Bounded world menu actions. The original menu widget owns selection;
@@ -53,10 +58,22 @@ pub struct DesktopPlayer {
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
+    shove_weapon: ShoveWeapon,
+    shove_damage_bounds: (f32,f32),
+    shove_endurance_mod: f32,
+    shove_weight: f32,
+    shove_uses_endurance: bool,
     texture: (Vec<u8>, u32, u32),
+    equipment_root: PathBuf,
+    equipment_loader: RefCell<Option<EquipmentAssetLoader>>,
+    equipment_visuals: RefCell<Vec<EquipmentVisual>>,
+    equipment_key: RefCell<Option<(Option<usize>,Option<usize>,Vec<usize>,bool)>>,
+    equipment_uploaded: Cell<bool>,
     previous_run: bool,
     auto_drink: bool,
     context_key: ContextKey,
+    door_waiting: Option<DoorTarget>,
+    context_feedback: Option<&'static str>,
     window_target: Option<WindowTarget>,
     window_waiting: Option<(WindowTarget,WindowMutation)>,
     window_materials: WindowMaterials,
@@ -67,6 +84,7 @@ pub struct DesktopPlayer {
     pickup_lua_rng: Option<RandAbstract<CellularAutomatonRng>>,
     collision_tick:u64,
     last_bump_tick:Option<u64>,
+    rope_target:Option<RopeTarget>,
 }
 
 impl DesktopPlayer {
@@ -93,6 +111,19 @@ impl DesktopPlayer {
         if !scripts.item(index).components.is_empty() {
             return Err("Base.BareHands has unsupported components".into());
         }
+        let bare_hands=scripts.item(index);
+        use zomboid_engine::zombie::scripting::item::Value;
+        let shove_endurance_mod=match bare_hands.get("enduranceMod"){
+            Some(Value::F32(v)) if v.is_finite() && *v>=0.0=>*v,
+            _=>return Err("invalid BareHands enduranceMod".into()),
+        };
+        let shove_uses_endurance=match bare_hands.get("useEndurance"){
+            Some(Value::Bool(v))=>*v,
+            _=>return Err("missing BareHands useEndurance".into()),
+        };
+        let shove_weight=bare_hands.unported.iter().rev().find(|(name,_)|name=="weight")
+            .and_then(|(_,v)|v.parse::<f32>().ok()).filter(|v|v.is_finite()&&*v>=0.0)
+            .ok_or("missing original BareHands weight")?;
         let mut rng = RandAbstract::new(Random::new(1));
         let mut player = LocalPlayer::new(
             &mut rng,
@@ -139,10 +170,16 @@ impl DesktopPlayer {
             assets,
             collision,
             rng,
+            shove_weapon:ShoveWeapon::from_bare_hands_item(scripts.item(index))?,
+            shove_damage_bounds:ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
+            shove_endurance_mod,shove_uses_endurance,shove_weight,
             texture,
+            equipment_root:root.to_owned(),equipment_loader:RefCell::new(None),equipment_visuals:RefCell::new(Vec::new()),equipment_key:RefCell::new(None),equipment_uploaded:Cell::new(false),
             previous_run: false,
             auto_drink: true,
             context_key: ContextKey::default(),
+            door_waiting: None,
+            context_feedback: None,
             window_target: None,
             window_waiting: None,
             window_materials: WindowMaterials::default(),
@@ -151,6 +188,7 @@ impl DesktopPlayer {
             pickup_lua_rng: None,
             collision_tick:0,
             last_bump_tick:None,
+            rope_target:None,
         })
     }
 
@@ -160,9 +198,51 @@ impl DesktopPlayer {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Result<CharacterRenderer, String> {
+        self.equipment_uploaded.set(false);
         let (rgba, w, h) = &self.texture;
         CharacterRenderer::new(device, queue, format, self.assets.mesh(), rgba, (*w, *h))
     }
+
+    /// Original ordinary static held-weapon branch and clean maskless worn models.
+    /// Cache on exact arena handles; no GPU rebuild for animation-only changes.
+    pub fn sync_equipment_visuals(&self,scene:&Scene,renderer:&mut CharacterRenderer,device:&wgpu::Device,queue:&wgpu::Queue,format:wgpu::TextureFormat)->Result<(),String>{
+        let inv=&self.controller.player.inventory;
+        let e=inv.equipment();
+        let hide=self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active()||self.controller.window_action_pending_or_active();
+        let key=(e.primary(),e.secondary(),e.worn().iter().map(|w|w.item).collect::<Vec<_>>(),hide);
+        if self.equipment_key.borrow().as_ref()!=Some(&key){
+            let mut visuals=Vec::new();
+            if key.0.is_some()||key.1.is_some()||!key.2.is_empty(){
+                let mut loader=self.equipment_loader.borrow_mut();
+                if loader.is_none(){*loader=Some(EquipmentAssetLoader::new(&self.equipment_root,false)?);}
+                let loader=loader.as_ref().unwrap();
+                let scripts=&scene.state.as_ref().ok_or("missing engine world")?.world.scripts;
+                if !hide{
+                    for (id,hand) in [(e.primary(),Hand::Primary),(e.secondary().filter(|i|Some(*i)!=e.primary()),Hand::Secondary)]{
+                        let Some(id)=id else{continue};
+                        let item=inv.items().get(id).ok_or("stale held item")?;
+                        if !matches!(item.kind,zomboid_engine::zombie::inventory::runtime::item::Kind::WindowTool){continue;}
+                        visuals.push(loader.load_live_held(scripts,item,hand)?);
+                    }
+                }
+                for w in e.worn(){
+                    let item=inv.items().get(w.item).ok_or("stale worn item")?;
+                    let clothing=item.clothing().ok_or("worn visual not supported")?;
+                    visuals.push(loader.load_worn(&clothing.asset,&clothing.visual,self.assets.skinning())?);
+                }
+            }
+            *self.equipment_visuals.borrow_mut()=visuals;
+            *self.equipment_key.borrow_mut()=Some(key);
+            self.equipment_uploaded.set(false);
+        }
+        if !self.equipment_uploaded.get(){
+            renderer.set_equipment(device,queue,format,&self.equipment_visuals.borrow())?;
+            self.equipment_uploaded.set(true);
+        }
+        Ok(())
+    }
+
+    pub fn skinning(&self)->&zomboid_engine::zombie::core::skinnedmodel::model::skinning_data::SkinningData {self.assets.skinning()}
 
     pub fn palette(&self) -> Result<Vec<Matrix4f>, String> {
         self.controller.skin_palette(self.assets.skinning())
@@ -181,6 +261,17 @@ impl DesktopPlayer {
     pub fn configure_inventory(&mut self, save_dir: Option<&Path>, demo: bool) -> Result<(), String> {
         self.inventory_ui = DesktopInventory::new(save_dir, demo)?;
         Ok(())
+    }
+
+    pub fn restore_saved_keys(&mut self,scene:&Scene,dir:&Path,db:&Path,id:i32,clock:Option<&GameClock>)->Result<usize,String>{
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let bytes=zomboid_engine::vfs::read(&dir.join("WorldDictionary.bin")).map_err(|e|e.to_string())?;
+        let dictionary=DictionaryData::load_from_byte_buffer(&bytes)?;
+        let scripts=Scripts::from_dictionary(&scene.state.as_ref().ok_or("missing engine world")?.world.scripts,&dictionary);
+        let root=self.controller.player.inventory.root;
+        self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,
+            |w|crate::saved_player_keys::load_saved_player_keys(w,root,db,id))
     }
 
     fn frame_time(assets: &PlayerLocomotionAssets, clock: Option<&GameClock>) -> Result<PlayerFrameTime, String> {
@@ -232,6 +323,21 @@ impl DesktopPlayer {
         }
         self.inventory_ui.select_transfer_handle(&self.controller.player, item, destination)?;
         self.transfer_inventory(scene, clock)
+    }
+
+    pub fn seed_equipment_demo(&mut self,scene:&Scene,clock:Option<&GameClock>)->Result<(),String>{
+        self.inventory_ui.seed_equipment_demo(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng)
+    }
+
+    pub fn complete_equipment(&mut self,scene:&Scene,clock:Option<&GameClock>,
+        group:&zomboid_engine::zombie::characters::worn_items::body_locations::BodyLocationGroup,item:usize,
+        action:zomboid_engine::zombie::lua::inventory_ui::EquipmentAction)->Result<(),String>{
+        if self.window_action_busy()||self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active(){
+            return Err("player traversal owns equipment".into());
+        }
+        self.inventory_ui.complete_equipment(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),group,item,action)
     }
 
     pub fn seed_food_demo(&mut self, scene: &Scene, clock: Option<&GameClock>) -> Result<(), String> {
@@ -312,6 +418,80 @@ impl DesktopPlayer {
         aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,clock:Option<&GameClock>,
         zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
     )->Result<(),String>{
+        self.tick_with_melee(scene,keys,run,sprint,crouch,aim,false,clock,zombies,prioritize)
+    }
+
+    /// The desktop still has marker zombies, not live IsoZombie actors.
+    /// Use their centers; no fabricated animated head/pelvis locations.
+    fn standing_shove_target(&self,scene:&Scene,zombies:&[Zombie])->Option<(ShoveOwner,ShoveTarget)> {
+        let pos=self.collision.position();
+        let forward=self.controller.player.base.forward_direction;
+        let owner=ShoveOwner{position:[pos.x,pos.y,pos.z],forward:[forward.x,forward.y]};
+        let targets:Vec<_>=zombies.iter().enumerate().filter(|(_,z)|{
+            z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
+        }).map(|(id,z)|ShoveTarget{
+            id,position:[z.x,z.y,z.z as f32],head:None,pelvis:None,standing:true,
+            shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,
+            resident:scene.current_square(z.x,z.y,z.z as f32).is_some(),
+            blocked:!scene.ordinary_shove_path(pos,Mover{x:z.x,y:z.y,z:z.z as f32}),
+        }).collect();
+        let hit=player_combat::select_shove_target(owner,self.shove_weapon,&targets)?;
+        Some((owner,*targets.iter().find(|t|t.id==hit.id)?))
+    }
+
+    fn resolve_standing_shove(&mut self,scene:&Scene,zombies:&mut [Zombie],critical:bool)->Result<(),String>{
+        // CombatManager.processWeaponEndurance runs on contact even on a
+        // miss, before per-target damage. BareHands has no category fatigue
+        // modifier or two-handed penalty. Muscle strain is still unported.
+        if self.shove_uses_endurance {
+            let p=&mut self.controller.player;
+            let fitness=[1.0,0.95,0.92,0.89,0.87,0.85,0.83,0.81,0.79,0.77,0.75]
+                .get(p.perk_level("Fitness") as usize).copied().unwrap_or(1.0);
+            let trait_mod=if p.has_trait("Asthmatic"){1.2}else{1.0};
+            let loss=self.shove_weight.max(1.0)*0.18*fitness*self.shove_endurance_mod*0.3*0.04;
+            p.stats.remove(CharacterStat::Endurance,loss*trait_mod);
+        }
+        let Some((owner,target))=self.standing_shove_target(scene,zombies) else {
+            log::debug!("player shove: no admitted standing target");
+            return Ok(());
+        };
+        let p=&self.controller.player;
+        let moodle=|m|p.moodles.get_moodle_level(m);
+        let severity=self.assets.inventory_sandbox().get_int("InjurySeverity").ok_or("missing InjurySeverity")?;
+        let trait_damage_modifier=[("Underweight",0.8),("Very Underweight",0.6),("Emaciated",0.4)]
+            .into_iter().filter(|(name,_)|p.has_trait(name)).map(|(_,v)|v).product();
+        let strength=p.perk_level("Strength");
+        // Ordinary melee hit chance is 100 in the default CombatConfig.
+        let _hit_roll=self.rng.next(100);
+        let rolled_damage=self.rng.next_float(self.shove_damage_bounds.0,self.shove_damage_bounds.1);
+        // ConnectSwing rolls the sound radius branch before body part.
+        // There is no WorldSoundManager bridge in this client yet.
+        if self.rng.next(3)!=0 {let _=self.rng.next(7);}
+        // ConnectSwing chooses a body part even with zero clothing defense.
+        let _part=self.rng.next_range(0,10);
+        let damage_split=player_combat::shove_damage_split(ShoveDamageInput{
+            rolled_damage,strength,arms_pain:p.body_damage.body_parts.iter().take(6).map(|b|b.get_pain(severity)).sum(),
+            trait_damage_modifier,panic_level:moodle(MoodleType::Panic),stress_level:moodle(MoodleType::Stress),
+            endurance_level:moodle(MoodleType::Endurance),tired_level:moodle(MoodleType::Tired),total_defense:0.0,
+        });
+        let result=player_combat::resolve_shove(owner,self.shove_weapon,&target,ShoveForceInput{
+            damage_split,range_delta:player_combat::shove_range_delta(owner,self.shove_weapon,&target),
+            strength,endurance:p.stats.get(CharacterStat::Endurance),strong:p.has_trait("Strong"),weak:p.has_trait("Weak"),
+            critical,always_knocked_down:false,
+        });
+        let contact=ShoveContact{hit_force:result.hit_force,hit_direction:result.hit_direction,
+            stagger_time_mod:self.shove_weapon.push_back_mod*player_combat::strength_modifier(strength),
+            knocked_down:result.knocked_down};
+        zombies[target.id].receive_shove(contact);
+        log::debug!("player shove target {}: {:?}",target.id,contact);
+        Ok(())
+    }
+
+    pub fn tick_with_melee(
+        &mut self, scene:&Scene, keys:[bool;4],run:bool,sprint:bool,crouch:bool,
+        aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool,clock:Option<&GameClock>,
+        zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
+    )->Result<(),String>{
         self.collision_tick+=1;
         if let Some((target,item))=self.floor_glass_waiting {
             if scene.floor_glass_pickup_observed(target)? {
@@ -327,15 +507,8 @@ impl DesktopPlayer {
                 self.floor_glass_target=None;
             }
         }
-        if let Some((before,mutation)) = self.window_waiting {
-            let after=scene.observe_window(before)?;
-            if before.mutation_observed(mutation,after) {
-                self.complete_window_materials(scene,clock)?;
-                self.window_waiting=None;
-            } else if after!=before {
-                return Err("unexpected window mutation acknowledgement".into());
-            }
-        }
+        // Explicit worker acknowledgement follows the authoritative snapshot.
+        // An older publication or an unloaded target is not an acknowledgement.
         if let Some(target) = self.window_target {
             if self.controller.window_action_pending_or_active() {
                 if scene.observe_window(target)? != target {
@@ -347,10 +520,35 @@ impl DesktopPlayer {
             }
         }
         let mut rates = self.collision.rates(scene, &self.controller.player)?;
+        let (equipment,weapon)=self.inventory_ui.equipment_movement(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
+        self.controller.set_equipment_facts(weapon,equipment);
+        let candidate=if melee {
+            self.standing_shove_target(scene,zombies).map(|(owner,target)|{
+                let z=&zombies[target.id];
+                let mut toward=zomboid_engine::zombie::iso::vector2::Vector2::new(
+                    target.position[0]-owner.position[0],target.position[1]-owner.position[1]);
+                let dist=toward.get_length();
+                toward.normalize();
+                ShoveInitiationFacts{from_behind:toward.x*z.heading.cos()+toward.y*z.heading.sin()>0.6,
+                    target_has_target:dist<12.0}
+            })
+        }else{None};
+        self.controller.set_shove_target(candidate);
+        rates.run_speed_modifier=equipment.run_speed_modifier;
+        rates.walk_speed_modifier=equipment.walk_speed_modifier;
+
+        if let Some(target)=self.rope_target {
+            if self.controller.rope_pending_or_active() || self.controller.fence_climb_pending_or_active() || self.controller.window_action_pending_or_active(){
+                scene.rope_transition_span(target,target.exit)?;
+                rates.rope_here=self.collision.square().is_some_and(|sq|sq.0==target.top.0&&sq.1==target.top.1&&sq.2>=target.bottom.2&&sq.2<=target.top.2);
+                rates.rope_zombie_penalty=zombies.iter().filter(|z|Some((z.x.floor() as i32,z.y.floor() as i32,z.z))==self.collision.square()).count() as f32*7.0;
+            }else{self.rope_target=None;}
+        }
         if self.collision.square().is_some_and(|sq| scene.has_floor_glass(sq)) {
             // The controlled local character has no footwear. Only the glass
             // branch is connected; terrain wear requires additional scene facts.
-            rates.foot_injury = Some(FootInjuryInputs { barefoot: true, broken_glass: true, terrain_modifier: 0, lock_fps: TICK_HZ as i32 });
+            rates.foot_injury = Some(FootInjuryInputs { barefoot: !equipment.shoes_present, broken_glass: true, terrain_modifier: 0, lock_fps: TICK_HZ as i32 });
         }
         let input = LocalPlayerInput {
             move_vector: LocalPlayerInput::keyboard_move_vector(
@@ -361,6 +559,7 @@ impl DesktopPlayer {
             crouch_button: crouch,
             aim_button: aim.is_some(),
             aim_vector: aim.unwrap_or_default(),
+            melee_pressed: melee,
             previous_run_button: self.previous_run,
             ..Default::default()
         };
@@ -398,11 +597,23 @@ impl DesktopPlayer {
         if let Some(chunk) = scene.stream_pending_move_chunk(&p, root.x, root.y) {
             prioritize(chunk, (p.x, p.y));
         }
-        self.collision.resolve_traversal(scene, root,
-            self.controller.collision_ignore_span(), self.controller.climb_movement_correction())?;
+        let was_rope=self.controller.rope_active();
+        if was_rope {
+            self.collision.resolve_rope(scene,self.rope_target.ok_or("missing resident rope target")?,&self.controller.player)?;
+        } else {
+            self.collision.set_vertical_position(self.controller.player.base.moving.z)?;
+            self.collision.resolve_traversal(scene, root,
+                self.controller.collision_ignore_span(), self.controller.climb_movement_correction())?;
+        }
         let dir=self.controller.player.base.forward_iso_direction();
-        self.controller.apply_wall_contact(self.collision.wall_contact(scene,dir))?;
+        let mut contact=self.collision.wall_contact(scene,dir);
         self.collision.sync(&mut self.controller.player);
+        // checkHitWall calls checkVaultOver before reporting a sprint-wall
+        // impact. Geometry alone is not a successful state request.
+        contact.vault_over=if let Some((start,end))=self.collision.auto_vault_span(scene,dir){
+            self.controller.request_auto_vault(start,end)?
+        }else{false};
+        self.controller.apply_wall_contact(contact)?;
         let in_room = self
             .collision
             .square()
@@ -411,6 +622,14 @@ impl DesktopPlayer {
             .in_room;
         self.controller
             .finish_tick(time, in_room, &mut self.rng)?;
+        for critical in self.controller.take_shove_contacts(){
+            self.resolve_standing_shove(scene,zombies,critical)?;
+        }
+        if !was_rope&&self.controller.rope_active(){
+            // Original rope enter aligns immediately, after the mover stage.
+            self.collision.resolve_rope(scene,self.rope_target.ok_or("missing resident rope target")?,&self.controller.player)?;
+            self.collision.sync(&mut self.controller.player);
+        }
         // The original event is produced, including its RNG draw; the
         // desktop's placeholder zombie AI has no WorldSoundManager bridge yet.
         for footstep in self.controller.take_footsteps() {
@@ -422,7 +641,7 @@ impl DesktopPlayer {
     pub fn clear_context_key(&mut self) { self.context_key.clear(); }
 
     pub fn window_action_busy(&self)->bool {
-        self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
+        self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
     }
 
     /// Actual window sprite alpha hit test, restricted to cardinal adjacent windows.
@@ -452,8 +671,7 @@ impl DesktopPlayer {
                 let y=pos[1]+zomboid_scene::scene::TILE_H as f32-sprite.orig_h as f32+sprite.off_y as f32-obj.render_y_offset*2.0;
                 let (u,v)=(world_pixel[0]-x,world_pixel[1]-y);
                 if u<0.0 || v<0.0 || u>=sprite.w as f32 || v>=sprite.h as f32 {return false;}
-                let offset=((sprite.layer as usize*scene.atlas.height as usize+sprite.ay as usize+v as usize)*scene.atlas.width as usize+sprite.ax as usize+u as usize)*4;
-                scene.atlas.rgba.get(offset+3).is_some_and(|a|*a>0)
+                scene.atlas_alpha_hit(sprite.layer,sprite.ax+u as u32,sprite.ay+v as u32)
     }
 
     pub fn pick_adjacent_floor_glass(&self,scene:&Scene,world_pixel:[f32;2])->Option<FloorGlassTarget>{
@@ -540,7 +758,7 @@ impl DesktopPlayer {
             opts.push((A::Toggle,if t.open {"Close window"}else{"Open window"},t.barricade.is_none() && !(t.open&&t.perma_locked)));
             if !t.open {opts.push((A::Smash,"Smash window",clear && scene.window_smash_spawns_glass(t).is_ok()));}
         }
-        if t.open || t.smashed {opts.push((A::Climb,"Climb through",scene.window_climb_span(t).is_ok()));}
+        if t.open || t.smashed {opts.push((A::Climb,"Climb through",scene.window_climb_positioning(t).is_ok()));}
         if t.smashed && !t.glass_removed {opts.push((A::RemoveGlass,"Remove broken glass",clear && scene.validate_window_mutation(t,WindowMutation::RemoveGlass).is_ok()));}
         if let Some(c)=t.curtain {
             let local=c.square==t.span.0;
@@ -583,7 +801,11 @@ impl DesktopPlayer {
         let mut materials=WindowMaterials::default();
         let request=match action {
             A::Toggle=>self.controller.request_window_toggle_with_lock(start,end,!t.open,t.locked,t.perma_locked,t.exterior),
-            A::Climb=>self.controller.request_window_climb_with_glass(start,end,t.smashed&&!t.glass_removed),
+            A::Climb=>{
+                let (span,counter)=scene.window_climb_positioning(t)?;
+                if counter{self.controller.request_window_counter_climb(start,end,span.1,t.smashed&&!t.glass_removed)}
+                else{self.controller.request_window_climb_with_glass(start,end,t.smashed&&!t.glass_removed)}
+            },
             A::Smash=>self.controller.request_window_smash_with_floor_glass(start,end,scene.window_smash_spawns_glass(t)?),
             A::RemoveGlass=>self.controller.request_window_remove_glass(start,end),
             A::ToggleCurtain=>return Ok(Some(WindowMutation::ToggleCurtain)),
@@ -699,6 +921,28 @@ impl DesktopPlayer {
         self.window_waiting = Some((target,mutation));
     }
 
+    pub fn complete_window_mutation(&mut self,scene:&Scene,clock:Option<&GameClock>,target:WindowTarget,
+        mutation:WindowMutation,result:Result<(),String>)->Result<(),String>{
+        if self.window_waiting!=Some((target,mutation)){return Err("unexpected window acknowledgement".into());}
+        self.window_waiting=None;
+        if let Err(e)=result{
+            self.cancel_rejected_window_mutation();
+            return Err(e);
+        }
+        let after=scene.observe_window(target)?;
+        if !target.mutation_observed(mutation,after){return Err("window acknowledgement did not publish requested state".into());}
+        self.complete_window_materials(scene,clock)
+    }
+
+    pub fn cancel_rejected_window_mutation(&mut self){
+        self.window_waiting=None;
+        self.window_target=None;
+        self.window_materials=WindowMaterials::default();
+        self.controller.cancel_window_action();
+    }
+
+    pub fn take_context_feedback(&mut self)->Option<&'static str>{self.context_feedback.take()}
+
     pub fn window_mutation_pending(&self) -> bool { self.window_waiting.is_some() }
 
 
@@ -727,22 +971,46 @@ impl DesktopPlayer {
     /// Original use-key timing and scoped directional window/door/fence
     /// selection. Return true only for an immediate directional door request.
     pub fn update_context_key(&mut self, scene: &Scene, down: bool, allow: bool) -> Result<bool,String> {
-        let mut door_fallback = false;
+        self.update_context_key_with_zombies(scene,down,allow,&[]).map(|t|t.is_some())
+    }
+
+    pub fn await_door_mutation(&mut self,target:DoorTarget){self.door_waiting=Some(target);}
+
+    pub fn complete_door_mutation(&mut self,target:DoorTarget){
+        if self.door_waiting==Some(target){self.door_waiting=None;}
+    }
+
+    pub fn update_context_key_with_zombies(&mut self, scene:&Scene,down:bool,allow:bool,zombies:&[Zombie])->Result<Option<DoorTarget>,String>{
+        let mut door_target = None;
         let mut result = Ok(());
         let p = self.collision.position();
         let forward = self.controller.player.base.forward_direction;
         let facing = IsoDirections::from_angle_xy(forward.x, forward.y);
         let controller = &mut self.controller;
-        if !allow || controller.fence_climb_pending_or_active() || controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some() {
+        if !allow || self.door_waiting.is_some() || controller.rope_pending_or_active() || controller.fence_climb_pending_or_active() || controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some() {
             // This bounded host action cannot be queued while another
             // interaction or movement owns the player.
             self.context_key.clear();
-            return Ok(false);
+            return Ok(None);
         }
         self.context_key.update(down, 1.0/TICK_HZ, true, true, |seconds| {
+            match scene.player_rope_context(p,facing,seconds){
+                Ok(Some((target,_entry,up)))=>{
+                    let exit=match target.exit{RopeTransition::Fence(_)=>RopeExit::Fence,RopeTransition::Window(_)=>RopeExit::OpenWindow};
+                    let request=scene.rope_transition_span(target,target.exit).and_then(|span|
+                        controller.request_rope(target.bottom,target.top,target.direction,span,exit,up));
+                    return match request{
+                        Ok(())=>{self.rope_target=Some(target);true}
+                        Err(e)=>{result=Err(e);false}
+                    };
+                }
+                Ok(None)=>{}
+                Err(e)=>{result=Err(e);return false;}
+            }
             match scene.player_window_context(p, facing) {
                 Ok(Some(target)) => {
-                    let climb = scene.window_climb_span(target).is_ok();
+                    let positioning=scene.window_climb_positioning(target);
+                    let climb = positioning.is_ok();
                     let action = if target.smashed {
                         // The scene admits only clear same-level floors; this also
                         // establishes isSafeToClimbOver for a glass-removed portal.
@@ -752,22 +1020,42 @@ impl DesktopPlayer {
                         else {intact_window_context(target.open,target.perma_locked,seconds,climb)}
                     };
                     let request = match action {
-                        Some(ContextAction::ClimbThroughWindow) => controller.request_window_climb_with_glass(target.span.0,target.span.1,target.smashed&&!target.glass_removed),
+                        Some(ContextAction::ClimbThroughWindow) => positioning.and_then(|(span,counter)|{
+                            if counter{controller.request_window_counter_climb(target.span.0,target.span.1,span.1,target.smashed&&!target.glass_removed)}
+                            else{controller.request_window_climb_with_glass(target.span.0,target.span.1,target.smashed&&!target.glass_removed)}
+                        }),
                         Some(ContextAction::ToggleWindow) => controller.request_window_toggle_with_lock(target.span.0,target.span.1,!target.open,target.locked,target.perma_locked,target.exterior),
                         _ => return false,
                     };
                     match request {
-                        Ok(()) => { self.window_target = Some(target); return true; }
+                        Ok(()) => {
+                            if !target.open && target.perma_locked && action==Some(ContextAction::ToggleWindow){self.context_feedback=Some("Window permanently locked");}
+                            self.window_target = Some(target); return true;
+                        }
                         Err(e) => { result = Err(e); return false; }
                     }
                 }
                 Ok(None) => {}
                 Err(e) => { result = Err(e); return false; }
             }
-            match scene.player_door_context(p,facing) {
-                Ok(Some(_)) => { door_fallback = true; return true; }
+            match scene.player_door_context_with_keys(p,facing,&controller.player.inventory.key_ids()) {
+                Ok(Some(target)) => { door_target = Some(target); return true; }
                 Ok(None) => {}
                 Err(e) => { result = Err(e); return false; }
+            }
+            match scene.player_tall_wall_context(p,facing){
+                Ok(Some((start,end)))=>{
+                    // Harness zombies have no AttackState, so only the
+                    // original ordinary same-square penalty is admitted.
+                    let penalty=zombies.iter().filter(|z|
+                        (z.x.floor() as i32,z.y.floor() as i32,z.z)==start).count() as f32*7.0;
+                    return match controller.request_tall_wall_climb(start,end,penalty,&mut self.rng){
+                        Ok(())=>true,
+                        Err(e)=>{result=Err(e);false}
+                    };
+                }
+                Ok(None)=>{}
+                Err(e)=>{result=Err(e);return false;}
             }
             match scene.player_low_fence_context(p, facing) {
                 Ok(Some((start,end))) => {
@@ -778,6 +1066,6 @@ impl DesktopPlayer {
                 Err(e) => { result = Err(e); false }
             }
         });
-        result.map(|()| door_fallback)
+        result.map(|()| door_target)
     }
 }

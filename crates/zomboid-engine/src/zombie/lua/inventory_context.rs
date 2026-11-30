@@ -71,7 +71,14 @@ pub(super) fn install(manager: &mut LuaManager, state: &Rc<RefCell<State>>) -> R
         ("if tests.map then", "maps"),
         ("if tests.brokenObject then", "repair"),
         ("if ((tests.clothing and not tests.clothing:isBroken())", "clothing"),
-        ("if tests.clothingItemExtra and not", "clothing"),
+        ("if tests.clothingItemExtra and not", "clothing_extra"),
+        ("if tests.clothing and tests.clothing:getCoveredParts():size() > 0 then","clothing_inspect"),
+        ("if tests.clothing and tests.clothing:getWetness() > 15 then","clothing_wring"),
+        ("if tests.isWeapon and instanceof(tests.isWeapon, \"HandWeapon\") then","weapon_upgrade"),
+        ("if tests.isHandWeapon and tests.isHandWeapon:getExplosionTimer() > 0 then","weapon_upgrade"),
+        ("if tests.isHandWeapon and tests.isHandWeapon:canBePlaced() then","weapon_upgrade"),
+        ("if tests.isHandWeapon and instanceof(tests.isHandWeapon, \"HandWeapon\") and tests.isHandWeapon:getFireModePossibilities() and tests.isHandWeapon:getFireModePossibilities():size() > 1 then", "ammunition"),
+        ("if tests.isHandWeapon and instanceof(tests.isHandWeapon, \"HandWeapon\") then","ammunition"),
         ("if tests.magazine and isInPlayerInventory then", "ammunition"),
         ("if tests.bullet and isInPlayerInventory then", "ammunition"),
         ("if tests.fishingRod ~= nil then", "fishing"),
@@ -141,12 +148,32 @@ pub(super) fn install(manager: &mut LuaManager, state: &Rc<RefCell<State>>) -> R
         };
         cf.push(Object::Boolean(allowed))
     });
+    let weak=Rc::downgrade(state);
+    let can_equip=function("InventorySession.canEquip",move |thread,cf,n|{
+        if n!=2{return Err(unsupported("equipment menu args"));}
+        let env=thread.get_environment();
+        let pane=get(&env,"ISInventoryPane")?;
+        let actual=thread.tableget(&pane,&Object::str("getActualItems"))?;
+        let Object::Table(items)=thread.call_args(&actual,&[cf.get(0)])? else{return Err(unsupported("equipment selection"));};
+        let mode=str_obj(&cf.get(1))?;
+        let state=weak.upgrade().ok_or_else(||unsupported("expired equipment session"))?;
+        let s=state.borrow();let snap=s.snapshot()?;
+        let allowed=Table::len(&items)?==1 && if let Some(Kind::Item(id))=proxy_kind(&Table::rawget_int(&items,1)?){
+            let i=s.item(id)?;
+            s.owner(id).ok()==Some(snap.player)&&s.timed.current.is_none()&&match mode.as_str(){
+                "wear"=>i.wear_location.is_some()&&i.condition>0,
+                "unequip"=>snap.context.primary_hand==Some(id)||snap.context.secondary_hand==Some(id)||snap.context.worn.iter().any(|(_,i)|*i==id),
+                _=>i.hand_equip_eligible,
+            }
+        }else{false};
+        cf.push(Object::Boolean(allowed))
+    });
     let code = format!(r#"
-local canGrab, canEat, canDrink = ...
+local canGrab, canEat, canDrink, canEquip = ...
 local capabilities = {{
     crafting=false, building=false, research=false, evolved=false,
     writing=false, media=false, maps=false, repair=false,
-    reading=false, clothing=false, ammunition=false, fishing=false,
+    reading=false, clothing=true, clothing_extra=false, clothing_inspect=false, clothing_wring=false, weapon_upgrade=false, ammunition=false, fishing=false,
     makeup=false, components=false, fluid_management=false,
 }}
 {create}
@@ -173,7 +200,17 @@ ISInventoryPaneContextMenu.onDrinkFluid = function(item, percent, playerObj, ope
     if openingRecipe or not canDrink(item) then return end
     ISTimedActionQueue.add(ISDrinkFluidAction:new(playerObj, item, percent))
 end
+-- Original Wear option/callback; omit the unported defense comparison
+-- tooltip rather than supply fabricated insulation/protection values.
+ISInventoryPaneContextMenu.doWearClothingMenu = function(player, clothing, items, context)
+    if canEquip(items, "wear") then
+        context:addOption(getText("ContextMenu_Wear"), items, ISInventoryPaneContextMenu.onWearItems, player)
+    end
+end
 local function supportedAction(action, target)
+    if action == ISInventoryPaneContextMenu.OnPrimaryWeapon or action == ISInventoryPaneContextMenu.OnSecondWeapon or action == ISInventoryPaneContextMenu.OnTwoHandsEquip then return canEquip(target,"hand") end
+    if action == ISInventoryPaneContextMenu.onUnEquip then return canEquip(target,"unequip") end
+    if action == ISInventoryPaneContextMenu.onWearItems then return canEquip(target,"wear") end
     if action == ISInventoryPaneContextMenu.onDrinkFluid then return canDrink(target) end
     if action == ISInventoryPaneContextMenu.onEatItems then return canEat(target) end
     local grab = action == ISInventoryPaneContextMenu.onGrabItems
@@ -212,7 +249,7 @@ end
 "#);
     let files = manager.platform.compile_files.borrow().clone();
     let closure = loadstring(&code.encode_utf16().collect::<Vec<_>>(), Some("InventorySessionContextCapabilities"), manager.env.clone(), &files)?;
-    let result = manager.thread.pcall_args(&Object::Closure(closure), &[can_grab, can_eat, can_drink])?;
+    let result = manager.thread.pcall_args(&Object::Closure(closure), &[can_grab, can_eat, can_drink,can_equip])?;
     if !matches!(result.first(), Some(Object::Boolean(true))) {
         return Err(Throwable::runtime(format!("context capability install: {}", result.get(1).map(Object::java_to_string).unwrap_or_default())));
     }

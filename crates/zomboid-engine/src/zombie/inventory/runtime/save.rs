@@ -47,8 +47,14 @@ impl World<'_> {
             Kind::Food(_) => self.save_food(id, w),
             Kind::Literature(_) => self.save_literature(id, w),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::Key{key_id,number_of_key,..}=>{w.put_int(*key_id);w.put(*number_of_key);Ok(())}
+            Kind::KeyRing{container:Some(c),weight_reduction}=>{
+                w.put_int(self.containers[*c].id);w.put_int(*weight_reduction);self.container_save(*c,w).map(|_|())
+            }
+            Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
             Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::Clothing(_) => Err("not ported: live Clothing serialization".into()),
         }
     }
 
@@ -147,7 +153,7 @@ impl World<'_> {
         }
         if it.key_id != -1 {
             bits.add_flags(256);
-            w.put_int(it.key_id);
+            w.put_int(match it.kind{Kind::Key{key_id,..}=>key_id,_=>it.key_id});
         }
         if it.remote_control_id != -1 || it.remote_range != 0 {
             bits.add_flags(1024);
@@ -212,6 +218,33 @@ impl World<'_> {
         // `requiresEntitySave()` (the item has components), `animalTracks` and a `texture` that differs from the
         // script's icon (flag 268435456): none exists for the classes modelled here (the booted server makes its items
         // without a texture; the loader refuses a save that carries one)
+        if let Some(origin)=&it.key_origin {
+            if !matches!(it.kind,Kind::Key{..}) || !matches!(it.full_type.as_str(),"Base.Key1"|"Base.CarKey") {
+                return Err(unported("key Attributes component owner"));
+            }
+            if origin.len()>3 || origin.iter().enumerate().any(|(i,(id,_))|!(5..=7).contains(id)||origin[..i].iter().any(|(prev,_)|prev==id)){
+                return Err(unported("key Attributes component members"));
+            }
+            bits.add_flags(67108864);
+            w.put(1+if it.key_script_info.is_some(){1}else{0}); // GameEntity component count
+            w.put_int(if origin.is_empty(){3}else{5+5*origin.len() as i32});
+            w.put_short(1); // ComponentType.Attributes
+            if origin.is_empty(){w.put(0);}else{
+                w.put(8); // AttributeContainer sparse byte IDs
+                w.put_short(origin.len() as i16);
+                for &(id,value) in origin {w.put(id as i8);w.put_int(value);}
+            }
+            if let Some(script)=&it.key_script_info {
+                if script!=&it.full_type{return Err(unported("key original script mismatch"));}
+                w.put_int(6+script.len() as i32);
+                w.put_short(9); // ComponentType.Script
+                w.put(1); // originalIsItem
+                w.put(1); // has originalScript
+                write_string(w,Some(script));
+            }
+        }else if it.key_script_info.is_some(){
+            return Err(unported("key Script component without Attributes"));
+        }
         if it.model_index > -1 {
             bits.add_flags(536870912);
             w.put_int(it.model_index);
@@ -451,6 +484,13 @@ impl World<'_> {
     /// zombie.inventory.CompressIdenticalItems.areItemsIdentical for items without a container, attributes or
     /// component: the same `byteData`, and the same bytes saved with the id 0.
     fn items_identical(&self, a: ItemId, b: ItemId, bytes_a: &[u8]) -> Result<bool, String> {
+        if matches!(self.items[a].kind,Kind::KeyRing{container:Some(c),..} if !self.containers[c].items.is_empty())
+            || matches!(self.items[b].kind,Kind::KeyRing{container:Some(c),..} if !self.containers[c].items.is_empty()) {return Ok(false);}
+        match (&self.items[a].key_origin,&self.items[b].key_origin){
+            (Some(a),Some(b)) if a.len()==b.len() && a.iter().all(|v|b.contains(v))=>{},
+            (None,None)=>{},
+            _=>return Ok(false),
+        }
         if self.items[a].byte_data != self.items[b].byte_data {
             return Ok(false);
         }
@@ -543,46 +583,36 @@ impl World<'_> {
         b: &mut ByteBuffer,
         world_version: i32,
     ) -> Result<Option<ItemId>, String> {
-        let data_len = b.get_int()?;
-        if data_len <= 0 {
-            return Err(format!(
-                "java.io.IOException: InventoryItem.loadItem() invalid item data length: {data_len}"
-            ));
-        }
-        let position = b.position();
-        let end = position + data_len as usize;
-        let registry_id = b.get_short()?;
-        let _save_type = b.get()?;
-        let created = match self.scripts.registry_type(registry_id).map(str::to_string) {
-            Some(full_type) => {
-                if let Some(si) = self.scripts.find_item(&full_type) {
-                    if self.scripts.item(si).has_components() {
-                        return Err(unported("InventoryItem.load entity components"));
-                    }
+        self.load_item_depth(b,world_version,0,false)
+    }
+
+    fn load_item_depth(&mut self,b:&mut ByteBuffer,world_version:i32,depth:usize,strict_keys:bool)->Result<Option<ItemId>,String>{
+        if depth>32{return Err(unported("inventory nesting exceeds supported depth"));}
+        let data_len=b.get_int()?;
+        if data_len<3||data_len as usize>b.remaining(){return Err("invalid item data length".into());}
+        // Item frames are bounded even when the Java recovery path skips a
+        // malformed item. Nested containers cannot consume another frame.
+        let mut frame=ByteBuffer::wrap(b.get_bytes(data_len as usize)?);
+        let registry_id=frame.get_short()?;
+        let save_type=frame.get()?;
+        if strict_keys && world_version == 249 && save_type != -1 { return Err("unexpected native inventory save type".into()); }
+        let created=match self.scripts.registry_type(registry_id).map(str::to_string){
+            Some(full_type)=>{
+                if let Some(si)=self.scripts.find_item(&full_type){
+                    let script=self.scripts.item(si);
+                    if script.has_components() && super::world::key_origin_attributes(script)?.is_none(){return Err(unported("InventoryItem.load entity components"));}
                 }
                 self.create_item(&full_type)?
             }
-            None => None,
+            None=>None,
         };
-        let mut item = created;
-        if let Some(id) = created {
-            match self.load_item_fields(id, b, world_version) {
-                Ok(()) => {}
-                Err(e) if e.starts_with("not ported") => return Err(e),
-                // ExceptionLogger.logException(e); item = null
-                Err(_) => item = None,
-            }
+        let Some(id)=created else{return if strict_keys{Err("unknown saved key registry ID".into())}else{Ok(None)};};
+        match self.load_item_fields(id,&mut frame,world_version,depth,strict_keys){
+            Ok(()) if !strict_keys||frame.remaining()==0=>Ok(Some(id)),
+            Ok(())=>Err("saved key frame length mismatch".into()),
+            Err(e) if strict_keys||e.starts_with("not ported")=>Err(e),
+            Err(_)=>Ok(None),
         }
-        if item.is_some() {
-            if b.position() != end {
-                b.set_position(end)?;
-            }
-        } else if b.position() >= end {
-            b.set_position(end)?;
-        } else {
-            b.get_bytes(end - b.position())?;
-        }
-        Ok(item)
     }
 
     /// The item's `load` (ByteBuffer, int): `InventoryItem.load` and then the class's own part.
@@ -591,14 +621,36 @@ impl World<'_> {
         id: ItemId,
         b: &mut ByteBuffer,
         world_version: i32,
+        depth: usize,
+        strict_keys:bool,
     ) -> Result<(), String> {
         self.load_base(id, b, world_version)?;
         match self.items[id].kind {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::Key{..}=>{
+                let mut key=b.get_int()?;
+                if key == -1 {
+                    if strict_keys{return Err("saved key has unassigned subclass identity; original load RNG order unavailable".into());}
+                    key=self.rand.next(10_000_000);
+                }
+                let number=b.get()?;
+                if let Kind::Key{key_id,number_of_key,..}=&mut self.items[id].kind{*key_id=key;*number_of_key=number;}
+                Ok(())
+            }
+            Kind::KeyRing{container:Some(c),..}=>{
+                self.containers[c].id=b.get_int()?;
+                let reduction=b.get_int()?.clamp(0,100);
+                if let Kind::KeyRing{weight_reduction,..}=&mut self.items[id].kind{*weight_reduction=reduction;}
+                let saved=self.container_load_depth(c,b,world_version,depth+1,strict_keys)?;
+                if saved.iter().any(Option::is_none){return Err(unported("key ring contains unsupported saved items"));}
+                Ok(())
+            }
+            Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
             Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::Clothing(_) => Err("not ported: live Clothing serialization".into()),
         }
     }
 
@@ -751,7 +803,12 @@ impl World<'_> {
             }
         }
         if bits.has_flags(256)? {
-            self.items[id].key_id = b.get_int()?;
+            let value=b.get_int()?;
+            let is_key=matches!(self.items[id].kind,Kind::Key{..});
+            if is_key {
+                let value=if value == -1 {self.rand.next(10_000_000)}else{value};
+                if let Kind::Key{key_id,..}=&mut self.items[id].kind{*key_id=value;}
+            }else{self.items[id].key_id=value;}
         }
         if bits.has_flags(1024)? {
             self.items[id].remote_control_id = b.get_int()?;
@@ -806,7 +863,49 @@ impl World<'_> {
         }
         self.items[id].is_initialised = bits.has_flags(33554432)?;
         if bits.has_flags(67108864)? {
-            return Err(unported("InventoryItem.load entity components"));
+            if self.items[id].key_origin.is_none(){return Err(unported("InventoryItem.load entity components"));}
+            let count=b.get()?;
+            if count==0 {self.items[id].key_origin=None;self.items[id].key_script_info=None;}
+            else {
+                if !(1..=2).contains(&count){return Err(unported("key entity component count"));}
+                let len=b.get_int()?;
+                if len<3||len as usize>b.remaining(){return Err("invalid key component length".into());}
+                let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+                if block.get_short()!=Ok(1){return Err(unported("key entity component type"));}
+                let mode=block.get()?;
+                let mut values=Vec::new();
+                match mode {
+                    0=>{},
+                    8|16=>{
+                        let count=block.get_short()?;
+                        if !(0..=3).contains(&count){return Err(unported("key Attributes count"));}
+                        for _ in 0..count {
+                            let attr=if mode==8{i16::from(block.get()?)}else{block.get_short()?};
+                            if !(5..=7).contains(&attr)||values.iter().any(|(prev,_)|*prev==attr as u8){return Err(unported("key Attributes member"));}
+                            values.push((attr as u8,block.get_int()?));
+                        }
+                    },
+                    1=>{
+                        if block.get()?!=1{return Err(unported("key Attributes bit storage"));}
+                        let mask=block.get_long()?;
+                        if mask & !0xe0 != 0{return Err(unported("key Attributes bit mask"));}
+                        for attr in 5..=7 {if mask & (1i64<<attr)!=0{values.push((attr,block.get_int()?));}}
+                    },
+                    _=>return Err(unported("key Attributes mode")),
+                }
+                if block.remaining()!=0{return Err("key component length mismatch".into());}
+                self.items[id].key_origin=Some(values);
+                self.items[id].key_script_info=None;
+                if count==2{
+                    let len=b.get_int()?;
+                    if len<6||len as usize>b.remaining(){return Err("invalid key script component length".into());}
+                    let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+                    if block.get_short()?!=9||block.get()?!=1||block.get()?!=1{return Err(unported("key Script component flags"));}
+                    let original=read_string(&mut block)?;
+                    if original!=self.items[id].full_type||block.remaining()!=0{return Err(unported("key Script component original"));}
+                    self.items[id].key_script_info=Some(original);
+                }
+            }
         }
         if bits.has_flags(134217728)? {
             return Err(unported("AnimalTracks.load"));
@@ -1124,15 +1223,28 @@ impl World<'_> {
         b: &mut ByteBuffer,
         world_version: i32,
     ) -> Result<Vec<Option<ItemId>>, String> {
+        self.container_load_depth(c,b,world_version,0,false)
+    }
+
+    /// Scoped partial player restore cannot reconstruct the original game's
+    /// RNG stream, so it only accepts keys with assigned subclass IDs and
+    /// exact native frame consumption. Call on a staging world.
+    pub fn container_load_strict_keys(&mut self,c:ContainerId,b:&mut ByteBuffer,world_version:i32)->Result<Vec<Option<ItemId>>,String>{
+        self.container_load_depth(c,b,world_version,0,true)
+    }
+
+    fn container_load_depth(&mut self,c:ContainerId,b:&mut ByteBuffer,world_version:i32,depth:usize,strict_keys:bool)->Result<Vec<Option<ItemId>>,String>{
         self.containers[c].type_name = read_string(b)?;
         self.containers[c].explored = b.get()? != 0;
         let mut items: Vec<ItemId> = Vec::new();
         let mut saved: Vec<Option<ItemId>> = Vec::new();
         let count = b.get_short()?;
+        if count<0{return Err("negative compressed group count".into());}
         for _ in 0..count {
             let identical = b.get_int()?;
+            if identical<=0 || (identical as usize-1)>b.remaining()/4{return Err("invalid compressed repetition count".into());}
             let item_start = b.position();
-            let first = self.load_item(b, world_version)?;
+            let first = self.load_item_depth(b, world_version,depth,strict_keys)?;
             match first {
                 None => {
                     let id_list_bytes = if identical > 1 {
@@ -1150,7 +1262,7 @@ impl World<'_> {
                     for i in 0..identical {
                         if i > 0 {
                             b.set_position(item_start)?;
-                            item = self.load_item(b, world_version)?;
+                            item = self.load_item_depth(b, world_version,depth,strict_keys)?;
                         }
                         if let Some(it) = item {
                             items.push(it);

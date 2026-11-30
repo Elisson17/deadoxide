@@ -122,6 +122,30 @@ impl BodyPart {
         self.generate_bleeding_with_rand(rand, injury_severity);
     }
 
+    /// zombie.characters.BodyDamage.BodyPart.generateDeepWound, without a glass shard.
+    pub fn generate_deep_wound<R: JavaRandom>(
+        &mut self, rand: &mut RandAbstract<R>, fast_healer: bool,
+        slow_healer: bool, injury_severity: i32,
+    ) {
+        let mut time = rand.next_float(15.0, 20.0);
+        if fast_healer { time = rand.next_float(11.0, 15.0); }
+        else if slow_healer { time = rand.next_float(20.0, 32.0); }
+        self.deep_wound_time = injury_time(time, injury_severity);
+        self.set_deep_wounded(true);
+        self.generate_bleeding_with_rand(rand, injury_severity);
+    }
+
+    /// zombie.characters.BodyDamage.BodyPart.generateFractureNew, with
+    /// boneFracture enabled. The caller accounts for the new-fracture sound draw.
+    pub fn generate_fracture_new(
+        &mut self, mut time: f32, fast_healer: bool,
+        slow_healer: bool, injury_severity: i32,
+    ) {
+        if fast_healer { time *= 0.6; }
+        else if slow_healer { time *= 1.8; }
+        self.fracture_time = injury_time(time, injury_severity);
+    }
+
     /// BodyPart.setCut(true, true), the non-zombie-infectious foot injury path.
     pub fn set_foot_cut<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
         fast_healer: bool, slow_healer: bool, injury_severity: i32) {

@@ -6,6 +6,8 @@ use super::fluid::FluidContainer;
 use super::item::{ItemId, Kind, LiveItem, ToolHead};
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::population::{clothing_item::ClothingItem, outfit_rng::OutfitRng};
+use crate::zombie::util::pz_xml_util::parse_xml;
 use crate::zombie::game_time::GameTime;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::{
@@ -14,6 +16,26 @@ use crate::zombie::inventory::item_picker_roll::{
 use crate::zombie::sandbox_options::SandboxOptions;
 use crate::zombie::scripting::item::{Item, Value};
 use crate::zombie::scripting::script_manager::{BucketIndex, ScriptManager};
+
+/// Implicit Attributes script for the two stock origin-bearing key types.
+pub fn key_origin_attributes(script:&Item)->Result<Option<Vec<(u8,i32)>>,String>{
+    if !script.has_components(){return Ok(None);}
+    if !matches!(script.full_name().as_str(),"Base.Key1"|"Base.CarKey") || !script.components.is_empty(){
+        return Err(unported(format!("key components ({})",script.full_name())));
+    }
+    let mut values=Vec::new();
+    for (key,value) in script.attribute_params(){
+        let id=match key {"originx"=>5,"originy"=>6,"originz"=>7,_=>return Err(unported(format!("key attribute {key}")))};
+        let n=crate::java::parse_int(crate::java::trim(value)).unwrap_or(0);
+        if let Some(entry)=values.iter_mut().find(|entry:&&mut (u8,i32)|entry.0==id){entry.1=n;}else{values.push((id,n));}
+    }
+    if values.len()!=3{return Err(unported("incomplete key origin script"));}
+    // AttributesScript.createTemplateContainer iterates its Java HashMap.
+    // The stock generated key scripts spell the Z member "originZ".
+    let names:Vec<_>=values.iter().map(|(id,_)|match id{5=>"OriginX",6=>"OriginY",_=>"originZ"}).collect();
+    let order=crate::java::hash_map_order(&names);
+    Ok(Some(order.into_iter().map(|i|values[i]).collect()))
+}
 
 /// The only component-bearing weapon admitted here is the original Hammer
 /// with implicit HeadCondition attributes. Explicit component blocks and
@@ -195,7 +217,8 @@ impl<'a> World<'a> {
         let tool_head = if class == ItemType::Weapon && super::item::is_window_tool(&script.full_name()) {
             window_tool_head(script)?
         } else { None };
-        let fluid = if script.has_components() && tool_head.is_none() {
+        let key_origin = if class == ItemType::Key { key_origin_attributes(script)? } else { None };
+        let fluid = if script.has_components() && tool_head.is_none() && key_origin.is_none() {
             if class != ItemType::Normal {
                 return Err(unported(format!("fluid component class ({})", script.full_name())));
             }
@@ -204,16 +227,51 @@ impl<'a> World<'a> {
         if script_str(script, "luaCreate").is_some() {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
+        let clothing_asset = if class == ItemType::Clothing {
+            Some(self.clean_clothing_asset(script)?)
+        } else { None };
         let mut item = LiveItem::instance(si, script, class)?;
+        match &mut item.kind {
+            Kind::Key{key_id,padlock:true,..}=>*key_id=self.rand.next(10_000_000),
+            Kind::KeyRing{container,..}=>{
+                *container=Some(self.new_container(&script.name,crate::zombie::inventory::item_picker_roll::script_weight_capacity(script).1));
+            }
+            _=>{}
+        }
+        if let Kind::Clothing(data) = &mut item.kind {
+            // Clothing constructor: these three Rand draws occur even though
+            // synchWithVisual replaces the constructor's random color.
+            for _ in 0..3 { self.rand.next(255); }
+            data.last_wetness_update = self.game_time.get_world_age_hours() as f32;
+            data.asset = clothing_asset.ok_or("missing clothing asset")?;
+        }
         // AttributeContainer.readFromScript copies the template before OutfitRNG.
         item.tool_head = tool_head;
+        item.key_script_info=key_origin.as_ref().map(|_|script.full_name());
+        item.key_origin = key_origin;
         // GameEntityFactory.CreateInventoryItemEntity precedes OutfitRNG.
         if let Some(fluid) = fluid {
             item.fluid = Some(FluidContainer::from_script(fluid, &mut self.rand));
         }
         // InstanceItem: `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `item.synchWithVisual()`
-        self.rand.next(i32::MAX);
+        let outfit_seed = self.rand.next(i32::MAX);
         self.synch_with_visual(&mut item, script)?;
+        if let Kind::Clothing(data) = &mut item.kind {
+            // ItemVisual.pickUninitializedValues: hue, tint, base texture,
+            // texture choice, decal in that order. The admitted assets
+            // have fixed white tint, no random hue or decals.
+            let mut outfit = OutfitRng::default();
+            outfit.set_seed(i64::from(outfit_seed));
+            data.visual.full_type = item.full_type.clone();
+            data.visual.clothing_item_name = data.asset.mame.clone().ok_or("missing clothing asset name")?;
+            data.visual.hue = 0.0;
+            data.visual.tint = Some([255; 3]);
+            data.visual.base_texture = if data.asset.base_textures.is_empty() { -1 }
+                else { outfit.next(data.asset.base_textures.len() as i32) };
+            data.visual.texture_choice = if data.asset.texture_choices.is_empty() { -1 }
+                else { outfit.next(data.asset.texture_choices.len() as i32) };
+            item.col = [item.color_red, item.color_green, item.color_blue, 1.0];
+        }
         // InstanceItem: `item.setRegistry_id(this)`, then `initialiseItem()` on the game's own threads (this one, as the
         // probe runs on the server's main thread): `setInitialised(true)`; the script's `OnCreate` is a Lua call, refused above
         item.registry_id = self.scripts.registry_id(&item.full_type);
@@ -247,6 +305,36 @@ impl<'a> World<'a> {
             self.set_current_uses(id, uses);
         }
         Ok(Some(id))
+    }
+
+    /// Scope only the installed static clean glasses. Load the actual
+    /// named asset, never invent a model, texture, or visual on failure.
+    fn clean_clothing_asset(&self, script: &Item) -> Result<ClothingItem, String> {
+        if !super::item::is_clean_clothing(&script.full_name())
+            || script.has_components()
+            || script_complex(script, "palettes").is_some()
+            || script_complex(script, "bloodclothingtype").is_some()
+        {
+            return Err(unported(format!("non-clean clothing factory ({})", script.full_name())));
+        }
+        let name = script_str(script, "clothingItem").ok_or("missing ClothingItem script asset")?;
+        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return Err(unported("non-ordinary clothing asset path"));
+        }
+        let root = self.scripts.manager.game_root.as_ref().ok_or("not ported: clothing asset root unavailable")?;
+        let path = root.join("media/clothing/clothingItems").join(format!("{name}.xml"));
+        let xml = parse_xml(&path)?;
+        let mut asset = ClothingItem::from_xml(&xml)?;
+        if !asset.is_static || !asset.has_model() || asset.allow_random_hue || asset.allow_random_tint
+            || asset.decal_group.as_deref().is_some_and(|v| !v.trim().is_empty())
+            || !asset.masks.is_empty() || !asset.spawn_with.is_empty()
+            || asset.attach_bone.as_deref().is_none_or(|v| v.trim().is_empty())
+            || (asset.base_textures.is_empty() && asset.texture_choices.is_empty())
+        {
+            return Err(unported(format!("non-clean clothing asset ({name})")));
+        }
+        asset.mame = Some(name.to_owned());
+        Ok(asset)
     }
 
     /// ISMoveableSpriteProps.instanceItem for the validated ordinary glass
@@ -417,6 +505,11 @@ impl<'a> World<'a> {
     /// InventoryItem.getWeight and the Food override.
     pub fn weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
+        if let Kind::Clothing(data) = &it.kind {
+            let weight = self.actual_weight(id);
+            let wet = if data.weight_wet <= 0.0 { weight * 1.25 } else { data.weight_wet };
+            return weight + (wet - weight) * (data.wetness / 100.0);
+        }
         if matches!(it.kind, Kind::Food(_)) && it.replace_on_use.is_some() {
             return self.actual_weight(id);
         }
@@ -426,6 +519,7 @@ impl<'a> World<'a> {
     /// InventoryItem.getContentsWeight: the rounds it holds, or fluid amount.
     pub fn contents_weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
+        if let Kind::KeyRing{container:Some(c),..}=it.kind{return self.container_contents_weight(c);}
         if let Some(key) = &it.ammo_item {
             if let Some(si) = self.scripts.find_item(key) {
                 return script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
@@ -444,7 +538,84 @@ impl<'a> World<'a> {
 
     /// InventoryItem.getEquippedWeight
     pub fn equipped_weight(&self, id: ItemId) -> f32 {
+        if let Kind::KeyRing{weight_reduction,..}=self.items[id].kind {
+            return self.actual_weight(id)*self.equipped_multiplier + self.contents_weight(id)*(1.0-weight_reduction as f32/100.0);
+        }
         (self.actual_weight(id) + self.contents_weight(id)) * self.equipped_multiplier
+    }
+}
+
+#[cfg(test)]
+mod clothing_tests {
+    use super::*;
+    use crate::zombie::scripting::script_manager::ScriptModule;
+
+    #[test]
+    fn clothing_factory_requires_asset_and_does_not_admit_unimplemented_classes() {
+        let mut manager = ScriptManager::default();
+        manager.module_list.push(ScriptModule { name: "Base".into(), ..Default::default() });
+        for name in ["Glasses_Aviators", "UnimplementedShirt"] {
+            let mut script = Item::new("Base", name);
+            script.unported.push(("itemtype".into(), "base:clothing".into()));
+            script.unported.push(("bodylocation".into(), "base:eyes".into()));
+            script.set("clothingItem", Value::Str(Some(name.into())));
+            manager.item_parse_order.push(script.full_name());
+            manager.items.push(script);
+        }
+        let scripts = Scripts::new(&manager);
+        let mut w = World::new(&scripts, SandboxOptions::default(), 0.3, 42);
+        assert!(w.create_item("Base.Glasses_Aviators").is_err());
+        assert!(w.create_item("Base.UnimplementedShirt").is_err());
+        assert!(w.items.is_empty());
+        assert_eq!(w.rand.id(), 0);
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 scripts and clothing assets"]
+    fn installed_clean_glasses_factory_has_real_visual_and_exact_constructor_draws() {
+        let root = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let manager = ScriptManager::load(&root).unwrap();
+        let scripts = Scripts::new(&manager);
+        let mut world = World::new(&scripts, SandboxOptions::default(), 0.3, 42);
+        let mut oracle_rand = RandAbstract::new(Random::new(42));
+        for (name, texture, fall) in [
+            ("Glasses_Aviators", "aviatorglasses", 50),
+            ("Glasses", "reflectiveglasses", 20),
+            ("Glasses_Sun", "aviatorglasses", 50),
+        ] {
+            let full_type = format!("Base.{name}");
+            for _ in 0..3 { oracle_rand.next(255); }
+            oracle_rand.next(i32::MAX);
+            let java_id = oracle_rand.next(2_146_250_223).wrapping_add(1_233_423);
+            let id = world.create_item(&full_type).unwrap().unwrap();
+            let item = &world.items[id];
+            assert_eq!(item.class_name(), "Clothing");
+            assert_eq!(item.category(), "Clothing");
+            assert_eq!(item.id, java_id);
+            assert_eq!(world.rand.id(), oracle_rand.id());
+            assert_eq!(item.condition, item.condition_max);
+            assert_eq!(item.col, [1.0; 4]);
+            let clothing = item.clothing().unwrap();
+            assert_eq!(clothing.body_location.to_string(), "base:eyes");
+            assert_eq!(clothing.chance_to_fall, fall);
+            assert_eq!(clothing.wetness, 0.0);
+            assert_eq!(clothing.blood_level, 0.0);
+            assert_eq!(clothing.dirtiness, 0.0);
+            assert_eq!(clothing.asset.attach_bone.as_deref(), Some("Bip01_Head"));
+            assert_eq!(clothing.asset.texture_choices, [texture]);
+            let visual = item.visual().unwrap();
+            assert_eq!(visual.full_type, full_type);
+            assert_eq!(visual.clothing_item_name, name);
+            assert_eq!(visual.base_texture, -1);
+            assert_eq!(visual.texture_choice, 0);
+            assert_eq!(visual.tint, Some([255; 3]));
+            assert_eq!(visual.hue, 0.0);
+            assert!(visual.holes.is_none() && visual.blood.is_none() && visual.dirt.is_none());
+            assert_eq!(world.actual_weight(id), 0.1);
+            assert_eq!(world.weight(id), 0.1);
+            assert_eq!(world.equipped_weight(id), 0.1_f32 * 0.3);
+        }
+        assert_eq!(world.rand.next(1000000), oracle_rand.next(1000000));
     }
 }
 

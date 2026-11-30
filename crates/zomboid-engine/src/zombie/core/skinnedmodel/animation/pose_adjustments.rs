@@ -83,7 +83,7 @@ fn model_chain(
     }
     Ok(result)
 }
-fn prs(m: &Matrix4f) -> BonePose {
+pub(in crate::zombie::core::skinnedmodel::animation) fn prs(m: &Matrix4f) -> BonePose {
     let mut rotation = Quaternion::new();
     rotation.set_from_matrix(m);
     BonePose {
@@ -92,7 +92,7 @@ fn prs(m: &Matrix4f) -> BonePose {
         scale: Vector3f::of(1., 1., 1.),
     }
 }
-fn axis_angle(axis: Vector3f, angle: f32) -> Quaternion {
+pub(super) fn axis_angle(axis: Vector3f, angle: f32) -> Quaternion {
     let n = axis.length();
     let s = (crate::java_fdlibm::sin(0.5 * f64::from(angle)) / f64::from(n)) as f32;
     Quaternion::of(
@@ -135,7 +135,7 @@ fn transform_q(mut q: Quaternion, p: Vector3f) -> Result<Vector3f, String> {
         (s2 - v2) * p.z + 2. * s * c.z + 2. * v.z * d,
     ))
 }
-fn rotation_matrix(mut q: Quaternion) -> Matrix4f {
+pub(super) fn rotation_matrix(mut q: Quaternion) -> Matrix4f {
     // HelperFunctions.CreateFromQuaternion, not CreateFromQuaternionPositionScale.
     let n = q.length_squared();
     if (n > 0. && n < 0.99999) || n > 1.00001 {

@@ -1113,7 +1113,8 @@ impl IsoGridSquare {
     pub fn has_blocked_door(&self, north: bool) -> bool {
         self.objects
             .iter()
-            .any(|o| matches!(&o.kind, ObjectKind::IsoDoor(d) if d.north == north && !d.open))
+            .any(|o| match &o.kind {ObjectKind::IsoDoor(d)=>d.north==north&&!d.open,
+                ObjectKind::IsoThumpable(t)=>t.is_door&&t.north==north&&!t.open,_=>false})
     }
 
     /// zombie.iso.IsoGridSquare.isBlockedTo: wall, closed window, closed door or the top of a staircase between the squares.
@@ -1126,13 +1127,20 @@ impl IsoGridSquare {
     }
 
     /// zombie.iso.IsoGridSquare.getSpecialWall: the window, closed door or window frame standing on this square's
-    /// north (`north`) or west edge. Player-built objects (IsoThumpable) are not modelled yet.
-    pub fn get_special_wall(&self, north: bool) -> Option<usize> {
+    /// north (`north`) or west edge. Player-built objects retain their original class flags.
+    pub fn get_special_wall(&self, sm:&IsoSpriteManager,alias:&TilePropertyAliasMap,north: bool) -> Option<usize> {
         for (i, o) in self.objects.iter().enumerate().rev() {
             if !o.special {
                 continue;
             }
             match &o.kind {
+                ObjectKind::IsoThumpable(t) => {
+                    let window=o.has_property(sm,F::WindowN)||o.has_property(sm,F::WindowW);
+                    if !t.is_stairs && (t.is_thumpable||window||t.is_door)
+                        && !(t.is_door&&t.open) && !t.block_all_the_square && !t.is_corner
+                        && !(t.can_pass_through && o.save.as_ref().is_some_and(|s|!s.containers.is_empty()) && o.has_property_str(sm,alias,pt::IS_HIGH))
+                        && north==t.north {return Some(i);}
+                }
                 ObjectKind::IsoWindow(w) if w.north == north => return Some(i),
                 ObjectKind::IsoDoor(d) if d.north == north && !d.open => return Some(i),
                 _ => {}
@@ -1146,123 +1154,105 @@ impl IsoGridSquare {
         None
     }
 
-    /// zombie.iso.IsoGridSquare.testCollideSpecialObjects (IsoGridSquare): the door, window or window frame that stops
-    /// a move from this square to the adjacent `next`, if any. `getSpecialSolid` (player-built and moved furniture) is
-    /// always empty in a freshly loaded world and not modelled.
+    /// getSpecialSolid: the saved movedThumpable flag is independent of sprite
+    /// solidity and of membership in specialObjects. IsoThumpable whole-square
+    /// collision is checked first; ordinary authored furniture is not promoted.
+    pub fn get_special_solid<G: GetSquare>(&self, sm:&IsoSpriteManager,g: &G) -> Option<usize> {
+        let exempt = |sq: &IsoGridSquare, north: bool| {
+            sq.hoppable_edges & (if north { 1 } else { 2 }) != 0
+                || sq.objects.iter().any(|o| match &o.kind {
+                    ObjectKind::IsoWindow(w) => o.special && w.north == north,
+                    ObjectKind::IsoWindowFrame { north: n } => *n == north,
+                    ObjectKind::IsoThumpable(t)=>o.special&&t.north==north&&((if t.is_door && !t.open && t.closed_sprite.is_some(){t.closed_sprite.is_some_and(|r|{let p=&sm.sprite(r).properties;p.has(F::HoppableN)||p.has(F::HoppableW)})}else{t.is_hoppable||o.has_property(sm,F::HoppableN)||o.has_property(sm,F::HoppableW)})||o.has_property(sm,F::WindowN)||o.has_property(sm,F::WindowW)),
+                    _ => false,
+                })
+        };
+        let adjacent=exempt(self, true) || exempt(self, false)
+            || g.get_grid_square(self.x+1,self.y,self.z).is_some_and(|s| exempt(s,false))
+            || g.get_grid_square(self.x,self.y+1,self.z).is_some_and(|s| exempt(s,true));
+        if let Some((index,o))=self.objects.iter().enumerate().find(|(_,o)|o.special&&matches!(&o.kind,
+            ObjectKind::IsoThumpable(t) if !t.is_stairs&&t.is_thumpable&&t.block_all_the_square)){
+            return (!o.has_property(sm,F::solidtrans)||!adjacent).then_some(index);
+        }
+        if adjacent{return None;}
+        self.objects.iter().position(|o|o.save.as_ref().is_some_and(|s|s.moved_thumpable))
+    }
+
+    /// Original testCollideSpecialObjects ordering, including intermediate
+    /// special solids on diagonals and the static edge checks before solids.
     pub fn test_collide_special_objects<G: GetSquare>(
         &self,
+        sm:&IsoSpriteManager,
         alias: &TilePropertyAliasMap,
         next: Option<&IsoGridSquare>,
         g: &G,
     ) -> Option<ObjectAt> {
         let next = next?;
-        if std::ptr::eq(next, self) {
-            return None;
-        }
-        let wall = |sq: &IsoGridSquare, north: bool| sq.get_special_wall(north).map(|i| sq.at(i));
+        if std::ptr::eq(next, self) { return None; }
+        let wall = |sq: &IsoGridSquare, north: bool| sq.get_special_wall(sm,alias,north).map(|i| sq.at(i));
+        let solid = |sq: &IsoGridSquare| sq.get_special_solid(sm,g).map(|i| sq.at(i));
         let get = |x: i32, y: i32| g.get_grid_square(x, y, self.z);
+        let clear = |sq: &IsoGridSquare| !self.is_blocked_to(sq,g);
+        let dest = |a: &IsoGridSquare,b: &IsoGridSquare| {
+            if !a.is_blocked_to(next,g) && !b.is_blocked_to(next,g) { solid(next) } else { None }
+        };
         let (dx, dy) = ((next.x - self.x).signum(), (next.y - self.y).signum());
         match (dx, dy) {
-            (-1, 0) => {
-                if next.z == self.z
-                    && (self.has_type(T::stairsTW)
-                        || self.has_sloped_surface_to_level_above(alias, IsoDirections::W))
-                {
-                    return None;
-                }
-                wall(self, false)
+            (-1,0)|(0,-1)|(1,0)|(0,1) => {
+                let north = dx==0;
+                if (dx<0 || dy<0) && next.z==self.z &&
+                    (self.has_type(if north {T::stairsTN} else {T::stairsTW}) ||
+                    self.has_sloped_surface_to_level_above(alias,if north {IsoDirections::N} else {IsoDirections::W}))
+                { return None; }
+                wall(if dx<0 || dy<0 {self} else {next},north)
+                    .or_else(|| if clear(next) {solid(next)} else {None})
             }
-            (0, -1) => {
-                if next.z == self.z
-                    && (self.has_type(T::stairsTN)
-                        || self.has_sloped_surface_to_level_above(alias, IsoDirections::N))
-                {
-                    return None;
-                }
-                wall(self, true)
+            (-1,-1) => {
+                if let Some(o)=wall(self,true).or_else(||wall(self,false)) {return Some(o);}
+                let a=get(self.x,self.y-1).filter(|s|clear(s));
+                let b=get(self.x-1,self.y).filter(|s|clear(s));
+                if let Some(o)=a.and_then(|s|solid(s).or_else(||wall(s,false))) {return Some(o);}
+                if let Some(o)=b.and_then(|s|solid(s).or_else(||wall(s,true))) {return Some(o);}
+                dest(a?,b?)
             }
-            (1, 0) => wall(next, false),
-            (0, 1) => wall(next, true),
-            (-1, -1) => {
-                if let Some(o) = wall(self, true).or_else(|| wall(self, false)) {
-                    return Some(o);
-                }
-                if let Some(a) = get(self.x, self.y - 1).filter(|a| !self.is_blocked_to(a, g)) {
-                    if let Some(o) = wall(a, false) {
-                        return Some(o);
-                    }
-                }
-                if let Some(b) = get(self.x - 1, self.y).filter(|b| !self.is_blocked_to(b, g)) {
-                    if let Some(o) = wall(b, true) {
-                        return Some(o);
-                    }
-                }
-                None
+            (1,-1) => {
+                if let Some(o)=wall(self,true) {return Some(o);}
+                let a=get(self.x,self.y-1).filter(|s|clear(s));
+                if let Some(o)=a.and_then(solid) {return Some(o);}
+                let b=get(self.x+1,self.y);
+                if let Some(o)=b.and_then(|s|wall(s,false)) {return Some(o);}
+                let b=b.filter(|s|clear(s));
+                if let Some(o)=b.and_then(|s|solid(s).or_else(||wall(s,true))) {return Some(o);}
+                let (a,b)=(a?,b?);
+                wall(next,false).or_else(||dest(a,b))
             }
-            (1, -1) => {
-                if let Some(o) = wall(self, true) {
-                    return Some(o);
-                }
-                let a = get(self.x, self.y - 1);
-                let b = get(self.x + 1, self.y);
-                if let Some(b) = b {
-                    if let Some(o) = wall(b, false) {
-                        return Some(o);
-                    }
-                    if !self.is_blocked_to(b, g) {
-                        if let Some(o) = wall(b, true) {
-                            return Some(o);
-                        }
-                    }
-                }
-                match (a, b) {
-                    (Some(a), Some(b))
-                        if !self.is_blocked_to(a, g) && !self.is_blocked_to(b, g) =>
-                    {
-                        wall(next, false)
-                    }
-                    _ => None,
-                }
+            (1,1) => {
+                let a=get(self.x,self.y+1);
+                if let Some(o)=a.and_then(|s|wall(s,true)) {return Some(o);}
+                let a=a.filter(|s|clear(s));
+                if let Some(o)=a.and_then(solid) {return Some(o);}
+                let b=get(self.x+1,self.y);
+                if let Some(o)=b.and_then(|s|wall(s,false)) {return Some(o);}
+                let b=b.filter(|s|clear(s));
+                if let Some(o)=b.and_then(solid) {return Some(o);}
+                let (a,b)=(a?,b?);
+                wall(next,false).or_else(||wall(next,true)).or_else(||dest(a,b))
             }
-            (1, 1) => {
-                let a = get(self.x, self.y + 1);
-                let b = get(self.x + 1, self.y);
-                if let Some(o) = a.and_then(|a| wall(a, true)) {
-                    return Some(o);
-                }
-                if let Some(o) = b.and_then(|b| wall(b, false)) {
-                    return Some(o);
-                }
-                match (a, b) {
-                    (Some(a), Some(b))
-                        if !self.is_blocked_to(a, g) && !self.is_blocked_to(b, g) =>
-                    {
-                        wall(next, false).or_else(|| wall(next, true))
-                    }
-                    _ => None,
-                }
-            }
-            (-1, 1) => {
-                if let Some(o) = wall(self, false) {
-                    return Some(o);
-                }
-                let a = get(self.x, self.y + 1);
-                let b = get(self.x - 1, self.y);
-                if let Some(o) = a.and_then(|a| wall(a, true)) {
-                    return Some(o);
-                }
-                match (a, b) {
-                    (Some(a), Some(b))
-                        if !self.is_blocked_to(a, g) && !self.is_blocked_to(b, g) =>
-                    {
-                        wall(next, true)
-                    }
-                    _ => None,
-                }
+            (-1,1) => {
+                if let Some(o)=wall(self,false) {return Some(o);}
+                let a=get(self.x,self.y+1);
+                if let Some(o)=a.and_then(|s|wall(s,true)) {return Some(o);}
+                let a=a.filter(|s|clear(s));
+                if let Some(o)=a.and_then(solid) {return Some(o);}
+                let b=get(self.x-1,self.y).filter(|s|clear(s));
+                if let Some(o)=b.and_then(solid) {return Some(o);}
+                let (a,b)=(a?,b?);
+                wall(next,true).or_else(||dest(a,b))
             }
             _ => None,
         }
     }
+
 }
 
 /// zombie.iso.LosUtil.TestResults
@@ -1314,6 +1304,11 @@ impl IsoGridSquare {
             }
         };
         match &o.kind {
+            ObjectKind::IsoThumpable(t)=>{
+                if t.can_pass_through||!crosses(if t.open{!t.north}else{t.north}){VisionResult::NoEffect}
+                else if o.has_property_str(sm,alias,pt::DOOR_TRANS)||o.has_property(sm,F::WindowN)||o.has_property(sm,F::WindowW){VisionResult::Unblocked}
+                else{VisionResult::Blocked}
+            }
             ObjectKind::IsoDoor(d) => {
                 let trans = d.open
                     || o.sprite
@@ -1478,6 +1473,9 @@ impl IsoGridSquare {
                             (VisionResult::Unblocked, ObjectKind::IsoWindow(_)) => {
                                 ret = TestResults::ClearThroughWindow
                             }
+                            (VisionResult::Unblocked,ObjectKind::IsoThumpable(t)) if t.is_door=>ret=TestResults::ClearThroughOpenDoor,
+                            (VisionResult::Blocked,ObjectKind::IsoThumpable(t)) if (t.is_door&&!ignore_doors)
+                                || o.has_property(sm,F::WindowN)||o.has_property(sm,F::WindowW)=>return TestResults::Blocked,
                             (VisionResult::Blocked, ObjectKind::IsoDoor(_)) if !ignore_doors => {
                                 return TestResults::Blocked
                             }
@@ -1815,5 +1813,113 @@ impl IsoGridSquare {
         g: &'a G,
     ) -> Option<&'a IsoGridSquare> {
         g.get_grid_square(self.x + d.dx(), self.y + d.dy(), self.z)
+    }
+}
+
+#[cfg(test)]
+mod moved_special_solid_tests {
+    use super::*;
+    use super::super::chunk_save::ObjectSave;
+    use std::collections::HashMap;
+
+    struct Grid(HashMap<(i32,i32,i32),IsoGridSquare>);
+    impl GetSquare for Grid {
+        fn get_grid_square(&self,x:i32,y:i32,z:i32)->Option<&IsoGridSquare> {
+            self.0.get(&(x,y,z))
+        }
+    }
+    fn fixture()->Grid {
+        let mut squares=HashMap::new();
+        for x in -2..=2 {
+            for y in -2..=2 {
+                squares.insert((x,y,0),IsoGridSquare::new(x,y,0));
+            }
+        }
+        Grid(squares)
+    }
+    fn furniture(g:&mut Grid,x:i32,y:i32,moved:bool) {
+        let mut o=IsoObject::new(ObjectKind::IsoObject,None);
+        if moved {
+            o.save=Some(Box::new(ObjectSave {moved_thumpable:true,..Default::default()}));
+        }
+        g.0.get_mut(&(x,y,0)).unwrap().objects.push(o);
+    }
+    fn hit(g:&Grid,x:i32,y:i32)->Option<ObjectAt> {
+        g.get_grid_square(0,0,0).unwrap().test_collide_special_objects(
+            &IsoSpriteManager::default(),&TilePropertyAliasMap::default(),g.get_grid_square(x,y,0),g)
+    }
+
+    #[test]
+    fn built_thumpable_wall_and_whole_square_are_distinct(){
+        use super::super::iso_object::IsoThumpable;
+        let mut g=fixture();
+        let mut o=IsoObject::new(ObjectKind::IsoThumpable(Box::new(IsoThumpable{
+            is_thumpable:true,block_all_the_square:true,..Default::default()
+        })),None);
+        o.special=true;
+        g.0.get_mut(&(1,0,0)).unwrap().objects.push(o);
+        assert_eq!(hit(&g,1,0),Some((1,0,0,0)));
+        g.0.get_mut(&(1,0,0)).unwrap().hoppable_edges=2;
+        // Unlike solidtrans and moved furniture, a whole-square solid
+        // thumpable is not exempt just because a window is adjacent.
+        assert_eq!(hit(&g,1,0),Some((1,0,0,0)));
+        let ObjectKind::IsoThumpable(t)=&mut g.0.get_mut(&(1,0,0)).unwrap().objects[0].kind else{unreachable!()};
+        t.block_all_the_square=false;t.is_door=true;t.north=false;
+        assert_eq!(hit(&g,1,0),Some((1,0,0,0)));
+        let ObjectKind::IsoThumpable(t)=&mut g.0.get_mut(&(1,0,0)).unwrap().objects[0].kind else{unreachable!()};
+        t.open=true;
+        assert_eq!(hit(&g,1,0),None);
+    }
+
+    #[test]
+    fn moved_furniture_blocks_all_eight_directions_but_authored_does_not() {
+        for x in -1..=1 {
+            for y in -1..=1 {
+                if x==0 && y==0 {continue;}
+                let mut g=fixture();
+                furniture(&mut g,x,y,false);
+                assert_eq!(hit(&g,x,y),None);
+                furniture(&mut g,x,y,true);
+                assert_eq!(hit(&g,x,y),Some((x,y,0,1)));
+            }
+        }
+    }
+
+    #[test]
+    fn diagonal_prefers_vertical_intermediate_then_horizontal_then_destination() {
+        for x in [-1,1] {
+            for y in [-1,1] {
+                let mut g=fixture();
+                furniture(&mut g,x,y,true);
+                furniture(&mut g,x,0,true);
+                furniture(&mut g,0,y,true);
+                assert_eq!(hit(&g,x,y),Some((0,y,0,0)));
+                g.0.get_mut(&(0,y,0)).unwrap().objects.clear();
+                assert_eq!(hit(&g,x,y),Some((x,0,0,0)));
+                g.0.get_mut(&(x,0,0)).unwrap().objects.clear();
+                assert_eq!(hit(&g,x,y),Some((x,y,0,0)));
+            }
+        }
+    }
+
+    #[test]
+    fn moved_furniture_exempt_at_each_adjacent_hoppable_edge() {
+        for (x,y,edge) in [(1,0,1),(1,0,2),(2,0,2),(1,1,1)] {
+            let mut g=fixture();
+            furniture(&mut g,1,0,true);
+            g.0.get_mut(&(x,y,0)).unwrap().hoppable_edges=edge;
+            assert_eq!(hit(&g,1,0),None);
+        }
+    }
+
+    #[test]
+    fn moved_furniture_exempt_at_adjacent_open_window() {
+        let mut g=fixture();
+        furniture(&mut g,1,0,true);
+        let mut window=IsoObject::new(ObjectKind::IsoWindow(
+            super::super::iso_object::IsoWindow {north:false,open:true,..Default::default()}),None);
+        window.special=true;
+        g.0.get_mut(&(2,0,0)).unwrap().objects.push(window);
+        assert_eq!(hit(&g,1,0),None);
     }
 }

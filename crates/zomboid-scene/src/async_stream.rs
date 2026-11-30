@@ -12,7 +12,7 @@
 use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 
@@ -31,7 +31,18 @@ enum Command {
 
 pub enum Completion {
     Prepared(StreamSnapshot),
+    /// Acknowledged after any changed snapshot, or immediately for a denial.
+    DoorResult { target: DoorTarget, result: Result<bool,String> },
+    WindowResult { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation, result: Result<(),String> },
     Failed(String),
+}
+
+// Bound the expensive prepared snapshots, not authoritative mutations or
+// atlas deltas. The worker may hold one more completion while publishing.
+const COMPLETION_BACKLOG: usize = 4;
+
+fn poll_budget(ready: usize, width: usize) -> usize {
+    if ready == 0 { 0 } else { (1 + ready.saturating_mul(3) / width).min(ready) }
 }
 
 /// Native WorldStreamer: one worker owns its isolated loading context for its lifetime.
@@ -55,9 +66,9 @@ impl AsyncWorldStreamer {
     ) -> Result<Self, String> {
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
         let (sender, request_rx) = mpsc::channel();
-        // Java WorldStreamer uses a completion queue separate from its job queue.
-        // Never stall WorldGen because the renderer has not polled this frame.
-        let (completion_tx, receiver) = mpsc::channel();
+        // Keep FIFO authoritative results, but stop the worker at publish
+        // when the foreground cannot incorporate them quickly enough.
+        let (completion_tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
         thread::Builder::new().name("World Streamer".to_owned())
             .spawn(move || run_worker(root, save, player, radius, persist_worldgen,
                 request_rx, completion_tx))
@@ -142,7 +153,9 @@ impl AsyncWorldStreamer {
     /// the main thread consumes a queue-sized budget of completed jobs per frame.
     /// Preserve FIFO order for stateful WorldGen/atlas deltas.
     pub fn poll(&mut self) -> Vec<Completion> {
-        loop {
+        // Do not drain an arbitrarily replenished channel into an unbounded
+        // local queue. The renderer also gates polls while it owns a batch.
+        while self.pending.len() < COMPLETION_BACKLOG {
             match self.receiver.try_recv() {
                 Ok(value) => self.pending.push_back(value),
                 Err(TryRecvError::Empty) => break,
@@ -157,14 +170,14 @@ impl AsyncWorldStreamer {
         }
         if self.pending.is_empty() { return Vec::new(); }
         let width = (2 * self.last_requested.radius + 1) as usize;
-        let budget = (1 + self.pending.len().saturating_mul(3) / width).min(self.pending.len());
+        let budget = poll_budget(self.pending.len(), width);
         self.pending.drain(..budget).collect()
     }
 
 }
 
 fn publish(scene: &mut Scene, cache: &mut StreamSnapshotCache,
-           tx: &Sender<Completion>, report: StreamReport,
+           tx: &SyncSender<Completion>, report: StreamReport,
            include_atlas: bool) -> bool {
     let start = std::time::Instant::now();
     let response = scene.stream_snapshot(cache, report, include_atlas)
@@ -176,7 +189,7 @@ fn publish(scene: &mut Scene, cache: &mut StreamSnapshotCache,
 }
 
 fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
-                  command: Command, tx: &Sender<Completion>,
+                  command: Command, tx: &SyncSender<Completion>,
                   target: &mut Option<(f32, f32)>,
                   previous: &mut (f32, f32),
                   priority: &mut Option<(i32, i32)>) -> bool {
@@ -195,10 +208,9 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
             } else { true }
         }
         Command::DoorTarget { target } => {
-            match scene.toggle_door_target_unrebuilt(target) {
-                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("door mutation: {e}"))).is_ok(),
-            }
+            let result=scene.toggle_door_target_unrebuilt(target);
+            if matches!(result,Ok(true)) && !publish(scene,cache,tx,StreamReport::default(),false){return false;}
+            tx.send(Completion::DoorResult{target,result}).is_ok()
         }
         Command::Window { target } => {
             match scene.toggle_window_unrebuilt(target) {
@@ -207,10 +219,9 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
             }
         }
         Command::WindowMutation { target,mutation } => {
-            match scene.mutate_window_unrebuilt(target,mutation) {
-                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("window event mutation: {e}"))).is_ok(),
-            }
+            let result=scene.mutate_window_unrebuilt(target,mutation);
+            if result.is_ok() && !publish(scene,cache,tx,StreamReport::default(),false){return false;}
+            tx.send(Completion::WindowResult{target,mutation,result}).is_ok()
         }
         Command::BreakWindowLock { target } => {
             match scene.break_window_lock_unrebuilt(target) {
@@ -236,7 +247,7 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
 fn run_worker(
     root: PathBuf, save: Option<PathBuf>, player: (f32, f32),
     radius: i32, persist_worldgen: bool,
-    requests: Receiver<Command>, completions: Sender<Completion>,
+    requests: Receiver<Command>, completions: SyncSender<Completion>,
 ) {
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
@@ -301,17 +312,46 @@ fn run_worker(
 
 #[cfg(test)]
 mod scheduling_tests {
+    use super::*;
     #[test]
     fn java_update_internal_ready_queue_formula() {
         // zombie.iso.IsoChunkMap.updateInternal: if (count != 0)
         // count = 1 + count * 3 / chunkGridWidth.
-        let java_budget = |ready: usize, width: usize| {
-            if ready == 0 { 0 } else { (1 + ready * 3 / width).min(ready) }
+        assert_eq!(poll_budget(0, 9), 0);
+        assert_eq!(poll_budget(1, 9), 1);
+        assert_eq!(poll_budget(9, 9), 4);
+        assert_eq!(poll_budget(18, 9), 7);
+        assert_eq!(poll_budget(25, 5), 16);
+    }
+
+    #[test]
+    fn bounded_backlog_preserves_fifo_and_poll_quota() {
+        let (sender, _requests) = mpsc::channel();
+        let (tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
+        let mut streamer = AsyncWorldStreamer {
+            sender, receiver, last_requested: ChunkWindow::for_player(0.0,0.0,4).unwrap(),
+            last_position: (0.0,0.0), last_urgent: None, pending: VecDeque::new(),
         };
-        assert_eq!(java_budget(0, 9), 0);
-        assert_eq!(java_budget(1, 9), 1);
-        assert_eq!(java_budget(9, 9), 4);
-        assert_eq!(java_budget(18, 9), 7);
-        assert_eq!(java_budget(25, 5), 16);
+        for n in 0..COMPLETION_BACKLOG {
+            tx.try_send(Completion::Failed(n.to_string())).ok().unwrap();
+        }
+        assert!(matches!(tx.try_send(Completion::Failed("full".into())),
+            Err(mpsc::TrySendError::Full(_))));
+        let first = streamer.poll();
+        assert_eq!(first.len(), poll_budget(COMPLETION_BACKLOG, 9));
+        assert!(matches!(&first[0], Completion::Failed(s) if s == "0"));
+        assert!(matches!(&first[1], Completion::Failed(s) if s == "1"));
+        for n in COMPLETION_BACKLOG..COMPLETION_BACKLOG * 2 {
+            tx.try_send(Completion::Failed(n.to_string())).ok().unwrap();
+        }
+        let mut received = first;
+        while received.len() < COMPLETION_BACKLOG * 2 {
+            received.extend(streamer.poll());
+            assert!(streamer.pending.len() < COMPLETION_BACKLOG);
+        }
+        for (n, value) in received.into_iter().enumerate() {
+            assert!(matches!(value, Completion::Failed(s) if s == n.to_string()));
+        }
+        assert!(streamer.poll().is_empty());
     }
 }

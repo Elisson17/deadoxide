@@ -40,6 +40,40 @@ pub struct MapMeta {
 }
 
 impl IsoMetaGrid {
+    /// Read only original building key identities for the scene. Do not
+    /// partially apply corrupt metadata or invent missing building keys.
+    pub fn load_building_keys(&mut self,b:&mut ByteBuffer)->Result<usize,String>{
+        if b.get_bytes(4)? != b"META" {return Err("invalid map_meta magic".into());}
+        let version=b.get_int()?;
+        if version<201 {return Err("unsupported map_meta version".into());}
+        let (x1,y1,x2,y2)=(b.get_int()?,b.get_int()?,b.get_int()?,b.get_int()?);
+        let width=i64::from(x2)-i64::from(x1)+1;
+        let height=i64::from(y2)-i64::from(y1)+1;
+        if width<=0||height<=0||width.checked_mul(height).is_none_or(|n|n as u64>b.remaining() as u64/8){
+            return Err("invalid map_meta cell range".into());
+        }
+        let mut keys=Vec::new();
+        for x in x1..=x2 {for y in y1..=y2{
+            let rooms=b.get_int()?;
+            if rooms<0||rooms as usize>b.remaining()/10{return Err("invalid room count".into());}
+            b.get_bytes(rooms as usize*10)?;
+            let count=b.get_int()?;
+            if count<0||count as usize>b.remaining()/23{return Err("invalid building count".into());}
+            for _ in 0..count {
+                let id=b.get_long()?;
+                b.get()?;
+                let key=b.get_int()?;
+                b.get_bytes(10)?;
+                if let Some(def)=self.get_cell_data(x,y).and_then(|c|c.building_by_meta_id.get(&id).copied()){
+                    keys.push((def,key));
+                }
+            }
+        }}
+        let n=keys.len();
+        for (def,key) in keys{self.building_mut(def).key_id=key;}
+        Ok(n)
+    }
+
     /// zombie.iso.IsoMetaGrid.load(ByteBuffer): magic, world version and the saved cell range, then for every cell of
     /// the range (columns first) its rooms (meta id, flags: explored, lights active, done spawn, roof fixed) and
     /// buildings (meta id, alarmed, key id, seen, visited, loot respawn hour, alarm decay from world version 201),
@@ -161,5 +195,38 @@ impl IsoMetaGrid {
             m.unique_rds_spawned.push(read_string(b)?);
         }
         Ok(m)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::java_nio::ByteBufferWriter;
+    use crate::zombie::iso::{building_def::BuildingDef, iso_meta_cell::IsoMetaCell, iso_meta_grid::BuildingRef};
+
+    #[test]
+    fn building_keys_match_cell_and_meta_identity_transactionally() {
+        let mut grid = IsoMetaGrid::default();
+        grid.create_step1(std::path::Path::new("."), &[], (0,0,1,1)).unwrap();
+        for (x, y, id) in [(0,0,42),(0,1,42),(1,0,99)] {
+            let mut cell = IsoMetaCell::new(x,y,Some(0));
+            let r = BuildingRef(grid.building_defs.len() as u32);
+            grid.building_defs.push(BuildingDef { meta_id:id, key_id:-1, ..Default::default() });
+            cell.building_by_meta_id.insert(id,r);
+            grid.set_cell(grid.cell_index(x,y).unwrap(),cell);
+        }
+        let mut w = ByteBufferWriter::new();
+        w.put_bytes(b"META"); w.put_int(249);
+        for n in [0,0,1,1] { w.put_int(n); }
+        for (id,key) in [(42,123),(42,456),(101,789),(42,999)] {
+            w.put_int(0); w.put_int(1);
+            w.put_long(id); w.put(0); w.put_int(key);
+            w.put(0); w.put(0); w.put_int(0); w.put_int(0);
+        }
+        let bytes = w.bytes();
+        assert!(grid.load_building_keys(&mut ByteBuffer::wrap(&bytes[..bytes.len()-1])).is_err());
+        assert!(grid.building_defs.iter().all(|b|b.key_id == -1));
+        assert_eq!(grid.load_building_keys(&mut ByteBuffer::wrap(bytes)).unwrap(),2);
+        assert_eq!(grid.building_defs.iter().map(|b|b.key_id).collect::<Vec<_>>(),vec![123,456,-1]);
     }
 }

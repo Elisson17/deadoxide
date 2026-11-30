@@ -37,6 +37,12 @@ mod player_window_lock;
 mod player_window_injury;
 #[path = "pz-dump-player-collision-injury.rs"]
 mod player_collision_injury;
+#[path = "pz-dump-player-landing.rs"]
+mod player_landing;
+#[path = "pz-dump-player-climb.rs"]
+mod player_climb;
+#[path = "pz-dump-player-combat.rs"]
+mod player_combat;
 #[path = "pz-dump-player-foot-injury.rs"]
 mod player_foot_injury;
 #[path = "pz-dump-player-sneak.rs"]
@@ -153,6 +159,9 @@ fn main() {
         Some("playerwindowlock") if a.len() == 3 => player_window_lock::playerwindowlock(),
         Some("playerwindowinjury") if a.len() == 3 => player_window_injury::playerwindowinjury(),
         Some("playercollisioninjury") if a.len() == 3 => player_collision_injury::playercollisioninjury(),
+        Some("playerlanding") if a.len() == 3 => player_landing::playerlanding(),
+        Some("playerclimb") if a.len() == 3 => player_climb::playerclimb(),
+        Some("playercombat") if a.len() == 3 => player_combat::playercombat(),
         Some("playerfootinjury") if a.len() == 3 => player_foot_injury::playerfootinjury(),
         Some("playersneak") if a.len() == 3 => player_sneak::playersneak(),
         Some("playerendurance") if a.len() == 3 => player_endurance::playerendurance(Path::new(&a[2])),
@@ -1816,7 +1825,7 @@ fn specialcollide_mode(root: &Path, cell: &[String], mode: u8) -> Result<String,
             (1, -1),
         ] {
             let next = grid.get_grid_square(sq.x + dx, sq.y + dy, sq.z);
-            match sq.test_collide_special_objects(&world.alias, next, &grid) {
+            match sq.test_collide_special_objects(&world.sprites,&world.alias, next, &grid) {
                 None => sb.push_str(" -"),
                 Some((x, y, z, i)) => {
                     let o = &grid

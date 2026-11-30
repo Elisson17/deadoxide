@@ -118,7 +118,7 @@ impl IsoZombie {
         if let Some(t) = target {
             let g = Sq(rd.squares);
             if from_sq
-                .test_collide_special_objects(&rd.world.alias, Some(t), &g)
+                .test_collide_special_objects(&rd.world.sprites,&rd.world.alias, Some(t), &g)
                 .is_some()
             {
                 return Err(
