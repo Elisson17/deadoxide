@@ -4,13 +4,13 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 512 of 3432 classes touched, 2082 of 46318 method names cited (4.5%), 965313 decompiled lines.**
+**Total: 515 of 3432 classes touched, 2083 of 46318 method names cited (4.5%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
 | generation | 145 | 0 | 2113 | 0 (0.0%) | 193849 |
 | zombie.iso | 346 | 81 | 7277 | 461 (6.3%) | 144530 |
-| zombie.core | 450 | 97 | 5920 | 231 (3.9%) | 93574 |
+| zombie.core | 450 | 97 | 5920 | 232 (3.9%) | 93574 |
 | zombie.characters | 200 | 52 | 5028 | 196 (3.9%) | 77144 |
 | zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
 | zombie.scripting | 205 | 37 | 2713 | 177 (6.5%) | 52509 |
@@ -23,7 +23,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.worldMap | 85 | 7 | 1328 | 5 (0.4%) | 18604 |
 | zombie.ui | 52 | 7 | 1026 | 53 (5.2%) | 16932 |
 | zombie.Lua | 8 | 4 | 875 | 19 (2.2%) | 14841 |
-| zombie.ai | 99 | 16 | 875 | 37 (4.2%) | 14312 |
+| zombie.ai | 99 | 19 | 875 | 37 (4.2%) | 14312 |
 | zombie.erosion | 23 | 22 | 216 | 95 (44.0%) | 13296 |
 | se | 70 | 21 | 692 | 210 (30.3%) | 11221 |
 | zombie.gameStates | 19 | 2 | 429 | 12 (2.8%) | 9502 |
@@ -131,6 +131,9 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ai.WalkingOnTheSpot | 2 / 2 | crates/zomboid-engine/src/zombie/ai/walking_on_the_spot.rs |
 | zombie.ai.astar.AStarPathFinder | 0 / 0 | crates/zomboid-engine/src/zombie/pathfind/path_find_behavior2.rs |
 | zombie.ai.states.AttackState | 4 / 9 | crates/zomboid-engine/src/zombie/ai/states/attack_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.BumpedState | 0 / 11 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ClimbOverFenceState | 0 / 32 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ClimbThroughWindowState | 0 / 27 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
 | zombie.ai.states.CrawlingZombieTurnState | 1 / 6 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs |
 | zombie.ai.states.LungeState | 2 / 7 | crates/zomboid-engine/src/zombie/ai/states/lunge_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
 | zombie.ai.states.PathFindState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states/path_find_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
@@ -276,7 +279,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.skinnedmodel.advancedanimation.SubLayerSlot | 0 / 13 | crates/zomboid-engine/src/zombie/core/skinnedmodel/advancedanimation/advanced_animator.rs |
 | zombie.core.skinnedmodel.advancedanimation.events.LocalAnimEvent | 0 / 2 | crates/zomboid-engine/src/zombie/core/skinnedmodel/advancedanimation/advanced_animator.rs |
 | zombie.core.skinnedmodel.animation.AnimationClip | 0 / 14 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_clip.rs |
-| zombie.core.skinnedmodel.animation.AnimationPlayer | 0 / 142 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs |
+| zombie.core.skinnedmodel.animation.AnimationPlayer | 1 / 142 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_player.rs |
 | zombie.core.skinnedmodel.animation.AnimationTrack | 0 / 102 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/animation_track.rs |
 | zombie.core.skinnedmodel.animation.BoneAxis | 0 / 0 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/bone_axis.rs |
 | zombie.core.skinnedmodel.animation.Keyframe | 0 / 11 | crates/zomboid-engine/src/zombie/core/skinnedmodel/animation/keyframe.rs |
