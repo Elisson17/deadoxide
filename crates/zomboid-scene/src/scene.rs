@@ -44,6 +44,7 @@ mod garage;
 mod double_door;
 mod vehicle_obstruction;
 pub mod locks;
+pub mod metal_barricade;
 mod native_export;
 mod native_transaction;
 pub use native_transaction::NativePlayerUpdate;
@@ -2330,6 +2331,7 @@ fn window_runtime_sprite_names() -> impl Iterator<Item=String> {
     (0..4).map(|i|format!("brokenglass_1_{i}"))
         .chain((16..24).map(|i|format!("fixtures_windows_curtains_01_{i}")))
         .chain((0..16).map(|i|format!("carpentry_01_{i}")))
+        .chain((24..32).map(|i|format!("constructedobjects_01_{i}")))
 }
 
 fn curtain_type(dir:IsoDirections) -> zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType {

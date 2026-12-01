@@ -377,6 +377,11 @@ pub fn run_native_save(root:&Path,fixture:&Path,output:&Path)->Result<()>{
             let Kind::KeyRing{container:Some(inner),..}=ring.kind else{return Err("missing ring container".into());};
             w.remove_item(r,key)?;w.add_item(inner,key)?;Ok(())
         }).map_err(anyhow::Error::msg)?;
+        inv.with_equipment_world(&scripts,&SandboxOptions::default(),&DesktopPlayer::inventory_clock(None),1.,|w,e|{
+            let nails=w.items.iter().position(|i|i.id==4444).ok_or("missing nails")?;
+            e.set_hand(w,r,zomboid_engine::zombie::characters::player_equipment::HandSlot::Primary,Some(nails))?;
+            Ok(())
+        }).map_err(anyhow::Error::msg)?;
     }
     actor.controller.player.stats.set(CharacterStat::Hunger,0.42);
     let open=target(&mut actor,&scene,p,2,DoorOutcome::Toggle)?;
@@ -414,6 +419,9 @@ pub fn run_native_save(root:&Path,fixture:&Path,output:&Path)->Result<()>{
     actor.configure_inventory(Some(&destination),false).map_err(anyhow::Error::msg)?;
     ensure!(actor.restore_saved_keys(&scene,&destination,&destination.join("players.db"),1,None).map_err(anyhow::Error::msg)?==6);
     ensure!(actor.controller.player.stats.get(CharacterStat::Hunger)==0.42);
+    let inv=&actor.controller.player.inventory;
+    ensure!(inv.equipment().primary().is_some_and(|h|inv.items()[h].id==4444),"native restart lost held item");
+    ensure!(inv.equipment().secondary().is_none());
     {
         let scripts=actor.inventory_ui.scripts(&scene).map_err(anyhow::Error::msg)?;
         let inv=&mut actor.controller.player.inventory;
@@ -425,7 +433,7 @@ pub fn run_native_save(root:&Path,fixture:&Path,output:&Path)->Result<()>{
         }).map_err(anyhow::Error::msg)?;
     }
     std::fs::write(output.join("rewritten-player.bin"),row.data)?;
-    println!("NATIVE SAVE TRACE OK (parked door, nested key, stats, coordinates, opaque file, no overwrite, source unchanged, restart)");
+    println!("NATIVE SAVE TRACE OK (parked door, nested key, held item, stats, coordinates, opaque file, no overwrite, source unchanged, restart)");
     Ok(())
 }
 
@@ -438,4 +446,132 @@ fn real_native_save_restart()->Result<()>{
     let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture-mixed/Saves/Multiplayer/oracle");
     let temp=tempfile::tempdir()?;
     run_native_save(&root,&fixture,&temp.path().join("native-restart"))
+}
+
+/// Native original crate, actual original ISContextMenu and ISDigitalCode,
+/// staged inventory and worker lock commit. No interactive game process.
+pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
+    use crate::lua_inventory::{LuaInventory,WorldMenuSelection};
+    use zomboid_engine::{java_nio::{ByteBuffer,ByteBufferWriter},zombie::{lua::ui_runtime::{DrawCommand,MouseEvent},sandbox_options::SandboxOptions}};
+    use zomboid_scene::scene::locks::LockAction as A;
+    let p=(8283,11667,0);let approach=(8282,11667,0);
+    let mut scene=scene::load_streaming(root,Some(fixture),8283.5,11667.5,1,false)?;
+    let mut actor=player(root,&scene,approach,D::E)?;
+    actor.configure_inventory(Some(fixture),false).map_err(anyhow::Error::msg)?;
+    let item={
+        let scripts=actor.inventory_ui.scripts(&scene).map_err(anyhow::Error::msg)?;
+        let inv=&mut actor.controller.player.inventory;let r=inv.root;
+        let raw=std::fs::read(fixture.join("fixture_CombinationPadlock.bin"))?;
+        let mut framed=ByteBufferWriter::new();framed.put_int(raw.len() as i32);framed.put_bytes(&raw);
+        let mut b=ByteBuffer::wrap(framed.bytes());
+        inv.with_world(&scripts,&SandboxOptions::default(),&DesktopPlayer::inventory_clock(None),1.,|w|{
+            let i=w.load_item(&mut b,249)?.ok_or("original combination padlock not decoded")?;
+            if b.remaining()!=0{return Err("unconsumed lock item".into());}
+            w.add_item(r,i)?;Ok(i)
+        }).map_err(anyhow::Error::msg)?
+    };
+    let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
+    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+    let lock_target=|scene:&Scene|scene.lock_targets(approach).into_iter().find(|t|t.square==p&&t.object_index==1).ok_or_else(||anyhow!("crate not reachable"));
+    let labels=|ui:&mut LuaInventory|->Result<Vec<(String,[f32;2])>>{
+        Ok(ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?.into_iter().filter_map(|c|match c {
+            DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(&text),position)),
+            _=>None
+        }).collect())
+    };
+    let click=|ui:&mut LuaInventory,pos:[f32;2]|->Result<Option<WorldMenuSelection>>{
+        let x=f64::from(pos[0])+2.;let y=f64::from(pos[1])+2.;
+        let mut selected=None;
+        for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{
+            if let Some(s)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)?{ensure!(selected.is_none());selected=Some(s);}
+        }
+        Ok(selected)
+    };
+    let find=|ui:&mut LuaInventory,name:&str|->Result<[f32;2]>{
+        let all=labels(ui)?;
+        all.iter().find(|(label,_)|label.eq_ignore_ascii_case(name)).map(|(_,p)|*p)
+            .ok_or_else(||anyhow!("missing {name:?} in {all:?}"))
+    };
+    let open=|ui:&mut LuaInventory,actor:&DesktopPlayer,scene:&Scene,name:&str|->Result<()>{
+        ui.open_lock_menu(actor,lock_target(scene)?,100.,100.).map_err(anyhow::Error::msg)?;
+        let pos=find(ui,name)?;ensure!(click(ui,pos)?.is_none());
+        ensure!(ui.code_dialog_open());
+        Ok(())
+    };
+    let choose=|ui:&mut LuaInventory,digits:[usize;3]|->Result<()>{
+        let all=labels(ui)?;
+        let mut arrows=all.iter().filter(|(s,_)|s=="^").map(|(_,p)|*p).collect::<Vec<_>>();
+        arrows.sort_by(|a,b|a[0].total_cmp(&b[0]));
+        ensure!(arrows.len()==3,"original increment buttons missing: {all:?}");
+        for (pos,n) in arrows.into_iter().zip(digits){for _ in 0..n{ensure!(click(ui,pos)?.is_none());}}
+        Ok(())
+    };
+    // 000 is not a valid installation. The original dialog closes without
+    // queuing an action. Cancel and sub-tile movement also leave state intact.
+    open(&mut ui,&actor,&scene,"Use Combination Padlock")?;
+    let ok=find(&mut ui,"OK")?;ensure!(click(&mut ui,ok)?.is_none());
+    ensure!(!ui.code_dialog_open()&&lock_target(&scene)?.code==0);
+    open(&mut ui,&actor,&scene,"Use Combination Padlock")?;
+    let cancel=find(&mut ui,"Cancel")?;ensure!(click(&mut ui,cancel)?.is_none()&&!ui.code_dialog_open());
+    open(&mut ui,&actor,&scene,"Use Combination Padlock")?;
+    let pos=actor.position();ui.update_code_position([pos.x+0.01,pos.y,pos.z]).map_err(anyhow::Error::msg)?;
+    ensure!(!ui.code_dialog_open()&&lock_target(&scene)?.code==0);
+    open(&mut ui,&actor,&scene,"Use Combination Padlock")?;
+    choose(&mut ui,[3,2,1])?;
+    let ok=find(&mut ui,"OK")?;
+    let target=lock_target(&scene)?;
+    let selected=click(&mut ui,ok)?;
+    ensure!(selected==Some(WorldMenuSelection::Lock(target,A::InstallCode{item,code:321})),"unexpected dialog result {selected:?}");
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(fixture.to_owned()),(8283.5,11667.5),1,false).map_err(anyhow::Error::msg)?;
+    actor.request_lock_action(&scene,None,target,A::InstallCode{item,code:321}).map_err(anyhow::Error::msg)?;
+    ensure!(actor.tick_lock_action(None,true).is_none()&&!actor.window_action_busy(),"cancellation queued mutation");
+    actor.request_lock_action(&scene,None,target,A::InstallCode{item,code:321}).map_err(anyhow::Error::msg)?;
+    let mut complete=None;
+    for _ in 0..300{if let Some(s)=actor.tick_lock_action(None,false){complete=Some(s);break;}}
+    let (target,action)=complete.ok_or_else(||anyhow!("code action did not complete"))?;
+    actor.complete_lock_action(&mut scene,None,Some(&mut worker),target,action).map_err(anyhow::Error::msg)?;
+    ensure!(lock_target(&scene)?.code==321);
+    ensure!(actor.controller.player.inventory.items()[item].container.is_none());
+    ensure!(actor.complete_lock_action(&mut scene,None,Some(&mut worker),target,action).is_err(),"stale code installation accepted");
+    ui.sync_world(&mut actor,&scene,None,true).map_err(anyhow::Error::msg)?;
+    open(&mut ui,&actor,&scene,"Remove Combination Padlock")?;
+    choose(&mut ui,[3,2,2])?;
+    let ok=find(&mut ui,"OK")?;ensure!(click(&mut ui,ok)?.is_none()&&lock_target(&scene)?.code==321);
+    open(&mut ui,&actor,&scene,"Remove Combination Padlock")?;
+    // Exercise the scoped keyboard-entry adapter as well as the original
+    // increment buttons used above.
+    let mut zeros=labels(&mut ui)?.into_iter().filter(|(s,_)|s=="0").map(|(_,p)|p).collect::<Vec<_>>();
+    zeros.sort_by(|a,b|a[0].total_cmp(&b[0]));
+    ensure!(zeros.len()==3,"missing numeric fields: {zeros:?}");
+    for (pos,digit) in zeros.into_iter().zip([3,2,1]){
+        ensure!(click(&mut ui,pos)?.is_none());
+        ui.code_digit(digit).map_err(anyhow::Error::msg)?;
+    }
+    let ok=find(&mut ui,"OK")?;let target=lock_target(&scene)?;
+    ensure!(click(&mut ui,ok)?==Some(WorldMenuSelection::Lock(target,A::RemoveCode(321))));
+    // Export the authoritative worker's locked state, then reload independently.
+    worker.export_native_interactions(scene::NativeInteractionExport{destination:output.to_owned(),player_inventory:None,player_update:None,containers:vec![]}).map_err(anyhow::Error::msg)?;
+    let saved=scene::load_streaming(root,Some(output),8283.5,11667.5,1,false)?;
+    ensure!(lock_target(&saved)?.code==321);
+    drop(saved);
+    actor.request_lock_action(&scene,None,target,A::RemoveCode(321)).map_err(anyhow::Error::msg)?;
+    let mut complete=None;
+    for _ in 0..300{if let Some(s)=actor.tick_lock_action(None,false){complete=Some(s);break;}}
+    let (target,action)=complete.ok_or_else(||anyhow!("remove code action did not complete"))?;
+    actor.complete_lock_action(&mut scene,None,Some(&mut worker),target,action).map_err(anyhow::Error::msg)?;
+    ensure!(lock_target(&scene)?.code==0);
+    let inv=&actor.controller.player.inventory;
+    ensure!(inv.containers()[inv.root].items.iter().filter(|&&i|inv.items()[i].full_type=="Base.CombinationPadlock").count()==1);
+    println!("DIGITAL CODE TRACE OK (original menu and dialog, 000/wrong/cancel/movement denial, timed action, worker, native reload, returned item)");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requires original constructed lock fixture and installed Lua/assets"]
+fn real_code_lock_dialog()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/constructed-lock-probe/pz-oracle-constructed-lock/Saves/Multiplayer/oracle");
+    let temp=tempfile::tempdir()?;
+    run_code_lock(&root,&fixture,&temp.path().join("locked"))
 }

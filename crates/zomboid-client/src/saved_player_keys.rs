@@ -289,6 +289,42 @@ pub fn saved_player_stats(w:&World<'_>,origin:&PlayerData)->Result<zomboid_engin
     Ok(parse_player_tail(w,&origin.data[end..])?.stats)
 }
 
+/// The original base hands are loaded before the final player hands. A final
+/// -1 does not clear a previously loaded hand. Conflicting pairs are not
+/// editable in this bounded codec; preserve them rather than guessing.
+fn hand_pairs(fields:&PlayerTail)->Result<[[i32;2];2],String>{
+    let n=fields.refs.len();if n<4{return Err("missing hand pairs".into());}
+    Ok([[fields.refs[0].2,fields.refs[n-2].2],[fields.refs[1].2,fields.refs[n-1].2]])
+}
+
+/// Resolve admitted hands atomically; true is an immutable protection bit
+/// for the corresponding original slot (including mismatched pairs).
+pub fn restore_saved_player_equipment(w:&World<'_>,root:ContainerId,origin:&PlayerData,e:&mut zomboid_engine::zombie::characters::player_equipment::PlayerEquipment)->Result<[bool;2],String>{
+    use zomboid_engine::zombie::characters::player_equipment::{HandSlot,validate_hand_item};
+    let (_,end,section)=inventory_bounds(w,origin)?;
+    let ids=indexed_identities(&section)?;
+    let fields=parse_player_tail(w,&origin.data[end..])?;
+    let pairs=hand_pairs(&fields)?;
+    let mut staged=e.clone();let mut protected=[false;2];
+    for (i,slot) in [HandSlot::Primary,HandSlot::Secondary].into_iter().enumerate(){
+        let [base,final_index]=pairs[i];
+        for index in [base,final_index]{if index != -1 && (index<0||index as usize>=ids.len()){return Err("invalid saved hand index".into());}}
+        let live=if base!=final_index {protected[i]=true;None}else if base==-1{None}else{
+            let (registry,id)=ids[base as usize];
+            let live=w.containers.get(root).ok_or("missing player root")?.items.iter().copied().find(|&h|w.items.get(h).is_some_and(|it|it.id==id&&it.registry_id==registry)).filter(|&h|validate_hand_item(w,root,h).is_ok());
+            protected[i]=live.is_none();live
+        };
+        staged.set_hand(w,root,slot,live)?;
+    }
+    *e=staged;Ok(protected)
+}
+
+/// Write live ordinary hands to both original index pairs. Opaque worn
+/// entries remain untouched; live worn changes are not admitted here.
+pub fn export_mutated_player_record_with_equipment(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,e:&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,protected:[bool;2])->Result<PlayerData,String>{
+    export_player_impl(w,root,origin,position,stats,Some((e,protected)))
+}
+
 /// Native rewrite with remapped original equipment references. Unparsed or
 /// removed referenced items reject the operation. Other character fields
 /// remain byte-identical; only explicitly supplied live stats are updated.
@@ -297,6 +333,10 @@ pub fn export_mutated_player_record(w:&World<'_>,root:ContainerId,origin:&Player
 }
 pub fn export_mutated_player_record_with_stats(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],
     stats:Option<&zomboid_engine::zombie::characters::stats::Stats>)->Result<PlayerData,String>{
+    export_player_impl(w,root,origin,position,stats,None)
+}
+fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,equipment:Option<(&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,[bool;2])>)->Result<PlayerData,String>{
+    use zomboid_engine::zombie::characters::player_equipment::validate_hand_item;
     if origin.is_dead||origin.world_version!=249||position.iter().any(|v|!v.is_finite()){
         return Err("invalid player record or position".into());
     }
@@ -305,7 +345,37 @@ pub fn export_mutated_player_record_with_stats(w:&World<'_>,root:ContainerId,ori
     let old=indexed_identities(&original)?;let new=indexed_identities(&rewritten)?;
     let mut tail=origin.data[end..].to_vec();
     let fields=parse_player_tail(w,&tail)?;
-    for (at,short,index) in fields.refs{
+    let nrefs=fields.refs.len();
+    let pairs=hand_pairs(&fields)?;
+    // Recheck the original admitted objects independently of the mutable
+    // live root: a caller cannot bypass an opaque hand with a false mask.
+    let mut original_protection=[false;2];
+    if equipment.is_some(){
+        let mut stage=World::new(w.scripts,w.sandbox.clone(),f64::from(w.equipped_multiplier),0);
+        stage.game_time=w.game_time.clone();
+        let sr=stage.new_container("none",50);
+        import_saved_player_inventory(&mut stage,sr,origin)?;
+        let mut original_equipment=Default::default();
+        original_protection=restore_saved_player_equipment(&stage,sr,origin,&mut original_equipment)?;
+    }
+    if equipment.is_some_and(|(e,_)|!e.worn().is_empty()){return Err("live worn mutation requires native clothing codec".into());}
+    for (ri,(at,short,index)) in fields.refs.into_iter().enumerate(){
+        let slot=if ri<2{Some(ri)}else if ri>=nrefs-2{Some(ri-(nrefs-2))}else{None};
+        if let (Some((e,protected)),Some(slot))=(equipment,slot){
+            let desired=[e.primary(),e.secondary()][slot];
+            let opaque=protected[slot]||original_protection[slot]||pairs[slot][0]!=pairs[slot][1];
+            // A protected original slot can share a reference with another
+            // protected slot; neither may be overwritten by a live action.
+            if opaque&&desired.is_some(){return Err("cannot replace opaque saved hand slot".into());}
+            if !opaque{
+                let next=if let Some(id)=desired{
+                    validate_hand_item(w,root,id)?;let it=&w.items[id];
+                    i32::try_from(new.iter().position(|i|*i==(it.registry_id,it.id)).ok_or("live held item absent from native inventory")?).map_err(|_|"hand index overflow")?
+                }else{-1};
+                if short{tail[at..at+2].copy_from_slice(&i16::try_from(next).map_err(|_|"hand short overflow")?.to_be_bytes());}else{tail[at..at+4].copy_from_slice(&next.to_be_bytes());}
+                continue;
+            }
+        }
         if index==-1{continue;}
         let identity=old.get(usize::try_from(index).map_err(|_|"invalid negative equipment reference")?).ok_or("equipment reference out of range")?;
         let next=new.iter().position(|i|i==identity).ok_or("cannot remove referenced equipped item from native player inventory")?;
@@ -440,6 +510,33 @@ mod tests {
         assert_eq!(original,std::fs::read(save.join("fixture_inventory.bin")).unwrap());
         let canonical=std::fs::read(save.join("fixture_inventory_resaved.bin")).unwrap();
         assert_eq!(export_mutated_inventory_section(&w,root,&player).unwrap(),canonical);
+        // Actual original mixed record, with a new ordinary live held item.
+        use zomboid_engine::zombie::characters::player_equipment::{PlayerEquipment,HandSlot};
+        let mut equipment=PlayerEquipment::default();
+        assert_eq!(restore_saved_player_equipment(&w,root,&player,&mut equipment).unwrap(),[false;2]);
+        assert_eq!(equipment.primary(),None);
+        let nails=w.items.iter().position(|i|i.id==4444).unwrap();
+        equipment.set_hand(&w,root,HandSlot::Primary,Some(nails)).unwrap();
+        let held=export_mutated_player_record_with_equipment(&w,root,&player,[8280.,11670.,0.],None,&equipment,[false;2]).unwrap();
+        let mut restored_equipment=PlayerEquipment::default();
+        restore_saved_player_equipment(&w,root,&held,&mut restored_equipment).unwrap();
+        assert_eq!(restored_equipment.primary(),Some(nails));
+        std::fs::write(save.join("fixture_rust_held.bin"),&held.data).unwrap();
+        let (_,held_end,held_section)=inventory_bounds(&w,&held).unwrap();
+        let held_ids=indexed_identities(&held_section).unwrap();
+        let held_refs=parse_player_tail(&w,&held.data[held_end..]).unwrap().refs;
+        assert_eq!(held_ids[held_refs[0].2 as usize].1,4444);
+        assert_eq!(held_ids[held_refs[held_refs.len()-2].2 as usize].1,4444);
+        let mut conflict=held.clone();
+        let final_at=held_refs[held_refs.len()-2].0;
+        conflict.data[held_end+final_at..held_end+final_at+2].copy_from_slice(&(-1i16).to_be_bytes());
+        assert_eq!(restore_saved_player_equipment(&w,root,&conflict,&mut restored_equipment).unwrap(),[true,false]);
+        assert!(export_mutated_player_record_with_equipment(&w,root,&conflict,[8280.,11670.,0.],None,&equipment,[false;2]).is_err());
+        equipment.set_hand(&w,root,HandSlot::Primary,None).unwrap();
+        let cleared=export_mutated_player_record_with_equipment(&w,root,&held,[8280.,11670.,0.],None,&equipment,[false;2]).unwrap();
+        std::fs::write(save.join("fixture_rust_cleared.bin"),&cleared.data).unwrap();
+        restore_saved_player_equipment(&w,root,&cleared,&mut restored_equipment).unwrap();
+        assert_eq!(restored_equipment.primary(),None);
         let k=w.items.iter_mut().find(|i|i.id==1111).unwrap();let Kind::Key{ref mut key_id,..}=k.kind else{panic!("missing key");}; *key_id=7349;
         let changed=export_mutated_inventory_section(&w,root,&player).unwrap();assert_ne!(changed,original);
         let mut restored=World::new(&scripts,SandboxOptions::default(),1.,99);let r=restored.new_container("none",50);
@@ -478,6 +575,12 @@ mod tests {
         let identities=indexed_identities(&original).unwrap();
         let old=parse_player_tail(&w,&player.data[end..]).unwrap();
         let old_ids:Vec<_>=old.refs.iter().filter(|(_,_,i)|*i>=0).map(|(_,_,i)|identities[*i as usize].1).collect();
+        let mut equipment=Default::default();
+        assert_eq!(restore_saved_player_equipment(&w,root,&player,&mut equipment).unwrap(),[true,false]);
+        let protected=export_mutated_player_record_with_equipment(&w,root,&player,[8280.,11670.,0.],None,&equipment,[true,false]).unwrap();
+        let (_,pe,ps)=inventory_bounds(&w,&protected).unwrap();
+        let pi=indexed_identities(&ps).unwrap();
+        assert_eq!(parse_player_tail(&w,&protected.data[pe..]).unwrap().refs.iter().filter(|(_,_,i)|*i>=0).map(|(_,_,i)|pi[*i as usize].1).collect::<Vec<_>>(),old_ids);
         assert!(old_ids.contains(&1111)&&old_ids.contains(&7777));
         assert_eq!(identities.iter().map(|x|x.1).collect::<Vec<_>>(),vec![7777,1111]);
         let rewritten=export_mutated_player_record(&w,root,&player,[8280.,11670.,0.]).unwrap();

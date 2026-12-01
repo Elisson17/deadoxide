@@ -1073,7 +1073,7 @@ impl ApplicationHandler for App {
         let Some(l) = &mut self.live else { return };
         match ev {
             WindowEvent::CloseRequested => {
-                if self.native_export.is_some() && (l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()) || self.real_player.as_ref().is_some_and(|p|p.window_action_busy())){
+                if self.native_export.is_some() && (l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()||ui.code_dialog_open()) || self.real_player.as_ref().is_some_and(|p|p.window_action_busy())){
                     log::warn!("finish pending physical/inventory action before closing with native export");
                     return;
                 }
@@ -1119,6 +1119,19 @@ impl ApplicationHandler for App {
                         }
                     }
                     if event.state == ElementState::Pressed {
+                        if let Some(ui)=&mut l.lua_inventory {
+                            if ui.code_dialog_open() {
+                                let digit=match k {
+                                    KeyCode::Digit0|KeyCode::Numpad0=>Some(0),KeyCode::Digit1|KeyCode::Numpad1=>Some(1),
+                                    KeyCode::Digit2|KeyCode::Numpad2=>Some(2),KeyCode::Digit3|KeyCode::Numpad3=>Some(3),
+                                    KeyCode::Digit4|KeyCode::Numpad4=>Some(4),KeyCode::Digit5|KeyCode::Numpad5=>Some(5),
+                                    KeyCode::Digit6|KeyCode::Numpad6=>Some(6),KeyCode::Digit7|KeyCode::Numpad7=>Some(7),
+                                    KeyCode::Digit8|KeyCode::Numpad8=>Some(8),KeyCode::Digit9|KeyCode::Numpad9=>Some(9),
+                                    _=>None,
+                                };
+                                if let Some(digit)=digit {if let Err(e)=ui.code_digit(digit){log::error!("code entry: {e}");}return;}
+                            }
+                        }
                         if l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) {
                             if k==KeyCode::Escape {
                                 if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
@@ -1235,6 +1248,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if l.lua_inventory.as_ref().is_some_and(|ui|ui.code_dialog_open()){return;}
                 let y = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
@@ -1257,6 +1271,9 @@ impl ApplicationHandler for App {
                 }
                 if let (Some(p),Some(ui))=(&mut self.real_player,&mut l.lua_inventory) {
                     if ui.window_menu_open() {
+                        let pos=p.position();
+                        if let Err(e)=ui.update_code_position([pos.x,pos.y,pos.z]){log::error!("code dialog position: {e}");return;}
+                        if !ui.window_menu_open(){return;}
                         let b=match button {MouseButton::Left=>0,MouseButton::Right=>1,_=>return};
                         let [x,y]=l.cursor;
                         let event=if state==ElementState::Pressed{LuaMouseEvent::Down{x,y,button:b}}else{LuaMouseEvent::Up{x,y,button:b}};
@@ -1295,6 +1312,7 @@ impl ApplicationHandler for App {
                             Ok(Some(lua_inventory::WorldMenuSelection::Lock(target,action)))=>{
                                 if let Err(e)=p.request_lock_action(&self.scene,self.world.clock.as_ref(),target,action){log::error!("padlock action: {e}");}
                             }
+                            Ok(Some(lua_inventory::WorldMenuSelection::Code(..)))=>log::error!("unresolved code dialog request"),
                             Ok(Some(lua_inventory::WorldMenuSelection::FloorGlass(target)))=>{
                                 if let Err(e)=p.request_floor_glass_pickup(&self.scene,target){log::error!("floor glass pickup: {e}");}
                             }
@@ -1537,6 +1555,8 @@ impl ApplicationHandler for App {
                             self.world.player = mirror;
                             self.height = Some(player.position().z);
                             if let Some(ui) = &mut l.lua_inventory {
+                                let pos=player.position();
+                                if let Err(e)=ui.update_code_position([pos.x,pos.y,pos.z]){log::error!("code dialog position: {e}");}
                                 if player.inventory_ui.open || ui.timed_action_active() {
                                     let moving = keys.iter().any(|pressed| *pressed);
                                     if let Err(e) = ui.tick(player,&self.scene,self.world.clock.as_ref(),moving) {
@@ -1767,6 +1787,11 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if let Some(i)=a.iter().position(|s|s=="--code-lock-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original lock fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_code_lock(&root,fixture,output);
+    }
     if let Some(i)=a.iter().position(|s|s=="--native-save-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original fixture directory"))?);
         let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);

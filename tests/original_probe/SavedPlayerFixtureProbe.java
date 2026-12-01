@@ -73,7 +73,15 @@ public final class SavedPlayerFixtureProbe {
                 if(raw.hasRemaining()||q.getPrimaryHandItem()==null||q.getPrimaryHandItem().getID()!=1111||q.getWornItems().size()!=1)throw new AssertionError("reference roundtrip");
                 out.println("REFS primary="+q.getPrimaryHandItem().getID()+" worn="+q.getWornItems().size());
             }
-            if(args.length>2 && args[1].equals("refs")){
+            if(args.length>3 && args[1].equals("hands")){
+                for(int i=2;i<=3;i++){
+                    var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
+                    var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[i])));q.load(raw,249,false);
+                    var nails=q.getInventory().getItemWithID(4444);
+                    if(raw.hasRemaining()||nails==null||!nails.getFullType().equals("Base.Nails")||q.getSecondaryHandItem()!=null||q.getPrimaryHandItem()!=(i==2?nails:null))throw new AssertionError("native hand roundtrip "+i);
+                    out.println("REWRITE HAND "+(i==2?"held=4444":"cleared")+" remainder=0");
+                }
+            } else if(args.length>2 && args[1].equals("refs")){
                 var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
                 var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[2])));q.load(raw,249,false);
                 if(raw.hasRemaining()||q.getPrimaryHandItem()==null||q.getPrimaryHandItem().getID()!=1111||q.getWornItems().size()!=1||q.getWornItems().getItemByIndex(0).getID()!=7777)throw new AssertionError("remapped reference roundtrip");

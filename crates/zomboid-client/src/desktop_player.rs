@@ -57,6 +57,7 @@ pub struct DesktopPlayer {
     pub inventory_ui: DesktopInventory,
     saved_inventory_origin:Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
     saved_inventory_db:Option<PathBuf>,
+    saved_hand_protection:Option<[bool;2]>,
     pending_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction,f32)>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
@@ -172,6 +173,7 @@ impl DesktopPlayer {
             inventory_ui: DesktopInventory::new(None, false)?,
             saved_inventory_origin:None,
             saved_inventory_db:None,
+            saved_hand_protection:None,
             pending_lock:None,
             assets,
             collision,
@@ -279,16 +281,19 @@ impl DesktopPlayer {
             .into_iter().find(|p|p.sql_id==id).ok_or("missing saved local player")?;
         self.saved_inventory_origin=None;
         self.saved_inventory_db=None;
-        let (n,expanded,stats)=self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
+        self.saved_hand_protection=None;
+        let (n,expanded,stats,protection)=self.controller.player.inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,
-            |w|match crate::saved_player_keys::import_saved_player_inventory(w,root,&row) {
-                Ok(n)=>Ok((n,true,crate::saved_player_keys::saved_player_stats(w,&row).map_err(|e|log::warn!("saved stats not admitted: {e}")).ok())),
+            |w,equipment|match crate::saved_player_keys::import_saved_player_inventory(w,root,&row) {
+                Ok(n)=>Ok((n,true,crate::saved_player_keys::saved_player_stats(w,&row).map_err(|e|log::warn!("saved stats not admitted: {e}")).ok(),
+                    crate::saved_player_keys::restore_saved_player_equipment(w,root,&row,equipment).map_err(|e|log::warn!("saved equipment not admitted: {e}")).ok())),
                 Err(e)=>{
                     log::warn!("expanded saved inventory rejected; attempting strict key-only restore: {e}");
-                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false,None))
+                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false,None,None))
                 }
             })?;
         if let Some(stats)=stats{self.controller.player.stats=stats;}
+        self.saved_hand_protection=protection;
         if expanded{self.saved_inventory_origin=Some(row);self.saved_inventory_db=Some(db.to_path_buf());}
         Ok(n)
     }
@@ -300,7 +305,7 @@ impl DesktopPlayer {
         if full {
             if self.controller.player.is_dead()||self.controller.player.asleep{return Err("cannot export dead or sleeping live player".into());}
             let equipment=self.controller.player.inventory.equipment();
-            if equipment.primary().is_some()||equipment.secondary().is_some()||!equipment.worn().is_empty(){
+            if !equipment.worn().is_empty()||(self.saved_hand_protection.is_none()&&(equipment.primary().is_some()||equipment.secondary().is_some())){
                 return Err("live equipment changes cannot yet be serialized into the original character tail".into());
             }
         }
@@ -308,15 +313,18 @@ impl DesktopPlayer {
         let root=self.controller.player.inventory.root;
         let p=self.position();
         let stats=self.controller.player.stats.clone();
-        self.controller.player.inventory.with_world(&scripts,self.assets.inventory_sandbox(),
-            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),|w|{
+        self.controller.player.inventory.with_equipment_world(&scripts,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),|w,equipment|{
                 let inventory=crate::saved_player_keys::export_mutated_inventory_section(w,root,origin)?;
                 let containers=self.inventory_ui.native_container_edits(w)?;
                 let player_update=if full{
                     Some(zomboid_scene::scene::NativePlayerUpdate{
                         source_db:self.saved_inventory_db.clone().ok_or("missing original player database")?,
                         expected:origin.clone(),
-                        replacement:crate::saved_player_keys::export_mutated_player_record_with_stats(w,root,origin,[p.x,p.y,p.z],Some(&stats))?,
+                        replacement:match self.saved_hand_protection {
+                            Some(mask)=>crate::saved_player_keys::export_mutated_player_record_with_equipment(w,root,origin,[p.x,p.y,p.z],Some(&stats),equipment,mask)?,
+                            None=>crate::saved_player_keys::export_mutated_player_record_with_stats(w,root,origin,[p.x,p.y,p.z],Some(&stats))?,
+                        },
                     })
                 }else{None};
                 Ok(zomboid_scene::scene::NativeInteractionExport{destination,player_inventory:(!full).then_some(inventory),player_update,containers})
@@ -385,6 +393,14 @@ impl DesktopPlayer {
         if self.window_action_busy()||self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active(){
             return Err("player traversal owns equipment".into());
         }
+        if self.saved_inventory_origin.is_some(){
+            use zomboid_engine::zombie::lua::inventory_ui::EquipmentAction as A;
+            // ISEquipWeaponAction may clear the opposite hand, even when
+            // the selected slot is editable. Never perform such a change on
+            // a character whose original opposite hand is not represented.
+            let blocked=matches!(action,A::Wear)||self.saved_hand_protection.unwrap_or([true;2]).into_iter().any(|v|v);
+            if blocked{return Err("equipment mutation would replace an opaque native slot or unsupported worn record".into());}
+        }
         self.inventory_ui.complete_equipment(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),group,item,action)
     }
@@ -395,6 +411,7 @@ impl DesktopPlayer {
     }
 
     pub fn consume_food_handle(&mut self, scene: &Scene, clock: Option<&GameClock>, item: usize, portion: f32) -> Result<zomboid_engine::zombie::characters::player_consumption::ConsumptionOutcome, String> {
+        if self.window_action_busy(){return Err("world action owns inventory materials".into());}
         self.inventory_ui.consume_food(scene, &mut self.controller.player, self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier(), item, portion)
     }
@@ -405,6 +422,7 @@ impl DesktopPlayer {
     }
 
     pub fn drink_water_handle(&mut self, scene: &Scene, clock: Option<&GameClock>, item: usize, portion: f32) -> Result<zomboid_engine::zombie::inventory::runtime::FluidConsume, String> {
+        if self.window_action_busy(){return Err("world action owns inventory materials".into());}
         self.inventory_ui.drink_water(scene, &mut self.controller.player, self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier(), item, portion)
     }
@@ -703,8 +721,8 @@ impl DesktopPlayer {
             return if target.key_id!=-1&&inv.key_ids().contains(&target.key_id){vec![(A::RemovePadlock,"Remove Padlock")]}else{vec![]};
         }
         inv.containers()[inv.root].items.iter().copied().filter(|&i|{
-            let item=&inv.items()[i];item.full_type=="Base.Padlock"&&item.container==Some(inv.root)
-        }).map(|i|(A::InstallPadlock(i),"Put Padlock")).collect()
+            let item=&inv.items()[i];item.full_type=="Base.Padlock"&&item.container==Some(inv.root)&&!inv.equipment().is_equipped(i)
+        }).map(|i|(A::InstallPadlock(i),"Use Padlock")).collect()
     }
 
     /// ISPadlockAction/ISPadlockByCodeAction base duration 20, adjusted by

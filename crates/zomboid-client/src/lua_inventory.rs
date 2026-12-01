@@ -14,6 +14,7 @@ pub enum WorldMenuSelection {
     FloorGlass(FloorGlassTarget),
     Door(DoorTarget),
     Lock(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction),
+    Code(zomboid_scene::scene::locks::LockTarget,Option<usize>),
 }
 
 pub struct LuaInventory {
@@ -26,6 +27,7 @@ pub struct LuaInventory {
     max_weight: i32,
     carried_weight: f32,
     window_menu: Option<Vec<WorldMenuSelection>>,
+    code_dialog: Option<(zomboid_scene::scene::locks::LockTarget,Option<usize>,[f32;3])>,
 }
 
 fn lua_error(e: impl std::fmt::Debug) -> String { format!("original inventory Lua: {e:?}") }
@@ -63,7 +65,7 @@ impl LuaInventory {
         ui.set_snapshot(snapshot)?;
         ui.boot(&mut manager, inventory_rects(viewport.0, viewport.1)).map_err(lua_error)?;
         if let Some(handle) = external { ui.select_container(&mut manager, handle).map_err(lua_error)?; }
-        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None, keys:None })
+        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None, code_dialog:None, keys:None })
     }
 
     pub fn refresh(&mut self, snapshot: InventorySnapshot) -> Result<(), String> {
@@ -78,6 +80,8 @@ impl LuaInventory {
     }
 
     pub fn sync_world(&mut self, player: &mut DesktopPlayer, scene: &Scene, clock: Option<&GameClock>, force: bool) -> Result<(), String> {
+        let p=player.position();
+        self.update_code_position([p.x,p.y,p.z])?;
         let keys=player.controller.player.inventory.key_ids();
         if force || self.square != player.controller.player.current_square || self.keys.as_ref()!=Some(&keys) {
             player.refresh_inventory(scene, clock)?;
@@ -87,7 +91,7 @@ impl LuaInventory {
         Ok(())
     }
 
-    pub fn window_menu_open(&self)->bool{self.window_menu.is_some()}
+    pub fn window_menu_open(&self)->bool{self.window_menu.is_some()||self.code_dialog.is_some()}
     pub fn open_window_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:WindowTarget,x:f64,y:f64)->Result<(),String>{
         if self.timed_action_active() || p.window_action_busy(){return Err("player is busy".into());}
         let options=p.window_menu_options(scene,target);
@@ -108,12 +112,24 @@ impl LuaInventory {
     }
     pub fn open_lock_menu(&mut self,p:&DesktopPlayer,target:zomboid_scene::scene::locks::LockTarget,x:f64,y:f64)->Result<(),String>{
         if self.timed_action_active()||p.window_action_busy(){return Err("player busy".into());}
-        let options=p.keyed_lock_menu_options(target);
+        let mut options:Vec<_>=p.keyed_lock_menu_options(target).into_iter().map(|(action,label)|(WorldMenuSelection::Lock(target,action),label)).collect();
+        let inv=&p.controller.player.inventory;
+        if target.code!=0 && !target.padlock {
+            options.push((WorldMenuSelection::Code(target,None),"Remove Combination Padlock"));
+        } else if !target.padlock && target.code==0 {
+            for &item in &inv.containers()[inv.root].items {
+                let i=&inv.items()[item];
+                if i.full_type=="Base.CombinationPadlock"&&i.container==Some(inv.root)&&!inv.equipment().is_equipped(item) {
+                    options.push((WorldMenuSelection::Code(target,Some(item)),"Use Combination Padlock"));
+                }
+            }
+        }
         if options.is_empty(){return Ok(());}
+        let pos=p.position();self.ui.set_character_position([pos.x,pos.y,pos.z]);
         let labels:Vec<_>=options.iter().map(|(_,label)|(*label,true)).collect();
         self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
         self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
-        self.window_menu=Some(options.into_iter().map(|(action,_)|WorldMenuSelection::Lock(target,action)).collect());
+        self.window_menu=Some(options.into_iter().map(|(action,_)|action).collect());
         Ok(())
     }
     pub fn open_floor_glass_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:FloorGlassTarget,x:f64,y:f64)->Result<(),String>{
@@ -126,13 +142,49 @@ impl LuaInventory {
     }
     pub fn close_window_menu(&mut self)->Result<(),String>{
         self.window_menu=None;
+        self.code_dialog=None;
+        self.ui.close_digital_code(&mut self.manager).map_err(lua_error)?;
         self.ui.close_context_menu(&mut self.manager).map_err(lua_error)
+    }
+    pub fn code_dialog_open(&self)->bool{self.code_dialog.is_some()}
+    pub fn code_digit(&mut self,digit:u8)->Result<(),String>{
+        self.ui.digital_code_digit(&mut self.manager,digit).map_err(lua_error)
+    }
+    pub fn update_code_position(&mut self,position:[f32;3])->Result<(),String>{
+        self.ui.set_character_position(position);
+        if self.code_dialog.is_some_and(|(_,_,start)|start!=position){self.close_window_menu()?;}
+        Ok(())
     }
     pub fn window_menu_mouse(&mut self,event:MouseEvent)->Result<Option<WorldMenuSelection>,String>{
         ui_runtime::mouse(&mut self.manager,event)?;
+        if let Some((target,item,_))=self.code_dialog {
+            let code=self.ui.take_digital_code();
+            if !self.ui.digital_code_visible(&mut self.manager).map_err(lua_error)? {
+                self.code_dialog=None;
+                self.ui.close_digital_code(&mut self.manager).map_err(lua_error)?;
+            }
+            if let Some(code)=code {
+                use zomboid_scene::scene::locks::LockAction;
+                let action=match item {
+                    Some(item) if code!=0=>LockAction::InstallCode{item,code},
+                    None if target.code==code=>LockAction::RemoveCode(code),
+                    _=>return Ok(None),
+                };
+                return Ok(Some(WorldMenuSelection::Lock(target,action)));
+            }
+            return Ok(None);
+        }
         if let Some(index)=self.ui.take_window_menu_selection(){
             let actions=self.window_menu.take().ok_or("window context expired")?;
-            return Ok(Some(*actions.get(index).ok_or("unknown window action")?));
+            let selected=*actions.get(index).ok_or("unknown window action")?;
+            if let WorldMenuSelection::Code(target,item)=selected {
+                let pos=self.ui.character_position().ok_or("code dialog requires player coordinates")?;
+                self.ui.close_context_menu(&mut self.manager).map_err(lua_error)?;
+                self.ui.open_digital_code(&mut self.manager).map_err(lua_error)?;
+                self.code_dialog=Some((target,item,pos));
+                return Ok(None);
+            }
+            return Ok(Some(selected));
         }
         if !self.ui.window_menu_visible(&mut self.manager).map_err(lua_error)? {self.window_menu=None;}
         Ok(None)

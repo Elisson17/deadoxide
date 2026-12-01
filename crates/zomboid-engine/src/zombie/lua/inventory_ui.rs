@@ -8,6 +8,8 @@ mod timed;
 pub use timed::{TimedInventoryRequest,EquipmentAction};
 #[path = "inventory_context.rs"]
 mod context_menu;
+#[path = "inventory_digital_code.rs"]
+mod digital_code;
 use crate::se::krka::kahlua::{
     j2se::kahlua_table_impl::KahluaTableImpl as Table,
     vm::{
@@ -27,6 +29,8 @@ pub struct InventorySnapshot {
     pub accessible: Vec<usize>,
     pub items: Vec<InventoryItem>,
     pub square: Option<(i32, i32, i32)>,
+    /// Actual character coordinates, including sub-tile motion.
+    pub position: Option<[f32; 3]>,
     pub max_weight: i32,
     /// Original perk IDs and live player levels; absent perk entries are 0.
     pub perk_levels: HashMap<String, i32>,
@@ -296,6 +300,8 @@ struct State {
     timed: timed::State,
     removed_since_refresh: bool,
     window_menu_selection: Option<usize>,
+    code_dialog: Option<Object>,
+    code_result: Option<i32>,
 }
 impl State {
     fn snapshot(&self) -> R<&InventorySnapshot> {
@@ -940,6 +946,11 @@ impl InventoryUi {
         put(&speed, "getCurrentGameSpeed", function("SpeedControls.getCurrentGameSpeed", |_, cf, n| {
             if n != 1 { return Err(unsupported("SpeedControls.getCurrentGameSpeed arguments")); }
             cf.push(number(1))
+        }));
+        put(&speed, "SetCurrentGameSpeed", function("SpeedControls.SetCurrentGameSpeed", |_,cf,n| {
+            if n != 2 || num_obj(&cf.get(1))? != 1.0 { return Err(unsupported("non-normal game speed")); }
+            // This inventory session already runs at speed one.
+            Ok(0)
         }));
         let weak = Rc::downgrade(&state);
         put(&ui_manager, "getSpeedControls", function("UIManager.getSpeedControls", move |thread, cf, n| {
@@ -1812,7 +1823,8 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
             "getKnownRecipes" => list(Vec::new()),
             "getPlayerNum" => number(0),
             "getX" | "getY" | "getZ" => {
-                let (x,y,z) = snapshot.square.ok_or_else(|| unsupported("player without resolved square"))?;
+                let [x,y,z] = snapshot.position.or_else(||snapshot.square.map(|(x,y,z)|[x as f32,y as f32,z as f32]))
+                    .ok_or_else(|| unsupported("player without resolved position"))?;
                 number(match method { "getX" => x, "getY" => y, _ => z })
             }
             "getCurrentSquare" | "getSquare" => if snapshot.square.is_some() { s.proxy(Kind::Square)? } else { Object::Nil },

@@ -6,8 +6,9 @@ use super::ui_element::list_remove;
 use crate::se::krka::kahlua::vm::object::Userdata;
 
 /// UIManager's element lists (UIElementInterface objects, by identity).
-#[derive(Default)]
 pub struct UIManager {
+    /// UIManager.showPausedMessage, initially true.
+    pub show_paused_message: bool,
     /// `UI`
     pub ui: Vec<Rc<dyn Userdata>>,
     /// `toAdd`
@@ -16,6 +17,10 @@ pub struct UIManager {
     pub to_remove: Vec<Rc<dyn Userdata>>,
     /// `toTop`
     pub to_top: Vec<Rc<dyn Userdata>>,
+}
+
+impl Default for UIManager {
+    fn default() -> Self { Self { show_paused_message:true, ui:vec![], to_add:vec![], to_remove:vec![], to_top:vec![] } }
 }
 
 impl UIManager {

@@ -407,6 +407,7 @@ impl DesktopInventory {
         let handles = self.reachable_handles(player, handles);
         let traits = &player.traits;
         let square = player.current_square;
+        let position = Some([player.base.moving.x,player.base.moving.y,player.base.moving.z]);
         let max_weight = player.max_weight;
         let perk_levels = player.xp.perk_list.iter().cloned().collect();
         let has_trait = |name| ResourceLocation::of(name).is_ok_and(|id| traits.get(&id));
@@ -571,7 +572,7 @@ impl DesktopInventory {
                     });
                 }
             }
-            Ok(InventorySnapshot { player: root, containers, accessible, items, square, max_weight, perk_levels, timed, context })
+            Ok(InventorySnapshot { player: root, containers, accessible, items, square, position, max_weight, perk_levels, timed, context })
         })
     }
 

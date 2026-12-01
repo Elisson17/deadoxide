@@ -626,6 +626,16 @@ pub(super) fn static_method(name: &str) -> Option<Imp> {
     use super::exposed_methods::{ArrayListObject, ret};
     use std::cell::RefCell;
     Some(live_methods!(name, "zombie.ui.UIManager";
+        "setShowPausedMessage" => |s, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let Object::Boolean(value)=cf.get(0) else {return Err(fail("expected boolean"));};
+            s.state.ui_manager.borrow_mut().show_paused_message=value;
+            Ok(0)
+        },
+        "isShowPausedMessage" => |s, _, cf, n| {
+            super::exposed_client::static_args(n, 0)?;
+            ret_bool(cf,s.state.ui_manager.borrow().show_paused_message)
+        },
         "getUI" => |s, _, cf, n| {
             super::exposed_client::static_args(n, 0)?;
             // The inventory scripts only enumerate this list. Mutating the
