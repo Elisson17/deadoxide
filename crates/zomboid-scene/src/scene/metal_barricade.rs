@@ -199,6 +199,19 @@ mod tests{
         assert_eq!(reloaded.kind,ObjectKind::IsoBarricade(expected_kind));
         assert_eq!(reloaded.sprite,actual_sprite);
         assert!(reloaded.special);
+        // Replace the resident chunk with its actual native decoding. All
+        // square/object save metadata now exists, as after a restart.
+        let mut restored=restored;
+        for zz in restored.get_min_level()..=restored.get_max_level() {
+            for xx in 0..8 { for yy in 0..8 {
+                if let Some(sq)=restored.get_grid_square_mut(xx,yy,zz) {
+                    sq.recalc_properties(&st.world.sprites);
+                }
+            }}
+        }
+        st.chunks[ci]=restored;
+        let after=scene.observe_window(after).map_err(anyhow::Error::msg)?;
+        assert_eq!(after.barricade,Some(b));
         let m=scene.prepare_metal_barricade(after,&mut w,inv,MetalBarricadeAction::Remove{torch},1.0).map_err(anyhow::Error::msg)?;
         assert_eq!(w.items[torch].uses,uses-2);
         let returned=*w.containers[inv].items.last().unwrap();

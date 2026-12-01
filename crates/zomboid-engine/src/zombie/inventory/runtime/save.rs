@@ -54,7 +54,7 @@ impl World<'_> {
             Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
             Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
-            Kind::Clothing(_) => Err("not ported: live Clothing serialization".into()),
+            Kind::Clothing(data) => Self::save_clean_clothing(data,w),
         }
     }
 
@@ -103,7 +103,13 @@ impl World<'_> {
             header.add_flags(4);
             w.put(it.condition as i8);
         }
-        // `visual != null` (flag 8): only clothing and weapons have one
+        if let Kind::Clothing(data)=&it.kind{
+            Self::validate_native_clothing_visual(data,&it.full_type)?;
+            if it.custom_color && it.col!=[1.0;4]{return Err(unported("custom clothing color"));}
+            header.add_flags(8);
+            data.visual.save(w)?;
+        }
+        // Other visual-bearing classes are not admitted.
         if it.custom_color
             && (it.col[0] != 1.0 || it.col[1] != 1.0 || it.col[2] != 1.0 || it.col[3] != 1.0)
         {
@@ -650,8 +656,55 @@ impl World<'_> {
             Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
             Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
-            Kind::Clothing(_) => Err("not ported: live Clothing serialization".into()),
+            Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),
         }
+    }
+
+    /// Original Clothing.save/load with the static clean accessory
+    /// admission used by the existing model/equipment factory. Reject
+    /// dirty, wet, patched, custom-colored and unresolved visual states.
+    fn validate_native_clothing_visual(data:&super::item::ClothingData,full:&str)->Result<(),String>{
+        let v=&data.visual;
+        let valid_index=|i:i32,n:usize| if n==0{i==-1}else{(0..n as i32).contains(&i)};
+        if !super::item::is_clean_clothing(full)||v.full_type!=full
+            ||data.asset.mame.as_deref()!=Some(v.clothing_item_name.as_str())
+            ||!v.alternate_model_name.is_empty()||v.tint.is_some_and(|t|t!=[255;3])
+            ||!(v.hue==0.0||v.hue==f32::INFINITY)
+            ||v.decal.as_deref().is_some_and(|d|!d.trim().is_empty())
+            ||!valid_index(v.base_texture,data.asset.base_textures.len())
+            ||!valid_index(v.texture_choice,data.asset.texture_choices.len())
+            ||[v.blood,v.dirt,v.holes,v.basic_patches,v.denim_patches,v.leather_patches].iter().flatten().any(|a|a.iter().any(|&x|x!=0)){
+            return Err(unported("unsupported native clothing visual"));
+        }
+        Ok(())
+    }
+    fn save_clean_clothing(data:&super::item::ClothingData,w:&mut ByteBufferWriter)->Result<(),String>{
+        if data.dirtiness!=0.||data.blood_level!=0.||data.wetness!=0.||!data.last_wetness_update.is_finite(){
+            return Err(unported("dirty/wet native clothing"));
+        }
+        let mut flags=BitHeaderWrite::alloc_write(HeaderSize::Byte,w);
+        if let Some(name)=&data.sprite_name{flags.add_flags(1);write_string(w,Some(name));}
+        if data.last_wetness_update!=0.0{flags.add_flags(16);w.put_float(data.last_wetness_update);}
+        flags.write(w)?;
+        Ok(())
+    }
+    fn load_clean_clothing(&mut self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
+        if version!=249{return Err(unported("clothing world version"));}
+        let flags=BitHeaderRead::alloc_read(HeaderSize::Byte,b)?;
+        let Kind::Clothing(data)=&mut self.items[id].kind else{return Err("missing Clothing runtime".into());};
+        let sprite=if flags.has_flags(1)?{Some(read_string(b)?)}else{None};
+        // The supported original accessory scripts have no mutable sprite
+        // replacement. Keep exact original serialized state only.
+        if sprite!=data.sprite_name||flags.has_flags(2)?||flags.has_flags(4)?||flags.has_flags(8)?||flags.has_flags(32)?{
+            return Err(unported("unsupported saved Clothing subtype state"));
+        }
+        let wet=if flags.has_flags(16)?{b.get_float()?}else{0.0};
+        if !wet.is_finite()||wet<0.0{return Err("invalid clothing wetness timestamp".into());}
+        // Java updates lastWetnessUpdate on load; these admitted static,
+        // never-wet accessories have no wetness simulation. Preserve the
+        // original timestamp until that lifecycle is implemented.
+        data.last_wetness_update=wet;
+        Ok(())
     }
 
     /// zombie.inventory.InventoryItem.load (ByteBuffer, int)
@@ -719,9 +772,19 @@ impl World<'_> {
                 it.broken = it.condition <= 0;
             }
             if header.has_flags(8)? {
-                return Err(unported("InventoryItem.load ItemVisual"));
+                let at=b.position();
+                let visual=crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual::load(b)?;
+                let mut check=ByteBufferWriter::new();visual.save(&mut check)?;
+                if b.array().get(at..b.position())!=Some(check.bytes()){return Err(unported("noncanonical clothing visual"));}
+                let it=&mut self.items[id];
+                let Kind::Clothing(data)=&mut it.kind else{return Err(unported("InventoryItem.load ItemVisual class"));};
+                data.visual=visual;
+                Self::validate_native_clothing_visual(data,&it.full_type)?;
+            } else if matches!(self.items[id].kind,Kind::Clothing(_)){
+                return Err(unported("saved clothing without initialized visual"));
             }
             if header.has_flags(16)? {
+                if matches!(self.items[id].kind,Kind::Clothing(_)){return Err(unported("custom saved clothing color"));}
                 let mut c = [0.0f32; 4];
                 for v in &mut c {
                     // new Color(r, g, b, a) clamps to [0, 1]; the unpacked bytes already are

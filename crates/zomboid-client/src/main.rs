@@ -1514,7 +1514,21 @@ impl ApplicationHandler for App {
                             if !self.player_failed {
                                 let mutation = player.take_window_mutation().and_then(|target| {
                                     if let Some((target,mutation)) = target {
-                                        if let Some(worker) = &self.async_stream {
+                                        if mutation==WindowMutation::MetalWorkReady{
+                                            match player.complete_metal_work(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),target){
+                                                Ok(())=>{
+                                                    if self.async_stream.is_none(){
+                                                        l.gfx.set_instances(&self.scene);
+                                                        window_feedback(&l.window,mutation,Ok(()));
+                                                    }
+                                                    if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                                }
+                                                Err(e)=>{
+                                                    player.cancel_rejected_window_mutation();
+                                                    log::error!("metal barricade action rejected: {e}");
+                                                }
+                                            }
+                                        } else if let Some(worker) = &self.async_stream {
                                             match worker.mutate_window(target,mutation){
                                                 Ok(())=>player.await_window_mutation(target,mutation),
                                                 Err(e)=>{player.cancel_rejected_window_mutation();window_feedback(&l.window,mutation,Err(e));}
@@ -1787,6 +1801,11 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if let Some(i)=a.iter().position(|s|s=="--welding-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original welding fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_welding(&root,fixture,output);
+    }
     if let Some(i)=a.iter().position(|s|s=="--code-lock-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original lock fixture directory"))?);
         let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);

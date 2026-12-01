@@ -19,6 +19,9 @@ pub enum WindowMutation {
     RemoveSheet,
     Barricade { plank_health: i32 },
     Unbarricade,
+    /// Animation completion only; the desktop must prepare actual materials
+    /// and commit a checked MetalBarricadeMutation, not a generic window edit.
+    MetalWorkReady,
 }
 
 /// The original local window timed actions, excluding metalworking and remote actions.
@@ -29,6 +32,7 @@ pub enum WindowAuxAction {
     RemoveSheet,
     Barricade { plank_health: i32 },
     Unbarricade { crowbar: bool, high: bool },
+    MetalWork { remove: bool, welding: i32 },
 }
 
 impl WindowAuxAction {
@@ -39,7 +43,8 @@ impl WindowAuxAction {
             Self::RemoveGlass => 100.0,
             Self::AddSheet | Self::RemoveSheet => 50.0,
             Self::Barricade { .. } => (100 - woodwork * 5 - handy) as f32,
-            Self::Unbarricade { .. } => (200 - woodwork * 5 - handy) as f32,
+            Self::Unbarricade { .. } | Self::MetalWork { remove:true,.. } => (200 - woodwork * 5 - handy) as f32,
+            Self::MetalWork { remove:false,welding } => (170 - welding * 5 - handy) as f32,
         }
     }
     pub fn animation(self) -> &'static str {
@@ -48,6 +53,7 @@ impl WindowAuxAction {
             Self::RemoveSheet => "RemoveCurtain",
             Self::Barricade { .. } => "Build",
             Self::Unbarricade { .. } => "RemoveBarricade",
+            Self::MetalWork { .. } => "BlowTorch",
         }
     }
     pub fn mutation(self) -> WindowMutation {
@@ -57,6 +63,7 @@ impl WindowAuxAction {
             Self::RemoveSheet => WindowMutation::RemoveSheet,
             Self::Barricade { plank_health } => WindowMutation::Barricade { plank_health },
             Self::Unbarricade { .. } => WindowMutation::Unbarricade,
+            Self::MetalWork { .. } => WindowMutation::MetalWorkReady,
         }
     }
     pub fn metabolic_target(self) -> f32 {

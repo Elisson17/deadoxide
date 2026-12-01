@@ -61,7 +61,10 @@ fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Resul
         // classes can legitimately be outside its supported factory subset.
         let ring = is_key_ring_script(w.scripts.item(script));
         let key = matches!(w.script_class(script), Ok(ItemType::Key));
-        let ordinary = expanded && matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
+        let ordinary = expanded && (matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
+            || (full=="Base.BlowTorch" && matches!(w.script_class(script),Ok(ItemType::Drainable)))
+            || (zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(full)
+                && matches!(w.script_class(script),Ok(ItemType::Clothing))))
             && !w.scripts.item(script).has_components();
         if ring || key || ordinary {
             if w.scripts.registry_id(full) != registry || w.scripts.is_obsolete(script) {
@@ -123,8 +126,13 @@ fn canonical_name_bytes(stage:&World<'_>,bytes:&[u8],depth:usize)->Result<Vec<u8
         let item=&stage.items[id];
         let mut b=ByteBuffer::wrap(payload);b.get_short()?;b.get()?;b.get_int()?;
         let flags=b.get()? as u8;
-        if flags&8!=0||flags&130!=0{return Err("unsupported normalization header".into());}
-        if flags&1!=0{b.get_int()?;}if flags&4!=0{b.get()?;}if flags&16!=0{b.get_bytes(4)?;}if flags&32!=0{b.get_float()?;}
+        if flags&130!=0{return Err("unsupported normalization header".into());}
+        if flags&1!=0{b.get_int()?;}if flags&4!=0{b.get()?;}
+        if flags&8!=0{
+            if !matches!(item.kind,Kind::Clothing(_)){return Err("unsupported visual normalization class".into());}
+            zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual::load(&mut b)?;
+        }
+        if flags&16!=0{b.get_bytes(4)?;}if flags&32!=0{b.get_float()?;}
         let bits_at=b.position();
         let mut prefix=ByteBufferWriter::new();prefix.put_bytes(&payload[..bits_at]);
         if flags&64!=0 {
@@ -208,6 +216,9 @@ struct PlayerTail {
     stats_at:usize,
     stats:zomboid_engine::zombie::characters::stats::Stats,
     refs:Vec<(usize,bool,i32)>,
+    worn_at:usize,
+    worn_end:usize,
+    worn_locations:Vec<String>,
 }
 fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
     use zomboid_engine::zombie::characters::{
@@ -240,12 +251,15 @@ fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
     strings(&mut b,true)?;strings(&mut b,false)?;
     b.get_long()?;PlayerCheats::default().load(&mut b)?;
     b.get_double()?;b.get_int()?;
+    let worn_at=b.position();
     let worn=b.get()?;
     if worn<0{return Err("negative worn count".into());}
+    let mut worn_locations=Vec::new();
     for _ in 0..worn {
-        read_string(&mut b)?;
+        worn_locations.push(read_string(&mut b)?);
         let at=b.position();refs.push((at,true,i32::from(b.get_short()?)));
     }
+    let worn_end=b.position();
     for _ in 0..2{let at=b.position();refs.push((at,true,i32::from(b.get_short()?)));}
     b.get_int()?;Nutrition::load(&mut b)?;
     b.get()?;read_string(&mut b)?;b.get_bytes(12)?;read_string(&mut b)?;b.get_bytes(4)?;
@@ -259,7 +273,7 @@ fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
     for _ in 0..media{read_string(&mut b)?;}
     b.get()?;PlayerCraftHistory::load(&mut b)?;
     if b.remaining()!=0{return Err("unrecognized player tail bytes".into());}
-    Ok(PlayerTail{stats_at,stats,refs})
+    Ok(PlayerTail{stats_at,stats,refs,worn_at,worn_end,worn_locations})
 }
 
 fn inventory_bounds(w:&World<'_>,origin:&PlayerData)->Result<(usize,usize,Vec<u8>),String>{
@@ -319,8 +333,39 @@ pub fn restore_saved_player_equipment(w:&World<'_>,root:ContainerId,origin:&Play
     *e=staged;Ok(protected)
 }
 
-/// Write live ordinary hands to both original index pairs. Opaque worn
-/// entries remain untouched; live worn changes are not admitted here.
+/// Restore only verified native static accessory records. Return true if
+/// any worn entry is opaque. Unknown records remain in the original bytes;
+/// their presence protects all live worn mutations until exclusions and
+/// ordering for the complete original group can be represented.
+pub fn restore_saved_player_worn(w:&World<'_>,root:ContainerId,origin:&PlayerData,
+    e:&mut zomboid_engine::zombie::characters::player_equipment::PlayerEquipment)->Result<bool,String>{
+    use zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation;
+    let (_,end,section)=inventory_bounds(w,origin)?;
+    let ids=indexed_identities(&section)?;
+    let fields=parse_player_tail(w,&origin.data[end..])?;
+    let mut staged=e.clone();
+    let mut seen=HashSet::new();
+    let mut protected=false;
+    for (i,location) in fields.worn_locations.iter().enumerate(){
+        let loc=ResourceLocation::of(location)?;
+        if !seen.insert(loc.clone()){return Err("duplicate native worn location".into());}
+        let index=fields.refs[2+i].2;
+        let Some(&(registry,id))=usize::try_from(index).ok().and_then(|i|ids.get(i)) else{
+            return Err("invalid native worn reference".into());
+        };
+        let handle=w.containers.get(root).ok_or("missing player root")?.items.iter().copied()
+            .find(|&h|w.items.get(h).is_some_and(|it|it.id==id&&it.registry_id==registry));
+        if let Some(h)=handle{
+            if staged.restore_clean_worn(w,root,loc,h).is_ok(){continue;}
+        }
+        protected=true;
+    }
+    *e=staged;
+    Ok(protected)
+}
+
+/// Rewrite admitted hands and clean worn accessories. Opaque worn entries
+/// keep their original records and remapped inventory references.
 pub fn export_mutated_player_record_with_equipment(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,e:&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,protected:[bool;2])->Result<PlayerData,String>{
     export_player_impl(w,root,origin,position,stats,Some((e,protected)))
 }
@@ -350,6 +395,7 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
     // Recheck the original admitted objects independently of the mutable
     // live root: a caller cannot bypass an opaque hand with a false mask.
     let mut original_protection=[false;2];
+    let mut editable_worn=false;
     if equipment.is_some(){
         let mut stage=World::new(w.scripts,w.sandbox.clone(),f64::from(w.equipped_multiplier),0);
         stage.game_time=w.game_time.clone();
@@ -357,10 +403,22 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
         import_saved_player_inventory(&mut stage,sr,origin)?;
         let mut original_equipment=Default::default();
         original_protection=restore_saved_player_equipment(&stage,sr,origin,&mut original_equipment)?;
+        let opaque=restore_saved_player_worn(&stage,sr,origin,&mut original_equipment)?;
+        editable_worn=!opaque;
+        if opaque{
+            let identities=|world:&World<'_>,e:&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment|
+                e.worn().iter().map(|r| {
+                    let it=world.items.get(r.item).ok_or("missing worn handle")?;
+                    Ok((r.location.clone(),it.registry_id,it.id))
+                }).collect::<Result<Vec<_>,String>>();
+            if identities(&stage,&original_equipment)?!=identities(w,equipment.unwrap().0)?{
+                return Err("cannot change native worn records alongside opaque clothing".into());
+            }
+        }
     }
-    if equipment.is_some_and(|(e,_)|!e.worn().is_empty()){return Err("live worn mutation requires native clothing codec".into());}
     for (ri,(at,short,index)) in fields.refs.into_iter().enumerate(){
         let slot=if ri<2{Some(ri)}else if ri>=nrefs-2{Some(ri-(nrefs-2))}else{None};
+        if editable_worn&&slot.is_none(){continue;}
         if let (Some((e,protected)),Some(slot))=(equipment,slot){
             let desired=[e.primary(),e.secondary()][slot];
             let opaque=protected[slot]||original_protection[slot]||pairs[slot][0]!=pairs[slot][1];
@@ -393,6 +451,24 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
             if !v.is_finite()||v<min||v>max{return Err("live stat outside native range".into());}
             let at=fields.stats_at+i*4;tail[at..at+4].copy_from_slice(&v.to_be_bytes());
         }
+    }
+    if editable_worn{
+        use zomboid_engine::{java_nio::write_string,zombie::characters::player_equipment::validate_wearable};
+        let e=equipment.ok_or("missing live equipment")?.0;
+        let mut worn=ByteBufferWriter::new();
+        if e.worn().len()>1{return Err("only original single Eyes accessory slot admitted".into());}
+        worn.put(e.worn().len() as i8);
+        for r in e.worn(){
+            validate_wearable(w,root,r.item,&r.location)?;
+            let it=&w.items[r.item];
+            if r.location.to_string()!="base:eyes"||!zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&it.full_type){
+                return Err("unsupported native worn mutation".into());
+            }
+            let i=new.iter().position(|v|*v==(it.registry_id,it.id)).ok_or("live worn item missing from export")?;
+            write_string(&mut worn,Some(&r.location.to_string()));
+            worn.put_short(i16::try_from(i).map_err(|_|"native worn index overflow")?);
+        }
+        tail.splice(fields.worn_at..fields.worn_end,worn.bytes().iter().copied());
     }
     let mut result=origin.clone();let mut data=origin.data[..start].to_vec();
     for (i,value) in position.iter().enumerate(){let at=10+i*4;data.get_mut(at..at+4).ok_or("missing native position")?.copy_from_slice(&value.to_be_bytes());}
@@ -446,6 +522,8 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
                 // complete runtime objects and keep their native item IDs.
                 Kind::Combo if c != src && stage.has_tag(id,"base:fitskeyring") => {},
                 Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && c==src => {},
+                Kind::Drainable(_) if expanded && c==src && item.full_type=="Base.BlowTorch" => {},
+                Kind::Clothing(_) if expanded && c==src && zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type) => {},
                 _ => return Err(format!("unsupported saved ring content {}", item.full_type)),
             }
         }

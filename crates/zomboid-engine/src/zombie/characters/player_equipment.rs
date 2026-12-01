@@ -92,6 +92,20 @@ impl PlayerEquipment {
         self.is_hand_item(item) && self.equip_parents.contains(&item)
     }
 
+    /// IsoPlayer.load: the original single Eyes location for the admitted
+    /// clean static accessories. Other body slots/exclusions still need
+    /// the complete original body-location group and corresponding codecs.
+    pub fn restore_clean_worn(&mut self,world:&World<'_>,root:ContainerId,
+        location:ResourceLocation,item:ItemId)->Result<(),String>{
+        if location.to_string()!="base:eyes" || !self.worn.is_empty()
+            ||!world.items.get(item).is_some_and(|i|crate::zombie::inventory::runtime::item::is_clean_clothing(&i.full_type)){
+            return Err("unsupported or duplicate native worn slot".into());
+        }
+        validate_wearable(world,root,item,&location)?;
+        self.worn.push(WornEntry{location,item});
+        Ok(())
+    }
+
     /// IsoGameCharacter.setPrimaryHandItem / setSecondaryHandItem.
     /// For ordinary non-activating items the caller applies OnEquip and
     /// model/animation events after observing the changed slot. A shared
@@ -478,7 +492,9 @@ fn reject_special_equipment(world: &World<'_>, id: ItemId, item: &LiveItem) -> R
 pub fn validate_hand_item(world: &World<'_>, root: ContainerId, id: ItemId) -> Result<(), String> {
     let item = owned_item(world, root, id)?;
     supported_item(world, id)?;
-    if !matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Clothing | ItemType::Weapon) {
+    if !matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Clothing | ItemType::Weapon)
+        && !(item.full_type=="Base.BlowTorch" && item.item_type==ItemType::Drainable
+            && matches!(item.kind,crate::zombie::inventory::runtime::item::Kind::Drainable(_))) {
         return Err("not ported: hand item class".into());
     }
     reject_special_equipment(world, id, item)

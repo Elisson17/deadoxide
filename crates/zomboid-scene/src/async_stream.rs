@@ -29,6 +29,7 @@ enum Command {
     Priority { wx: i32, wy: i32 },
     ExportNative { request: crate::scene::NativeInteractionExport, reply: Sender<Result<usize,String>> },
     LockMutation { mutation:crate::scene::locks::LockMutation, reply:Sender<Result<(),String>> },
+    MetalMutation { mutation:crate::scene::metal_barricade::MetalBarricadeMutation, reply:Sender<Result<(),String>> },
 }
 
 pub enum Completion {
@@ -169,6 +170,23 @@ impl AsyncWorldStreamer {
         }
     }
 
+    pub fn apply_metal_mutation(&mut self,mutation:crate::scene::metal_barricade::MetalBarricadeMutation)->Result<(),String>{
+        let (reply,rx)=mpsc::channel();
+        self.sender.send(Command::MetalMutation{mutation,reply}).map_err(|e|e.to_string())?;
+        loop{
+            match rx.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("metal mutation worker disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
+                Ok(c)=>self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            }
+        }
+    }
+
     /// Close-time barrier: export from the authoritative worker after earlier mutations.
     /// Drain its bounded publication channel while awaiting the reply.
     pub fn export_native_interactions(&mut self, request:crate::scene::NativeInteractionExport)->Result<usize,String>{
@@ -234,6 +252,27 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
                   previous: &mut (f32, f32),
                   priority: &mut Option<(i32, i32)>) -> bool {
     match command {
+        Command::MetalMutation{mutation,reply}=>{
+            let result=scene.apply_metal_barricade_unrebuilt(mutation);
+            if result.is_ok() {
+                // The render-side consumer must acknowledge the exact FIFO
+                // publication, not overwrite it with a speculative rebuild.
+                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
+                    Ok(s)=>s,
+                    Err(e)=>{
+                        let message=format!("metal snapshot failed after mutation: {e}");
+                        let _=tx.send(Completion::Failed(message.clone()));
+                        let _=reply.send(Err(message));
+                        return false;
+                    }
+                };
+                if tx.send(Completion::Prepared(snapshot)).is_err(){return false;}
+                if tx.send(Completion::WindowResult{target:mutation.target,
+                    mutation:zomboid_engine::zombie::characters::player_window::WindowMutation::MetalWorkReady,
+                    result:Ok(())}).is_err(){return false;}
+            }
+            let _=reply.send(result);true
+        }
         Command::LockMutation{mutation,reply}=>{
             let result=scene.apply_lock_mutation_unrebuilt(mutation);
             if result.is_ok() && !publish(scene,cache,tx,StreamReport::default(),false){

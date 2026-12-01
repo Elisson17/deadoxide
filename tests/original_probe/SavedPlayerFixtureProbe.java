@@ -43,6 +43,22 @@ public final class SavedPlayerFixtureProbe {
                     item.setID(4444+i); p.getInventory().AddItem(item);
                 }
             }
+            if (args.length > 1 && args[1].equals("welding")) {
+                var torch=InventoryItemFactory.CreateItem("Base.BlowTorch");
+                var sheet=InventoryItemFactory.CreateItem("Base.SheetMetal");
+                var glasses=InventoryItemFactory.CreateItem("Base.Glasses_Aviators");
+                var spare=InventoryItemFactory.CreateItem("Base.Glasses");
+                if(torch==null||sheet==null||glasses==null||spare==null)throw new AssertionError("welding fixture items");
+                torch.setID(5551);sheet.setID(5552);glasses.setID(5553);spare.setID(5554);
+                torch.setCurrentUses(10);sheet.setCondition(5);
+                p.getInventory().AddItem(torch);p.getInventory().AddItem(sheet);p.getInventory().AddItem(glasses);p.getInventory().AddItem(spare);
+                p.setPrimaryHandItem(torch);p.setSecondaryHandItem(sheet);
+                p.setWornItem(zombie.scripting.objects.ItemBodyLocation.EYES,glasses);
+                for (var item : new zombie.inventory.InventoryItem[]{torch,sheet,glasses,spare}) {
+                    item.save(b,false);write(save.resolve("fixture_"+item.getType()+".bin"),b);
+                }
+                out.println("WELDING fixture torch="+torch.getCurrentUses()+" sheet="+sheet.getCondition()+" worn="+p.getWornItems().size());
+            }
             p.getInventory().save(b);
             write(save.resolve("fixture_inventory.bin"), b);
             out.println("INVENTORY " + Files.size(save.resolve("fixture_inventory.bin")));
@@ -73,7 +89,15 @@ public final class SavedPlayerFixtureProbe {
                 if(raw.hasRemaining()||q.getPrimaryHandItem()==null||q.getPrimaryHandItem().getID()!=1111||q.getWornItems().size()!=1)throw new AssertionError("reference roundtrip");
                 out.println("REFS primary="+q.getPrimaryHandItem().getID()+" worn="+q.getWornItems().size());
             }
-            if(args.length>3 && args[1].equals("hands")){
+            if(args.length>2 && args[1].equals("welding")) {
+                var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
+                var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[2])));q.load(raw,249,false);
+                var torch=q.getInventory().getItemWithID(5551);
+                if(raw.hasRemaining()||torch==null||q.getPrimaryHandItem()!=torch||torch.getCurrentUses()!=9||q.getSecondaryHandItem()!=null
+                    ||q.getWornItems().size()!=1||q.getWornItems().getItemByIndex(0).getID()!=5554||q.getInventory().getItemWithID(5552)!=null)
+                    throw new AssertionError("welding rewritten state");
+                out.println("REWRITE WELDING torch=9 secondary=none worn=5554 consumed=5552 remainder=0");
+            } else if(args.length>3 && args[1].equals("hands")){
                 for(int i=2;i<=3;i++){
                     var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
                     var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[i])));q.load(raw,249,false);

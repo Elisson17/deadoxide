@@ -575,3 +575,210 @@ fn real_code_lock_dialog()->Result<()>{
     let temp=tempfile::tempdir()?;
     run_code_lock(&root,&fixture,&temp.path().join("locked"))
 }
+
+/// Actual original player fixture -> original context widget -> animated
+/// welding -> staged worker mutation -> parked native snapshot -> restart.
+pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
+    use crate::{desktop_player::WindowMenuAction as A,lua_inventory::{LuaInventory,WorldMenuSelection}};
+    use zomboid_engine::zombie::{characters::iso_player::player_db,lua::ui_runtime::{DrawCommand,MouseEvent}};
+    use zomboid_scene::scene::metal_barricade::MetalBarricadeMutation;
+    let source=output.join("source");let destination=output.join("installed");
+    std::fs::create_dir(output)?;std::fs::create_dir(&source)?;
+    for file in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","vehicles.db"]{
+        std::fs::copy(fixture.join(file),source.join(file))?;
+    }
+    std::fs::copy(fixture.join("fixture_players.db"),source.join("players.db"))?;
+    let original=std::fs::read(source.join("players.db"))?;
+    let center=(8283.5,11667.5);let radius=4;
+    let mut scene=scene::load_streaming(root,Some(&source),center.0,center.1,radius,false)?;
+    let (_,dir,t)=scene.find_window_aux_fixture().ok_or_else(||anyhow!("no admitted authored work window"))?;
+    let at=t.span.0;
+    println!("WELDING fixture {t:?}");
+    let mut actor=player(root,&scene,at,dir)?;
+    actor.configure_inventory(Some(&source),false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.restore_saved_keys(&scene,&source,&source.join("players.db"),1,None).map_err(anyhow::Error::msg)?==5,"original welding inventory not admitted");
+    let check=|p:&DesktopPlayer,uses:i32,secondary:Option<i32>,worn:i32|->Result<()>{
+        let inv=&p.controller.player.inventory;let e=inv.equipment();
+        ensure!(e.primary().is_some_and(|h|inv.items()[h].id==5551&&inv.items()[h].uses==uses),"torch identity/fuel");
+        ensure!(e.secondary().map(|h|inv.items()[h].id)==secondary,"secondary identity");
+        ensure!(e.worn().len()==1&&inv.items()[e.worn()[0].item].id==worn,"worn identity");
+        Ok(())
+    };
+    check(&actor,10,Some(5552),5553)?;
+    let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
+    let spare=snapshot.items.iter().find(|i|i.full_type=="Base.Glasses").ok_or_else(||anyhow!("missing spare glasses"))?.name.clone();
+    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+    let labels=|ui:&mut LuaInventory|->Result<Vec<(String,[f32;2])>>{
+        Ok(ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?.into_iter().filter_map(|c|match c{
+            DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(&text),position)),_=>None,
+        }).collect())
+    };
+    let find=|ui:&mut LuaInventory,name:&str|->Result<[f32;2]>{
+        let all=labels(ui)?;
+        all.iter().find(|(label,_)|label.eq_ignore_ascii_case(name)).map(|(_,p)|*p)
+            .ok_or_else(||anyhow!("missing {name:?}: {all:?}"))
+    };
+    // Use the real inventory context and original timed Wear action.
+    actor.inventory_ui.open=true;ui.set_inventory_visible(true).map_err(anyhow::Error::msg)?;
+    let all=labels(&mut ui)?;
+    let row=all.iter().find(|(s,p)|s==&spare&&p[0]<640.).ok_or_else(||anyhow!("missing spare row {all:?}"))?.1;
+    let x=f64::from(row[0])+2.;let y=f64::from(row[1])+2.;
+    for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:1},MouseEvent::Up{x,y,button:1}]{
+        ui.mouse(event,&mut actor,&scene,None).map_err(anyhow::Error::msg)?;
+    }
+    let pos=find(&mut ui,"Wear")?;let x=f64::from(pos[0])+2.;let y=f64::from(pos[1])+2.;
+    for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{
+        ui.mouse(event,&mut actor,&scene,None).map_err(anyhow::Error::msg)?;
+    }
+    ensure!(ui.timed_action_active(),"original Wear not queued");
+    for _ in 0..500{
+        if !ui.timed_action_active(){break;}
+        actor.controller.set_inventory_action(ui.equipment_animation());
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        ui.tick(&mut actor,&scene,None,false).map_err(anyhow::Error::msg)?;
+    }
+    actor.controller.set_inventory_action(None);
+    ensure!(!ui.timed_action_active());
+    check(&actor,10,Some(5552),5554)?;
+    // The UI completes after the player's tick. Allow the next idle update
+    // to clear the previous inventory action and its animation state.
+    for _ in 0..30 {
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+    }
+    println!("WELDING restored hands and replaced worn accessory");
+    actor.inventory_ui.open=false;ui.set_inventory_visible(false).map_err(anyhow::Error::msg)?;
+    let select=|ui:&mut LuaInventory,p:&DesktopPlayer,scene:&Scene,target:WindowTarget,action:A,label:&str|->Result<()>{
+        ui.open_window_menu(p,scene,target,100.,100.).map_err(anyhow::Error::msg)?;
+        let pos=find(ui,label)?;let x=f64::from(pos[0])+2.;let y=f64::from(pos[1])+2.;
+        let mut selection=None;
+        for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{
+            if let Some(s)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)?{selection=Some(s);}
+        }
+        ensure!(selection==Some(WorldMenuSelection::Window(target,action)),"wrong metal selection {selection:?}");
+        Ok(())
+    };
+    select(&mut ui,&actor,&scene,t,A::MetalSheet,"Barricade (metal sheet)")?;
+    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("first welding request: {e}"))?.is_none());
+    actor.tick(&scene,[true,false,false,false],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+    ensure!(!actor.window_action_busy()&&actor.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"movement failed to cancel metal action");
+    check(&actor,10,Some(5552),5554)?;
+    ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t);
+    // Movement cancels the queued action and legitimately changes the
+    // player's movement state. Release the key before asking again.
+    for _ in 0..30 {
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+    }
+    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("second welding request: {e}"))?.is_none());
+    let mut started=false;
+    for _ in 0..120 {
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        if actor.controller.active_window_aux_animations().iter().any(|n|n=="Bob_IdleBlowtorch_High") {started=true;break;}
+    }
+    ensure!(started,"welding clip did not start before interruption");
+    actor.tick(&scene,[true,false,false,false],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+    ensure!(!actor.window_action_busy()&&actor.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"active welding failed to cancel");
+    check(&actor,10,Some(5552),5554)?;
+    ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t);
+    for _ in 0..30 {
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+    }
+    println!("WELDING pending and active cancellation preserved equipment and world");
+    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("third welding request: {e}"))?.is_none());
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(source.clone()),center,radius,false).map_err(anyhow::Error::msg)?;
+    let mut saw_clip=false;let mut completed=false;
+    for _ in 0..600{
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        saw_clip|=actor.controller.active_window_aux_animations().iter().any(|n|n=="Bob_IdleBlowtorch_High");
+        if let Some((target,m))=actor.take_window_mutation().map_err(anyhow::Error::msg)?{
+            ensure!(target==t&&m==M::MetalWorkReady);
+            actor.complete_metal_work(&mut scene,None,Some(&mut worker),target).map_err(anyhow::Error::msg)?;
+            completed=true;break;
+        }
+    }
+    ensure!(saw_clip&&completed,"original welding animation did not complete");
+    check(&actor,9,None,5554)?;
+    ensure!(actor.controller.player.inventory.items().iter().find(|i|i.id==5552).is_some_and(|i|i.container.is_none()));
+    ensure!(actor.window_action_busy(),"metal publication must protect closure and inventory");
+    ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t,"optimistic scene mutation");
+    let deadline=Instant::now()+Duration::from_secs(120);
+    while actor.window_action_busy(){
+        for c in worker.poll(){match c{
+            Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;},
+            Completion::WindowResult{target,mutation,result}=>{
+                ensure!(target==t&&mutation==M::MetalWorkReady);
+                actor.complete_window_mutation(&scene,None,target,mutation,result).map_err(anyhow::Error::msg)?;
+            }
+            Completion::Failed(e)=>return Err(anyhow!(e)),
+            _=>return Err(anyhow!("unexpected metal completion"))
+        }}
+        ensure!(Instant::now()<deadline,"metal publication timeout");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let after=scene.observe_window(t).map_err(anyhow::Error::msg)?;
+    ensure!(after.barricade.is_some_and(|b|b.metal_health==2500&&b.metal_bar_health==0));
+    ensure!(worker.apply_metal_mutation(MetalBarricadeMutation{target:t,health:2500,bars:false}).is_err(),"stale installation accepted");
+    println!("WELDING worker acknowledged exact FIFO publication");
+    worker.request(center.0+96.,center.1).map_err(anyhow::Error::msg)?;
+    let deadline=Instant::now()+Duration::from_secs(120);
+    while scene.stream_chunk_resident(at.0.div_euclid(8),at.1.div_euclid(8)){
+        for c in worker.poll(){match c{Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;},Completion::Failed(e)=>return Err(anyhow!(e)),_=>return Err(anyhow!("unexpected park completion"))}}
+        ensure!(Instant::now()<deadline,"metal chunk parking timeout");std::thread::sleep(Duration::from_millis(5));
+    }
+    let request=actor.prepare_native_export(&scene,None,destination.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(worker.export_native_interactions(request).map_err(anyhow::Error::msg)?>0);
+    ensure!(std::fs::read(source.join("players.db"))?==original);
+    drop(worker);drop(actor);drop(ui);drop(scene);
+    let row=player_db::load_local_players(&destination.join("players.db")).map_err(anyhow::Error::msg)?.into_iter().find(|p|p.sql_id==1).ok_or_else(||anyhow!("missing rewritten player"))?;
+    std::fs::write(output.join("rewritten-player.bin"),&row.data)?;
+    let mut scene=scene::load_streaming(root,Some(&destination),at.0 as f32+0.5,at.1 as f32+0.5,2,false)?;
+    let t=scene.window_in_direction(at,dir).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("native saved metal window missing"))?;
+    ensure!(t.barricade.is_some_and(|b|b.metal_health==2500));
+    let mut actor=player(root,&scene,at,dir)?;
+    actor.configure_inventory(Some(&destination),false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.restore_saved_keys(&scene,&destination,&destination.join("players.db"),1,None).map_err(anyhow::Error::msg)?==4);
+    check(&actor,9,None,5554)?;
+    let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
+    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+    select(&mut ui,&actor,&scene,t,A::RemoveMetal,"Remove metal barricade")?;
+    actor.request_window_menu_action(&scene,t,A::RemoveMetal).map_err(anyhow::Error::msg)?;
+    let mut complete=false;let mut saw_clip=false;
+    for _ in 0..600{
+        actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        saw_clip|=actor.controller.active_window_aux_animations().iter().any(|n|n=="Bob_IdleBlowtorch_High");
+        if let Some((target,m))=actor.take_window_mutation().map_err(anyhow::Error::msg)?{
+            ensure!(target==t&&m==M::MetalWorkReady);
+            actor.complete_metal_work(&mut scene,None,None,target).map_err(anyhow::Error::msg)?;
+            complete=true;break;
+        }
+    }
+    ensure!(complete&&saw_clip,"remove did not complete");
+    check(&actor,8,None,5554)?;
+    ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?.barricade.is_none());
+    let inv=&actor.controller.player.inventory;
+    ensure!(inv.containers()[inv.root].items.iter().any(|&i|inv.items()[i].full_type=="Base.SheetMetal"&&inv.items()[i].condition==5));
+    let final_dir=output.join("removed");
+    let req=actor.prepare_native_export(&scene,None,final_dir.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(scene.export_native_interactions(req).map_err(anyhow::Error::msg)?>0);
+    drop(actor);drop(ui);drop(scene);
+    let scene=scene::load_streaming(root,Some(&final_dir),at.0 as f32+0.5,at.1 as f32+0.5,2,false)?;
+    let t=scene.window_in_direction(at,dir).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("removed saved window missing"))?;
+    ensure!(t.barricade.is_none());
+    let mut actor=player(root,&scene,at,dir)?;
+    actor.configure_inventory(Some(&final_dir),false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.restore_saved_keys(&scene,&final_dir,&final_dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==5);
+    check(&actor,8,None,5554)?;
+    println!("WELDING TRACE OK (original worn replacement, context, animation, cancellation, stale rejection, staged worker, parked save, restart, sync removal, second restart)");
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+#[ignore="requires original welding player fixture and installed assets"]
+fn real_welding_equipment_restart()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/welding-player-probe/pz-oracle-welding-player/Saves/Multiplayer/oracle");
+    if let Some(output)=std::env::var_os("DEADOXIDE_WELDING_TRACE_OUTPUT"){
+        return run_welding(&root,&fixture,&std::path::PathBuf::from(output));
+    }
+    let temp=tempfile::tempdir()?;
+    run_welding(&root,&fixture,&temp.path().join("welding"))
+}

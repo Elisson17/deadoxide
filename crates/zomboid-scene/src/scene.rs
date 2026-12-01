@@ -2312,6 +2312,7 @@ impl WindowTarget {
                 if b.square!=self.span.0 || b.plank_health!=health {return false;}
                 expected.barricade=Some(b);
             }
+            M::MetalWorkReady => return false,
             M::Unbarricade => {
                 let Some(mut b)=self.barricade else {return false;};
                 let Some(slot)=b.plank_health.iter_mut().rev().find(|h|**h>0) else {return false;};
@@ -2626,10 +2627,11 @@ fn checked_window_geometry(st: &SceneState, start:(i32,i32,i32), dir:IsoDirectio
         return Err(reject("not the adjacent edge"));
     }
     if !object.special { return Err(reject("non-special window")); }
-    if object.save.is_some() && !(rope_top.is_some() && object.save.as_ref().is_some_and(|s| {
-        matches!(&s.class,zomboid_engine::zombie::iso::chunk_save::ClassSave::Window {health,max_health} if *health==w.health && *max_health==w.max_health)
+    if object.save.is_some() && !object.save.as_ref().is_some_and(|s| {
+        matches!(&s.class,zomboid_engine::zombie::iso::chunk_save::ClassSave::Window {max_health,..} if *max_health==w.max_health)
             && !s.moved_thumpable && s.sheet_rope_health.is_none() && s.components.is_empty() && s.mod_data.is_none()
-    })) { return Err(reject("unsupported save-backed window")); }
+            && s.containers.is_empty() && s.sprite_model_name.is_none()
+    }) { return Err(reject("unsupported save-backed window")); }
     if w.glass_removed && !w.smashed { return Err(reject("glass removed from intact window")); }
     let (Some(closed),Some(open)) = (w.closed_sprite,w.open_sprite) else { return Err(reject("missing sprite state")); };
     let sm = &st.world.sprites;
@@ -2672,7 +2674,10 @@ fn checked_window_geometry(st: &SceneState, start:(i32,i32,i32), dir:IsoDirectio
         // and all unsupported edge/rope checks; permit an ordinary stationary
         // open/close even when furniture occupies the opposite square.
         let stationary_destination=side==1 && stationary_toggle;
-        if sq.save.is_some() && rope_top.is_none() { return Err(reject("save-backed square")); }
+        if rope_top.is_none() && sq.save.as_ref().is_some_and(|s|
+            s.burnt_out || s.have_sheet_rope || s.trap_position.is_some() || s.mod_data.is_some()
+                || !s.world_objects.is_empty() || !s.static_moving_objects.is_empty())
+        { return Err(reject("unsupported saved square state")); }
         if !rope_side && (!sq.has(F::solidfloor) || sq.get_floor(sm).is_none()) { return Err(reject("no actual solid floor")); }
         if sq.has_stairs() || sq.get_sloped_surface_direction(&st.world.alias).is_some() {
             return Err(reject("stairs or slope"));
@@ -2727,18 +2732,41 @@ fn checked_window_geometry(st: &SceneState, start:(i32,i32,i32), dir:IsoDirectio
             // IsoWindow's constructor deliberately reroutes its host wall's
             // collision, including an actual IsoWindowFrame created by CellLoader.
             // The frame and the glass are one edge, not two competing traversals.
-            let host_frame = std::ptr::eq(sq,owner) && o.reroute_collide
+            // IsoWindowFrame.getWindow resolves the same-square edge, even
+            // after native load (which does not serialize rerouteCollide).
+            // Only admit a unique, ordinary native frame linked to this
+            // exact window by its saved class/orientation and authored
+            // window-frame property. Do not synthesize collision reroutes.
+            let native_host_frame = object.save.is_some() && o.save.is_some()
+                && !o.special && owner.get_window(north)==Some(index)
+                && owner.objects.iter().filter(|f|matches!(f.kind,ObjectKind::IsoWindowFrame{north:n} if n==north)).count()==1
+                && o.sprite.is_some_and(|r|sm.sprite(r).properties.has(if north{F::WindowN}else{F::WindowW}));
+            let host_frame = std::ptr::eq(sq,owner) && (o.reroute_collide||native_host_frame)
                 && matches!(o.kind,ObjectKind::IsoWindowFrame { north:n } if n==north);
-            // Barricades and moved thumpables from saves are outside the current
-            // object model. Reject saved objects and any actual competing edge object.
-            let saved_static=rope_top.is_some() && o.save.as_ref().is_some_and(|s| {
+            // NatureGeneric.replaceExistingObject persists grass as an
+            // ordinary IsoObject. The loaded decoration is not an additional
+            // wall or interaction target; still require the actual sprite to
+            // have no collision/edge/container properties.
+            let native_grass=!o.special && matches!(o.kind,ObjectKind::IsoObject)
+                && o.sprite.is_some_and(|r|{
+                    let sprite=sm.sprite(r);
+                    sprite.name.as_deref().is_some_and(|n|n.strip_prefix("e_newgrass_1_").is_some_and(|i|i.parse::<u16>().is_ok()))
+                        && ![F::solid,F::solidtrans,F::collideN,F::collideW,F::windowN,F::windowW,F::WindowN,F::WindowW,
+                            F::doorN,F::doorW,F::cutN,F::cutW,F::WallSE,F::HoppableN,F::HoppableW,F::TallHoppableN,F::TallHoppableW,
+                            F::container,F::EntityScript,F::SpriteConfig,F::blocksight,F::water].into_iter().any(|f|sprite.properties.has(f))
+                });
+            // Unknown saved objects still reject rather than inventing
+            // geometry, container state or competing edge behavior.
+            let saved_static=o.save.as_ref().is_some_and(|s| {
                 matches!(&s.class,zomboid_engine::zombie::iso::chunk_save::ClassSave::None)
                     && !s.moved_thumpable && s.sheet_rope_health.is_none() && s.components.is_empty() && s.mod_data.is_none()
-                    && (host_frame || (matches!(o.kind,ObjectKind::IsoObject) && o.sprite.is_some_and(|r|sm.sprite(r).properties.has(F::solidfloor))))
+                    && s.containers.is_empty() && s.sprite_model_name.is_none()
+                    && (host_frame || (native_grass && s.attached.is_empty() && s.overlay_sprite.is_none() && s.key_id == -1)
+                        || (matches!(o.kind,ObjectKind::IsoObject) && o.sprite.is_some_and(|r|sm.sprite(r).properties.has(F::solidfloor))))
             });
             if (o.save.is_some() && !saved_static && !((rope_side || rope_anchor) && is_ordinary_rope_object(o,sm))) || (!host_frame && matches!(o.kind,ObjectKind::IsoWindowFrame {..}))
                 || matches!(o.kind,ObjectKind::IsoWindow(_) | ObjectKind::IsoDoor(_) | ObjectKind::IsoBrokenGlass) {
-                return Err(reject("competing edge, broken glass or unsupported saved object"));
+                return Err(reject(&format!("competing edge, broken glass or unsupported saved object at {coords:?} #{oi}: {:?} {:?}",o.kind,o.sprite.and_then(|r|sm.sprite(r).name.as_deref()))));
             }
             if let Some(sprite) = o.sprite {
                 let p = &sm.sprite(sprite).properties;
@@ -2758,7 +2786,7 @@ fn checked_window_geometry(st: &SceneState, start:(i32,i32,i32), dir:IsoDirectio
                 // The map loader marks the actual wall hosting an IsoWindow as
                 // reroute_collide. Other independent walls on that edge are unsupported.
                 if on_owner && p.has(if north { F::collideN } else { F::collideW })
-                    && !o.reroute_collide
+                    && !o.reroute_collide && !host_frame
                 { return Err(reject("separate wall on window edge")); }
             }
         }
@@ -3448,6 +3476,7 @@ impl Scene {
             WindowMutation::RemoveSheet => self.mutate_window_curtain_unrebuilt(target,2),
             WindowMutation::Barricade {plank_health} => self.mutate_window_barricade_unrebuilt(target,Some(plank_health)),
             WindowMutation::Unbarricade => self.mutate_window_barricade_unrebuilt(target,None),
+            WindowMutation::MetalWorkReady => Err("metal action requires validated staged inventory".into()),
         }
     }
 

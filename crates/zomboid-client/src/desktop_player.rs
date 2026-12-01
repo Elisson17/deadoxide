@@ -43,7 +43,7 @@ use zomboid_scene::{
 /// the host validates a resident adjacent object and exact inventory handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMenuAction {
-    Toggle, Climb, Smash, RemoveGlass, ToggleCurtain, AddSheet, RemoveSheet, Barricade, Unbarricade,
+    Toggle, Climb, Smash, RemoveGlass, ToggleCurtain, AddSheet, RemoveSheet, Barricade, Unbarricade, MetalSheet, RemoveMetal,
 }
 #[derive(Clone, Debug, Default)]
 struct WindowMaterials {
@@ -58,6 +58,9 @@ pub struct DesktopPlayer {
     saved_inventory_origin:Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
     saved_inventory_db:Option<PathBuf>,
     saved_hand_protection:Option<[bool;2]>,
+    saved_worn_protection:Option<bool>,
+    pending_metal:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
+    metal_publication:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction,f32)>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
@@ -174,6 +177,9 @@ impl DesktopPlayer {
             saved_inventory_origin:None,
             saved_inventory_db:None,
             saved_hand_protection:None,
+            saved_worn_protection:None,
+            pending_metal:None,
+            metal_publication:None,
             pending_lock:None,
             assets,
             collision,
@@ -216,8 +222,9 @@ impl DesktopPlayer {
     pub fn sync_equipment_visuals(&self,scene:&Scene,renderer:&mut CharacterRenderer,device:&wgpu::Device,queue:&wgpu::Queue,format:wgpu::TextureFormat)->Result<(),String>{
         let inv=&self.controller.player.inventory;
         let e=inv.equipment();
-        let hide=self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active()||self.controller.window_action_pending_or_active();
-        let key=(e.primary(),e.secondary(),e.worn().iter().map(|w|w.item).collect::<Vec<_>>(),hide);
+        let welding=self.pending_metal.is_some();
+        let hide=self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active()||(self.controller.window_action_pending_or_active()&&!welding);
+        let key=(e.primary(),if welding{None}else{e.secondary()},e.worn().iter().map(|w|w.item).collect::<Vec<_>>(),hide);
         if self.equipment_key.borrow().as_ref()!=Some(&key){
             let mut visuals=Vec::new();
             if key.0.is_some()||key.1.is_some()||!key.2.is_empty(){
@@ -226,10 +233,10 @@ impl DesktopPlayer {
                 let loader=loader.as_ref().unwrap();
                 let scripts=&scene.state.as_ref().ok_or("missing engine world")?.world.scripts;
                 if !hide{
-                    for (id,hand) in [(e.primary(),Hand::Primary),(e.secondary().filter(|i|Some(*i)!=e.primary()),Hand::Secondary)]{
+                    for (id,hand) in [(key.0,Hand::Primary),(key.1.filter(|i|Some(*i)!=key.0),Hand::Secondary)]{
                         let Some(id)=id else{continue};
                         let item=inv.items().get(id).ok_or("stale held item")?;
-                        if !matches!(item.kind,zomboid_engine::zombie::inventory::runtime::item::Kind::WindowTool){continue;}
+                        if !matches!(item.kind,zomboid_engine::zombie::inventory::runtime::item::Kind::WindowTool)&&item.full_type!="Base.BlowTorch"{continue;}
                         visuals.push(loader.load_live_held(scripts,item,hand)?);
                     }
                 }
@@ -282,18 +289,21 @@ impl DesktopPlayer {
         self.saved_inventory_origin=None;
         self.saved_inventory_db=None;
         self.saved_hand_protection=None;
-        let (n,expanded,stats,protection)=self.controller.player.inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),
+        self.saved_worn_protection=None;
+        let (n,expanded,stats,protection,worn)=self.controller.player.inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,
             |w,equipment|match crate::saved_player_keys::import_saved_player_inventory(w,root,&row) {
                 Ok(n)=>Ok((n,true,crate::saved_player_keys::saved_player_stats(w,&row).map_err(|e|log::warn!("saved stats not admitted: {e}")).ok(),
-                    crate::saved_player_keys::restore_saved_player_equipment(w,root,&row,equipment).map_err(|e|log::warn!("saved equipment not admitted: {e}")).ok())),
+                    crate::saved_player_keys::restore_saved_player_equipment(w,root,&row,equipment).map_err(|e|log::warn!("saved equipment not admitted: {e}")).ok(),
+                    crate::saved_player_keys::restore_saved_player_worn(w,root,&row,equipment).map_err(|e|log::warn!("saved worn items not admitted: {e}")).ok())),
                 Err(e)=>{
                     log::warn!("expanded saved inventory rejected; attempting strict key-only restore: {e}");
-                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false,None,None))
+                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false,None,None,None))
                 }
             })?;
         if let Some(stats)=stats{self.controller.player.stats=stats;}
         self.saved_hand_protection=protection;
+        self.saved_worn_protection=worn;
         if expanded{self.saved_inventory_origin=Some(row);self.saved_inventory_db=Some(db.to_path_buf());}
         Ok(n)
     }
@@ -305,7 +315,10 @@ impl DesktopPlayer {
         if full {
             if self.controller.player.is_dead()||self.controller.player.asleep{return Err("cannot export dead or sleeping live player".into());}
             let equipment=self.controller.player.inventory.equipment();
-            if !equipment.worn().is_empty()||(self.saved_hand_protection.is_none()&&(equipment.primary().is_some()||equipment.secondary().is_some())){
+            if self.saved_hand_protection.is_some()&&self.saved_worn_protection.is_none(){
+                return Err("native worn references were not validated".into());
+            }
+            if (self.saved_worn_protection.is_none()&&!equipment.worn().is_empty())||(self.saved_hand_protection.is_none()&&(equipment.primary().is_some()||equipment.secondary().is_some())){
                 return Err("live equipment changes cannot yet be serialized into the original character tail".into());
             }
         }
@@ -398,7 +411,9 @@ impl DesktopPlayer {
             // ISEquipWeaponAction may clear the opposite hand, even when
             // the selected slot is editable. Never perform such a change on
             // a character whose original opposite hand is not represented.
-            let blocked=matches!(action,A::Wear)||self.saved_hand_protection.unwrap_or([true;2]).into_iter().any(|v|v);
+            let changes_worn=matches!(action,A::Wear)||self.controller.player.inventory.equipment().is_worn(item);
+            let blocked=(changes_worn&&self.saved_worn_protection.unwrap_or(true))
+                ||self.saved_hand_protection.unwrap_or([true;2]).into_iter().any(|v|v);
             if blocked{return Err("equipment mutation would replace an opaque native slot or unsupported worn record".into());}
         }
         self.inventory_ui.complete_equipment(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
@@ -560,6 +575,14 @@ impl DesktopPlayer {
         zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
     )->Result<(),String>{
         self.collision_tick+=1;
+        if let (Some(action),Some(target))=(self.pending_metal,self.window_target){
+            use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
+            if self.metal_preflight(scene,target,matches!(action,A::Remove{..}))!=Ok(action)
+                ||self.controller.player.current_square!=Some(target.span.0)||keys.into_iter().any(|v|v)
+                ||run||sprint||aim.is_some()||melee||self.controller.player.is_dead()||self.controller.player.asleep{
+                self.cancel_rejected_window_mutation();
+            }
+        }
         if let Some((target,item))=self.floor_glass_waiting {
             if scene.floor_glass_pickup_observed(target)? {
                 self.complete_floor_glass_pickup(scene,clock,item)?;
@@ -907,6 +930,104 @@ impl DesktopPlayer {
         }).collect()
     }
 
+    fn metal_action(&self,t:WindowTarget,remove:bool)
+        ->Result<zomboid_scene::scene::metal_barricade::MetalBarricadeAction,String>{
+        use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
+        use zomboid_engine::zombie::inventory::runtime::item::Kind;
+        if self.saved_inventory_origin.is_some() && self.saved_hand_protection.unwrap_or([true;2]).into_iter().any(|v|v) {
+            return Err("welding cannot change protected native hand slots".into());
+        }
+        let inv=&self.controller.player.inventory;
+        let e=inv.equipment();
+        let torch=e.primary().ok_or("equip BlowTorch in primary hand")?;
+        let owned=|id:usize,name:&str|inv.items().get(id).filter(|i|i.full_type==name&&i.container==Some(inv.root)
+            &&inv.containers()[inv.root].items.iter().filter(|&&x|x==id).count()==1&&!i.broken&&i.condition>0);
+        let tool=owned(torch,"Base.BlowTorch").ok_or("primary hand is not an owned usable BlowTorch")?;
+        if !matches!(tool.kind,Kind::Drainable(_))||tool.uses<1{return Err("BlowTorch has no usable fuel".into());}
+        if remove{
+            if !t.barricade.is_some_and(|b|b.metal_health>0&&b.metal_bar_health==0&&b.num_planks()==0){
+                return Err("no character-side sheet metal barricade".into());
+            }
+            Ok(A::Remove{torch})
+        }else{
+            if t.barricade.is_some(){return Err("character-side barricade already present".into());}
+            let material=e.secondary().ok_or("equip SheetMetal in secondary hand")?;
+            let sheet=owned(material,"Base.SheetMetal").ok_or("secondary hand is not owned SheetMetal")?;
+            if !matches!(sheet.kind,Kind::Combo)||sheet.condition_max<=0||sheet.condition>sheet.condition_max{
+                return Err("unsupported sheet material".into());
+            }
+            Ok(A::Sheet{torch,material})
+        }
+    }
+
+    fn metal_preflight(&self,scene:&Scene,t:WindowTarget,remove:bool)
+        ->Result<zomboid_scene::scene::metal_barricade::MetalBarricadeAction,String>{
+        use zomboid_scene::scene::metal_barricade::{MetalBarricadeAction as A,MetalBarricadeMutation,metal_strength};
+        let action=self.metal_action(t,remove)?;
+        let health=match action{
+            A::Sheet{material,..}=>{
+                let i=&self.controller.player.inventory.items()[material];
+                let p=&self.controller.player;
+                ((i.condition as f32/i.condition_max as f32*5000.0) as i32 as f32
+                    *metal_strength(p.perk_level("MetalWelding"),p.perk_level("Woodwork"))) as i32
+            }
+            A::Remove{..}=>0,
+            A::Bars{..}=>return Err("metal bar codec not admitted".into()),
+        };
+        scene.validate_metal_barricade(MetalBarricadeMutation{target:t,health,bars:false})?;
+        Ok(action)
+    }
+
+    /// ISBarricadeAction / ISUnbarricadeAction. The animation event is only
+    /// permission to try completion; the scene and exact hand handles are
+    /// checked again. Stage inventory and RNG before touching either scene.
+    pub fn complete_metal_work(&mut self,scene:&mut Scene,clock:Option<&GameClock>,
+        worker:Option<&mut zomboid_scene::async_stream::AsyncWorldStreamer>,target:WindowTarget)->Result<(),String>{
+        use zomboid_scene::scene::metal_barricade::{MetalBarricadeAction as A,metal_strength};
+        use zomboid_engine::zombie::characters::player_equipment::HandSlot;
+        let action=self.pending_metal.take().ok_or("metal action completion without reservation")?;
+        if self.controller.player.current_square!=Some(target.span.0)||self.controller.player.is_dead()
+            ||self.controller.player.asleep||self.controller.player.aiming {
+            return Err("welding actor/approach no longer valid".into());
+        }
+        let remove=matches!(action,A::Remove{..});
+        if self.metal_preflight(scene,target,remove)?!=action{return Err("welding equipment changed".into());}
+        let p=&self.controller.player;
+        let strength=metal_strength(p.perk_level("MetalWelding"),p.perk_level("Woodwork"));
+        let scripts=self.inventory_ui.scripts(scene)?;
+        let mut inventory=p.inventory.clone();
+        let root=inventory.root;
+        let mut rng=self.rng.clone();
+        let mutation=inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
+            self.assets.equipped_encumbrance_multiplier(),&mut rng,|w,e|{
+                let m=scene.prepare_metal_barricade(target,w,root,action,strength)?;
+                // The original clears the secondary hand after construction,
+                // even when RemoveAll consumed a different matching sheet.
+                if matches!(action,A::Sheet{..}){e.set_hand(w,root,HandSlot::Secondary,None)?;}
+                // Reject an operation that cannot be safely written into the
+                // source player record, before committing the world half.
+                if let Some(origin)=self.saved_inventory_origin.as_ref(){
+                    let mask=self.saved_hand_protection.ok_or("unknown native hand references")?;
+                    let pos=self.position();
+                    crate::saved_player_keys::export_mutated_player_record_with_equipment(
+                        w,root,origin,[pos.x,pos.y,pos.z],Some(&p.stats),e,mask)?;
+                }
+                Ok(m)
+            })?;
+        drop(scripts);
+        if let Some(worker)=worker{
+            worker.apply_metal_mutation(mutation)?;
+            self.metal_publication=Some(mutation);
+            self.await_window_mutation(target,WindowMutation::MetalWorkReady);
+        }else{
+            scene.apply_metal_barricade_unrebuilt(mutation)?;
+            scene.rebuild();
+        }
+        self.controller.player.inventory=inventory;
+        self.rng=rng;
+        Ok(())
+    }
+
     pub fn window_menu_options(&self,scene:&Scene,t:WindowTarget)->Vec<(WindowMenuAction,&'static str,bool)>{
         use WindowMenuAction as A;
         let mut opts=Vec::new();
@@ -928,6 +1049,11 @@ impl DesktopPlayer {
         if count<4 && t.barricade.is_none_or(|b|b.is_wooden()) {opts.push((A::Barricade,"Barricade (planks)",!self.available_items("Base.Hammer").is_empty()
             && !self.available_items("Base.Plank").is_empty() && self.available_items("Base.Nails").len()>=2 && scene.validate_window_mutation(t,WindowMutation::Barricade{plank_health:1000}).is_ok()));}
         if count>0 {opts.push((A::Unbarricade,"Unbarricade",(!self.available_items("Base.Hammer").is_empty() || !self.available_items("Base.Crowbar").is_empty()) && scene.validate_window_mutation(t,WindowMutation::Unbarricade).is_ok()));}
+        if t.barricade.is_none(){
+            opts.push((A::MetalSheet,"Barricade (metal sheet)",self.metal_preflight(scene,t,false).is_ok()));
+        } else if t.barricade.is_some_and(|b|b.metal_health>0&&b.metal_bar_health==0) {
+            opts.push((A::RemoveMetal,"Remove metal barricade",self.metal_preflight(scene,t,true).is_ok()));
+        }
         opts
     }
 
@@ -988,6 +1114,16 @@ impl DesktopPlayer {
                 let plank_health=(((p.condition as f32/p.condition_max as f32*1000.0) as i32) as f32*modif) as i32;
                 scene.validate_window_mutation(t,WindowMutation::Barricade{plank_health})?;
                 self.controller.request_window_aux(start,end,WindowAuxAction::Barricade{plank_health})
+            }
+            A::MetalSheet|A::RemoveMetal=>{
+                let remove=action==A::RemoveMetal;
+                let metal=self.metal_preflight(scene,t,remove)?;
+                let welding=self.controller.player.perk_level("MetalWelding");
+                self.controller.request_window_aux(start,end,WindowAuxAction::MetalWork{remove,welding})?;
+                self.pending_metal=Some(metal);
+                self.window_target=Some(t);
+                self.window_materials=WindowMaterials::default();
+                return Ok(None);
             }
             A::Unbarricade=>{
                 let crowbars=self.available_items("Base.Crowbar");
@@ -1056,7 +1192,12 @@ impl DesktopPlayer {
 
     /// Drain the one-shot animation event while preserving the selected object identity.
     pub fn take_window_mutation(&mut self) -> Result<Option<(WindowTarget,WindowMutation)>, String> {
-        let Some((start,end,mutation)) = self.controller.take_window_mutation() else { return Ok(None); };
+        let Some((start,end,mutation)) = self.controller.take_window_mutation() else {
+            if !self.controller.window_action_pending_or_active() && self.pending_metal.take().is_some(){
+                self.window_target=None;
+            }
+            return Ok(None);
+        };
         self.validate_window_materials()?;
         let target = self.window_target.take().ok_or("window event without selected object")?;
         if target.span != (start,end) || matches!(mutation,WindowMutation::Toggle {open} if target.open==open) {
@@ -1087,12 +1228,23 @@ impl DesktopPlayer {
             return Err(e);
         }
         let after=scene.observe_window(target)?;
+        if mutation==WindowMutation::MetalWorkReady{
+            let expected=self.metal_publication.take().ok_or("missing metal publication reservation")?;
+            let valid=if expected.health==0 {after.barricade.is_none()} else {
+                after.barricade.is_some_and(|b|b.num_planks()==0
+                    && b.metal_health==if expected.bars{0}else{expected.health}
+                    && b.metal_bar_health==if expected.bars{expected.health}else{0})
+            };
+            if expected.target!=target||!valid{return Err("metal publication did not match committed mutation".into());}
+            return Ok(());
+        }
         if !target.mutation_observed(mutation,after){return Err("window acknowledgement did not publish requested state".into());}
         self.complete_window_materials(scene,clock)
     }
 
     pub fn cancel_rejected_window_mutation(&mut self){
         self.window_waiting=None;
+        self.pending_metal=None;
         self.window_target=None;
         self.window_materials=WindowMaterials::default();
         self.controller.cancel_window_action();
