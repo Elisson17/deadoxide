@@ -364,12 +364,14 @@ public class ZombieAiProbe {
         for (IsoGridSquare s2 : new IsoGridSquare[] {z.getCurrentSquare(), z.getLastSquare(), z.getMovingSquare()}) {
             if (s2 != null) s2.getMovingObjects().remove(z);
         }
-        for (int cx = 8272; cx < 8288; cx++) {
-            for (int cy = 11664; cy < 11680; cy++) {
+        // the squares of the scenario's chunk block; the moved player stand-in leaves them too
+        for (int cx = blockX * 8; cx < blockX * 8 + 16; cx++) {
+            for (int cy = blockY * 8; cy < blockY * 8 + 16; cy++) {
                 for (int cz = 0; cz < 8; cz++) {
                     IsoGridSquare s3 = cell.getGridSquare(cx, cy, cz);
                     if (s3 == null) continue;
                     s3.getMovingObjects().remove(z);
+                    s3.getMovingObjects().remove(pl);
                     for (int oi = 0; oi < s3.getObjects().size(); oi++) {
                         IsoObject o3 = s3.getObjects().get(oi);
                         if (o3.getObjectRenderEffects() != null) ZombieProbe.set(o3, IsoObject.class, "objectRenderEffects", null);
