@@ -98,6 +98,14 @@ impl PathFindBehavior2 {
         self.set_data(chr, x as f32 + 0.5, y as f32 + 0.5, z as f32);
     }
 
+    /// zombie.pathfind.PathFindBehavior2.pathToSound(int, int, int)
+    pub fn path_to_sound(&mut self, chr: (f32, f32, f32), x: i32, y: i32, z: i32) {
+        self.is_cancel = false;
+        self.started_moving = false;
+        self.goal = Goal::Sound;
+        self.set_data(chr, x as f32 + 0.5, y as f32 + 0.5, z as f32);
+    }
+
     /// zombie.pathfind.PathFindBehavior2.pathToCharacter(target) for the player stand-in, on foot and not sitting on
     /// furniture: the goal is the character, the data its position.
     pub fn path_to_character(&mut self, chr: (f32, f32, f32), target: (f32, f32, f32)) {

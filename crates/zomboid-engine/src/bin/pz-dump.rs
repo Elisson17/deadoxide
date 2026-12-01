@@ -11014,6 +11014,9 @@ fn zombie_ai_scenario(
     // `strength=<n>`: ZombieLore.Strength; `crowd=<n>,<x>,<y>`: n zombies standing at (x, y) in the cell's zombie list
     let mut strength = None;
     let mut crowd = Vec::new();
+    // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
+    // finder's turn the line to it would ask for is forced off, the same way on both sides
+    let mut walk = None;
     for field in &p[6..] {
         let (key, value) = field
             .split_once('=')
@@ -11032,6 +11035,7 @@ fn zombie_ai_scenario(
         match key {
             "at" => at = (float(0)?, float(1)?),
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
+            "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
             "strength" => strength = Some(int(0)?),
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
@@ -11201,6 +11205,12 @@ fn zombie_ai_scenario(
         }
         if thump.is_some_and(|t| t.0 as usize == n) {
             z.sp.thump.target.set(thump_target);
+        }
+        if let Some((_, x, y)) = walk.filter(|w| w.0 as usize == n) {
+            let grid = ZombieGrid::new(&chunks);
+            z.path_to_sound(x, y, 0, &SpRead::new(&grid, &spw))?;
+            z.sp_set_bool("bPathfind", false)?;
+            z.sp_set_bool("bMoving", true)?;
         }
         z.tick_sp_update(&mut world, &ZombieGrid::new(&chunks))?;
         apply_square_edits(&spw, &mut chunks)?;

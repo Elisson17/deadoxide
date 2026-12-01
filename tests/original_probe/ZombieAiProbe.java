@@ -75,11 +75,13 @@ public class ZombieAiProbe {
         // fields after the mode (optional): `at=<x>,<y>` the zombie's start position; `thump=<N>,<x>,<y>` at tick N the
         // zombie's thump target is set to the door or window of the square (x, y, 0), as a collision with it would set it;
         // `strength=<n>` the lore option ZombieLore.Strength; `crowd=<n>,<x>,<y>` n zombies that only stand at (x, y) in the
-        // cell's zombie list (the thumpers `getSurroundingThumpers` counts), never updated
+        // cell's zombie list (the thumpers `getSurroundingThumpers` counts), never updated; `walk=<N>,<x>,<y>` before tick
+        // N the zombie goes to a sound on square (x, y) in a straight walk (the path finder's turn is forced off)
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
         int strength = -1, crowd = 0;
         float crowdX = 0, crowdY = 0;
+        int walkTick = -1, walkX = 0, walkY = 0;
         for (int i = 6; i < p.length; i++) {
             String[] kv = p[i].split("=");
             String[] v = kv[1].split(",");
@@ -90,6 +92,10 @@ public class ZombieAiProbe {
                 thumpTick = Integer.parseInt(v[0]);
                 thumpX = Integer.parseInt(v[1]);
                 thumpY = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("walk")) {
+                walkTick = Integer.parseInt(v[0]);
+                walkX = Integer.parseInt(v[1]);
+                walkY = Integer.parseInt(v[2]);
             } else if (kv[0].equals("strength")) {
                 strength = Integer.parseInt(v[0]);
             } else if (kv[0].equals("crowd")) {
@@ -244,6 +250,12 @@ public class ZombieAiProbe {
                 }
             }
             if (n == thumpTick) z.setThumpTarget((zombie.iso.objects.interfaces.Thumpable) thumpObject);
+            if (n == walkTick) {
+                // a straight walk to a sound: the path finder's turn the line would ask for is forced off
+                z.pathToSound(walkX, walkY, 0);
+                z.setVariable("bPathfind", false);
+                z.setMoving(true);
+            }
             z.preupdate();
             z.update();
             z.postupdate();

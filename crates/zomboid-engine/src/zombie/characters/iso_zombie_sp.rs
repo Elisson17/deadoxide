@@ -1522,6 +1522,20 @@ impl IsoZombie {
         }
     }
 
+    /// IsoGameCharacter.pathToSound(int, int, int): the behaviour's goal is the sound's square, then `pathToAux`.
+    pub fn path_to_sound(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        rd: &SpRead,
+    ) -> Result<(), String> {
+        let m = &self.character.moving;
+        let chr = (m.x, m.y, m.z);
+        self.path.path_to_sound(chr, x, y, z);
+        self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
+    }
+
     /// IsoGameCharacter.pathToAux (single-player, a zombie): the line between the zombie and the goal decides whether it
     /// walks straight (`bPathfind` false, `setMoving(true)`) or needs the path finder (`bPathfind` true,
     /// `setMoving(false)`).
