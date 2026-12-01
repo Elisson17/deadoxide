@@ -10,14 +10,15 @@
 //! NOT PORTED (UNKNOWN, each carried as an `Err` or a labelled assumption): the deferred (root) movement of the
 //! animation tracks and so any walking (`doDeferredMovement`), `separate`, `ensureOnTile`, `RespondToSound` (assumed:
 //! no world sound exists), `ZombieGroupManager.update` (a lone zombie), the Lua event `OnZombieUpdate`, line of
-//! sight (`canSeeTarget` stays false: the squares' `couldSee` is never computed headless), vehicles, hits.
+//! sight (`canSeeTarget` is false: the squares' `couldSee` is never computed headless; a scenario can force it with
+//! `SinglePlayerWorld.could_see`), vehicles.
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
-use crate::zombie::ai::states::attack_state::Bite;
 use crate::java::{self, Random};
+use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::advanced_animator::{AnimatorOwner, Env};

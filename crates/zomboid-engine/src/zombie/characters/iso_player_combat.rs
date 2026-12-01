@@ -37,7 +37,7 @@ impl JavaRandom for LentRandom {
     }
 }
 
-/// zombie.characters.IsoGameCharacter.TestDotSide's results
+/// the sides `zombie.characters.IsoGameCharacter.testDotSideEnum` returns
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Front,
@@ -601,9 +601,10 @@ impl IsoZombie {
             pz_math::fastfloor(z),
         );
         // the moving objects of the player's square and its eight neighbours
-        let near = self.sp.current.is_some_and(|(sx, sy, sz)| {
-            (sx - px).abs() <= 1 && (sy - py).abs() <= 1 && sz == pz
-        });
+        let near = self
+            .sp
+            .current
+            .is_some_and(|(sx, sy, sz)| (sx - px).abs() <= 1 && (sy - py).abs() <= 1 && sz == pz);
         let (dx, dy) = (x - self.character.moving.x, y - self.character.moving.y);
         let attacking = matches!(
             self.current_state,

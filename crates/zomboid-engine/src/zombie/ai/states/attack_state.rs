@@ -4,7 +4,7 @@ use crate::zombie::characters::action::action_context::ActionContext;
 use crate::zombie::characters::iso_player_combat::PlayerCombat;
 use crate::zombie::characters::iso_zombie::{IsoZombie, ZombieWorld};
 use crate::zombie::characters::iso_zombie_eat::EatTarget;
-use crate::zombie::characters::iso_zombie_sp::{Sq, SpRead};
+use crate::zombie::characters::iso_zombie_sp::{SpRead, Sq};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent;
@@ -156,13 +156,12 @@ impl IsoZombie {
             let reaction = self
                 .sp_variable_string(Some(ctx), "PlayerHitReaction", rd)
                 .unwrap_or_default();
-            let bite = bite.ok_or("AttackState.animEvent: AttackCollisionCheck outside an update")?;
+            let bite =
+                bite.ok_or("AttackState.animEvent: AttackCollisionCheck outside an update")?;
             self.trigger_player_reaction(rand, bite, rd, &reaction)?;
             let p = &rd.world.player;
-            let mut dir = Vector2::new(
-                self.character.moving.x - p.x,
-                self.character.moving.y - p.y,
-            );
+            let mut dir =
+                Vector2::new(self.character.moving.x - p.x, self.character.moving.y - p.y);
             dir.normalize();
             self.sp.hit_dir = dir;
         }

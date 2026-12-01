@@ -1091,7 +1091,8 @@ impl PlayerBody {
                 p!().stitch_time += dbl(4.0E-4);
                 let bl = p!().bandage_life - dbl(1.0E-4);
                 p!().set_bandage_life(bl);
-                if !p!().alcoholic_bandage && self.world.rand.next(self.adjust_for_framerate(80000)) == 0
+                if !p!().alcoholic_bandage
+                    && self.world.rand.next(self.adjust_for_framerate(80000)) == 0
                 {
                     p!().infected_wound = true;
                 }

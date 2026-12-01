@@ -10698,7 +10698,10 @@ fn zombie_player_line(
     c: &mut zomboid_engine::zombie::characters::iso_player_combat::PlayerCombat,
 ) -> Result<(), String> {
     use zomboid_engine::java::float_to_string as fl;
-    let airtemp = c.body.ch.air_temperature_for_character(&c.body.world, false);
+    let airtemp = c
+        .body
+        .ch
+        .air_temperature_for_character(&c.body.world, false);
     let gt = &c.body.world.game_time;
     let _ = write!(
         sb,
@@ -11095,14 +11098,9 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let bent_fence_tiles = std::rc::Rc::new(bent_fence_names(root)?);
     // the scripts, only when a scenario hits the zombie with a weapon of them, thumps, or stands on its own chunks (the
     // climbs play sounds)
-    let scripts = if scenarios
-        .iter()
-        .any(|s| {
-            s.contains(":hit")
-                || s.contains(":thump=")
-                || s.contains(":chunks=")
-                || s.contains(":see=")
-        }) {
+    let scripts = if scenarios.iter().any(|s| {
+        s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks=") || s.contains(":see=")
+    }) {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
     } else {
         None
@@ -11185,8 +11183,8 @@ fn zombie_ai_scenario(
     globals: Option<&zomboid_engine::zombie::zomboid_globals::ZomboidGlobals>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
-    use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
+    use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
     use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_sp::{

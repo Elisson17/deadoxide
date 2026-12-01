@@ -715,7 +715,9 @@ impl IsoZombie {
             || self.on_floor
             || matches!(
                 self.current_state,
-                Some(ZombieState::FallDown) | Some(ZombieState::OnGround) | Some(ZombieState::GetUp)
+                Some(ZombieState::FallDown)
+                    | Some(ZombieState::OnGround)
+                    | Some(ZombieState::GetUp)
             )
         {
             return Ok(());

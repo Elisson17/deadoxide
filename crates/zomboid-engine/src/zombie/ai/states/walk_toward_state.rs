@@ -13,7 +13,7 @@ fn distance_to(from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> f32 {
 
 impl IsoZombie {
     /// zombie.ai.states.WalkTowardState.enter: the state's params (`IGNORE_OFFSET` false the first time; one that is
-    /// true compares against the wall clock, `Err`), `TICK_COUNT` 0, `walkingOnTheSpot.reset(x, y)`. (`isUseless()` is
+    /// true compares against the wall clock, `Err`: set after a collision), `TICK_COUNT` 0, `walkingOnTheSpot.reset(x, y)`. (`isUseless()` is
     /// false for a zombie of this port; `getNetworkCharacterAI().extraUpdate()` is the network sync, UNKNOWN.)
     pub(crate) fn walk_toward_enter(&mut self) -> Result<(), String> {
         match self.sp.walk_toward_ignore_offset {

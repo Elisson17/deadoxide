@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_kill::make_giblets;
-use super::iso_zombie_sp::{Sq, SpRead};
+use super::iso_zombie_sp::{SpRead, Sq};
 use crate::java::Random;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
@@ -266,8 +266,7 @@ impl IsoZombie {
                         }) else {
                             continue;
                         };
-                        let count =
-                            b.others + i32::from(e.listed == Some(EatTarget::Body(i)));
+                        let count = b.others + i32::from(e.listed == Some(EatTarget::Body(i)));
                         if !b.zombie
                             && count < 3
                             && !crate::zombie::pathfind::line_clear_collide_main::is_not_clear_old(
@@ -303,7 +302,8 @@ impl IsoZombie {
             let mut v = Vector2::new(mx - x, my - y);
             v.set_length(0.5);
             // IsoZombie.pathToLocationF: `allowRepathDelay` only holds a zombie in PathFindState or WalkTowardState
-            self.path.path_to_location_f((mx, my, mz), x + v.x, y + v.y, z);
+            self.path
+                .path_to_location_f((mx, my, mz), x + v.x, y + v.y, z);
             self.path_to_aux(x + v.x, y + v.y, z, rd)?;
         }
         Ok(())
