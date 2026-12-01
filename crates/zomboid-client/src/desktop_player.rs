@@ -34,6 +34,9 @@ use zomboid_engine::{
         zomboid_file_system::ZomboidFileSystem,
     },
 };
+#[path="desktop_metal_context.rs"]
+mod metal_context;
+use metal_context::DoorMetalJob;
 use zomboid_scene::{
     scene::{DoorTarget,FloorGlassTarget, Mover, Scene, WindowTarget,RopeTarget,RopeTransition},
     sim::{GameClock, Player, Zombie, ShoveContact, TICK_HZ},
@@ -59,6 +62,7 @@ pub struct DesktopPlayer {
     saved_inventory_db:Option<PathBuf>,
     saved_hand_protection:Option<[bool;2]>,
     saved_worn_protection:Option<bool>,
+    door_metal_job:Option<DoorMetalJob>,
     pending_metal:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
     metal_publication:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction,f32)>,
@@ -178,6 +182,7 @@ impl DesktopPlayer {
             saved_inventory_db:None,
             saved_hand_protection:None,
             saved_worn_protection:None,
+            door_metal_job:None,
             pending_metal:None,
             metal_publication:None,
             pending_lock:None,
@@ -406,7 +411,7 @@ impl DesktopPlayer {
     pub fn complete_equipment(&mut self,scene:&Scene,clock:Option<&GameClock>,
         group:&zomboid_engine::zombie::characters::worn_items::body_locations::BodyLocationGroup,item:usize,
         action:zomboid_engine::zombie::lua::inventory_ui::EquipmentAction)->Result<(),String>{
-        if self.window_action_busy()||self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active(){
+        if (self.window_action_busy()&&!self.context_equip_allowed(item,action))||self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active(){
             return Err("player traversal owns equipment".into());
         }
         if self.saved_inventory_origin.is_some(){
@@ -644,9 +649,9 @@ impl DesktopPlayer {
             rates.foot_injury = Some(FootInjuryInputs { barefoot: !equipment.shoes_present, broken_glass: true, terrain_modifier: 0, lock_fps: TICK_HZ as i32 });
         }
         let input = LocalPlayerInput {
-            move_vector: LocalPlayerInput::keyboard_move_vector(
+            move_vector: self.context_move_vector().unwrap_or_else(||LocalPlayerInput::keyboard_move_vector(
                 keys[0], keys[1], keys[2], keys[3], run, true,
-            ),
+            )),
             run_button: run,
             sprint_button: sprint,
             crouch_button: crouch,
@@ -800,7 +805,7 @@ impl DesktopPlayer {
     }
 
     pub fn window_action_busy(&self)->bool {
-        self.pending_lock.is_some() || self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
+        self.door_metal_job.is_some() || self.pending_lock.is_some() || self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
     }
 
     /// Actual window sprite alpha hit test, restricted to cardinal adjacent windows.
@@ -933,13 +938,14 @@ impl DesktopPlayer {
         }).collect()
     }
 
-    fn metal_action(&self,t:WindowTarget,remove:bool,bars:bool)
+    fn metal_action<T:Into<zomboid_scene::scene::metal_barricade::MetalSite>+Copy>(&self,t:T,remove:bool,bars:bool)
         ->Result<zomboid_scene::scene::metal_barricade::MetalBarricadeAction,String>{
         use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
         use zomboid_engine::zombie::inventory::runtime::item::Kind;
         if self.saved_inventory_origin.is_some() && self.saved_hand_protection.unwrap_or([true;2]).into_iter().any(|v|v) {
             return Err("welding cannot change protected native hand slots".into());
         }
+        let t=t.into();
         let inv=&self.controller.player.inventory;
         let e=inv.equipment();
         let torch=e.primary().ok_or("equip BlowTorch in primary hand")?;
@@ -948,12 +954,12 @@ impl DesktopPlayer {
         let tool=owned(torch,"Base.BlowTorch").ok_or("primary hand is not an owned usable BlowTorch")?;
         if !matches!(tool.kind,Kind::Drainable(_))||tool.uses<1{return Err("BlowTorch has no usable fuel".into());}
         if remove{
-            if !t.barricade.is_some_and(|b|b.num_planks()==0&&((b.metal_health>0&&b.metal_bar_health==0)||(b.metal_bar_health>0&&b.metal_health==0))){
+            if !t.barricade().is_some_and(|b|b.num_planks()==0&&((b.metal_health>0&&b.metal_bar_health==0)||(b.metal_bar_health>0&&b.metal_health==0))){
                 return Err("no character-side metal barricade".into());
             }
             Ok(A::Remove{torch})
         }else{
-            if t.barricade.is_some(){return Err("character-side barricade already present".into());}
+            if t.barricade().is_some(){return Err("character-side barricade already present".into());}
             let material=e.secondary().ok_or("equip metal material in secondary hand")?;
             let ty=if bars{"Base.MetalBar"}else{"Base.SheetMetal"};
             let item=owned(material,ty).ok_or("secondary hand is not owned usable metal material")?;
@@ -971,7 +977,7 @@ impl DesktopPlayer {
         }
     }
 
-    pub(crate) fn metal_preflight(&self,scene:&Scene,t:WindowTarget,remove:bool,bars:bool)
+    pub(crate) fn metal_preflight<T:Into<zomboid_scene::scene::metal_barricade::MetalSite>+Copy>(&self,scene:&Scene,t:T,remove:bool,bars:bool)
         ->Result<zomboid_scene::scene::metal_barricade::MetalBarricadeAction,String>{
         use zomboid_scene::scene::metal_barricade::{MetalBarricadeAction as A,MetalBarricadeMutation,metal_strength};
         let action=self.metal_action(t,remove,bars)?;
@@ -984,7 +990,7 @@ impl DesktopPlayer {
             }
             A::Remove{..}=>0,
         };
-        scene.validate_metal_barricade(MetalBarricadeMutation{target:t,health,bars:matches!(action,A::Bars{..})||(remove&&t.barricade.is_some_and(|b|b.metal_bar_health>0))})?;
+        scene.validate_metal_barricade(MetalBarricadeMutation{target:t,health,bars:matches!(action,A::Bars{..})||(remove&&t.into().barricade().is_some_and(|b|b.metal_bar_health>0))})?;
         Ok(action)
     }
 
@@ -993,8 +999,7 @@ impl DesktopPlayer {
     /// checked again. Stage inventory and RNG before touching either scene.
     pub fn complete_metal_work(&mut self,scene:&mut Scene,clock:Option<&GameClock>,
         worker:Option<&mut zomboid_scene::async_stream::AsyncWorldStreamer>,target:WindowTarget)->Result<(),String>{
-        use zomboid_scene::scene::metal_barricade::{MetalBarricadeAction as A,metal_strength};
-        use zomboid_engine::zombie::characters::player_equipment::HandSlot;
+        use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
         let action=self.pending_metal.take().ok_or("metal action completion without reservation")?;
         if self.controller.player.current_square!=Some(target.span.0)||self.controller.player.is_dead()
             ||self.controller.player.asleep||self.controller.player.aiming {
@@ -1002,6 +1007,29 @@ impl DesktopPlayer {
         }
         let remove=matches!(action,A::Remove{..});
         if self.metal_preflight(scene,target,remove,matches!(action,A::Bars{..}))?!=action{return Err("welding equipment changed".into());}
+        let (mutation,inventory,xp,rng)=self.stage_metal_work(scene,clock,target,action)?;
+        if let Some(worker)=worker{
+            worker.apply_metal_mutation(mutation)?;
+            self.metal_publication=Some(mutation);
+            self.await_window_mutation(target,WindowMutation::MetalWorkReady);
+        }else{
+            scene.apply_metal_barricade_unrebuilt(mutation)?;
+            scene.rebuild();
+        }
+        self.controller.player.inventory=inventory;
+        self.controller.player.xp=xp;
+        self.rng=rng;
+        Ok(())
+    }
+
+    fn stage_metal_work<T:Into<zomboid_scene::scene::metal_barricade::MetalSite>+Copy>(&self,scene:&Scene,clock:Option<&GameClock>,target:T,
+        action:zomboid_scene::scene::metal_barricade::MetalBarricadeAction)
+        ->Result<(zomboid_scene::scene::metal_barricade::MetalBarricadeMutation<T>,
+            zomboid_engine::zombie::characters::player_inventory::PlayerInventory,
+            zomboid_engine::zombie::characters::iso_game_character::Xp,RandAbstract<Random>),String>{
+        use zomboid_scene::scene::metal_barricade::{MetalBarricadeAction as A,metal_strength};
+        use zomboid_engine::zombie::characters::player_equipment::HandSlot;
+        let remove=matches!(action,A::Remove{..});
         let p=&self.controller.player;
         let strength=metal_strength(p.perk_level("MetalWelding"),p.perk_level("Woodwork"));
         let mut xp=p.xp.clone();
@@ -1027,18 +1055,7 @@ impl DesktopPlayer {
                 Ok(m)
             })?;
         drop(scripts);
-        if let Some(worker)=worker{
-            worker.apply_metal_mutation(mutation)?;
-            self.metal_publication=Some(mutation);
-            self.await_window_mutation(target,WindowMutation::MetalWorkReady);
-        }else{
-            scene.apply_metal_barricade_unrebuilt(mutation)?;
-            scene.rebuild();
-        }
-        self.controller.player.inventory=inventory;
-        self.controller.player.xp=xp;
-        self.rng=rng;
-        Ok(())
+        Ok((mutation,inventory,xp,rng))
     }
 
     pub fn window_menu_options(&self,scene:&Scene,t:WindowTarget)->Vec<(WindowMenuAction,&'static str,bool)>{

@@ -9,6 +9,7 @@
 //! No GPU resources or game window handles cross this channel. The render-side
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
+use crate::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
 use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ enum Command {
     Move { x: f32, y: f32 },
     Door { x: f32, y: f32, z: i32 },
     DoorTarget { target: DoorTarget },
+    CloseMetalDoor { target: DoorMetalTarget },
     Window { target: WindowTarget },
     WindowMutation { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation },
     BreakWindowLock { target: WindowTarget },
@@ -29,6 +31,7 @@ enum Command {
     Priority { wx: i32, wy: i32 },
     ExportNative { request: crate::scene::NativeInteractionExport, reply: Sender<Result<usize,String>> },
     LockMutation { mutation:crate::scene::locks::LockMutation, reply:Sender<Result<(),String>> },
+    DoorMetalMutation { mutation:MetalBarricadeMutation<DoorMetalTarget>, reply:Sender<Result<(),String>> },
     MetalMutation { mutation:crate::scene::metal_barricade::MetalBarricadeMutation, reply:Sender<Result<(),String>> },
 }
 
@@ -37,6 +40,7 @@ pub enum Completion {
     /// Acknowledged after any changed snapshot, or immediately for a denial.
     DoorResult { target: DoorTarget, result: Result<bool,String> },
     WindowResult { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation, result: Result<(),String> },
+    DoorMetalResult { mutation:MetalBarricadeMutation<DoorMetalTarget> },
     Failed(String),
 }
 
@@ -121,6 +125,10 @@ impl AsyncWorldStreamer {
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
+    pub fn close_door_for_metal(&self,target:DoorMetalTarget)->Result<(),String>{
+        self.sender.send(Command::CloseMetalDoor{target}).map_err(|e|e.to_string())
+    }
+
     /// The worker owns the authoritative chunk. Apply only there and publish
     /// through the same FIFO as older snapshots, avoiding optimistic overwrite.
     pub fn toggle_window(&self, target: WindowTarget) -> Result<(), String> {
@@ -177,6 +185,23 @@ impl AsyncWorldStreamer {
             match rx.try_recv(){
                 Ok(result)=>return result,
                 Err(TryRecvError::Disconnected)=>return Err("metal mutation worker disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
+                Ok(c)=>self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            }
+        }
+    }
+
+    pub fn apply_door_metal_mutation(&mut self,mutation:MetalBarricadeMutation<DoorMetalTarget>)->Result<(),String>{
+        let (reply,rx)=mpsc::channel();
+        self.sender.send(Command::DoorMetalMutation{mutation,reply}).map_err(|e|e.to_string())?;
+        loop{
+            match rx.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("door metal worker disconnected".into()),
                 Err(TryRecvError::Empty)=>{}
             }
             match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
@@ -252,6 +277,22 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
                   previous: &mut (f32, f32),
                   priority: &mut Option<(i32, i32)>) -> bool {
     match command {
+        Command::DoorMetalMutation{mutation,reply}=>{
+            let result=scene.apply_metal_barricade_unrebuilt(mutation);
+            if result.is_ok(){
+                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
+                    Ok(s)=>s,
+                    Err(e)=>{
+                        let message=format!("door metal snapshot failed after mutation: {e}");
+                        let _=tx.send(Completion::Failed(message.clone()));
+                        let _=reply.send(Err(message));return false;
+                    }
+                };
+                if tx.send(Completion::Prepared(snapshot)).is_err(){return false;}
+                if tx.send(Completion::DoorMetalResult{mutation}).is_err(){return false;}
+            }
+            let _=reply.send(result);true
+        }
         Command::MetalMutation{mutation,reply}=>{
             let result=scene.apply_metal_barricade_unrebuilt(mutation);
             if result.is_ok() {
@@ -295,6 +336,11 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
             if scene.toggle_door_near_unrebuilt(x, y, z) {
                 publish(scene, cache, tx, StreamReport::default(), false)
             } else { true }
+        }
+        Command::CloseMetalDoor{target}=>{
+            let result=scene.close_door_for_metal_unrebuilt(target);
+            if matches!(result,Ok(true))&&!publish(scene,cache,tx,StreamReport::default(),false){return false;}
+            tx.send(Completion::DoorResult{target:target.door,result}).is_ok()
         }
         Command::DoorTarget { target } => {
             let result=scene.toggle_door_target_unrebuilt(target);

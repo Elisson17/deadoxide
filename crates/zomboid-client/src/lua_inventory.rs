@@ -13,6 +13,7 @@ pub enum WorldMenuSelection {
     Window(WindowTarget,WindowMenuAction),
     FloorGlass(FloorGlassTarget),
     Door(DoorTarget),
+    DoorMetal(zomboid_scene::scene::metal_barricade::DoorMetalTarget,WindowMenuAction),
     Lock(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction),
     Code(zomboid_scene::scene::locks::LockTarget,Option<usize>),
 }
@@ -110,8 +111,27 @@ impl LuaInventory {
         if self.timed_action_active(){return Err("player is busy".into());}
         p.request_door_menu_action(scene,target)?;
         self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
-        self.ui.open_window_menu(&mut self.manager,x,y,&[(if target.open{"Close Door"}else{"Open Door"},true)]).map_err(lua_error)?;
-        self.window_menu=Some(vec![WorldMenuSelection::Door(target)]);
+        let mut labels=vec![(if target.open{"Close Door"}else{"Open Door"},true)];
+        let mut actions=vec![WorldMenuSelection::Door(target)];
+        if let Some(start)=p.controller.player.current_square{
+            if let Ok(t)=scene.door_metal_target(target.square,target.object_index,start,&p.controller.player.inventory.key_ids()){
+                for (action,label,enabled) in p.door_metal_options(scene,t){
+                    labels.push((label,enabled));actions.push(WorldMenuSelection::DoorMetal(t,action));
+                }
+            }
+        }
+        self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
+        self.window_menu=Some(actions);
+        Ok(())
+    }
+    pub fn open_context_metal_door_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:zomboid_scene::scene::metal_barricade::DoorMetalTarget,x:f64,y:f64)->Result<(),String>{
+        if self.timed_action_active()||p.window_action_busy(){return Err("player busy".into());}
+        let options=p.door_metal_options(scene,target);
+        if options.is_empty(){return Ok(());}
+        let labels=options.iter().map(|(_,label,enabled)|(*label,*enabled)).collect::<Vec<_>>();
+        self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
+        self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
+        self.window_menu=Some(options.into_iter().map(|(a,_,_)|WorldMenuSelection::DoorMetal(target,a)).collect());
         Ok(())
     }
     pub fn open_lock_menu(&mut self,p:&DesktopPlayer,target:zomboid_scene::scene::locks::LockTarget,x:f64,y:f64)->Result<(),String>{
@@ -197,6 +217,15 @@ impl LuaInventory {
         self.ui.set_inventory_pages_visible(&mut self.manager,visible).map_err(lua_error)
     }
 
+    pub fn queue_context_equip(&mut self,player:&mut DesktopPlayer,scene:&Scene,clock:Option<&GameClock>,item:usize,primary:bool)->Result<(),String>{
+        self.sync_world(player,scene,clock,true)?;
+        self.ui.queue_context_equip(&mut self.manager,item,primary).map_err(lua_error)?;
+        if !self.ui.timed_action_active(){return Err("original equip queue did not start".into());}
+        Ok(())
+    }
+    pub fn cancel_context_equip(&mut self)->Result<(),String>{
+        self.ui.cancel_context_equip(&mut self.manager).map_err(lua_error)
+    }
     pub fn equipment_animation(&self)->Option<(&'static str,&'static str)>{self.ui.equipment_animation()}
     pub fn timed_action_active(&self) -> bool { self.ui.timed_action_active() }
     pub fn display_cursor(&self) -> bool { self.ui.display_cursor() }

@@ -45,6 +45,7 @@ mod double_door;
 mod vehicle_obstruction;
 pub mod locks;
 pub mod metal_barricade;
+mod context_path;
 mod native_export;
 mod native_transaction;
 mod construction_zones;
@@ -3330,6 +3331,21 @@ impl Scene {
         if self.door_in_direction_with_keys(target.start,target.direction,keys)? != Some(target) {
             return Err("stale door identity or state".into());
         }
+        self.apply_checked_door_toggle(target)
+    }
+
+    /// Explicit object interaction, for ISBarricadeAction:start closing
+    /// its selected door. Uses the original closed edge and identical lock/
+    /// obstruction order; does not select another door at the actor's side.
+    pub fn close_door_for_metal_unrebuilt(&mut self,site:metal_barricade::DoorMetalTarget)->Result<bool,String>{
+        let target=site.door;
+        if self.observe_door_metal(site)?!=site||!target.open||target.outcome!=DoorOutcome::Toggle{
+            return Err("open door cannot be closed for metal action".into());
+        }
+        self.apply_checked_door_toggle(target)
+    }
+
+    fn apply_checked_door_toggle(&mut self,target:DoorTarget)->Result<bool,String>{
         let st = self.state.as_mut().ok_or("player world unavailable")?;
         let (x,y,z) = target.square;
         if target.double_door && target.outcome==DoorOutcome::Toggle {

@@ -776,13 +776,14 @@ struct Live {
 struct StreamPublication{
     pending:VecDeque<Completion>,
     door_results:Vec<(scene::DoorTarget,Result<bool,String>)>,
+    door_metal_results:Vec<scene::metal_barricade::MetalBarricadeMutation<scene::metal_barricade::DoorMetalTarget>>,
     window_results:Vec<(scene::WindowTarget,WindowMutation,Result<(),String>)>,
     color_cursor:usize,
     page_stage_started:bool,
     budget_ms:f64,
 }
 impl StreamPublication{
-    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
+    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),door_metal_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
     fn advance(&mut self,worker:&mut AsyncWorldStreamer,scene:&mut Scene,gfx:&mut Gfx,
         profile:&mut frame_profile::Frame)->Result<(bool,bool),String>{
         let started=std::time::Instant::now();
@@ -799,6 +800,10 @@ impl StreamPublication{
                     if let Some(Completion::WindowResult{target,mutation,result})=self.pending.pop_front(){self.window_results.push((target,mutation,result));}
                     // Acknowledge this exact publication before accepting any
                     // later snapshot that could remove the target's chunk.
+                    break;
+                }
+                Completion::DoorMetalResult{..}=>{
+                    if let Some(Completion::DoorMetalResult{mutation})=self.pending.pop_front(){self.door_metal_results.push(mutation);}
                     break;
                 }
                 Completion::Failed(e)=>return Err(e.clone()),
@@ -1309,6 +1314,9 @@ impl ApplicationHandler for App {
                                     Err(e)=>door_feedback(&l.window,target,Err(e)),
                                 }
                             }
+                            Ok(Some(lua_inventory::WorldMenuSelection::DoorMetal(target,action)))=>{
+                                if let Err(e)=p.request_door_metal(&self.scene,target,action){log::error!("door metal request: {e}");}
+                            }
                             Ok(Some(lua_inventory::WorldMenuSelection::Lock(target,action)))=>{
                                 if let Err(e)=p.request_lock_action(&self.scene,self.world.clock.as_ref(),target,action){log::error!("padlock action: {e}");}
                             }
@@ -1356,6 +1364,9 @@ impl ApplicationHandler for App {
                                     (None,Some(target),None,None)=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
                                     (None,None,Some(target),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("door menu: {e}");},
                                     (None,None,None,Some(target))=>if let Err(e)=ui.open_lock_menu(p,target,l.cursor[0],l.cursor[1]){log::error!("lock menu: {e}");},
+                                    (None,None,None,None)=>if let Some(t)=p.pick_context_metal_door(&self.scene,world_pixel){
+                                        if let Err(e)=ui.open_context_metal_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context metal menu: {e}");}
+                                    },
                                     _=>{}
                                 }
                             }
@@ -1497,6 +1508,14 @@ impl ApplicationHandler for App {
                             if let Some(message)=player.take_context_feedback(){
                                 log::info!("{message}");l.window.set_title(&format!("zomboid-rs | {message}"));
                             }
+                            if let Some(ui)=&mut l.lua_inventory{
+                                let cancel=keys.iter().any(|v|*v)||run||sprint||crouch||aim.is_some()||melee;
+                                match player.advance_door_metal(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),ui,cancel){
+                                    Ok(true)=>l.gfx.set_instances(&self.scene),
+                                    Ok(false)=>{},
+                                    Err(e)=>log::info!("context welding stopped: {e}"),
+                                }
+                            }
                             self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
                             player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
@@ -1512,6 +1531,14 @@ impl ApplicationHandler for App {
                                 self.player_failed = true;
                             }
                             if !self.player_failed {
+                                match player.complete_door_metal_event(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut()){
+                                    Ok(true)=>{
+                                        if self.async_stream.is_none(){l.gfx.set_instances(&self.scene);}
+                                        if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                    }
+                                    Ok(false)=>{},
+                                    Err(e)=>{player.cancel_rejected_window_mutation();log::error!("door metal action rejected: {e}");}
+                                }
                                 let mutation = player.take_window_mutation().and_then(|target| {
                                     if let Some((target,mutation)) = target {
                                         if mutation==WindowMutation::MetalWorkReady{
@@ -1656,8 +1683,17 @@ impl ApplicationHandler for App {
                     }
                 }else{(false,false)};
                 for (target,result) in self.stream_publication.door_results.drain(..){
-                    if let Some(player)=self.real_player.as_mut(){player.complete_door_mutation(target);}
+                    if let Some(player)=self.real_player.as_mut(){
+                        player.complete_door_mutation(target);
+                        if let Err(e)=player.acknowledge_metal_close(&self.scene,target,&result){log::error!("metal door close acknowledgement: {e}");self.player_failed=true;}
+                    }
                     door_feedback(&l.window,target,result);
+                }
+                for mutation in self.stream_publication.door_metal_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){
+                        if let Err(e)=player.acknowledge_door_metal(&self.scene,mutation){log::error!("door metal publication: {e}");self.player_failed=true;}
+                        else{l.window.set_title("Deadoxide | Metal barricade action completed");}
+                    }
                 }
                 for (target,mutation,result) in self.stream_publication.window_results.drain(..){
                     if let Some(player)=self.real_player.as_mut(){
@@ -1801,6 +1837,11 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if let Some(i)=a.iter().position(|s|s=="--door-metal-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original door metal fixture"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_door_metal(&root,fixture,output);
+    }
     if let Some(i)=a.iter().position(|s|s=="--welding-trace"||s=="--bars-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original welding fixture directory"))?);
         let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);

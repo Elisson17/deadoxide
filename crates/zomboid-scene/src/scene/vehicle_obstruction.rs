@@ -93,6 +93,13 @@ impl VehicleObstruction {
             |p|p.ordinary_door_obstructed(x,y,z))
     }
 
+    /// Conservative resident approach admission: do not route through a
+    /// saved vehicle body, even where its door-sweep shadow is narrower.
+    pub(super) fn context_blocked(&self,st:&SceneState,(x,y,z):(i32,i32,i32))->Result<bool,String>{
+        self.any(st,(x-8).div_euclid(8),(y-8).div_euclid(8),(x+8).div_euclid(8),(y+8).div_euclid(8),
+            |p|p.intersects_square(x,y,z)||p.intersects_square_with_shadow(x,y,z))
+    }
+
     /// IsoDoor.isDoubleDoorObstructed: sweep rectangle limited to the
     /// endpoint leaves present in the resident group.
     pub(super) fn double(&self,st:&SceneState,group:&DoubleDoorGroup)->Result<bool,String>{

@@ -51,6 +51,18 @@ fn write_saved_container(w:&mut ByteBufferWriter,c:&crate::zombie::inventory::it
     Ok(())
 }
 
+/// The canonical native door record, used for optimistic interaction identity.
+/// Unlike sprite arena indices, the serialized fields are stable across worker
+/// and presentation scenes, and include subclass health and opaque components.
+pub fn native_door_record(obj:&IsoObject,sprites:&IsoSpriteManager,dictionary:Option<&DictionaryData>)->Result<Vec<u8>,String>{
+    if !matches!(&obj.kind,ObjectKind::IsoDoor(_))&&!matches!(&obj.kind,ObjectKind::IsoThumpable(t) if t.is_door){
+        return Err("native interaction record requires a door".into());
+    }
+    let mut w=ByteBufferWriter::new();
+    write_object(&mut w,obj,sprites,dictionary,-1)?;
+    Ok(w.bytes().to_vec())
+}
+
 fn write_object(
     w: &mut ByteBufferWriter, obj: &IsoObject, sprites: &IsoSpriteManager,
     dictionary: Option<&DictionaryData>, room_id: i64,

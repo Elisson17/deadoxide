@@ -1331,6 +1331,26 @@ impl InventoryUi {
     pub fn take_transfer_requests(&self) -> Vec<TransferRequest> {
         std::mem::take(&mut self.state.borrow_mut().requests)
     }
+    /// Contextual equipment uses the same installed constructor and queue
+    /// as the inventory menu, with an exact already-owned root item.
+    pub fn queue_context_equip(&self,manager:&mut LuaManager,item:usize,primary:bool)->R<()>{
+        let (character,item)={
+            let state=self.state.borrow();
+            if state.timed.current.is_some()||state.owner(item)?!=state.snapshot()?.player||!state.item(item)?.hand_equip_eligible{
+                return Err(unsupported("context equip requires an idle queue and admitted root item"));
+            }
+            (state.proxy(Kind::Player)?,state.proxy(Kind::Item(item))?)
+        };
+        let class=get(&manager.env,"ISEquipWeaponAction")?;
+        let action=invoke(&mut manager.thread,&class,"new",&[character,item,number(50),Object::Boolean(primary),Object::Boolean(false),Object::Boolean(false)])?;
+        let queue=get(&manager.env,"ISTimedActionQueue")?;
+        let add=manager.thread.tableget(&queue,&Object::str("add"))?;
+        manager.thread.call_args(&add,&[action])?;
+        Ok(())
+    }
+    pub fn cancel_context_equip(&self,manager:&mut LuaManager)->R<()>{
+        timed::cancel_equipment(self,manager)
+    }
     /// Advance the original queue's scoped ordinary Take All action at the
     /// host's simulation tick. Each transfer is committed to the live arena
     /// and the snapshot is refreshed before validating the next item.

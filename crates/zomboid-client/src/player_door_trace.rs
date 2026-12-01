@@ -51,7 +51,7 @@ fn wait_door(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:DoorTarget)-
         for completion in worker.poll(){match completion{
             Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
             Completion::DoorResult{target,result}=>{ensure!(target==wanted,"unexpected door acknowledgement");return Ok(result);}
-            Completion::WindowResult{..}=>return Err(anyhow!("unexpected window acknowledgement")),
+            Completion::WindowResult{..}|Completion::DoorMetalResult{..}=>return Err(anyhow!("unexpected window/metal acknowledgement")),
             Completion::Failed(e)=>return Err(anyhow!(e)),
         }}
         ensure!(Instant::now()<deadline,"door acknowledgement timeout");
@@ -205,7 +205,7 @@ fn wait_window(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:WindowTarg
         for completion in worker.poll(){match completion{
             Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
             Completion::WindowResult{target,mutation:m,result}=>{ensure!(target==wanted&&m==mutation,"unexpected window acknowledgement");return Ok(result);}
-            Completion::DoorResult{..}=>return Err(anyhow!("unexpected door acknowledgement")),
+            Completion::DoorResult{..}|Completion::DoorMetalResult{..}=>return Err(anyhow!("unexpected door acknowledgement")),
             Completion::Failed(e)=>return Err(anyhow!(e)),
         }}
         ensure!(Instant::now()<deadline,"window acknowledgement timeout");
@@ -893,4 +893,233 @@ fn real_metal_bars_equipment_restart()->Result<()>{
     }
     let temp=tempfile::tempdir()?;
     run_bars(&root,&fixture,&temp.path().join("bars"))
+}
+
+/// Private original Java door fixture, real contextual Lua equipment/actions,
+/// authoritative worker, parked export and two native restarts.
+pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
+    use crate::{desktop_player::WindowMenuAction as A,lua_inventory::{LuaInventory,WorldMenuSelection}};
+    use zomboid_engine::zombie::{lua::ui_runtime::{DrawCommand,MouseEvent},inventory::runtime::item::Kind};
+    use zomboid_scene::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
+    use zomboid_engine::zombie::characters::iso_player::player_db;
+    const ORD:(i32,i32,i32)=(8283,11667,0);
+    const BUILT:(i32,i32,i32)=(8285,11669,0);
+    const START:(i32,i32,i32)=(8281,11665,0);
+    let viewport=(1280,720);
+    let source=output.join("source");
+    std::fs::create_dir(output)?;std::fs::create_dir_all(source.join("map/1035"))?;
+    for file in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","map_zone.bin","recorded_media.bin","vehicles.db","map/1035/1458.bin"]{
+        std::fs::copy(fixture.join(file),source.join(file))?;
+    }
+    std::fs::copy(fixture.join("fixture_players.db"),source.join("players.db"))?;
+    let original_db=std::fs::read(source.join("players.db"))?;
+    let original_chunk=std::fs::read(source.join("map/1035/1458.bin"))?;
+    let original_zone=std::fs::read(source.join("map_zone.bin"))?;
+    let expected_zone=std::fs::read(fixture.join("fixture_zone_marked.bin"))?;
+    let select=|ui:&mut LuaInventory,p:&DesktopPlayer,s:&Scene,t:DoorMetalTarget,a:A,label:&str|->Result<()>{
+        ui.open_context_metal_door_menu(p,s,t,240.,160.).map_err(anyhow::Error::msg)?;
+        let mut pos=None;
+        for c in ui.draw_commands(viewport).map_err(anyhow::Error::msg)?{
+            if let DrawCommand::Text{text,position,..}=c{
+                if String::from_utf16_lossy(&text)==label{pos=Some(position);}
+            }
+        }
+        let [x,y]=pos.ok_or_else(||anyhow!("missing door metal Lua option {label}"))?;
+        let (x,y)=(f64::from(x)+2.,f64::from(y)+2.);
+        let mut selection=None;
+        for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{
+            selection=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)?.or(selection);
+        }
+        ensure!(selection==Some(WorldMenuSelection::DoorMetal(t,a)),"door metal menu selection: {selection:?}");
+        Ok(())
+    };
+    let inspect=|p:&DesktopPlayer,fuel:i32,xp:f32,phase:i32|->Result<()>{
+        let inv=&p.controller.player.inventory;
+        let root=&inv.containers()[inv.root].items;
+        let torch=root.iter().copied().find(|&h|inv.items()[h].id==7100).ok_or_else(||anyhow!("missing original torch"))?;
+        ensure!(inv.items()[torch].uses==fuel);
+        if phase>0{ensure!(inv.equipment().primary()==Some(torch));}
+        ensure!(p.controller.player.xp.xp_map.get("MetalWelding")==Some(&xp));
+        ensure!(p.controller.player.perk_level("MetalWelding")==if xp>=75.{1}else{0});
+        ensure!(p.controller.player.xp.xp_map_multiplier.contains_key("MetalWelding")==(xp<75.));
+        ensure!(inv.equipment().worn().len()==2&&[7110,7111].iter().all(|&id|inv.equipment().worn().iter().any(|r|inv.items()[r.item].id==id)));
+        let ring=root.iter().copied().find(|&h|inv.items()[h].id==7120).ok_or_else(||anyhow!("missing ring"))?;
+        let Kind::KeyRing{container:Some(c),..}=inv.items()[ring].kind else{anyhow::bail!("wrong ring type");};
+        ensure!(inv.containers()[c].items.len()==1);
+        let nested=&inv.items()[inv.containers()[c].items[0]];
+        ensure!(nested.id==7121&&nested.container==Some(c)&&matches!(nested.kind,Kind::Key{key_id:7612,..}));
+        for id in [7101,7102,7103,7104,7105]{
+            let expected=match id{7101=>phase<2,7102..=7104=>phase<3,_=>true};
+            ensure!(root.iter().any(|&h|inv.items()[h].id==id)==expected,"unexpected material {id} at phase {phase}");
+        }
+        if phase>=3{ensure!(inv.equipment().secondary().is_none());}
+        if phase==4{
+            ensure!(root.iter().filter(|&&h|inv.items()[h].full_type=="Base.MetalBar"&&inv.items()[h].condition==1).count()==3);
+            ensure!(root.iter().filter(|&&h|inv.items()[h].full_type=="Base.SheetMetal"&&inv.items()[h].condition==5).count()==1);
+        }
+        Ok(())
+    };
+    let load_actor=|s:&Scene,dir:&Path,at:(i32,i32,i32),expected:usize|->Result<DesktopPlayer>{
+        let mut p=player(root,s,at,D::N)?;
+        p.configure_inventory(Some(dir),false).map_err(anyhow::Error::msg)?;
+        ensure!(p.restore_saved_keys(s,dir,&dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==expected);
+        Ok(p)
+    };
+    fn poll(worker:&mut AsyncWorldStreamer,scene:&mut Scene,actor:&mut DesktopPlayer)->Result<()>{
+        for c in worker.poll(){
+            match c{
+                Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
+                Completion::DoorResult{target,result}=>{
+                    actor.complete_door_mutation(target);
+                    actor.acknowledge_metal_close(scene,target,&result).map_err(anyhow::Error::msg)?;
+                    ensure!(result.map_err(anyhow::Error::msg)?,"close failed");
+                }
+                Completion::DoorMetalResult{mutation}=>actor.acknowledge_door_metal(scene,mutation).map_err(anyhow::Error::msg)?,
+                Completion::Failed(e)=>anyhow::bail!("{e}"),
+                _=>anyhow::bail!("unexpected completion in door metal trace"),
+            }
+        }
+        Ok(())
+    }
+    fn drive(actor:&mut DesktopPlayer,scene:&mut Scene,ui:&mut LuaInventory,mut worker:Option<&mut AsyncWorldStreamer>,cancel_animation:bool)->Result<()>{
+        let mut saw_equip=false;let mut saw_work=false;let mut saw_walk=false;let mut committed=false;
+        let start=actor.collision.square();
+        let deadline=Instant::now()+Duration::from_secs(150);
+        for tick in 0..1800{
+            if let Some(w)=worker.as_deref_mut(){poll(w,scene,actor)?;}
+            if !actor.window_action_busy()&&!ui.timed_action_active(){break;}
+            let cancel=cancel_animation&&saw_work;
+            let advanced=actor.advance_door_metal(scene,None,worker.as_deref_mut(),ui,cancel);
+            if cancel{
+                ensure!(advanced.is_err(),"active door action was not cancelled");
+                ensure!(!actor.window_action_busy(),"cancelled action remained busy");
+                ensure!(!committed);
+                println!("DOOR METAL cancellation after actual welding clip");
+                return Ok(());
+            }
+            advanced.map_err(anyhow::Error::msg)?;
+            saw_equip|=ui.timed_action_active();
+            actor.controller.set_inventory_action(ui.equipment_animation());
+            actor.tick(scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+            saw_walk|=actor.collision.square()!=start;
+            saw_work|=actor.controller.active_window_aux_animations().iter().any(|n|n=="Bob_IdleBlowtorch_High");
+            if actor.complete_door_metal_event(scene,None,worker.as_deref_mut()).map_err(anyhow::Error::msg)?{
+                ensure!(!committed,"duplicate construction event");
+                committed=true;
+            }
+            if ui.timed_action_active(){ui.tick(actor,scene,None,false).map_err(anyhow::Error::msg)?;}
+            if tick%20==0{ensure!(Instant::now()<deadline,"door action timed out");}
+            if committed&&worker.is_some(){std::thread::sleep(Duration::from_millis(2));}
+            else if worker.is_some(){std::thread::sleep(Duration::from_millis(1));}
+        }
+        ensure!(!cancel_animation&&saw_work&&committed&&!actor.window_action_busy(),"door action incomplete");
+        println!("DOOR METAL complete walk={saw_walk} equip={saw_equip} animation={saw_work}");
+        Ok(())
+    }
+    let mut scene=scene::load_streaming(root,Some(&source),8283.5,11667.5,3,false)?;
+    ensure!(!scene.context_path_edge((8284,11669,0),BUILT),"closed door edge traversable");
+    let detour=scene.context_path((8284,11669,0),BUILT).map_err(anyhow::Error::msg)?;
+    ensure!(detour.len()>1&&detour.last()==Some(&BUILT),"no true route around closed door");
+    ensure!(scene.context_path(START,(9999,9999,0)).is_err());
+    ensure!(scene.door_metal_target((8285,11665,0),1,(8285,11665,0),&[]).is_err(),"canBarricade=false admitted");
+    let mut actor=load_actor(&scene,&source,START,10)?;
+    inspect(&actor,10,70.,0)?;
+    ensure!(actor.controller.player.inventory.equipment().primary().is_none());
+    let mut ui=LuaInventory::new(root,viewport,actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(source.clone()),(8283.5,11667.5),3,false).map_err(anyhow::Error::msg)?;
+    let deadline=Instant::now()+Duration::from_secs(120);
+    loop{
+        let mut ready=false;
+        for c in worker.poll(){
+            match c{Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;ready=true;},Completion::Failed(e)=>anyhow::bail!("{e}"),_=>anyhow::bail!("unexpected initial completion")}
+        }
+        if ready{break;}
+        ensure!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));
+    }
+    let t=scene.door_metal_target(ORD,1,ORD,&[]).map_err(anyhow::Error::msg)?;
+    ensure!(t.door.open,"original open door fixture");
+    select(&mut ui,&actor,&scene,t,A::MetalSheet,"Barricade (metal sheet)")?;
+    actor.request_door_metal(&scene,t,A::MetalSheet).map_err(anyhow::Error::msg)?;
+    ensure!(actor.advance_door_metal(&mut scene,None,Some(&mut worker),&mut ui,true).is_err());
+    ensure!(actor.collision.square()==Some(START)&&!actor.window_action_busy());
+    inspect(&actor,10,70.,0)?;
+    actor.request_door_metal(&scene,t,A::MetalSheet).map_err(anyhow::Error::msg)?;
+    drive(&mut actor,&mut scene,&mut ui,Some(&mut worker),true)?;
+    let closed=scene.observe_door_metal(t).map_err(anyhow::Error::msg)?;
+    ensure!(!closed.door.open&&closed.barricade.is_none(),"cancelled open door start did not close exactly");
+    ensure!(actor.collision.square()==Some(ORD));
+    inspect(&actor,10,70.,1)?;
+    actor.request_door_metal(&scene,closed,A::MetalSheet).map_err(anyhow::Error::msg)?;
+    drive(&mut actor,&mut scene,&mut ui,Some(&mut worker),false)?;
+    inspect(&actor,9,76.,2)?;
+    let installed=scene.observe_door_metal(closed).map_err(anyhow::Error::msg)?;
+    ensure!(installed.barricade.is_some_and(|b|b.metal_health==2500)&&installed.door.outcome==DoorOutcome::Barricaded);
+    ensure!(worker.apply_door_metal_mutation(MetalBarricadeMutation{target:closed,health:2500,bars:false}).is_err(),"stale sheet admitted");
+    let t=scene.door_metal_target(BUILT,1,BUILT,&[]).map_err(anyhow::Error::msg)?;
+    select(&mut ui,&actor,&scene,t,A::MetalBars,"Barricade (metal bars)")?;
+    actor.request_door_metal(&scene,t,A::MetalBars).map_err(anyhow::Error::msg)?;
+    drive(&mut actor,&mut scene,&mut ui,Some(&mut worker),false)?;
+    inspect(&actor,8,82.,3)?;
+    let bars=scene.observe_door_metal(t).map_err(anyhow::Error::msg)?;
+    ensure!(bars.barricade.is_some_and(|b|b.metal_bar_health==2500)&&bars.door.outcome==DoorOutcome::Barricaded);
+    ensure!(worker.apply_door_metal_mutation(MetalBarricadeMutation{target:t,health:2500,bars:true}).is_err(),"stale bars admitted");
+    worker.request(8379.5,11667.5).map_err(anyhow::Error::msg)?;
+    let deadline=Instant::now()+Duration::from_secs(120);
+    while scene.stream_chunk_resident(1035,1458){
+        poll(&mut worker,&mut scene,&mut actor)?;
+        ensure!(Instant::now()<deadline,"park door chunk timeout");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let installed_dir=output.join("installed");
+    let request=actor.prepare_native_export(&scene,None,installed_dir.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(worker.export_native_interactions(request).map_err(anyhow::Error::msg)?>0);
+    ensure!(std::fs::read(source.join("players.db"))?==original_db&&std::fs::read(source.join("map/1035/1458.bin"))?==original_chunk&&std::fs::read(source.join("map_zone.bin"))?==original_zone);
+    ensure!(std::fs::read(installed_dir.join("map_zone.bin"))?==expected_zone,"construction zone differs from Java");
+    drop(worker);drop(ui);drop(actor);drop(scene);
+    let dump=|dir:&Path,path:&Path|->Result<()>{
+        let row=player_db::load_local_players(&dir.join("players.db")).map_err(anyhow::Error::msg)?.into_iter().find(|p|p.sql_id==1).ok_or_else(||anyhow!("missing native player"))?;
+        std::fs::write(path,row.data)?;Ok(())
+    };
+    dump(&installed_dir,&output.join("installed-player.bin"))?;
+    let mut scene=scene::load_streaming(root,Some(&installed_dir),8283.5,11667.5,2,false)?;
+    let mut actor=load_actor(&scene,&installed_dir,BUILT,6)?;
+    inspect(&actor,8,82.,3)?;
+    let mut ui=LuaInventory::new(root,viewport,actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+    for (square,bars) in [(BUILT,true),(ORD,false)]{
+        let t=scene.door_metal_target(square,1,square,&[]).map_err(anyhow::Error::msg)?;
+        ensure!(t.barricade.is_some_and(|b|if bars{b.metal_bar_health==2500}else{b.metal_health==2500}),"native restart lost barricade");
+        select(&mut ui,&actor,&scene,t,A::RemoveMetal,"Remove metal barricade")?;
+        actor.request_door_metal(&scene,t,A::RemoveMetal).map_err(anyhow::Error::msg)?;
+        drive(&mut actor,&mut scene,&mut ui,None,false)?;
+        ensure!(scene.observe_door_metal(t).map_err(anyhow::Error::msg)?.barricade.is_none());
+    }
+    inspect(&actor,6,82.,4)?;
+    let removed_dir=output.join("removed");
+    let request=actor.prepare_native_export(&scene,None,removed_dir.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(scene.export_native_interactions(request).map_err(anyhow::Error::msg)?>0);
+    ensure!(std::fs::read(removed_dir.join("map_zone.bin"))?==expected_zone);
+    drop(ui);drop(actor);drop(scene);
+    let scene=scene::load_streaming(root,Some(&removed_dir),8283.5,11667.5,2,false)?;
+    let actor=load_actor(&scene,&removed_dir,ORD,10)?;
+    inspect(&actor,6,82.,4)?;
+    for square in [ORD,BUILT]{
+        let t=scene.door_metal_target(square,1,square,&[]).map_err(anyhow::Error::msg)?;
+        ensure!(!t.door.open&&t.barricade.is_none(),"second restart changed door");
+    }
+    dump(&removed_dir,&output.join("removed-player.bin"))?;
+    println!("DOOR METAL TRACE OK (original native fixture, closed-edge detour, Lua auto-equip, open-door close, cancellation, FIFO, parked export, two restarts)");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requires DoorMetalFixtureProbe and original assets"]
+fn real_door_metal_context_restart()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/door-metal-probe/pz-oracle-door-metal/Saves/Multiplayer/oracle");
+    if let Some(output)=std::env::var_os("DEADOXIDE_DOOR_METAL_TRACE_OUTPUT"){
+        return run_door_metal(&root,&fixture,&std::path::PathBuf::from(output));
+    }
+    let temp=tempfile::tempdir()?;
+    run_door_metal(&root,&fixture,&temp.path().join("door-metal"))
 }

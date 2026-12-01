@@ -1,6 +1,6 @@
-//! Original metal barricade actions, bounded to ordinary resident windows.
-use super::{Scene,WindowTarget,IsoDirections,IsoFlagType,ObjectKind};
-use zomboid_engine::zombie::iso::iso_object::{IsoObject,IsoBarricade};
+//! Original metal barricade actions for admitted resident windows and doors.
+use super::{Scene,WindowTarget,WindowBarricadeTarget,DoorTarget,TraversalSpan,IsoDirections,IsoFlagType,ObjectKind,checked_door};
+use zomboid_engine::zombie::iso::{iso_object::{IsoObject,IsoBarricade},iso_grid_square::GetSquare};
 use zomboid_engine::zombie::inventory::runtime::{World,ContainerId,ItemId,item::Kind};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -10,8 +10,8 @@ pub enum MetalBarricadeAction {
     Remove{torch:ItemId},
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub struct MetalBarricadeMutation {
-    pub target:WindowTarget,
+pub struct MetalBarricadeMutation<T=WindowTarget> {
+    pub target:T,
     pub health:i32,
     pub bars:bool,
 }
@@ -19,9 +19,29 @@ pub fn metal_strength(welding:i32,woodwork:i32)->f32 {
     let l=if (2..=10).contains(&welding){welding}else{woodwork};
     match l {2=>1.1,3=>1.14,4=>1.18,5=>1.22,6=>1.26,7=>1.3,8=>1.34,9=>1.4,10=>1.5,_=>1.0}
 }
-fn direction(t:WindowTarget)->IsoDirections {
-    if t.square==t.span.0 {if t.north{IsoDirections::N}else{IsoDirections::W}}
-    else if t.north{IsoDirections::S}else{IsoDirections::E}
+/// Exact closed-edge identity, independent of which sprite edge an open door presents.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct DoorMetalTarget {
+    pub door:DoorTarget,
+    pub span:TraversalSpan,
+    pub barricade:Option<WindowBarricadeTarget>,
+    pub opposite_barricade:Option<WindowBarricadeTarget>,
+    native_identity:u64,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum MetalSite { Window(WindowTarget), Door(DoorMetalTarget) }
+impl From<WindowTarget> for MetalSite {fn from(t:WindowTarget)->Self{Self::Window(t)}}
+impl From<DoorMetalTarget> for MetalSite {fn from(t:DoorMetalTarget)->Self{Self::Door(t)}}
+impl MetalSite {
+    pub fn square(self)->(i32,i32,i32){match self{Self::Window(t)=>t.square,Self::Door(t)=>t.door.square}}
+    pub fn index(self)->usize{match self{Self::Window(t)=>t.object_index,Self::Door(t)=>t.door.object_index}}
+    pub fn span(self)->TraversalSpan{match self{Self::Window(t)=>t.span,Self::Door(t)=>t.span}}
+    pub fn north(self)->bool{match self{Self::Window(t)=>t.north,Self::Door(t)=>t.door.north}}
+    pub fn barricade(self)->Option<WindowBarricadeTarget>{match self{Self::Window(t)=>t.barricade,Self::Door(t)=>t.barricade}}
+}
+fn direction(t:MetalSite)->IsoDirections {
+    if t.square()==t.span().0 {if t.north(){IsoDirections::N}else{IsoDirections::W}}
+    else if t.north(){IsoDirections::S}else{IsoDirections::E}
 }
 fn sprite_name(d:IsoDirections,bars:bool,h:i32)->String{
     let n=if bars{match d{IsoDirections::W=>55,IsoDirections::N=>53,IsoDirections::E=>52,_=>54}}
@@ -36,28 +56,96 @@ fn owned(w:&World<'_>,root:ContainerId,id:ItemId,ty:&str)->Result<(),String>{
     Ok(())
 }
 impl Scene {
-    pub fn validate_metal_barricade(&self,m:MetalBarricadeMutation)->Result<(),String>{
-        let t=m.target;
-        self.revalidate_window(t)?;
-        self.require_window_landing(t)?;
+    /// IsoBarricade.GetBarricadeForCharacter / IsoDoor.isBarricadeAllowed /
+    /// IsoThumpable.isBarricadeAllowed. Use the closed edge, not the swung leaf.
+    pub fn door_metal_target(&self,square:(i32,i32,i32),index:usize,start:(i32,i32,i32),keys:&[i32])->Result<DoorMetalTarget,String>{
+        let st=self.state.as_ref().ok_or("player world unavailable")?;
+        let owner=st.get_grid_square(square.0,square.1,square.2).ok_or("door owner not resident")?;
+        let obj=owner.objects.get(index).ok_or("stale door index")?;
+        let north=match &obj.kind{
+            ObjectKind::IsoDoor(d)=>d.north,
+            ObjectKind::IsoThumpable(d) if d.is_door&&d.can_barricade&&!d.is_door_frame&&!d.block_all_the_square=>d.north,
+            _=>return Err("door cannot be barricaded".into()),
+        };
+        let opposite=if north{(square.0,square.1-1,square.2)}else{(square.0-1,square.1,square.2)};
+        if start!=square&&start!=opposite{return Err("not on door edge".into());}
+        let end=if start==square{opposite}else{square};
+        let dir=if north{if start==square{IsoDirections::N}else{IsoDirections::S}}else if start==square{IsoDirections::W}else{IsoDirections::E};
+        let door=checked_door(st,start,dir,square,index,keys)?;
+        if door.double_door||door.garage{return Err("grouped door cannot be barricaded".into());}
+        if let ObjectKind::IsoThumpable(d)=&obj.kind{
+            if d.locked_by_padlock||d.locked_by_code!=0{return Err("locked constructed door outside metal action scope".into());}
+        }
+        let sm=&st.world.sprites;
+        let mut sides=[None,None];
+        for (side,coords) in [start,end].into_iter().enumerate(){
+            let sq=st.get_grid_square(coords.0,coords.1,coords.2).ok_or("door edge not resident")?;
+            if !sq.has(IsoFlagType::solidfloor)||sq.get_floor(sm).is_none()||sq.has_stairs()
+                ||sq.get_sloped_surface_direction(&st.world.alias).is_some()
+                ||[IsoFlagType::solid,IsoFlagType::solidtrans,IsoFlagType::water,IsoFlagType::bed].into_iter().any(|f|sq.has(f)){
+                return Err("unsupported door approach floor".into());
+            }
+            let face=if side==0{dir}else{dir.rot180()};
+            for (oi,o) in sq.objects.iter().enumerate(){
+                if std::ptr::eq(o,obj){continue;}
+                if super::door_context_edge(st,o,true)==Some(if north{IsoDirections::N}else{IsoDirections::W})&&coords==square{
+                    return Err("competing door edge".into());
+                }
+                if let ObjectKind::IsoBarricade(b)=&o.kind{
+                    if b.direction!=face{continue;}
+                    if !o.special||sides[side].is_some()||b.sprite_name().is_none()
+                        ||o.sprite.and_then(|s|sm.sprite(s).name.as_deref())!=b.sprite_name().as_deref(){
+                        return Err("ambiguous door barricade".into());
+                    }
+                    sides[side]=Some(WindowBarricadeTarget{square:coords,object_index:oi,plank_health:b.plank_health,metal_health:b.metal_health,metal_bar_health:b.metal_bar_health});
+                }
+            }
+        }
+        if !zomboid_engine::zombie::pathfind::line_clear_collide_main::can_stand_at_old(st,&st.world.alias,start.0 as f32+0.5,start.1 as f32+0.5,start.2 as f32,18)?{
+            return Err("door approach is obstructed".into());
+        }
+        let dictionary=st.stream.as_ref().and_then(|s|s.save.as_ref()).or(st.fixed_save.as_ref()).map(|s|&s.dictionary);
+        let record=zomboid_engine::zombie::iso::chunk_save_writer::native_door_record(obj,sm,dictionary)?;
+        use std::hash::{Hash,Hasher};
+        let mut hash=std::collections::hash_map::DefaultHasher::new();
+        record.hash(&mut hash);
+        Ok(DoorMetalTarget{door,span:(start,end),barricade:sides[0],opposite_barricade:sides[1],native_identity:hash.finish()})
+    }
+    pub fn observe_door_metal(&self,t:DoorMetalTarget)->Result<DoorMetalTarget,String>{
+        let key=[t.door.resolved_key_id];
+        let keys=if t.door.matching_key{&key[..]}else{&[]};
+        let current=self.door_metal_target(t.door.square,t.door.object_index,t.span.0,keys)?;
+        if current.door.closed_sprite_id!=t.door.closed_sprite_id||current.door.open_sprite_id!=t.door.open_sprite_id
+            ||current.door.thumpable!=t.door.thumpable||current.span!=t.span{return Err("stale door metal identity".into());}
+        Ok(current)
+    }
+    pub fn validate_metal_barricade<T:Into<MetalSite>+Copy>(&self,m:MetalBarricadeMutation<T>)->Result<(),String>{
+        let t=m.target.into();
+        match t{
+            MetalSite::Window(w)=>{self.revalidate_window(w)?;self.require_window_landing(w)?;},
+            MetalSite::Door(d)=>{
+                if self.observe_door_metal(d)?!=d{return Err("stale door metal state".into());}
+                if d.door.open{return Err("close door before metal work".into());}
+            }
+        }
         let st=self.state.as_ref().ok_or("player world unavailable")?;
         if let Some(save)=st.stream.as_ref().and_then(|s|s.save.as_ref()).or(st.fixed_save.as_ref()){
             save.construction_zones.as_ref().map_err(Clone::clone)?;
         }
         if m.health==0{
-            let b=t.barricade.ok_or("no character-side metal barricade")?;
+            let b=t.barricade().ok_or("no character-side metal barricade")?;
             if b.num_planks()!=0 || (if m.bars{b.metal_bar_health<=0||b.metal_health>0}else{b.metal_health<=0||b.metal_bar_health>0}){
                 return Err("wrong barricade variant".into());
             }
-            if t.span.0==t.square&&b.object_index<=t.object_index{return Err("removal shifts window identity".into());}
-        }else if !(1..=7500).contains(&m.health)||t.barricade.is_some()||!st.world.sprites.named_map.contains_key(&sprite_name(direction(t),m.bars,m.health)){
+            if t.span().0==t.square()&&b.object_index<=t.index(){return Err("removal shifts edge identity".into());}
+        }else if !(1..=7500).contains(&m.health)||t.barricade().is_some()||!st.world.sprites.named_map.contains_key(&sprite_name(direction(t),m.bars,m.health)){
             return Err("occupied side, invalid health or missing metal barricade sprite".into());
         }
         Ok(())
     }
     /// Caller supplies equipped primary/secondary identities and an isolated
     /// inventory World; discard staging on error. Scene stays untouched.
-    pub fn prepare_metal_barricade(&self,t:WindowTarget,w:&mut World<'_>,root:ContainerId,a:MetalBarricadeAction,strength:f32)->Result<MetalBarricadeMutation,String>{
+    pub fn prepare_metal_barricade<T:Into<MetalSite>+Copy>(&self,t:T,w:&mut World<'_>,root:ContainerId,a:MetalBarricadeAction,strength:f32)->Result<MetalBarricadeMutation<T>,String>{
         let torch=match a{MetalBarricadeAction::Sheet{torch,..}|MetalBarricadeAction::Bars{torch,..}|MetalBarricadeAction::Remove{torch}=>torch};
         owned(w,root,torch,"Base.BlowTorch")?;
         if !matches!(w.items[torch].kind,Kind::Drainable(_))||w.items[torch].uses<=0||w.items[torch].broken{return Err("usable blowtorch required".into());}
@@ -94,7 +182,7 @@ impl Scene {
                 m
             }
             MetalBarricadeAction::Remove{..}=>{
-                let b=t.barricade.ok_or("no character-side barricade")?;
+                let b=t.into().barricade().ok_or("no character-side barricade")?;
                 let bars=b.metal_bar_health>0 && b.metal_health<=0;
                 let m=MetalBarricadeMutation{target:t,health:0,bars};
                 self.validate_metal_barricade(m)?;
@@ -127,10 +215,10 @@ impl Scene {
         w.use_item(torch)?;
         Ok(m)
     }
-    pub fn apply_metal_barricade_unrebuilt(&mut self,m:MetalBarricadeMutation)->Result<(),String>{
+    pub fn apply_metal_barricade_unrebuilt<T:Into<MetalSite>+Copy>(&mut self,m:MetalBarricadeMutation<T>)->Result<(),String>{
         self.validate_metal_barricade(m)?;
-        let t=m.target;
-        let side=t.span.0;
+        let t=m.target.into();
+        let side=t.span().0;
         let dir=direction(t);
         let st=self.state.as_mut().ok_or("player world unavailable")?;
         let sprite=if m.health>0{Some(*st.world.sprites.named_map.get(&sprite_name(dir,m.bars,m.health)).ok_or("missing metal sprite")?)}else{None};
@@ -140,16 +228,16 @@ impl Scene {
         // mark the object's square's original zone, not the actor's side.
         if let Some(save)=st.stream.as_mut().and_then(|s|s.save.as_mut()).or(st.fixed_save.as_mut()){
             if let Some(zones)=save.construction_zones.as_mut().map_err(|e|e.clone())?{
-                zones.mark(&st.world.meta_grid,t.square)?;
+                zones.mark(&st.world.meta_grid,t.square())?;
             }
         }
-        if let Some(old)=t.barricade{
+        if let Some(old)=t.barricade(){
             sq.remove_object(old.object_index);
         }else{
             let mut obj=IsoObject::new(ObjectKind::IsoBarricade(IsoBarricade{direction:dir,plank_health:[0;4],metal_health:if m.bars{0}else{m.health},metal_bar_health:if m.bars{m.health}else{0}}),sprite);
             obj.special=true;
-            let index=if side==t.square{t.object_index+1}
-                else if let Some(c)=t.curtain.filter(|c|c.square==side){c.object_index}
+            let index=if side==t.square(){t.index()+1}
+                else if let Some(i)=sq.objects.iter().position(|o|matches!(o.kind,ObjectKind::IsoCurtain(_))&&o.get_type(&st.world.sprites)==super::curtain_type(dir)){i}
                 else{sq.objects.iter().rposition(|o|o.has_property(&st.world.sprites,IsoFlagType::solidfloor)).map_or(sq.objects.len(),|i|i+1)};
             sq.insert_object(index,obj);
         }
@@ -177,6 +265,67 @@ mod tests{
     #[ignore="requires installed game and original MetalBarricadeFixtureProbe output"]
     fn original_metal_bars_native_roundtrip()->anyhow::Result<()>{
         original_metal_native_roundtrip(true)
+    }
+    #[test]
+    #[ignore="requires original DoorMetalFixtureProbe output and installed assets"]
+    fn original_door_metal_admission_and_stale_state()->anyhow::Result<()>{
+        use zomboid_engine::zombie::inventory::runtime::Scripts;
+        use zomboid_engine::zombie::sandbox_options::SandboxOptions;
+        let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+        let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/door-metal-probe/pz-oracle-door-metal/Saves/Multiplayer/oracle");
+        let save=super::super::SaveFiles::open(&root,&dir)?;
+        let mut scene=super::super::load_streaming(&root,Some(&dir),8283.5,11667.5,2,false)?;
+        let ord=(8283,11667,0);let built=(8285,11669,0);
+        let get=|s:&Scene,q,side|s.door_metal_target(q,1,side,&[]).map_err(anyhow::Error::msg);
+        let open=get(&scene,ord,ord)?;
+        assert!(open.door.open);
+        assert!(scene.validate_metal_barricade(MetalBarricadeMutation{target:open,health:2500,bars:false}).is_err());
+        assert!(scene.close_door_for_metal_unrebuilt(open).map_err(anyhow::Error::msg)?);
+        assert!(scene.close_door_for_metal_unrebuilt(open).is_err());
+        assert!(scene.door_metal_target((8285,11665,0),1,(8285,11665,0),&[]).is_err());
+        let t=get(&scene,built,built)?;
+        let ci=scene.state.as_ref().unwrap().chunk(built.0,built.1).unwrap();
+        // Concurrent damage to the selected original native constructed door.
+        let st=scene.state.as_mut().unwrap();
+        let o=&mut st.chunks[ci].get_grid_square_mut(5,5,0).unwrap().objects[1];
+        let ObjectKind::IsoThumpable(d)=&mut o.kind else{unreachable!()};d.health-=1;
+        assert!(scene.apply_metal_barricade_unrebuilt(MetalBarricadeMutation{target:t,health:2500,bars:true}).is_err());
+        let t=get(&scene,built,built)?;
+        let scripts=Scripts::from_dictionary(&save.scripts,&save.dictionary);
+        let mut w=World::new(&scripts,SandboxOptions::default(),1.0,42);
+        let inv=w.new_container("inventory",50);
+        let torch=w.add_item_type(inv,"Base.BlowTorch").map_err(anyhow::Error::msg)?.unwrap();
+        let sheet=w.add_item_type(inv,"Base.SheetMetal").map_err(anyhow::Error::msg)?.unwrap();
+        let bar=w.add_item_type(inv,"Base.MetalBar").map_err(anyhow::Error::msg)?.unwrap();
+        let uses=w.items[torch].uses;
+        let items=w.containers[inv].items.clone();
+        let a=MetalBarricadeAction::Bars{torch,material:bar};
+        assert!(scene.prepare_metal_barricade(t,&mut w,inv,a,1.).is_err());
+        assert!(scene.prepare_metal_barricade(t,&mut w,inv,MetalBarricadeAction::Sheet{torch:bar,material:sheet},1.).is_err());
+        w.set_current_uses(torch,0);
+        assert!(scene.prepare_metal_barricade(t,&mut w,inv,MetalBarricadeAction::Sheet{torch,material:sheet},1.).is_err());
+        assert_eq!(w.containers[inv].items,items);assert_eq!(w.items[torch].uses,0);
+        w.set_current_uses(torch,uses);
+        // Both opposite-facing directions, no crossing through the closed
+        // leaf. Install on the opposite square, then remove on that side.
+        for (q,side,dir) in [(ord,(ord.0,ord.1-1,0),IsoDirections::S),(built,(built.0-1,built.1,0),IsoDirections::E)]{
+            let t=get(&scene,q,side)?;
+            assert!(!scene.context_path_edge(q,side));
+            assert!(scene.context_path(q,side).map_err(anyhow::Error::msg)?.len()>1);
+            scene.apply_metal_barricade_unrebuilt(MetalBarricadeMutation{target:t,health:2500,bars:true}).map_err(anyhow::Error::msg)?;
+            let after=get(&scene,q,side)?;let b=after.barricade.unwrap();
+            assert_eq!(b.square,side);assert_eq!(b.object_index,1);
+            let st=scene.state.as_ref().unwrap();
+            let o=&st.get_grid_square(side.0,side.1,0).unwrap().objects[b.object_index];
+            assert!(matches!(&o.kind,ObjectKind::IsoBarricade(bar) if bar.direction==dir&&bar.metal_bar_health==2500));
+            assert_eq!(o.sprite.and_then(|r|st.world.sprites.sprite(r).name.as_deref()),Some(sprite_name(dir,true,2500).as_str()));
+            let other=get(&scene,q,q)?;
+            assert!(other.barricade.is_none()&&other.opposite_barricade==Some(b));
+            assert!(scene.validate_metal_barricade(MetalBarricadeMutation{target:other,health:0,bars:true}).is_err());
+            scene.apply_metal_barricade_unrebuilt(MetalBarricadeMutation{target:after,health:0,bars:true}).map_err(anyhow::Error::msg)?;
+            assert!(get(&scene,q,side)?.barricade.is_none());
+        }
+        Ok(())
     }
     fn original_metal_native_roundtrip(bars:bool)->anyhow::Result<()>{
         use zomboid_engine::zombie::iso::{iso_chunk::IsoChunk,chunk_save::SaveLoadContext};
@@ -277,7 +426,7 @@ mod tests{
         let ObjectKind::IsoBarricade(mut expected_kind)=expected.kind.clone() else{unreachable!()};
         // The Java control is north-facing. Transform only the direction
         // using the actual authored edge; health fields must match exactly.
-        expected_kind.direction=direction(t);
+        expected_kind.direction=direction(t.into());
         assert_eq!(actual.kind,ObjectKind::IsoBarricade(expected_kind.clone()));
         let name=expected_kind.sprite_name().unwrap();
         assert_eq!(actual.sprite.and_then(|r|st.world.sprites.sprite(r).name.as_deref()),Some(name.as_str()));

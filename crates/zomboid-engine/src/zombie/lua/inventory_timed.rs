@@ -303,6 +303,12 @@ fn reset(ui: &InventoryUi, manager: &mut LuaManager, action: &Object) -> R<()> {
     Ok(())
 }
 
+pub(super) fn cancel_equipment(ui:&InventoryUi,manager:&mut LuaManager)->R<()>{
+    let lua={let s=ui.state.borrow();s.timed.current.as_ref().filter(|a|a.equipment.is_some()).map(|a|a.lua.clone())};
+    if let Some(lua)=lua{reset(ui,manager,&lua)?;}
+    Ok(())
+}
+
 fn array(value: Object) -> R<TableRef> {
     if let Object::Table(t) = value { Ok(t) } else { Err(unsupported("timed queue list")) }
 }
