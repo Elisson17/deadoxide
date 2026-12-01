@@ -65,6 +65,27 @@ server_case() {
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
   fi
 }
+# server_case_x86 <name> <ProbeClass> [args...]: like server_case, on the game's bundled x86_64 JRE with the x86_64 slice
+# of its natives (under Rosetta on an arm64 Mac). The port follows the x86-64 build of `libjassimp`: on arm64 some
+# rotation keys of the animation clips are one ulp off, which a turning zombie passes on to its look angle.
+PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
+server_case_x86() {
+  name=$1; probe=$2; shift 2
+  [ -d "$PZ_NATIVES" ] && [ -x "$PZ_JRE_X86" ] || { echo "FAIL $name: no natives or x86_64 JRE (set PZ_NATIVES, PZ_JRE_X86)"; fail=1; return; }
+  emu=""; [ "$(uname -m)" = arm64 ] && emu="arch -x86_64"
+  javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-x86 tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+    || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
+  (cd "$ROOT" && $emu "$PZ_JRE_X86" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-x86:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+    || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe, x86_64)"; fail=1; return; }
+  ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
+    || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
+  if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
+  else
+    echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
+  fi
+}
 # game_case <name> <ProbeClass> [args...]: the probe runs parts of the ORIGINAL game standalone (no server): the pinned
 # jar with this OS's natives, from the game root; its first argument is a fresh scratch cache dir, then the args.
 # A probe may use another probe's code (javac finds it in tests/original_probe).
@@ -373,6 +394,14 @@ sel zombieattack && server_case zombieattack ZombieAiProbe \
   "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5" \
   "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5" \
   "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5"
+# turning zombies of the attack, on the x86_64 JRE: the arm64 `libjassimp` gives some rotation keys one ulp off, so the
+# arm64 JVM's `zai:363:900:0:-0.6:force:see=1` differs from the port in 10 lines (`look`, ticks 15-24) and the x86_64 one
+# is byte-identical (`zombieattack` stays on the arm64 JVM)
+sel zombieattackx && server_case_x86 zombieattackx ZombieAiProbe \
+  "zai:363:900:0:-0.6:force:see=1" \
+  "zai:371:700:0.5:0.5:force:see=1" \
+  "zai:372:700:-0.5:-0.5:force:see=1" \
+  "zai:373:700:0:0.7:force:see=1:hurt=40"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin

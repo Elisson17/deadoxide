@@ -125,6 +125,7 @@ fn main() {
         | Some("zombiethump")
         | Some("zombieclimb")
         | Some("zombieattack")
+        | Some("zombieattackx")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])

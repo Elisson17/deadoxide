@@ -524,6 +524,20 @@ fn zombieattack_matches_original() {
 }
 
 #[test]
+fn zombieattackx_matches_original() {
+    // ZombieAiProbe's turning attack scenarios on the x86_64 JRE; keep in step with the `zombieattackx` line of tools/oracle.sh
+    check(
+        "zombieattackx",
+        &[
+            "zai:363:900:0:-0.6:force:see=1",
+            "zai:371:700:0.5:0.5:force:see=1",
+            "zai:372:700:-0.5:-0.5:force:see=1",
+            "zai:373:700:0:0.7:force:see=1:hurt=40",
+        ],
+    );
+}
+
+#[test]
 fn zombiekill_matches_original() {
     // ZombieAiProbe's kill scenarios; keep in step with the `zombiekill` line of tools/oracle.sh
     check(
