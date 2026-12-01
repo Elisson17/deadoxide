@@ -273,6 +273,12 @@ pub enum ZombieState {
     /// zombie.ai.states.CrawlingZombieTurnState
     CrawlingTurn,
     Thump,
+    /// zombie.ai.states.ClimbOverFenceState
+    ClimbFence,
+    /// zombie.ai.states.ClimbThroughWindowState
+    ClimbWindow,
+    /// zombie.ai.states.BumpedState
+    Bumped,
 }
 
 impl ZombieState {
@@ -292,6 +298,9 @@ impl ZombieState {
             ZombieState::Reanimate => "ZombieReanimateState",
             ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
             ZombieState::Thump => "ThumpState",
+            ZombieState::ClimbFence => "ClimbOverFenceState",
+            ZombieState::ClimbWindow => "ClimbThroughWindowState",
+            ZombieState::Bumped => "BumpedState",
         }
     }
 }
@@ -442,6 +451,8 @@ pub struct SpState {
     pub deferred_movement_enabled: bool,
     /// the thump target and the thump counters
     pub thump: super::iso_zombie_thump::ThumpFields,
+    pub climb: super::iso_zombie_climb::ClimbFields,
+    pub bump: super::iso_zombie_climb::BumpFields,
 }
 
 impl Default for SpState {
@@ -512,6 +523,8 @@ impl Default for SpState {
             time_since_zombie_attack: 1_000_000,
             deferred_movement_enabled: true,
             thump: Default::default(),
+            climb: Default::default(),
+            bump: Default::default(),
         }
     }
 }

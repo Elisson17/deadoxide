@@ -673,10 +673,9 @@ impl IsoZombie {
         Ok(true)
     }
 
-    /// IsoGameCharacter.climbThroughWindow(window): when it can be climbed, the event `EventClimbWindow` (a zombie
-    /// holds no heavy item to drop; `ClimbThroughWindowState.setParams` only keeps values that state reads, so the
-    /// action state that takes the event is still an `Err`). An action state without a transition on it loses it. The
-    /// character is put at its own offset in the square next to the window: `Err` when that would move it.
+    /// IsoGameCharacter.climbThroughWindow(window): when it can be climbed, the move to the square next to it,
+    /// `ClimbThroughWindowState.setParams` and the event `EventClimbWindow` (a zombie holds no heavy item to drop). An
+    /// action state without a transition on the event loses it.
     pub(crate) fn climb_through_window(
         &mut self,
         rd: &SpRead,
@@ -686,28 +685,26 @@ impl IsoZombie {
             let Some(ObjectKind::IsoWindow(w)) = object(rd, t).map(|o| &o.kind) else {
                 return Err("IsoGameCharacter.climbThroughWindow: not a window".into());
             };
-            let (x, y) = (self.character.moving.x, self.character.moving.y);
-            let (ox, oy) = (
-                x - pz_math::fastfloor(x) as f32,
-                y - pz_math::fastfloor(y) as f32,
-            );
-            let x_modifier = if t.x as f32 > x && !w.north { -1 } else { 0 };
-            let y_modifier = if t.y as f32 > y && w.north { -1 } else { 0 };
-            let new_x = t.x as f32 + ox + x_modifier as f32;
-            let new_y = t.y as f32 + oy + y_modifier as f32;
-            if new_x != x || new_y != y {
-                return Err(
-                    "IsoGameCharacter.climbThroughWindow: moving to the window is not ported"
-                        .into(),
-                );
-            }
-            self.anim
-                .as_mut()
-                .ok_or("IsoGameCharacter.climbThroughWindow: no action context")?
-                .action_context
-                .report_event("EventClimbWindow");
+            self.climb_through_window_start(rd, t, w.north)?;
         }
         Ok(())
+    }
+
+    /// IsoGameCharacter.isFacingObject(window, 0.8): the look vector against the middle of the window's edge
+    /// (`IsoWindow.getFacingPosition`).
+    fn is_facing_window(&self, t: ThumpTarget, north: bool) -> bool {
+        let (x, y) = if north {
+            (t.x as f32 + 0.5, t.y as f32)
+        } else {
+            (t.x as f32, t.y as f32 + 0.5)
+        };
+        let mut to = crate::zombie::iso::vector2::Vector2::new(
+            x - self.character.moving.x,
+            y - self.character.moving.y,
+        );
+        to.normalize();
+        let look = self.look_vector();
+        to.x * look.x + to.y * look.y >= 0.8f32
     }
 
     /// zombie.ai.states.ThumpState.enter
@@ -1397,12 +1394,16 @@ impl IsoZombie {
             return Ok(());
         }
         match &o.kind {
-            ObjectKind::IsoWindow(_) => {
+            ObjectKind::IsoWindow(w) => {
                 if self.can_climb_through_window(rd, t)? {
-                    return Err(
-                        "IsoGameCharacter.climbThroughWindow: climbing a window is not ported"
-                            .into(),
-                    );
+                    // `isFacingObject(window, 0.8)`, not on a found path, not crawling
+                    if self.is_facing_window(t, w.north)
+                        && self.current_state != Some(ZombieState::PathFind)
+                        && !self.crawling
+                    {
+                        self.climb_through_window_start(rd, t, w.north)?;
+                    }
+                    return Ok(());
                 }
             }
             ObjectKind::IsoDoor(_) => {
@@ -1480,11 +1481,12 @@ impl IsoZombie {
         };
         let o = object(rd, t).ok_or("IsoZombie.tryThump: the object is gone")?;
         match &o.kind {
-            ObjectKind::IsoWindow(_) => {
+            ObjectKind::IsoWindow(w) => {
                 if self.can_climb_through_window(rd, t)? {
-                    return Err(
-                        "IsoZombie.tryThump: climbing through a window is not ported".into(),
-                    );
+                    if self.is_facing_window(t, w.north) {
+                        self.climb_through_window_start(rd, t, w.north)?;
+                    }
+                    return Ok(());
                 }
             }
             ObjectKind::IsoDoor(_) => {

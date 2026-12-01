@@ -10925,10 +10925,13 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let (chunks, alias, sprites) = zombie_chunks_blocks(root, &blocks)?;
     let alias = std::rc::Rc::new(alias);
     let sprites = std::rc::Rc::new(sprites);
-    // the item scripts, only when a scenario hits the zombie with a weapon of them
+    // every tile name BentFences.lua names: the fences that may bend
+    let bent_fence_tiles = std::rc::Rc::new(bent_fence_names(root)?);
+    // the scripts, only when a scenario hits the zombie with a weapon of them, thumps, or stands on its own chunks (the
+    // climbs play sounds)
     let scripts = if scenarios
         .iter()
-        .any(|s| s.contains(":hit") || s.contains(":thump="))
+        .any(|s| s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks="))
     {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
     } else {
@@ -10953,10 +10956,23 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
                 &alias,
                 &sprites,
                 scripts.as_ref(),
+                &bent_fence_tiles,
             )?;
         }
     }
     Ok(sb)
+}
+
+/// The quoted names of `media/lua/server/Items/BentFences.lua`.
+fn bent_fence_names(root: &Path) -> Result<std::collections::HashSet<String>, String> {
+    let path = root.join("media/lua/server/Items/BentFences.lua");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect())
 }
 
 /// A scenario's `chunks=<wx>,<wy>` field.
@@ -10988,6 +11004,7 @@ fn zombie_ai_scenario(
         zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     >,
     scripts: Option<&zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
+    bent_fence_tiles: &std::rc::Rc<std::collections::HashSet<String>>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
@@ -11172,6 +11189,11 @@ fn zombie_ai_scenario(
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
         crowd,
+        zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
+        fence_thumpers_required: sandbox
+            .get_int("ZombieLore.FenceThumpersRequired")
+            .ok_or("zombieai: the sandbox has no ZombieLore.FenceThumpersRequired")?,
+        bent_fence_tiles: Some(bent_fence_tiles.clone()),
         dropped_items,
     };
     let mut outfit_rng = OutfitRng::default();

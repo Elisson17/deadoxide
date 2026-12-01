@@ -10,6 +10,7 @@ pub mod iso_game_character;
 pub mod iso_player;
 pub mod iso_zombie;
 pub mod iso_zombie_fall;
+pub mod iso_zombie_climb;
 pub mod iso_zombie_hit;
 pub mod iso_zombie_kill;
 pub mod iso_zombie_move;

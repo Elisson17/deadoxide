@@ -106,6 +106,11 @@ impl PathFindBehavior2 {
         self.set_data(chr, x as f32 + 0.5, y as f32 + 0.5, z as f32);
     }
 
+    /// `getTargetChar() != null`: the goal is a character
+    pub fn has_target_character(&self) -> bool {
+        self.goal == Goal::Character
+    }
+
     /// zombie.pathfind.PathFindBehavior2.pathToCharacter(target) for the player stand-in, on foot and not sitting on
     /// furniture: the goal is the character, the data its position.
     pub fn path_to_character(&mut self, chr: (f32, f32, f32), target: (f32, f32, f32)) {
