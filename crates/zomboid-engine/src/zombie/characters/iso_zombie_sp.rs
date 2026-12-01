@@ -82,6 +82,11 @@ pub struct SinglePlayerWorld {
     /// `SandboxOptions.instance.lore.thumpNoChasing` and `triggerHouseAlarm`
     pub thump_no_chasing: bool,
     pub trigger_house_alarm: bool,
+    /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
+    pub crowd: Vec<(f32, f32)>,
+    /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
+    /// loaded and a door cannot break)
+    pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
 }
 
 impl SinglePlayerWorld {
@@ -1091,6 +1096,17 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         squares: &dyn GetSquare,
     ) -> Result<(), String> {
+        self.tick_sp_update(world, squares)?;
+        self.tick_sp_postupdate(world, squares)
+    }
+
+    /// `preupdate(); update();`: the first half of `tick_sp`, for an owner of the squares that applies what a thump of
+    /// the update changed before `postupdate` reads them.
+    pub fn tick_sp_update(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
         let spw = world
             .sp
             .clone()
@@ -1098,7 +1114,20 @@ impl IsoZombie {
         let rd = SpRead::new(squares, &spw);
         self.preupdate(world)?;
         self.update_sp(world, &rd)?;
-        rd.check()?;
+        rd.check()
+    }
+
+    /// `postupdate()`: the second half of `tick_sp`.
+    pub fn tick_sp_postupdate(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
+        let spw = world
+            .sp
+            .clone()
+            .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd = SpRead::new(squares, &spw);
         self.postupdate_sp(world, &rd)?;
         rd.check()
     }

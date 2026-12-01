@@ -83,10 +83,6 @@ impl HitWeapon {
         };
         let mut categories = Vec::new();
         let mut sharpness: Option<f32> = None;
-        let mut weapon_sprites: Option<i32> = None;
-        let mut static_models: Option<i32> = None;
-        let mut world_static_models: Option<i32> = None;
-        let count = |val: &str| crate::java::split_char(val, ';').len() as i32;
         for (key, val) in &item.unported {
             match key.as_str() {
                 "categories" => {
@@ -94,9 +90,6 @@ impl HitWeapon {
                         categories.push(ResourceLocation::of(part.trim())?);
                     }
                 }
-                "weaponspritesbyindex" => weapon_sprites = Some(count(val)),
-                "staticmodelsbyindex" => static_models = Some(count(val)),
-                "worldstaticmodelsbyindex" => world_static_models = Some(count(val)),
                 "sharpness" => {
                     sharpness = Some(
                         crate::java::parse_float(val)
@@ -127,16 +120,7 @@ impl HitWeapon {
             }
             critical_damage_multiplier *= (s + 1.0f32) / 2.0f32;
         }
-        // Item.InstanceItem: the static model lists are kept only when non-empty (a list is never empty here)
-        let model_index_count = if weapon_sprites.is_some() {
-            weapon_sprites
-        } else {
-            match (static_models, world_static_models) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) | (None, Some(a)) => Some(a),
-                (None, None) => None,
-            }
-        };
+        let model_index_count = item_model_index_count(item);
         Ok(HitWeapon {
             full_name: item.full_name(),
             melee: !categories.is_empty(),
@@ -187,6 +171,26 @@ impl HitWeapon {
             self.push_back_mod * 1.0f32 * WIELDER_SHOVING_MOD
         }
     }
+}
+
+/// Item.InstanceItem -> synchWithVisual: the size of the list `modelIndex = Rand.Next(size)` picks from, if any: the
+/// weapon sprites by index, else the static models or world static models by index (the lists are kept only when
+/// non-empty).
+pub fn item_model_index_count(item: &Item) -> Option<i32> {
+    let (mut weapon_sprites, mut static_models, mut world_static_models) = (None, None, None);
+    let count = |val: &str| crate::java::split_char(val, ';').len() as i32;
+    for (key, val) in &item.unported {
+        match key.as_str() {
+            "weaponspritesbyindex" => weapon_sprites = Some(count(val)),
+            "staticmodelsbyindex" => static_models = Some(count(val)),
+            "worldstaticmodelsbyindex" => world_static_models = Some(count(val)),
+            _ => {}
+        }
+    }
+    weapon_sprites.or(match (static_models, world_static_models) {
+        (Some(a), Some(b)) => Some(i32::max(a, b)),
+        (a, b) => a.or(b),
+    })
 }
 
 /// IsoMovingObject.getVectorFromDirection(vec, dir)

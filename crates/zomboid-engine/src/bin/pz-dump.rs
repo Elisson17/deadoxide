@@ -10952,7 +10952,8 @@ fn zombie_ai_scenario(
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
     use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
-    use zomboid_engine::zombie::characters::iso_zombie_thump::ThumpTarget;
+    use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{ThumpTarget, DOOR_DROPS};
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
@@ -11010,6 +11011,9 @@ fn zombie_ai_scenario(
     // target is set to the door or window of the square (x, y, 0), as a collision with it would set it
     let mut at = (8280.5f32, 11670.5f32);
     let mut thump = None;
+    // `strength=<n>`: ZombieLore.Strength; `crowd=<n>,<x>,<y>`: n zombies standing at (x, y) in the cell's zombie list
+    let mut strength = None;
+    let mut crowd = Vec::new();
     for field in &p[6..] {
         let (key, value) = field
             .split_once('=')
@@ -11028,6 +11032,8 @@ fn zombie_ai_scenario(
         match key {
             "at" => at = (float(0)?, float(1)?),
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
+            "strength" => strength = Some(int(0)?),
+            "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
         }
     }
@@ -11064,8 +11070,18 @@ fn zombie_ai_scenario(
             .ok_or_else(|| format!("{spec}: no item {hit_weapon_name}"))?;
         Some(HitWeapon::from_item(item)?)
     };
-    let sandbox = zombie_sandbox(None)?;
+    let overrides = strength.map(|s| format!("Strength={s}"));
+    let sandbox = zombie_sandbox(overrides.as_deref())?;
     let lore = Lore::from_sandbox(&sandbox)?;
+    let dropped_items = scripts.map(|m| {
+        let list = m
+            .items
+            .iter()
+            .filter(|i| DOOR_DROPS.contains(&i.full_name().as_str()))
+            .map(|i| (i.full_name(), item_model_index_count(i)))
+            .collect();
+        std::rc::Rc::new(list)
+    });
     // the scenario's own squares: a thumped door or window changes them
     let mut chunks = chunks.to_vec();
     let grid = ZombieGrid::new(&chunks);
@@ -11094,6 +11110,8 @@ fn zombie_ai_scenario(
         thump: Default::default(),
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
+        crowd,
+        dropped_items,
     };
     let mut outfit_rng = OutfitRng::default();
     outfit_rng.set_seed(seed);
@@ -11184,7 +11202,9 @@ fn zombie_ai_scenario(
         if thump.is_some_and(|t| t.0 as usize == n) {
             z.sp.thump.target.set(thump_target);
         }
-        z.tick_sp(&mut world, &ZombieGrid::new(&chunks))?;
+        z.tick_sp_update(&mut world, &ZombieGrid::new(&chunks))?;
+        apply_square_edits(&spw, &mut chunks)?;
+        z.tick_sp_postupdate(&mut world, &ZombieGrid::new(&chunks))?;
         apply_square_edits(&spw, &mut chunks)?;
         let grid = ZombieGrid::new(&chunks);
         let rd = SpRead::new(&grid, &spw);
@@ -11263,6 +11283,25 @@ fn zombie_ai_scenario(
     Ok(())
 }
 
+/// The squares of a scenario's own chunks, writable for the changes a thump makes.
+struct ZombieChunks<'a>(&'a mut [IsoChunk]);
+impl GetSquare for ZombieChunks<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.0
+            .iter()
+            .find(|c| (c.wx, c.wy) == (x.div_euclid(8), y.div_euclid(8)))
+            .and_then(|c| c.get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z))
+    }
+}
+impl zomboid_engine::zombie::characters::iso_zombie_thump::SquaresMut for ZombieChunks<'_> {
+    fn get_grid_square_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut IsoGridSquare> {
+        self.0
+            .iter_mut()
+            .find(|c| (c.wx, c.wy) == (x.div_euclid(8), y.div_euclid(8)))
+            .and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z))
+    }
+}
+
 /// The squares take the changes the tick's thumps made.
 fn apply_square_edits(
     world: &zomboid_engine::zombie::characters::iso_zombie_sp::SinglePlayerWorld,
@@ -11270,20 +11309,7 @@ fn apply_square_edits(
 ) -> Result<(), String> {
     let edits = std::mem::take(&mut world.thump.borrow_mut().edits);
     for edit in edits {
-        let (x, y, z) = edit.square();
-        let mut applied = false;
-        for chunk in chunks.iter_mut() {
-            if (chunk.wx, chunk.wy) != (x.div_euclid(8), y.div_euclid(8)) {
-                continue;
-            }
-            if let Some(sq) = chunk.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z) {
-                edit.apply(sq, &world.sprites)?;
-                applied = true;
-            }
-        }
-        if !applied {
-            return Err(format!("a square edit outside the loaded chunks at {x},{y},{z}"));
-        }
+        edit.apply(&mut ZombieChunks(chunks), &world.sprites, &world.alias)?;
     }
     Ok(())
 }
@@ -11300,7 +11326,15 @@ fn object_state_line(
         .squares
         .get_grid_square(t.x, t.y, t.z)
         .ok_or("OBJ: no square")?;
-    let object = square.objects.get(t.index).ok_or("OBJ: no object")?;
+    let thump = rd.world.thump.borrow();
+    let (object, index) = match thump.removed_object(t) {
+        Some(o) => (o.clone(), -1),
+        None => (
+            square.objects.get(t.index).ok_or("OBJ: no object")?.clone(),
+            t.index as i32,
+        ),
+    };
+    drop(thump);
     let state = thumped_state(rd, t)?;
     let mut line = format!("health={} destroyed={}", state.health, state.destroyed);
     match &object.kind {
@@ -11327,8 +11361,8 @@ fn object_state_line(
             .map_or("-", |o| o.kind.class_name()),
     };
     line.push_str(&format!(
-        " index={} thumpTarget={target} thumpTimer={} timeThumping={} thumpFlag={} thumpCondition={}",
-        t.index,
+        " index={index} surrounding={} thumpTarget={target} thumpTimer={} timeThumping={} thumpFlag={} thumpCondition={}",
+        z.surrounding_thumpers(rd),
         z.sp.thump.timer,
         z.sp.thump.time_thumping,
         z.sp.thump.flag,

@@ -73,9 +73,13 @@ public class ZombieAiProbe {
     static void scenario(PrintStream out, String spec, IsoCell cell) throws Exception {
         String[] p = spec.split(":");
         // fields after the mode (optional): `at=<x>,<y>` the zombie's start position; `thump=<N>,<x>,<y>` at tick N the
-        // zombie's thump target is set to the door or window of the square (x, y, 0), as a collision with it would set it
+        // zombie's thump target is set to the door or window of the square (x, y, 0), as a collision with it would set it;
+        // `strength=<n>` the lore option ZombieLore.Strength; `crowd=<n>,<x>,<y>` n zombies that only stand at (x, y) in the
+        // cell's zombie list (the thumpers `getSurroundingThumpers` counts), never updated
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
+        int strength = -1, crowd = 0;
+        float crowdX = 0, crowdY = 0;
         for (int i = 6; i < p.length; i++) {
             String[] kv = p[i].split("=");
             String[] v = kv[1].split(",");
@@ -86,6 +90,12 @@ public class ZombieAiProbe {
                 thumpTick = Integer.parseInt(v[0]);
                 thumpX = Integer.parseInt(v[1]);
                 thumpY = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("strength")) {
+                strength = Integer.parseInt(v[0]);
+            } else if (kv[0].equals("crowd")) {
+                crowd = Integer.parseInt(v[0]);
+                crowdX = Float.parseFloat(v[1]);
+                crowdY = Float.parseFloat(v[2]);
             } else {
                 throw new IllegalArgumentException(spec);
             }
@@ -140,6 +150,18 @@ public class ZombieAiProbe {
             }
         }
         cell.chunkMap[0] = cm;
+        if (thumpTick >= 0) itemTextures();
+        if (strength >= 0) ActionContextProbe.setOption(SandboxOptions.instance.lore.strength, strength);
+        // the crowd before the player: its draws and object ids are not in the scenario's sequence
+        java.util.List<IsoZombie> crowdZombies = new java.util.ArrayList<>();
+        for (int i = 0; i < crowd; i++) {
+            IsoZombie c = new IsoZombie(cell);
+            c.setX(crowdX);
+            c.setY(crowdY);
+            c.setZ(0);
+            cell.getZombieList().add(c);
+            crowdZombies.add(c);
+        }
         // the player stand-in first, so its construction draws are not in the zombie's sequence
         int px = (int) Math.floor(8280.5f + dx), py = (int) Math.floor(11670.5f + dy);
         zombie.iso.IsoMovingObject.setIDCount(0);
@@ -290,6 +312,7 @@ public class ZombieAiProbe {
         for (IsoChunk ch : arr) {
             if (ch != null) ch.soundList.clear();
         }
+        cell.getZombieList().removeAll(crowdZombies);
         cell.getObjectList().remove(pl);
         psq.getMovingObjects().remove(pl);
         IsoPlayer.players[0] = null;
@@ -339,6 +362,21 @@ public class ZombieAiProbe {
         };
     }
 
+    // The harness loads no textures, so `IsoWorldInventoryObject.updateSprite` (a broken door's planks and doorknob on
+    // the floor, in single-player) would throw on the item's null icon. The items a door drops get an empty `Texture`: its
+    // name is null, so the sprite takes the original's fallback texture name.
+    static void itemTextures() throws Exception {
+        java.lang.reflect.Field uf = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+        uf.setAccessible(true);
+        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) uf.get(null);
+        for (String type : new String[] {"UnusableWood", "MetalBar", "SheetMetal", "MetalPipe", "Wire", "Nails", "Screws", "Plank", "Doorknob", "Hinge", "Sheet"}) {
+            zombie.scripting.objects.Item item = zombie.scripting.ScriptManager.instance.getItem("Base." + type);
+            if (item != null && item.normalTexture == null) {
+                item.normalTexture = (zombie.core.textures.Texture) unsafe.allocateInstance(zombie.core.textures.Texture.class);
+            }
+        }
+    }
+
     static java.util.List<IsoObject> copy(java.util.List<IsoObject> from) {
         java.util.List<IsoObject> to = new java.util.ArrayList<>();
         for (int i = 0; i < from.size(); i++) to.add(from.get(i));
@@ -354,7 +392,7 @@ public class ZombieAiProbe {
                 .append(" sprite=").append(w.getSprite() == null ? "-" : w.getSprite().getName())
                 .append(" canClimb=").append(w.canClimbThrough(z));
         }
-        sb.append(" index=").append(o.getObjectIndex());
+        sb.append(" index=").append(o.getObjectIndex()).append(" surrounding=").append(z.getSurroundingThumpers());
         sb.append(" thumpTarget=").append(z.getThumpTarget() == null ? "-" : z.getThumpTarget().getClass().getSimpleName())
             .append(" thumpTimer=").append(z.getThumpTimer()).append(" timeThumping=").append(z.getTimeThumping())
             .append(" thumpFlag=").append(ActionContextProbe.g(z, "thumpFlag")).append(" thumpCondition=").append(ActionContextProbe.g(z, "thumpCondition"));
