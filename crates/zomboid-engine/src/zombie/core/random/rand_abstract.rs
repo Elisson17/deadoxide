@@ -11,6 +11,14 @@ impl<R: JavaRandom> RandAbstract<R> {
     pub fn new(rand: R) -> Self {
         RandAbstract { id: 0, rand }
     }
+    /// A generator that continues the count of another (the same `Rand` handed to a second simulation).
+    pub fn with_id(rand: R, id: i32) -> Self {
+        RandAbstract { id, rand }
+    }
+    /// Takes the count back from the generator `with_id` made.
+    pub fn set_id(&mut self, id: i32) {
+        self.id = id;
+    }
     /// zombie.core.random.RandAbstract.id: how many draws were made, modulo 10000 (the field the oracle prints).
     pub fn id(&self) -> i32 {
         self.id

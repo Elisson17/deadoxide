@@ -516,7 +516,13 @@ impl IsoZombie {
         if weapon.is_of_category("blunt") || !weapon.is_of_category("unarmed") {
             let _part = world.rand.next_range(BLOOD_UPPER_ARM_L, BLOOD_GROIN);
         }
-        // `target instanceof IsoZombie && getEatBodyTarget() != null`: the zombie eats nothing here
+        // `target instanceof IsoZombie && getEatBodyTarget() != null`: a zombie that is hit while it eats is not ported
+        // (the hit scenarios have no corpse)
+        if self.sp.eat.get().target.is_some() {
+            return Err(
+                "CombatManager.processHit: a hit on a zombie that eats is not ported".into(),
+            );
+        }
         // `hitReaction == FLOOR`: no
         // hitReaction == NONE: setStaggerBack(true), setHitReaction("")
         let _ = rd;

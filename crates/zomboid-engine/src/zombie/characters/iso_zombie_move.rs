@@ -700,23 +700,35 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.separate for an IsoZombie in the single-player world (called by IsoZombie.updateInternal after
-    /// `wasSeparated = false`): a zombie that is solid (not on the floor) and pushable (not attacking or facing its
-    /// target) pushes itself out of the player stand-in when that one stands on its own square or on a square of its
+    /// `wasSeparated = false`): a zombie that is solid (not on the floor, falling or getting up) and pushable (not
+    /// thumping, attacking, eating or facing its target) pushes itself out of the player stand-in when that one stands on its own square or on a square of its
     /// `nav` (the neighbours the chunk's `doGridNav` linked: those of the same chunk and level, not blocked by a wall,
     /// window, door or stairs) and `|next - playerNext| < width + playerWidth`: `nextX/nextY -= diff.setLength((len -
     /// twidth) / 8)`, i.e. away from the player by an eighth of the overlap. `collideWith(player)` only raises the Lua
     /// event `OnCharacterCollide` (no handler in the game's Lua; `getThumpableFor` of a player is null).
     pub(crate) fn separate(&mut self, rd: &SpRead) -> Result<(), String> {
         use crate::zombie::iso::vector2::Vector2;
-        // IsoZombie.isSolidForSeparate: none of FakeDead/FallDown/OnGround/GetUp/HitReaction is ported, not sitting
-        // against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`, `solid`, `!isOnFloor`
-        if self.sp.current.is_none() || self.on_floor {
+        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead and HitReaction are not
+        // ported), not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
+        // `solid`, `!isOnFloor`
+        if self.sp.current.is_none()
+            || self.on_floor
+            || matches!(
+                self.current_state,
+                Some(ZombieState::FallDown)
+                    | Some(ZombieState::OnGround)
+                    | Some(ZombieState::GetUp)
+            )
+        {
             return Ok(());
         }
-        // IsoZombie.isPushableForSeparate
+        // IsoZombie.isPushableForSeparate (AttackVehicleState is not ported)
         if matches!(
             self.current_state,
-            Some(ZombieState::Attack) | Some(ZombieState::FaceTarget)
+            Some(ZombieState::Thump)
+                | Some(ZombieState::Attack)
+                | Some(ZombieState::EatBody)
+                | Some(ZombieState::FaceTarget)
         ) {
             return Ok(());
         }
@@ -823,7 +835,7 @@ impl IsoZombie {
     pub(crate) fn move_unmodded(&mut self, mut dir_x: f32, mut dir_y: f32, rd: &SpRead) {
         let lunging_or_attacking = matches!(
             self.current_state,
-            Some(ZombieState::Lunge) | Some(ZombieState::Attack)
+            Some(ZombieState::Lunge) | Some(ZombieState::Attack) | Some(ZombieState::StaggerBack)
         );
         if self.speed_type == 1 && lunging_or_attacking && self.sp.target {
             let dx = rd.world.player.x - self.character.moving.x;

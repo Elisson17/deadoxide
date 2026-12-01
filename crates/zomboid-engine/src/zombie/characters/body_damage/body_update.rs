@@ -25,14 +25,19 @@ fn not_ported(what: &str) -> String {
     format!("not ported: {what}")
 }
 
-/// zombie.core.random.RandInterface.AdjustForFramerate on a dedicated server: `(int)(chance * 0.33333334F)`.
-fn adjust_for_framerate(chance: i32) -> i32 {
-    (chance as f32 * 0.33333334f32) as i32
-}
-
 impl PlayerBody {
     fn lvl(&self, t: MoodleType) -> i32 {
         self.moodles.moodles[t as usize].level
+    }
+
+    /// zombie.core.random.RandInterface.AdjustForFramerate: `(int)(chance * 0.33333334F)` on a dedicated server,
+    /// else `(int)(chance * (getLockFPS() / 30.0F))` with the lock at 60.
+    fn adjust_for_framerate(&self, chance: i32) -> i32 {
+        if self.world.server {
+            (chance as f32 * 0.33333334f32) as i32
+        } else {
+            (chance as f32 * (60.0f32 / 30.0f32)) as i32
+        }
     }
 
     fn mult_f(&self) -> f32 {
@@ -843,9 +848,10 @@ impl PlayerBody {
             let final_bleed = 0.2857143f32 * ds * m * (p!().bleeding_time / 10.0);
             self.reduce_general_health(final_bleed);
             // Rand.NextBool(Rand.AdjustForFramerate(1000)) then IsoGameCharacter.addBlood
-            if self.world.rand.next_bool(adjust_for_framerate(1000)) {
+            if self.world.rand.next_bool(self.adjust_for_framerate(1000)) {
                 // IsoGameCharacter.addBlood(part, false, false, true): the blood of the `HumanVisual` and of the worn
-                // clothing (`OutfitRNG`, not `Rand`); nothing the body simulation reads
+                // clothing (`OutfitRNG`, not `Rand`); nothing the body simulation reads, so it is noted for the owner
+                self.ch.bleed_blood.push(self.body.body_parts[idx].index);
             }
         }
         if p!().have_bullet {
@@ -945,7 +951,7 @@ impl PlayerBody {
             if base_chance <= 5000 {
                 base_chance = 5000;
             }
-            if self.world.rand.next(adjust_for_framerate(base_chance)) == 0 {
+            if self.world.rand.next(self.adjust_for_framerate(base_chance)) == 0 {
                 p!().infected_wound = true;
             }
         } else if p!().infected_wound {
@@ -1085,14 +1091,15 @@ impl PlayerBody {
                 p!().stitch_time += dbl(4.0E-4);
                 let bl = p!().bandage_life - dbl(1.0E-4);
                 p!().set_bandage_life(bl);
-                if !p!().alcoholic_bandage && self.world.rand.next(adjust_for_framerate(80000)) == 0
+                if !p!().alcoholic_bandage
+                    && self.world.rand.next(self.adjust_for_framerate(80000)) == 0
                 {
                     p!().infected_wound = true;
                 }
                 p!().stitch_time += dbl(1.0E-4);
             } else {
                 p!().stitch_time += dbl(2.0E-4);
-                if self.world.rand.next(adjust_for_framerate(20000)) == 0 {
+                if self.world.rand.next(self.adjust_for_framerate(20000)) == 0 {
                     p!().infected_wound = true;
                 }
             }

@@ -124,6 +124,7 @@ fn main() {
         | Some("zombiecrawlmove")
         | Some("zombiethump")
         | Some("zombieclimb")
+        | Some("zombieattack")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])
@@ -8889,6 +8890,7 @@ pub fn zombie(root: &Path, scenarios: &[String]) -> Result<String, String> {
         let mut outfit_rng = OutfitRng::default();
         outfit_rng.set_seed(seed);
         let mut world = ZombieWorld {
+            player_combat: None,
             rand: RandAbstract::new(Random::new(seed)),
             outfit_rng,
             lore,
@@ -9035,6 +9037,27 @@ fn zombie_anim_assets(
 /// BodyProbe's scenarios on the port: "seed:ticks:run:every:show[:options]" (see tests/original_probe/BodyProbe.java).
 /// The probe's player stands on a real square and is built by the game's constructors; the port's body is built from
 /// the same defaults and the options set the same fields.
+/// `ZomboidGlobals.Load` of the real `defines.lua` (the table the game reads them from).
+fn zomboid_globals(
+    root: &Path,
+) -> Result<zomboid_engine::zombie::zomboid_globals::ZomboidGlobals, String> {
+    use zomboid_engine::zombie::lua::lua_manager::{run_lua, LuaManager};
+    let mut lm = LuaManager::init(root).map_err(|e| format!("lua: {e:?}"))?;
+    let defines = root.join("media/lua/shared/defines.lua");
+    run_lua(
+        &lm.loader,
+        &lm.platform,
+        &lm.env,
+        &mut lm.thread,
+        &defines.to_string_lossy(),
+    )
+    .map_err(|e| format!("defines.lua: {e:?}"))?;
+    let mut g = zomboid_engine::zombie::zomboid_globals::ZomboidGlobals::default();
+    g.load(&lm.env)
+        .map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
+    Ok(g)
+}
+
 pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     use zomboid_engine::se::krka::kahlua::vm::object::Object;
     use zomboid_engine::zombie::characters::body_damage::body_fields::{
@@ -9058,27 +9081,10 @@ pub fn body(root: &Path, cases: &Path) -> Result<String, String> {
     }
     use zomboid_engine::zombie::characters::body_damage::body_sim::SquareFacts;
     use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
-    use zomboid_engine::zombie::lua::lua_manager::{run_lua, LuaManager};
     use zomboid_engine::zombie::scripting::objects::moodle_type::ALL_MOODLE_TYPES;
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let mut sb = String::new();
-    // ZomboidGlobals.Load of the real defines.lua (the table the game reads them from)
-    let globals = {
-        let mut lm = LuaManager::init(root).map_err(|e| format!("lua: {e:?}"))?;
-        let defines = root.join("media/lua/shared/defines.lua");
-        run_lua(
-            &lm.loader,
-            &lm.platform,
-            &lm.env,
-            &mut lm.thread,
-            &defines.to_string_lossy(),
-        )
-        .map_err(|e| format!("defines.lua: {e:?}"))?;
-        let mut g = zomboid_engine::zombie::zomboid_globals::ZomboidGlobals::default();
-        g.load(&lm.env)
-            .map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
-        g
-    };
+    let globals = zomboid_globals(root)?;
     for (name, bits) in globals.fields() {
         let _ = writeln!(sb, "GLOBALS {name} {bits}");
     }
@@ -10584,6 +10590,7 @@ fn zombie_anim_scenario(sb: &mut String, root: &Path, spec: &str) -> Result<(), 
     let group_name = assets.action_group.name.clone();
     let set_name = assets.anim_set.name.clone();
     let mut world = ZombieWorld {
+        player_combat: None,
         rand: RandAbstract::new(Random::new(seed)),
         outfit_rng,
         lore,
@@ -10626,6 +10633,172 @@ fn zombie_anim_scenario(sb: &mut String, root: &Path, spec: &str) -> Result<(), 
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
     Ok(())
+}
+
+/// The player of a `see=1` scenario as `ZombieAiProbe.java` makes it: a newly made `IsoPlayer` outdoors on the ground
+/// floor, in the single-player game's clock and the scenario's fixed weather.
+fn zombie_player(
+    globals: &zomboid_engine::zombie::zomboid_globals::ZomboidGlobals,
+    mut sandbox: zomboid_engine::zombie::sandbox_options::SandboxOptions,
+    hurt: Option<f32>,
+) -> Result<zomboid_engine::zombie::characters::iso_player_combat::PlayerCombat, String> {
+    use zomboid_engine::se::krka::kahlua::vm::object::Object;
+    use zomboid_engine::zombie::characters::body_damage::body_sim::{
+        BodyWorld, PlayerBody, SquareFacts,
+    };
+    use zomboid_engine::zombie::characters::iso_player_combat::PlayerCombat;
+    use zomboid_engine::zombie::game_time::GameTime;
+    use zomboid_engine::zombie::iso::weather::climate_manager::{
+        ClimateManager, FLOAT_HUMIDITY, FLOAT_PRECIPITATION_INTENSITY, FLOAT_TEMPERATURE,
+    };
+    for (name, v) in [
+        ("Nutrition", 1.0),
+        ("MuscleStrainFactor", 0.7),
+        ("WoundInfectionFactor", 1.0),
+    ] {
+        if !sandbox.set_by_name(name, &Object::Number(v)) {
+            return Err(format!("sandbox option {name}"));
+        }
+    }
+    let gt = GameTime {
+        multiplier: 1.0,
+        minutes_per_day: 90.0,
+        time_of_day: 9.0,
+        nights_survived: 0,
+        ..GameTime::default()
+    };
+    let mut climate = ClimateManager::default();
+    climate.climate_floats[FLOAT_TEMPERATURE].final_value = 22.0;
+    climate.climate_floats[FLOAT_PRECIPITATION_INTENSITY].final_value = 0.0;
+    climate.climate_floats[FLOAT_HUMIDITY].final_value = 0.5;
+    climate.wind_power = 0.0;
+    climate.day_light_lagged = 1.0;
+    climate.night_lagged = 0.0;
+    let mut world = BodyWorld::new(gt, sandbox, globals.clone(), climate, 0);
+    world.hydro_power_on = true;
+    world.server = false;
+    let mut body = PlayerBody::new(world);
+    body.ch.current_square = Some(SquareFacts {
+        in_room: false,
+        have_roof: false,
+        z: 0,
+    });
+    body.ch.bed_type = "averageBed".to_string();
+    if let Some(h) = hurt {
+        for part in &mut body.body.body_parts {
+            part.health = h;
+        }
+    }
+    Ok(PlayerCombat::new(body))
+}
+
+/// The `PLAYER` line of `ZombieAiProbe.java`: the stand-in as constructed.
+fn zombie_player_line(
+    sb: &mut String,
+    c: &mut zomboid_engine::zombie::characters::iso_player_combat::PlayerCombat,
+) -> Result<(), String> {
+    use zomboid_engine::java::float_to_string as fl;
+    let airtemp = c
+        .body
+        .ch
+        .air_temperature_for_character(&c.body.world, false);
+    let gt = &c.body.world.game_time;
+    let _ = write!(
+        sb,
+        "PLAYER fitness={} strength={} weaponLevel=0 doShove=false aimAtFloor=false fallOnFront=false sit={} god={} items=0 fwd={},{} look={} traits=[] mult={} delta={} gwsslu={} airtemp={} soundDisabled=false",
+        c.body.ch.perk_fitness,
+        c.body.ch.perk_strength,
+        c.body.ch.sitting,
+        c.body.ch.god_mode,
+        fl(c.forward.x),
+        fl(c.forward.y.abs()),
+        fl(c.look_angle),
+        fl(gt.get_multiplier()),
+        fl(gt.get_time_delta()),
+        fl(gt.get_game_world_seconds_since_last_update()),
+        fl(airtemp)
+    );
+    for name in [
+        "InjurySeverity",
+        "ZombieLore.Transmission",
+        "ZombieLore.Mortality",
+        "RearVulnerability",
+        "ZombieLore.ZombiesDragDown",
+        "ZombieLore.ZombiesCrawlersDragDown",
+        "ClothingDegradation",
+        "Nutrition",
+        "MuscleStrainFactor",
+        "WoundInfectionFactor",
+    ] {
+        let i = c
+            .body
+            .world
+            .sandbox
+            .get_option_by_name(name)
+            .ok_or_else(|| format!("sandbox option {name}"))?;
+        let _ = write!(sb, " {name}={}", c.body.world.sandbox.value_as_string(i));
+    }
+    sb.push('\n');
+    Ok(())
+}
+
+/// The `PL` line of `ZombieAiProbe.java`: what the zombie eats, then the player's blood, stats, body parts, body and
+/// character fields.
+fn player_state_line(
+    z: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+    c: &mut zomboid_engine::zombie::characters::iso_player_combat::PlayerCombat,
+    bodies: &[zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody],
+) -> Result<String, String> {
+    use zomboid_engine::zombie::characters::body_damage::body_fields::{
+        body_field, char_field, part_field, BODY_FIELDS, CHAR_FIELDS, PART_FIELDS,
+    };
+    use zomboid_engine::zombie::characters::iso_zombie_eat::EatTarget;
+    use zomboid_engine::zombie::characters::stats::ALL_STATS;
+    let hx = |v: f32| format!("{:x}", v.to_bits());
+    let e = z.sp.eat.get();
+    let name = |t: Option<EatTarget>| match t {
+        None => "-",
+        Some(EatTarget::Player) => "player",
+        Some(EatTarget::Body(_)) => "corpse",
+    };
+    // the list of the corpse when the scenario has one, else the player's
+    let eating = match bodies.first() {
+        Some(b) => b.others + i32::from(e.listed == Some(EatTarget::Body(0))),
+        None => i32::from(e.listed == Some(EatTarget::Player)),
+    };
+    let mut line = format!(
+        "eat={} speed={} bodyToEat={} eating={eating} voice={} dead={} react={} blood=",
+        name(e.target),
+        hx(e.speed),
+        name(e.body_to_eat.map(EatTarget::Body)),
+        z.sp.voice_choice,
+        u8::from(c.is_dead()),
+        c.hit_reaction
+    );
+    for b in c.blood {
+        let _ = write!(line, " {b}");
+    }
+    line.push_str(" stats");
+    for st in ALL_STATS {
+        let _ = write!(line, " {}", hx(c.body.stats.get(st)));
+    }
+    line.push_str(" parts");
+    let severity = c.body.world.sandbox_int("InjurySeverity");
+    for part in &mut c.body.body.body_parts {
+        let _ = write!(line, " | {}", hx(part.get_pain(severity)));
+        for name in PART_FIELDS {
+            let _ = write!(line, " {}", part_field(part, name)?.show());
+        }
+    }
+    line.push_str(" bodyst");
+    for name in BODY_FIELDS {
+        let _ = write!(line, " {}", body_field(&mut c.body.body, name)?.show());
+    }
+    line.push_str(" |");
+    for name in CHAR_FIELDS {
+        let _ = write!(line, " {}", char_field(&mut c.body.ch, name)?.show());
+    }
+    Ok(line)
 }
 
 /// The `actioncontext` case: `ActionContextProbe`'s scenarios, run by the port. `ctx:<group>:<seed>:<ticks>` is the
@@ -10925,11 +11098,16 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let bent_fence_tiles = std::rc::Rc::new(bent_fence_names(root)?);
     // the scripts, only when a scenario hits the zombie with a weapon of them, thumps, or stands on its own chunks (the
     // climbs play sounds)
-    let scripts = if scenarios
-        .iter()
-        .any(|s| s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks="))
-    {
+    let scripts = if scenarios.iter().any(|s| {
+        s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks=") || s.contains(":see=")
+    }) {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
+    } else {
+        None
+    };
+    // `ZomboidGlobals`, only when a scenario has a player whose body a bite damages
+    let globals = if scenarios.iter().any(|s| s.contains(":see=")) {
+        Some(zomboid_globals(root)?)
     } else {
         None
     };
@@ -10953,6 +11131,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
                 &sprites,
                 scripts.as_ref(),
                 &bent_fence_tiles,
+                globals.as_ref(),
             )?;
         }
     }
@@ -11001,9 +11180,11 @@ fn zombie_ai_scenario(
     >,
     scripts: Option<&zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
     bent_fence_tiles: &std::rc::Rc<std::collections::HashSet<String>>,
+    globals: Option<&zomboid_engine::zombie::zomboid_globals::ZomboidGlobals>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
+    use zomboid_engine::zombie::characters::iso_zombie_eat::EatableBody;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
     use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
@@ -11076,6 +11257,12 @@ fn zombie_ai_scenario(
     let mut bumps = std::collections::HashMap::<i32, String>::new();
     // `open=1`: the thump= window is open before the first tick
     let mut open = false;
+    // `see=1`: the player could see the squares, the zombie has seen its target for a second before every tick, the
+    // weather is fixed and the player is printed; `hurt=<h>`: its body parts' health; `corpse=<x>,<y>[,<n>]`: another
+    // player's corpse with n zombies already eating it, the zombie's wait before it searches for corpses over
+    let mut see = false;
+    let mut hurt = None;
+    let mut corpse = None;
     // `move=<tick>,<x>,<y>[,...]`: before that tick the player stand-in stands at (x, y)
     let mut moves: Vec<(i32, f32, f32)> = Vec::new();
     // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
@@ -11112,6 +11299,12 @@ fn zombie_ai_scenario(
                 }
             }
             "open" => open = true,
+            "see" => see = true,
+            "hurt" => hurt = Some(float(0)?),
+            "corpse" => {
+                let eaters = if v.len() > 2 { int(2)? } else { 0 };
+                corpse = Some((float(0)?, float(1)?, eaters));
+            }
             "move" => {
                 for k in (0..v.len()).step_by(3) {
                     moves.push((int(k)?, float(k + 1)?, float(k + 2)?));
@@ -11173,6 +11366,25 @@ fn zombie_ai_scenario(
             .collect();
         std::rc::Rc::new(list)
     });
+    let bodies: Vec<EatableBody> = corpse
+        .iter()
+        .map(|&(x, y, others)| EatableBody {
+            x,
+            y,
+            z: 0.0,
+            zombie: false,
+            others,
+        })
+        .collect();
+    let mut combat = match (see, globals) {
+        (true, Some(globals)) => Some(Box::new(zombie_player(
+            globals,
+            zombie_sandbox(overrides.as_deref())?,
+            hurt,
+        )?)),
+        (true, None) => return Err(format!("{spec}: see= needs the globals")),
+        (false, _) => None,
+    };
     // the scenario's own squares: a thumped door or window changes them
     let mut chunks = chunks.to_vec();
     let grid = ZombieGrid::new(&chunks);
@@ -11188,7 +11400,14 @@ fn zombie_ai_scenario(
             width: 0.24,
             health: 1.0,
             critical_hit: false,
+            dead: Default::default(),
         },
+        bodies: bodies.clone(),
+        could_see: see,
+        sound_disabled: false,
+        clothing_degradation: sandbox
+            .get_int("ClothingDegradation")
+            .ok_or("zombieai: the sandbox has no ClothingDegradation")?,
         loaded_chunks: chunks.iter().map(|c| (c.wx, c.wy)).collect(),
         alias: alias.clone(),
         sprites: sprites.clone(),
@@ -11212,6 +11431,7 @@ fn zombie_ai_scenario(
     let mut outfit_rng = OutfitRng::default();
     outfit_rng.set_seed(seed);
     let mut world = ZombieWorld {
+        player_combat: None,
         rand: RandAbstract::new(Random::new(seed)),
         outfit_rng,
         lore,
@@ -11224,6 +11444,10 @@ fn zombie_ai_scenario(
     };
     let _ = writeln!(sb, "SCENARIO {spec}");
     anim_options_line(sb);
+    if let Some(c) = combat.as_deref_mut() {
+        zombie_player_line(sb, c)?;
+    }
+    world.player_combat = combat.take();
     let mut z = IsoZombie::new(&mut world)?;
     let rd = SpRead::new(&grid, &spw);
     let _ = writeln!(
@@ -11280,6 +11504,19 @@ fn zombie_ai_scenario(
     let mut prev = world.rand.id();
     let mut corpses_printed = 0;
     let mut barricade_target = None;
+    if let Some(b) = spw.bodies.first() {
+        z.check_for_corpse_timer = 0.0;
+        let _ = writeln!(
+            sb,
+            "BODY x={} y={} z={} zombie={} eating={} square=true",
+            fl(b.x),
+            fl(b.y),
+            fl(b.z),
+            b.zombie,
+            b.others
+        );
+    }
+    let mut last_player = String::new();
     if let (Some((planks, opposite, health)), Some(t)) = (barricade, thump_target) {
         barricade_target = Some(add_barricade(
             &mut ZombieChunks(&mut chunks),
@@ -11292,9 +11529,12 @@ fn zombie_ai_scenario(
         )?);
     }
     for n in 1..=ticks {
-        if force {
+        if force && !(see && spw.player.dead.get()) {
             z.sp.target = true;
             z.time_since_seen_flesh = 0.0;
+        }
+        if see {
+            z.sp.target_seen_time = 1.0;
         }
         if let (true, Some(weapon)) = (hit_ticks.contains(&n), hit_weapon.as_ref()) {
             weapon.create_item_draws(&mut world);
@@ -11393,11 +11633,22 @@ fn zombie_ai_scenario(
             fl(z.look_angle_radians()),
             fl(z.character.health),
             if z.sp.target { "player" } else { "-" },
-            fl(spw.player.health),
+            fl(world
+                .player_combat
+                .as_ref()
+                .map_or(spw.player.health, |c| c.body.ch.health)),
             z.path.goal.name(),
             vars.trim_end()
         );
         prev = draws;
+        // the player and what the zombie eats, printed when they change
+        if let Some(c) = world.player_combat.as_deref_mut() {
+            let line = player_state_line(&z, c, &spw.bodies)?;
+            if line != last_player {
+                let _ = writeln!(sb, "PL T {n} {line}");
+                last_player = line;
+            }
+        }
         // the thumped object and the zombie's thump fields, printed when they change
         if let Some(t) = thump_target {
             let line = object_state_line(&z, &rd, t, barricade_target)?;
@@ -11434,6 +11685,11 @@ fn zombie_ai_scenario(
                 );
             }
         }
+    }
+    // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a hit:
+    // the blood a hit puts on the zombie's clothing draws from it and is not ported
+    if see && hit_ticks.is_empty() {
+        let _ = writeln!(sb, "OUTFIT {}", world.outfit_rng.next(1_000_000));
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
     Ok(())

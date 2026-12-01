@@ -13,7 +13,7 @@ fn distance_to(from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> f32 {
 
 impl IsoZombie {
     /// zombie.ai.states.WalkTowardState.enter: the state's params (`IGNORE_OFFSET` false the first time; one that is
-    /// true compares against the wall clock, `Err`), `TICK_COUNT` 0, `walkingOnTheSpot.reset(x, y)`. (`isUseless()` is
+    /// true compares against the wall clock, `Err`: set after a collision), `TICK_COUNT` 0, `walkingOnTheSpot.reset(x, y)`. (`isUseless()` is
     /// false for a zombie of this port; `getNetworkCharacterAI().extraUpdate()` is the network sync, UNKNOWN.)
     pub(crate) fn walk_toward_enter(&mut self) -> Result<(), String> {
         match self.sp.walk_toward_ignore_offset {
@@ -109,13 +109,14 @@ impl IsoZombie {
         let target_x = self.path.target_x;
         let target_y = self.path.target_y;
         let mut temp = Vector2::new(target_x - mx, target_y - my);
-        let dist = temp.get_length();
+        let mut dist = temp.get_length();
         if dist < 0.25f32 {
-            // setX/setY/setNextX/setNextY(target): the movement's next position is not modelled
-            return Err(
-                "WalkTowardState.execute: arriving within 0.25 of the target (setNextX/setNextY are not modelled)"
-                    .into(),
-            );
+            // setX/setY (each sets the next position too), then setNextX/setNextY
+            self.character.moving.x = target_x;
+            self.character.moving.y = target_y;
+            self.sp.next_x = target_x;
+            self.sp.next_y = target_y;
+            dist = 0.0;
         }
         if dist < 0.025f32 {
             self.sp_set_bool("bPathfind", false)?;

@@ -81,7 +81,13 @@ public class ZombieAiProbe {
         // or on the opposite one (1), each plank's health set to <health> if given; `chunks=<wx>,<wy>` the 2x2 block of
         // chunks the scenario stands on (default 1034,1458); `move=<N>,<x>,<y>[,<N>,<x>,<y>...]` before tick N the player
         // stand-in stands at (x, y); `open=1` the thump= window is open before the first tick;
-        // `bump=<N>,<type>` before tick N the zombie's bump type is set, as a collision sets it
+        // `bump=<N>,<type>` before tick N the zombie's bump type is set, as a collision sets it; `see=1` what the player's
+        // line of sight does and a headless run never computes: the player could see every square of the chunk block, and
+        // before every tick the zombie has seen its target for a second (it also sets a fixed weather, prints the player
+        // and its body, and swaps the player's sound emitter for the game's dummy one); `hurt=<h>` (with see=1) every
+        // body part of the player has that health; `corpse=<x>,<y>[,<n>]` the corpse of another player lies there, in whose
+        // list of eating zombies n zombies already are, and the zombie's wait before it searches for corpses is over.
+        // `force` stops once the player is dead
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
         int strength = -1, crowd = 0;
@@ -91,6 +97,9 @@ public class ZombieAiProbe {
         int blockX = 1034, blockY = 1458;
         java.util.Map<Integer, float[]> moves = new java.util.HashMap<>();
         boolean open = false;
+        boolean see = false;
+        float hurt = -1, corpseX = -1, corpseY = -1;
+        int eaters = 0;
         java.util.Map<Integer, String> bumps = new java.util.HashMap<>();
         for (int i = 6; i < p.length; i++) {
             String[] kv = p[i].split("=");
@@ -116,6 +125,14 @@ public class ZombieAiProbe {
             } else if (kv[0].equals("bump")) {
                 String[] pairs = kv[1].split(",");
                 for (int j = 0; j < pairs.length; j += 2) bumps.put(Integer.parseInt(pairs[j]), pairs[j + 1]);
+            } else if (kv[0].equals("see")) {
+                see = true;
+            } else if (kv[0].equals("hurt")) {
+                hurt = Float.parseFloat(v[0]);
+            } else if (kv[0].equals("corpse")) {
+                corpseX = Float.parseFloat(v[0]);
+                corpseY = Float.parseFloat(v[1]);
+                if (v.length > 2) eaters = Integer.parseInt(v[2]);
             } else if (kv[0].equals("open")) {
                 open = true;
             } else if (kv[0].equals("move")) {
@@ -196,6 +213,18 @@ public class ZombieAiProbe {
             cell.getZombieList().add(c);
             crowdZombies.add(c);
         }
+        // the corpse before the stand-in: its draws and object ids are not in the scenario's sequence either
+        zombie.iso.objects.IsoDeadBody corpse = null;
+        if (corpseX >= 0) {
+            IsoPlayer other = new IsoPlayer(cell, new SurvivorDesc(), (int) corpseX, (int) corpseY, 0);
+            other.setCurrent(cell.getGridSquare((int) corpseX, (int) corpseY, 0));
+            other.setMovingSquareNow();
+            other.setX(corpseX);
+            other.setY(corpseY);
+            other.setZ(0);
+            corpse = new zombie.iso.objects.IsoDeadBody(other);
+            for (int i = 0; i < eaters; i++) corpse.getEatingZombies().add(new IsoZombie(cell));
+        }
         // the player stand-in first, so its construction draws are not in the zombie's sequence
         int px = (int) Math.floor(8280.5f + dx), py = (int) Math.floor(11670.5f + dy);
         zombie.iso.IsoMovingObject.setIDCount(0);
@@ -217,6 +246,25 @@ public class ZombieAiProbe {
         idf.setAccessible(true);
         idf.set(RandStandard.INSTANCE, 0);
         OutfitRNG.setSeed(seed);
+        if (see) {
+            // the weather the body of a bitten player reads, and what a headless run never loads
+            weather(true);
+            for (var part : pl.getBodyDamage().getBodyParts()) {
+                if (hurt >= 0) ZombieProbe.set(part, zombie.characters.BodyDamage.BodyPart.class, "health", hurt);
+            }
+            // the player a bite reads, as constructed (the port builds its own and the lines compare)
+            var so = zombie.SandboxOptions.instance;
+            StringBuilder pf = new StringBuilder("PLAYER fitness=" + pl.getPerkLevel(zombie.characters.skills.PerkFactory.Perks.Fitness) + " strength=" + pl.getPerkLevel(zombie.characters.skills.PerkFactory.Perks.Strength)
+                + " weaponLevel=" + pl.getWeaponLevel() + " doShove=" + pl.isDoShove() + " aimAtFloor=" + pl.isAimAtFloor() + " fallOnFront=" + pl.isFallOnFront() + " sit=" + pl.isSitOnGround() + " god=" + pl.isGodMod()
+                + " items=" + pl.getInventory().getItems().size() + " fwd=" + pl.getForwardDirection().x + "," + Math.abs(pl.getForwardDirection().y) + " look=" + pl.getLookAngleRadians() + " traits=" + pl.getCharacterTraits().getKnownTraits()
+                + " mult=" + zombie.GameTime.instance.getMultiplier() + " delta=" + zombie.GameTime.instance.getTimeDelta() + " gwsslu=" + zombie.GameTime.instance.getGameWorldSecondsSinceLastUpdate()
+                + " airtemp=" + zombie.iso.weather.ClimateManager.getInstance().getAirTemperatureForCharacter(pl, false) + " soundDisabled=" + zombie.core.Core.soundDisabled);
+            for (String name : new String[] {"InjurySeverity", "ZombieLore.Transmission", "ZombieLore.Mortality", "RearVulnerability", "ZombieLore.ZombiesDragDown", "ZombieLore.ZombiesCrawlersDragDown",
+                    "ClothingDegradation", "Nutrition", "MuscleStrainFactor", "WoundInfectionFactor"}) {
+                pf.append(' ').append(name).append('=').append(so.getOptionByName(name).asConfigOption().getValueAsString());
+            }
+            out.println(pf);
+        }
         IsoZombie z = new IsoZombie(cell);
         out.println("ZOMBIE draws=" + ActionContextProbe.g(RandStandard.INSTANCE, "id") + " vars=" + ActionContextProbe.gameVars(z) + " id=" + z.getID() + " zombieId=" + ActionContextProbe.g(z, "zombieId"));
         // the zombie's variables at construction: name, slot type and value (the port's table of the registered callbacks)
@@ -254,15 +302,29 @@ public class ZombieAiProbe {
             }
             out.println("OBJECT " + thumpObject.getClass().getSimpleName() + " " + thumpX + "," + thumpY + " strength=" + z.strength + " cognition=" + z.cognition);
         }
+        if (see) {
+            couldSee(cell, blockX, blockY, true);
+            // a bite's sounds and voice need the FMOD banks a headless run does not load: the stand-in's emitter is the
+            // game's own dummy one
+            ZombieProbe.set(pl, zombie.characters.IsoGameCharacter.class, "emitter", new zombie.characters.DummyCharacterSoundEmitter(pl));
+        }
+        if (corpse != null) {
+            ZombieProbe.set(z, IsoZombie.class, "checkForCorpseTimer", 0.0f);
+            out.println("BODY x=" + corpse.getX() + " y=" + corpse.getY() + " z=" + corpse.getZ() + " zombie=" + corpse.isZombie() + " eating=" + corpse.getEatingZombies().size()
+                + " square=" + (corpse.getSquare() != null && corpse.getSquare().getDeadBody() == corpse));
+        }
+        String lastPlayer = "";
         Object pfb = z.getPathFindBehavior2();
         java.util.Set<zombie.iso.objects.IsoDeadBody> seenCorpses = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        if (corpse != null) seenCorpses.add(corpse);
         int prev = (Integer) ActionContextProbe.g(RandStandard.INSTANCE, "id");
         for (int n = 1; n <= ticks; n++) {
             curTick = n;
-            if (force) {
+            if (force && !(see && pl.isDead())) {
                 z.setTarget(pl);
                 ZombieProbe.set(z, IsoZombie.class, "timeSinceSeenFlesh", 0.0f);
             }
+            if (see) ZombieProbe.set(z, IsoZombie.class, "targetSeenTime", 1.0f);
             if (hitTicks.contains(n)) {
                 try {
                     zombie.inventory.types.HandWeapon bat = (zombie.inventory.types.HandWeapon) zombie.inventory.InventoryItemFactory.CreateItem(hitWeapon);
@@ -313,6 +375,12 @@ public class ZombieAiProbe {
                 + " goal=" + ActionContextProbe.g(pfb, "goal")
                 + " " + vars(z));
             prev = draws;
+            // the player and what the zombie eats, printed when they change
+            if (see) {
+                String line = playerState(z, pl, corpse);
+                if (!line.equals(lastPlayer)) out.println("PL T " + n + " " + line);
+                lastPlayer = line;
+            }
             // the thumped object and the zombie's thump fields, printed when they change
             if (thumpObject != null) {
                 String obj = objectState(z, thumpObject);
@@ -351,6 +419,9 @@ public class ZombieAiProbe {
                 }
             }
         }
+        // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a
+        // hit: the blood a hit puts on the zombie's clothing draws from it and is not ported
+        if (see && hitTicks.isEmpty()) out.println("OUTFIT " + OutfitRNG.Next(1000000));
         out.println("END " + spec + " draws=" + ActionContextProbe.g(RandStandard.INSTANCE, "id"));
         cell.getObjectList().remove(z);
         // the corpse (an `IsoDeadBody` on a square's static moving objects, counted by `CorpseCount`) goes with the scenario
@@ -358,11 +429,20 @@ public class ZombieAiProbe {
             body.removeFromWorld();
             body.getSquare().getStaticMovingObjects().remove(body);
         }
+        if (corpse != null && corpse.getSquare().getStaticMovingObjects().contains(corpse)) {
+            // the scenario's own corpse may lie farther off
+            corpse.removeFromWorld();
+            corpse.getSquare().getStaticMovingObjects().remove(corpse);
+        }
         // leave no trace for the next scenario of this JVM: the zombie is in the moving-object list of every square it
         // stood on or moved from, and a rustled bush keeps its `objectRenderEffects` (the headless world never updates it)
         sq.getMovingObjects().remove(z);
         for (IsoGridSquare s2 : new IsoGridSquare[] {z.getCurrentSquare(), z.getLastSquare(), z.getMovingSquare()}) {
             if (s2 != null) s2.getMovingObjects().remove(z);
+        }
+        if (see) {
+            couldSee(cell, blockX, blockY, false);
+            weather(false);
         }
         // the squares of the scenario's chunk block; the moved player stand-in leaves them too
         for (int cx = blockX * 8; cx < blockX * 8 + 16; cx++) {
@@ -478,6 +558,68 @@ public class ZombieAiProbe {
 
     // the chunks of a 2x2 block that are not loaded yet, as `ActionContextProbe.loadChunks` loads its block, each with the
     // global Rand seeded 12345 (the port loads every chunk so)
+    static final java.util.List<Runnable> restoreWeather = new java.util.ArrayList<>();
+
+    /** The weather of a see=1 scenario (temperature 22, no wind, no rain, daylight), or the world's own again. */
+    static void weather(boolean set) throws Exception {
+        if (!set) {
+            for (Runnable r : restoreWeather) r.run();
+            restoreWeather.clear();
+            return;
+        }
+        var clim = zombie.iso.weather.ClimateManager.getInstance();
+        Object[][] floats = {{zombie.iso.weather.ClimateManager.FLOAT_TEMPERATURE, 22.0f}, {zombie.iso.weather.ClimateManager.FLOAT_PRECIPITATION_INTENSITY, 0.0f},
+            {zombie.iso.weather.ClimateManager.FLOAT_HUMIDITY, 0.5f}};
+        for (Object[] e : floats) {
+            Object c = clim.getClimateFloat((Integer) e[0]);
+            float old = (Float) BodyProbe.g(c, "finalValue");
+            BodyProbe.setField(c, "finalValue", e[1]);
+            restoreWeather.add(() -> { try { BodyProbe.setField(c, "finalValue", old); } catch (Exception x) { throw new RuntimeException(x); } });
+        }
+        Object[][] fields = {{"windPower", 0.0f}, {"dayLightLagged", 1.0f}, {"nightLagged", 0.0f}};
+        for (Object[] e : fields) {
+            float old = (Float) BodyProbe.g(clim, (String) e[0]);
+            BodyProbe.setField(clim, (String) e[0], e[1]);
+            restoreWeather.add(() -> { try { BodyProbe.setField(clim, (String) e[0], old); } catch (Exception x) { throw new RuntimeException(x); } });
+        }
+    }
+
+    /** The `PL` line: what the zombie eats, then the player's blood, stats, body parts, body and character fields. */
+    static String playerState(IsoZombie z, IsoPlayer pl, zombie.iso.objects.IsoDeadBody corpse) throws Exception {
+        Object eat = z.eatBodyTarget;
+        StringBuilder sb = new StringBuilder("eat=" + (eat == null ? "-" : eat == pl ? "player" : eat == corpse ? "corpse" : "other")
+            + " speed=" + BodyProbe.f((Float) ActionContextProbe.g(z, "eatSpeed")) + " bodyToEat=" + (z.bodyToEat == null ? "-" : z.bodyToEat == corpse ? "corpse" : "other")
+            + " eating=" + (corpse == null ? pl.getEatingZombies().size() : corpse.getEatingZombies().size()) + " voice=" + ActionContextProbe.g(z, "voiceChoice")
+            + " dead=" + (pl.isDead() ? 1 : 0) + " react=" + pl.getHitReaction() + " blood=");
+        for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
+            sb.append(' ').append(Math.round(pl.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
+        }
+        sb.append(" stats");
+        for (zombie.characters.CharacterStat st : zombie.characters.CharacterStat.ORDERED_STATS) sb.append(' ').append(BodyProbe.f(pl.getStats().get(st)));
+        sb.append(" parts");
+        for (var bp : pl.getBodyDamage().getBodyParts()) {
+            sb.append(" | ").append(BodyProbe.f(bp.getPain()));
+            for (String fn : BodyProbe.PART_FIELDS) sb.append(' ').append(BodyProbe.fv(bp, fn));
+        }
+        sb.append(" bodyst");
+        for (String fn : BodyProbe.BODY_FIELDS) sb.append(' ').append(BodyProbe.fv(pl.getBodyDamage(), fn));
+        sb.append(" |");
+        for (String fn : BodyProbe.CHAR_FIELDS) sb.append(' ').append(BodyProbe.fv(pl, fn));
+        return sb.toString();
+    }
+
+    /** Every square of the 2x2 chunk block: whether the first player could see it. */
+    static void couldSee(IsoCell cell, int blockX, int blockY, boolean value) {
+        for (int x = blockX * 8; x < blockX * 8 + 16; x++) {
+            for (int y = blockY * 8; y < blockY * 8 + 16; y++) {
+                for (int z = 0; z < 8; z++) {
+                    IsoGridSquare s = cell.getGridSquare(x, y, z);
+                    if (s != null) s.setCouldSee(0, value);
+                }
+            }
+        }
+    }
+
     static void loadBlock(IsoCell cell, int blockX, int blockY) throws Exception {
         java.lang.reflect.Method gp = IsoChunk.class.getDeclaredMethod("getFromPool");
         gp.setAccessible(true);

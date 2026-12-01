@@ -10,13 +10,15 @@
 //! NOT PORTED (UNKNOWN, each carried as an `Err` or a labelled assumption): the deferred (root) movement of the
 //! animation tracks and so any walking (`doDeferredMovement`), `separate`, `ensureOnTile`, `RespondToSound` (assumed:
 //! no world sound exists), `ZombieGroupManager.update` (a lone zombie), the Lua event `OnZombieUpdate`, line of
-//! sight (`canSeeTarget` stays false: the squares' `couldSee` is never computed headless), vehicles, hits.
+//! sight (`canSeeTarget` is false: the squares' `couldSee` is never computed headless; a scenario can force it with
+//! `SinglePlayerWorld.could_see`), vehicles.
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
 use crate::java::{self, Random};
+use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::advanced_animator::{AnimatorOwner, Env};
@@ -57,6 +59,8 @@ pub struct PlayerStandIn {
     pub health: f32,
     /// `isCriticalHit()`: the wielder's critical hit flag a melee hit reads (set before the hit)
     pub critical_hit: bool,
+    /// `isDead()`: set by the bite that kills the player (the tick's later reads see it)
+    pub dead: Rc<std::cell::Cell<bool>>,
 }
 
 /// The single-player world a zombie lives in: the one player, the chunks of its `IsoChunkMap` (chunk coordinates,
@@ -64,6 +68,15 @@ pub struct PlayerStandIn {
 #[derive(Clone, Debug)]
 pub struct SinglePlayerWorld {
     pub player: PlayerStandIn,
+    /// the corpses a zombie may eat
+    pub bodies: Vec<super::iso_zombie_eat::EatableBody>,
+    /// whether the player could see the squares (`isCouldSee`): the lighting a headless run never computes, so false
+    /// unless a scenario forces it
+    pub could_see: bool,
+    /// `Core.soundDisabled` (an eating zombie draws for its sound only with sound)
+    pub sound_disabled: bool,
+    /// `SandboxOptions.instance.clothingDegradation.getValue()` (1..4): the intensity draws of `addBlood`
+    pub clothing_degradation: i32,
     pub loaded_chunks: Vec<(i32, i32)>,
     pub alias: Rc<TilePropertyAliasMap>,
     /// the loaded tile sprites (`IsoObject.isBush` reads the sprite's tileset name and properties)
@@ -697,6 +710,12 @@ impl IsoZombie {
             "hashitreaction" => b(!self.sp.hit_reaction.is_empty()),
             "hitreaction" => s(&self.sp.hit_reaction),
             "bstaggerback" => b(self.sp.stagger_back),
+            "beatbodytarget" => {
+                // `isForceEatingAnimation()` is false; off a server the read updates the target
+                self.update_eat_body_target(rd);
+                b(self.sp.eat.get().target.is_some())
+            }
+            "eatspeed" => f(self.sp.eat.get().speed),
             "hitforce" => f(self.sp.hit_force),
             "hitdir.x" => f(self.sp.hit_dir.x),
             "hitdir.y" => f(self.sp.hit_dir.y),
@@ -1108,6 +1127,7 @@ impl IsoZombie {
             z: self,
             ctx: &mut anim.action_context,
             rd,
+            bite: None,
         };
         owner.on_anim_event(-1, None, None, &event, rand)
     }
@@ -1253,7 +1273,7 @@ impl IsoZombie {
         // ZombieGroupManager.update (a lone zombie): UNKNOWN)
         self.time_since_respond_to_sound += thirty;
         self.separate(rd)?;
-        self.update_search_for_corpse_sp(thirty)
+        self.update_search_for_corpse_sp(world, rd, thirty)
     }
 
     /// IsoGameCharacter.canCurrentStateRagdoll: `IStateFlagsSource.canRagdoll` is true, the two climbing states
@@ -1310,6 +1330,11 @@ impl IsoZombie {
                     z: self,
                     ctx: &mut anim.action_context,
                     rd,
+                    bite: Some(Bite {
+                        outfit: &mut world.outfit_rng,
+                        combat: world.player_combat.as_deref_mut(),
+                        strength: world.lore.strength,
+                    }),
                 };
                 let mut env = Env {
                     owner: &mut owner,
@@ -1329,19 +1354,6 @@ impl IsoZombie {
         r
     }
 
-    /// IsoZombie.updateSearchForCorpse: with a target the timer is reset; without one it counts down.
-    fn update_search_for_corpse_sp(&mut self, thirty: f32) -> Result<(), String> {
-        if self.crawling || self.sp.target {
-            self.check_for_corpse_timer = 10000.0;
-            return Ok(());
-        }
-        self.check_for_corpse_timer -= thirty;
-        if self.check_for_corpse_timer <= 0.0 {
-            return Err("IsoZombie.updateSearchForCorpse: the corpse scan is not ported".into());
-        }
-        Ok(())
-    }
-
     /// StateMachine.update: the current state's `execute`.
     fn state_execute(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
         match self.current_state {
@@ -1349,7 +1361,8 @@ impl IsoZombie {
             Some(ZombieState::Idle) => self.idle_execute_sp(world, rd),
             Some(ZombieState::PathFind) => self.path_find_execute(),
             Some(ZombieState::Lunge) => self.lunge_execute(world, rd),
-            Some(ZombieState::Attack) => self.attack_execute(rd),
+            Some(ZombieState::Attack) => self.attack_execute(world, rd),
+            Some(ZombieState::EatBody) => self.eat_body_execute(world, rd),
             Some(ZombieState::FaceTarget) => self.face_target_execute(rd),
             Some(ZombieState::WalkToward) => self.walk_toward_execute(world, rd),
             Some(ZombieState::StaggerBack) => {
@@ -1403,6 +1416,7 @@ impl IsoZombie {
             ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
             ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
             ZombieState::Bumped => self.bumped_enter(),
+            ZombieState::EatBody => self.eat_body_enter(world),
             ZombieState::Reanimate => {
                 // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1415,6 +1429,10 @@ impl IsoZombie {
             ZombieState::ClimbFence => self.climb_fence_exit(),
             ZombieState::ClimbWindow => self.climb_window_exit(),
             ZombieState::Bumped => self.bumped_exit(rd),
+            ZombieState::EatBody => {
+                self.eat_body_exit();
+                Ok(())
+            }
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
             ZombieState::Thump => {
@@ -1513,8 +1531,9 @@ impl IsoZombie {
         self.anim = Some(anim);
         r?;
         // IsoZombie.postUpdateInternal: `canSeeTarget = isTargetVisible()`: `getCurrentSquare().isCouldSee(playerIndex)`;
-        // the squares' LOS is never computed headless (measured false for every square in the scenarios)
-        self.sp.can_see_target = false;
+        // the squares' LOS is never computed headless (measured false for every square in the scenarios that do not
+        // force it)
+        self.sp.can_see_target = self.sp.target && self.sp.current.is_some() && rd.world.could_see;
         // `targetSeenTime > 0 && !canSeeTarget`: reset
         if self.sp.target_seen_time > 0.0 && !self.sp.can_see_target {
             self.sp.target_seen_time = 0.0;
@@ -1542,6 +1561,7 @@ impl IsoZombie {
             anim.action_context.update(&view)
         };
         rd.check()?;
+        self.finish_eat_draws(&mut world.rand);
         if changed {
             self.sp.previous_action_state = anim.action_context.peek_previous_state_name();
             self.action_state_changed_sp(anim, world, rd)?;
@@ -1554,6 +1574,11 @@ impl IsoZombie {
                 z: self,
                 ctx: &mut anim.action_context,
                 rd,
+                bite: Some(Bite {
+                    outfit: &mut world.outfit_rng,
+                    combat: world.player_combat.as_deref_mut(),
+                    strength: world.lore.strength,
+                }),
             };
             let mut env = Env {
                 owner: &mut owner,
@@ -1577,6 +1602,11 @@ impl IsoZombie {
                 z: self,
                 ctx: &mut anim.action_context,
                 rd,
+                bite: Some(Bite {
+                    outfit: &mut world.outfit_rng,
+                    combat: world.player_combat.as_deref_mut(),
+                    strength: world.lore.strength,
+                }),
             };
             let mut env = Env {
                 owner: &mut owner,
@@ -1711,13 +1741,15 @@ impl IAnimationVariableSource for SpView<'_> {
 
 /// The zombie as the animator's character: its action context's state variables first, then its own variables;
 /// anim events run the registered handlers, report to the action context and reach the current AI state.
-struct SpOwner<'a> {
+struct SpOwner<'a, 'b> {
     z: &'a mut IsoZombie,
     ctx: &'a mut ActionContext,
     rd: &'a SpRead<'a>,
+    /// what a bite needs beside the zombie (`None` where no attack event can come)
+    bite: Option<Bite<'b>>,
 }
 
-impl SpOwner<'_> {
+impl SpOwner<'_, '_> {
     /// IsoGameCharacter.OnAnimEvent_PlaySound: `getEmitter().playSoundImpl(file, this)`.
     fn play_sound_impl(
         &mut self,
@@ -1752,7 +1784,7 @@ pub(crate) fn play_sound_impl(
     Ok(())
 }
 
-impl IAnimationVariableSource for SpOwner<'_> {
+impl IAnimationVariableSource for SpOwner<'_, '_> {
     fn get_variable(&self, key: &str) -> Option<AnimationVariableSlot> {
         self.ctx
             .get_variable(key)
@@ -1760,7 +1792,7 @@ impl IAnimationVariableSource for SpOwner<'_> {
     }
 }
 
-impl AnimatorOwner for SpOwner<'_> {
+impl AnimatorOwner for SpOwner<'_, '_> {
     fn is_player_ready(&self) -> bool {
         self.z.sp.anim_player.is_some()
     }
@@ -1846,7 +1878,8 @@ impl AnimatorOwner for SpOwner<'_> {
         if layer_depth <= 0 {
             // StateMachine.stateAnimEvent: the current state's animEvent
             if self.z.current_state == Some(ZombieState::Attack) {
-                self.z.attack_anim_event(self.ctx, self.rd, event)?;
+                self.z
+                    .attack_anim_event(self.ctx, rand, self.bite.as_mut(), self.rd, event)?;
             }
             // ZombieFallDownState.animEvent: FallOnFront (as the character's listener), PlayDeathSound (a death)
             if self.z.current_state == Some(ZombieState::FallDown) {
