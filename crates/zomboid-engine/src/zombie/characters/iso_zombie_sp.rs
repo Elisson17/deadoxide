@@ -1523,13 +1523,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.pathToSound(int, int, int): the behaviour's goal is the sound's square, then `pathToAux`.
-    pub fn path_to_sound(
-        &mut self,
-        x: i32,
-        y: i32,
-        z: i32,
-        rd: &SpRead,
-    ) -> Result<(), String> {
+    pub fn path_to_sound(&mut self, x: i32, y: i32, z: i32, rd: &SpRead) -> Result<(), String> {
         let m = &self.character.moving;
         let chr = (m.x, m.y, m.z);
         self.path.path_to_sound(chr, x, y, z);

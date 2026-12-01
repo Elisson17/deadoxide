@@ -10951,11 +10951,13 @@ fn zombie_ai_scenario(
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
-    use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
-    use zomboid_engine::zombie::characters::iso_zombie_thump::{add_barricade, ThumpTarget, DOOR_DROPS};
+    use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
+    };
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{
+        add_barricade, ThumpTarget, DOOR_DROPS,
     };
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 
@@ -11039,11 +11041,7 @@ fn zombie_ai_scenario(
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
             "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
             "barricade" => {
-                let health = if v.len() > 2 {
-                    Some(int(2)?)
-                } else {
-                    None
-                };
+                let health = if v.len() > 2 { Some(int(2)?) } else { None };
                 barricade = Some((int(0)?, int(1)?, health));
             }
             "strength" => strength = Some(int(0)?),

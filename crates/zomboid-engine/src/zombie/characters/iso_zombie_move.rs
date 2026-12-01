@@ -328,7 +328,8 @@ impl IsoZombie {
         let Some(last) = self.sp.last.and_then(|p| Self::move_square(rd, p)) else {
             return Ok(());
         };
-        let beside = |dx: i32, dy: i32| rd.squares.get_grid_square(last.x + dx, last.y + dy, last.z);
+        let beside =
+            |dx: i32, dy: i32| rd.squares.get_grid_square(last.x + dx, last.y + dy, last.z);
         // the four head-on cases: the side, the square holding the edge, the edge's direction
         let sides = [
             (w && !n && !s, Some(last), beside(-1, 0), false),
@@ -354,10 +355,7 @@ impl IsoZombie {
                     sq.has_stairs_north()
                 }
             };
-            if !self.crawling
-                && holder.has(hop)
-                && !stairs(last)
-                && !neighbour.is_some_and(stairs)
+            if !self.crawling && holder.has(hop) && !stairs(last) && !neighbour.is_some_and(stairs)
             {
                 return Err(
                     "IsoMovingObject.checkHitHoppable: climbing over a fence is not ported".into(),
@@ -376,7 +374,8 @@ impl IsoZombie {
             // checkBreakBendableFence: the bendable fences are hoppable or tall hoppable objects
             if state != Some(ZombieState::CrawlingTurn) && (holder.has(hop) || holder.has(tall)) {
                 return Err(
-                    "IsoMovingObject.checkBreakBendableFence: a bendable fence is not ported".into(),
+                    "IsoMovingObject.checkBreakBendableFence: a bendable fence is not ported"
+                        .into(),
                 );
             }
         }

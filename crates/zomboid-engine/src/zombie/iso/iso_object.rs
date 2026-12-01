@@ -2,8 +2,8 @@ use super::chunk_save::ObjectSave;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType;
 use super::sprite_details::iso_object_type::IsoObjectType;
-use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use crate::zombie::iso::iso_directions::IsoDirections;
 
 /// zombie.iso.objects.IsoDoor: the fields set when the map loader creates a door.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -17,9 +17,10 @@ use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::{IsoBarricade, IsoObject, ObjectKind};
-use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
+use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
+use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 use crate::zombie::iso::vector2::Vector2;
 use crate::zombie::pathfind::path_find_behavior2::Goal;
 
@@ -111,10 +112,8 @@ impl SquareEdit {
                 recalc_all_with_neighbours(squares, (x, y, z), sm, alias);
             }
             SquareEdit::AddWorldItem { .. } => {
-                sq.objects.push(IsoObject::new(
-                    ObjectKind::IsoWorldInventoryObject,
-                    None,
-                ));
+                sq.objects
+                    .push(IsoObject::new(ObjectKind::IsoWorldInventoryObject, None));
             }
             SquareEdit::SetSprite { target, planks } => {
                 let o = sq
@@ -212,16 +211,26 @@ pub fn add_barricade(
     let sq = squares
         .get_grid_square_mut(x, y, to.z)
         .ok_or("IsoBarricade.AddBarricadeToObject: no square")?;
-    // getNewBarricadeIndex: after the object on its own square, else after the floor (no curtain hangs here)
+    // getNewBarricadeIndex: after the object on its own square; else before this side's curtain, or after the floor
     let index = if (x, y) == (to.x, to.y) {
         to.index + 1
-    } else if sq.objects.iter().any(|o| matches!(o.kind, ObjectKind::IsoCurtain(_))) {
-        return Err("IsoBarricade.getNewBarricadeIndex: a curtain is not ported".into());
     } else {
+        let curtain = match dir {
+            IsoDirections::N => IsoObjectType::curtainN,
+            IsoDirections::S => IsoObjectType::curtainS,
+            IsoDirections::W => IsoObjectType::curtainW,
+            _ => IsoObjectType::curtainE,
+        };
         sq.objects
             .iter()
-            .rposition(|o| o.has_property(sm, F::solidfloor))
-            .map_or(sq.objects.len(), |floor| floor + 1)
+            .position(|o| matches!(o.kind, ObjectKind::IsoCurtain(_)) && o.get_type(sm) == curtain)
+            .or_else(|| {
+                sq.objects
+                    .iter()
+                    .rposition(|o| o.has_property(sm, F::solidfloor))
+                    .map(|floor| floor + 1)
+            })
+            .unwrap_or(sq.objects.len())
     };
     // `placeWallAndDoorCheck`: the barricade has no sprite yet
     let mut plank_health = [0; 4];
@@ -289,7 +298,8 @@ fn recalculate_all(
         if let (Some((c, p, v)), Some(sq)) =
             (bits, squares.get_grid_square_mut(from.0, from.1, from.2))
         {
-            let bit = 1i32 << ((1 + to.0 - from.0) + (1 + to.1 - from.1) * 3 + (1 + to.2 - from.2) * 9);
+            let bit =
+                1i32 << ((1 + to.0 - from.0) + (1 + to.1 - from.1) * 3 + (1 + to.2 - from.2) * 9);
             let set = |m: &mut i32, on: bool| if on { *m |= bit } else { *m &= !bit };
             set(&mut sq.collide_matrix, c);
             set(&mut sq.path_matrix, p);
@@ -458,7 +468,13 @@ pub fn barricade_planks(rd: &SpRead, t: ThumpTarget) -> Result<[i32; 4], String>
 }
 
 /// zombie.iso.objects.IsoBarricade.GetBarricadeOnSquare
-fn barricade_on_square(rd: &SpRead, x: i32, y: i32, z: i32, dir: IsoDirections) -> Option<ThumpTarget> {
+fn barricade_on_square(
+    rd: &SpRead,
+    x: i32,
+    y: i32,
+    z: i32,
+    dir: IsoDirections,
+) -> Option<ThumpTarget> {
     let index = square(rd, x, y, z)?
         .objects
         .iter()
@@ -553,7 +569,11 @@ impl IsoZombie {
     }
 
     /// `getThumpableFor(zombie)` of a window (IsoWindow), a door (IsoDoor) or a barricade (IsoBarricade).
-    pub fn thumpable_for(&self, rd: &SpRead, t: ThumpTarget) -> Result<Option<ThumpTarget>, String> {
+    pub fn thumpable_for(
+        &self,
+        rd: &SpRead,
+        t: ThumpTarget,
+    ) -> Result<Option<ThumpTarget>, String> {
         let o = object(rd, t).ok_or("Thumpable: the object is not on its square")?;
         if matches!(o.kind, ObjectKind::IsoBarricade(_)) {
             let destroyed = barricade_planks(rd, t)?.iter().all(|p| *p <= 0);
@@ -622,11 +642,18 @@ impl IsoZombie {
             return Ok(false);
         }
         // `canClimbDownSheetRope(testSquare)`: no sheet rope hangs on a map square without the flags
-        if [F::climbSheetN, F::climbSheetS, F::climbSheetW, F::climbSheetE]
-            .iter()
-            .any(|f| test_sq.has(*f))
+        if [
+            F::climbSheetN,
+            F::climbSheetS,
+            F::climbSheetW,
+            F::climbSheetE,
+        ]
+        .iter()
+        .any(|f| test_sq.has(*f))
         {
-            return Err("IsoGameCharacter.canClimbDownSheetRope: a sheet rope is not ported".into());
+            return Err(
+                "IsoGameCharacter.canClimbDownSheetRope: a sheet rope is not ported".into(),
+            );
         }
         let below_has_stairs =
             square(rd, test.0, test.1, t.z - 1).is_some_and(IsoGridSquare::has_stairs);
@@ -772,7 +799,8 @@ impl IsoZombie {
         let o = object(rd, t).ok_or("ThumpState: the object is not on its square")?;
         if matches!(o.kind, ObjectKind::IsoBarricade(_)) {
             let planks = barricade_planks(rd, t)?;
-            let claw = self.sp_variable_string(None, "ThumpType", rd).as_deref() == Some("DoorClaw");
+            let claw =
+                self.sp_variable_string(None, "ThumpType", rd).as_deref() == Some("DoorClaw");
             // ZombieThumpWood for a claw at planks, else ZombieThumpGeneric
             self.sp.thump.flag = if claw && planks.iter().any(|p| *p > 0) {
                 8
@@ -827,8 +855,7 @@ impl IsoZombie {
             _ => return Err("ThumpState: the thump sound of this object is not ported".into()),
         }
         let s = thumped_state(rd, t)?;
-        self.sp.thump.condition =
-            clamp_i32(s.health, 0, s.max_health) as f32 / s.max_health as f32;
+        self.sp.thump.condition = clamp_i32(s.health, 0, s.max_health) as f32 / s.max_health as f32;
         Ok(())
     }
 
@@ -1264,7 +1291,10 @@ impl IsoZombie {
         )?;
         state.destroyed = true;
         let o = object(rd, t).ok_or("IsoWindow.smashWindow: the window is gone")?;
-        if o.attached_anim_sprite.as_ref().is_some_and(|a| !a.is_empty()) {
+        if o.attached_anim_sprite
+            .as_ref()
+            .is_some_and(|a| !a.is_empty())
+        {
             return Err("IsoWindow.smashWindow: attached sprites are not ported".into());
         }
         // IsoGridSquare.removeGlassAttachments
@@ -1321,12 +1351,16 @@ impl IsoZombie {
             return Ok(());
         }
         let variant = world.rand.next(4);
-        rd.world.thump.borrow_mut().edits.push(SquareEdit::AddBrokenGlass {
-            x,
-            y,
-            z: t.z,
-            variant,
-        });
+        rd.world
+            .thump
+            .borrow_mut()
+            .edits
+            .push(SquareEdit::AddBrokenGlass {
+                x,
+                y,
+                z: t.z,
+                variant,
+            });
         Ok(())
     }
 
@@ -1334,9 +1368,7 @@ impl IsoZombie {
     pub(crate) fn collide_with(&mut self, rd: &SpRead, t: ThumpTarget) -> Result<(), String> {
         let moving = matches!(
             self.current_state,
-            Some(ZombieState::PathFind)
-                | Some(ZombieState::Lunge)
-                | Some(ZombieState::WalkToward)
+            Some(ZombieState::PathFind) | Some(ZombieState::Lunge) | Some(ZombieState::WalkToward)
         );
         let o = object(rd, t).ok_or("IsoZombie.collideWith: the object is gone")?;
         // without `bMoving` nothing but the Lua event (no listener changes the zombie) happens
@@ -1402,9 +1434,7 @@ impl IsoZombie {
     pub(crate) fn try_thump(&mut self, rd: &SpRead) -> Result<(), String> {
         let moving = matches!(
             self.current_state,
-            Some(ZombieState::PathFind)
-                | Some(ZombieState::Lunge)
-                | Some(ZombieState::WalkToward)
+            Some(ZombieState::PathFind) | Some(ZombieState::Lunge) | Some(ZombieState::WalkToward)
         );
         if self.crawling || !moving {
             return Ok(());
