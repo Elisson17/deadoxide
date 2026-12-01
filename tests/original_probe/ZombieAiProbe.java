@@ -176,6 +176,7 @@ public class ZombieAiProbe {
                 try {
                     zombie.inventory.types.HandWeapon bat = (zombie.inventory.types.HandWeapon) zombie.inventory.InventoryItemFactory.CreateItem(hitWeapon);
                     pl.setCriticalHit(hitFlags.contains("c"));
+                    if (hitFlags.contains("k") && n == java.util.Collections.min(hitTicks)) z.setBecomeCrawler(true); // forced (first hit only): shouldBecomeCrawler returns true without its draw
                     if (System.getenv("PZ_HITINFO") != null) {
                         System.err.println("HITINFO shovingMod=" + pl.getShovingMod() + " strongTrait=" + pl.getCharacterTraits().get(zombie.scripting.objects.CharacterTrait.STRONG)
                             + " weakTrait=" + pl.getCharacterTraits().get(zombie.scripting.objects.CharacterTrait.WEAK) + " endurance=" + pl.getStats().get(zombie.characters.CharacterStat.ENDURANCE)

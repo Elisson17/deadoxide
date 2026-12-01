@@ -303,14 +303,11 @@ impl IsoZombie {
     /// IsoMovingObject.checkBreakHoppable + checkHitHoppable + checkBreakBendableFence(current) after a collision: they
     /// make a crawling zombie thump a hoppable fence, a zombie climb a hoppable fence it hit head on, or a zombie
     /// thump a bendable fence. The squares on the collided edge must hold nothing of the kind (no wall, fence, window or
-    /// door flag on either square, and the zombie is not crawling); `Err` otherwise.
+    /// door flag on either square); `Err` otherwise.
     fn check_collision_edge_effects(&self, rd: &SpRead, last: Pos, cur: Pos) -> Result<(), String> {
         use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
-        if self.crawling {
-            return Err(
-                "IsoMovingObject.checkBreakHoppable: a crawling zombie (not ported)".into(),
-            );
-        }
+        // a crawling zombie's `checkBreakHoppable` only acts on a hoppable object between the two squares, which the
+        // same flags would show
         for p in [last, cur] {
             let Some(sq) = Self::move_square(rd, p) else {
                 continue;

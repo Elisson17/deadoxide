@@ -1,6 +1,6 @@
-//! The AI states a zombie's action states map to: `IsoZombie.initializeStates` (the non-crawler branch) registers a
-//! `State` for each lower-cased action state name; a name that is not registered gets the machine's default state,
-//! `ZombieIdleState` (`StateMachineComponent.actionStateChanged`: `tryGetAIState(name)`, else `defaultState`).
+//! The AI states a zombie's action states map to: `IsoZombie.initializeStates` (the crawling and the other branch)
+//! registers a `State` for each lower-cased action state name; a name that is not registered gets the machine's default
+//! state, `ZombieIdleState` (`StateMachineComponent.actionStateChanged`: `tryGetAIState(name)`, else `defaultState`).
 use super::iso_zombie::ZombieState;
 
 /// `registerAIState(name, State.instance())` of `IsoZombie.initializeStates` for a zombie that does not crawl:
@@ -120,10 +120,56 @@ pub const REGISTERED_AI_STATES: [(&str, &str); 88] = [
     ("grappled", "GenericDefaultState"),
 ];
 
-/// The AI state the action state `root` selects. `Err` for a registered state whose class is not ported.
-pub fn ai_state_for(root: &str) -> Result<ZombieState, String> {
+/// The first twelve registrations of `initializeStates` are common to both branches; the crawler branch then registers
+/// these (lower-case action state name, class name).
+pub const CRAWLER_AI_STATES: [(&str, &str); 30] = [
+    ("attack", "AttackState"),
+    ("fakedead", "FakeDeadZombieState"),
+    ("fakedead-attack", "FakeDeadAttackState"),
+    ("getup", "ZombieGetUpFromCrawlState"),
+    ("hitreaction", "ZombieHitReactionState"),
+    ("hitreaction-fencewindow", "ZombieHitReactionState"),
+    ("hitreaction-knockeddown", "ZombieHitReactionState"),
+    ("hitreaction-ragdoll", "ZombieHitReactionState"),
+    ("hitreaction-shothead-bwd", "ZombieFallDownState"),
+    ("hitreaction-shothead-bwd-ragdoll", "ZombieFallDownState"),
+    ("hitreaction-shothead-fwd", "ZombieFallDownState"),
+    ("hitreaction-shothead-fwd-ragdoll", "ZombieFallDownState"),
+    ("hitreaction-shothead-fwd02", "ZombieFallDownState"),
+    ("hitreaction-shothead-fwd02-ragdoll", "ZombieFallDownState"),
+    ("hitreaction-onfloor", "ZombieHitReactionState"),
+    ("hitreaction-gettingup", "ZombieHitReactionState"),
+    ("hitreaction-whilesitting", "ZombieHitReactionState"),
+    ("hitreaction-hit", "ZombieHitReactionState"),
+    ("onground", "ZombieOnGroundState"),
+    ("falldown-ragdoll", "ZombieRagdollOnGroundState"),
+    ("pathfind", "PathFindState"),
+    ("reanimate", "ZombieReanimateState"),
+    ("staggerback", "StaggerBackState"),
+    ("staggerback-knockeddown", "StaggerBackState"),
+    ("staggerback-ragdoll", "StaggerBackState"),
+    ("staggerback-knockeddown-ragdoll", "StaggerBackState"),
+    ("vehiclecollision-staggerback", "StaggerBackState"),
+    ("thump", "ThumpState"),
+    ("turn", "CrawlingZombieTurnState"),
+    ("walktoward", "WalkTowardState"),
+];
+
+/// The AI state the action state `root` selects, in the table `initializeStates` registered last (`crawler`: the crawling
+/// branch). `Err` for a registered state whose class is not ported.
+pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
     let lower = root.to_lowercase();
-    let Some((_, class)) = REGISTERED_AI_STATES.iter().find(|(n, _)| *n == lower) else {
+    let found = if crawler {
+        // the common registrations are a subset of the original list that a crawler's action group never reaches except
+        // `idle`; look in the crawler list first, then the shared names
+        CRAWLER_AI_STATES
+            .iter()
+            .find(|(n, _)| *n == lower)
+            .or_else(|| REGISTERED_AI_STATES[..12].iter().find(|(n, _)| *n == lower))
+    } else {
+        REGISTERED_AI_STATES.iter().find(|(n, _)| *n == lower)
+    };
+    let Some((_, class)) = found else {
         // StateMachineComponent.actionStateChanged: `aiState == null` -> `defaultState` (`setDefaultState(ZombieIdleState)`)
         return Ok(ZombieState::Idle);
     };
@@ -138,6 +184,8 @@ pub fn ai_state_for(root: &str) -> Result<ZombieState, String> {
         "ZombieFallDownState" => Ok(ZombieState::FallDown),
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
+        "ZombieReanimateState" => Ok(ZombieState::Reanimate),
+        "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),
