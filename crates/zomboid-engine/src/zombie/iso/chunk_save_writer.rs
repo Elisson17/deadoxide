@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::path::Path;
 
 use crate::java;
-use crate::java_nio::{pack_float_unit_to_byte, write_string, BitHeaderWrite, ByteBufferWriter, HeaderSize};
+use crate::java_nio::{pack_float_unit_to_byte, read_string, write_string, BitHeaderWrite, ByteBuffer, ByteBufferWriter, HeaderSize};
 use crate::zombie::world::dictionary_data::DictionaryData;
 use super::chunk_save::{ChunkSave, ClassSave, ObjectSave, SquareSave, WORLD_VERSION};
 use super::iso_chunk::IsoChunk;
@@ -30,10 +30,42 @@ fn as_short(value: usize, context: &str) -> Result<i16, String> {
     i16::try_from(value).map_err(|_| format!("{context}: {value} exceeds Java short"))
 }
 
+/// The DTO retains the native ItemContainer section, including unsupported item
+/// subclasses. It is authoritative only for an unchanged container (or a section
+/// explicitly replaced after strict decoding); never reconstruct from the partial
+/// `items` projection. Validate all group boundaries and metadata before writing.
+fn write_saved_container(w:&mut ByteBufferWriter,c:&crate::zombie::inventory::item_container::ItemContainer)->Result<(),String>{
+    let mut b=ByteBuffer::wrap(&c.raw);
+    if read_string(&mut b)?!=c.r#type || (b.get()?!=0)!=c.explored{return Err("container metadata differs from native section".into());}
+    let groups=b.get_short()?;
+    if groups<0{return Err("negative native container group count".into());}
+    for _ in 0..groups{
+        let count=b.get_int()?;
+        let size=b.get_int()?;
+        if count<=0 || size<7{return Err("invalid native container group".into());}
+        b.get_bytes(size as usize)?;
+        b.get_bytes((count as usize-1).checked_mul(4).ok_or("native container repeat overflow")?)?;
+    }
+    if (b.get()?!=0)!=c.has_been_looted || b.get_int()?!=c.capacity || b.remaining()!=0{return Err("container tail differs from native section".into());}
+    w.put_bytes(&c.raw);
+    Ok(())
+}
+
 fn write_object(
     w: &mut ByteBufferWriter, obj: &IsoObject, sprites: &IsoSpriteManager,
     dictionary: Option<&DictionaryData>, room_id: i64,
 ) -> Result<(), String> {
+    if let ObjectKind::IsoBarricade(b)=&obj.kind {
+        // Native class 27 has a deliberately independent serializer.
+        if b.sprite_name().as_deref()!=obj.sprite.and_then(|sp|sprites.sprite(sp).name.as_deref()) || b.sprite_name().is_none() {
+            return Err("barricade sprite/health mismatch".into());
+        }
+        w.put(1); w.put(27); w.put(b.direction.ordinal() as i8); w.put(4);
+        for health in b.plank_health.into_iter().chain([b.metal_health,b.metal_bar_health]) {
+            w.put_short(i16::try_from(health).map_err(|_|"barricade health exceeds native short")?);
+        }
+        return Ok(());
+    }
     // IsoObject.factoryGetClassID; classes absent from the Rust load path are deliberately rejected.
     let id = match obj.kind {
         ObjectKind::IsoObject => 0,
@@ -58,10 +90,9 @@ fn write_object(
     let saved = obj.save.as_deref();
     let empty = ObjectSave::default();
     let s = saved.unwrap_or(&empty);
-    if !s.containers.is_empty() || !s.components.is_empty()
-        || !s.wall_blood_splats.is_empty() || s.sprite_model_name.is_some()
+    if !s.containers.is_empty() && dictionary.is_none()
     {
-        return Err(format!("cannot persist unsupported dynamic state on {}", obj.kind.class_name()));
+        return Err(format!("cannot persist saved containers without original dictionary on {}", obj.kind.class_name()));
     }
     w.put(1); // IsoObject.Serialize
     w.put(id);
@@ -122,6 +153,20 @@ fn write_object(
     if s.do_not_sync { header.add_flags(16); }
     if obj.outline_on_mouseover { header.add_flags(32); }
     let mut extra = BitHeaderWrite::alloc_write(HeaderSize::Short, w);
+    if !s.wall_blood_splats.is_empty(){
+        extra.add_flags(1);
+        let count=s.wall_blood_splats.len().min(32);
+        w.put(count as i8);
+        for blood in &s.wall_blood_splats[s.wall_blood_splats.len()-count..]{
+            w.put_float(blood.world_age.ok_or("legacy wall blood age unknown")?);
+            w.put_int(sprites.sprite(blood.sprite.ok_or("wall blood sprite unavailable")?).id);
+        }
+    }
+    if !s.containers.is_empty(){
+        extra.add_flags(2);
+        w.put(i8::try_from(s.containers.len()).map_err(|_|"native container count exceeds byte")?);
+        for c in &s.containers{write_saved_container(w,c)?;}
+    }
     // IsoObject.save: nonempty base Kahlua table, independently of subclass data.
     if let Some(table) = s.mod_data.as_ref().filter(|t| !t.entries.is_empty()) {
         extra.add_flags(4);
@@ -152,6 +197,16 @@ fn write_object(
         }
     }
     if s.moved_thumpable { extra.add_flags(2048); }
+    // GameEntity.saveEntity: opaque component ID and original length-delimited bytes.
+    if !s.components.is_empty(){
+        extra.add_flags(4096);
+        w.put(i8::try_from(s.components.len()).map_err(|_|"native component count exceeds byte")?);
+        for (id,bytes) in &s.components{
+            w.put_int(i32::try_from(bytes.len().checked_add(2).ok_or("component length overflow")?).map_err(|_|"component length exceeds int")?);
+            w.put_short(*id);w.put_bytes(bytes);
+        }
+    }
+    if let Some(name)=&s.sprite_model_name{extra.add_flags(8192);write_string(w,Some(name));}
     if !extra.equals(0) {
         header.add_flags(64);
         extra.write(w)?;
@@ -319,7 +374,8 @@ fn write_square(
 ) -> Result<(), String> {
     let empty = SquareSave::default();
     let s = sq.save.as_deref().unwrap_or(&empty);
-    if !s.static_moving_objects.is_empty() || s.mod_data.is_some() || s.burnt_out || s.have_sheet_rope {
+    if s.world_objects.iter().any(|&i|i>=sq.objects.len()) { return Err("stale saved world-object ordinal".into()); }
+    if !s.static_moving_objects.is_empty() {
         return Err(format!("unsupported square extra state at {},{},{}", sq.x, sq.y, sq.z));
     }
     let mut erosion = Vec::new();
@@ -344,8 +400,12 @@ fn write_square(
     if s.overlay_done { head.add_flags(16); }
     if sq.have_roof { head.add_flags(32); }
     // IsoGridSquare.save always reserves a nested byte BitHeader and rewinds if empty.
-    let extra = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
-    w.set_position(extra.start_position())?;
+    let mut extra = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+    if let Some(table)=s.mod_data.as_ref().filter(|t|!t.entries.is_empty()){extra.add_flags(2);table.save(w);}
+    if s.burnt_out{extra.add_flags(4);}
+    if let Some((x,y,z))=s.trap_position.filter(|p|p.0>0){extra.add_flags(8);w.put_int(x);w.put_int(y);w.put_int(z);}
+    if s.have_sheet_rope{extra.add_flags(16);}
+    if extra.equals(0){w.set_position(extra.start_position())?;}else{head.add_flags(64);extra.write(w)?;}
     w.put(s.vis);
     head.write(w)?;
     Ok(())
@@ -359,7 +419,6 @@ impl IsoChunk {
     ) -> Result<Vec<u8>, String> {
         let empty = ChunkSave::default();
         let s = self.save.as_deref().unwrap_or(&empty);
-        if !s.floor_blood_splats.is_empty() { return Err("floor blood splat writer not ported".into()); }
         let mut w = ByteBufferWriter::new();
         w.put(0); w.put_int(WORLD_VERSION); w.put_int(0); w.put_long(-1);
         w.put(byte(s.blending_done_full));
@@ -376,7 +435,17 @@ impl IsoChunk {
         } else { w.put_short(0); }
         let levels = w.position();
         w.put_int(self.get_max_level()); w.put_int(self.get_min_level());
-        w.put_int(0); // floor blood splats
+        w.put_int(i32::try_from(s.floor_blood_splats.len()).map_err(|_|"floor blood count exceeds int")?);
+        for blood in &s.floor_blood_splats{
+            // Original IsoFloorBloodSplat.save: floor(x / 8 * 255), clamped to byte.
+            for value in [blood.x,blood.y,blood.z]{
+                if !value.is_finite(){return Err("nonfinite floor blood location".into());}
+                w.put((value/8.0*255.0).floor().clamp(0.,255.) as u8 as i8);
+            }
+            w.put(i8::try_from(blood.r#type).map_err(|_|"floor blood type exceeds byte")?);
+            w.put_float(blood.world_age);
+            w.put(i8::try_from(blood.index).map_err(|_|"floor blood index exceeds byte")?);
+        }
         let mut min_written = i32::MAX;
         let mut max_written = i32::MIN;
         for x in 0..8 {
@@ -435,7 +504,7 @@ impl IsoChunk {
         Self::save_bytes_to_disk(save_dir, self.wx, self.wy, &data)
     }
 
-    /// Serialize all chunks first; then atomically replace each individual chunk file.
+    /// Serialize all chunks first; then atomically create each individual chunk file.
     /// The caller owns recovery/coordination across multiple chunk files.
     pub fn save_bytes_to_disk(save_dir: &Path, wx: i32, wy: i32, data: &[u8]) -> Result<(), String> {
         let dir = save_dir.join("map").join(wx.to_string());
@@ -553,6 +622,43 @@ mod tests {
         let loaded = read_native_object(w.bytes(), &mut sprites);
         assert_eq!(loaded.kind, obj.kind);
         assert_eq!(loaded.save.expect("metadata").key_id, 123456);
+    }
+
+    #[test]
+    fn native_barricade_roundtrip() {
+        use crate::zombie::iso::{iso_object::IsoBarricade,iso_directions::IsoDirections as D};
+        let mut sprites=IsoSpriteManager::new();
+        for (direction,plank_health,metal_health,metal_bar_health,name,expected) in [
+            (D::N,[1000,750,0,0],0,0,"carpentry_01_11",[1u8,27,0,4,3,232,2,238,0,0,0,0,0,0,0,0]),
+            (D::W,[0;4],2500,0,"constructedobjects_01_26",[1,27,2,4,0,0,0,0,0,0,0,0,9,196,0,0]),
+            (D::E,[0;4],0,3000,"constructedobjects_01_52",[1,27,6,4,0,0,0,0,0,0,0,0,0,0,11,184]),
+        ] {
+            let sprite=sprites.add_sprite_with_id(name,2000+direction as i32);
+            sprites.sprite_mut(sprite).name=Some(name.into());
+            let obj=IsoObject::new(ObjectKind::IsoBarricade(IsoBarricade{direction,plank_health,metal_health,metal_bar_health}),Some(sprite));
+            let mut w=ByteBufferWriter::new();
+            write_object(&mut w,&obj,&sprites,None,-1).unwrap();
+            assert_eq!(w.bytes(),&expected);
+            let restored=read_native_object(w.bytes(),&mut sprites);
+            assert_eq!(restored.kind,obj.kind);
+            assert_eq!(restored.sprite,obj.sprite);
+        }
+    }
+
+    #[test]
+    fn native_container_bytes_preserved_and_metadata_checked(){
+        use crate::zombie::inventory::item_container::ItemContainer;
+        let mut raw=ByteBufferWriter::new();
+        crate::java_nio::write_string(&mut raw,Some("crate"));
+        raw.put(1);raw.put_short(0);raw.put(0);raw.put_int(50);
+        let mut c=ItemContainer{r#type:"crate".into(),explored:true,capacity:50,raw:raw.bytes().to_vec(),..Default::default()};
+        let mut out=ByteBufferWriter::new();
+        write_saved_container(&mut out,&c).unwrap();
+        assert_eq!(out.bytes(),raw.bytes());
+        c.capacity=49;
+        assert!(write_saved_container(&mut ByteBufferWriter::new(),&c).is_err());
+        c.capacity=50;c.raw.push(0);
+        assert!(write_saved_container(&mut ByteBufferWriter::new(),&c).is_err());
     }
 
     #[test]

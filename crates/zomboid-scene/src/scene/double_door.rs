@@ -38,6 +38,7 @@ pub(super) fn counterpart_sprite(world:&IsoWorld,obj:&IsoObject)->Option<SpriteR
 pub struct DoubleDoorPart {
     pub square:Square,
     pub destination:Square,
+    pub destination_resident:bool,
     pub object_index:usize,
     pub index:usize,
     pub open:bool,
@@ -54,7 +55,7 @@ pub struct DoubleDoorGroup {
     pub selected:DoubleDoorPart,
     pub anchor:Square,
     pub north:bool,
-    pub parts:[DoubleDoorPart;4],
+    pub parts:Vec<DoubleDoorPart>,
 }
 
 /// zombie.iso.objects.IsoDoor.getDoubleDoorIndex and toggleDoubleDoorObject:
@@ -65,7 +66,7 @@ fn part(st:&SceneState,square:Square,object_index:usize)->Result<(DoubleDoorPart
     let converted;
     let (d,thumpable)=match &obj.kind {
         ObjectKind::IsoDoor(d)=>(d,false),
-        ObjectKind::IsoThumpable(t) if t.is_door && !t.locked_by_padlock && t.locked_by_code==0 => {
+        ObjectKind::IsoThumpable(t) if t.is_door => {
             converted=IsoDoor{open:t.open,north:t.north,locked:t.locked,locked_by_key:t.locked_by_key,key_id:t.key_id,closed_sprite:t.closed_sprite,open_sprite:t.open_sprite};
             (&converted,true)
         },
@@ -92,23 +93,21 @@ fn part(st:&SceneState,square:Square,object_index:usize)->Result<(DoubleDoorPart
     let dest=offsets(d.north,!d.open)[i];
     let anchor=(square.0.checked_sub(cur.0).ok_or("anchor overflow")?,square.1.checked_sub(cur.1).ok_or("anchor overflow")?,square.2);
     let destination=(anchor.0.checked_add(dest.0).ok_or("destination overflow")?,anchor.1.checked_add(dest.1).ok_or("destination overflow")?,anchor.2);
-    Ok((DoubleDoorPart{square,destination,object_index,index:n as usize,open:d.open,closed_sprite:closed,open_sprite:open,locked:d.locked,locked_by_key:d.locked_by_key,key_id:d.key_id,thumpable},d.north,anchor))
+    Ok((DoubleDoorPart{square,destination,destination_resident:st.get_grid_square(destination.0,destination.1,destination.2).is_some(),object_index,index:n as usize,open:d.open,closed_sprite:closed,open_sprite:open,locked:d.locked,locked_by_key:d.locked_by_key,key_id:d.key_id,thumpable},d.north,anchor))
 }
 
 /// zombie.iso.objects.IsoDoor.getDoubleDoorObject: resolve all four indices
-/// relative to the selected section's current state. Incomplete groups are
-/// excluded from this bounded mutation slice.
+/// relative to the selected section's current state. Missing squares and
+/// missing sections independently return null in Java; retain only present parts.
 pub fn resolve_group(st:&SceneState,square:Square,index:usize)->Result<DoubleDoorGroup,String>{
     let (selected,north,anchor)=part(st,square,index)?;
-    let mut parts=[selected;4];
+    let mut parts=Vec::with_capacity(4);
     for (i,(dx,dy)) in offsets(north,selected.open).into_iter().enumerate(){
         let pos=(anchor.0.checked_add(dx).ok_or("group overflow")?,anchor.1.checked_add(dy).ok_or("group overflow")?,anchor.2);
-        let sq=st.get_grid_square(pos.0,pos.1,pos.2).ok_or("double door group not resident")?;
-        let mut candidates=sq.objects.iter().enumerate().filter_map(|(j,_)|part(st,pos,j).ok()).filter(|(p,n,a)|p.index==i+1&&*n==north&&*a==anchor&&p.open==selected.open&&p.thumpable==selected.thumpable);
-        let (p,_,_)=candidates.next().ok_or("missing double door section")?;
-        if candidates.next().is_some(){return Err("ambiguous double door section".into());}
-        if st.get_grid_square(p.destination.0,p.destination.1,p.destination.2).is_none(){return Err("double door destination not resident".into());}
-        parts[i]=p;
+        let Some(sq)=st.get_grid_square(pos.0,pos.1,pos.2)else{continue;};
+        let mut candidates=sq.objects.iter().enumerate().filter_map(|(j,_)|part(st,pos,j).ok()).filter(|(p,n,_)|p.index==i+1&&*n==north&&p.thumpable==selected.thumpable);
+        let Some((p,_,_))=candidates.next()else{continue;};
+        parts.push(p);
     }
     Ok(DoubleDoorGroup{selected,anchor,north,parts})
 }
@@ -146,8 +145,10 @@ pub fn static_obstructed(st:&SceneState,group:&DoubleDoorGroup)->bool {
         }
         false
     };
-    if group.north{rectangle(x,y,x+1,y+1)||rectangle(x+2,y,x+3,y+1)}
-    else{rectangle(x,y-1,x+1,y)||rectangle(x,y-3,x+1,y-2)}
+    let left=group.parts.iter().any(|p|p.index==1);
+    let right=group.parts.iter().any(|p|p.index==4);
+    if group.north{left&&rectangle(x,y,x+1,y+1)||right&&rectangle(x+2,y,x+3,y+1)}
+    else{left&&rectangle(x,y-1,x+1,y)||right&&rectangle(x,y-3,x+1,y-2)}
 }
 
 /// zombie.iso.objects.IsoDoor.checkKeyId: performed after unlocking but
@@ -177,8 +178,8 @@ pub fn toggle_group(st:&mut SceneState,group:&DoubleDoorGroup)->Result<Vec<(i32,
     // Resolve the Java String constructor's metadata before removing any
     // section. A malformed sprite suffix must not leave half a gate moved.
     let mut constructor_pairs=[(None,None);4];
-    for p in group.parts {
-        if p.square!=p.destination && !p.thumpable {
+    for &p in &group.parts {
+        if p.square!=p.destination && p.destination_resident && !p.thumpable {
             let sprite=if p.open{p.closed_sprite}else{p.open_sprite};
             constructor_pairs[p.index-1]=if p.open {
                 (Some(sprite),get_sprite_offset(&st.world.sprites,sprite,2)?)
@@ -188,7 +189,7 @@ pub fn toggle_group(st:&mut SceneState,group:&DoubleDoorGroup)->Result<Vec<(i32,
         }
     }
     let mut touched=Vec::new();
-    for p in group.parts {
+    for &p in &group.parts {
         let key_id=resolved_key(st,p,group.north);
         let (x,y,z)=p.square;
         let ci=st.chunk(x,y).ok_or("source chunk missing")?;
@@ -208,9 +209,11 @@ pub fn toggle_group(st:&mut SceneState,group:&DoubleDoorGroup)->Result<Vec<(i32,
                 if let ClassSave::Door{key_id:k,..}=&mut save.class{*k=key_id;}
             }
             None
-        }else{Some(sq.objects.remove(p.object_index))};
+        }else{Some(sq.remove_object(p.object_index))};
         sq.recalc_properties(&st.world.sprites);
-        if let Some(old)=moved {
+        // Java removes an inner section before looking up the destination.
+        // A null destination means no recreated object; never access parked chunks.
+        if let Some(old)=moved.filter(|_|p.destination_resident) {
             let (x,y,z)=p.destination;
             let ci=st.chunk(x,y).ok_or("destination chunk missing")?;
             let sq=st.chunks[ci].get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z).ok_or("destination square missing")?;
@@ -245,7 +248,7 @@ pub fn toggle_group(st:&mut SceneState,group:&DoubleDoorGroup)->Result<Vec<(i32,
             sq.objects.push(obj);
             sq.recalc_properties(&st.world.sprites);
         }
-        for (x,y,_) in [p.square,p.destination] {
+        for (x,y,_) in std::iter::once(p.square).chain(p.destination_resident.then_some(p.destination)) {
             let key=(x.div_euclid(8),y.div_euclid(8));
             if !touched.contains(&key){touched.push(key);}
         }
@@ -276,7 +279,7 @@ mod tests {
             object_ids:Default::default(),sprite_names:Default::default(),sprite_ids:Default::default(),
             string_registers:vec![],script_registers:vec![]};
         let mut chunks=std::collections::BTreeMap::new();
-        for p in group.parts {
+        for &p in &group.parts {
             for pos in [p.square,p.destination] {
                 let (x,y,z)=pos;
                 let key=(x.div_euclid(8),y.div_euclid(8));
@@ -337,15 +340,15 @@ mod tests {
         let index=sq.objects.iter().position(|o|o.sprite.is_some_and(|s|st.world.sprites.sprite(s).name.as_deref()==Some("fixtures_doors_fences_01_66"))).unwrap();
         let initial=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
         assert!(initial.north&&!initial.selected.open);
-        assert_eq!(initial.parts.map(|p|p.square),[(8335,11551,0),(8336,11551,0),(8337,11551,0),(8338,11551,0)]);
-        assert_eq!(initial.parts.map(|p|p.destination),[(8335,11551,0),(8335,11552,0),(8338,11552,0),(8338,11551,0)]);
+        assert_eq!(initial.parts.iter().map(|p|p.square).collect::<Vec<_>>(),[(8335,11551,0),(8336,11551,0),(8337,11551,0),(8338,11551,0)]);
+        assert_eq!(initial.parts.iter().map(|p|p.destination).collect::<Vec<_>>(),[(8335,11551,0),(8335,11552,0),(8338,11552,0),(8338,11551,0)]);
         for (p,(closed,open)) in initial.parts.iter().zip([(66,71),(67,70),(74,78),(75,79)]) {
             assert_eq!(st.world.sprites.sprite(p.closed_sprite).name.as_deref(),Some(format!("fixtures_doors_fences_01_{closed}").as_str()));
             assert_eq!(st.world.sprites.sprite(p.open_sprite).name.as_deref(),Some(format!("fixtures_doors_fences_01_{open}").as_str()));
         }
         // Actual authored gate is outdoors; explicitly set distinct keys to
         // verify the recreation copies the old section's key, not the anchor's.
-        for p in initial.parts {
+        for &p in &initial.parts {
             let sq=st.square_mut(p.square.0,p.square.1,p.square.2).unwrap();
             if let ObjectKind::IsoDoor(d)=&mut sq.objects[p.object_index].kind {d.key_id=100+p.index as i32;d.locked=true;d.locked_by_key=true;}
         }
@@ -355,7 +358,7 @@ mod tests {
         assert_eq!(touched.len(),4);
         assert!(toggle_group(st,&closed).is_err());
         let opened=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
-        for (p,old) in opened.parts.iter().zip(closed.parts) {
+        for (p,old) in opened.parts.iter().zip(&closed.parts) {
             assert_eq!(p.square,old.destination);
             assert!(p.open&&!p.locked&&!p.locked_by_key);
             assert_eq!(p.key_id,old.key_id);
@@ -364,7 +367,7 @@ mod tests {
         assert!(!static_obstructed(st,&opened));
         toggle_group(st,&opened).map_err(anyhow::Error::msg)?;
         let again=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
-        for (p,old) in again.parts.iter().zip(closed.parts) {
+        for (p,old) in again.parts.iter().zip(&closed.parts) {
             assert_eq!(p.square,old.square);
             assert!(!p.open&&!p.locked&&!p.locked_by_key);
             assert_eq!(p.key_id,old.key_id);
@@ -394,7 +397,7 @@ mod tests {
         // Reuse this loaded real fixture rather than loading a second world.
         let st=scene.state.as_mut().unwrap();
         let opened=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
-        for p in opened.parts {
+        for &p in &opened.parts {
             let sq=st.square_mut(p.square.0,p.square.1,p.square.2).unwrap();
             let o=&mut sq.objects[p.object_index];
             o.save=Some(Box::new(ObjectSave{key_id:p.key_id,class:ClassSave::Door{
@@ -404,7 +407,7 @@ mod tests {
         let saved=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
         toggle_group(st,&saved).map_err(anyhow::Error::msg)?;
         let closed=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
-        for p in closed.parts {
+        for &p in &closed.parts {
             let o=&st.get_grid_square(p.square.0,p.square.1,p.square.2).unwrap().objects[p.object_index];
             let meta=o.save.as_ref().unwrap();
             assert_eq!(meta.key_id,p.key_id);
@@ -414,7 +417,7 @@ mod tests {
             assert_eq!(health,if p.index==1||p.index==4{37}else{100});
         }
         let closed=native_roundtrip(st,&closed)?;
-        for p in closed.parts {
+        for &p in &closed.parts {
             let (x,y,z)=p.square;
             let a=st.get_grid_square(x,y,z).unwrap();
             let b=st.get_grid_square(x,y-1,z).unwrap();
@@ -423,7 +426,7 @@ mod tests {
         let _=toggle_group(st,&closed).map_err(anyhow::Error::msg)?;
         let opened=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
         let opened=native_roundtrip(st,&opened)?;
-        for p in closed.parts {
+        for &p in &closed.parts {
             let (x,y,z)=p.square;
             let a=st.get_grid_square(x,y,z).unwrap();
             let b=st.get_grid_square(x,y-1,z).unwrap();
@@ -434,7 +437,7 @@ mod tests {
         // Actual Lua ISDoubleDoor builds IsoThumpable using the same
         // DoubleDoor sprite property. Convert real gate fixture sections to
         // that class; test preserved outer and recreated inner metadata.
-        for p in closed.parts {
+        for &p in &closed.parts {
             let o=&mut st.square_mut(p.square.0,p.square.1,p.square.2).unwrap().objects[p.object_index];
             o.kind=ObjectKind::IsoThumpable(Box::new(IsoThumpable{
                 north:true,is_door:true,closed_sprite:Some(p.closed_sprite),open_sprite:None,
@@ -450,7 +453,7 @@ mod tests {
         assert!(built.parts.iter().all(|p|p.thumpable));
         toggle_group(st,&built).map_err(anyhow::Error::msg)?;
         let built_open=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
-        for p in built_open.parts {
+        for &p in &built_open.parts {
             let o=&st.get_grid_square(p.square.0,p.square.1,p.square.2).unwrap().objects[p.object_index];
             let ObjectKind::IsoThumpable(t)=&o.kind else{panic!("constructed class lost")};
             assert!(t.open&&!t.locked&&!t.locked_by_key&&t.is_door);
@@ -466,4 +469,44 @@ mod tests {
         assert!(!resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?.selected.open);
         Ok(())
     }
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 assets"]
+    fn real_double_door_parked_sections() -> anyhow::Result<()> {
+        let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+        let mut scene=super::super::load_streaming(&root,None,8336.5,11551.5,4,false)?;
+        let st=scene.state.as_mut().unwrap();
+        let anchor=(8335,11551,0);
+        let index=st.get_grid_square(anchor.0,anchor.1,0).unwrap().objects.iter()
+            .position(|o|o.sprite.is_some_and(|s|st.world.sprites.sprite(s).name.as_deref()==Some("fixtures_doors_fences_01_66"))).unwrap();
+        let full=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
+        assert_eq!(full.parts.len(),4);
+        // Remove the real left destination chunk, not just a door object.
+        // Also park the right source chunk. The left inner source survives.
+        let parked_keys=[(1041,1444),(1042,1443)];
+        for key in parked_keys {
+            let ci=st.chunk_index[&key];
+            let ch=st.chunks.remove(ci);
+            st.chunk_index=st.chunks.iter().enumerate().map(|(i,c)|((c.wx,c.wy),i)).collect();
+            st.stream.as_mut().unwrap().park(ch);
+        }
+        assert!(toggle_group(st,&full).is_err(),"stale full snapshot");
+        let partial=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
+        // Section 2 shares the parked right source chunk; only section 1
+        // remains in this orientation. Restore the right source to exercise
+        // removal at the absent left destination independently.
+        assert_eq!(partial.parts.iter().map(|p|p.index).collect::<Vec<_>>(),vec![1]);
+        let parked=st.stream.as_mut().unwrap().parked.remove(&(1042,1443)).unwrap();
+        st.chunks.push(parked);
+        st.chunk_index=st.chunks.iter().enumerate().map(|(i,c)|((c.wx,c.wy),i)).collect();
+        let partial=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
+        assert!(!partial.parts[1].destination_resident);
+        let touched=toggle_group(st,&partial).map_err(anyhow::Error::msg)?;
+        assert!(!touched.contains(&(1041,1444)));
+        assert!(st.get_grid_square(8336,11551,0).unwrap().objects.iter().all(|o|o.sprite!=Some(full.parts[1].closed_sprite)));
+        let opened=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
+        assert_eq!(opened.parts.iter().map(|p|p.index).collect::<Vec<_>>(),vec![1,3,4]);
+        assert!(st.stream.as_ref().unwrap().parked.contains_key(&(1041,1444)));
+        Ok(())
+    }
+
 }

@@ -42,6 +42,9 @@ use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 mod fbo_render_info;
 mod garage;
 mod double_door;
+mod vehicle_obstruction;
+mod native_export;
+pub use native_export::NativeInteractionExport;
 pub use fbo_render_info::{FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer};
 
 /// Instance layout matches the shader: rect (x,y,w,h in world px), uv (u0,v0,u1,v1), atlas layer.
@@ -89,6 +92,7 @@ pub struct Scene {
     presentation_bands: PresentationBands,
     /// Only these chunks can differ after the last completed WorldStreamer job.
     stream_touched: HashSet<(i32, i32)>,
+    interaction_dirty: HashSet<(i32,i32)>,
     /// Metadata revisions are independent of the global flat instance offsets.
     fbo_revision_clock: u64,
     fbo_revision_base: u64,
@@ -471,7 +475,7 @@ fn load_region_from_save_internal(
     persist_worldgen: bool,
     stream_window: Option<ChunkWindow>,
 ) -> Result<Scene> {
-    let save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
+    let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
     if persist_worldgen && save.is_none() {
         return Err(anyhow!("persisting WorldGen requires an existing save directory"));
     }
@@ -500,16 +504,25 @@ fn load_region_from_save_internal(
         alarm: sandbox.get_int("Alarm").unwrap_or(4),
         alarm_decay: sandbox.get_int("AlarmDecay").unwrap_or(2),
     };
+    let saved_basements=save.as_ref().filter(|s|s.dir.join("map_basements.bin").is_file())
+        .map(|s|vfs::read(&s.dir.join("map_basements.bin"))).transpose()?;
     let mut world = IsoWorld::init_with_worldgen_bounds(
         root,
         "Muldraugh, KY",
         &|_| true,
         &alarm,
-        Some(world_seed),
+        saved_basements.is_none().then_some(world_seed),
         (params.min_x_cell, params.min_y_cell, params.max_x_cell, params.max_y_cell),
         &mut rand,
     )
     .map_err(|e| anyhow!(e))?;
+    if let Some(bytes)=saved_basements{
+        use zomboid_engine::zombie::{basements::Basements,iso::iso_meta_grid::IsoMetaGrid};
+        let media=root.join("media");
+        let dirs=IsoMetaGrid::lot_directories(&media,"Muldraugh, KY");
+        let b=Basements::before_load_meta_grid_from_save(&media,&mut world.meta_grid,&dirs,&bytes).map_err(|e|anyhow!(e))?;
+        world.log.extend(b.log);
+    }
     if let Some(saved)=save.as_ref(){
         let path=saved.dir.join("map_meta.bin");
         if let Ok(bytes)=vfs::read(&path){
@@ -751,8 +764,12 @@ fn load_region_from_save_internal(
     // The live streamer retains the world, RNG, save dictionary and WorldGen instance.
     // Legacy fixed-region scenes discard these temporary loading resources.
     drop(factory);
+    let vehicle_obstruction=match &save {
+        Some(save)=>vehicle_obstruction::VehicleObstruction::load(save,[world.meta_grid.min_x as f32*256.,world.meta_grid.min_y as f32*256.])?,
+        None=>Default::default(),
+    };
     let stream = stream_window.map(|window| WorldStreamState {
-        root: root.to_path_buf(), save, rand, locked_houses: sandbox.get_int("LockedHouses").unwrap_or(6),
+        root: root.to_path_buf(), save:save.take(), rand, locked_houses: sandbox.get_int("LockedHouses").unwrap_or(6),
         window, persist_worldgen, zones: special_zones,
         lotpack_cache: None, texture_catalog,
         parked: HashMap::new(), parking_order: VecDeque::new(), dirty: worldgen_dirty,
@@ -770,6 +787,8 @@ fn load_region_from_save_internal(
         loaded_from_save,
         worldgen,
         stream,
+        fixed_save: save,
+        vehicle_obstruction,
     };
     let mut scene = Scene {
         atlas,
@@ -787,7 +806,7 @@ fn load_region_from_save_internal(
         state: Some(state),
         presentations: HashMap::new(),
         presentation_bands: PresentationBands::default(),
-        stream_touched: HashSet::new(), pending_atlas_delta: AtlasDelta::default(),
+        stream_touched: HashSet::new(), interaction_dirty:HashSet::new(), pending_atlas_delta: AtlasDelta::default(),
         fbo_revision_clock: 0, fbo_revision_base: 0, fbo_chunk_revisions: HashMap::new(),
         gpu_atlas_patches: Vec::new(), gpu_atlas_full: false,
     };
@@ -809,6 +828,8 @@ pub struct SceneState {
     pub worldgen: Option<WorldGenRuntime>,
     /// Present only for bounded runtime chunk streaming.
     stream: Option<WorldStreamState>,
+    fixed_save: Option<SaveFiles>,
+    vehicle_obstruction: vehicle_obstruction::VehicleObstruction,
 }
 
 /// Bounded resident chunks, backed by the same IsoWorld/WorldGen/RNG for the entire session.
@@ -2213,6 +2234,8 @@ pub struct WindowBarricadeTarget {
     pub square: (i32,i32,i32),
     pub object_index: usize,
     pub plank_health: [i32;4],
+    pub metal_health:i32,
+    pub metal_bar_health:i32,
 }
 
 /// Exact resident floor-glass pickup target. IDs are original tile IDs,
@@ -2227,6 +2250,7 @@ pub struct FloorGlassTarget {
 }
 
 impl WindowBarricadeTarget {
+    pub fn is_wooden(&self)->bool{self.metal_health<=0&&self.metal_bar_health<=0}
     pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
     pub fn last_plank_health(&self) -> Option<i32> { self.plank_health.iter().rev().copied().find(|h|*h>0) }
 }
@@ -2432,7 +2456,7 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     let converted;
     let (d,thumpable) = match &obj.kind {
         ObjectKind::IsoDoor(d)=>(d,false),
-        ObjectKind::IsoThumpable(t) if t.is_door && !t.locked_by_padlock && t.locked_by_code==0 => {
+        ObjectKind::IsoThumpable(t) if t.is_door => {
             converted=IsoDoor { open:t.open,north:t.north,locked:t.locked,locked_by_key:t.locked_by_key,key_id:t.key_id,closed_sprite:t.closed_sprite,open_sprite:t.open_sprite };
             (&converted,true)
         },
@@ -2458,14 +2482,14 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     let mut group_hash=std::collections::hash_map::DefaultHasher::new();
     if let Some(group)=&group {
         group.north.hash(&mut group_hash);
-        for p in group.parts {
-            (p.square,p.destination,p.object_index,p.index,sm.sprite(p.closed_sprite).id,
+        for p in &group.parts {
+            (p.square,p.destination,p.destination_resident,p.object_index,p.index,sm.sprite(p.closed_sprite).id,
                 sm.sprite(p.open_sprite).id,p.open,p.locked,p.locked_by_key,p.key_id,p.thumpable).hash(&mut group_hash);
         }
     } else if garage {
         let group=garage::resolve_group(st,square,index)?;
         group.north.hash(&mut group_hash);
-        for p in group.parts {
+        for p in &group.parts {
             (p.square,p.object_index,p.index,sm.sprite(p.closed_sprite).id,
                 sm.sprite(p.open_sprite).id,p.open,p.locked,p.locked_by_key,p.key_id).hash(&mut group_hash);
         }
@@ -2502,8 +2526,13 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     let mut next_locked=d.locked;
     let mut next_locked_by_key=d.locked_by_key;
     let mut matching_key=false;
-    let obstructed=if let Some(group)=&group {double_door::static_obstructed(st,group)}
-        else{!garage && (owner.has(F::solid)||owner.has(F::solidtrans)||owner.has_tree)};
+    let obstructed=if let Some(group)=&group {
+        double_door::static_obstructed(st,group)||st.vehicle_obstruction.double(st,group)?
+    } else if garage {
+        st.vehicle_obstruction.garage(st,&garage::resolve_group(st,square,index)?)?
+    } else {
+        owner.has(F::solid)||owner.has(F::solidtrans)||owner.has_tree||st.vehicle_obstruction.ordinary(st,square)?
+    };
     // IsoDoor clears a hoppable gate's locks even before barricade admission.
     if hoppable&&!thumpable{next_locked=false;next_locked_by_key=false;}
 
@@ -2666,11 +2695,11 @@ fn checked_window_geometry(st: &SceneState, start:(i32,i32,i32), dir:IsoDirectio
                 }
             }
             if let ObjectKind::IsoBarricade(barricade) = &o.kind {
-                if !o.special || o.save.is_some() || barricade.direction!=face
-                    || barricade.num_planks()==0 || barricades[side].is_some()
-                    || o.sprite.and_then(|s|sm.sprite(s).name.as_deref())!=Some(plank_sprite_name(face,barricade.num_planks()).as_str())
+                if !o.special || barricade.direction!=face || barricades[side].is_some()
+                    || barricade.sprite_name().is_none()
+                    || o.sprite.and_then(|s|sm.sprite(s).name.as_deref())!=barricade.sprite_name().as_deref()
                 {return Err(reject("unsupported or competing barricade"));}
-                barricades[side]=Some(WindowBarricadeTarget {square:coords,object_index:oi,plank_health:barricade.plank_health});
+                barricades[side]=Some(WindowBarricadeTarget {square:coords,object_index:oi,plank_health:barricade.plank_health,metal_health:barricade.metal_health,metal_bar_health:barricade.metal_bar_health});
                 continue;
             }
             if o.special && matches!(o.kind,ObjectKind::IsoBrokenGlass) && o.save.is_none() {
@@ -3253,7 +3282,7 @@ impl Scene {
             let touched=double_door::toggle_group(st,&group)?;
             for key in touched {
                 if let Some(stream)=st.stream.as_mut(){stream.dirty.insert(key);}
-                self.stream_touched.insert(key);
+                self.stream_touched.insert(key); self.interaction_dirty.insert(key);
             }
             return Ok(true);
         }
@@ -3270,7 +3299,7 @@ impl Scene {
             }
             for key in touched {
                 if let Some(stream)=st.stream.as_mut(){stream.dirty.insert(key);}
-                self.stream_touched.insert(key);
+                self.stream_touched.insert(key); self.interaction_dirty.insert(key);
             }
             return Ok(true);
         }
@@ -3302,7 +3331,7 @@ impl Scene {
         sq.recalc_properties(&st.world.sprites);
         let key = (x.div_euclid(8),y.div_euclid(8));
         if let Some(stream) = st.stream.as_mut() { stream.dirty.insert(key); }
-        self.stream_touched.insert(key);
+        self.stream_touched.insert(key); self.interaction_dirty.insert(key);
         Ok(true)
     }
 
@@ -3446,11 +3475,12 @@ impl Scene {
             }
             M::Barricade{plank_health} if (1..=i16::MAX as i32).contains(&plank_health)=>{
                 let count=target.barricade.map_or(0,|b|b.num_planks());
-                if count<4 && sm.named_map.contains_key(&plank_sprite_name(dir,count+1)) {Ok(())}
+                if target.barricade.is_none_or(|b|b.is_wooden()) && count<4 && sm.named_map.contains_key(&plank_sprite_name(dir,count+1)) {Ok(())}
                 else {Err("full barricade or missing original plank sprite".into())}
             }
             M::Unbarricade=>{
                 let b=target.barricade.ok_or("no character-side barricade")?;
+                if !b.is_wooden(){return Err("metal barricade removal action not ported".into());}
                 let count=b.num_planks();
                 if count==1 && (side!=target.square || b.object_index>target.object_index)
                     || count>1 && sm.named_map.contains_key(&plank_sprite_name(dir,count-1)) {Ok(())}
@@ -3466,7 +3496,7 @@ impl Scene {
         if let Some(stream) = self.state.as_mut().and_then(|st|st.stream.as_mut()) {
             stream.dirty.insert(key);
         }
-        self.stream_touched.insert(key);
+        self.stream_touched.insert(key); self.interaction_dirty.insert(key);
     }
 
     /// IsoWindow.WeaponHit(owner,null) -> damage(100,owner).
@@ -3544,7 +3574,7 @@ impl Scene {
             if let Some(attachments)=obj.attached_anim_sprite.as_mut() {
                 attachments.retain(|s|!st.world.sprites.sprite(*s).properties.has_str(&st.world.alias,"AttachedToGlass"));
             }
-            for index in remove_indices.into_iter().rev() {sq.objects.remove(index);}
+            for index in remove_indices.into_iter().rev() {sq.remove_object(index);}
             sq.recalc_properties(&st.world.sprites);
         }
         if let Some(sprite)=debris_sprite {
@@ -3598,7 +3628,7 @@ impl Scene {
                     if side==target.square && curtain.object_index<target.object_index {
                         return Err("curtain removal would shift the window identity".into());
                     }
-                    sq.objects.remove(curtain.object_index);
+                    sq.remove_object(curtain.object_index);
                 }
             }
             _=>return Err("invalid curtain mutation".into()),
@@ -3614,6 +3644,7 @@ impl Scene {
         let side=target.span.0;
         let dir=if target.square==side {if target.north {IsoDirections::N}else{IsoDirections::W}}
             else {if target.north {IsoDirections::S}else{IsoDirections::E}};
+        if target.barricade.is_some_and(|b|!b.is_wooden()){return Err("metal barricade action not ported".into());}
         let mut planks=target.barricade.map_or([0;4],|b|b.plank_health);
         match health {
             Some(health) if health>0 && health<=i16::MAX as i32 => {
@@ -3631,7 +3662,7 @@ impl Scene {
         if let Some(old)=target.barricade {
             if count==0 {
                 if side==target.square && old.object_index<target.object_index {return Err("barricade removal would shift the window identity".into());}
-                sq.objects.remove(old.object_index);
+                sq.remove_object(old.object_index);
             } else {
                 let obj=&mut sq.objects[old.object_index];
                 let ObjectKind::IsoBarricade(b)=&mut obj.kind else {return Err("barricade replaced".into());};
@@ -3639,14 +3670,14 @@ impl Scene {
                 obj.sprite=sprite;
             }
         } else {
-            let mut obj=IsoObject::new(ObjectKind::IsoBarricade(IsoBarricade{direction:dir,plank_health:planks}),sprite);
+            let mut obj=IsoObject::new(ObjectKind::IsoBarricade(IsoBarricade{direction:dir,plank_health:planks,metal_health:0,metal_bar_health:0}),sprite);
             obj.special=true;
             // IsoBarricade.getNewBarricadeIndex: after owner window, or
             // before matching opposite curtain, otherwise after floor.
             let index=if side==target.square {target.object_index+1}
                 else if let Some(c)=target.curtain.filter(|c|c.square==side){c.object_index}
                 else {sq.objects.iter().rposition(|o|o.has_property(&st.world.sprites,IsoFlagType::solidfloor)).map_or(sq.objects.len(),|i|i+1)};
-            sq.objects.insert(index,obj);
+            sq.insert_object(index,obj);
         }
         sq.recalc_properties(&st.world.sprites);
         self.touch_window_square(side);
@@ -3721,7 +3752,7 @@ impl Scene {
         sq.recalc_properties(&st.world.sprites);
         let key = (x.div_euclid(8),y.div_euclid(8));
         if let Some(stream) = st.stream.as_mut() { stream.dirty.insert(key); }
-        self.stream_touched.insert(key);
+        self.stream_touched.insert(key); self.interaction_dirty.insert(key);
         Ok(())
     }
 
@@ -3877,7 +3908,7 @@ impl Scene {
         let (x,y,z)=target.square;
         let ci=st.chunk(x,y).ok_or("floor glass chunk not resident")?;
         let sq=st.chunks[ci].get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z).ok_or("floor glass square not resident")?;
-        sq.objects.remove(target.object_index);
+        sq.remove_object(target.object_index);
         sq.recalc_properties(&st.world.sprites);
         self.touch_window_square(target.square);
         Ok(())
@@ -6580,7 +6611,7 @@ mod low_fence_tests {
         chunk.set_loaded();
         let state = SceneState {
             world:IsoWorld{sprites,alias:Default::default(),tile_definitions:Default::default(),meta_grid:Default::default(),scripts:Default::default(),log:Vec::new()},
-            chunks:vec![chunk],chunk_index:HashMap::from([((0,0),0)]),bounds:(0,0,0,0),levels:(0,0),missing:0,loaded_from_save:0,worldgen:None,stream:None,
+            chunks:vec![chunk],chunk_index:HashMap::from([((0,0),0)]),bounds:(0,0,0,0),levels:(0,0),missing:0,loaded_from_save:0,worldgen:None,stream:None,fixed_save:None,vehicle_obstruction:Default::default(),
         };
         let mut collision=Collision::default();
         for y in 1..=3 { for x in 1..=3 {
@@ -6588,7 +6619,7 @@ mod low_fence_tests {
             collision.set_collide_matrix(x,y,0,0x7ffffff);
         }}
         Scene { atlas:Atlas{rgba:Vec::new(),width:1,height:1,layers:1,sprites:HashMap::new(),append_cursor:(0,0,0,0)},stream_alpha:None,
-            instances:Vec::new(),level_ranges:Vec::new(),min_level:0,unresolved:0,collision,meta:Vec::new(),floor_pass:Vec::new(),depth_kind:Vec::new(),rooms:HashMap::new(),clear:[0.;3],state:Some(state),presentations:HashMap::new(),presentation_bands:PresentationBands::default(),stream_touched:HashSet::new(),fbo_revision_clock:0,fbo_revision_base:0,fbo_chunk_revisions:HashMap::new(),pending_atlas_delta:AtlasDelta::default(),gpu_atlas_patches:Vec::new(),gpu_atlas_full:false }
+            instances:Vec::new(),level_ranges:Vec::new(),min_level:0,unresolved:0,collision,meta:Vec::new(),floor_pass:Vec::new(),depth_kind:Vec::new(),rooms:HashMap::new(),clear:[0.;3],state:Some(state),presentations:HashMap::new(),presentation_bands:PresentationBands::default(),stream_touched:HashSet::new(),interaction_dirty:HashSet::new(),fbo_revision_clock:0,fbo_revision_base:0,fbo_chunk_revisions:HashMap::new(),pending_atlas_delta:AtlasDelta::default(),gpu_atlas_patches:Vec::new(),gpu_atlas_full:false }
     }
 
     #[test]
@@ -7669,7 +7700,7 @@ mod low_fence_tests {
         let st=scene.state.as_mut().unwrap();
         st.world.sprites.sprite_mut(closed).properties.unset_str(&st.world.alias,"forceLocked");
         let sq=st.chunks[0].get_grid_square_mut(2,2,0).unwrap();
-        let mut barricade=IsoObject::new(ObjectKind::IsoBarricade(zomboid_engine::zombie::iso::iso_object::IsoBarricade{direction:D::N,plank_health:[1000,0,0,0]}),None);
+        let mut barricade=IsoObject::new(ObjectKind::IsoBarricade(zomboid_engine::zombie::iso::iso_object::IsoBarricade{direction:D::N,plank_health:[1000,0,0,0],metal_health:0,metal_bar_health:0}),None);
         barricade.special=true;sq.objects.push(barricade);
         let barred=scene.door_in_direction((2,2,0),D::N).unwrap().unwrap();
         assert_eq!(barred.outcome,DoorOutcome::Barricaded);

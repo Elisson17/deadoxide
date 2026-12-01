@@ -45,7 +45,7 @@ impl IsoMetaGrid {
     pub fn load_building_keys(&mut self,b:&mut ByteBuffer)->Result<usize,String>{
         if b.get_bytes(4)? != b"META" {return Err("invalid map_meta magic".into());}
         let version=b.get_int()?;
-        if version<201 {return Err("unsupported map_meta version".into());}
+        if !(201..=249).contains(&version) {return Err("unsupported map_meta version".into());}
         let (x1,y1,x2,y2)=(b.get_int()?,b.get_int()?,b.get_int()?,b.get_int()?);
         let width=i64::from(x2)-i64::from(x1)+1;
         let height=i64::from(y2)-i64::from(y1)+1;
@@ -59,8 +59,10 @@ impl IsoMetaGrid {
             b.get_bytes(rooms as usize*10)?;
             let count=b.get_int()?;
             if count<0||count as usize>b.remaining()/23{return Err("invalid building count".into());}
+            let mut seen=std::collections::HashSet::new();
             for _ in 0..count {
                 let id=b.get_long()?;
+                if !seen.insert(id){return Err(format!("duplicate building metaID #{id} in cell {x},{y}"));}
                 b.get()?;
                 let key=b.get_int()?;
                 b.get_bytes(10)?;
@@ -229,4 +231,66 @@ mod tests {
         assert_eq!(grid.load_building_keys(&mut ByteBuffer::wrap(bytes)).unwrap(),2);
         assert_eq!(grid.building_defs.iter().map(|b|b.key_id).collect::<Vec<_>>(),vec![123,456,-1]);
     }
+    #[test]
+    #[ignore="requires installed original lot headers and worker15 original server save"]
+    fn real_original_server_building_keys() -> Result<(),String> {
+        use crate::zombie::basements::Basements;
+        use crate::zombie::iso::iso_meta_grid::AlarmSettings;
+        let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT").map_err(|e|e.to_string())?);
+        let save=std::env::var("DEADOXIDE_META_FIXTURE").map(std::path::PathBuf::from)
+            .unwrap_or_else(|_|std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture/Saves/Multiplayer/oracle"));
+        let media=root.join("media");
+        let dirs=IsoMetaGrid::lot_directories(&media,"Muldraugh, KY");
+        let read=|name:&str|std::fs::read(save.join(name)).map_err(|e|e.to_string());
+        let data=read("map_meta.bin")?;
+        let basement=read("map_basements.bin")?;
+        let mut grid=IsoMetaGrid::default();
+        grid.create_step1(&media,&dirs,(-250,-250,250,250))?;
+        let errors=grid.load_all_cells(&mut |_|1,&mut |_,_|Vec::new());
+        assert!(errors.is_empty(),"{errors:?}");
+        grid.create_step2(&AlarmSettings{last_stand:false,power_grid_exists:true,alarm:1,alarm_decay:1},&mut |_|1,&mut |a,_|a);
+        Basements::before_load_meta_grid_from_save(&media,&mut grid,&dirs,&basement)?;
+        let mut keys=ByteBuffer::wrap(&data);
+        let count=grid.load_building_keys(&mut keys)?;
+        // Independent byte inspection of worker15's original save: 9978
+        // building rows and the first four authored identities in cell 0,34.
+        assert_eq!(count,9978);
+        for (id,key) in [(15990880,3732107),(14418034,5521275),(12976207,37978421),(13631607,82527723)]{
+            let def=grid.get_cell_data(0,34).unwrap().building_by_meta_id[&id];
+            assert_eq!(grid.building(def).key_id,key);
+        }
+        assert_eq!(keys.position(),3154266);
+        let expected:Vec<_>=grid.building_defs.iter().map(|d|d.key_id).collect();
+        for d in &mut grid.building_defs {d.key_id=-1;}
+        let mut full=ByteBuffer::wrap(&data);
+        let parsed=grid.load(&mut full,MetaSide::Server)?;
+        assert_eq!(parsed.world_version,249);
+        assert_eq!(parsed.total_buildings,9978);
+        assert_eq!(full.remaining(),0);
+        assert_eq!(grid.building_defs.iter().map(|d|d.key_id).collect::<Vec<_>>(),expected);
+        Ok(())
+    }
+
+    #[test]
+    fn future_and_duplicate_building_rows_are_atomic(){
+        let mut grid=IsoMetaGrid::default();
+        grid.create_step1(std::path::Path::new("."),&[],(0,0,0,0)).unwrap();
+        let mut cell=IsoMetaCell::new(0,0,Some(0));
+        grid.building_defs.push(BuildingDef{meta_id:42,key_id:-1,..Default::default()});
+        cell.building_by_meta_id.insert(42,BuildingRef(0));
+        grid.set_cell(grid.cell_index(0,0).unwrap(),cell);
+        for version in [249,250]{
+            let mut w=ByteBufferWriter::new();
+            w.put_bytes(b"META");w.put_int(version);
+            for _ in 0..4{w.put_int(0);}
+            w.put_int(0);w.put_int(2);
+            for key in [123,456]{
+                w.put_long(42);w.put(0);w.put_int(key);
+                w.put(0);w.put(0);w.put_int(0);w.put_int(0);
+            }
+            assert!(grid.load_building_keys(&mut ByteBuffer::wrap(w.bytes())).is_err());
+            assert_eq!(grid.building_defs[0].key_id,-1);
+        }
+    }
+
 }

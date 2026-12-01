@@ -6,12 +6,13 @@ use zomboid_engine::zombie::{
     lua::{exposed_game, inventory_ui::{InventoryRect, InventorySnapshot, InventoryUi, TimedInventoryRequest}, lua_manager::LuaManager, ui_runtime::{self, DrawCommand, MouseEvent}},
 };
 use crate::desktop_player::{DesktopPlayer,WindowMenuAction};
-use zomboid_scene::{scene::{Scene,WindowTarget,FloorGlassTarget}, sim::GameClock};
+use zomboid_scene::{scene::{Scene,WindowTarget,FloorGlassTarget,DoorTarget}, sim::GameClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorldMenuSelection {
     Window(WindowTarget,WindowMenuAction),
     FloorGlass(FloorGlassTarget),
+    Door(DoorTarget),
 }
 
 pub struct LuaInventory {
@@ -19,6 +20,7 @@ pub struct LuaInventory {
     ui: InventoryUi,
     viewport: (u32, u32),
     square: Option<(i32,i32,i32)>,
+    keys: Option<Vec<i32>>,
     food_eaten: i32,
     max_weight: i32,
     carried_weight: f32,
@@ -60,7 +62,7 @@ impl LuaInventory {
         ui.set_snapshot(snapshot)?;
         ui.boot(&mut manager, inventory_rects(viewport.0, viewport.1)).map_err(lua_error)?;
         if let Some(handle) = external { ui.select_container(&mut manager, handle).map_err(lua_error)?; }
-        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None })
+        Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None, keys:None })
     }
 
     pub fn refresh(&mut self, snapshot: InventorySnapshot) -> Result<(), String> {
@@ -75,9 +77,11 @@ impl LuaInventory {
     }
 
     pub fn sync_world(&mut self, player: &mut DesktopPlayer, scene: &Scene, clock: Option<&GameClock>, force: bool) -> Result<(), String> {
-        if force || self.square != player.controller.player.current_square {
+        let keys=player.controller.player.inventory.key_ids();
+        if force || self.square != player.controller.player.current_square || self.keys.as_ref()!=Some(&keys) {
             player.refresh_inventory(scene, clock)?;
             self.refresh(player.inventory_snapshot(scene, clock)?)?;
+            self.keys=Some(keys);
         }
         Ok(())
     }
@@ -91,6 +95,14 @@ impl LuaInventory {
         self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
         self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
         self.window_menu=Some(options.into_iter().map(|(action,_,_)|WorldMenuSelection::Window(target,action)).collect());
+        Ok(())
+    }
+    pub fn open_door_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:DoorTarget,x:f64,y:f64)->Result<(),String>{
+        if self.timed_action_active(){return Err("player is busy".into());}
+        p.request_door_menu_action(scene,target)?;
+        self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
+        self.ui.open_window_menu(&mut self.manager,x,y,&[(if target.open{"Close Door"}else{"Open Door"},true)]).map_err(lua_error)?;
+        self.window_menu=Some(vec![WorldMenuSelection::Door(target)]);
         Ok(())
     }
     pub fn open_floor_glass_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:FloorGlassTarget,x:f64,y:f64)->Result<(),String>{

@@ -49,7 +49,8 @@ fn part(st:&SceneState,square:Square,index:usize)->Result<(GaragePart,bool),Stri
 
 /// zombie.iso.objects.IsoDoor.getGarageDoorPrev/Next: north sections run
 /// west to east; west sections run south to north. Repeated middle indices
-/// are legal. Admit complete homogeneous groups (destroyed groups unported).
+/// are legal. Each direction stops at the first missing square or section;
+/// each resident part toggles its own state.
 pub fn resolve_group(st:&SceneState,square:Square,index:usize)->Result<GarageGroup,String>{
     let (selected,north)=part(st,square,index)?;
     let walk=|step:i32,terminal:i32|->Result<Vec<GaragePart>,String>{
@@ -58,11 +59,10 @@ pub fn resolve_group(st:&SceneState,square:Square,index:usize)->Result<GarageGro
         while current.index!=terminal {
             let pos=(current.square.0.checked_add(if north{step}else{0}).ok_or("garage x overflow")?,
                 current.square.1.checked_sub(if north{0}else{step}).ok_or("garage y overflow")?,square.2);
-            let sq=st.get_grid_square(pos.0,pos.1,pos.2).ok_or("garage group not resident")?;
+            let Some(sq)=st.get_grid_square(pos.0,pos.1,pos.2)else{break;};
             let mut candidates=sq.objects.iter().enumerate().filter_map(|(i,_)|part(st,pos,i).ok())
                 .filter(|(p,orientation)|*orientation==north&&if step<0{p.index<=current.index}else{p.index>=current.index});
-            let (p,_)=candidates.next().ok_or("missing garage section")?;
-            if candidates.next().is_some()||p.open!=selected.open{return Err("ambiguous or mixed-state garage group".into());}
+            let Some((p,_))=candidates.next()else{break;};
             result.push(p);
             current=p;
         }
@@ -258,4 +258,38 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 assets"]
+    fn real_garage_parked_edge() -> anyhow::Result<()> {
+        let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+        // Original bin-cell-map oracle: chunks (1024,1449), (1025,1449),
+        // north garage sprites 3,4,4,5 at x8197..8200, y11598.
+        let mut scene=super::super::load_streaming(&root,None,8199.5,11598.5,4,false)?;
+        let st=scene.state.as_mut().unwrap();
+        let pos=(8199,11598,0);
+        let index=st.get_grid_square(pos.0,pos.1,0).unwrap().objects.iter()
+            .position(|o|o.sprite.is_some_and(|s|st.world.sprites.sprite(s).name.as_deref()==Some("walls_garage_02_4"))).unwrap();
+        let full=resolve_group(st,pos,index).map_err(anyhow::Error::msg)?;
+        assert_eq!(full.parts.len(),4);
+        let last=*full.parts.last().unwrap();
+        let key=(1025,1449);
+        let ch=st.chunks.remove(st.chunk_index[&key]);
+        st.chunk_index=st.chunks.iter().enumerate().map(|(i,c)|((c.wx,c.wy),i)).collect();
+        st.stream.as_mut().unwrap().park(ch);
+        assert!(toggle_group(st,&full).is_err());
+        let partial=resolve_group(st,pos,index).map_err(anyhow::Error::msg)?;
+        assert_eq!(partial.parts.len(),3);
+        assert_eq!(toggle_group(st,&partial).map_err(anyhow::Error::msg)?,vec![(1024,1449)]);
+        let parked=st.stream.as_mut().unwrap().parked.remove(&key).unwrap();
+        let obj=&parked.get_grid_square(0,6,0).unwrap().objects[last.object_index];
+        assert_eq!(obj.sprite,Some(last.closed_sprite));
+        st.chunks.push(parked);
+        st.chunk_index=st.chunks.iter().enumerate().map(|(i,c)|((c.wx,c.wy),i)).collect();
+        let mixed=resolve_group(st,pos,index).map_err(anyhow::Error::msg)?;
+        assert_eq!(mixed.parts.iter().map(|p|p.open).collect::<Vec<_>>(),vec![true,true,true,false]);
+        toggle_group(st,&mixed).map_err(anyhow::Error::msg)?;
+        assert_eq!(resolve_group(st,pos,index).map_err(anyhow::Error::msg)?.parts.iter().map(|p|p.open).collect::<Vec<_>>(),vec![false,false,false,true]);
+        Ok(())
+    }
+
 }

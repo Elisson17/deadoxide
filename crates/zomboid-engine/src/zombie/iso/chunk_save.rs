@@ -3,6 +3,7 @@
 //! save holds. Object state that the scene already models (door open, window smashed, ...) goes into `ObjectKind`;
 //! the rest of what the save carries is kept in `ObjectSave` / `SquareSave` / `ChunkSave`.
 use super::iso_chunk::IsoChunk;
+use super::iso_directions::IsoDirections;
 use super::iso_grid_square::IsoGridSquare;
 use super::iso_meta_grid::IsoMetaGrid;
 use super::iso_object::{IsoCurtain, IsoDoor, IsoObject, IsoThumpable, IsoTree, IsoWindow, ObjectKind};
@@ -115,6 +116,8 @@ pub struct SquareSave {
     pub overlay_done: bool,
     pub burnt_out: bool,
     pub have_sheet_rope: bool,
+    /// Saved trap location; original load discards it at runtime. Retained for native export.
+    pub trap_position: Option<(i32,i32,i32)>,
     pub mod_data: Option<KahluaTable>,
     /// zombie.iso.IsoGridSquare.worldObjects: indices into `objects`.
     pub world_objects: Vec<usize>,
@@ -429,6 +432,9 @@ impl IsoObject {
             20 => ObjectKind::IsoBrokenGlass,
             24 => ObjectKind::IsoMannequin,
             26 => ObjectKind::IsoWindow(IsoWindow::default()),
+            27 => ObjectKind::IsoBarricade(super::iso_object::IsoBarricade {
+                direction:IsoDirections::N,plank_health:[0;4],metal_health:0,metal_bar_health:0,
+            }),
             28 => ObjectKind::IsoTree(IsoTree::default()),
             29 => ObjectKind::IsoLightSwitch,
             34 => ObjectKind::IsoCombinationWasherDryer,
@@ -451,6 +457,22 @@ impl IsoObject {
         ctx: &mut SaveLoadContext<R>,
         square_room: Option<usize>,
     ) -> Result<(), String> {
+        // IsoBarricade overrides save/load entirely: no IsoObject sprite or
+        // BitHeader prefix. Its sprite is derived from the native health.
+        if let ObjectKind::IsoBarricade(barricade)=&mut self.kind {
+            barricade.direction=IsoDirections::from_index(i32::from(b.get()?));
+            let count=b.get()?;
+            if count<0{return Err("invalid barricade plank count".into());}
+            for i in 0..count as usize {
+                let health=i32::from(b.get_short()?);
+                if i<4{barricade.plank_health[i]=health;}
+            }
+            barricade.metal_health=i32::from(b.get_short()?);
+            barricade.metal_bar_health=i32::from(b.get_short()?);
+            let name=barricade.sprite_name().ok_or("unsupported destroyed/non-cardinal saved barricade")?;
+            self.sprite=Some(*ctx.sprites.named_map.get(&name).ok_or_else(||format!("missing native barricade sprite {name}"))?);
+            return Ok(());
+        }
         if matches!(self.kind, ObjectKind::IsoWorldInventoryObject) {
             return self.load_world_inventory_object(b, world_version, ctx);
         }
@@ -1136,10 +1158,7 @@ impl IsoGridSquare {
                 }
                 s.burnt_out = bits.has_flags(4)?;
                 if bits.has_flags(8)? {
-                    // trap position x, y, z: read and dropped
-                    b.get_int()?;
-                    b.get_int()?;
-                    b.get_int()?;
+                    s.trap_position=Some((b.get_int()?,b.get_int()?,b.get_int()?));
                 }
                 s.have_sheet_rope = bits.has_flags(16)?;
             }

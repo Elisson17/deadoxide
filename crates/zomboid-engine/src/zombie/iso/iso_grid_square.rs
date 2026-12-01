@@ -74,6 +74,24 @@ impl IsoGridSquare {
         }
     }
 
+    /// Remove an ordinary/special object without shifting the saved world-item membership.
+    pub fn remove_object(&mut self, index: usize) -> IsoObject {
+        let removed = self.objects.remove(index);
+        if let Some(save) = &mut self.save {
+            save.world_objects.retain(|&i| i != index);
+            for i in &mut save.world_objects { if *i > index { *i -= 1; } }
+        }
+        removed
+    }
+
+    /// Insert a non-world-item object while keeping native square membership indexes.
+    pub fn insert_object(&mut self, index: usize, object: IsoObject) {
+        self.objects.insert(index, object);
+        if let Some(save) = &mut self.save {
+            for i in &mut save.world_objects { if *i >= index { *i += 1; } }
+        }
+    }
+
     /// zombie.iso.IsoGridSquare.placeWallAndDoorCheck: where `obj` goes so that doors stay above the wall or door frame
     /// they belong to. Returns `index` unchanged when no reordering is needed.
     pub fn place_wall_and_door_check(
@@ -1358,7 +1376,7 @@ impl IsoGridSquare {
                     IsoDirections::E=>z.x>a.x,
                     _=>false,
                 };
-                if b.num_planks()>2 && crosses {VisionResult::Blocked}else{VisionResult::NoEffect}
+                if b.blocks_vision() && crosses {VisionResult::Blocked}else{VisionResult::NoEffect}
             }
             _ => VisionResult::NoEffect,
         }
@@ -1921,5 +1939,22 @@ mod moved_special_solid_tests {
         window.special=true;
         g.0.get_mut(&(2,0,0)).unwrap().objects.push(window);
         assert_eq!(hit(&g,1,0),None);
+    }
+}
+
+#[cfg(test)]
+mod saved_membership_tests {
+    use super::*;
+    #[test]
+    fn mutation_keeps_world_membership_ordinals() {
+        let mut sq=IsoGridSquare::new(0,0,0);
+        for _ in 0..4 {sq.objects.push(IsoObject::new(ObjectKind::IsoObject,None));}
+        sq.save=Some(Box::new(SquareSave{world_objects:vec![1,3],..Default::default()}));
+        sq.remove_object(0);
+        assert_eq!(sq.save.as_ref().unwrap().world_objects,vec![0,2]);
+        sq.insert_object(1,IsoObject::new(ObjectKind::IsoObject,None));
+        assert_eq!(sq.save.as_ref().unwrap().world_objects,vec![0,3]);
+        sq.remove_object(0);
+        assert_eq!(sq.save.as_ref().unwrap().world_objects,vec![2]);
     }
 }

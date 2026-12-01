@@ -26,6 +26,14 @@ pub struct SavedWorldContainer {
     pub type_name: String,
     pub capacity: i32,
     pub raw: Vec<u8>,
+    /// Number and order of objects must still match when the container is exported.
+    pub square_identity: Vec<(String,Option<i32>)>,
+}
+
+#[derive(Clone,Debug)]
+pub struct NativeContainerEdit {
+    pub source: SavedWorldContainer,
+    pub replacement: Vec<u8>,
 }
 
 /// Deliberately allowlist ordinary non-temperature storage types observed in
@@ -40,8 +48,14 @@ fn ordinary_storage_type(name: &str) -> bool {
         | "cardboardbox" | "smallbox" | "smallcrate")
 }
 
+pub(crate) fn square_identity(square:&IsoGridSquare, sprites:&zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager)->Vec<(String,Option<i32>)>{
+    square.objects.iter().map(|o|(o.kind.class_name().to_owned(),o.sprite.map(|r|sprites.sprite(r).id))).collect()
+}
+
 fn discover_square(
     square: &IsoGridSquare,
+    keys: &[i32],
+    sprites:&zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     parent_allowed: impl Fn(&IsoObject) -> bool,
 ) -> Vec<SavedWorldContainer> {
     let mut result = Vec::new();
@@ -49,9 +63,13 @@ fn discover_square(
         // IsoObject.save is None for map-generated objects. Generic class only;
         // reject special entity/lock/water/mod state instead of guessing.
         let Some(save) = object.save.as_deref() else { continue; };
-        if !matches!(&object.kind, ObjectKind::IsoObject)
+        let supported_parent = match &object.kind {
+            ObjectKind::IsoObject => !object.special && save.key_id == -1,
+            ObjectKind::IsoThumpable(t) => t.is_container && !t.is_door && !t.is_locked_to_character(keys),
+            _ => false,
+        };
+        if !supported_parent
             || !matches!(&save.class, ClassSave::None)
-            || object.special || save.key_id != -1
             || save.uses_external_water_source || save.moved_thumpable
             || !save.components.is_empty() || save.mod_data.is_some()
             || !parent_allowed(object)
@@ -72,6 +90,7 @@ fn discover_square(
                 type_name: c.r#type.clone(),
                 capacity: c.capacity,
                 raw: c.raw.clone(),
+                square_identity: square_identity(square,sprites),
             });
         }
     }
@@ -83,16 +102,19 @@ impl Scene {
     /// neighbour. No exploration, loot generation, raw save mutation, or
     /// off-window/parked-chunk access. Caller supplies current resolved square.
     pub fn explored_world_containers(&self, square: (i32, i32, i32)) -> Vec<SavedWorldContainer> {
+        self.explored_world_containers_with_keys(square,&[])
+    }
+    pub fn explored_world_containers_with_keys(&self, square: (i32,i32,i32), keys:&[i32]) -> Vec<SavedWorldContainer> {
         let Some(state) = self.state.as_ref() else { return Vec::new(); };
         let Some(sq) = state.get_grid_square(square.0, square.1, square.2) else { return Vec::new(); };
-        discover_square(sq, |object| {
+        discover_square(sq, keys, &state.world.sprites, |object| {
             let Some(sprite) = object.sprite else { return false; };
             let p = &state.world.sprites.sprite(sprite).properties;
             let alias = &state.world.alias;
             // Require actual furniture container definition and reject
             // ItemContainer.isItemAllowed special parent restrictions:
             // Toaster, Coffee/Espresso groups, custom filters, temperature.
-            p.get(alias, "container").is_some_and(ordinary_storage_type)
+            (matches!(&object.kind,ObjectKind::IsoThumpable(t) if t.is_container) || p.get(alias, "container").is_some_and(ordinary_storage_type))
                 && !matches!(p.get(alias, "CustomName"), Some("Toaster"))
                 && !matches!(p.get(alias, "GroupName"), Some("Coffee" | "Espresso"))
                 && !["OnlyAcceptCategory", "AcceptItemFunction", "CustomTemperature"]
@@ -117,6 +139,24 @@ mod tests {
     }
 
     #[test]
+    fn saved_constructed_container_lock_admission() {
+        use zomboid_engine::zombie::iso::iso_object::IsoThumpable;
+        let mut square=IsoGridSquare::new(1,2,0);
+        let mut o=object(vec![container("crate",true,vec![1,2])]);
+        o.special=true;
+        o.kind=ObjectKind::IsoThumpable(Box::new(IsoThumpable{
+            is_container:true,locked_by_padlock:true,key_id:37,..Default::default()
+        }));
+        square.objects.push(o);
+        assert!(discover_square(&square,&[],&Default::default(),|_|true).is_empty());
+        assert!(discover_square(&square,&[38],&Default::default(),|_|true).is_empty());
+        assert_eq!(discover_square(&square,&[37],&Default::default(),|_|true).len(),1);
+        let ObjectKind::IsoThumpable(t)=&mut square.objects[0].kind else {unreachable!()};
+        t.locked_by_code=1234;
+        assert!(discover_square(&square,&[37],&Default::default(),|_|true).is_empty());
+    }
+
+    #[test]
     fn saved_explored_ordinary_storage_only_and_stable_unfiltered_ordinals() {
         let mut square = IsoGridSquare::new(-9, 23, 2);
         square.objects.push(IsoObject::new(ObjectKind::IsoObject, None));
@@ -133,13 +173,13 @@ mod tests {
         appliance.kind = ObjectKind::IsoStove;
         square.objects.push(appliance);
         let before = square.clone();
-        let found = discover_square(&square, |_| true);
+        let found = discover_square(&square, &[], &Default::default(), |_| true);
         assert_eq!(found, vec![SavedWorldContainer {
             key: WorldContainerKey { square: (-9, 23, 2), object_ordinal: 1, container_ordinal: 3 },
-            type_name: "dresser".into(), capacity: 20, raw: vec![3, 4],
+            type_name: "dresser".into(), capacity: 20, raw: vec![3, 4], square_identity:square_identity(&square,&Default::default()),
         }]);
-        assert_eq!(discover_square(&square.clone(), |_| true), found);
+        assert_eq!(discover_square(&square.clone(), &[], &Default::default(), |_| true), found);
         assert_eq!(square, before);
-        assert!(discover_square(&square, |_| false).is_empty());
+        assert!(discover_square(&square, &[], &Default::default(), |_| false).is_empty());
     }
 }

@@ -3,7 +3,7 @@
 use std::{collections::{HashMap, HashSet}, path::Path};
 use zomboid_engine::{
     java::Random,
-    java_nio::{read_string, ByteBuffer},
+    java_nio::{read_string, ByteBuffer,ByteBufferWriter},
     se::krka::kahlua::j2se::kahlua_table_impl::LuaValue,
     zombie::{
         characters::{
@@ -20,7 +20,7 @@ use zomboid_engine::{
 };
 use zomboid_scene::{
     scene::Scene,
-    world_inventory::{SavedWorldContainer, WorldContainerKey},
+    world_inventory::{SavedWorldContainer, WorldContainerKey,NativeContainerEdit},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,7 @@ struct CachedContainer {
     // chunk vector index. A changed fingerprint is never silently reimported.
     source: SavedWorldContainer,
     result: Result<ContainerId, String>,
+    native_baseline:Option<Result<Vec<u8>,String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +98,7 @@ impl DesktopInventory {
         })
     }
 
-    fn scripts<'a>(&self, scene: &'a Scene) -> Result<Scripts<'a>, String> {
+    pub(crate) fn scripts<'a>(&self, scene: &'a Scene) -> Result<Scripts<'a>, String> {
         let manager = &scene.state.as_ref().ok_or("missing engine world")?.world.scripts;
         Ok(match &self.dictionary {
             Some(dictionary) => Scripts::from_dictionary(manager, dictionary),
@@ -149,7 +150,7 @@ impl DesktopInventory {
             }
         } else if self.dictionary.is_some() {
             let scripts = self.scripts(scene)?;
-            let sources = scene.explored_world_containers(square);
+            let sources = scene.explored_world_containers_with_keys(square,&player.inventory.key_ids());
             let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
                 c.wx == square.0.div_euclid(8) && c.wy == square.1.div_euclid(8)))
                 .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
@@ -165,9 +166,13 @@ impl DesktopInventory {
                     }
                     continue;
                 }
+                let mut native_baseline=None;
                 let result = if version == Some(WORLD_VERSION) {
                     player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
-                        import_saved(w, &source)
+                        let c=import_saved(w,&source)?;
+                        let mut native=ByteBufferWriter::new();
+                        native_baseline=Some(w.container_save(c,&mut native).map(|_|native.bytes().to_vec()));
+                        Ok(c)
                     })
                 } else {
                     Err("unsupported saved chunk version".into())
@@ -179,7 +184,7 @@ impl DesktopInventory {
                         log::warn!("inventory container {key:?} rejected: {e}");
                     }
                 }
-                self.cached.insert(key, CachedContainer { source, result });
+                self.cached.insert(key, CachedContainer { source, result,native_baseline });
             }
         }
         self.other_index = previous.and_then(|p| self.visible.iter().position(|v| *v == p)).unwrap_or(0);
@@ -188,6 +193,28 @@ impl DesktopInventory {
         }
         self.clamp_selection(player);
         Ok(())
+    }
+
+    /// Export only changed admitted containers, including those no longer resident.
+    pub fn native_container_edits(&self,w:&World<'_>)->Result<Vec<NativeContainerEdit>,String>{
+        if self.pending_transfer.is_some(){return Err("inventory transfer pending".into());}
+        let mut edits=Vec::new();
+        for cached in self.cached.values(){
+            let Ok(c)=cached.result else{continue};
+            let baseline=cached.native_baseline.as_ref().ok_or("missing native container baseline")?.as_ref().map_err(Clone::clone)?;
+            let mut native=ByteBufferWriter::new();w.container_save(c,&mut native)?;
+            if native.bytes()==baseline.as_slice(){continue;}
+            validate_container(w,c,None)?;
+            let mut stage=stage_world(w);
+            let mut source=cached.source.clone();source.raw=native.bytes().to_vec();
+            let count=check_raw(&stage,&source)?;
+            let restored=load_saved(&mut stage,&source,count)?;
+            validate_container(&stage,restored,None)?;
+            let mut roundtrip=ByteBufferWriter::new();stage.container_save(restored,&mut roundtrip)?;
+            if roundtrip.bytes()!=native.bytes(){return Err("changed container native roundtrip mismatch".into());}
+            edits.push(NativeContainerEdit{source:cached.source.clone(),replacement:source.raw});
+        }
+        Ok(edits)
     }
 
     pub fn cycle_container(&mut self, step: i32) {
@@ -919,7 +946,7 @@ mod tests {
             w.container_save(chest, &mut bytes).unwrap();
             SavedWorldContainer {
                 key: WorldContainerKey { square: (4,8,0), object_ordinal:2, container_ordinal:0 },
-                type_name:"crate".into(), capacity:20, raw:bytes.bytes().to_vec(),
+                type_name:"crate".into(), capacity:20, raw:bytes.bytes().to_vec(), square_identity:Vec::new(),
             }
         };
         let source = source_for(&saved);
@@ -976,7 +1003,7 @@ mod tests {
         saved.container_save(c, &mut bytes).unwrap();
         let source = SavedWorldContainer {
             key: WorldContainerKey { square: (4, 8, 0), object_ordinal: 2, container_ordinal: 0 },
-            type_name: "crate".into(), capacity: 20, raw: bytes.bytes().to_vec(),
+            type_name: "crate".into(), capacity: 20, raw: bytes.bytes().to_vec(), square_identity:Vec::new(),
         };
         let mut live = World::new(&scripts, SandboxOptions::default(), 1.0, 91);
         let imported = import_saved(&mut live, &source).unwrap();

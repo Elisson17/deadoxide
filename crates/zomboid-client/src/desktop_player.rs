@@ -55,6 +55,7 @@ struct WindowMaterials {
 pub struct DesktopPlayer {
     pub controller: PlayerController,
     pub inventory_ui: DesktopInventory,
+    saved_inventory_origin:Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
@@ -167,6 +168,7 @@ impl DesktopPlayer {
         Ok(Self {
             controller,
             inventory_ui: DesktopInventory::new(None, false)?,
+            saved_inventory_origin:None,
             assets,
             collision,
             rng,
@@ -269,9 +271,34 @@ impl DesktopPlayer {
         let dictionary=DictionaryData::load_from_byte_buffer(&bytes)?;
         let scripts=Scripts::from_dictionary(&scene.state.as_ref().ok_or("missing engine world")?.world.scripts,&dictionary);
         let root=self.controller.player.inventory.root;
-        self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
+        let row=zomboid_engine::zombie::characters::iso_player::player_db::load_local_players(db)?
+            .into_iter().find(|p|p.sql_id==id).ok_or("missing saved local player")?;
+        self.saved_inventory_origin=None;
+        let (n,expanded)=self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,
-            |w|crate::saved_player_keys::load_saved_player_keys(w,root,db,id))
+            |w|match crate::saved_player_keys::import_saved_player_inventory(w,root,&row) {
+                Ok(n)=>Ok((n,true)),
+                Err(e)=>{
+                    log::warn!("expanded saved inventory rejected; attempting strict key-only restore: {e}");
+                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false))
+                }
+            })?;
+        if expanded{self.saved_inventory_origin=Some(row);}
+        Ok(n)
+    }
+
+    pub fn prepare_native_export(&mut self,scene:&Scene,clock:Option<&GameClock>,destination:PathBuf)
+        ->Result<zomboid_scene::scene::NativeInteractionExport,String>{
+        if self.window_action_busy(){return Err("finish pending interaction before export".into());}
+        let origin=self.saved_inventory_origin.as_ref().ok_or("native export requires successful expanded player inventory restoration")?;
+        let scripts=self.inventory_ui.scripts(scene)?;
+        let root=self.controller.player.inventory.root;
+        self.controller.player.inventory.with_world(&scripts,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),|w|{
+                let inventory=crate::saved_player_keys::export_mutated_inventory_section(w,root,origin)?;
+                let containers=self.inventory_ui.native_container_edits(w)?;
+                Ok(zomboid_scene::scene::NativeInteractionExport{destination,player_inventory:Some(inventory),containers})
+            })
     }
 
     fn frame_time(assets: &PlayerLocomotionAssets, clock: Option<&GameClock>) -> Result<PlayerFrameTime, String> {
@@ -662,6 +689,30 @@ impl DesktopPlayer {
         (hits.len()==1).then(||hits[0])
     }
 
+    /// Bounded adjacent sprite picking for the original zero-duration
+    /// ISOpenCloseDoor action. Use the same admission and mutation as E.
+    pub fn pick_adjacent_door(&self,scene:&Scene,world_pixel:[f32;2])->Option<DoorTarget>{
+        let start=self.controller.player.current_square?;
+        let keys=self.controller.player.inventory.key_ids();
+        let mut hits=Vec::new();
+        for dir in [IsoDirections::N,IsoDirections::W,IsoDirections::S,IsoDirections::E] {
+            let Ok(Some(t))=scene.door_in_direction_with_keys(start,dir,&keys) else {continue;};
+            if Self::sprite_hit(scene,t.square,t.object_index,world_pixel)
+                && !hits.iter().any(|old:&DoorTarget|old.square==t.square&&old.object_index==t.object_index) {
+                hits.push(t);
+            }
+        }
+        (hits.len()==1).then(||hits[0])
+    }
+
+    pub fn request_door_menu_action(&self,scene:&Scene,target:DoorTarget)->Result<DoorTarget,String>{
+        if self.window_action_busy() || self.controller.fence_climb_pending_or_active() || self.controller.rope_pending_or_active(){return Err("player is busy".into());}
+        let start=self.controller.player.current_square.ok_or("no approach square")?;
+        let keys=self.controller.player.inventory.key_ids();
+        if scene.door_in_direction_with_keys(start,target.direction,&keys)?!=Some(target){return Err("door context expired".into());}
+        Ok(target)
+    }
+
     fn sprite_hit(scene:&Scene,square:(i32,i32,i32),index:usize,world_pixel:[f32;2])->bool {
                 let Some(st)=scene.state.as_ref() else {return false;};
                 let Some(obj)=st.get_grid_square(square.0,square.1,square.2).and_then(|s|s.objects.get(index)) else {return false;};
@@ -768,7 +819,7 @@ impl DesktopPlayer {
             opts.push((A::AddSheet,"Add sheet",!self.available_items("Base.Sheet").is_empty() && scene.validate_window_mutation(t,WindowMutation::AddSheet).is_ok()));
         }
         let count=t.barricade.map_or(0,|b|b.num_planks());
-        if count<4 {opts.push((A::Barricade,"Barricade (planks)",!self.available_items("Base.Hammer").is_empty()
+        if count<4 && t.barricade.is_none_or(|b|b.is_wooden()) {opts.push((A::Barricade,"Barricade (planks)",!self.available_items("Base.Hammer").is_empty()
             && !self.available_items("Base.Plank").is_empty() && self.available_items("Base.Nails").len()>=2 && scene.validate_window_mutation(t,WindowMutation::Barricade{plank_health:1000}).is_ok()));}
         if count>0 {opts.push((A::Unbarricade,"Unbarricade",(!self.available_items("Base.Hammer").is_empty() || !self.available_items("Base.Crowbar").is_empty()) && scene.validate_window_mutation(t,WindowMutation::Unbarricade).is_ok()));}
         opts

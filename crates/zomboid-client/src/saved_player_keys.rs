@@ -21,6 +21,12 @@ pub fn load_saved_player_keys(w: &mut World<'_>, root: ContainerId, db: &Path, s
 /// key/ring groups without decoding unrelated clothing or weapon subclasses.
 /// Scripts must use the saved World's dictionary, not newly assigned registry IDs.
 fn selected_container(w: &World<'_>, player: &PlayerData) -> Result<Vec<u8>, String> {
+    inventory_section(w,player,false).map(|(selected,_)|selected)
+}
+
+/// Return the selected strict-codec groups and the exact original inventory
+/// section, including opaque unrelated groups. Neither operation writes a save.
+fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Result<(Vec<u8>,Vec<u8>), String> {
     if player.world_version != 249 { return Err(format!("unsupported saved key world version {}", player.world_version)); }
     let mut b = ByteBuffer::wrap(&player.data);
     if b.get()? == 0 { return Err("player is not serialized".into()); }
@@ -55,7 +61,9 @@ fn selected_container(w: &World<'_>, player: &PlayerData) -> Result<Vec<u8>, Str
         // classes can legitimately be outside its supported factory subset.
         let ring = is_key_ring_script(w.scripts.item(script));
         let key = matches!(w.script_class(script), Ok(ItemType::Key));
-        if ring || key {
+        let ordinary = expanded && matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
+            && !w.scripts.item(script).has_components();
+        if ring || key || ordinary {
             if w.scripts.registry_id(full) != registry || w.scripts.is_obsolete(script) {
                 return Err(format!("invalid saved key registry mapping {full}"));
             }
@@ -70,20 +78,155 @@ fn selected_container(w: &World<'_>, player: &PlayerData) -> Result<Vec<u8>, Str
     out.put_short(i16::try_from(selected.len()).map_err(|_| "too many selected key groups")?);
     for group in selected { out.put_bytes(group); }
     out.put_bytes(&player.data[tail_start..b.position()]);
-    Ok(out.bytes().to_vec())
+    Ok((out.bytes().to_vec(),player.data[start..b.position()].to_vec()))
+}
+
+/// Exact native inventory section export, retaining unsupported groups verbatim.
+/// This exports the original record, not a rewritten live inventory or player blob.
+pub fn export_original_inventory_section(w:&World<'_>,player:&PlayerData)->Result<Vec<u8>,String>{
+    inventory_section(w,player,true).map(|(_,original)|original)
+}
+
+/// Split checked native container framing without interpreting item subclasses.
+fn raw_groups(bytes:&[u8])->Result<(&[u8],Vec<(&[u8],Vec<i32>)>,&[u8]),String>{
+    let mut b=ByteBuffer::wrap(bytes);
+    read_string(&mut b)?; b.get()?;
+    let head=b.position(); let n=b.get_short()?;
+    if n<0{return Err("negative group count".into());}
+    let mut groups=Vec::new();
+    for _ in 0..n {
+        let start=b.position(); let repeat=b.get_int()?; let size=b.get_int()?;
+        if repeat<=0||size<7{return Err("invalid native group".into());}
+        let payload=b.get_bytes(size as usize)?;
+        let mut item=ByteBuffer::wrap(payload); item.get_short()?; item.get()?;
+        let mut ids=vec![item.get_int()?];
+        for _ in 1..repeat {ids.push(b.get_int()?);}
+        groups.push((&bytes[start..b.position()],ids));
+    }
+    let tail=b.position(); b.get()?; b.get_int()?;
+    if b.remaining()!=0{return Err("unexpected container tail".into());}
+    Ok((&bytes[..head],groups,&bytes[tail..]))
+}
+
+/// Java InventoryItem.load calls setCustomName even when its flag is false.
+/// Prove the only byte changes are the original modData update, recursively
+/// adjusting sized ring frames. Never accept an arbitrary second serialization.
+fn canonical_name_bytes(stage:&World<'_>,bytes:&[u8],depth:usize)->Result<Vec<u8>,String>{
+    use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable,LuaValue};
+    if depth>32{return Err("normalization nesting".into());}
+    let (head,groups,tail)=raw_groups(bytes)?;
+    let mut out=ByteBufferWriter::new();out.put_bytes(head);out.put_short(groups.len() as i16);
+    for (group,ids) in groups {
+        let mut g=ByteBuffer::wrap(group);let repeat=g.get_int()?;let size=g.get_int()?;
+        let payload=g.get_bytes(size as usize)?;
+        let id=stage.items.iter().position(|i|i.id==ids[0]).ok_or("missing normalization item")?;
+        let item=&stage.items[id];
+        let mut b=ByteBuffer::wrap(payload);b.get_short()?;b.get()?;b.get_int()?;
+        let flags=b.get()? as u8;
+        if flags&8!=0||flags&130!=0{return Err("unsupported normalization header".into());}
+        if flags&1!=0{b.get_int()?;}if flags&4!=0{b.get()?;}if flags&16!=0{b.get_bytes(4)?;}if flags&32!=0{b.get_float()?;}
+        let bits_at=b.position();
+        let mut prefix=ByteBufferWriter::new();prefix.put_bytes(&payload[..bits_at]);
+        if flags&64!=0 {
+            let bits=b.get_int()?;
+            let table_at=b.position();
+            let mut table=if bits&1!=0{KahluaTable::load(&mut b,249)?}else{KahluaTable::default()};
+            // Reject normalization of unrelated table bytes, including duplicate
+            // keys, noncanonical encodings and malformed counts.
+            if bits&1!=0 {let mut check=ByteBufferWriter::new();table.save(&mut check);if check.bytes()!=&payload[table_at..b.position()]{return Err("noncanonical original modData".into());}}
+            let key=LuaValue::String("customName".into());
+            let name=item.mod_data.as_ref().and_then(|t|t.rawget(&key)).ok_or("missing loaded customName")?;
+            if !matches!(name,LuaValue::String(_)){return Err("invalid loaded customName".into());}
+            table.rawset(key,name.clone());prefix.put_int(bits|1);table.save(&mut prefix);
+        }
+        let rest=b.position();
+        if let Kind::KeyRing{container:Some(inner),..}=item.kind {
+            // The actual subclass ends in its native container. Its canonical
+            // length identifies the exact base+ring header boundary.
+            let mut saved=ByteBufferWriter::new();stage.save_item(id,&mut saved)?;
+            let mut nested=ByteBufferWriter::new();stage.container_save(inner,&mut nested)?;
+            let boundary=saved.bytes().len().checked_sub(nested.bytes().len()).ok_or("ring boundary")?;
+            let untouched=boundary.checked_sub(prefix.bytes().len()).ok_or("ring prefix")?;
+            let at=rest.checked_add(untouched).filter(|&n|n<=payload.len()).ok_or("ring payload boundary")?;
+            prefix.put_bytes(&payload[rest..at]);
+            prefix.put_bytes(&canonical_name_bytes(stage,&payload[at..],depth+1)?);
+        }else{prefix.put_bytes(&payload[rest..]);}
+        out.put_int(repeat);out.put_int(i32::try_from(prefix.bytes().len()).map_err(|_|"normalized item size")?);
+        out.put_bytes(prefix.bytes());out.put_bytes(g.get_bytes(g.remaining())?);
+    }
+    out.put_bytes(tail);Ok(out.bytes().to_vec())
+}
+
+/// Export only the inventory section, not the complete player blob (equipment
+/// indices after this section would otherwise become stale). Requires the
+/// original expanded subset to pass the same exact admission as import.
+/// Opaque groups remain byte-identical, with original top-level IDs reserved.
+pub fn export_mutated_inventory_section(w:&World<'_>,root:ContainerId,player:&PlayerData)->Result<Vec<u8>,String>{
+    let (selected,original)=inventory_section(w,player,true)?;
+    let mut admitted=World::new(w.scripts,w.sandbox.clone(),f64::from(w.equipped_multiplier),0);
+    admitted.game_time=w.game_time.clone();
+    let ar=admitted.new_container("none",50);
+    import_selected(&mut admitted,ar,player,&selected,true)?;
+    let (_,selected_groups,_)=raw_groups(&selected)?;
+    let (head,original_groups,tail)=raw_groups(&original)?;
+    let selected_ids:HashSet<_>=selected_groups.iter().flat_map(|(_,ids)|ids.iter().copied()).collect();
+    let mut opaque=Vec::new(); let mut reserved=HashSet::new();
+    for (group,ids) in original_groups {
+        if ids.iter().all(|id|selected_ids.contains(id)){continue;}
+        if ids.iter().any(|id|selected_ids.contains(id)){return Err("mixed original group identity".into());}
+        for id in ids {if !reserved.insert(id){return Err("duplicate opaque ID".into());}}
+        opaque.push(group);
+    }
+    // Unknown nested IDs cannot be enumerated safely. Reserve all IDs from
+    // the exact restored subset and allow only those in the exported tree.
+    let known:HashSet<_>=admitted.items.iter().map(|i|i.id).collect();
+    let mut seen=HashSet::new(); let mut containers=HashSet::new(); let mut todo=vec![root];
+    while let Some(c)=todo.pop(){
+        if !containers.insert(c){return Err("cyclic or shared inventory".into());}
+        for &id in &w.containers.get(c).ok_or("missing export container")?.items {
+            let item=w.items.get(id).ok_or("missing export item")?;
+            if item.container!=Some(c)||!seen.insert(item.id)||reserved.contains(&item.id){return Err("invalid or conflicting export identity".into());}
+            if !opaque.is_empty()&&!known.contains(&item.id){return Err("new ID cannot be checked against opaque descendants".into());}
+            if let Kind::KeyRing{container:Some(inner),..}=item.kind{todo.push(inner);}
+        }
+    }
+    let mut native=ByteBufferWriter::new(); w.container_save(root,&mut native)?;
+    let mut checked=World::new(w.scripts,w.sandbox.clone(),f64::from(w.equipped_multiplier),0);
+    checked.game_time=w.game_time.clone(); let cr=checked.new_container("none",50);
+    import_selected(&mut checked,cr,player,native.bytes(),true)?;
+    let (_,live_groups,_)=raw_groups(native.bytes())?;
+    let mut out=ByteBufferWriter::new();out.put_bytes(head);
+    out.put_short(i16::try_from(live_groups.len()+opaque.len()).map_err(|_|"too many export groups")?);
+    for (g,_) in live_groups{out.put_bytes(g);}
+    for g in opaque{out.put_bytes(g);}
+    out.put_bytes(tail);Ok(out.bytes().to_vec())
+}
+
+pub fn load_saved_player_inventory(w:&mut World<'_>,root:ContainerId,db:&Path,sql_id:i32)->Result<usize,String>{
+    let row=player_db::load_local_players(db)?.into_iter().find(|p|p.sql_id==sql_id).ok_or_else(||format!("missing saved local player {sql_id}"))?;
+    import_saved_player_inventory(w,root,&row)
+}
+
+pub fn import_saved_player_inventory(w:&mut World<'_>,root:ContainerId,player:&PlayerData)->Result<usize,String>{
+    let (bytes,_)=inventory_section(w,player,true)?;
+    import_selected(w,root,player,&bytes,true)
 }
 
 /// Restore selected objects atomically, preserving arena ownership and Java
 /// item IDs (including compressed additional IDs). No new keys are fabricated.
 pub fn import_saved_player_keys(w: &mut World<'_>, root: ContainerId, player: &PlayerData) -> Result<usize, String> {
+    let bytes = selected_container(w, player)?;
+    import_selected(w,root,player,&bytes,false)
+}
+
+fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[u8],expanded:bool)->Result<usize,String>{
     if player.is_dead { return Err("cannot restore keys of dead player".into()); }
     if root >= w.containers.len() { return Err("missing player inventory root".into()); }
-    let bytes = selected_container(w, player)?;
     let mut stage = World::new(w.scripts, w.sandbox.clone(), f64::from(w.equipped_multiplier), 0);
     stage.rand = RandAbstract::new(w.rand.rand.clone());
     stage.game_time = w.game_time.clone();
     let src = stage.new_container("none", 50);
-    let mut b = ByteBuffer::wrap(&bytes);
+    let mut b = ByteBuffer::wrap(bytes);
     let loaded = stage.container_load_strict_keys(src, &mut b, player.world_version)?;
     if b.remaining() != 0 || loaded.iter().any(Option::is_none) { return Err("incomplete saved key load".into()); }
     let mut ids: HashSet<i32> = w.items.iter().map(|i| i.id).collect();
@@ -103,12 +246,20 @@ pub fn import_saved_player_keys(w: &mut World<'_>, root: ContainerId, player: &P
                 // Real normal keychain accessories (e.g. Base.P38) are
                 // complete runtime objects and keep their native item IDs.
                 Kind::Combo if c != src && stage.has_tag(id,"base:fitskeyring") => {},
+                Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && c==src => {},
                 _ => return Err(format!("unsupported saved ring content {}", item.full_type)),
             }
         }
     }
     if seen_items.len() != stage.items.len() || seen_containers.len() != stage.containers.len() {
         return Err("orphan saved ring state".into());
+    }
+    // Exact native roundtrip is the admission boundary for the expanded
+    // path; reject any codec that consumed bytes but normalized/lost state.
+    if expanded {
+        let mut native=ByteBufferWriter::new();
+        stage.container_save(src,&mut native)?;
+        if native.bytes()!=bytes && native.bytes()!=canonical_name_bytes(&stage,bytes,0)?.as_slice() {return Err("selected native inventory does not roundtrip except original customName normalization".into());}
     }
     let count = stage.items.len();
     let item_offset = w.items.len();
@@ -139,6 +290,66 @@ mod tests {
         inventory::runtime::Scripts, sandbox_options::SandboxOptions,
         scripting::script_manager::ScriptManager,
     }};
+
+    #[test]
+    #[ignore = "requires original mixed SavedPlayerFixtureProbe output and PZ_ROOT"]
+    fn original_mixed_player_inventory_export() {
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let save=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture-mixed/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(save.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap(); let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let db=save.join("fixture_players.db");let before=std::fs::read(&db).unwrap();
+        let player=player_db::load_local_players(&db).unwrap().into_iter().find(|p|p.sql_id==1).unwrap();
+        assert_eq!(player.data,std::fs::read(save.join("fixture_player.bin")).unwrap());
+        let mut w=World::new(&scripts,SandboxOptions::default(),1.,99);let root=w.new_container("none",50);
+        assert_eq!(load_saved_player_inventory(&mut w,root,&db,1).unwrap(),6);
+        assert_eq!(w.items.iter().map(|i|i.id).collect::<HashSet<_>>(),HashSet::from([1111,2222,3333,4444,4445,4446]));
+        let ring=w.items.iter().find(|i|i.id==2222).unwrap();let Kind::KeyRing{container:Some(inner),..}=ring.kind else{panic!("missing ring");};
+        assert!(w.containers[inner].items.iter().any(|&i|w.items[i].id==3333&&w.items[i].container==Some(inner)));
+        let original=export_original_inventory_section(&w,&player).unwrap();
+        assert_eq!(original,std::fs::read(save.join("fixture_inventory.bin")).unwrap());
+        let canonical=std::fs::read(save.join("fixture_inventory_resaved.bin")).unwrap();
+        assert_eq!(export_mutated_inventory_section(&w,root,&player).unwrap(),canonical);
+        let k=w.items.iter_mut().find(|i|i.id==1111).unwrap();let Kind::Key{ref mut key_id,..}=k.kind else{panic!("missing key");}; *key_id=7349;
+        let changed=export_mutated_inventory_section(&w,root,&player).unwrap();assert_ne!(changed,original);
+        let mut restored=World::new(&scripts,SandboxOptions::default(),1.,99);let r=restored.new_container("none",50);
+        import_selected(&mut restored,r,&player,&changed,true).unwrap();
+        assert!(restored.items.iter().any(|i|i.id==1111&&matches!(i.kind,Kind::Key{key_id:7349,..})));
+        assert_eq!(std::fs::read(&db).unwrap(),before);
+    }
+
+    #[test]
+    #[ignore = "requires original SavedPlayerFixtureProbe output and PZ_ROOT"]
+    fn original_headless_player_record() {
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let game = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let save = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture/Saves/Multiplayer/oracle");
+        let dictionary = DictionaryData::load_from_byte_buffer(&std::fs::read(save.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager = ScriptManager::load(&game).unwrap();
+        let scripts = Scripts::from_dictionary(&manager, &dictionary);
+        let mut w = World::new(&scripts, SandboxOptions::default(), 1., 99);
+        let root = w.new_container("none", 50);
+        let raw = std::fs::read(save.join("fixture_inventory.bin")).unwrap();
+        let mut b = ByteBuffer::wrap(&raw);
+        w.container_load_strict_keys(root, &mut b, 249).unwrap();
+        assert_eq!(b.remaining(), 0);
+        assert!(w.items.iter().any(|i| i.id == 1111 && matches!(i.kind, Kind::Key { key_id:7341,.. })));
+        let mut out = ByteBufferWriter::new();
+        w.container_save(root, &mut out).unwrap();
+        assert_eq!(out.bytes(), canonical_name_bytes(&w,&raw,0).unwrap().as_slice(), "original native inventory canonical roundtrip");
+        let player = PlayerData { sql_id:1, name:None, x:8280., y:11670., z:0., world_version:249, is_dead:false,
+            data:std::fs::read(save.join("fixture_player.bin")).unwrap() };
+        assert_eq!(export_original_inventory_section(&w,&player).unwrap(),raw);
+        let mut restored = World::new(&scripts,SandboxOptions::default(),1.,99);
+        let root = restored.new_container("none",50);
+        assert_eq!(import_saved_player_keys(&mut restored,root,&player).unwrap(),1);
+        assert!(restored.items.iter().any(|i| i.id==1111 && matches!(i.kind,Kind::Key{key_id:7341,..})));
+        let mut expanded = World::new(&scripts,SandboxOptions::default(),1.,99);
+        let root = expanded.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut expanded,root,&player).unwrap(),1);
+        assert_eq!(expanded.items[0].id,1111);
+    }
 
     // Native prefix from IsoMovingObject.save, SurvivorDesc.save and
     // HumanVisual.save. Only the inventory prefix is consumed by this module.

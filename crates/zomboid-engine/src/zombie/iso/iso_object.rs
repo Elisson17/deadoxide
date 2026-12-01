@@ -71,6 +71,13 @@ pub struct IsoThumpable {
     pub build_materials: Option<KahluaTable>,
 }
 
+impl IsoThumpable {
+    /// IsoThumpable.isLockedToCharacter: container admission, not ToggleDoorActual.
+    pub fn is_locked_to_character(&self, keys:&[i32])->bool {
+        self.locked_by_code>0 || (self.locked_by_padlock && (self.key_id == -1 || !keys.contains(&self.key_id)))
+    }
+}
+
 impl Default for IsoThumpable {
     fn default() -> Self {
         Self {
@@ -146,15 +153,35 @@ impl Default for IsoWindow {
     }
 }
 
-/// Ordinary wooden barricade; metal variants remain outside the runtime scope.
+/// Native IsoBarricade: independent plank, sheet-metal and bar health.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoBarricade {
     pub direction: super::iso_directions::IsoDirections,
     pub plank_health: [i32;4],
+    pub metal_health: i32,
+    pub metal_bar_health: i32,
 }
 
 impl IsoBarricade {
     pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
+    pub fn is_wooden(&self)->bool { self.metal_health<=0 && self.metal_bar_health<=0 }
+    pub fn blocks_vision(&self)->bool { self.metal_health>0 || self.num_planks()>2 }
+    /// IsoBarricade.chooseSprite, including the original metal damage threshold.
+    pub fn sprite_name(&self)->Option<String> {
+        use super::iso_directions::IsoDirections as D;
+        let dir=self.direction;
+        if !dir.is_cardinal(){return None;}
+        if self.metal_health>0 {
+            let base=match dir{D::W=>24,D::N=>25,D::E=>28,D::S=>29,_=>unreachable!()};
+            Some(format!("constructedobjects_01_{}",base+if self.metal_health<=2500{2}else{0}))
+        } else if self.metal_bar_health>0 {
+            Some(format!("constructedobjects_01_{}",match dir{D::W=>55,D::N=>53,D::E=>52,D::S=>54,_=>unreachable!()}))
+        } else if self.num_planks()>0 {
+            let base=match dir{D::W=>8,D::N=>9,D::E=>0,D::S=>1,_=>unreachable!()};
+            Some(format!("carpentry_01_{}",base+(self.num_planks()-1)*2))
+        }else{None}
+    }
+
 }
 
 /// zombie.iso.objects.IsoCurtain
