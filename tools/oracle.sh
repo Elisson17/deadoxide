@@ -381,13 +381,17 @@ sel zombieclimb && server_case zombieclimb ZombieAiProbe \
 # (`see=1`): the squares are visible, the zombie has seen its target for a second before every tick, the weather is
 # fixed, the player's emitter is the game's dummy one; `hurt=` sets the body parts' health, `corpse=` lays the corpse
 # there with a count of other zombies on its list (they are not ticked) and ends the wait before the corpse search.
-# After a hit the outfit generator's position is not compared (the blood on the zombie's clothing is not ported).
+# After a hit the outfit generator's position is compared too: the zombie's blood (BloodClothingType.addBlood) and a
+# slashing weapon's damage texture (DamageModelDefinitions.OnHitZombie) draw from it.
 sel zombieattack && server_case zombieattack ZombieAiProbe \
   "zai:360:600:0.6:0:force:see=1" \
   "zai:361:900:-0.6:0:force:see=1" \
   "zai:362:900:0:0.6:force:see=1" \
   "zai:360:600:0.6:0:force:see=1:hurt=40" \
   "zai:301:3600:3.0:0:hit20@Base.BaseballBat@1.0@ck:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.Axe@1.0:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.HuntingKnife@1.0:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.LeadPipe@1.0:see=1" \
   "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1" \
   "zai:367:600:3.0:0:none:see=1:corpse=8280.5,11671.1,2" \
   "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1,3" \

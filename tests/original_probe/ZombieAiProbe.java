@@ -419,9 +419,8 @@ public class ZombieAiProbe {
                 }
             }
         }
-        // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a
-        // hit: the blood a hit puts on the zombie's clothing draws from it and is not ported
-        if (see && hitTicks.isEmpty()) out.println("OUTFIT " + OutfitRNG.Next(1000000));
+        // where the outfit generator stands (the blood draws on the player and on the zombie)
+        if (see) out.println("OUTFIT " + OutfitRNG.Next(1000000));
         out.println("END " + spec + " draws=" + ActionContextProbe.g(RandStandard.INSTANCE, "id"));
         cell.getObjectList().remove(z);
         // the corpse (an `IsoDeadBody` on a square's static moving objects, counted by `CorpseCount`) goes with the scenario
@@ -593,6 +592,10 @@ public class ZombieAiProbe {
             + " dead=" + (pl.isDead() ? 1 : 0) + " react=" + pl.getHitReaction() + " blood=");
         for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
             sb.append(' ').append(Math.round(pl.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
+        }
+        sb.append(" zblood");
+        for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
+            sb.append(' ').append(Math.round(z.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
         }
         sb.append(" stats");
         for (zombie.characters.CharacterStat st : zombie.characters.CharacterStat.ORDERED_STATS) sb.append(' ').append(BodyProbe.f(pl.getStats().get(st)));

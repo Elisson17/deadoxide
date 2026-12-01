@@ -10779,6 +10779,10 @@ fn player_state_line(
     for b in c.blood {
         let _ = write!(line, " {b}");
     }
+    line.push_str(" zblood");
+    for b in z.character.human_visual.blood {
+        let _ = write!(line, " {}", b as u8);
+    }
     line.push_str(" stats");
     for st in ALL_STATS {
         let _ = write!(line, " {}", hx(c.body.stats.get(st)));
@@ -11080,6 +11084,61 @@ fn zombie_square_matrices(sb: &mut String, chunks: &[IsoChunk]) {
 }
 
 /// The `zombieai` case: `ZombieAiProbe`'s scenarios `zai:<seed>:<ticks>:<dx>:<dy>:<force|none>`, run by the port.
+/// The clothing items of the `ZedDmg_*` damage textures of `DamageModelDefinitions`.
+fn damage_assets_of(
+    root: &Path,
+    scenarios: &[String],
+) -> Result<
+    std::collections::HashMap<
+        String,
+        zomboid_engine::zombie::characters::iso_zombie_hit::DamageAsset,
+    >,
+    String,
+> {
+    use zomboid_engine::zombie::characters::iso_zombie_hit::DamageAsset;
+    use zomboid_engine::zombie::core::skinnedmodel::population::outfit_manager::OutfitManager;
+    use zomboid_engine::zombie::file_guid_table::FileGuidTable;
+    let mut out = std::collections::HashMap::new();
+    if scenarios.is_empty() {
+        return Ok(out);
+    }
+    let t = FileGuidTable::load_game(root)?;
+    let mut om = OutfitManager::init(root)?.ok_or("no media/clothing/clothing.xml")?;
+    for name in [
+        "ZedDmg_BELLY_Slash",
+        "ZedDmg_BELLY_Skin",
+        "ZedDmg_CHEST_Slash",
+        "ZedDmg_HEAD_Slash",
+        "ZedDmg_HEAD_Skin",
+    ] {
+        let want = format!("media/clothing/clothingItems/{name}.xml");
+        let guid = t
+            .files
+            .iter()
+            .find(|p| p.path.as_deref() == Some(want.as_str()))
+            .and_then(|p| p.guid.clone())
+            .ok_or_else(|| format!("no guid for {want}"))?;
+        let ci = om
+            .get_clothing_item(&guid, &t, root)
+            .ok_or_else(|| format!("no clothing item {name}"))?;
+        out.insert(
+            name.to_string(),
+            DamageAsset {
+                name: ci.mame.clone().unwrap_or_default(),
+                base_textures: ci.base_textures.len(),
+                texture_choices: ci.texture_choices.len(),
+                allow_random_hue: ci.allow_random_hue,
+                allow_random_tint: ci.allow_random_tint,
+                decal_group: ci
+                    .decal_group
+                    .as_deref()
+                    .is_some_and(|d| !d.trim().is_empty()),
+            },
+        );
+    }
+    Ok(out)
+}
+
 pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let mut sb = String::new();
     // the files are read once; every scenario gets its own copies of the mutable parts
@@ -11107,6 +11166,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
         None
     };
     // `ZomboidGlobals`, only when a scenario has a player whose body a bite damages
+    let damage_assets = std::rc::Rc::new(damage_assets_of(root, scenarios)?);
     let globals = if scenarios.iter().any(|s| s.contains(":see=")) {
         Some(zomboid_globals(root)?)
     } else {
@@ -11133,6 +11193,7 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
                 scripts.as_ref(),
                 &bent_fence_tiles,
                 globals.as_ref(),
+                &damage_assets,
             )?;
         }
     }
@@ -11182,6 +11243,12 @@ fn zombie_ai_scenario(
     scripts: Option<&zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
     bent_fence_tiles: &std::rc::Rc<std::collections::HashSet<String>>,
     globals: Option<&zomboid_engine::zombie::zomboid_globals::ZomboidGlobals>,
+    damage_assets: &std::rc::Rc<
+        std::collections::HashMap<
+            String,
+            zomboid_engine::zombie::characters::iso_zombie_hit::DamageAsset,
+        >,
+    >,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
@@ -11406,6 +11473,7 @@ fn zombie_ai_scenario(
         bodies: bodies.clone(),
         could_see: see,
         sound_disabled: false,
+        damage_assets: damage_assets.clone(),
         clothing_degradation: sandbox
             .get_int("ClothingDegradation")
             .ok_or("zombieai: the sandbox has no ClothingDegradation")?,
@@ -11687,9 +11755,8 @@ fn zombie_ai_scenario(
             }
         }
     }
-    // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a hit:
-    // the blood a hit puts on the zombie's clothing draws from it and is not ported
-    if see && hit_ticks.is_empty() {
+    // where the outfit generator stands (the blood draws on the player and on the zombie)
+    if see {
         let _ = writeln!(sb, "OUTFIT {}", world.outfit_rng.next(1_000_000));
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());

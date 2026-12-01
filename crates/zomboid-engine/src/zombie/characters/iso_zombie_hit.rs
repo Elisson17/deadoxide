@@ -42,6 +42,20 @@ const BODY_PART_TORSO_LOWER: i32 = 7;
 const BLOOD_UPPER_ARM_L: i32 = 4;
 const BLOOD_GROIN: i32 = 10;
 
+/// What `ClothingItemReference.randomize` reads of a damage texture's clothing item (the file
+/// `media/clothing/clothingItems/<name>.xml`): which draws it makes.
+#[derive(Clone, Debug)]
+pub struct DamageAsset {
+    /// `ClothingItem.mame`, the file's name
+    pub name: String,
+    pub base_textures: usize,
+    pub texture_choices: usize,
+    pub allow_random_hue: bool,
+    pub allow_random_tint: bool,
+    /// a decal group is named
+    pub decal_group: bool,
+}
+
 /// zombie.inventory.types.HandWeapon, the fields the hit chain reads, made from the item script
 /// (`Item.InstanceItem`'s weapon branch, `HandWeapon.setScriptItem`).
 #[derive(Clone, Debug)]
@@ -65,6 +79,10 @@ pub struct HitWeapon {
     /// `hitAngleMod`, radians
     pub hit_angle_mod: f32,
     pub two_hand_weapon: bool,
+    /// `getDamageCategory()`: the script's `DamageCategory` ("Slash", "Blunt" ...), which `DamageModelDefinitions` reads
+    pub damage_category: Option<String>,
+    /// `isDamageMakeHole()`
+    pub damage_make_hole: bool,
     /// The size of the `WeaponSpritesByIndex` list, else the larger of the `StaticModelsByIndex` and
     /// `WorldStaticModelsByIndex` lists (`InventoryItem.synchWithVisual` picks `modelIndex = Rand.Next(size)`).
     pub model_index_count: Option<i32>,
@@ -138,19 +156,30 @@ impl HitWeapon {
             // `(float) Math.toRadians(hitAngleMod)`
             hit_angle_mod: f64::from(f("hitAngleMod")?).to_radians() as f32,
             two_hand_weapon: b("twoHandWeapon")?,
+            damage_category: match item.get("damageCategory") {
+                Some(Value::Str(Some(s))) => Some(s.clone()),
+                _ => None,
+            },
+            damage_make_hole: b("damageMakeHole")?,
             model_index_count,
         })
     }
 
     /// InventoryItemFactory.CreateItem(type) -> Item.InstanceItem: the random draws of making the item. The outfit
-    /// seed `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `synchWithVisual`'s `modelIndex = Rand.Next(size)`
+    /// seed `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))` (put back afterwards), then `synchWithVisual`'s `modelIndex = Rand.Next(size)`
     /// when the script lists weapon sprites or static models by index, then `item.id = Rand.Next(2146250223)`. (The
     /// item configurator and `initialiseItem` draw nothing for the weapons measured.)
     pub fn create_item_draws(&self, world: &mut ZombieWorld) {
-        let _ = world.rand.next(i32::MAX);
+        // `seed = OutfitRNG.getSeed(); OutfitRNG.setSeed(Rand.Next(MAX)); item.synchWithVisual(); OutfitRNG.setSeed(seed)`:
+        // `LocationRNG.getSeed` is the seeding state (not the generator's position), so the outfit generator restarts
+        // from the seed it had, 2 splitmix steps on
+        let seed = world.outfit_rng.get_seed();
+        let outfit_seed = world.rand.next(i32::MAX);
+        world.outfit_rng.set_seed(i64::from(outfit_seed));
         if let Some(n) = self.model_index_count {
             let _ = world.rand.next(n);
         }
+        world.outfit_rng.set_seed(seed);
         let _ = world.rand.next(2146250223);
     }
 
@@ -257,8 +286,7 @@ impl IsoZombie {
         if rd.world.player.critical_hit && world.rand.next_bool(3) {
             body_part = BODY_PART_HEAD;
         }
-        // LuaEventManager.triggerEvent("OnHitZombie", ...): DamageModelDefinitions.OnHitZombie (visual damage
-        // textures; no draw measured)
+        self.on_hit_zombie(world, rd, weapon, body_part)?;
         self.sp.last_hit_part = body_part;
         let damage = self.hit_character(world, rd, weapon, damage_split, modifiers)?;
         self.time_since_seen_flesh = 0.0;
@@ -281,6 +309,95 @@ impl IsoZombie {
             self.change_state(ZombieState::StaggerBack, world, rd)?;
         }
         Ok(damage)
+    }
+
+    /// LuaEventManager.triggerEvent("OnHitZombie", zombie, wielder, bodyPart, weapon): the game's one handler,
+    /// `DamageModelDefinitions.OnHitZombie` (media/lua/shared/Definitions/DamageModelDefinitions.lua). Its table has
+    /// one row for every body part a melee hit picks (torso, head) and critical state, all for the damage category
+    /// "Slash", so a slashing weapon always has exactly one texture to put on the zombie (`ZombRand(1, 2)` is the Lua
+    /// generator `RandLua`, whose position the port does not track: UNKNOWN, not read anywhere). The texture is a
+    /// body visual drawn with `ClothingItemReference.randomize` (the `OutfitRNG` probability, hue, tint, base texture,
+    /// texture choice and decal draws of its clothing item) and, for a weapon that makes holes, three holes.
+    fn on_hit_zombie(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        weapon: &HitWeapon,
+        body_part: i32,
+    ) -> Result<(), String> {
+        // DamageModelDefinitions.addDefinition(texture, bodyPart, {"Slash"}, criticalHit)
+        const DEFINITIONS: [(&str, i32, bool); 6] = [
+            ("ZedDmg_BELLY_Slash", BODY_PART_TORSO_LOWER, false),
+            ("ZedDmg_BELLY_Skin", BODY_PART_TORSO_LOWER, true),
+            ("ZedDmg_CHEST_Slash", BODY_PART_TORSO_UPPER, false),
+            ("ZedDmg_BELLY_Skin", BODY_PART_TORSO_UPPER, true),
+            ("ZedDmg_HEAD_Slash", BODY_PART_HEAD, false),
+            ("ZedDmg_HEAD_Skin", BODY_PART_HEAD, true),
+        ];
+        if weapon.damage_category.as_deref() != Some("Slash") {
+            return Ok(());
+        }
+        let crit = rd.world.player.critical_hit;
+        // checkCrit: a row with `criticalHit` needs a critical hit, one without needs none
+        let mut possible = DEFINITIONS
+            .iter()
+            .filter(|(_, part, row_crit)| *part == body_part && *row_crit == crit);
+        let Some((texture, _, _)) = possible.next() else {
+            return Ok(());
+        };
+        if possible.next().is_some() {
+            return Err(
+                "OnHitZombie: more than one damage texture (ZombRand is not tracked)".into(),
+            );
+        }
+        // IsoGameCharacter.addVisualDamage -> addBodyVisualFromItemType("Base." + texture)
+        let asset = rd
+            .world
+            .damage_assets
+            .get(*texture)
+            .ok_or_else(|| format!("OnHitZombie: the clothing item {texture} is not loaded"))?;
+        // ClothingItemReference.randomize: `active = OutfitRNG.Next(0, 1) <= probability`, the hue and tint, the
+        // picked base texture and texture choice, the decal
+        let _ = world.outfit_rng.next_float(0.0, 1.0);
+        if asset.allow_random_hue || asset.allow_random_tint || asset.decal_group {
+            return Err(format!(
+                "OnHitZombie: the clothing item {texture} has a random hue, tint or decal (not ported)"
+            ));
+        }
+        let base_texture = world
+            .outfit_rng
+            .pick_random_index(asset.base_textures)
+            .map_or(-1, |i| i as i32);
+        let texture_choice = world
+            .outfit_rng
+            .pick_random_index(asset.texture_choices)
+            .map_or(-1, |i| i as i32);
+        // isDuplicateBodyVisual: the same clothing item, texture choice and base texture
+        let visuals = &mut self.character.human_visual.body_visuals;
+        let duplicate = visuals.iter().any(|v| {
+            v.clothing_item_name == asset.name
+                && v.texture_choice == texture_choice
+                && v.base_texture == base_texture
+        });
+        if !duplicate {
+            visuals.push(
+                crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual {
+                    full_type: format!("Base.{texture}"),
+                    clothing_item_name: asset.name.clone(),
+                    base_texture,
+                    texture_choice,
+                    ..Default::default()
+                },
+            );
+        }
+        // `weapon:isDamageMakeHole()`: three `addHole(BloodBodyPartType.FromIndex(BodyPartType.ToIndex(part)))`: with
+        // nothing worn the hole goes on the HumanVisual (`setHole`: -1)
+        if weapon.damage_make_hole {
+            for _ in 0..3 {
+                self.character.human_visual.holes[body_part as usize] = -1;
+            }
+        }
+        Ok(())
     }
 
     /// `IsoZombie.Hit` with the single-player world's read view made as `tick_sp` makes it.
@@ -513,8 +630,18 @@ impl IsoZombie {
         self.calculate_shot_direction(world);
         // applyBlood with HitReaction.NONE: the default branch
         // (a blunt weapon and any weapon that is not unarmed draw the same random body part)
+        // (`addBlood(part, false, !blunt, true)`: a blunt weapon splashes, any other bites)
         if weapon.is_of_category("blunt") || !weapon.is_of_category("unarmed") {
-            let _part = world.rand.next_range(BLOOD_UPPER_ARM_L, BLOOD_GROIN);
+            let part = world.rand.next_range(BLOOD_UPPER_ARM_L, BLOOD_GROIN);
+            let blunt = weapon.is_of_category("blunt");
+            self.add_blood(
+                &mut world.outfit_rng,
+                rd.world.clothing_degradation,
+                Some(part as usize),
+                false,
+                !blunt,
+                true,
+            );
         }
         // `target instanceof IsoZombie && getEatBodyTarget() != null`: a zombie that is hit while it eats is not ported
         // (the hit scenarios have no corpse)

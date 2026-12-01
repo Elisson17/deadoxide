@@ -12,6 +12,7 @@ use super::iso_zombie_sp::{SpRead, Sq};
 use crate::java::Random;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::iso::vector2::Vector2;
 
 /// `IsoZombie.eatBodyTarget`: the player, or one of the scenario's corpses (`SinglePlayerWorld.bodies`).
@@ -355,7 +356,14 @@ impl IsoZombie {
             world.rand.next_float(-0.2, 0.2);
             make_giblets(world);
             if world.rand.next(4) == 0 {
-                self.zombie_add_blood(world, rd);
+                self.add_blood(
+                    &mut world.outfit_rng,
+                    rd.world.clothing_degradation,
+                    None,
+                    true,
+                    false,
+                    false,
+                );
             }
         }
         Ok(())
@@ -370,23 +378,54 @@ impl IsoZombie {
         }
     }
 
-    /// IsoGameCharacter.addBlood(null, true, false, false) of a naked zombie: thirteen splashes (five scratched, eight
-    /// more for a zombie), each on a drawn part of its `HumanVisual` with `BloodClothingType.addBlood`'s intensity.
-    fn zombie_add_blood(&mut self, world: &mut ZombieWorld, rd: &SpRead) {
-        for _ in 0..13 {
-            // BloodBodyPartType.MAX is 18
-            world.outfit_rng.next_range(0, 18);
-            match rd.world.clothing_degradation {
+    /// IsoGameCharacter.addBlood(part, scratched, bitten, allLayers) of a zombie that wears and holds nothing (the
+    /// zombies of this port are made bare): `nbr` splashes (1; 20 bitten; 5 scratched; 8 more for a zombie), each on the
+    /// given part or on a drawn one, through `BloodClothingType.addBlood`: the intensity draw of the sandbox's
+    /// `ClothingDegradation`, 0.05 on the `HumanVisual`'s part and, for `allLayers`, `OutfitRNG.NextBool` of what is
+    /// left to fill (the loop over the worn items is empty).
+    pub(crate) fn add_blood(
+        &mut self,
+        outfit: &mut OutfitRng,
+        clothing_degradation: i32,
+        part: Option<usize>,
+        scratched: bool,
+        bitten: bool,
+        all_layers: bool,
+    ) {
+        let mut nbr = 1;
+        if bitten {
+            nbr = 20;
+        }
+        if scratched {
+            nbr = 5;
+        }
+        nbr += 8;
+        for _ in 0..nbr {
+            let p = match part {
+                Some(p) => p,
+                // BloodBodyPartType.MAX is 18; the part is drawn again for every splash
+                None => outfit.next_range(0, 18) as usize,
+            };
+            match clothing_degradation {
                 2 => {
-                    world.outfit_rng.next_float(0.001, 0.01);
+                    outfit.next_float(0.001, 0.01);
                 }
                 3 => {
-                    world.outfit_rng.next_float(0.05, 0.1);
+                    outfit.next_float(0.05, 0.1);
                 }
                 4 => {
-                    world.outfit_rng.next_float(0.01, 0.05);
+                    outfit.next_float(0.01, 0.05);
                 }
                 _ => {}
+            }
+            let visual = &mut self.character.human_visual;
+            let current = visual.get_blood(p);
+            visual.set_blood(p, current + 0.05f32);
+            if all_layers {
+                let now = visual.get_blood(p);
+                if outfit.next_bool(((now * 100.0f32) as i32 - 100).abs()) {
+                    continue;
+                }
             }
         }
     }
