@@ -293,7 +293,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.skinnedmodel.population.OutfitManager | 7 / 29 | crates/zomboid-engine/src/zombie/core/skinnedmodel/population/outfit_manager.rs |
 | zombie.core.skinnedmodel.population.OutfitRNG | 6 / 6 | crates/zomboid-engine/src/zombie/core/skinnedmodel/population/outfit_rng.rs |
 | zombie.core.skinnedmodel.visual.HumanVisual | 4 / 66 | crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/human_visual.rs |
-| zombie.core.skinnedmodel.visual.ItemVisual | 1 / 57 | crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs |
+| zombie.core.skinnedmodel.visual.ItemVisual | 1 / 57 | crates/zomboid-engine/src/zombie/core/skinnedmodel/visual/item_visual.rs, crates/zomboid-engine/src/zombie/inventory/runtime/visual.rs |
 | zombie.core.stash.StashBuilding | 0 / 2 | crates/zomboid-engine/src/zombie/core/stash/stash_system.rs |
 | zombie.core.stash.StashSystem | 1 / 19 | crates/zomboid-engine/src/zombie/core/stash/stash_system.rs, crates/zomboid-engine/src/zombie/inventory/item_picker_roll.rs |
 | zombie.core.textures.ColorInfo | 5 / 16 | crates/zomboid-engine/src/zombie/core/textures/color_info.rs |
@@ -358,7 +358,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.inventory.types.DrainableComboItem | 0 / 49 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.inventory.types.Food | 2 / 182 | crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/food.rs |
 | zombie.inventory.types.HandWeapon | 1 / 299 | crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/inventory/types/hand_weapon.rs |
-| zombie.inventory.types.InventoryContainer | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
+| zombie.inventory.types.InventoryContainer | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.Key | 1 / 14 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.Literature | 2 / 47 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/literature.rs |
 | zombie.inventory.types.MapItem | 2 / 15 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |

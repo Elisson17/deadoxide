@@ -56,6 +56,10 @@ pub struct Item {
     pub unported: Vec<(String, String)>,
     /// Parameters the original has no branch for at all, as (name, value): `Item.DoParam` puts them into `defaultModData`.
     pub unknown: Vec<(String, String)>,
+    /// zombie.scripting.objects.Item `soundParameterMap` (`SoundParameter <name> <value>`: `val.split("\\s+")`, the first two
+    /// tokens as key and value; a later line with the same key replaces the value), in first-insertion order. It never reaches
+    /// `defaultModData`.
+    pub sound_parameters: Vec<(String, String)>,
     /// `itemTags`: the locations of the `Tags` entries (`ItemTag.get(ResourceLocation.of(tag))`, a null for a
     /// location the ItemTag registry does not hold), in script order.
     pub tags: Vec<ResourceLocation>,
@@ -282,6 +286,7 @@ impl Item {
             values,
             unported: Vec::new(),
             unknown: Vec::new(),
+            sound_parameters: Vec::new(),
             tags: Vec::new(),
             components: Vec::new(),
             fluid_blocks: 0,
@@ -386,11 +391,31 @@ impl Item {
             self.unported.push((lower, val.to_string()));
             return Ok(());
         }
+        if lower == "gameentityscript" {
+            // `else if (!param.trim().equalsIgnoreCase("GameEntityScript"))`: nothing happens
+            return Ok(());
+        }
         if lower == "tags" {
             // `val.split(";")`, each trimmed: a bad location throws (the item fails to load)
             for t in java::split_char(val, ';') {
                 self.tags.push(ResourceLocation::of(java::trim(t))?);
             }
+        }
+        if lower == "soundparameter" {
+            // `String[] ss = val.split("\\s+"); soundParameterMap.put(ss[0].trim(), ss[1].trim())`: a value with one token
+            // throws ArrayIndexOutOfBoundsException in the original
+            let ss = java::split_whitespace_regex(val);
+            let (Some(k), Some(v)) = (ss.first(), ss.get(1)) else {
+                return Err(format!(
+                    "java.lang.ArrayIndexOutOfBoundsException: SoundParameter {val}"
+                ));
+            };
+            let (k, v) = (java::trim(k).to_string(), java::trim(v).to_string());
+            match self.sound_parameters.iter_mut().find(|e| e.0 == k) {
+                Some(e) => e.1 = v,
+                None => self.sound_parameters.push((k, v)),
+            }
+            return Ok(());
         }
         let Some(&(_, i, op)) = PARAMS.iter().find(|p| p.0 == lower) else {
             if COMPLEX.contains(&lower.as_str()) {

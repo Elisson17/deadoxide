@@ -3635,8 +3635,14 @@ pub fn mods(root: &Path, scratch: &Path, commands: &Path) -> Result<String, Stri
                 "map" => {
                     let s = format!(
                         "MAP size {} abs {}",
-                        fs.active_file_map.len(),
-                        fs.all_absolute_paths_len()
+                        // Finder's .DS_Store files are not counted (ModsProbe.java does the same)
+                        fs.active_file_map
+                            .keys()
+                            .filter(|k| !k.ends_with(".ds_store"))
+                            .count(),
+                        fs.all_absolute_paths()
+                            .filter(|k| !k.ends_with(".DS_Store"))
+                            .count()
                     );
                     o.line(&s);
                     let mut entries: Vec<(&String, &String)> = fs

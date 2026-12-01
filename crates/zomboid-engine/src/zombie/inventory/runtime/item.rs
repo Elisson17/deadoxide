@@ -1,5 +1,6 @@
 //! zombie.inventory.InventoryItem and the item classes `Item.InstanceItem` makes of the scripts the port models:
-//! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food and Literature.
+//! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food, Literature and InventoryContainer (a bag).
+use super::visual::Visual;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::firearm::ammo_item_key;
@@ -115,6 +116,19 @@ pub struct LiteratureData {
     pub learned_recipes: Option<Vec<String>>,
 }
 
+/// zombie.inventory.types.InventoryContainer: the fields that class adds to `InventoryItem`.
+#[derive(Clone, Debug)]
+pub struct BagData {
+    /// `container`: the bag's own `ItemContainer`, in `World::containers` (made by `World::create_item`)
+    pub container: ContainerId,
+    /// `capacity`
+    pub capacity: i32,
+    /// `weightReduction` (the ItemContainer's own copy is the same value: both are set together)
+    pub weight_reduction: i32,
+    /// `canBeEquipped` (the body location the script names)
+    pub can_be_equipped: Option<String>,
+}
+
 /// The class of an item (what `Item.InstanceItem` made of the script) with the fields only that class has.
 #[derive(Clone, Debug)]
 pub enum Kind {
@@ -123,6 +137,8 @@ pub enum Kind {
     Drainable(DrainableData),
     Food(Box<FoodData>),
     Literature(LiteratureData),
+    /// zombie.inventory.types.InventoryContainer
+    Bag(BagData),
 }
 
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
@@ -213,6 +229,8 @@ pub struct LiveItem {
     pub world_y_rotation: f32,
     pub world_z_rotation: f32,
     pub world_scale: f32,
+    /// `visual` (an ItemVisual): made by `getVisual` for a bag or clothing item whose clothing asset is ready, or loaded
+    pub visual: Option<Visual>,
 }
 
 fn text(item: &Item, name: &str) -> Option<String> {
@@ -220,9 +238,10 @@ fn text(item: &Item, name: &str) -> Option<String> {
 }
 
 impl LiveItem {
-    /// zombie.scripting.objects.Item.InstanceItem for `item_type`s Normal, Drainable, Food and Literature: the class
-    /// constructor, the class branch's setters and the setters after it, in the original's order. Every other class
-    /// (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
+    /// zombie.scripting.objects.Item.InstanceItem for `item_type`s Normal, Drainable, Food, Literature and Container: the
+    /// class constructor, the class branch's setters and the setters after it, in the original's order. A bag's own
+    /// `ItemContainer` is made by the caller (`World::create_item`: it lives in the arena of the world). Every other
+    /// class (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
     pub fn instance(script: usize, item: &Item, item_type: ItemType) -> Result<LiveItem, String> {
         let ammo_item = match script_complex(item, "ammotype") {
             None => None,
@@ -234,7 +253,11 @@ impl LiveItem {
         };
         if !matches!(
             item_type,
-            ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature
+            ItemType::Normal
+                | ItemType::Drainable
+                | ItemType::Food
+                | ItemType::Literature
+                | ItemType::Container
         ) {
             return Err(unported(format!("item class {item_type:?}")));
         }
@@ -321,6 +344,7 @@ impl LiveItem {
             world_y_rotation: 0.0,
             world_z_rotation: -1.0,
             world_scale: 1.0,
+            visual: None,
         };
         match item_type {
             ItemType::Food => {
@@ -406,6 +430,20 @@ impl LiveItem {
                     learned_recipes: None,
                 });
                 it.set_replace_on_use(text(item, "replaceOnUse"));
+            }
+            ItemType::Container => {
+                // `new InventoryContainer(...)`, then `setItemCapacity(capacity)`, `setCapacity(capacity)`,
+                // `setWeightReduction(weightReduction)` and `setCanBeEquipped(canBeEquipped)`; the ItemContainer
+                // (type = the script's name, `containingItem` this item) is `World::create_item`'s
+                let (_, capacity) = script_weight_capacity(item);
+                it.item_capacity = capacity as f32;
+                it.kind = Kind::Bag(BagData {
+                    container: ContainerId::MAX,
+                    capacity,
+                    weight_reduction: script_int(item, "weightReduction").clamp(0, 100),
+                    can_be_equipped: script_complex(item, "canbeequipped")
+                        .map(|v| crate::java::trim(v).to_string()),
+                });
             }
             ItemType::Drainable => {
                 let replace = text(item, "replaceOnDeplete");
@@ -533,6 +571,7 @@ impl LiveItem {
         match self.kind {
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
+            Kind::Bag(_) => "Container",
             _ => "Item",
         }
     }
@@ -544,6 +583,7 @@ impl LiveItem {
             Kind::Drainable(_) => "DrainableComboItem",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
+            Kind::Bag(_) => "InventoryContainer",
         }
     }
 
