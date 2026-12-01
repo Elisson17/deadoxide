@@ -11279,6 +11279,27 @@ fn zombie_ai_scenario(
             }
         }
     }
+    // a thump scenario ends with the squares around the object
+    if let Some((_, tx, ty)) = thump {
+        let grid = ZombieGrid::new(&chunks);
+        for y in ty - 2..=ty + 2 {
+            for x in tx - 2..=tx + 2 {
+                let Some(s) = grid.get_grid_square(x, y, 0) else {
+                    continue;
+                };
+                let objects: String = s
+                    .objects
+                    .iter()
+                    .map(|o| format!(" {}", o.kind.class_name()))
+                    .collect();
+                let _ = writeln!(
+                    sb,
+                    "SQ {x},{y} c={:x} p={:x} v={:x}{objects}",
+                    s.collide_matrix, s.path_matrix, s.vision_matrix
+                );
+            }
+        }
+    }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
     Ok(())
 }

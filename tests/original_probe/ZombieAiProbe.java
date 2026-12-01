@@ -280,6 +280,21 @@ public class ZombieAiProbe {
                 }
             }
         }
+        // a thump scenario ends with the squares around the object: their matrices (a removed door recalculates them) and
+        // their objects
+        if (thumpObject != null) {
+            for (int oy = thumpY - 2; oy <= thumpY + 2; oy++) {
+                for (int ox = thumpX - 2; ox <= thumpX + 2; ox++) {
+                    IsoGridSquare s = cell.getGridSquare(ox, oy, 0);
+                    if (s == null) continue;
+                    StringBuilder objects = new StringBuilder();
+                    for (int i = 0; i < s.getObjects().size(); i++) objects.append(' ').append(s.getObjects().get(i).getClass().getSimpleName());
+                    out.println("SQ " + ox + "," + oy + " c=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "collideMatrix"))
+                        + " p=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "pathMatrix"))
+                        + " v=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "visionMatrix")) + objects);
+                }
+            }
+        }
         out.println("END " + spec + " draws=" + ActionContextProbe.g(RandStandard.INSTANCE, "id"));
         cell.getObjectList().remove(z);
         // the corpse (an `IsoDeadBody` on a square's static moving objects, counted by `CorpseCount`) goes with the scenario
