@@ -2,7 +2,7 @@
 //! ClimbThroughWindowState and BumpedState with the `IsoGameCharacter` / `IsoGridSquare` / `IsoWindow` calls that start
 //! them.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
-use super::iso_zombie_sp::SpRead;
+use super::iso_zombie_sp::{SpRead, Sq};
 use super::iso_zombie_thump::ThumpTarget;
 use crate::java;
 use crate::zombie::core::math::pz_math;
@@ -271,7 +271,8 @@ impl IsoZombie {
             if let Some(h) = get_hoppable_to(rd, current, opposite) {
                 if rd.world.is_bendable_name(h) {
                     return Err(
-                        "BentFences.checkDamageHoppableFence: a bendable fence is not ported".into(),
+                        "BentFences.checkDamageHoppableFence: a bendable fence is not ported"
+                            .into(),
                     );
                 }
             }
@@ -394,14 +395,15 @@ impl IsoZombie {
         }
     }
 
-    /// The started climb's slide to just past the edge, the same in both states.
+    /// The started climb's slide to just past the edge, the same in both states. The decompiled text shows `y++` and
+    /// `x++` for south and east; the class file adds `1.1F` (`javap -c`), as the measured positions do.
     fn slide_past_edge(&mut self, world: &ZombieWorld, start: (i32, i32), dir: IsoDirections) {
         let (mut x, mut y) = (start.0 as f32, start.1 as f32);
         match dir {
             IsoDirections::N => y -= 0.1,
-            IsoDirections::S => y += 1.0,
+            IsoDirections::S => y += 1.1,
             IsoDirections::W => x -= 0.1,
-            IsoDirections::E => x += 1.0,
+            IsoDirections::E => x += 1.1,
             _ => {}
         }
         if pz_math::fastfloor(self.character.moving.x) != pz_math::fastfloor(x)
@@ -630,19 +632,38 @@ impl IsoZombie {
             IsoDirections::E
         };
         let opposite_square = square(rd, opposite.0, opposite.1, t.z);
-        let counter = opposite_square.is_some_and(|s| s.has(F::solidtrans));
-        if counter {
-            return Err(
-                "ClimbThroughWindowState.setParams: an obstacle behind the window is not ported"
-                    .into(),
-            );
+        let mut counter = opposite_square.is_some_and(|s| s.has(F::solidtrans));
+        let mut end = opposite;
+        if let Some(o) = opposite_square.filter(|_| counter) {
+            // a zombie climbs on over the obstacle when the square past it is free and nothing stands between
+            let past = square(rd, o.x + dir.dx(), o.y + dir.dy(), t.z);
+            let free = past.filter(|s| {
+                s.treat_as_solid_floor(&rd.world.alias) && !s.has(F::solid) && !s.has(F::solidtrans)
+            });
+            counter = false;
+            if let Some(past) = free {
+                if !o.is_something_to(past, &Sq(rd.squares)) {
+                    // `getWindowFrameTo` / `getWindowThumpableTo`: a map object with a window frame flag on that edge
+                    if get_hoppable_to(rd, o, past).is_some_and(|f| {
+                        !f.has_property(&rd.world.sprites, F::HoppableN)
+                            && !f.has_property(&rd.world.sprites, F::HoppableW)
+                    }) {
+                        return Err(
+                            "ClimbThroughWindowState.setParams: a window frame behind the obstacle (not ported)"
+                                .into(),
+                        );
+                    }
+                    end = (past.x, past.y);
+                    counter = true;
+                }
+            }
         }
         let floor = opposite_square.is_some_and(|s| s.treat_as_solid_floor(&rd.world.alias));
         self.sp.climb.window = Some(WindowParams {
             start,
             z: t.z,
             opposite,
-            end: opposite,
+            end,
             dir,
             counter,
             floor,
@@ -900,7 +921,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.setBumpType: a changed text that changes whether the character is bumped sets `bumpStaggered`.
-    pub(crate) fn set_bump_type(&mut self, bump_type: &str) {
+    pub fn set_bump_type(&mut self, bump_type: &str) {
         if java::equals_ignore_case(&self.sp.bump.bump_type, bump_type) {
             self.sp.bump.bump_type = bump_type.to_string();
         } else {

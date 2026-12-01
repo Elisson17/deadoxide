@@ -10,11 +10,11 @@
 //!
 //! NOT PORTED (UNKNOWN, each an `Err`): climbing or breaking a fence (`checkHitHoppable`, `checkBreakHoppable`,
 //! `checkBreakBendableFence`), stairs and sloped surfaces, `virtualizeZombie`, a zombie without a square.
-use crate::zombie::iso::iso_directions::IsoDirections;
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
 use super::iso_zombie_thump::ThumpTarget;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::vector2::Vector2;

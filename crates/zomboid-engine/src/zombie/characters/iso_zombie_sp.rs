@@ -1279,9 +1279,8 @@ impl IsoZombie {
         // RandInterface.AdjustForFramerate off a server: `(int)(chance * (getLockFPS() / 30.0F))`, the lock 60
         let chance = (750.0f32 * (60.0f32 / 30.0f32)) as i32;
         if self.speed_type == 1
-            && crate::zombie::util::string_utils::is_null_or_whitespace(Some(
-                &self.sp.bump.bump_type,
-            ))
+            && self.sp.bump.bump_type.is_empty()
+            && self.sp.target
             && world.rand.next_bool(chance)
         {
             self.set_bump_type("trippingFromSprint");

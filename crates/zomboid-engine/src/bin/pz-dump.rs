@@ -123,6 +123,7 @@ fn main() {
         | Some("zombiecrawl")
         | Some("zombiecrawlmove")
         | Some("zombiethump")
+        | Some("zombieclimb")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])
@@ -9465,9 +9466,7 @@ fn zombie_chunks(root: &Path) -> Result<Vec<IsoChunk>, String> {
 }
 
 /// `zombie_chunks` with the world's tile property aliases (the squares' floor and slope tests need them).
-fn zombie_chunks_alias(
-    root: &Path,
-) -> Result<ZombieMap, String> {
+fn zombie_chunks_alias(root: &Path) -> Result<ZombieMap, String> {
     zombie_chunks_blocks(root, &[(1034, 1458)])
 }
 
@@ -9478,10 +9477,7 @@ type ZombieMap = (
 );
 
 /// The chunks of the 2x2 blocks at those origins (each chunk once), loaded as ZombieProbe loads them.
-fn zombie_chunks_blocks(
-    root: &Path,
-    blocks: &[(i32, i32)],
-) -> Result<ZombieMap, String> {
+fn zombie_chunks_blocks(root: &Path, blocks: &[(i32, i32)]) -> Result<ZombieMap, String> {
     let mut rand = RandAbstract::new(java::Random::new(12345));
     let alarm = AlarmSettings {
         last_stand: false,
@@ -11014,7 +11010,7 @@ fn zombie_ai_scenario(
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
     use zomboid_engine::zombie::characters::iso_zombie_thump::{
-        add_barricade, ThumpTarget, DOOR_DROPS,
+        add_barricade, SquaresMut, ThumpTarget, DOOR_DROPS,
     };
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 
@@ -11076,6 +11072,10 @@ fn zombie_ai_scenario(
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
     let mut walk = None;
+    // `bump=<tick>,<type>`: before that tick the zombie's bump type is set
+    let mut bumps = std::collections::HashMap::<i32, String>::new();
+    // `open=1`: the thump= window is open before the first tick
+    let mut open = false;
     // `move=<tick>,<x>,<y>[,...]`: before that tick the player stand-in stands at (x, y)
     let mut moves: Vec<(i32, f32, f32)> = Vec::new();
     // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
@@ -11099,6 +11099,19 @@ fn zombie_ai_scenario(
             "at" => at = (float(0)?, float(1)?),
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
             "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
+            "bump" => {
+                let v: Vec<&str> = value.split(',').collect();
+                for c in v.chunks(2) {
+                    let [n, kind] = c else {
+                        return Err(format!("{spec}: bump= needs <tick>,<type> pairs"));
+                    };
+                    bumps.insert(
+                        n.parse::<i32>().map_err(|e| format!("{spec}: {e}"))?,
+                        kind.to_string(),
+                    );
+                }
+            }
+            "open" => open = true,
             "move" => {
                 for k in (0..v.len()).step_by(3) {
                     moves.push((int(k)?, float(k + 1)?, float(k + 2)?));
@@ -11253,6 +11266,17 @@ fn zombie_ai_scenario(
     let mut last_object = String::new();
     drop(rd);
     drop(grid);
+    if open {
+        let t = thump_target.ok_or_else(|| format!("{spec}: open= needs thump="))?;
+        let mut squares = ZombieChunks(&mut chunks);
+        let object = squares
+            .get_grid_square_mut(t.x, t.y, t.z)
+            .and_then(|s| s.objects.get_mut(t.index));
+        match object.map(|o| &mut o.kind) {
+            Some(ObjectKind::IsoWindow(w)) => w.open = true,
+            _ => return Err(format!("{spec}: open= needs a window")),
+        }
+    }
     let mut prev = world.rand.id();
     let mut corpses_printed = 0;
     let mut barricade_target = None;
@@ -11296,6 +11320,9 @@ fn zombie_ai_scenario(
         }
         if thump.is_some_and(|t| t.0 as usize == n) {
             z.sp.thump.target.set(thump_target);
+        }
+        if let Some(kind) = bumps.get(&(n as i32)) {
+            z.set_bump_type(kind);
         }
         if let Some(&(_, x, y)) = moves.iter().find(|m| m.0 as usize == n) {
             let players = [Some(&mut spw), world.sp.as_mut()];

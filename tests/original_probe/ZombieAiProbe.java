@@ -80,7 +80,8 @@ public class ZombieAiProbe {
         // `barricade=<planks>,<opposite>[,<health>]` the thumped object gets a barricade of planks on its own square (0)
         // or on the opposite one (1), each plank's health set to <health> if given; `chunks=<wx>,<wy>` the 2x2 block of
         // chunks the scenario stands on (default 1034,1458); `move=<N>,<x>,<y>[,<N>,<x>,<y>...]` before tick N the player
-        // stand-in stands at (x, y)
+        // stand-in stands at (x, y); `open=1` the thump= window is open before the first tick;
+        // `bump=<N>,<type>` before tick N the zombie's bump type is set, as a collision sets it
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
         int strength = -1, crowd = 0;
@@ -89,6 +90,8 @@ public class ZombieAiProbe {
         int planks = 0, opposite = 0, plankHealth = -1;
         int blockX = 1034, blockY = 1458;
         java.util.Map<Integer, float[]> moves = new java.util.HashMap<>();
+        boolean open = false;
+        java.util.Map<Integer, String> bumps = new java.util.HashMap<>();
         for (int i = 6; i < p.length; i++) {
             String[] kv = p[i].split("=");
             String[] v = kv[1].split(",");
@@ -110,6 +113,11 @@ public class ZombieAiProbe {
             } else if (kv[0].equals("chunks")) {
                 blockX = Integer.parseInt(v[0]);
                 blockY = Integer.parseInt(v[1]);
+            } else if (kv[0].equals("bump")) {
+                String[] pairs = kv[1].split(",");
+                for (int j = 0; j < pairs.length; j += 2) bumps.put(Integer.parseInt(pairs[j]), pairs[j + 1]);
+            } else if (kv[0].equals("open")) {
+                open = true;
             } else if (kv[0].equals("move")) {
                 for (int k = 0; k < v.length; k += 3) {
                     moves.put(Integer.parseInt(v[k]), new float[] {Float.parseFloat(v[k + 1]), Float.parseFloat(v[k + 2])});
@@ -238,6 +246,7 @@ public class ZombieAiProbe {
                 if (o instanceof zombie.iso.objects.IsoDoor || o instanceof zombie.iso.objects.IsoWindow) thumpObject = o;
             }
             restoreThumped = snapshot(cell, thumpObject);
+            if (open) ZombieProbe.set(thumpObject, zombie.iso.objects.IsoWindow.class, "open", true);
             if (planks > 0) {
                 barricade = zombie.iso.objects.IsoBarricade.AddBarricadeToObject((zombie.iso.objects.interfaces.BarricadeAble) thumpObject, opposite == 1);
                 for (int i = 0; i < planks; i++) barricade.addPlank((zombie.characters.IsoGameCharacter) null, (zombie.inventory.InventoryItem) null);
@@ -283,6 +292,7 @@ public class ZombieAiProbe {
                 pl.setX(to[0]);
                 pl.setY(to[1]);
             }
+            if (bumps.containsKey(n)) z.setBumpType(bumps.get(n));
             if (n == walkTick) {
                 // a straight walk to a sound: the path finder's turn the line would ask for is forced off
                 z.pathToSound(walkX, walkY, 0);
@@ -389,6 +399,7 @@ public class ZombieAiProbe {
     static Runnable snapshot(IsoCell cell, IsoObject o) throws Exception {
         Object health = ActionContextProbe.g(o, "health"), destroyed = ActionContextProbe.g(o, "destroyed");
         zombie.iso.sprite.IsoSprite sprite = o.getSprite();
+        Object open = o instanceof zombie.iso.objects.IsoWindow ? ActionContextProbe.g(o, "open") : null;
         IsoGridSquare a = o.getSquare();
         java.util.List<IsoGridSquare> squares = new java.util.ArrayList<>();
         squares.add(a);
@@ -419,6 +430,7 @@ public class ZombieAiProbe {
                 ZombieProbe.set(o, o.getClass(), "health", health);
                 ZombieProbe.set(o, o.getClass(), "destroyed", destroyed);
                 o.sprite = sprite;
+                if (open != null) ZombieProbe.set(o, zombie.iso.objects.IsoWindow.class, "open", open);
                 for (int i = 0; i < squares.size(); i++) {
                     IsoGridSquare s = squares.get(i);
                     boolean changed = !copy(s.getObjects()).equals(objects.get(i)) || !copy(s.getSpecialObjects()).equals(special.get(i));
