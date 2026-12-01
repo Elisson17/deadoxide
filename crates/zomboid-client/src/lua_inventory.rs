@@ -58,7 +58,11 @@ impl LuaInventory {
         let ui = InventoryUi::install(&mut manager).map_err(lua_error)?;
         manager.load_dir_base("shared").map_err(lua_error)?;
         manager.load_dir_base("client").map_err(lua_error)?;
-        let external = snapshot.accessible.first().copied();
+        // A reachable keyring belongs to an inventory page, not a newly
+        // discovered world container. Don't auto-select it over the player's
+        // root inventory when the original pages first open.
+        let external = snapshot.accessible.iter().copied().find(|&h|
+            h!=snapshot.player&&!snapshot.items.iter().any(|item|item.key_ring==Some(h)));
         let square = snapshot.square;
         let (food_eaten, max_weight) = (snapshot.context.food_eaten, snapshot.max_weight);
         let carried_weight = snapshot.containers.iter().find(|c|c.handle==snapshot.player).map_or(0.0,|c|c.weight);

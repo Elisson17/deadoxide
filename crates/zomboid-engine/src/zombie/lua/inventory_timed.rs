@@ -83,18 +83,8 @@ fn valid(thread: &mut KahluaThread, action: &Object) -> R<bool> {
 }
 
 /// ISBaseTimedAction:adjustMaxTime, using projected live character fields.
-fn adjust_time(mut t: f64, input: InventoryTiming) -> R<f64> {
-    if !t.is_finite() || t < 0.0 || !input.hand_pain.is_finite() || !input.time_modifier.is_finite()
-        || input.hand_pain < 0.0 || input.time_modifier <= 0.0 {
-        return Err(unsupported("invalid timed action duration"));
-    }
-    if t > 1.0 {
-        t *= 1.0 + f64::from(input.unhappy) / 4.0;
-        t *= 1.0 + f64::from(input.drunk) / 4.0;
-        t *= 1.0 + f64::from(input.hand_pain) / 300.0;
-        t *= f64::from(input.time_modifier);
-    }
-    Ok(t)
+fn adjust_time(t: f64, input: InventoryTiming) -> R<f64> {
+    input.adjust_max_time(t).map_err(|e|unsupported(&e))
 }
 
 pub(super) fn install(ui: &InventoryUi, manager: &mut LuaManager) -> R<()> {

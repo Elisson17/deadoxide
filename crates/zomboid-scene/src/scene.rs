@@ -47,6 +47,7 @@ pub mod locks;
 pub mod metal_barricade;
 mod native_export;
 mod native_transaction;
+mod construction_zones;
 pub use native_transaction::NativePlayerUpdate;
 pub use native_export::NativeInteractionExport;
 pub use fbo_render_info::{FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer};
@@ -351,12 +352,17 @@ struct SaveFiles {
     scripts: ScriptManager,
     recorded_media: RecordedMedia,
     recorded_media_lua: String,
+    construction_zones: std::result::Result<Option<construction_zones::ConstructionZones>,String>,
     native_baseline: std::result::Result<std::collections::BTreeMap<std::path::PathBuf,native_transaction::Stamp>,String>,
 }
 
 impl SaveFiles {
     fn open(root: &Path, dir: &Path) -> Result<Self> {
         let native_baseline=native_transaction::scan(dir);
+        let zone_path=dir.join("map_zone.bin");
+        let construction_zones=if zone_path.is_file(){
+            vfs::read(&zone_path).map_err(|e|e.to_string()).and_then(construction_zones::ConstructionZones::load).map(Some)
+        }else{Ok(None)};
         let read =
             |p: std::path::PathBuf| vfs::read(&p).map_err(|e| anyhow!("{}: {e}", p.display()));
         let dictionary =
@@ -377,7 +383,7 @@ impl SaveFiles {
             scripts: ScriptManager::load(root).map_err(|e| anyhow!(e))?,
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
-            native_baseline,
+            native_baseline,construction_zones,
         })
     }
 
@@ -1186,6 +1192,7 @@ pub struct StreamSnapshot {
     pub loaded_from_save: usize,
     /// Authoritative in-memory edits, including those to parked chunks.
     pub dirty_chunks: HashSet<(i32, i32)>,
+    construction_flags:Vec<usize>,
 }
 
 /// Keep a per-worker copy of last published objects. Unchanged chunks never
@@ -1453,6 +1460,8 @@ impl Scene {
             rooms: rooms_changed.then(|| self.rooms.clone()),
             window, loaded_from_save: state.loaded_from_save,
             dirty_chunks: state.stream.as_ref().map(|s| s.dirty.clone()).unwrap_or_default(),
+            construction_flags:state.stream.as_ref().and_then(|s|s.save.as_ref()).and_then(|s|s.construction_zones.as_ref().ok())
+                .and_then(Option::as_ref).map(|z|z.changed_offsets()).unwrap_or_default(),
         })
     }
 
@@ -1460,6 +1469,11 @@ impl Scene {
     /// Sprite handles are translated by name because the two IsoWorld instances differ.
     pub fn accept_stream_snapshot(&mut self, mut snapshot: StreamSnapshot) -> Result<StreamReport> {
         let state = self.state.as_mut().ok_or_else(|| anyhow!("stream update without scene state"))?;
+        if !snapshot.construction_flags.is_empty(){
+            let save=state.stream.as_mut().and_then(|s|s.save.as_mut()).ok_or_else(||anyhow!("worker zone changes without original save"))?;
+            let zones=save.construction_zones.as_mut().map_err(|e|anyhow!(e.clone()))?.as_mut().ok_or_else(||anyhow!("worker zone changes without original map_zone"))?;
+            zones.merge_offsets(&snapshot.construction_flags).map_err(|e|anyhow!(e))?;
+        }
         let mut sprite_map = HashMap::new();
         for (remote, name) in snapshot.sprite_names {
             sprite_map.insert(remote, state.world.sprites.get_sprite(&name));

@@ -123,7 +123,7 @@ pub struct LiteratureData {
 
 /// Only these actual scripts have a bounded non-combat live representation.
 pub fn is_window_tool(name: &str) -> bool {
-    matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank")
+    matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank" | "Base.MetalBar")
 }
 
 /// The three original integer attributes of a fresh hammer's tool head.
@@ -170,7 +170,7 @@ pub struct ClothingData {
 /// The original static clean glasses, without visual tints, decals, palettes,
 /// blood clothing coverage or special item components.
 pub fn is_clean_clothing(name: &str) -> bool {
-    matches!(name, "Base.Glasses_Aviators" | "Base.Glasses" | "Base.Glasses_Sun")
+    matches!(name, "Base.Glasses_Aviators" | "Base.Glasses" | "Base.Glasses_Sun" | "Base.NoseStud_Gold" | "Base.NoseStud_Silver")
 }
 
 impl ClothingData {

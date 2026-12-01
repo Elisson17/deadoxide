@@ -579,14 +579,27 @@ fn real_code_lock_dialog()->Result<()>{
 /// Actual original player fixture -> original context widget -> animated
 /// welding -> staged worker mutation -> parked native snapshot -> restart.
 pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
+    run_metal_work(root,fixture,output,false)
+}
+pub fn run_bars(root:&Path,fixture:&Path,output:&Path)->Result<()> {
+    run_metal_work(root,fixture,output,true)
+}
+fn run_metal_work(root:&Path,fixture:&Path,output:&Path,bars:bool)->Result<()> {
     use crate::{desktop_player::WindowMenuAction as A,lua_inventory::{LuaInventory,WorldMenuSelection}};
     use zomboid_engine::zombie::{characters::iso_player::player_db,lua::ui_runtime::{DrawCommand,MouseEvent}};
     use zomboid_scene::scene::metal_barricade::MetalBarricadeMutation;
+    let (torch_id,material_id,old_worn,new_worn,initial_count,remaining_count,spare_type,install_action,install_label)=if bars{
+        (6100,6104,6111,6112,11,8,"Base.NoseStud_Silver",A::MetalBars,"Barricade (metal bars)")
+    }else{(5551,5552,5553,5554,5,4,"Base.Glasses",A::MetalSheet,"Barricade (metal sheet)")};
+    let viewport=if bars{(1280,1440)}else{(1280,720)};
     let source=output.join("source");let destination=output.join("installed");
     std::fs::create_dir(output)?;std::fs::create_dir(&source)?;
     for file in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","vehicles.db"]{
         std::fs::copy(fixture.join(file),source.join(file))?;
     }
+    if bars{std::fs::copy(fixture.join("map_zone.bin"),source.join("map_zone.bin"))?;}
+    let zone_before=if bars{Some(std::fs::read(source.join("map_zone.bin"))?)}else{None};
+    let zone_after=if bars{Some(std::fs::read(fixture.join("fixture_zone_marked.bin"))?)}else{None};
     std::fs::copy(fixture.join("fixture_players.db"),source.join("players.db"))?;
     let original=std::fs::read(source.join("players.db"))?;
     let center=(8283.5,11667.5);let radius=4;
@@ -596,20 +609,45 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
     println!("WELDING fixture {t:?}");
     let mut actor=player(root,&scene,at,dir)?;
     actor.configure_inventory(Some(&source),false).map_err(anyhow::Error::msg)?;
-    ensure!(actor.restore_saved_keys(&scene,&source,&source.join("players.db"),1,None).map_err(anyhow::Error::msg)?==5,"original welding inventory not admitted");
+    ensure!(actor.restore_saved_keys(&scene,&source,&source.join("players.db"),1,None).map_err(anyhow::Error::msg)?==initial_count,"original welding inventory not admitted");
     let check=|p:&DesktopPlayer,uses:i32,secondary:Option<i32>,worn:i32|->Result<()>{
         let inv=&p.controller.player.inventory;let e=inv.equipment();
-        ensure!(e.primary().is_some_and(|h|inv.items()[h].id==5551&&inv.items()[h].uses==uses),"torch identity/fuel");
+        ensure!(e.primary().is_some_and(|h|inv.items()[h].id==torch_id&&inv.items()[h].uses==uses),"torch identity/fuel");
         ensure!(e.secondary().map(|h|inv.items()[h].id)==secondary,"secondary identity");
-        ensure!(e.worn().len()==1&&inv.items()[e.worn()[0].item].id==worn,"worn identity");
+        ensure!(e.worn().len()==if bars{2}else{1},"worn count");
+        ensure!(e.worn().iter().any(|r|inv.items()[r.item].id==worn),"worn identity");
+        let xp=&p.controller.player.xp;
+        ensure!(xp.xp_map.get("MetalWelding").copied().unwrap_or(0.0)==if bars{if uses==10{70.0}else{76.0}}else if uses==10{0.0}else{6.0},"incorrect welding XP");
+        ensure!(p.controller.player.perk_level("MetalWelding")==if bars&&uses<10{1}else{0},"incorrect welding level");
+        if bars{
+            ensure!(e.worn().iter().any(|r|inv.items()[r.item].id==6110),"glasses lost while wearing nose accessory");
+            ensure!(xp.xp_map_multiplier.contains_key("MetalWelding")== (uses==10),"incorrect welding book multiplier lifetime");
+            use zomboid_engine::zombie::inventory::runtime::item::Kind;
+            let ring=inv.items().iter().find(|i|i.id==6120).ok_or_else(||anyhow!("missing original ring"))?;
+            let Kind::KeyRing{container:Some(c),..}=ring.kind else{return Err(anyhow!("wrong native ring class"));};
+            ensure!(ring.container==Some(inv.root)&&inv.containers()[c].items.len()==1,"ring ownership");
+            let nested=&inv.items()[inv.containers()[c].items[0]];
+            ensure!(nested.id==6121&&nested.container==Some(c)&&matches!(nested.kind,Kind::Key{key_id:7612,..}),"nested original key changed");
+        }
         Ok(())
     };
-    check(&actor,10,Some(5552),5553)?;
+    check(&actor,10,Some(material_id),old_worn)?;
+    if bars{
+        let loader=crate::character_renderer::equipment_visual::EquipmentAssetLoader::new(root,false).map_err(anyhow::Error::msg)?;
+        let inv=&actor.controller.player.inventory;
+        for i in inv.items().iter().filter(|i|i.clothing().is_some()){
+            let c=i.clothing().ok_or_else(||anyhow!("missing native accessory"))?;
+            loader.load_worn(&c.asset,&c.visual,actor.skinning()).map_err(anyhow::Error::msg)?;
+        }
+        let held=inv.equipment().secondary().ok_or_else(||anyhow!("missing MetalBar hand"))?;
+        let scripts=&scene.state.as_ref().ok_or_else(||anyhow!("missing scene state"))?.world.scripts;
+        loader.load_live_held(scripts,&inv.items()[held],crate::character_renderer::equipment_visual::Hand::Secondary).map_err(anyhow::Error::msg)?;
+    }
     let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
-    let spare=snapshot.items.iter().find(|i|i.full_type=="Base.Glasses").ok_or_else(||anyhow!("missing spare glasses"))?.name.clone();
-    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+    let spare=snapshot.items.iter().find(|i|i.full_type==spare_type).ok_or_else(||anyhow!("missing spare glasses"))?.name.clone();
+    let mut ui=LuaInventory::new(root,viewport,snapshot).map_err(anyhow::Error::msg)?;
     let labels=|ui:&mut LuaInventory|->Result<Vec<(String,[f32;2])>>{
-        Ok(ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?.into_iter().filter_map(|c|match c{
+        Ok(ui.draw_commands(viewport).map_err(anyhow::Error::msg)?.into_iter().filter_map(|c|match c{
             DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(&text),position)),_=>None,
         }).collect())
     };
@@ -639,13 +677,58 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
     }
     actor.controller.set_inventory_action(None);
     ensure!(!ui.timed_action_active());
-    check(&actor,10,Some(5552),5554)?;
+    check(&actor,10,Some(material_id),new_worn)?;
     // The UI completes after the player's tick. Allow the next idle update
     // to clear the previous inventory action and its animation state.
     for _ in 0..30 {
         actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
     }
     println!("WELDING restored hands and replaced worn accessory");
+    if bars{
+        // Actual original inventory menu selection, not only restored hands.
+        let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
+        for (id,equip_option) in [(torch_id,"Equip Primary"),(material_id,"Equip Secondary")]{
+        let item_name=snapshot.items.iter().find(|i|i.id==id).ok_or_else(||anyhow!("missing metal equipment row"))?.name.clone();
+        for option in ["Unequip",equip_option]{
+            let rows=labels(&mut ui)?;
+            let row=if let Some((_,row))=rows.iter().find(|(label,pos)|label==&item_name&&pos[0]<640.){*row}else{
+                // The original groups unequipped weapons by name, not condition.
+                // Expand the stack and select the exact original inventory-order child.
+                let (_,header)=rows.iter().find(|(label,pos)|label.starts_with(&format!("{item_name} ("))&&pos[0]<640.)
+                    .ok_or_else(||anyhow!("missing metal equipment row {rows:?}"))?;
+                let (x,y)=(f64::from(header[0])-20.,f64::from(header[1])+2.);
+                for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{ui.mouse(event,&mut actor,&scene,None).map_err(anyhow::Error::msg)?;}
+                let inv=&actor.controller.player.inventory;
+                let index=inv.containers()[inv.root].items.iter().filter(|&&h|inv.items()[h].full_type=="Base.MetalBar").position(|&h|inv.items()[h].id==id).ok_or_else(||anyhow!("missing bar child"))?;
+                let expanded=labels(&mut ui)?;
+                let details:Vec<_>=expanded.iter().filter(|(label,pos)|label=="Condition:"&&pos[0]<640.&&pos[1]>header[1]).collect();
+                let (_,detail)=details.get(index).ok_or_else(||anyhow!("missing expanded bar child {index}: {expanded:?}"))?;
+                [detail[0],detail[1]]
+            };
+            let (x,y)=(f64::from(row[0])+2.,f64::from(row[1])+2.);
+            for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:1},MouseEvent::Up{x,y,button:1}]{ui.mouse(event,&mut actor,&scene,None).map_err(anyhow::Error::msg)?;}
+            let pos=find(&mut ui,option)?;
+            let (x,y)=(f64::from(pos[0])+2.,f64::from(pos[1])+2.);
+            for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{ui.mouse(event,&mut actor,&scene,None).map_err(anyhow::Error::msg)?;}
+            ensure!(ui.timed_action_active(),"torch equipment action did not start");
+            for _ in 0..500{
+                if !ui.timed_action_active(){break;}
+                actor.controller.set_inventory_action(ui.equipment_animation());
+                actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+                ui.tick(&mut actor,&scene,None,false).map_err(anyhow::Error::msg)?;
+            }
+            actor.controller.set_inventory_action(None);ensure!(!ui.timed_action_active());
+            for _ in 0..30{actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;}
+            let enabled=actor.window_menu_options(&scene,t).iter().any(|(a,_,enabled)|*a==install_action&&*enabled);
+            ensure!(enabled==(option==equip_option),"welding menu ignored hand: id={id} option={option} enabled={enabled} preflight={:?} equipment={:?}",actor.metal_preflight(&scene,t,false,true),actor.controller.player.inventory.equipment());
+            if option=="Unequip"{
+                ensure!(actor.request_window_menu_action(&scene,t,install_action).is_err(),"welding accepted unequipped torch");
+            }
+        }
+        check(&actor,10,Some(material_id),new_worn)?;
+        }
+        println!("BARS actual inventory unequip/equip torch and bar and disabled construction verified");
+    }
     actor.inventory_ui.open=false;ui.set_inventory_visible(false).map_err(anyhow::Error::msg)?;
     let select=|ui:&mut LuaInventory,p:&DesktopPlayer,scene:&Scene,target:WindowTarget,action:A,label:&str|->Result<()>{
         ui.open_window_menu(p,scene,target,100.,100.).map_err(anyhow::Error::msg)?;
@@ -657,18 +740,18 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
         ensure!(selection==Some(WorldMenuSelection::Window(target,action)),"wrong metal selection {selection:?}");
         Ok(())
     };
-    select(&mut ui,&actor,&scene,t,A::MetalSheet,"Barricade (metal sheet)")?;
-    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("first welding request: {e}"))?.is_none());
+    select(&mut ui,&actor,&scene,t,install_action,install_label)?;
+    ensure!(actor.request_window_menu_action(&scene,t,install_action).map_err(|e|anyhow!("first welding request: {e}"))?.is_none());
     actor.tick(&scene,[true,false,false,false],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
     ensure!(!actor.window_action_busy()&&actor.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"movement failed to cancel metal action");
-    check(&actor,10,Some(5552),5554)?;
+    check(&actor,10,Some(material_id),new_worn)?;
     ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t);
     // Movement cancels the queued action and legitimately changes the
     // player's movement state. Release the key before asking again.
     for _ in 0..30 {
         actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
     }
-    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("second welding request: {e}"))?.is_none());
+    ensure!(actor.request_window_menu_action(&scene,t,install_action).map_err(|e|anyhow!("second welding request: {e}"))?.is_none());
     let mut started=false;
     for _ in 0..120 {
         actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
@@ -677,13 +760,13 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
     ensure!(started,"welding clip did not start before interruption");
     actor.tick(&scene,[true,false,false,false],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
     ensure!(!actor.window_action_busy()&&actor.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"active welding failed to cancel");
-    check(&actor,10,Some(5552),5554)?;
+    check(&actor,10,Some(material_id),new_worn)?;
     ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t);
     for _ in 0..30 {
         actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
     }
     println!("WELDING pending and active cancellation preserved equipment and world");
-    ensure!(actor.request_window_menu_action(&scene,t,A::MetalSheet).map_err(|e|anyhow!("third welding request: {e}"))?.is_none());
+    ensure!(actor.request_window_menu_action(&scene,t,install_action).map_err(|e|anyhow!("third welding request: {e}"))?.is_none());
     let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(source.clone()),center,radius,false).map_err(anyhow::Error::msg)?;
     let mut saw_clip=false;let mut completed=false;
     for _ in 0..600{
@@ -696,8 +779,12 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
         }
     }
     ensure!(saw_clip&&completed,"original welding animation did not complete");
-    check(&actor,9,None,5554)?;
-    ensure!(actor.controller.player.inventory.items().iter().find(|i|i.id==5552).is_some_and(|i|i.container.is_none()));
+    check(&actor,9,None,new_worn)?;
+    let inv=&actor.controller.player.inventory;
+    if bars{
+        for id in 6101..=6103{ensure!(inv.items().iter().find(|i|i.id==id).is_some_and(|i|i.container.is_none()),"wrong bar consumption order");}
+        ensure!(inv.items().iter().find(|i|i.id==6104).is_some_and(|i|i.container==Some(inv.root)&&i.condition==4),"equipped fourth bar lost");
+    }else{ensure!(inv.items().iter().find(|i|i.id==material_id).is_some_and(|i|i.container.is_none()));}
     ensure!(actor.window_action_busy(),"metal publication must protect closure and inventory");
     ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t,"optimistic scene mutation");
     let deadline=Instant::now()+Duration::from_secs(120);
@@ -715,8 +802,8 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
         std::thread::sleep(Duration::from_millis(5));
     }
     let after=scene.observe_window(t).map_err(anyhow::Error::msg)?;
-    ensure!(after.barricade.is_some_and(|b|b.metal_health==2500&&b.metal_bar_health==0));
-    ensure!(worker.apply_metal_mutation(MetalBarricadeMutation{target:t,health:2500,bars:false}).is_err(),"stale installation accepted");
+    ensure!(after.barricade.is_some_and(|b|if bars{b.metal_health==0&&b.metal_bar_health==2500}else{b.metal_health==2500&&b.metal_bar_health==0}));
+    ensure!(worker.apply_metal_mutation(MetalBarricadeMutation{target:t,health:2500,bars}).is_err(),"stale installation accepted");
     println!("WELDING worker acknowledged exact FIFO publication");
     worker.request(center.0+96.,center.1).map_err(anyhow::Error::msg)?;
     let deadline=Instant::now()+Duration::from_secs(120);
@@ -727,18 +814,23 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
     let request=actor.prepare_native_export(&scene,None,destination.clone(),true).map_err(anyhow::Error::msg)?;
     ensure!(worker.export_native_interactions(request).map_err(anyhow::Error::msg)?>0);
     ensure!(std::fs::read(source.join("players.db"))?==original);
+    if let (Some(before),Some(expected))=(&zone_before,&zone_after){
+        ensure!(std::fs::read(source.join("map_zone.bin"))?==*before,"source zone mutated");
+        ensure!(std::fs::read(destination.join("map_zone.bin"))?==*expected,"zone flag differs from original Java save");
+        println!("BARS construction zone matched original full native map_zone.bin");
+    }
     drop(worker);drop(actor);drop(ui);drop(scene);
     let row=player_db::load_local_players(&destination.join("players.db")).map_err(anyhow::Error::msg)?.into_iter().find(|p|p.sql_id==1).ok_or_else(||anyhow!("missing rewritten player"))?;
     std::fs::write(output.join("rewritten-player.bin"),&row.data)?;
     let mut scene=scene::load_streaming(root,Some(&destination),at.0 as f32+0.5,at.1 as f32+0.5,2,false)?;
     let t=scene.window_in_direction(at,dir).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("native saved metal window missing"))?;
-    ensure!(t.barricade.is_some_and(|b|b.metal_health==2500));
+    ensure!(t.barricade.is_some_and(|b|if bars{b.metal_bar_health==2500}else{b.metal_health==2500}));
     let mut actor=player(root,&scene,at,dir)?;
     actor.configure_inventory(Some(&destination),false).map_err(anyhow::Error::msg)?;
-    ensure!(actor.restore_saved_keys(&scene,&destination,&destination.join("players.db"),1,None).map_err(anyhow::Error::msg)?==4);
-    check(&actor,9,None,5554)?;
+    ensure!(actor.restore_saved_keys(&scene,&destination,&destination.join("players.db"),1,None).map_err(anyhow::Error::msg)?==remaining_count);
+    check(&actor,9,None,new_worn)?;
     let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
-    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+    let mut ui=LuaInventory::new(root,viewport,snapshot).map_err(anyhow::Error::msg)?;
     select(&mut ui,&actor,&scene,t,A::RemoveMetal,"Remove metal barricade")?;
     actor.request_window_menu_action(&scene,t,A::RemoveMetal).map_err(anyhow::Error::msg)?;
     let mut complete=false;let mut saw_clip=false;
@@ -752,21 +844,28 @@ pub fn run_welding(root:&Path,fixture:&Path,output:&Path)->Result<()> {
         }
     }
     ensure!(complete&&saw_clip,"remove did not complete");
-    check(&actor,8,None,5554)?;
+    check(&actor,8,None,new_worn)?;
     ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?.barricade.is_none());
     let inv=&actor.controller.player.inventory;
-    ensure!(inv.containers()[inv.root].items.iter().any(|&i|inv.items()[i].full_type=="Base.SheetMetal"&&inv.items()[i].condition==5));
+    if bars{
+        ensure!(inv.containers()[inv.root].items.iter().filter(|&&i|inv.items()[i].full_type=="Base.MetalBar"&&inv.items()[i].condition==1).count()==3);
+    }else{ensure!(inv.containers()[inv.root].items.iter().any(|&i|inv.items()[i].full_type=="Base.SheetMetal"&&inv.items()[i].condition==5));}
     let final_dir=output.join("removed");
     let req=actor.prepare_native_export(&scene,None,final_dir.clone(),true).map_err(anyhow::Error::msg)?;
     ensure!(scene.export_native_interactions(req).map_err(anyhow::Error::msg)?>0);
+    if let Some(expected)=&zone_after{
+        ensure!(std::fs::read(final_dir.join("map_zone.bin"))?==*expected,"construction flag lost after removal and second export");
+    }
     drop(actor);drop(ui);drop(scene);
     let scene=scene::load_streaming(root,Some(&final_dir),at.0 as f32+0.5,at.1 as f32+0.5,2,false)?;
     let t=scene.window_in_direction(at,dir).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow!("removed saved window missing"))?;
     ensure!(t.barricade.is_none());
     let mut actor=player(root,&scene,at,dir)?;
     actor.configure_inventory(Some(&final_dir),false).map_err(anyhow::Error::msg)?;
-    ensure!(actor.restore_saved_keys(&scene,&final_dir,&final_dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==5);
-    check(&actor,8,None,5554)?;
+    ensure!(actor.restore_saved_keys(&scene,&final_dir,&final_dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==initial_count);
+    check(&actor,8,None,new_worn)?;
+    let row=player_db::load_local_players(&final_dir.join("players.db")).map_err(anyhow::Error::msg)?.into_iter().find(|p|p.sql_id==1).ok_or_else(||anyhow!("missing removed player"))?;
+    std::fs::write(output.join("removed-player.bin"),&row.data)?;
     println!("WELDING TRACE OK (original worn replacement, context, animation, cancellation, stale rejection, staged worker, parked save, restart, sync removal, second restart)");
     Ok(())
 }
@@ -781,4 +880,17 @@ fn real_welding_equipment_restart()->Result<()>{
     }
     let temp=tempfile::tempdir()?;
     run_welding(&root,&fixture,&temp.path().join("welding"))
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requires original bars player fixture and installed assets"]
+fn real_metal_bars_equipment_restart()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/bars-player-probe/pz-oracle-bars-player/Saves/Multiplayer/oracle");
+    if let Some(output)=std::env::var_os("DEADOXIDE_BARS_TRACE_OUTPUT"){
+        return run_bars(&root,&fixture,&std::path::PathBuf::from(output));
+    }
+    let temp=tempfile::tempdir()?;
+    run_bars(&root,&fixture,&temp.path().join("bars"))
 }

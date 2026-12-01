@@ -92,12 +92,12 @@ impl PlayerEquipment {
         self.is_hand_item(item) && self.equip_parents.contains(&item)
     }
 
-    /// IsoPlayer.load: the original single Eyes location for the admitted
-    /// clean static accessories. Other body slots/exclusions still need
-    /// the complete original body-location group and corresponding codecs.
+    /// IsoPlayer.load: distinct original Eyes and Nose locations for
+    /// admitted clean static accessories. Other locations remain opaque.
     pub fn restore_clean_worn(&mut self,world:&World<'_>,root:ContainerId,
         location:ResourceLocation,item:ItemId)->Result<(),String>{
-        if location.to_string()!="base:eyes" || !self.worn.is_empty()
+        if !matches!(location.to_string().as_str(),"base:eyes"|"base:nose")
+            || self.worn.iter().any(|r|r.location==location||r.item==item)
             ||!world.items.get(item).is_some_and(|i|crate::zombie::inventory::runtime::item::is_clean_clothing(&i.full_type)){
             return Err("unsupported or duplicate native worn slot".into());
         }

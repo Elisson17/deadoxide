@@ -1801,10 +1801,10 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
-    if let Some(i)=a.iter().position(|s|s=="--welding-trace"){
+    if let Some(i)=a.iter().position(|s|s=="--welding-trace"||s=="--bars-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original welding fixture directory"))?);
         let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
-        return player_door_trace::run_welding(&root,fixture,output);
+        return if a[i]=="--bars-trace"{player_door_trace::run_bars(&root,fixture,output)}else{player_door_trace::run_welding(&root,fixture,output)};
     }
     if let Some(i)=a.iter().position(|s|s=="--code-lock-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original lock fixture directory"))?);

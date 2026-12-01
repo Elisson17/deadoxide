@@ -2224,10 +2224,16 @@ impl PlayerController {
         self.request_window_aux(start,end,WindowAuxAction::RemoveGlass)
     }
     pub fn request_window_aux(&mut self,start:Square,end:Square,action:WindowAuxAction)->Result<(),String>{
+        let duration=action.duration(self.player.perk_level("Woodwork"),self.player.has_trait("Handy"));
+        self.request_window_aux_duration(start,end,action,duration)
+    }
+    /// Scoped timed-action caller supplies the original adjusted integer maxTime.
+    pub fn request_window_aux_duration(&mut self,start:Square,end:Square,action:WindowAuxAction,duration:f32)->Result<(),String>{
+        if !duration.is_finite()||duration<0.0{return Err("invalid window action duration".into());}
         self.request_window_action(start,end,AiState::WindowAux)?;
         let w=self.state.window.as_mut().ok_or("missing requested window")?;
         w.aux=Some(AdjacentAction::Window(action));
-        w.aux_duration=action.duration(self.player.perk_level("Woodwork"),self.player.has_trait("Handy"));
+        w.aux_duration=duration;
         Ok(())
     }
     /// Original ISPickupBrokenGlass, bounded to a stationary same-square

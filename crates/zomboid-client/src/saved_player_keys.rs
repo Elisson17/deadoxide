@@ -63,6 +63,7 @@ fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Resul
         let key = matches!(w.script_class(script), Ok(ItemType::Key));
         let ordinary = expanded && (matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
             || (full=="Base.BlowTorch" && matches!(w.script_class(script),Ok(ItemType::Drainable)))
+            || (full=="Base.MetalBar" && matches!(w.script_class(script),Ok(ItemType::Weapon)))
             || (zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(full)
                 && matches!(w.script_class(script),Ok(ItemType::Clothing))))
             && !w.scripts.item(script).has_components();
@@ -214,6 +215,10 @@ pub fn export_mutated_inventory_section(w:&World<'_>,root:ContainerId,player:&Pl
 /// worn locations and hands. Both load arrays include obsolete slots.
 struct PlayerTail {
     stats_at:usize,
+    xp_at:usize,
+    xp_end:usize,
+    xp:zomboid_engine::zombie::characters::iso_game_character::Xp,
+    traits:zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits,
     stats:zomboid_engine::zombie::characters::stats::Stats,
     refs:Vec<(usize,bool,i32)>,
     worn_at:usize,
@@ -241,7 +246,8 @@ fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
     let opt=|name:&str|w.sandbox.get_int(name).ok_or_else(||format!("missing sandbox option {name}"));
     let sb=BodySandbox{transmission:opt("ZombieLore.Transmission")?,mortality:opt("ZombieLore.Mortality")?,injury_severity:opt("InjurySeverity")?};
     BodyDamage::load(&mut b,249,&sb,0)?;
-    CharacterTraits::load(&mut b)?;Xp::load(&mut b)?;
+    let traits=CharacterTraits::load(&mut b)?;
+    let xp_at=b.position();let xp=Xp::load(&mut b)?;let xp_end=b.position();
     let mut refs=Vec::new();
     for _ in 0..2 {let at=b.position();refs.push((at,false,b.get_int()?));}
     if b.get()?!=0{return Err("burning player state not admitted".into());}
@@ -273,7 +279,7 @@ fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
     for _ in 0..media{read_string(&mut b)?;}
     b.get()?;PlayerCraftHistory::load(&mut b)?;
     if b.remaining()!=0{return Err("unrecognized player tail bytes".into());}
-    Ok(PlayerTail{stats_at,stats,refs,worn_at,worn_end,worn_locations})
+    Ok(PlayerTail{stats_at,stats,xp_at,xp_end,xp,traits,refs,worn_at,worn_end,worn_locations})
 }
 
 fn inventory_bounds(w:&World<'_>,origin:&PlayerData)->Result<(usize,usize,Vec<u8>),String>{
@@ -286,6 +292,60 @@ fn inventory_bounds(w:&World<'_>,origin:&PlayerData)->Result<(usize,usize,Vec<u8
     let start=b.position();let end=start.checked_add(original.len()).ok_or("player inventory end overflow")?;
     if origin.data.get(start..end)!=Some(original.as_slice())||end>=origin.data.len(){return Err("invalid original player tail boundary".into());}
     Ok((start,end,original))
+}
+
+/// Restore the parsed original progression fields; the exporter only
+/// changes MetalWelding and preserves the raw records for all other perks.
+pub fn saved_player_progress(w:&World<'_>,origin:&PlayerData)->Result<(zomboid_engine::zombie::characters::iso_game_character::Xp,zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits),String>{
+    let (_,end,_)=inventory_bounds(w,origin)?;
+    let fields=parse_player_tail(w,&origin.data[end..])?;
+    Ok((fields.xp,fields.traits))
+}
+
+/// XP.save has three counted lists. Splice only the known MetalWelding
+/// entry in each, retaining unknown IDs, order and exact bytes of all
+/// other records. Do not roundtrip the rest through the decoded BTreeMaps.
+fn rewrite_welding_xp(raw:&[u8],xp:&zomboid_engine::zombie::characters::iso_game_character::Xp)->Result<Vec<u8>,String>{
+    use zomboid_engine::java_nio::write_string;
+    let mut b=ByteBuffer::wrap(raw);let mut out=ByteBufferWriter::new();
+    out.put_bytes(b.get_bytes(12)?);
+    for (section,size) in [(0,4usize),(1,4),(2,6)]{
+        let n=b.get_int()?;
+        if n<0||n as usize>b.remaining()/(size+2){return Err("invalid native XP list".into());}
+        let mut records=Vec::new();let mut found=false;
+        let mut replacement=ByteBufferWriter::new();
+        write_string(&mut replacement,Some("MetalWelding"));
+        let has=match section{
+            0=>xp.xp_map.get("MetalWelding").map(|v|replacement.put_float(*v)).is_some(),
+            1=>{
+                let mut entries=xp.perk_list.iter().filter(|(p,_)|p=="MetalWelding");
+                let has=entries.next().map(|(_,v)|replacement.put_int(*v)).is_some();
+                if entries.next().is_some(){return Err("duplicate live welding perk".into());}
+                has
+            },
+            _=>{
+                if let Some(m)=xp.xp_map_multiplier.get("MetalWelding"){
+                    replacement.put_float(m.multiplier);
+                    replacement.put(i8::try_from(m.min_level).map_err(|_|"XP multiplier min level")?);
+                    replacement.put(i8::try_from(m.max_level).map_err(|_|"XP multiplier max level")?);
+                    true
+                }else{false}
+            }
+        };
+        for _ in 0..n{
+            let at=b.position();let name=read_string(&mut b)?;b.get_bytes(size)?;
+            if name=="MetalWelding"{
+                if found{return Err("duplicate native welding XP record".into());}
+                found=true;
+                if has{records.push(replacement.bytes().to_vec());}
+            }else{records.push(raw[at..b.position()].to_vec());}
+        }
+        if has&&!found{records.push(replacement.bytes().to_vec());}
+        out.put_int(i32::try_from(records.len()).map_err(|_|"XP count overflow")?);
+        for r in records{out.put_bytes(&r);}
+    }
+    if b.remaining()!=0{return Err("unexpected XP trailing bytes".into());}
+    Ok(out.bytes().to_vec())
 }
 
 fn indexed_identities(bytes:&[u8])->Result<Vec<(i16,i32)>,String>{
@@ -367,7 +427,11 @@ pub fn restore_saved_player_worn(w:&World<'_>,root:ContainerId,origin:&PlayerDat
 /// Rewrite admitted hands and clean worn accessories. Opaque worn entries
 /// keep their original records and remapped inventory references.
 pub fn export_mutated_player_record_with_equipment(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,e:&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,protected:[bool;2])->Result<PlayerData,String>{
-    export_player_impl(w,root,origin,position,stats,Some((e,protected)))
+    export_player_impl(w,root,origin,position,stats,Some((e,protected)),None)
+}
+
+pub fn export_player_with_welding_xp(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:&zomboid_engine::zombie::characters::stats::Stats,e:&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,protected:[bool;2],xp:&zomboid_engine::zombie::characters::iso_game_character::Xp)->Result<PlayerData,String>{
+    export_player_impl(w,root,origin,position,Some(stats),Some((e,protected)),Some(xp))
 }
 
 /// Native rewrite with remapped original equipment references. Unparsed or
@@ -378,9 +442,9 @@ pub fn export_mutated_player_record(w:&World<'_>,root:ContainerId,origin:&Player
 }
 pub fn export_mutated_player_record_with_stats(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],
     stats:Option<&zomboid_engine::zombie::characters::stats::Stats>)->Result<PlayerData,String>{
-    export_player_impl(w,root,origin,position,stats,None)
+    export_player_impl(w,root,origin,position,stats,None,None)
 }
-fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,equipment:Option<(&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,[bool;2])>)->Result<PlayerData,String>{
+fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],stats:Option<&zomboid_engine::zombie::characters::stats::Stats>,equipment:Option<(&zomboid_engine::zombie::characters::player_equipment::PlayerEquipment,[bool;2])>,xp:Option<&zomboid_engine::zombie::characters::iso_game_character::Xp>)->Result<PlayerData,String>{
     use zomboid_engine::zombie::characters::player_equipment::validate_hand_item;
     if origin.is_dead||origin.world_version!=249||position.iter().any(|v|!v.is_finite()){
         return Err("invalid player record or position".into());
@@ -456,12 +520,14 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
         use zomboid_engine::{java_nio::write_string,zombie::characters::player_equipment::validate_wearable};
         let e=equipment.ok_or("missing live equipment")?.0;
         let mut worn=ByteBufferWriter::new();
-        if e.worn().len()>1{return Err("only original single Eyes accessory slot admitted".into());}
+        if e.worn().len()>2{return Err("only original Eyes and Nose accessory slots admitted".into());}
+        let mut locations=HashSet::new();
+        let mut handles=HashSet::new();
         worn.put(e.worn().len() as i8);
         for r in e.worn(){
             validate_wearable(w,root,r.item,&r.location)?;
             let it=&w.items[r.item];
-            if r.location.to_string()!="base:eyes"||!zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&it.full_type){
+            if !matches!(r.location.to_string().as_str(),"base:eyes"|"base:nose")||!locations.insert(r.location.clone())||!handles.insert(r.item)||!zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&it.full_type){
                 return Err("unsupported native worn mutation".into());
             }
             let i=new.iter().position(|v|*v==(it.registry_id,it.id)).ok_or("live worn item missing from export")?;
@@ -469,6 +535,15 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
             worn.put_short(i16::try_from(i).map_err(|_|"native worn index overflow")?);
         }
         tail.splice(fields.worn_at..fields.worn_end,worn.bytes().iter().copied());
+    }
+    if let Some(xp)=xp{
+        let original=&fields.xp;
+        if original.xp_map.get("MetalWelding")!=xp.xp_map.get("MetalWelding")
+            ||original.perk_list.iter().find(|(p,_)|p=="MetalWelding")!=xp.perk_list.iter().find(|(p,_)|p=="MetalWelding")
+            ||original.xp_map_multiplier.get("MetalWelding")!=xp.xp_map_multiplier.get("MetalWelding"){
+            let new_xp=rewrite_welding_xp(&tail[fields.xp_at..fields.xp_end],xp)?;
+            tail.splice(fields.xp_at..fields.xp_end,new_xp);
+        }
     }
     let mut result=origin.clone();let mut data=origin.data[..start].to_vec();
     for (i,value) in position.iter().enumerate(){let at=10+i*4;data.get_mut(at..at+4).ok_or("missing native position")?.copy_from_slice(&value.to_be_bytes());}
@@ -523,6 +598,7 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
                 Kind::Combo if c != src && stage.has_tag(id,"base:fitskeyring") => {},
                 Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && c==src => {},
                 Kind::Drainable(_) if expanded && c==src && item.full_type=="Base.BlowTorch" => {},
+                Kind::WindowTool if expanded && c==src && item.full_type=="Base.MetalBar" => {},
                 Kind::Clothing(_) if expanded && c==src && zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type) => {},
                 _ => return Err(format!("unsupported saved ring content {}", item.full_type)),
             }

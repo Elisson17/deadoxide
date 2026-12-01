@@ -84,6 +84,24 @@ pub struct InventoryTiming {
     pub hand_pain: f32,
     pub time_modifier: f32,
 }
+impl InventoryTiming {
+    /// ISBaseTimedAction.adjustMaxTime, in original Lua double operation order.
+    pub fn adjust_max_time(self,mut t:f64)->Result<f64,String>{
+        if !t.is_finite()||t<0.0||!self.hand_pain.is_finite()||self.hand_pain<0.0
+            ||!self.time_modifier.is_finite()||self.time_modifier<=0.0
+            ||!(0..=4).contains(&self.unhappy)||!(0..=4).contains(&self.drunk){
+            return Err("invalid timed action duration inputs".into());
+        }
+        if t>1.0{
+            t*=1.0+f64::from(self.unhappy)/4.0;
+            t*=1.0+f64::from(self.drunk)/4.0;
+            t*=1.0+f64::from(self.hand_pain)/300.0;
+            t*=f64::from(self.time_modifier);
+        }
+        if !t.is_finite()||t>i32::MAX as f64{return Err("timed action duration overflow".into());}
+        Ok(t)
+    }
+}
 impl Default for InventoryTiming {
     fn default() -> Self { Self { dextrous: false, all_thumbs: false, unhappy: 0, drunk: 0, hand_pain: 0.0, time_modifier: 1.0 } }
 }
@@ -1342,7 +1360,7 @@ impl InventoryUi {
         let item=s.snapshot.as_ref()?.items.iter().find(|i|i.handle==a.item)?;
         let loc=item.wear_location.as_deref().unwrap_or("").trim_start_matches("base:");
         let location=match loc{
-            "eyes"|"hat"|"fullhat"=>"Face",
+            "eyes"|"nose"|"hat"|"fullhat"=>"Face",
             "pants"|"pantsskinny"|"shortpants"=>"Legs",
             "shoes"|"socks"=>"Feet",
             "jacket"|"shirt"|"shortsleeveshirt"=>"Jacket",
@@ -1450,7 +1468,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
         let key=match name.as_str(){
             "tshirt"=>"TSHIRT","shirt"=>"SHIRT","shortsleeveshirt"=>"SHORT_SLEEVE_SHIRT",
             "pants"=>"PANTS","pantsskinny"=>"PANTS_SKINNY","shortpants"=>"SHORT_PANTS","shoes"=>"SHOES","socks"=>"SOCKS",
-            "eyes"=>"EYES","hands"=>"HANDS","hat"=>"HAT","fullhat"=>"FULL_HAT","jacket"=>"JACKET","sweater"=>"SWEATER",
+            "eyes"=>"EYES","nose"=>"NOSE","hands"=>"HANDS","hat"=>"HAT","fullhat"=>"FULL_HAT","jacket"=>"JACKET","sweater"=>"SWEATER",
             "underwear"=>"UNDERWEAR","underwearbottom"=>"UNDERWEAR_BOTTOM","underweartop"=>"UNDERWEAR_TOP",
             _=>return Err(unsupported(&format!("wear location {name}"))),
         };
@@ -2059,4 +2077,17 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
         }
     };
     Ok(Some(value))
+}
+
+
+#[cfg(test)]
+mod shared_timing_tests {
+    use super::InventoryTiming;
+    #[test]
+    fn original_adjust_max_time_factors_and_instant_branch(){
+        let timing=InventoryTiming{unhappy:2,drunk:1,hand_pain:60.0,time_modifier:1.25,..Default::default()};
+        assert!((timing.adjust_max_time(170.0).unwrap()-478.125).abs()<1e-8);
+        assert_eq!(timing.adjust_max_time(1.0).unwrap(),1.0);
+        assert!(InventoryTiming{time_modifier:0.0,..timing}.adjust_max_time(170.0).is_err());
+    }
 }

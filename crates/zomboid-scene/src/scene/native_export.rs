@@ -103,15 +103,16 @@ impl Scene {
             bytes.push((wx,wy,ch.save_to_buffer(&st.world.sprites,Some(&save.dictionary))
                 .map_err(|e|format!("chunk {wx},{wy}: {e}"))?));
         }
+        let zone_bytes=save.construction_zones.as_ref().ok().and_then(Option::as_ref).and_then(|z|z.changed_bytes());
         if let Some(update)=request.player_update{
-            super::native_transaction::commit_snapshot(&save.dir,&request.destination,&bytes,&update,save.native_baseline.as_ref().map_err(Clone::clone)?)?;
+            super::native_transaction::commit_snapshot(&save.dir,&request.destination,&bytes,&update,save.native_baseline.as_ref().map_err(Clone::clone)?,zone_bytes)?;
             return Ok(bytes.len());
         }
         // Preserve the original registries/metadata, not freshly invented IDs.
         let mut metadata=Vec::new();
-        for name in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","map_worldgen.bin"]{
+        for name in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","map_worldgen.bin","map_zone.bin"]{
             let path=save.dir.join(name);
-            if path.is_file(){metadata.push((name,fs::read(&path).map_err(|e|format!("{}: {e}",path.display()))?));}
+            if path.is_file(){metadata.push((name,if name=="map_zone.bin"{if let Some(b)=zone_bytes{b.to_vec()}else{fs::read(&path).map_err(|e|format!("{}: {e}",path.display()))?}}else{fs::read(&path).map_err(|e|format!("{}: {e}",path.display()))?}));}
         }
         if !metadata.iter().any(|(n,_)|*n=="WorldDictionary.bin"){return Err("source dictionary absent".into());}
         fs::create_dir(&request.destination).map_err(|e|format!("{}: {e}",request.destination.display()))?;

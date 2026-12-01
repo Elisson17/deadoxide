@@ -85,9 +85,9 @@ fn publish(_stage:&Path,_dest:&Path)->Result<(),String>{
 /// identity/size/timestamps are checked again before publication. A crash before
 /// rename leaves only a clearly named staging directory, never a visible save.
 pub(super) fn commit_snapshot(source:&Path,destination:&Path,chunks:&[(i32,i32,Vec<u8>)],
-    player:&NativePlayerUpdate,baseline:&BTreeMap<PathBuf,Stamp>)->Result<(),String>{
+    player:&NativePlayerUpdate,baseline:&BTreeMap<PathBuf,Stamp>,zone_bytes:Option<&[u8]>)->Result<(),String>{
     #[cfg(target_arch="wasm32")]
-    {let _=(source,destination,chunks,player,baseline);return Err("native save requires SQLite".into());}
+    {let _=(source,destination,chunks,player,baseline,zone_bytes);return Err("native save requires SQLite".into());}
     #[cfg(not(target_arch="wasm32"))]
     {
         let source=source.canonicalize().map_err(|e|e.to_string())?;
@@ -139,6 +139,18 @@ pub(super) fn commit_snapshot(source:&Path,destination:&Path,chunks:&[(i32,i32,V
             if path.exists(){fs::remove_file(&path).map_err(|e|e.to_string())?;}
             write_file(&path,bytes)?;
             sync_dir(&dir)?;
+        }
+        if let Some(bytes)=zone_bytes{
+            let path=stage.join("map_zone.bin");
+            if !original.get(Path::new("map_zone.bin")).is_some_and(|s|!s.directory&&s.len==bytes.len() as u64){
+                return Err("construction zone source missing or length changed".into());
+            }
+            let old=fs::read(&path).map_err(|e|e.to_string())?;
+            if old.iter().zip(bytes).any(|(&a,&b)|a!=b&&(a!=0||b!=1)){
+                return Err("construction zone rewrite changed nonflag bytes".into());
+            }
+            fs::remove_file(&path).map_err(|e|e.to_string())?;
+            write_file(&path,bytes)?;
         }
         let marker=stage.join("DEADOXIDE_NATIVE_SAVE.txt");
         if marker.exists(){fs::remove_file(&marker).map_err(|e|e.to_string())?;}

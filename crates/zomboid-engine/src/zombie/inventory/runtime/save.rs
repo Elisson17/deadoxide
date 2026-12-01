@@ -52,7 +52,7 @@ impl World<'_> {
                 w.put_int(self.containers[*c].id);w.put_int(*weight_reduction);self.container_save(*c,w).map(|_|())
             }
             Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
-            Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
+            Kind::WindowTool => self.save_metal_bar(id,w),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(data) => Self::save_clean_clothing(data,w),
         }
@@ -654,10 +654,61 @@ impl World<'_> {
                 Ok(())
             }
             Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
-            Kind::WindowTool => Err("not ported: live window tool weapon serialization".into()),
+            Kind::WindowTool => self.load_metal_bar(id,b,world_version),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),
         }
+    }
+
+    /// HandWeapon.save for the original unmodified MetalBar script.
+    /// This noncombat representation has no mutable weapon subclass fields.
+    /// Reject every other native subclass encoding rather than discard it.
+    fn save_metal_bar(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
+        use crate::zombie::inventory::item_picker_roll::{script_float,script_int,script_str};
+        let it=&self.items[id];
+        let script=self.scripts.item(it.script);
+        if it.full_type!="Base.MetalBar"||script.has_components()
+            ||it.current_ammo_count!=0||it.model_index!=-1
+            ||script_str(script,"fireMode").is_some(){
+            return Err(unported("modified or unsupported window tool weapon"));
+        }
+        let mut bits=BitHeaderWrite::alloc_write(HeaderSize::Integer,w);
+        for (flag,key,default) in [(1,"maxRange",1.0)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        let clip=script_int(script,"clipSize");
+        if clip!=0{bits.add_flags(4);w.put_int(clip);}
+        for (flag,key,default) in [(8,"minDamage",0.4),(16,"maxDamage",1.5)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        for (flag,key) in [(32,"recoilDelay"),(64,"aimingTime"),(128,"reloadTime"),(256,"hitChance")]{
+            let value=script_int(script,key);
+            if value!=0{bits.add_flags(flag);w.put_int(value);}
+        }
+        let angle=script_float(script,"minAngle");
+        if angle!=0.5{bits.add_flags(512);w.put_float(angle);}
+        let cyclic=script_float(script,"cyclicRateMultiplier");
+        if cyclic>0.0{bits.add_flags(4096);w.put_float(cyclic);}
+        let explosion=script_int(script,"explosionTimer");
+        if explosion!=0{bits.add_flags(65536);w.put_int(explosion);}
+        for (flag,key,default) in [(8388608,"minSightRange",2.0),(16777216,"maxSightRange",6.0)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        bits.write(w)
+    }
+    /// HandWeapon.load: only admit the exact stock, attachment-free
+    /// subclass state, since the bounded tool runtime does not model combat.
+    fn load_metal_bar(&self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
+        if version!=249{return Err(unported("MetalBar world version"));}
+        let mut expected=ByteBufferWriter::new();
+        self.save_metal_bar(id,&mut expected)?;
+        if b.get_bytes(expected.bytes().len())?!=expected.bytes(){
+            return Err(unported("modified MetalBar HandWeapon fields"));
+        }
+        Ok(())
     }
 
     /// Original Clothing.save/load with the static clean accessory
@@ -750,6 +801,7 @@ impl World<'_> {
             it.world_scale = 1.0;
             it.is_initialised = false;
         }
+        if matches!(self.items[id].kind,Kind::Clothing(_))&&!header.has_flags(8)?{return Err(unported("saved clothing without initialized visual"));}
         if !header.equals(0) {
             if world_version >= 220 {
                 if header.has_flags(1)? {

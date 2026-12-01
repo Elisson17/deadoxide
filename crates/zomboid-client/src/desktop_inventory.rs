@@ -391,26 +391,11 @@ impl DesktopInventory {
         })
     }
 
-    pub fn lua_snapshot(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
-        clock: &GameTime, multiplier: f64) -> Result<zomboid_engine::zombie::lua::inventory_ui::InventorySnapshot, String> {
-        use zomboid_engine::zombie::{lua::inventory_ui::{InventorySnapshot, InventoryContainer, InventoryItem, InventoryLiterature, InventoryTiming, InventoryContext, InventoryBodyPart, InventoryItemContext, InventoryFood, InventoryFluid}, scripting::{item::Value, objects::{moodle_type::MoodleType, resource_location::ResourceLocation}}, inventory::runtime::item::Kind, characters::{body_damage::body_part_type, player_consumption::{validate_food_item, validate_food_action_item}, player_drink::validate_water_item, stats::CharacterStat}};
-        let scripts = self.scripts(scene)?;
-        let root = player.inventory.root;
-        let accessible = self.transfer_handles(player).into_iter().filter(|&c| c != root).collect();
-        let mut handles = vec![root];
-        // Java ItemContainer references survive leaving interaction range.
-        // Project live resident arena contents, not stale cached item copies.
-        handles.extend(self.demo_handle);
-        handles.extend(self.cached.values().filter_map(|c| c.result.as_ref().ok().copied()));
-        handles.sort_unstable();
-        handles.dedup();
-        let handles = self.reachable_handles(player, handles);
-        let traits = &player.traits;
-        let square = player.current_square;
-        let position = Some([player.base.moving.x,player.base.moving.y,player.base.moving.z]);
-        let max_weight = player.max_weight;
-        let perk_levels = player.xp.perk_list.iter().cloned().collect();
-        let has_trait = |name| ResourceLocation::of(name).is_ok_and(|id| traits.get(&id));
+    /// ISBaseTimedAction.adjustMaxTime: inputs shared by inventory and
+    /// adjacent construction actions, derived from the live player.
+    pub fn timing(player:&LocalPlayer,sandbox:&SandboxOptions)->Result<zomboid_engine::zombie::lua::inventory_ui::InventoryTiming,String>{
+        use zomboid_engine::zombie::{lua::inventory_ui::InventoryTiming,characters::body_damage::body_part_type,scripting::objects::moodle_type::MoodleType};
+        let has_trait=|name|player.has_trait(name);
         let severity = sandbox.get_int("InjurySeverity").ok_or("missing InjurySeverity")?;
         // ISBaseTimedAction.adjustMaxTime and Thermoregulator.getTimedActionTimeModifier.
         let hand_pain = player.body_damage.body_parts.iter().take(4).map(|part| part.get_pain(severity)).sum();
@@ -431,12 +416,35 @@ impl DesktopInventory {
                 }
             }
         }
-        let timed = InventoryTiming {
+        Ok(InventoryTiming {
             dextrous: has_trait("Dextrous"), all_thumbs: has_trait("AllThumbs"),
             unhappy: player.moodles.get_moodle_level(MoodleType::Unhappy),
             drunk: player.moodles.get_moodle_level(MoodleType::Drunk),
             hand_pain, time_modifier,
-        };
+        })
+    }
+
+    pub fn lua_snapshot(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64) -> Result<zomboid_engine::zombie::lua::inventory_ui::InventorySnapshot, String> {
+        use zomboid_engine::zombie::{lua::inventory_ui::{InventorySnapshot, InventoryContainer, InventoryItem, InventoryLiterature, InventoryContext, InventoryBodyPart, InventoryItemContext, InventoryFood, InventoryFluid}, scripting::{item::Value, objects::{moodle_type::MoodleType, resource_location::ResourceLocation}}, inventory::runtime::item::Kind, characters::{player_consumption::{validate_food_item, validate_food_action_item}, player_drink::validate_water_item, stats::CharacterStat}};
+        let scripts = self.scripts(scene)?;
+        let root = player.inventory.root;
+        let accessible = self.transfer_handles(player).into_iter().filter(|&c| c != root).collect();
+        let mut handles = vec![root];
+        // Java ItemContainer references survive leaving interaction range.
+        // Project live resident arena contents, not stale cached item copies.
+        handles.extend(self.demo_handle);
+        handles.extend(self.cached.values().filter_map(|c| c.result.as_ref().ok().copied()));
+        handles.sort_unstable();
+        handles.dedup();
+        let handles = self.reachable_handles(player, handles);
+        let traits = &player.traits;
+        let square = player.current_square;
+        let position = Some([player.base.moving.x,player.base.moving.y,player.base.moving.z]);
+        let max_weight = player.max_weight;
+        let perk_levels = player.xp.perk_list.iter().cloned().collect();
+        let has_trait = |name| ResourceLocation::of(name).is_ok_and(|id| traits.get(&id));
+        let timed = Self::timing(player,sandbox)?;
         let context = InventoryContext {
             primary_hand:player.inventory.equipment().primary(),
             secondary_hand:player.inventory.equipment().secondary(),
