@@ -241,6 +241,13 @@ impl IsoZombie {
         damage_split: f32,
         modifiers: HitModifiers,
     ) -> Result<f32, String> {
+        // `checkClimbOverFenceHit` / `checkClimbThroughWindowHit` knock a climbing zombie down
+        if matches!(
+            self.current_state,
+            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+        ) {
+            return Err("IsoZombie.Hit: a hit on a climbing zombie is not ported".into());
+        }
         let mut body_part = world
             .rand
             .next_range(BODY_PART_TORSO_UPPER, BODY_PART_TORSO_LOWER + 1);
@@ -271,7 +278,7 @@ impl IsoZombie {
             )
         {
             self.sp.hit_force = 0.5;
-            self.change_state(ZombieState::StaggerBack, world)?;
+            self.change_state(ZombieState::StaggerBack, world, rd)?;
         }
         Ok(damage)
     }
@@ -678,8 +685,9 @@ impl IsoZombie {
         &mut self,
         state: ZombieState,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
-        self.change_root_state(Some(state), world)
+        self.change_root_state(Some(state), world, rd)
     }
 
     /// zombie.ai.states.StaggerBackState.enter: `stateEventDelayTimer = getMaxStaggerTime` (no network).

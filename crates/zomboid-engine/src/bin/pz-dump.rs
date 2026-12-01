@@ -123,6 +123,7 @@ fn main() {
         | Some("zombiecrawl")
         | Some("zombiecrawlmove")
         | Some("zombiethump")
+        | Some("zombieclimb")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])
@@ -9465,16 +9466,18 @@ fn zombie_chunks(root: &Path) -> Result<Vec<IsoChunk>, String> {
 }
 
 /// `zombie_chunks` with the world's tile property aliases (the squares' floor and slope tests need them).
-fn zombie_chunks_alias(
-    root: &Path,
-) -> Result<
-    (
-        Vec<IsoChunk>,
-        zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
-        zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
-    ),
-    String,
-> {
+fn zombie_chunks_alias(root: &Path) -> Result<ZombieMap, String> {
+    zombie_chunks_blocks(root, &[(1034, 1458)])
+}
+
+type ZombieMap = (
+    Vec<IsoChunk>,
+    zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+);
+
+/// The chunks of the 2x2 blocks at those origins (each chunk once), loaded as ZombieProbe loads them.
+fn zombie_chunks_blocks(root: &Path, blocks: &[(i32, i32)]) -> Result<ZombieMap, String> {
     let mut rand = RandAbstract::new(java::Random::new(12345));
     let alarm = AlarmSettings {
         last_stand: false,
@@ -9503,8 +9506,16 @@ fn zombie_chunks_alias(
             missing_tiles: Vec::new(),
             lotpack_cache: None,
         };
-        for wx in 1034..=1035 {
-            for wy in 1458..=1459 {
+        let mut wanted: Vec<(i32, i32)> = Vec::new();
+        for &(bx, by) in blocks {
+            for c in [(bx, by), (bx, by + 1), (bx + 1, by), (bx + 1, by + 1)] {
+                if !wanted.contains(&c) {
+                    wanted.push(c);
+                }
+            }
+        }
+        {
+            for (wx, wy) in wanted {
                 *ctx.rand = RandAbstract::new(java::Random::new(12345));
                 let mut ch = IsoChunk::new(wx, wy);
                 cell_loader::load_cell_binary_chunk(&mut ctx, wx, wy, &mut ch, &mut Vec::new());
@@ -10900,35 +10911,76 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     // the files are read once; every scenario gets its own copies of the mutable parts
     let survivors = zombie_survivors(root)?;
     let assets = zombie_anim_assets(root, true)?;
-    let (chunks, alias, sprites) = zombie_chunks_alias(root)?;
+    // the default block, and the blocks the scenarios name
+    let mut blocks = vec![(1034, 1458)];
+    for spec in scenarios {
+        if let Some(b) = zombie_block(spec)? {
+            blocks.push(b);
+        }
+    }
+    let (chunks, alias, sprites) = zombie_chunks_blocks(root, &blocks)?;
     let alias = std::rc::Rc::new(alias);
     let sprites = std::rc::Rc::new(sprites);
-    // the item scripts, only when a scenario hits the zombie with a weapon of them
+    // every tile name BentFences.lua names: the fences that may bend
+    let bent_fence_tiles = std::rc::Rc::new(bent_fence_names(root)?);
+    // the scripts, only when a scenario hits the zombie with a weapon of them, thumps, or stands on its own chunks (the
+    // climbs play sounds)
     let scripts = if scenarios
         .iter()
-        .any(|s| s.contains(":hit") || s.contains(":thump="))
+        .any(|s| s.contains(":hit") || s.contains(":thump=") || s.contains(":chunks="))
     {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
     } else {
         None
     };
     for spec in scenarios {
+        let (bx, by) = zombie_block(spec)?.unwrap_or((1034, 1458));
+        let block: Vec<IsoChunk> = chunks
+            .iter()
+            .filter(|c| (bx..=bx + 1).contains(&c.wx) && (by..=by + 1).contains(&c.wy))
+            .cloned()
+            .collect();
         if spec == "zsq" {
-            zombie_square_matrices(&mut sb, &chunks);
+            zombie_square_matrices(&mut sb, &block);
         } else {
             zombie_ai_scenario(
                 &mut sb,
                 spec,
                 &survivors,
                 &assets,
-                &chunks,
+                &block,
                 &alias,
                 &sprites,
                 scripts.as_ref(),
+                &bent_fence_tiles,
             )?;
         }
     }
     Ok(sb)
+}
+
+/// The quoted names of `media/lua/server/Items/BentFences.lua`.
+fn bent_fence_names(root: &Path) -> Result<std::collections::HashSet<String>, String> {
+    let path = root.join("media/lua/server/Items/BentFences.lua");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect())
+}
+
+/// A scenario's `chunks=<wx>,<wy>` field.
+fn zombie_block(spec: &str) -> Result<Option<(i32, i32)>, String> {
+    let Some(field) = spec.split(':').find_map(|f| f.strip_prefix("chunks=")) else {
+        return Ok(None);
+    };
+    field
+        .split_once(',')
+        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+        .map(Some)
+        .ok_or_else(|| format!("{spec}: chunks={field}"))
 }
 
 /// ZombieAiProbe.scenario: the zombie of a seed on the square (8280, 11670, 0) and a player stand-in (8280.5 + dx,
@@ -10948,6 +11000,7 @@ fn zombie_ai_scenario(
         zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     >,
     scripts: Option<&zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
+    bent_fence_tiles: &std::rc::Rc<std::collections::HashSet<String>>,
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
@@ -10957,7 +11010,7 @@ fn zombie_ai_scenario(
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
     use zomboid_engine::zombie::characters::iso_zombie_thump::{
-        add_barricade, ThumpTarget, DOOR_DROPS,
+        add_barricade, SquaresMut, ThumpTarget, DOOR_DROPS,
     };
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 
@@ -11019,6 +11072,12 @@ fn zombie_ai_scenario(
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
     let mut walk = None;
+    // `bump=<tick>,<type>`: before that tick the zombie's bump type is set
+    let mut bumps = std::collections::HashMap::<i32, String>::new();
+    // `open=1`: the thump= window is open before the first tick
+    let mut open = false;
+    // `move=<tick>,<x>,<y>[,...]`: before that tick the player stand-in stands at (x, y)
+    let mut moves: Vec<(i32, f32, f32)> = Vec::new();
     // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
     let mut barricade = None;
     for field in &p[6..] {
@@ -11040,11 +11099,31 @@ fn zombie_ai_scenario(
             "at" => at = (float(0)?, float(1)?),
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
             "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
+            "bump" => {
+                let v: Vec<&str> = value.split(',').collect();
+                for c in v.chunks(2) {
+                    let [n, kind] = c else {
+                        return Err(format!("{spec}: bump= needs <tick>,<type> pairs"));
+                    };
+                    bumps.insert(
+                        n.parse::<i32>().map_err(|e| format!("{spec}: {e}"))?,
+                        kind.to_string(),
+                    );
+                }
+            }
+            "open" => open = true,
+            "move" => {
+                for k in (0..v.len()).step_by(3) {
+                    moves.push((int(k)?, float(k + 1)?, float(k + 2)?));
+                }
+            }
             "barricade" => {
                 let health = if v.len() > 2 { Some(int(2)?) } else { None };
                 barricade = Some((int(0)?, int(1)?, health));
             }
             "strength" => strength = Some(int(0)?),
+            // read by `zombie_block`: the scenario's own chunks
+            "chunks" => {}
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
         }
@@ -11101,7 +11180,7 @@ fn zombie_ai_scenario(
         Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(b)) => Ok(*b),
         _ => Err(format!("zombieai: the sandbox has no boolean {name}")),
     };
-    let spw = SinglePlayerWorld {
+    let mut spw = SinglePlayerWorld {
         player: PlayerStandIn {
             x: 8280.5f32 + dx,
             y: 11670.5f32 + dy,
@@ -11110,7 +11189,7 @@ fn zombie_ai_scenario(
             health: 1.0,
             critical_hit: false,
         },
-        loaded_chunks: vec![(1034, 1458), (1034, 1459), (1035, 1458), (1035, 1459)],
+        loaded_chunks: chunks.iter().map(|c| (c.wx, c.wy)).collect(),
         alias: alias.clone(),
         sprites: sprites.clone(),
         zombie_object_id: 1,
@@ -11123,6 +11202,11 @@ fn zombie_ai_scenario(
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
         crowd,
+        zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
+        fence_thumpers_required: sandbox
+            .get_int("ZombieLore.FenceThumpersRequired")
+            .ok_or("zombieai: the sandbox has no ZombieLore.FenceThumpersRequired")?,
+        bent_fence_tiles: Some(bent_fence_tiles.clone()),
         dropped_items,
     };
     let mut outfit_rng = OutfitRng::default();
@@ -11182,6 +11266,17 @@ fn zombie_ai_scenario(
     let mut last_object = String::new();
     drop(rd);
     drop(grid);
+    if open {
+        let t = thump_target.ok_or_else(|| format!("{spec}: open= needs thump="))?;
+        let mut squares = ZombieChunks(&mut chunks);
+        let object = squares
+            .get_grid_square_mut(t.x, t.y, t.z)
+            .and_then(|s| s.objects.get_mut(t.index));
+        match object.map(|o| &mut o.kind) {
+            Some(ObjectKind::IsoWindow(w)) => w.open = true,
+            _ => return Err(format!("{spec}: open= needs a window")),
+        }
+    }
     let mut prev = world.rand.id();
     let mut corpses_printed = 0;
     let mut barricade_target = None;
@@ -11225,6 +11320,16 @@ fn zombie_ai_scenario(
         }
         if thump.is_some_and(|t| t.0 as usize == n) {
             z.sp.thump.target.set(thump_target);
+        }
+        if let Some(kind) = bumps.get(&(n as i32)) {
+            z.set_bump_type(kind);
+        }
+        if let Some(&(_, x, y)) = moves.iter().find(|m| m.0 as usize == n) {
+            let players = [Some(&mut spw), world.sp.as_mut()];
+            for sp in players.into_iter().flatten() {
+                sp.player.x = x;
+                sp.player.y = y;
+            }
         }
         if let Some((_, x, y)) = walk.filter(|w| w.0 as usize == n) {
             let grid = ZombieGrid::new(&chunks);

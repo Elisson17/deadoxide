@@ -78,13 +78,20 @@ public class ZombieAiProbe {
         // cell's zombie list (the thumpers `getSurroundingThumpers` counts), never updated; `walk=<N>,<x>,<y>` before tick
         // N the zombie goes to a sound on square (x, y) in a straight walk (the path finder's turn is forced off);
         // `barricade=<planks>,<opposite>[,<health>]` the thumped object gets a barricade of planks on its own square (0)
-        // or on the opposite one (1), each plank's health set to <health> if given
+        // or on the opposite one (1), each plank's health set to <health> if given; `chunks=<wx>,<wy>` the 2x2 block of
+        // chunks the scenario stands on (default 1034,1458); `move=<N>,<x>,<y>[,<N>,<x>,<y>...]` before tick N the player
+        // stand-in stands at (x, y); `open=1` the thump= window is open before the first tick;
+        // `bump=<N>,<type>` before tick N the zombie's bump type is set, as a collision sets it
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
         int strength = -1, crowd = 0;
         float crowdX = 0, crowdY = 0;
         int walkTick = -1, walkX = 0, walkY = 0;
         int planks = 0, opposite = 0, plankHealth = -1;
+        int blockX = 1034, blockY = 1458;
+        java.util.Map<Integer, float[]> moves = new java.util.HashMap<>();
+        boolean open = false;
+        java.util.Map<Integer, String> bumps = new java.util.HashMap<>();
         for (int i = 6; i < p.length; i++) {
             String[] kv = p[i].split("=");
             String[] v = kv[1].split(",");
@@ -103,6 +110,18 @@ public class ZombieAiProbe {
                 planks = Integer.parseInt(v[0]);
                 opposite = Integer.parseInt(v[1]);
                 if (v.length > 2) plankHealth = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("chunks")) {
+                blockX = Integer.parseInt(v[0]);
+                blockY = Integer.parseInt(v[1]);
+            } else if (kv[0].equals("bump")) {
+                String[] pairs = kv[1].split(",");
+                for (int j = 0; j < pairs.length; j += 2) bumps.put(Integer.parseInt(pairs[j]), pairs[j + 1]);
+            } else if (kv[0].equals("open")) {
+                open = true;
+            } else if (kv[0].equals("move")) {
+                for (int k = 0; k < v.length; k += 3) {
+                    moves.put(Integer.parseInt(v[k]), new float[] {Float.parseFloat(v[k + 1]), Float.parseFloat(v[k + 2])});
+                }
             } else if (kv[0].equals("strength")) {
                 strength = Integer.parseInt(v[0]);
             } else if (kv[0].equals("crowd")) {
@@ -138,6 +157,8 @@ public class ZombieAiProbe {
             saved.put(e.getKey(), (Integer) opt.getClass().getMethod("getValue").invoke(opt));
             ActionContextProbe.setOption(opt, e.getValue());
         }
+        // loaded as the server loads them (in single-player mode the tiles are not placed headless)
+        loadBlock(cell, blockX, blockY);
         out.println("SCENARIO " + spec);
         ActionContextProbe.options(out);
         // single-player: no dedicated server, one local player with a chunk map around it
@@ -146,13 +167,13 @@ public class ZombieAiProbe {
         IsoChunkMap cm = new IsoChunkMap(cell);
         cm.playerId = 0;
         cm.ignore = false;
-        cm.worldX = 1035;
-        cm.worldY = 1458;
+        cm.worldX = blockX + 1;
+        cm.worldY = blockY;
         IsoChunk[] arr = (IsoChunk[]) ActionContextProbe.g(cm, "chunksSwapA");
         int w = IsoChunkMap.chunkGridWidth;
         ServerMap sm = ServerMap.instance;
-        for (int wx = 1034; wx <= 1035; wx++) {
-            for (int wy = 1458; wy <= 1459; wy++) {
+        for (int wx = blockX; wx <= blockX + 1; wx++) {
+            for (int wy = blockY; wy <= blockY + 1; wy++) {
                 IsoChunk ch = null;
                 for (Object o : sm.loadedCells) {
                     ServerMap.ServerCell sc = (ServerMap.ServerCell) o;
@@ -225,6 +246,7 @@ public class ZombieAiProbe {
                 if (o instanceof zombie.iso.objects.IsoDoor || o instanceof zombie.iso.objects.IsoWindow) thumpObject = o;
             }
             restoreThumped = snapshot(cell, thumpObject);
+            if (open) ZombieProbe.set(thumpObject, zombie.iso.objects.IsoWindow.class, "open", true);
             if (planks > 0) {
                 barricade = zombie.iso.objects.IsoBarricade.AddBarricadeToObject((zombie.iso.objects.interfaces.BarricadeAble) thumpObject, opposite == 1);
                 for (int i = 0; i < planks; i++) barricade.addPlank((zombie.characters.IsoGameCharacter) null, (zombie.inventory.InventoryItem) null);
@@ -263,6 +285,14 @@ public class ZombieAiProbe {
                 }
             }
             if (n == thumpTick) z.setThumpTarget((zombie.iso.objects.interfaces.Thumpable) thumpObject);
+            float[] to = moves.get(n);
+            if (to != null) {
+                pl.setCurrent(cell.getGridSquare((int) Math.floor(to[0]), (int) Math.floor(to[1]), 0));
+                pl.setMovingSquareNow();
+                pl.setX(to[0]);
+                pl.setY(to[1]);
+            }
+            if (bumps.containsKey(n)) z.setBumpType(bumps.get(n));
             if (n == walkTick) {
                 // a straight walk to a sound: the path finder's turn the line would ask for is forced off
                 z.pathToSound(walkX, walkY, 0);
@@ -334,12 +364,14 @@ public class ZombieAiProbe {
         for (IsoGridSquare s2 : new IsoGridSquare[] {z.getCurrentSquare(), z.getLastSquare(), z.getMovingSquare()}) {
             if (s2 != null) s2.getMovingObjects().remove(z);
         }
-        for (int cx = 8272; cx < 8288; cx++) {
-            for (int cy = 11664; cy < 11680; cy++) {
+        // the squares of the scenario's chunk block; the moved player stand-in leaves them too
+        for (int cx = blockX * 8; cx < blockX * 8 + 16; cx++) {
+            for (int cy = blockY * 8; cy < blockY * 8 + 16; cy++) {
                 for (int cz = 0; cz < 8; cz++) {
                     IsoGridSquare s3 = cell.getGridSquare(cx, cy, cz);
                     if (s3 == null) continue;
                     s3.getMovingObjects().remove(z);
+                    s3.getMovingObjects().remove(pl);
                     for (int oi = 0; oi < s3.getObjects().size(); oi++) {
                         IsoObject o3 = s3.getObjects().get(oi);
                         if (o3.getObjectRenderEffects() != null) ZombieProbe.set(o3, IsoObject.class, "objectRenderEffects", null);
@@ -369,6 +401,7 @@ public class ZombieAiProbe {
     static Runnable snapshot(IsoCell cell, IsoObject o) throws Exception {
         Object health = ActionContextProbe.g(o, "health"), destroyed = ActionContextProbe.g(o, "destroyed");
         zombie.iso.sprite.IsoSprite sprite = o.getSprite();
+        Object open = o instanceof zombie.iso.objects.IsoWindow ? ActionContextProbe.g(o, "open") : null;
         IsoGridSquare a = o.getSquare();
         java.util.List<IsoGridSquare> squares = new java.util.ArrayList<>();
         squares.add(a);
@@ -399,6 +432,7 @@ public class ZombieAiProbe {
                 ZombieProbe.set(o, o.getClass(), "health", health);
                 ZombieProbe.set(o, o.getClass(), "destroyed", destroyed);
                 o.sprite = sprite;
+                if (open != null) ZombieProbe.set(o, zombie.iso.objects.IsoWindow.class, "open", open);
                 for (int i = 0; i < squares.size(); i++) {
                     IsoGridSquare s = squares.get(i);
                     boolean changed = !copy(s.getObjects()).equals(objects.get(i)) || !copy(s.getSpecialObjects()).equals(special.get(i));
@@ -440,6 +474,44 @@ public class ZombieAiProbe {
         java.util.List<IsoObject> to = new java.util.ArrayList<>();
         for (int i = 0; i < from.size(); i++) to.add(from.get(i));
         return to;
+    }
+
+    // the chunks of a 2x2 block that are not loaded yet, as `ActionContextProbe.loadChunks` loads its block, each with the
+    // global Rand seeded 12345 (the port loads every chunk so)
+    static void loadBlock(IsoCell cell, int blockX, int blockY) throws Exception {
+        java.lang.reflect.Method gp = IsoChunk.class.getDeclaredMethod("getFromPool");
+        gp.setAccessible(true);
+        ServerMap sm = ServerMap.instance;
+        ServerMap.ServerCell[] cellMap = (ServerMap.ServerCell[]) ActionContextProbe.g(sm, "cellMap");
+        int width = (Integer) ActionContextProbe.g(sm, "width");
+        for (int wx = blockX; wx <= blockX + 1; wx++) {
+            for (int wy = blockY; wy <= blockY + 1; wy++) {
+                int cx = wx / 8, cy = wy / 8;
+                ServerMap.ServerCell sc = null;
+                for (Object o : sm.loadedCells) {
+                    if (((ServerMap.ServerCell) o).wx == cx && ((ServerMap.ServerCell) o).wy == cy) sc = (ServerMap.ServerCell) o;
+                }
+                if (sc == null) {
+                    sc = new ServerMap.ServerCell();
+                    sc.wx = cx;
+                    sc.wy = cy;
+                    cellMap[(cy - sm.getMinY()) * width + (cx - sm.getMinX())] = sc;
+                    sm.loadedCells.add(sc);
+                    sc.isLoaded = true;
+                }
+                if (sc.chunks[wx - cx * 8][wy - cy * 8] != null) continue;
+                java.lang.reflect.Field rf = RandAbstract.class.getDeclaredField("rand");
+                rf.setAccessible(true);
+                rf.set(RandStandard.INSTANCE, new Random(12345));
+                IsoChunk ch = (IsoChunk) gp.invoke(null);
+                ch.wx = wx;
+                ch.wy = wy;
+                zombie.iso.CellLoader.LoadCellBinaryChunk(cell, wx, wy, ch);
+                ch.loadInWorldStreamerThread();
+                sc.chunks[wx - cx * 8][wy - cy * 8] = ch;
+                ch.loaded = true;
+            }
+        }
     }
 
     static String barricadeState(zombie.iso.objects.IsoBarricade b) throws Exception {

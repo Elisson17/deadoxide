@@ -82,11 +82,32 @@ pub struct SinglePlayerWorld {
     /// `SandboxOptions.instance.lore.thumpNoChasing` and `triggerHouseAlarm`
     pub thump_no_chasing: bool,
     pub trigger_house_alarm: bool,
+    /// `SandboxOptions.instance.lore.zombiesFenceLunge` and `fenceThumpersRequired`
+    pub zombies_fence_lunge: bool,
+    pub fence_thumpers_required: i32,
+    /// every tile name `media/lua/server/Items/BentFences.lua` names (`None`: not read, every fence counts as bendable)
+    pub bent_fence_tiles: Option<Rc<std::collections::HashSet<String>>>,
     /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
     pub crowd: Vec<(f32, f32)>,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
+}
+
+impl SinglePlayerWorld {
+    /// Whether `BentFences` may know the object: its sprite's name is one `BentFences.lua` names (an object whose name
+    /// is not there is not a bendable fence).
+    pub(crate) fn is_bendable_name(&self, o: &crate::zombie::iso::iso_object::IsoObject) -> bool {
+        let Some(name) = o
+            .sprite
+            .and_then(|s| self.sprites.sprite(s).name.as_deref())
+        else {
+            return false;
+        };
+        self.bent_fence_tiles
+            .as_ref()
+            .is_none_or(|t| t.contains(name))
+    }
 }
 
 impl SinglePlayerWorld {
@@ -665,6 +686,12 @@ impl IsoZombie {
             "stateeventdelaytimer" => f(self.character.moving.state_event_delay_timer),
             "bonfloor" => b(self.on_floor),
             "bmoving" => b(self.sp.is_moving),
+            "bumptype" => s(&self.sp.bump.bump_type),
+            "bumped" => b(self.is_bumped()),
+            "bumpdone" => b(self.sp.bump.done),
+            "bumpfall" => b(self.sp.bump.fall),
+            "bumpfalltype" => s(&self.sp.bump.fall_type),
+            "bumpstaggered" => b(self.sp.bump.staggered),
             "bknockeddown" => b(self.sp.knocked_down),
             // IsoGameCharacter.hasHitReaction / getHitReaction, IsoZombie.isStaggerBack, getHitForce, getHitDir
             "hashitreaction" => b(!self.sp.hit_reaction.is_empty()),
@@ -741,7 +768,7 @@ impl IsoZombie {
                     // `usePhysicsHitReaction` option, no ragdoll controller (`getRagdollController()` null, 0 active
                     // simulations of 20), worn clothing allows it, `canCurrentStateRagdoll()` = `hasCurrentState()`
                     // (IStateFlagsSource.canRagdoll is true; only ClimbOverFenceState/ClimbThroughWindowState differ)
-                    "canragdoll" => b(self.current_state.is_some()),
+                    "canragdoll" => b(self.can_current_state_ragdoll()),
                     // `canRagdoll() && vehicleCollision`: no vehicle ever hits the zombie here
                     "useragdollvehiclecollision" => b(false),
                     // no ragdoll controller: not upright, not on the back
@@ -861,6 +888,9 @@ impl IsoZombie {
                 "breanimate" => self.sp.reanimate = v,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = v,
                 "attackdiddamage" => self.sp.attack_did_damage = v,
+                "bumpdone" => self.sp.bump.done = v,
+                "bumpfall" => self.sp.bump.fall = v,
+                "bumpstaggered" => self.sp.bump.staggered = v,
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!("setVariable({key}, {v}): the setter is not ported"))
                 }
@@ -881,6 +911,10 @@ impl IsoZombie {
         if registered {
             match lower.as_str() {
                 "attackoutcome" => self.sp.attack_outcome = v.to_string(),
+                "bumptype" => self.set_bump_type(v),
+                "bumpfalltype" => self.sp.bump.fall_type = v.to_string(),
+                "bumpdone" => self.sp.bump.done = string_utils::try_parse_boolean(Some(v)),
+                "bumpfall" => self.sp.bump.fall = string_utils::try_parse_boolean(Some(v)),
                 "attackdiddamage" => {
                     self.sp.attack_did_damage = string_utils::try_parse_boolean(Some(v))
                 }
@@ -917,6 +951,11 @@ impl IsoZombie {
         if registered {
             match lower.as_str() {
                 "attackdiddamage" => self.sp.attack_did_damage = false,
+                "bumptype" => self.set_bump_type(""),
+                "bumpfalltype" => self.sp.bump.fall_type = String::new(),
+                "bumpdone" => self.sp.bump.done = false,
+                "bumpfall" => self.sp.bump.fall = false,
+                "bumpstaggered" => self.sp.bump.staggered = false,
                 "attackoutcome" => self.sp.attack_outcome = String::new(),
                 "bmoving" => self.sp.is_moving = false,
                 "bonfloor" => self.on_floor = false,
@@ -1179,8 +1218,10 @@ impl IsoZombie {
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
-                // `ensureOnTile` and everything after it is skipped while a crawler turns
+                // `ensureOnTile` and everything after it is skipped while a crawler turns or the zombie climbs
                 | Some(ZombieState::CrawlingTurn)
+                | Some(ZombieState::ClimbFence)
+                | Some(ZombieState::ClimbWindow)
         ) {
             return Ok(());
         }
@@ -1206,17 +1247,44 @@ impl IsoZombie {
             self.sp.vector_to_target.y = rd.world.player.y;
             self.sp.vector_to_target.x -= self.character.moving.x;
             self.sp.vector_to_target.y -= self.character.moving.y;
-            if self.speed_type == 1 {
-                return Err(
-                    "IsoZombie.updateZombieTripping: a sprinter with a target is not ported".into(),
-                );
-            }
+            self.update_zombie_tripping(world);
         }
         // (farming plant and campfire of the square, setLastHeardSound, RespondToSound (no world sound exists),
         // ZombieGroupManager.update (a lone zombie): UNKNOWN)
         self.time_since_respond_to_sound += thirty;
         self.separate(rd)?;
         self.update_search_for_corpse_sp(thirty)
+    }
+
+    /// IsoGameCharacter.canCurrentStateRagdoll: `IStateFlagsSource.canRagdoll` is true, the two climbing states
+    /// refuse a climb that is under way (their variable) and a zombie on the floor.
+    fn can_current_state_ragdoll(&self) -> bool {
+        let under_way = match self.current_state {
+            None => return false,
+            Some(ZombieState::ClimbFence) => "ClimbingFence",
+            Some(ZombieState::ClimbWindow) => "ClimbWindowStarted",
+            _ => return true,
+        };
+        !self
+            .sp
+            .plain
+            .get_variable(under_way)
+            .is_some_and(|s| s.get_value_bool())
+            && !self.on_floor
+    }
+
+    /// IsoZombie.updateZombieTripping: a sprinter that is not bumped and has a target trips with `Rand.NextBool(
+    /// Rand.AdjustForFramerate(750))`.
+    fn update_zombie_tripping(&mut self, world: &mut ZombieWorld) {
+        // RandInterface.AdjustForFramerate off a server: `(int)(chance * (getLockFPS() / 30.0F))`, the lock 60
+        let chance = (750.0f32 * (60.0f32 / 30.0f32)) as i32;
+        if self.speed_type == 1
+            && self.sp.bump.bump_type.is_empty()
+            && self.sp.target
+            && world.rand.next_bool(chance)
+        {
+            self.set_bump_type("trippingFromSprint");
+        }
     }
 
     /// IsoZombie.updateInternal: a zombie whose `crawling` does not fit its action group switches to the other one: the
@@ -1294,10 +1362,19 @@ impl IsoZombie {
             // ZombieReanimateState and CrawlingZombieTurnState have no execute
             Some(ZombieState::Reanimate) | Some(ZombieState::CrawlingTurn) => Ok(()),
             Some(ZombieState::Thump) => self.thump_execute(world, rd),
+            Some(ZombieState::ClimbFence) => self.climb_fence_execute(world),
+            Some(ZombieState::ClimbWindow) => self.climb_window_execute(world, rd),
+            // BumpedState.execute only blocks a player's movement
+            Some(ZombieState::Bumped) => Ok(()),
         }
     }
 
-    fn state_enter(&mut self, state: ZombieState, world: &mut ZombieWorld) -> Result<(), String> {
+    fn state_enter(
+        &mut self,
+        state: ZombieState,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         match state {
             ZombieState::Idle => {
                 self.idle_enter(world);
@@ -1323,6 +1400,9 @@ impl IsoZombie {
             ZombieState::GetUp => self.get_up_enter(),
             ZombieState::CrawlingTurn => Ok(()),
             ZombieState::Thump => self.thump_enter(world),
+            ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
+            ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
+            ZombieState::Bumped => self.bumped_enter(),
             ZombieState::Reanimate => {
                 // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1330,8 +1410,11 @@ impl IsoZombie {
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState) -> Result<(), String> {
+    fn state_exit(&mut self, state: ZombieState, rd: &SpRead) -> Result<(), String> {
         match state {
+            ZombieState::ClimbFence => self.climb_fence_exit(),
+            ZombieState::ClimbWindow => self.climb_window_exit(),
+            ZombieState::Bumped => self.bumped_exit(rd),
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
             ZombieState::Thump => {
@@ -1368,18 +1451,19 @@ impl IsoZombie {
         &mut self,
         new_state: Option<ZombieState>,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
         if self.current_state == new_state {
             return Ok(());
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p)?;
+            self.state_exit(p, rd)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;
         if let Some(n) = new_state {
-            self.state_enter(n, world)?;
+            self.state_enter(n, world, rd)?;
         }
         Ok(())
     }
@@ -1390,6 +1474,7 @@ impl IsoZombie {
         &mut self,
         anim: &mut ZombieAnim,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
         let root = anim.action_context.get_current_state_name();
         let children = anim.action_context.get_child_state_names();
@@ -1400,7 +1485,7 @@ impl IsoZombie {
                 "IsoZombie.actionStateChanged: sub states {children:?} are not ported"
             ));
         }
-        self.change_root_state(Some(ai), world)
+        self.change_root_state(Some(ai), world, rd)
     }
 
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
@@ -1415,6 +1500,10 @@ impl IsoZombie {
         if let Err(e) = self.moving_postupdate(world, rd) {
             self.anim = Some(anim);
             return Err(e);
+        }
+        // the events the movement reported (a collision starting a climb), now that the action context is at hand
+        for e in std::mem::take(&mut self.sp.climb.pending_events) {
+            anim.action_context.report_event(e);
         }
         let r = if anim.animation_updating_this_frame {
             self.post_update_animating_sp(&mut anim, world, rd)
@@ -1455,7 +1544,7 @@ impl IsoZombie {
         rd.check()?;
         if changed {
             self.sp.previous_action_state = anim.action_context.peek_previous_state_name();
-            self.action_state_changed_sp(anim, world)?;
+            self.action_state_changed_sp(anim, world, rd)?;
         }
         let dt = world.time_delta() * anim.animation_time_scale;
         // `if (this.getCurrentSquare() != null) getAdvancedAnimator().update(animDeltaT)`: a zombie that just became a
@@ -1520,6 +1609,31 @@ impl IsoZombie {
             p.angle_twist_delta = movement_turn_multiplier * twist_delta;
             p.max_twist_angle = max_twist;
         }
+    }
+
+    /// IsoGameCharacter.pathToLocation(int, int, int): the behaviour's goal is the square, then `pathToAux`.
+    pub(crate) fn path_to_location(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        rd: &SpRead,
+    ) -> Result<(), String> {
+        let m = &self.character.moving;
+        let chr = (m.x, m.y, m.z);
+        self.path.path_to_location(chr, x, y, z);
+        self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
+    }
+
+    /// IsoGameCharacter.setDirectionAngle(getAnimAngle()) as setForwardDirectionFromAnimAngle runs it, from the
+    /// radians of that angle: degrees, back to radians, then the direction of their cosine and sine.
+    pub(crate) fn set_direction_angle_radians(&mut self, radians: f32) -> Result<(), String> {
+        let degrees = (180.0f32 / std::f32::consts::PI) * radians;
+        let a = f64::from((std::f64::consts::PI / 180.0) as f32 * degrees);
+        self.character.set_forward_direction(
+            crate::java_fdlibm::cos(a) as f32,
+            crate::java_fdlibm::sin(a) as f32,
+        )
     }
 
     /// IsoGameCharacter.pathToSound(int, int, int): the behaviour's goal is the sound's square, then `pathToAux`.
@@ -1748,6 +1862,16 @@ impl AnimatorOwner for SpOwner<'_> {
             }
             if self.z.current_state == Some(ZombieState::CrawlingTurn) {
                 self.z.crawling_turn_anim_event(event)?;
+            }
+            match self.z.current_state {
+                Some(ZombieState::ClimbFence) => {
+                    self.z.climb_fence_anim_event(rand, self.rd, event)?
+                }
+                Some(ZombieState::ClimbWindow) => {
+                    self.z.climb_window_anim_event(rand, self.rd, event)?
+                }
+                Some(ZombieState::Bumped) => self.z.bumped_anim_event(event),
+                _ => {}
             }
             // ZombieReanimateState.animEvent: FallOnFront, ReanimateAnimFinishing
             if self.z.current_state == Some(ZombieState::Reanimate) {

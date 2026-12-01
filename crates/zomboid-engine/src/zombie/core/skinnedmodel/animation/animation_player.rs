@@ -210,6 +210,11 @@ impl AnimationPlayer {
         }
     }
 
+    /// zombie.core.skinnedmodel.animation.AnimationPlayer.setTargetToAngle
+    pub fn set_target_to_angle(&mut self) {
+        self.target_angle = self.angle;
+    }
+
     /// AnimationPlayer.getLookAngle's body part: `getAngle() + getTwistAngle()`.
     pub fn look_angle(&self) -> f32 {
         self.angle + self.twist_angle
