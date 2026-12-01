@@ -335,3 +335,45 @@ Existing `--drink-trace`, `--food-trace` and `--lua-inventory-trace` also exited
 - Admit only Base.Plasticbag/Base.Garbagebag material containers, preserve nested identity and ownership, and run installed Lua inventory transfer/equipment before shared door/window metal work. Reject exhausted/broken tools, invalid identity, opaque classes, changed ancestry and material order. Already completed transfers are not undone on cancellation. Direct equipped-material preflight remains required.
 - Original Java fixture nested mode creates two real native bags, preserving item IDs 7130/7131, container IDs 8130/8131 and untouched bar 7105. Rust trace exercises distant door close/reopen, cancellation, timed transfer, welding, parked export and two restarts; original torch charges and welding XP/returned condition, worn/keyring references and native zone state remain checked. Nested window execution still needs a dedicated end-to-end fixture.
 - Remaining priorities: lock publication boundary, contextual keyed action and nested-window regression, source-proven wider door/lock/container semantics, complete original navigation and dynamic vehicles, remaining player/body/item/XP codecs, animation/timed action/audio callbacks, whole-save original interactive acceptance and exact fresh-world key RNG. No combat milestone or invented RNG. Engineering index remains 48/104.
+
+## Standing blunt melee integration (2026-12-01)
+
+The first weapon-combat slice uses the original player aim action group and
+its melee child, installed animation sets, weapon script fields and
+AttackCollisionCheck animation events. The desktop accepts primary-hand
+Hammer/Crowbar/Plank/MetalBar definitions admitted by the existing live
+inventory factory and melee script checks. Only ordinary stationary aimed
+blunt attacks are admitted, with exact equipped item identity, same-level
+resident cone/range and obstacle checks, hit/miss/critical animation nodes,
+endurance loss, and original-engine IsoZombie.Hit damage, stagger,
+knockdown, recovery and death/corpse state. The old unarmed Space path is
+unchanged.
+
+The world still uses diagnostic zombie markers and placeholder chase
+outside native hit reactions. A native actor is lazily constructed on its
+first admitted hit; its health and reaction state persist while the marker
+is active. Marker centers are used instead of animated head/pelvis samples.
+The combat bridge uses a separate seeded zombie world and the existing
+ordinary stagger reaction branch; it does not reproduce named
+ZombieHitReaction graphs, full world RNG, audio, XP, weapon wear, armor,
+floor attacks, grapple, moving attacks, generic weapons, corpse rendering
+or native world save of zombie actors. Unsupported behavior is not claimed
+as parity. No full combat score revision yet.
+
+Interactive: launch the client with the existing equipment demo
+(`--equipment-demo`), equip Hammer or Crowbar in inventory, close
+inventory, hold right mouse or left Ctrl to aim, then left-click while
+stationary. Do not use `--no-zombies` if testing marker targets.
+The headless `--melee-trace` runs against the installed map and exercises
+equipped one-/two-handed weapons, rear-target rejection, endurance,
+repeated damage, knockdown and native death. The asset controller test
+`real_player_asset_blunt_melee` checks hit, critical and miss clips, one
+contact per attack, and recovery. This is an integration test using the
+original assets, not a new Java differential or complete graphical parity.
+
+Validation: 206 engine, 74 scene and 47 client unit tests passed in the
+integration round; the original-asset controller test and existing
+`--shove-trace` also passed. The final release build and
+`--melee-trace` passed: Hammer reduced target health to 1.6290761,
+Crowbar to 1.3780125; three additional contacts completed native
+knockdown and death with health 0. No original golden files changed.

@@ -274,6 +274,145 @@ pub fn resolve_shove(owner:ShoveOwner,weapon:ShoveWeapon,target:&ShoveTarget,inp
     ShoveOutcome {hit_direction,hit_force,knocked_down:input.critical||input.always_knocked_down,ignore_damage:true}
 }
 
+/// Scoped ordinary blunt-weapon swing data, read from the actual equipped
+/// HandWeapon script. No firearm, spear, knife, charge or floor-attack fallback.
+#[derive(Clone, Debug)]
+pub struct MeleeWeapon {
+    pub hit: super::iso_zombie_hit::HitWeapon,
+    pub target: ShoveWeapon,
+    pub min_range: f32,
+    pub damage: (f32,f32),
+    pub base_speed: f32,
+    pub critical_chance: f32,
+    pub endurance_mod: f32,
+    pub uses_endurance: bool,
+    pub range_falloff: bool,
+    pub always_knockdown: bool,
+    pub max_hits: i32,
+}
+
+impl MeleeWeapon {
+    /// Item.InstanceItem and HandWeapon getters, bounded to the ordinary
+    /// swinging tool weapons already admitted by the live inventory factory.
+    pub fn from_item(item: &crate::zombie::scripting::item::Item) -> Result<Self,String> {
+        use crate::zombie::scripting::item::Value;
+        if !item.enabled || !matches!(item.full_name().as_str(), "Base.Hammer"|"Base.Crowbar"|"Base.Plank"|"Base.MetalBar") {
+            return Err("unsupported live melee weapon".into());
+        }
+        let f=|name:&str| match item.get(name) {
+            Some(Value::F32(v)) if v.is_finite()=>Ok(*v),
+            _=>Err(format!("invalid melee script float {name}")),
+        };
+        let b=|name:&str|match item.get(name) {
+            Some(Value::Bool(v))=>Ok(*v),_=>Err(format!("invalid melee script bool {name}")),
+        };
+        let hit=super::iso_zombie_hit::HitWeapon::from_item(item)?;
+        if !hit.melee || !matches!(item.get("swingAnim"),Some(Value::Str(Some(s))) if s.eq_ignore_ascii_case("Bat")) {
+            return Err("unsupported melee attack category".into());
+        }
+        let result=Self {
+            target:ShoveWeapon{max_range:f("maxRange")?,min_angle:f("minAngle")?,max_angle:1.0,
+                push_back_mod:hit.push_back_mod,hit_angle_mod:hit.hit_angle_mod},
+            min_range:f("minRange")?, damage:(f("minDamage")?,f("maxDamage")?),
+            base_speed:f("baseSpeed")?, critical_chance:f("criticalChance")?,
+            endurance_mod:f("enduranceMod")?,uses_endurance:b("useEndurance")?,
+            range_falloff:b("rangeFalloff")?,always_knockdown:b("alwaysKnockdown")?,
+            max_hits:match item.get("maxHitCount"){Some(Value::I32(n))=>*n,_=>return Err("missing maxHitCount".into())},
+            hit,
+        };
+        if result.damage.0<0.0 || result.damage.1<result.damage.0 || result.target.max_range<=0.0
+            || result.min_range<0.0 || result.base_speed<=0.0 || result.max_hits<=0 {
+            return Err("invalid melee weapon dimensions".into());
+        }
+        Ok(result)
+    }
+
+    /// HandWeapon.getRangeMod, only the two admitted blunt categories.
+    pub fn target_range(&self, blunt_level:i32)->ShoveWeapon {
+        let mut target=self.target;
+        if self.hit.is_of_category("blunt") && blunt_level>=7 {target.max_range*=1.2;}
+        target
+    }
+
+    pub fn skill_level(&self, blunt:i32,small_blunt:i32)->i32 {
+        if self.hit.is_of_category("smallblunt"){small_blunt}else{blunt}
+    }
+
+    /// CombatManager.calculateHitInfoList, ordinary standing targets only.
+    /// No transparent-wall penetration or unverified floor bone sample.
+    pub fn select(&self, owner:ShoveOwner, targets:&[ShoveTarget],blunt:i32,multihit:bool)->Vec<ShoveHit>{
+        let range=self.target_range(blunt);
+        let mut selected=Vec::new();
+        for target in targets {
+            if let Some(hit)=select_shove_target(owner,range,std::slice::from_ref(target)){
+                selected.push(hit);
+            }
+        }
+        selected.sort_by(|a,b|a.dist_sq.total_cmp(&b.dist_sq));
+        selected.truncate(if multihit{self.max_hits as usize}else{1});
+        selected
+    }
+
+    /// IsoPlayer.calculateCritChance; ordinary local melee zombie target.
+    pub fn critical(&self, facts:MeleeCritFacts)->f32 {
+        if self.always_knockdown{return 100.0;}
+        let mut chance=self.critical_chance;
+        if self.hit.two_hand_weapon&&!facts.both_hands {chance-=chance/3.0;}
+        if facts.charge_time<2.0 {chance-=chance/5.0;}
+        chance+=facts.skill as f32*3.0;
+        chance-=(facts.endurance*5) as f32;
+        chance-=(facts.heavy_load*5) as f32;
+        chance-=facts.panic as f32*1.3;
+        if facts.toughness==1{chance-=6.0;}
+        if facts.toughness==3{chance+=6.0;}
+        let mut chance=chance.clamp(10.0,90.0) as i32 as f32;
+        // Equipped ordinary weapon: ADDITIONAL_CRITICAL_HIT_CHANCE_DEFAULT.
+        if facts.from_behind {chance+=5.0;}
+        chance
+    }
+
+    /// CombatManager.ConnectSwing: first/second/... standing melee targets.
+    /// The native target receives this split and range factor, not an invented
+    /// health subtraction. No defense is assumed by this helper: caller supplies it.
+    pub fn damage_split(&self,input:ShoveDamageInput,blunt_level:i32,both_hands:bool,hit_index:usize)->f32 {
+        let category_mod=if self.hit.is_of_category("blunt") {
+            if blunt_level>=7{1.2}else if blunt_level>=3{1.1}else{1.0}
+        }else{1.0};
+        let mut damage=input.rolled_damage*(category_mod*strength_modifier(input.strength));
+        if self.hit.two_hand_weapon&&!both_hands&&self.damage.1>self.damage.0{damage-=self.damage.0;}
+        if input.arms_pain>10.0{damage/=(input.arms_pain/10.0).clamp(1.0,30.0);}
+        damage*=input.trait_damage_modifier;
+        let mut split=damage/((hit_index+1) as f32*0.5);
+        if input.panic_level>1 {split-=input.panic_level as f32*0.1;}
+        if input.stress_level>1 {split-=input.stress_level as f32*0.1;}
+        if split<0.0{split=0.1;}
+        let fatigue=|level|match level{1=>0.5,2=>0.2,3=>0.1,4=>0.05,_=>1.0};
+        split*=fatigue(input.endurance_level);
+        split*=fatigue(input.tired_level);
+        split*(1.0-input.total_defense/100.0).abs()
+    }
+    pub fn range_delta(&self,owner:ShoveOwner,target:&ShoveTarget,blunt:i32)->f32 {
+        if self.range_falloff {2.0}else{shove_range_delta(owner,self.target_range(blunt),target)}
+    }
+    /// CombatManager.processWeaponEndurance, and the base of applyMeleeEnduranceLoss.
+    /// The latter uses actual weight rather than getEffectiveWeight.
+    pub fn endurance_cost(&self,weight:f32,fitness:i32,blunt:i32,both_hands:bool,effective:bool)->f32{
+        if !self.uses_endurance{return 0.0;}
+        let weight=if effective{weight.max(1.0)}else{weight};
+        let fatigue=[1.0,0.95,0.92,0.89,0.87,0.85,0.83,0.81,0.79,0.77,0.75]
+            .get(fitness as usize).copied().unwrap_or(1.0);
+        let weapon_fatigue=if self.hit.is_of_category("blunt")&&blunt>=8{0.8}else{1.0};
+        let penalty=if self.hit.two_hand_weapon&&!both_hands{weight/1.5/10.0}else{0.0};
+        (weight*0.18*weapon_fatigue*fatigue*self.endurance_mod*0.3+penalty)*0.04
+    }
+}
+
+#[derive(Clone,Copy,Debug)]
+pub struct MeleeCritFacts{
+    pub both_hands:bool,pub charge_time:f32,pub skill:i32,
+    pub endurance:i32,pub heavy_load:i32,pub panic:i32,pub toughness:i32,pub from_behind:bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

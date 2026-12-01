@@ -290,6 +290,20 @@ impl IsoZombie {
         Ok(damage)
     }
 
+    /// Live wielder attributes, using the same native hit pipeline as hit_sp.
+    /// Named hit reactions and clothing defence remain outside this entry point.
+    pub fn hit_live_sp(
+        &mut self, world: &mut ZombieWorld,
+        squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
+        weapon: &HitWeapon, damage_split: f32, modifiers: HitModifiers,
+    )->Result<f32,String>{
+        let spw=world.sp.clone().ok_or("live hit: no single-player world")?;
+        let rd=SpRead::new(squares,&spw);
+        let damage=self.hit(world,&rd,weapon,damage_split,modifiers)?;
+        rd.check()?;
+        Ok(damage)
+    }
+
     /// IsoGameCharacter.isDead: `health <= 0`
     pub fn is_dead(&self) -> bool {
         self.character.health <= 0.0
@@ -314,7 +328,7 @@ impl IsoZombie {
         // `player.isDoShove() && !wielder.isAimAtFloor()`: the stand-in does not shove
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
-        self.sp.stagger_time_mod = weapon.stagger_back_time_mod();
+        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade"){0.0}else{weapon.push_back_mod*modifiers.wielder.shoving_mod};
         // wielder.addWorldSoundUnlessInvisible(5, 1, false): a world sound nobody answers within a scenario (the
         // zombie reacts to sounds only after `timeSinceSeenFlesh > 240`, which a hit resets)
         self.calculate_hit_direction(weapon, rd);
@@ -359,13 +373,14 @@ impl IsoZombie {
         if modifiers.ignore_damage {
             dmg_test = damage / 2.7f32;
         }
-        let mut f = dmg_test * WIELDER_SHOVING_MOD;
+        let mut f = dmg_test * modifiers.wielder.shoving_mod;
         if f > 1.0 {
             f = 1.0;
         }
         self.sp.hit_force = f;
-        // STRONG / WEAK traits: the stand-in has none
-        let mut del = WIELDER_ENDURANCE;
+        if modifiers.wielder.strong {self.sp.hit_force*=1.4;}
+        if modifiers.wielder.weak {self.sp.hit_force*=0.6;}
+        let mut del = modifiers.wielder.endurance;
         del *= WIELDER_KNOCKBACK_ATTACK_MOD;
         if del < 0.5 {
             del *= 1.3f32;
@@ -394,7 +409,7 @@ impl IsoZombie {
         // CombatManager.applyPlayerReceivedDamageModifier: the zombie is no IsoPlayer
         damage *= NON_PLAYER_RECEIVED_DAMAGE_MULTIPLIER;
         // CombatManager.applyWeaponLevelDamageModifier
-        let weapon_level = WIELDER_WEAPON_LEVEL.clamp(0, 10);
+        let weapon_level = modifiers.wielder.weapon_level.clamp(0, 10);
         damage *= BASE_WEAPON_DAMAGE_MULTIPLIER
             + weapon_level as f32 * WEAPON_LEVEL_DAMAGE_MULTIPLIER_INCREMENT;
         // `isAimAtFloor()` is false for the stand-in
@@ -402,7 +417,7 @@ impl IsoZombie {
             damage *= f32::max(2.0f32, weapon.critical_damage_multiplier);
         }
         // CombatManager.applyOneHandedDamagePenalty: `isItemInBothHands(weapon)` is false (empty hands)
-        let using_two_handed_incorrectly = weapon.two_hand_weapon;
+        let using_two_handed_incorrectly = weapon.two_hand_weapon && !modifiers.wielder.both_hands;
         damage
             * if using_two_handed_incorrectly {
                 DAMAGE_PENALTY_ONE_HANDED_TWO_HANDED_WEAPON_MULTIPLIER
@@ -450,7 +465,7 @@ impl IsoZombie {
             .ok_or("IsoZombie.hitConsequences: no animator")?;
         anim.action_context.report_event("wasHit");
         if !modifiers.remote {
-            self.process_hit(world, weapon, rd)?;
+            self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
         }
         // setTarget(wielder): `GameClient.client` is false
         self.sp.target = true;
@@ -486,6 +501,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         weapon: &HitWeapon,
         rd: &SpRead,
+        player_fwd:(f32,f32),
     ) -> Result<(), String> {
         // HitReaction.fromString(wielder.getVariableString("ZombieHitReaction")): unset -> NONE
         // setUsePhysicHitReaction: `canRagdoll()` (the zombie has a state and its animation player), then
@@ -499,7 +515,7 @@ impl IsoZombie {
             self.sp.use_physic_hit_reaction = false;
         }
         // calculateShotDirection(wielder, target)
-        self.calculate_shot_direction(world);
+        self.calculate_shot_direction(world,player_fwd);
         // applyBlood with HitReaction.NONE: the default branch
         // (a blunt weapon and any weapon that is not unarmed draw the same random body part)
         if weapon.is_of_category("blunt") || !weapon.is_of_category("unarmed") {
@@ -517,8 +533,7 @@ impl IsoZombie {
 
     /// CombatManager.calculateShotDirection(wielder, target): the angle between the wielder's and the zombie's
     /// forward directions decides which draw is made.
-    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld) {
-        let player_fwd = WIELDER_FORWARD;
+    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld,player_fwd:(f32,f32)) {
         let zombie_fwd = (
             f64::from(self.character.forward_direction.x),
             f64::from(self.character.forward_direction.y),
@@ -705,10 +720,25 @@ const BODY_PART_HEAD: i32 = 8;
 
 /// The flags and factors `IsoZombie.Hit` is called with (`bIgnoreDamage`, `modDelta`, `bRemote`).
 #[derive(Clone, Copy, Debug)]
+pub struct HitWielder {
+    pub shoving_mod:f32,
+    pub endurance:f32,
+    pub strong:bool,
+    pub weak:bool,
+    pub weapon_level:i32,
+    pub both_hands:bool,
+    pub forward:(f32,f32),
+}
+impl Default for HitWielder{
+    fn default()->Self{Self{shoving_mod:WIELDER_SHOVING_MOD,endurance:WIELDER_ENDURANCE,
+        strong:false,weak:false,weapon_level:WIELDER_WEAPON_LEVEL,both_hands:false,forward:WIELDER_FORWARD}}
+}
+#[derive(Clone, Copy, Debug)]
 pub struct HitModifiers {
     pub ignore_damage: bool,
     pub mod_delta: f32,
     pub remote: bool,
+    pub wielder:HitWielder,
 }
 
 impl Default for HitModifiers {
@@ -717,6 +747,7 @@ impl Default for HitModifiers {
             ignore_damage: false,
             mod_delta: 1.0,
             remote: false,
+            wielder:HitWielder::default(),
         }
     }
 }

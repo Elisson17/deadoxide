@@ -4,6 +4,7 @@ mod player_scene;
 mod player_collision_trace;
 mod player_door_trace;
 mod player_shove_trace;
+mod player_melee_trace;
 mod player_fall_trace;
 mod player_climb_trace;
 mod character_renderer;
@@ -768,6 +769,7 @@ struct Live {
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
+    world_attack_button: bool,
     world_right_down: Option<(std::time::Instant,[f64;2])>,
     modifiers: winit::keyboard::ModifiersState,
 }
@@ -1069,6 +1071,7 @@ impl ApplicationHandler for App {
             lua_ui_renderer,
             cursor: [0.0; 2],
             world_aim_button: false,
+            world_attack_button: false,
             world_right_down: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
         });
@@ -1101,6 +1104,7 @@ impl ApplicationHandler for App {
                 self.keys.clear(); self.drag = None;
                 if let Some(p) = &mut self.real_player { p.clear_context_key(); }
                 l.world_aim_button = false;
+                l.world_attack_button = false;
                 l.world_right_down = None;
                 if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
                 l.modifiers = winit::keyboard::ModifiersState::empty();
@@ -1272,6 +1276,7 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => {
+                if button==MouseButton::Left && state==ElementState::Released {l.world_attack_button=false;}
                 if button == MouseButton::Right {
                     l.world_aim_button = false;
                 }
@@ -1371,6 +1376,9 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if button != MouseButton::Left { return; }
+                l.world_attack_button = state==ElementState::Pressed
+                    && (l.world_aim_button||self.keys.contains(&KeyCode::ControlLeft));
+                if l.world_attack_button {self.drag=None;l.world_right_down=None;return;}
                 self.drag = if state == ElementState::Pressed {
                     Some((f64::NAN, 0.0))
                 } else {
@@ -1520,7 +1528,7 @@ impl ApplicationHandler for App {
                             self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
                             player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
-                            if let Err(e) = player.tick_with_melee(&self.scene, keys, run, sprint, crouch, aim, melee, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
+                            if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, l.world_attack_button&&aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()), self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
                                         log::error!("stream movement priority: {e}");
@@ -1757,6 +1765,7 @@ impl ApplicationHandler for App {
                     .world
                     .zombies
                     .iter()
+                    .filter(|z|!z.combat_dead)
                     .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
                     .collect();
                 if self.real_player.is_none() {
@@ -1972,7 +1981,7 @@ fn main() -> anyhow::Result<()> {
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
     let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -2611,6 +2620,9 @@ fn main() -> anyhow::Result<()> {
     }
     if a.iter().any(|s| s == "--fall-trace") {
         return player_fall_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--melee-trace") {
+        return player_melee_trace::run(&root,&scene,world.clock.as_ref());
     }
     if a.iter().any(|s| s == "--shove-trace") {
         return player_shove_trace::run(&root,&scene,world.clock.as_ref());

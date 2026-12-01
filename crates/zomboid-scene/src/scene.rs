@@ -2138,6 +2138,7 @@ impl Scene {
         // harness proposal cannot leave half of the contact pass applied.
         let mut pairs=Vec::new();
         for (index,z) in zombies.iter().enumerate() {
+            if z.combat_dead||z.combat_prone||z.combat_reacting {continue;}
             if ![z.x,z.y,z.heading].into_iter().all(f32::is_finite) {
                 return Err("non-finite harness zombie position".into());
             }

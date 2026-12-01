@@ -40,6 +40,9 @@ use metal_context::DoorMetalJob;
 #[path="desktop_door_context.rs"]
 mod door_context;
 use door_context::DoorContextJob;
+#[path="desktop_combat.rs"]
+mod combat;
+use combat::DesktopCombat;
 use zomboid_scene::{
     scene::{DoorTarget,FloorGlassTarget, Mover, Scene, WindowTarget,RopeTarget,RopeTransition},
     sim::{GameClock, Player, Zombie, ShoveContact, TICK_HZ},
@@ -75,6 +78,7 @@ pub struct DesktopPlayer {
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
+    combat:DesktopCombat,
     shove_weapon: ShoveWeapon,
     shove_damage_bounds: (f32,f32),
     shove_endurance_mod: f32,
@@ -198,6 +202,7 @@ impl DesktopPlayer {
             assets,
             collision,
             rng,
+            combat:DesktopCombat::default(),
             shove_weapon:ShoveWeapon::from_bare_hands_item(scripts.item(index))?,
             shove_damage_bounds:ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
             shove_endurance_mod,shove_uses_endurance,shove_weight,
@@ -544,7 +549,7 @@ impl DesktopPlayer {
         let forward=self.controller.player.base.forward_direction;
         let owner=ShoveOwner{position:[pos.x,pos.y,pos.z],forward:[forward.x,forward.y]};
         let targets:Vec<_>=zombies.iter().enumerate().filter(|(_,z)|{
-            z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
+            !z.combat_dead&&!z.combat_prone&&!z.combat_reacting&&z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
         }).map(|(id,z)|ShoveTarget{
             id,position:[z.x,z.y,z.z as f32],head:None,pelvis:None,standing:true,
             shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,
@@ -608,6 +613,15 @@ impl DesktopPlayer {
         aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool,clock:Option<&GameClock>,
         zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
     )->Result<(),String>{
+        self.tick_with_combat(scene,keys,run,sprint,crouch,aim,melee,false,clock,zombies,prioritize)
+    }
+
+    pub fn tick_with_combat(
+        &mut self, scene:&Scene, keys:[bool;4],run:bool,sprint:bool,crouch:bool,
+        aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool,attack:bool,clock:Option<&GameClock>,
+        zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
+    )->Result<(),String>{
+        self.tick_combat_reactions(scene,zombies)?;
         self.collision_tick+=1;
         if let (Some(action),Some(target))=(self.pending_metal,self.window_target){
             use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
@@ -647,6 +661,7 @@ impl DesktopPlayer {
         let (equipment,weapon)=self.inventory_ui.equipment_movement(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
         self.controller.set_equipment_facts(weapon,equipment);
+        self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&!keys.into_iter().any(|v|v)&&!run&&!sprint&&!crouch);
         let candidate=if melee {
             self.standing_shove_target(scene,zombies).map(|(owner,target)|{
                 let z=&zombies[target.id];
@@ -746,6 +761,7 @@ impl DesktopPlayer {
             .in_room;
         self.controller
             .finish_tick(time, in_room, &mut self.rng)?;
+        for contact in self.controller.take_melee_contacts(){self.resolve_melee_contact(scene,zombies,contact)?;}
         for critical in self.controller.take_shove_contacts(){
             self.resolve_standing_shove(scene,zombies,critical)?;
         }
