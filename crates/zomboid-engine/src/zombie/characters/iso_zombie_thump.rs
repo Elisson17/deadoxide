@@ -1,11 +1,13 @@
-//! The single-player zombie against a door or a window: `zombie.ai.states.ThumpState`, `zombie.characters.
-//! ThumpAnimations`, the collision that picks the thump target (`IsoZombie.collideWith`, `IsoZombie.tryThump`) and
-//! the thumped object's side (`IsoDoor`/`IsoWindow`: `Thump`, `getThumpableFor`, `getThumpCondition`, the smash).
+//! The single-player zombie against a door or a window: `zombie.ai.states.ThumpState`,
+//! `zombie.characters.ThumpAnimations`, the collision that picks the thump target (`IsoZombie.collideWith`,
+//! `IsoZombie.tryThump`) and the thumped object's side (`IsoDoor`/`IsoWindow`/`IsoBarricade`: `Thump`,
+//! `getThumpableFor`, `getThumpCondition`, the smash, the door's destruction).
 //!
 //! Barricades are planks only (`zombie.iso.objects.IsoBarricade`: metal ones are not modelled), put there by a
 //! scenario; the world has no `IsoThumpable` and no bent fence here. NOT PORTED (each an `Err`): a zombie whose
 //! cognition opens the door or window, climbing (a window, a window frame, a hoppable door), a thumped window frame,
-//! a smashed window's alarm and attached glass, the lunge through a thumped-open door.
+//! a double or garage door, a saved door's health, a smashed window's alarm and attached glass, the lunge at a player
+//! behind a broken door, the path to the last seen target.
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -673,13 +675,32 @@ impl IsoZombie {
 
     /// IsoGameCharacter.climbThroughWindow(window): when it can be climbed, the event `EventClimbWindow` (a zombie
     /// holds no heavy item to drop; `ClimbThroughWindowState.setParams` only keeps values that state reads, so the
-    /// action state that takes the event is still an `Err`). An action state without a transition on it loses it.
+    /// action state that takes the event is still an `Err`). An action state without a transition on it loses it. The
+    /// character is put at its own offset in the square next to the window: `Err` when that would move it.
     pub(crate) fn climb_through_window(
         &mut self,
         rd: &SpRead,
         t: ThumpTarget,
     ) -> Result<(), String> {
         if self.can_climb_through_window(rd, t)? {
+            let Some(ObjectKind::IsoWindow(w)) = object(rd, t).map(|o| &o.kind) else {
+                return Err("IsoGameCharacter.climbThroughWindow: not a window".into());
+            };
+            let (x, y) = (self.character.moving.x, self.character.moving.y);
+            let (ox, oy) = (
+                x - pz_math::fastfloor(x) as f32,
+                y - pz_math::fastfloor(y) as f32,
+            );
+            let x_modifier = if t.x as f32 > x && !w.north { -1 } else { 0 };
+            let y_modifier = if t.y as f32 > y && w.north { -1 } else { 0 };
+            let new_x = t.x as f32 + ox + x_modifier as f32;
+            let new_y = t.y as f32 + oy + y_modifier as f32;
+            if new_x != x || new_y != y {
+                return Err(
+                    "IsoGameCharacter.climbThroughWindow: moving to the window is not ported"
+                        .into(),
+                );
+            }
             self.anim
                 .as_mut()
                 .ok_or("IsoGameCharacter.climbThroughWindow: no action context")?

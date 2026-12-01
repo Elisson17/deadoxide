@@ -5,11 +5,11 @@
 //!
 //! Measured assumptions of the headless world (oracle `zombieai`): no vehicle exists (`PolygonalMap2.resolveCollision`
 //! builds its obstacle polygons from squares only when a vehicle polygon is already there, so it returns the position it
-//! is given), no door or window of the scenarios' squares is in reach, the player stand-in does not move.
+//! is given), the player stand-in does not move. A door or window in the way becomes the thump target
+//! (`iso_zombie_thump.rs`, oracle `zombiethump`).
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a collision that stops the zombie (the thump, hop and bend checks of
-//! `checkBreakHoppable`/`checkHitHoppable`/`checkBreakBendableFence`, `Collided`'s Lua event), stairs and sloped
-//! surfaces, `virtualizeZombie`, a zombie without a square.
+//! NOT PORTED (UNKNOWN, each an `Err`): climbing or breaking a fence (`checkHitHoppable`, `checkBreakHoppable`,
+//! `checkBreakBendableFence`), stairs and sloped surfaces, `virtualizeZombie`, a zombie without a square.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
 use super::iso_zombie_thump::ThumpTarget;
