@@ -1420,10 +1420,13 @@ impl PlayerController {
         self.state.rope_penalty=rates.rope_zombie_penalty;
         // Ordinary Space shove, including the original upper-body shoveAim
         // while aiming/strafe. Non-aimed moving/running shove is still excluded.
+        // IsoPlayer.updateInternal2 gives aim priority over run/sprint after
+        // sampling the physical input. Keep raw buttons for movement rates,
+        // but do not treat them as a ban on an otherwise valid aimed attack.
+        let combat_gait_allowed=input.aim_button||(!input.run_button&&!input.sprint_button);
         let shove_requested=input.melee_pressed && (input.aim_button||input.move_vector.get_length_squared()==0.0)
-            && !input.run_button && !input.sprint_button && !input.crouch_button;
-        let melee_requested=input.aim_button
-            && !input.run_button&&!input.sprint_button&&!input.crouch_button;
+            && combat_gait_allowed && !input.crouch_button;
+        let melee_requested=input.aim_button && !input.crouch_button;
         if self.state.melee_attack.is_some() || self.state.shove.is_some_and(|a|a.entered)&&matches!(self.state.ai,AiState::Aim|AiState::Strafe){
             // Keep the ordinary melee child's aim/strafe root alive through
             // its animation, but don't discard live mouse aim. The original
@@ -1592,7 +1595,7 @@ impl PlayerController {
             if input.melee_pressed && input.move_vector.get_length_squared()==0.0 && matches!(self.state.ai,AiState::Idle|AiState::Aim)
                 && self.state.stomp.is_none() && self.state.shove.is_none() && self.state.melee_attack.is_none() && self.state.melee_delay<=0.0
                 && self.state.inventory_action.is_none() && self.state.window.is_none() && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
-                && !self.player.sneaking && !self.player.is_falling() && !input.run_button && !input.sprint_button && !input.crouch_button {
+                && !self.player.sneaking && !self.player.is_falling() && combat_gait_allowed && !input.crouch_button {
                 self.state.stomp=Some(StompAttack{target,initiate:true,anim:false,attacked:false});
             }
         }
@@ -1633,7 +1636,7 @@ impl PlayerController {
         // CombatManager.pressedAttack, ordinary standing aimed blunt swing.
         // WeaponType.ONE_HANDED/TWO_HANDED weighted attack list: 20/10/10.
         if let Some(request)=self.state.melee_request.take(){
-            if melee_requested && matches!(self.state.ai,AiState::Aim|AiState::Strafe) && self.state.melee_attack.is_none()
+            if melee_requested && self.player.aiming && matches!(self.state.ai,AiState::Aim|AiState::Strafe) && self.state.melee_attack.is_none()
                 && self.state.shove.is_none() && self.state.stomp.is_none() && self.state.melee_delay<=0.0
                 && self.state.inventory_action.is_none() && self.state.window.is_none()
                 && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
@@ -3529,7 +3532,8 @@ mod tests {
         let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
         let assets=PlayerLocomotionAssets::load(&fs).unwrap();
-        for (weapon,critical_chance) in [("1handed",Some(0.0)),("2handed",Some(100.0)),("1handed",None)] {
+        for (weapon,critical_chance,run,sprint) in [("1handed",Some(0.0),false,false),("2handed",Some(100.0),false,false),("1handed",None,false,false),
+            ("1handed",Some(0.0),true,false),("1handed",Some(0.0),false,true)] {
             let mut rand=RandAbstract::new(Random::new(42));
             let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
             c.state.equipment_weapon=weapon;
@@ -3539,7 +3543,7 @@ mod tests {
             let mut clips=std::collections::BTreeSet::new();
             for tick in 0..180 {
                 if tick==20 {c.set_melee_request(Some(MeleeRequest{item:7,native_id:123,base_speed:1.0,skill:0,speed_multiplier:1.0,critical_chance}));}
-                let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),..Default::default()};
+                let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),run_button:run,sprint_button:sprint,..Default::default()};
                 let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("begin {weapon} tick {tick}: {e}"));
                 let m=&c.player.base.moving;
                 let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
@@ -3548,7 +3552,7 @@ mod tests {
                 clips.extend(c.active_melee_animations());
                 contacts.extend(c.take_melee_contacts());
             }
-            eprintln!("melee weapon={weapon} clips={clips:?} contacts={contacts:?}");
+            eprintln!("melee weapon={weapon} run={run} sprint={sprint} clips={clips:?} contacts={contacts:?}");
             assert!(!clips.is_empty());
             assert_eq!(contacts.len(),1);
             assert_eq!(contacts[0].native_id,123);
@@ -3652,7 +3656,8 @@ mod tests {
         let assets=PlayerLocomotionAssets::load(&fs).unwrap();
         let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
         let rates=MovementRateInputs::default();
-        for (weapon,moving) in [("",false),("1handed",false),("1handed",true)] {
+        for (weapon,moving,run,sprint) in [("",false,false,false),("1handed",false,false,false),("1handed",true,false,false),
+            ("",false,true,false),("1handed",true,true,false),("",false,false,true)] {
             let mut rand=RandAbstract::new(Random::new(42));
             let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
             c.state.equipment_weapon=weapon;
@@ -3661,7 +3666,7 @@ mod tests {
             for tick in 0..150 {
                 let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),
                     move_vector:if moving{Vector2::new(0.0,1.0)}else{Vector2::default()},
-                    melee_pressed:tick==20||tick==85,..Default::default()};
+                    melee_pressed:tick==20||tick==85,run_button:run,sprint_button:sprint,..Default::default()};
                 let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("aimed shove begin {weapon} {moving} {tick}: {e}"));
                 let m=&c.player.base.moving;
                 let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
@@ -3670,8 +3675,8 @@ mod tests {
                 seen|=c.player.action_context.get_child_state_names().iter().any(|s|s.eq_ignore_ascii_case("shoveAim"));
                 contacts+=c.take_shove_contacts().len();
             }
-            assert!(seen,"aimed shove substate absent {weapon} {moving}");
-            assert_eq!(contacts,2,"wrong contact count {weapon} {moving}");
+            assert!(seen,"aimed shove substate absent {weapon} {moving} run={run} sprint={sprint}");
+            assert_eq!(contacts,2,"wrong contact count {weapon} {moving} run={run} sprint={sprint}");
             assert!(!c.shove_active(),"shove stuck {weapon} {moving}");
         }
     }

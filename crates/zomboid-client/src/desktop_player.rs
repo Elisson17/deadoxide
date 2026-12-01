@@ -169,6 +169,10 @@ impl DesktopPlayer {
             },
             |_, _| Ok(()),
         )?;
+        // Original IsoWorld calls applyTraits after constructing the player.
+        // The neutral desktop descriptor has no profession/trait bonuses.
+        // Admitted native save progress replaces this fresh profile on restore.
+        player.initialize_neutral_perks()?;
         let square = scene
             .current_square(spawn.x, spawn.y, spawn.z as f32)
             .ok_or("player spawn has no resident square")?;
@@ -322,7 +326,7 @@ impl DesktopPlayer {
                 }
             })?;
         if let Some(stats)=stats{self.controller.player.stats=stats;}
-        if let Some((xp,traits))=progress{self.controller.player.xp=xp;self.controller.player.traits=traits;}
+        if let Some((xp,traits))=progress{self.controller.player.xp=xp;self.controller.player.traits=traits;self.controller.player.update_carry_strength();}
         self.saved_hand_protection=protection;
         self.saved_worn_protection=worn;
         if expanded{self.saved_inventory_origin=Some(row);self.saved_inventory_db=Some(db.to_path_buf());}
@@ -437,6 +441,17 @@ impl DesktopPlayer {
     pub fn seed_equipment_demo(&mut self,scene:&Scene,clock:Option<&GameClock>)->Result<(),String>{
         self.inventory_ui.seed_equipment_demo(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng)
+    }
+
+    /// Explicit developer fixtures only. The normal player uses the same
+    /// controller, inventory and combat runtime without seeding any items.
+    pub(crate) fn configure_combat_demo(&mut self,scene:&Scene,clock:Option<&GameClock>,equipment:bool,combat:bool)->Result<Option<&'static str>,String>{
+        if equipment {self.seed_equipment_demo(scene,clock)?;}
+        if !combat{return Ok(None);}
+        self.seed_cutting_demo(scene,clock)?;
+        let name=if equipment{"Base.Hammer"}else{"Base.HuntingKnife"};
+        self.equip_demo_weapon(scene,clock,name)?;
+        Ok(Some(name))
     }
 
     /// Separate opt-in fixture: don't perturb the older equipment demo RNG.
@@ -695,8 +710,11 @@ impl DesktopPlayer {
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
         self.controller.set_equipment_facts(weapon,equipment);
         let melee=melee||self.attack_requests_shove(scene,zombies,aim,attack,weapon.weapon);
-        self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&!run&&!sprint&&!crouch);
-        self.prepare_stomp_request(scene,zombies,aim,melee&&!keys.into_iter().any(|v|v)&&!run&&!sprint&&!crouch)?;
+        // IsoPlayer.updateInternal2 clears running/sprinting while aiming.
+        // Physical Shift/Alt must not veto attacks in the aimed root.
+        let combat_gait_allowed=aim.is_some()||(!run&&!sprint);
+        self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&combat_gait_allowed&&!crouch);
+        self.prepare_stomp_request(scene,zombies,aim,melee&&!keys.into_iter().any(|v|v)&&combat_gait_allowed&&!crouch)?;
         let candidate=if melee {
             self.standing_shove_target(scene,zombies,aim).map(|(owner,target)|{
                 let z=&zombies[target.id];

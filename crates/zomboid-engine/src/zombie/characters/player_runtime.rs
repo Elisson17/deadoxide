@@ -670,6 +670,28 @@ impl LocalPlayer {
             .map_or(0, |(_, level)| *level)
     }
 
+    /// Fresh neutral local character creation, after the constructor and
+    /// before gameplay. IsoWorld creates IsoPlayer then calls applyTraits;
+    /// IsoGameCharacter.applyTraits starts Fitness/Strength at five even
+    /// when there are no trait/profession bonuses. Keep the constructor and
+    /// saved-character decoding separate. This does not dispatch LevelPerk
+    /// Lua events or implement arbitrary profession/trait creation.
+    pub fn initialize_neutral_perks(&mut self) -> Result<(), String> {
+        let desc=self.base.descriptor.as_mut().ok_or("missing fresh descriptor")?;
+        if !desc.xp_boosts.is_empty() || !self.xp.perk_list.is_empty() || !self.xp.xp_map.is_empty() || !desc.profession.is_empty() {
+            return Err("neutral perk initialization requires an uninitialized neutral character".into());
+        }
+        for name in ["Fitness", "Strength"] {
+            let perk=super::skills::perk_factory::INIT.iter().find(|p|p.perk==name).ok_or("missing original physical perk")?;
+            let xp=perk.xp.iter().take(5).map(|v|(*v as f32*1.5) as i32).sum::<i32>();
+            self.xp.perk_list.push((name.into(),5));
+            self.xp.xp_map.insert(name.into(),xp as f32);
+            desc.xp_boosts.push((name.into(),3));
+        }
+        self.update_carry_strength();
+        Ok(())
+    }
+
     pub fn is_dead(&self) -> bool {
         self.base.health <= 0.0 || self.body_damage.overall_body_health <= 0.0
     }
@@ -1522,6 +1544,24 @@ mod tests {
         let p = spawn(&mut rand, None);
         assert_eq!(rand.id(), 12);
         assert_eq!(p.base.descriptor.as_ref().unwrap().id, 42);
+    }
+
+    #[test]
+    fn neutral_creation_initializes_physical_perks_and_capacity() {
+        let mut rng=RandAbstract::new(Random::new(42));
+        let mut p=spawn(&mut rng,Some(SurvivorDesc::default()));
+        let draws=rng.id();
+        assert_eq!(p.perk_level("Strength"),0);
+        p.initialize_neutral_perks().unwrap();
+        for name in ["Fitness","Strength"] {
+            assert_eq!(p.perk_level(name),5);
+            assert_eq!(p.xp.xp_map[name],37500.0);
+            assert!(p.base.descriptor.as_ref().unwrap().xp_boosts.contains(&(name.into(),3)));
+        }
+        assert_eq!(p.max_weight,12);
+        assert_eq!(rng.id(),draws);
+        assert!(p.initialize_neutral_perks().is_err());
+        assert_eq!(p.xp.perk_list.len(),2);
     }
 
     #[test]

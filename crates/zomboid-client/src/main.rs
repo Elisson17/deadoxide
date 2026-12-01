@@ -3235,11 +3235,7 @@ fn main() -> anyhow::Result<()> {
             anyhow::ensure!(save_dir.is_none(),"window demo requires a fresh world");
             player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         }
-        if equipment_demo {player.seed_equipment_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
-        if cutting_demo {
-            player.seed_cutting_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
-            let name=if equipment_demo{"Base.Hammer"}else{"Base.HuntingKnife"};
-            player.equip_demo_weapon(&scene,world.clock.as_ref(),name).map_err(anyhow::Error::msg)?;
+        if let Some(name)=player.configure_combat_demo(&scene,world.clock.as_ref(),equipment_demo,cutting_demo).map_err(anyhow::Error::msg)? {
             println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
         }
         // Loading the original zombie graph, translations and script facts
@@ -3466,7 +3462,7 @@ fn desktop_controls_trace(root:&std::path::Path,scene:&Scene,near:Player,clock:O
             if dx.abs().max(dy.abs())!=r{continue;}
             for (dir,keys) in [(D::N,[true,false,false,true]),(D::S,[false,true,true,false]),(D::E,[false,true,false,true]),(D::W,[true,false,true,false])]{
                 let mut previous=None;
-                let clear=(-1..=8).all(|i|{
+                let clear=(-1..=12).all(|i|{
                     let (x,y)=(cx+dx+dir.dx()*i,cy+dy+dir.dy()*i);
                     let pos=Mover{x:x as f32+0.5,y:y as f32+0.5,z:0.0};
                     let ok=st.get_grid_square(x,y,0).is_some_and(|sq|!sq.has_stairs()&&sq.get_floor(&st.world.sprites).is_some())
@@ -3481,51 +3477,72 @@ fn desktop_controls_trace(root:&std::path::Path,scene:&Scene,near:Player,clock:O
         }}
     }
     let (spawn,dir,keys)=fixture.ok_or_else(||anyhow::anyhow!("no clear corridor for controls trace"))?;
-    let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
-    p.seed_equipment_demo(scene,clock).map_err(anyhow::Error::msg)?;
-    p.seed_cutting_demo(scene,clock).map_err(anyhow::Error::msg)?;
-    p.equip_demo_weapon(scene,clock,"Base.Hammer").map_err(anyhow::Error::msg)?;
-    p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
-    let physical=std::collections::HashSet::new();
-    let mut distances=[0.0f32;2];
-    for (index,mods) in [M::empty(),M::SHIFT].into_iter().enumerate(){
-        let run=modifier_down(&physical,mods,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT);
-        let start=p.position();
-        let started=std::time::Instant::now();
-        let mut states=std::collections::BTreeMap::new();
-        for tick in 0..30{
-            p.tick(scene,keys,run,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
-            let state=p.controller.action_state();
-            *states.entry(state.clone()).or_insert(0)+=1;
-            if tick>=12 {anyhow::ensure!(state==if run{"run"}else{"movement"},"unstable gait: {state} at tick {tick}");}
+    use zomboid_engine::zombie::scripting::objects::moodle_type::MoodleType;
+    for (equipment,combat) in [(false,false),(true,false),(false,true),(true,true)] {
+        let label=format!("equipment={equipment} combat={combat}");
+        let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None,false).map_err(anyhow::Error::msg)?;
+        p.configure_combat_demo(scene,clock,equipment,combat).map_err(anyhow::Error::msg)?;
+        let actor=&p.controller.player;
+        let carried=actor.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        println!("CONTROLS {label} weight={carried}/{} strength={} fitness={}",actor.max_weight,actor.perk_level("Strength"),actor.perk_level("Fitness"));
+        anyhow::ensure!(actor.perk_level("Strength")==5&&actor.perk_level("Fitness")==5&&actor.max_weight==12&&carried<=12.0,"invalid neutral profile: {label}");
+        if !equipment&&!combat {anyhow::ensure!(actor.inventory.containers()[actor.inventory.root].items.is_empty(),"normal session contains demo items");}
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        let physical=std::collections::HashSet::new();
+        let mut distances=[0.0f32;3];
+        for (index,mods) in [M::empty(),M::SHIFT,M::ALT].into_iter().enumerate(){
+            let run=modifier_down(&physical,mods,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT);
+            let sprint=modifier_down(&physical,mods,KeyCode::AltLeft,KeyCode::AltRight,M::ALT);
+            let expected=if sprint{"sprint"}else if run{"run"}else{"movement"};
+            let start=p.position();
+            let mut states=std::collections::BTreeMap::new();
+            for tick in 0..30{
+                p.tick(scene,keys,run,sprint,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                let state=p.controller.action_state();
+                *states.entry(state.clone()).or_insert(0)+=1;
+                if tick>=12 {anyhow::ensure!(state==expected,"{label} unstable gait: {state}, expected {expected} at tick {tick}");}
+            }
+            let end=p.position();
+            distances[index]=(end.x-start.x).hypot(end.y-start.y);
+            println!("CONTROLS {label} {expected} displacement={} states={states:?}",distances[index]);
+            anyhow::ensure!(p.controller.player.is_running()==run&&p.controller.player.is_sprinting()==sprint,"{label} unexpected gait flag");
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad)==0,"{label} unexpectedly overloaded");
         }
-        println!("CONTROLS gait states={states:?}, 30 ticks={:.2}ms",started.elapsed().as_secs_f64()*1000.0);
-        let end=p.position();
-        distances[index]=(end.x-start.x).hypot(end.y-start.y);
-        println!("CONTROLS {} state={} displacement={} at ({},{})",if run{"run"}else{"walk"},p.controller.action_state(),distances[index],end.x,end.y);
-        anyhow::ensure!(p.controller.player.is_running()==run,"unexpected run flag");
+        anyhow::ensure!(distances[0]>0.0&&distances[1]>distances[0]&&distances[2]>distances[1],"{label} invalid gait distances: {distances:?}");
+        for _ in 0..30{p.tick(scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+        anyhow::ensure!(!p.controller.player.is_running()&&!p.controller.player.is_sprinting(),"{label} failed to stop running");
+        // Independent stationary fixture: the sprint-to-stop root can take
+        // the actor beyond the checked corridor. Don't confuse wall/target
+        // admission at its end with an input regression.
+        let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.configure_combat_demo(scene,clock,equipment,combat).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
+        for run in [false,true] {
+            let pos=p.position();
+            let mut zombies=[sim::Zombie::new(pos.x+aim.x*0.85,pos.y+aim.y*0.85,0,0.0)];
+            anyhow::ensure!(scene.ordinary_shove_path(pos,Mover{x:zombies[0].x,y:zombies[0].y,z:0.0}),"{label} obstructed combat fixture at ({},{})",pos.x,pos.y);
+            let mut attack=WorldAttackInput::default();
+            // RMB aim and a complete LMB click arrive before the first tick.
+            attack.press(true);attack.release();
+            let mut clips=std::collections::BTreeSet::new();
+            let mut hits=0;
+            for _ in 0..150{
+                zombies[0].pending_move=Some([0.0,0.0]);
+                let before=zombies[0].combat_health;
+                let before_shove=zombies[0].last_shove;
+                p.tick_with_combat(scene,[false;4],run,false,false,Some(aim),false,attack.sample(true),clock,&mut zombies,|_,_|{})
+                    .map_err(anyhow::Error::msg)?;
+                if p.controller.melee_active()||p.controller.shove_active()||p.controller.stomp_active(){attack.accepted();}
+                clips.extend(p.controller.active_melee_animations());
+                hits+=usize::from(if combat {zombies[0].combat_health!=before}else{zombies[0].last_shove!=before_shove});
+            }
+            anyhow::ensure!(hits==1&&!p.controller.melee_active()&&!p.controller.shove_active(),"{label} short click failed: shift={run}, hits={hits}, clips={clips:?}");
+            anyhow::ensure!(if combat {!clips.is_empty()&&zombies[0].last_shove.is_none()}else{zombies[0].last_shove.is_some()},"{label} wrong attack category");
+            println!("CONTROLS OK {label} shift={run} hits={hits} health={:?} shove={:?} clips={clips:?}",zombies[0].combat_health,zombies[0].last_shove);
+        }
     }
-    anyhow::ensure!(distances[0]>0.0&&distances[1]>distances[0],"running did not exceed walking: {distances:?}");
-    for _ in 0..30{p.tick(scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
-    let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
-    let pos=p.position();
-    let mut zombies=[sim::Zombie::new(pos.x+aim.x*0.95,pos.y+aim.y*0.95,0,0.0)];
-    let mut attack=WorldAttackInput::default();
-    // RMB aim and a complete LMB click arrive before the first tick.
-    attack.press(true);attack.release();
-    let mut clips=std::collections::BTreeSet::new();
-    let mut hits=0;
-    for _ in 0..150{
-        zombies[0].pending_move=Some([0.0,0.0]);
-        let before=zombies[0].combat_health;
-        p.tick_with_combat(scene,[false;4],false,false,false,Some(aim),false,attack.sample(true),clock,&mut zombies,|_,_|{})
-            .map_err(anyhow::Error::msg)?;
-        if p.controller.melee_active(){attack.accepted();}
-        clips.extend(p.controller.active_melee_animations());
-        hits+=usize::from(zombies[0].combat_health!=before);
-    }
-    anyhow::ensure!(hits==1&&!p.controller.melee_active()&&!clips.is_empty(),"short click failed: hits={hits}, clips={clips:?}");
-    println!("CONTROLS OK clear spawn ({},{}), single short click hits={hits}, health={:?}, clips={clips:?}",spawn.x,spawn.y,zombies[0].combat_health);
     Ok(())
 }
 

@@ -500,3 +500,34 @@ preservation are not independently asserted there. Special jaw-stab close
 kills, firearm shoves, non-aimed moving shoves, run/sprint/crouch attacks,
 complete zombie rendering/AI and other earlier combat limitations remain
 outside this slice. No golden or historical coverage-score changes.
+
+### Neutral character creation and desktop combat controls (2026-12-01)
+
+The original IsoWorld calls IsoGameCharacter.applyTraits after player
+construction. The ordinary desktop neutral profile now initializes Strength
+and Fitness at five, including original perk XP thresholds (37500 each),
+descriptor boosts of three and capacity 12. The constructor and native
+save decoder remain separate; admitted save progress replaces the neutral
+profile and recalculates capacity. Full professions, trait creation and
+LevelPerk Lua events are not implemented. Unsupported saved progress
+continues to use the neutral fallback.
+
+Physical Shift/Alt no longer veto aimed attacks; aiming takes precedence
+over movement gait while the attack is admitted. Interactive startup and
+controls trace share the same explicit demo initializer. No demo equipment
+is added to ordinary startup.
+
+The debug real-map controls trace compared empty inventory, equipment
+demo, combat demo and both. Starting loads were 0, 6.6, 3.3 and 9.55 against
+capacity 12. All four held walk, run and sprint for 30 ticks, moving
+1.6069466, 3.5108645 and 4.558899 tiles respectively without HeavyLoad.
+Each independent stationary fixture completed exactly one unarmed shove,
+Knife or Hammer contact both with and without Shift (eight cases).
+The initial post-sprint fixture did not admit its target; the stationary
+contact check now starts at the verified clear corridor spawn, separately
+from the gait/stop regression. This is not a physical input recording.
+The real-map melee and shove traces also passed (blunt, cutting, death,
+knockdown, floor stomp and nine held shove contacts). Engine 210 and client
+50 ordinary tests passed before concurrent zombie/wound changes. The
+release rebuild was interrupted by compilation errors in the separate
+in-progress wound extraction; final release validation is outstanding.
