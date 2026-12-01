@@ -75,6 +75,8 @@ pub struct SinglePlayerWorld {
     pub could_see: bool,
     /// `Core.soundDisabled` (an eating zombie draws for its sound only with sound)
     pub sound_disabled: bool,
+    /// the clothing items of the damage textures `DamageModelDefinitions` puts on a zombie, by script item name
+    pub damage_assets: Rc<std::collections::HashMap<String, super::iso_zombie_hit::DamageAsset>>,
     /// `SandboxOptions.instance.clothingDegradation.getValue()` (1..4): the intensity draws of `addBlood`
     pub clothing_degradation: i32,
     pub loaded_chunks: Vec<(i32, i32)>,
