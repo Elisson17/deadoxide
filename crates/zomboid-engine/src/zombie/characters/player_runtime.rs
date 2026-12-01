@@ -670,6 +670,86 @@ impl LocalPlayer {
             .map_or(0, |(_, level)| *level)
     }
 
+    /// Local XP.AddXP, boosted single-player path. Presentation and Lua
+    /// notifications are separate from the native saved perk mutation.
+    /// Source: IsoGameCharacter.XP.AddXP and Nutrition.canAddFitnessXp.
+    pub fn award_combat_xp(&mut self, name: &str, mut amount: f32,
+        sandbox: &crate::zombie::sandbox_options::SandboxOptions) -> Result<(), String> {
+        use crate::zombie::sandbox_options::Value;
+        use super::stats::CharacterStat;
+        if self.asleep { return Ok(()); }
+        let perk = super::skills::perk_factory::INIT.iter().find(|p| p.perk == name)
+            .ok_or_else(|| format!("unknown combat XP perk {name}"))?;
+        if !amount.is_finite() || amount < 0.0 { return Err("invalid combat XP award".into()); }
+        let level = self.perk_level(name);
+        if name == "Fitness" {
+            let severe = ["Emaciated", "Obese", "Very Underweight"].iter().any(|t| self.has_trait(t));
+            if (level >= 9 && (severe || self.has_trait("Overweight"))) || (level >= 6 && severe) {
+                return Ok(());
+            }
+        }
+        if name == "Strength" {
+            let protein = self.nutrition.proteins;
+            if protein > 50.0 && protein < 300.0 { amount *= 1.5; }
+            if protein < -300.0 { amount *= 0.7; }
+        }
+        let thresholds = perk.xp.map(|v| (v as f32 * 1.5) as i32);
+        let threshold = |n: i32| thresholds.iter().take(n.clamp(0,10) as usize).sum::<i32>() as f32;
+        let old = self.xp.xp_map.get(name).copied().unwrap_or(0.0);
+        if !(0..=10).contains(&level) || !old.is_finite() || old < threshold(level)
+            || old > threshold(10) || (level < 10 && old >= threshold(level+1))
+            || self.xp.perk_list.iter().filter(|(n,_)| n == name).count() > 1 {
+            return Err(format!("inconsistent native {name} XP or level"));
+        }
+        if old >= threshold(10) { return Ok(()); }
+        let physical = matches!(name, "Fitness" | "Strength");
+        let no_reduction = physical || name == "Sprinting";
+        let boost = self.base.descriptor.as_ref().ok_or("missing XP descriptor")?
+            .xp_boosts.iter().find(|(n,_)| n == name).map_or(0, |(_,v)| *v);
+        let mut modifier = match boost {
+            0 if !no_reduction => 0.25,
+            1 if name == "Sprinting" => 1.25,
+            2 if !physical => 1.33,
+            3.. if !physical => 1.66,
+            _ => 1.0,
+        };
+        if !physical && self.has_trait("FastLearner") { modifier *= 1.3; }
+        if !no_reduction && self.has_trait("SlowLearner") { modifier *= 0.7; }
+        if matches!(name, "Axe" | "Blunt" | "SmallBlunt" | "LongBlade" | "SmallBlade" | "Spear" | "Aiming")
+            && self.has_trait("Pacifist") { modifier *= 0.75; }
+        if perk.parent == "Crafting" && self.has_trait("Crafty") { modifier *= 1.3; }
+        amount *= modifier;
+        if let Some(book) = self.xp.xp_map_multiplier.get(name) {
+            if book.multiplier > 1.0 { amount *= book.multiplier; }
+        }
+        let option = match sandbox.get("MultiplierConfig.GlobalToggle") {
+            Some(Value::Boolean(true)) => "MultiplierConfig.Global".to_string(),
+            Some(Value::Boolean(false)) => format!("MultiplierConfig.{name}"),
+            _ => return Err("missing original XP multiplier toggle".into()),
+        };
+        let Some(Value::Double(multiplier)) = sandbox.get(&option) else {
+            return Err(format!("missing original XP multiplier {option}"));
+        };
+        amount *= *multiplier as f32;
+        if !amount.is_finite() || amount < 0.0 { return Err("invalid boosted XP award".into()); }
+        let next = (old + amount).min(threshold(10));
+        self.xp.xp_map.insert(name.into(), next);
+        if self.xp.xp_map_multiplier.get(name).is_some_and(|book|
+            old < threshold(book.max_level) && next >= threshold(book.max_level)) {
+            self.xp.xp_map_multiplier.remove(name);
+        }
+        let mut next_level = level;
+        while next_level < 10 && old < threshold(next_level+1) && next >= threshold(next_level+1) {
+            next_level += 1;
+        }
+        if next_level != level {
+            if let Some((_,v)) = self.xp.perk_list.iter_mut().find(|(n,_)| n == name) { *v = next_level; }
+            else { self.xp.perk_list.push((name.into(),next_level)); }
+        }
+        if name == "Fitness" { self.stats.set(CharacterStat::Fitness, next_level as f32 / 5.0 - 1.0); }
+        Ok(())
+    }
+
     /// Fresh neutral local character creation, after the constructor and
     /// before gameplay. IsoWorld creates IsoPlayer then calls applyTraits;
     /// IsoGameCharacter.applyTraits starts Fitness/Strength at five even
@@ -1562,6 +1642,24 @@ mod tests {
         assert_eq!(rng.id(),draws);
         assert!(p.initialize_neutral_perks().is_err());
         assert_eq!(p.xp.perk_list.len(),2);
+    }
+
+    #[test]
+    fn combat_xp_uses_original_boosts_thresholds_and_nutrition() {
+        let mut p = spawn(&mut RandAbstract::new(Random::new(42)), Some(SurvivorDesc::default()));
+        p.initialize_neutral_perks().unwrap();
+        let sandbox = crate::zombie::sandbox_options::SandboxOptions::new();
+        p.award_combat_xp("SmallBlunt", 3.0, &sandbox).unwrap();
+        assert_eq!(p.xp.xp_map["SmallBlunt"], 0.75);
+        p.award_combat_xp("SmallBlunt", 297.0, &sandbox).unwrap();
+        assert_eq!(p.perk_level("SmallBlunt"), 1);
+        assert_eq!(p.xp.xp_map["SmallBlunt"], 75.0);
+        p.nutrition.proteins = 100.0;
+        p.award_combat_xp("Strength", 2.0, &sandbox).unwrap();
+        assert_eq!(p.xp.xp_map["Strength"], 37503.0);
+        p.asleep = true;
+        p.award_combat_xp("SmallBlunt", 3.0, &sandbox).unwrap();
+        assert_eq!(p.xp.xp_map["SmallBlunt"], 75.0);
     }
 
     #[test]

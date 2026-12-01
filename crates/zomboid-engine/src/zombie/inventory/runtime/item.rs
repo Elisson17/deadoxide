@@ -132,6 +132,11 @@ pub fn is_window_tool(name: &str) -> bool {
     matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank" | "Base.MetalBar" | "Base.HuntingKnife" | "Base.Machete" | "Base.MeatCleaver")
 }
 
+/// HandWeapon classes whose stock native subclass fields are implemented.
+pub fn is_native_stock_weapon(name: &str) -> bool {
+    is_window_tool(name) || name == "Base.Pistol"
+}
+
 /// The three original integer attributes of a fresh hammer's tool head.
 /// AttributeContainer copies these values from the script; no RNG is used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +242,17 @@ pub enum Kind {
     Clothing(Box<ClothingData>),
 }
 
+/// zombie.inventory.types.HandWeapon: external magazine and chamber state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirearmData {
+    pub magazine_type: String,
+    pub have_chamber: bool,
+    pub contains_clip: bool,
+    pub round_chambered: bool,
+    pub spent_round_chambered: bool,
+    pub jammed: bool,
+}
+
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
 #[derive(Clone, Debug)]
 pub struct LiveItem {
@@ -257,6 +273,12 @@ pub struct LiveItem {
     pub condition_max: i32,
     /// Original Attributes component for the admitted hammer.
     pub tool_head: Option<ToolHead>,
+    pub sharpness: Option<f32>,
+    /// Native Attributes component insertion order (IDs 0, 1, 2, 4).
+    pub weapon_attribute_order: Vec<u8>,
+    pub weapon_script_info: bool,
+    /// HandWeapon's live chamber and detachable magazine fields.
+    pub firearm: Option<FirearmData>,
     /// Key Attributes component, ordered by native attribute insertion order.
     pub key_origin: Option<Vec<(u8,i32)>>,
     /// EntityScriptInfo (original item script), appended by GameEntityFactory.
@@ -357,7 +379,7 @@ impl LiveItem {
             ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature | ItemType::Key
         ) && !(item_type == ItemType::Clothing && is_clean_clothing(&item.full_name()))
             && !(item_type == ItemType::Container && (is_key_ring_script(item)||is_material_bag(&item.full_name())))
-            && !(item_type == ItemType::Weapon && is_window_tool(&item.full_name()))
+            && !(item_type == ItemType::Weapon && is_native_stock_weapon(&item.full_name()))
             && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
                 && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
             return Err(unported(format!("item class {item_type:?}")));
@@ -390,6 +412,10 @@ impl LiveItem {
             condition: 10,
             condition_max: 10,
             tool_head: None,
+            sharpness: None,
+            weapon_attribute_order: Vec::new(),
+            weapon_script_info: false,
+            firearm: None,
             key_origin: None,
             key_script_info: None,
             uses: 1,
@@ -591,6 +617,18 @@ impl LiveItem {
         it.can_be_activated = script_bool(item, "activatedItem");
         it.ammo_item = ammo_item;
         it.max_ammo = script_int(item, "maxAmmo");
+        if it.full_type == "Base.Pistol" {
+            if item_type != ItemType::Weapon || !script_bool(item, "ranged")
+                || it.ammo_item.as_deref() != Some("Base.Bullets9mm")
+                || script_str(item, "magazineType") != Some("Base.9mmClip")
+                || it.max_ammo != 15 || !script_bool(item, "haveChamber")
+                || script_bool(item, "rackAfterShoot") || script_bool(item, "manuallyRemoveSpentRounds") {
+                return Err(unported("unsupported Pistol script"));
+            }
+            it.firearm = Some(FirearmData { magazine_type: "Base.9mmClip".into(),
+                have_chamber: true, contains_clip: false, round_chambered: false,
+                spent_round_chambered: false, jammed: false });
+        }
         it.is_wet = script_bool(item, "isWet");
         it.wet_cooldown = script_float(item, "wetCooldown");
         it.item_when_dry = text(item, "itemWhenDry");

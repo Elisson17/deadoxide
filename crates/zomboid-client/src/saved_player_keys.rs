@@ -5,7 +5,7 @@ use zomboid_engine::{
     zombie::{
         characters::{iso_player::{player_db, PlayerData}, survivor_desc::SurvivorDesc},
         core::{random::rand_abstract::RandAbstract, skinnedmodel::visual::human_visual::HumanVisual},
-        inventory::{inventory_item::ItemType, runtime::{ContainerId, World, item::{Kind, is_key_ring_script,is_material_bag}}},
+        inventory::{inventory_item::ItemType, runtime::{ContainerId, World, item::{Kind, is_key_ring_script,is_material_bag,is_native_stock_weapon}}},
         iso::iso_moving_object::IsoMovingObject,
     },
 };
@@ -61,13 +61,13 @@ fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Resul
         // classes can legitimately be outside its supported factory subset.
         let ring = is_key_ring_script(w.scripts.item(script));
         let key = matches!(w.script_class(script), Ok(ItemType::Key));
+        let stock_weapon=expanded&&is_native_stock_weapon(full)&&matches!(w.script_class(script),Ok(ItemType::Weapon));
         let ordinary = expanded && (matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
             || (full=="Base.BlowTorch" && matches!(w.script_class(script),Ok(ItemType::Drainable)))
-            || (full=="Base.MetalBar" && matches!(w.script_class(script),Ok(ItemType::Weapon)))
             || (zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(full)
                 && matches!(w.script_class(script),Ok(ItemType::Clothing))))
             && !w.scripts.item(script).has_components();
-        if ring || key || ordinary || (expanded&&is_material_bag(full)&&matches!(w.script_class(script),Ok(ItemType::Container))) {
+        if ring || key || ordinary || stock_weapon || (expanded&&is_material_bag(full)&&matches!(w.script_class(script),Ok(ItemType::Container))) {
             if w.scripts.registry_id(full) != registry || w.scripts.is_obsolete(script) {
                 return Err(format!("invalid saved key registry mapping {full}"));
             }
@@ -600,7 +600,7 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
                 Kind::Combo if c != src && stage.has_tag(id,"base:fitskeyring") => {},
                 Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && (c==src||in_bag) => {},
                 Kind::Drainable(_) if expanded && (c==src||in_bag) && item.full_type=="Base.BlowTorch" => {},
-                Kind::WindowTool if expanded && (c==src||in_bag) && item.full_type=="Base.MetalBar" => {},
+                Kind::WindowTool if expanded && (c==src||in_bag) && is_native_stock_weapon(&item.full_type) => {},
                 Kind::Clothing(_) if expanded && c==src && zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type) => {},
                 _ => return Err(format!("unsupported saved ring content {}", item.full_type)),
             }
@@ -645,6 +645,42 @@ mod tests {
         inventory::runtime::Scripts, sandbox_options::SandboxOptions,
         scripting::script_manager::ScriptManager,
     }};
+
+    #[test]
+    #[ignore = "requires original CombatWearFixtureProbe player output and PZ_ROOT"]
+    fn original_combat_player_wear_and_opaque_worn() {
+        use zomboid_engine::zombie::{characters::player_equipment::PlayerEquipment,world::dictionary_data::DictionaryData};
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let save=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-combat-wear-player/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(save.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let player=PlayerData {sql_id:1,name:None,x:8280.,y:11670.,z:0.,world_version:249,is_dead:false,
+            data:std::fs::read(save.join("combat_player.bin")).unwrap()};
+        let mut w=World::new(&scripts,SandboxOptions::default(),1.,99);let root=w.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut w,root,&player).unwrap(),8);
+        let pistol=w.items.iter().position(|i|i.id==8100).unwrap();
+        let hammer=w.items.iter().position(|i|i.id==8102).unwrap();
+        let knife=w.items.iter().position(|i|i.id==8103).unwrap();
+        let mut equipment=PlayerEquipment::default();
+        assert_eq!(restore_saved_player_equipment(&w,root,&player,&mut equipment).unwrap(),[false;2]);
+        assert_eq!((equipment.primary(),equipment.secondary()),(Some(pistol),Some(hammer)));
+        assert!(restore_saved_player_worn(&w,root,&player,&mut equipment).unwrap());
+        w.items[pistol].current_ammo_count=6;w.items[pistol].firearm.as_mut().unwrap().jammed=false;
+        w.items[hammer].tool_head.as_mut().unwrap().condition=2;
+        w.items[knife].sharpness=Some(0.125);
+        let rewritten=export_mutated_player_record_with_equipment(&w,root,&player,[8280.,11670.,0.],None,&equipment,[false;2]).unwrap();
+        let old=export_original_inventory_section(&w,&player).unwrap();
+        let new=export_original_inventory_section(&w,&rewritten).unwrap();
+        let (_,old_groups,_)=raw_groups(&old).unwrap();let (_,new_groups,_)=raw_groups(&new).unwrap();
+        let shirt=|groups: Vec<(&[u8],Vec<i32>)>| groups.into_iter().find(|(_,ids)|ids.contains(&8099)).unwrap().0.to_vec();
+        assert_eq!(shirt(old_groups),shirt(new_groups));
+        let mut reopened=World::new(&scripts,SandboxOptions::default(),1.,99);let rr=reopened.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut reopened,rr,&rewritten).unwrap(),8);
+        assert_eq!(reopened.items.iter().find(|i|i.id==8100).unwrap().current_ammo_count,6);
+        assert_eq!(reopened.items.iter().find(|i|i.id==8102).unwrap().tool_head.as_ref().unwrap().condition,2);
+        assert_eq!(reopened.items.iter().find(|i|i.id==8103).unwrap().sharpness,Some(0.125));
+        std::fs::write(save.join("combat_rust_player.bin"),&rewritten.data).unwrap();
+    }
 
     #[test]
     #[ignore = "requires original mixed SavedPlayerFixtureProbe output and PZ_ROOT"]

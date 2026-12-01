@@ -443,6 +443,7 @@ struct ShoveAttack {
 /// A validated ordinary standing blunt attack from the world/inventory owner.
 #[derive(Clone,Copy,Debug)]
 pub struct MeleeRequest {
+    pub floor_target: Option<usize>,
     pub item: usize,
     pub native_id: i32,
     pub base_speed: f32,
@@ -453,6 +454,7 @@ pub struct MeleeRequest {
 }
 #[derive(Clone,Copy,Debug)]
 pub struct MeleeContact {
+    pub floor_target: Option<usize>,
     pub item: usize,
     pub native_id: i32,
     pub critical: bool,
@@ -474,6 +476,41 @@ struct MeleeAttack {
 }
 #[derive(Clone,Copy,Debug)]
 struct StompAttack {target:usize,initiate:bool,anim:bool,attacked:bool}
+/// Input facts from the inventory/world owner for the original ranged child.
+#[derive(Clone,Copy,Debug)]
+pub struct FirearmRequest {
+    pub item:usize, pub native_id:i32, pub empty:bool,
+    pub single_shoot_speed:f32, pub vertical_aim_angle:f32, pub recoil_var_y:f32,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum FirearmContactKind { Shot, DryFire }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct FirearmContact { pub item:usize, pub native_id:i32, pub kind:FirearmContactKind }
+#[derive(Clone,Copy,Debug)]
+struct FirearmAttack {request:FirearmRequest,initiate:bool,entered:bool,anim:bool,contacted:bool}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum FirearmActionKind { InsertMagazine, EjectMagazine, Rack, LoadBullets, UnloadBullets }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum MagazineActionKind { Load, Unload }
+#[derive(Clone,Copy,Debug)]
+pub struct MagazineActionRequest {
+    pub item:usize,pub native_id:i32,pub kind:MagazineActionKind,
+    pub reload_speed:f32,pub remaining:u32,
+}
+#[derive(Clone,Copy,Debug)]
+pub struct FirearmActionRequest {
+    pub item:usize,pub native_id:i32,pub kind:FirearmActionKind,
+    pub reload_type:&'static str,pub reload_speed:f32,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum FirearmActionContactKind { InsertMagazine, EjectMagazine, Rack, InsertBullet, RemoveBullet, Finished }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct FirearmActionContact {pub item:usize,pub native_id:i32,pub kind:FirearmActionContactKind}
+#[derive(Clone,Copy,Debug)]
+struct FirearmAction {request:FirearmActionRequest,entered:bool,contacted:bool,finishing:bool,remaining:u32,load_time:f32}
+impl FirearmAction {
+    fn magazine(self)->bool{matches!(self.request.kind,FirearmActionKind::LoadBullets|FirearmActionKind::UnloadBullets)}
+}
 /// The original AttackState reaction variable, including crawler side variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerHitReaction { Bite, BiteLeft, BiteRight, BiteDefended, CrawlerBite, CrawlerBiteLeft, CrawlerBiteRight, EndDeath }
@@ -502,6 +539,12 @@ struct AnimState {
     melee_request:Option<MeleeRequest>,
     melee_attack:Option<MeleeAttack>,
     melee_contacts:Vec<MeleeContact>,
+    firearm_request:Option<FirearmRequest>,
+    firearm_aim_angle:f32,
+    firearm_attack:Option<FirearmAttack>,
+    firearm_contacts:Vec<FirearmContact>,
+    firearm_action:Option<FirearmAction>,
+    firearm_action_contacts:Vec<FirearmActionContact>,
     shove: Option<ShoveAttack>,
     shove_candidate: Option<ShoveInitiationFacts>,
     shove_contacts: Vec<bool>,
@@ -575,6 +618,8 @@ impl Default for AnimState {
             stomp_request:None,stomp:None,stomp_contacts:Vec::new(),
             shove:None, shove_candidate:None, shove_contacts:Vec::new(), melee_delay:0.0,
             melee_request:None,melee_attack:None,melee_contacts:Vec::new(),
+            firearm_request:None,firearm_aim_angle:0.0,firearm_attack:None,firearm_contacts:Vec::new(),
+            firearm_action:None,firearm_action_contacts:Vec::new(),
             equipment_weapon:"", ranged_weapon:false, equipment_gloves:WallClimbGloves::None, inventory_action:None,
             ai: AiState::Idle, state_run: false, state_sprint: false,
             state_aim: false, state_aim_floor: false, state_aim_floor_distance: 0.0,
@@ -720,6 +765,9 @@ impl AnimState {
                 player.timed_action_active=false;
                 self.melee_attack=None;
                 self.melee_request=None;
+                self.firearm_request=None;
+                self.firearm_attack=None;
+                self.firearm_action=None;
                 self.shove=None;
                 self.shove_candidate=None;
                 self.stomp=None;
@@ -877,7 +925,16 @@ impl AnimState {
             "climbwindowfinished" if self.ai == AiState::ClimbWindow => (SlotValue::Bool(self.window?.span.finished),false),
             "climbwindowoutcome" if self.ai == AiState::ClimbWindow => (SlotValue::String(Some(if self.window?.span.to_rope {"rope"}else if self.window?.counter_landing.is_some(){if self.window?.counter_end {"obstacleEnd"}else{"obstacle"}}else{"success"}.into())),false),
             "playervoicesound" if self.ai == AiState::ClimbWindow => (SlotValue::Bool(self.window?.span.voice_played),false),
-            "isperforminganaction" => (SlotValue::Bool(self.inventory_action.is_some() || self.window.is_some_and(|w| w.aux.is_some() && w.action_started)),true),
+            "isperforminganaction" => (SlotValue::Bool(self.firearm_action.is_some_and(|a|!a.finishing) || self.inventory_action.is_some() || self.window.is_some_and(|w| w.aux.is_some() && w.action_started)),true),
+            "performingaction" if self.firearm_action.is_some() => (SlotValue::String(Some(match self.firearm_action?.request.kind{
+                FirearmActionKind::LoadBullets=>"InsertBullets",FirearmActionKind::UnloadBullets=>"RemoveBullets",_=>"Reload",
+            }.into())),false),
+            "updateloadbulletstime" if self.firearm_action.is_some_and(|a|a.magazine()) => (SlotValue::Float(self.firearm_action?.load_time),false),
+            "weaponreloadtype" if self.firearm_action.is_some() => (SlotValue::String(Some(self.firearm_action?.request.reload_type.into())),false),
+            "reloadspeed" if self.firearm_action.is_some() => (SlotValue::Float(self.firearm_action?.request.reload_speed),false),
+            "isloading" => (SlotValue::Bool(self.firearm_action.is_some_and(|a|a.request.kind==FirearmActionKind::InsertMagazine)),false),
+            "isunloading" => (SlotValue::Bool(self.firearm_action.is_some_and(|a|a.request.kind==FirearmActionKind::EjectMagazine)),false),
+            "isracking" => (SlotValue::Bool(self.firearm_action.is_some_and(|a|a.request.kind==FirearmActionKind::Rack)),false),
             "performingaction" if self.window.is_some_and(|w| w.action_started) => (SlotValue::String(Some(self.window?.aux?.animation().into())),false),
             "performingaction" if self.inventory_action.is_some() => (SlotValue::String(Some(self.inventory_action?.0.into())),false),
             "wearclothinglocation" if self.inventory_action.is_some() => (SlotValue::String(Some(self.inventory_action?.1.into())),false),
@@ -904,10 +961,10 @@ impl AnimState {
             "bdoshove" => (SlotValue::Bool(self.shove.is_some()||self.stomp.is_some()),true),
             "bdostomp" => (SlotValue::Bool(self.stomp.is_some()),true),
             "isstompanim" => (SlotValue::Bool(self.stomp.is_some_and(|a|a.anim)),true),
-            "initiateattack" => (SlotValue::Bool(self.shove.is_some_and(|a|a.initiate)||self.melee_attack.is_some_and(|a|a.initiate)||self.stomp.is_some_and(|a|a.initiate)),true),
-            "attackanim" => (SlotValue::Bool(self.melee_attack.is_some_and(|a|a.anim)),true),
+            "initiateattack" => (SlotValue::Bool(self.shove.is_some_and(|a|a.initiate)||self.melee_attack.is_some_and(|a|a.initiate)||self.stomp.is_some_and(|a|a.initiate)||self.firearm_attack.is_some_and(|a|a.initiate)),true),
+            "attackanim" => (SlotValue::Bool(self.melee_attack.is_some_and(|a|a.anim)||self.firearm_attack.is_some_and(|a|a.anim)),true),
             "criticalhit" => (SlotValue::Bool(self.melee_attack.is_some_and(|a|a.critical)),true),
-            "aimflooranim" => (SlotValue::Bool(self.stomp.is_some()),true),
+            "aimflooranim" => (SlotValue::Bool(self.stomp.is_some()||self.melee_attack.as_ref().is_some_and(|a|a.request.floor_target.is_some())),true),
             "attacktype" => (SlotValue::String(Some(self.melee_attack.map_or("",|a|a.attack_type).into())),true),
             "attackvariationx" => (SlotValue::Float(self.melee_attack.map_or(0.0,|a|a.variation)),true),
             "attackvariationy" => (SlotValue::Float(0.0),true),
@@ -925,6 +982,11 @@ impl AnimState {
             // WeaponType.UNARMED.getType() is the empty string.
             "weapon" => (SlotValue::String(Some(self.equipment_weapon.into())), false),
             "rangedweapon" => (SlotValue::Bool(self.ranged_weapon),false),
+            "rangedweaponempty" => (SlotValue::Bool(self.firearm_attack.is_some_and(|a|a.request.empty)),false),
+            "singleshootspeed" => (SlotValue::Float(self.firearm_attack.map_or(1.0,|a|a.request.single_shoot_speed)),false),
+            "verticalaimangle" if self.ranged_weapon => (SlotValue::Float(self.firearm_aim_angle),true),
+            "recoilvary" => (SlotValue::Float(self.firearm_attack.map_or(0.0,|a|a.request.recoil_var_y)),false),
+            "shotdone" => (SlotValue::Bool(false),false),
             _ => return player.get_variable(key),
         };
         Some(AnimationVariableSlot { key: key.to_string(), value, read_only })
@@ -1018,6 +1080,14 @@ impl AnimatorOwner for Owner<'_> {
             // BumpStaggered does not itself clear BumpType or movement block;
             // BumpedState.execute reads the updated bool on the next tick.
             let key=variable_reference.name.to_ascii_lowercase();
+            if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("ranged"))
+                && ((key=="zombiehitreaction"&&set_variable_value=="Shot") || key=="shotdone") {
+                // SwipeStatePlayer.OnAnimEvent_SetVariable retains ShotDone
+                // only for weapons requiring a rack after each shot; handgun
+                // admission currently covers the self-loading pistol.
+                self.ctx.report_event_for_state(layer_state_name,name);
+                return Ok(());
+            }
             if key=="zombiehitreaction" && layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("stomp")) && set_variable_value=="Floor" {
                 self.ctx.report_event_for_state(layer_state_name,name);return Ok(());
             }
@@ -1026,7 +1096,7 @@ impl AnimatorOwner for Owner<'_> {
                     a.reaction=match set_variable_value.as_str(){
                         "HeadLeft"=>"HeadLeft","HeadRight"=>"HeadRight","HeadBack"=>"HeadBack",
                         "HeadTop"=>"HeadTop","Uppercut"=>"Uppercut",
-                        "HeadForward"=>"HeadForward","BodyLeft"=>"BodyLeft","BodyRight"=>"BodyRight",
+                        "HeadForward"=>"HeadForward","BodyLeft"=>"BodyLeft","BodyRight"=>"BodyRight","Floor"=>"Floor",
                         _=>return Err(not_ported(&format!("melee hit reaction {set_variable_value}"))),
                     };
                 }
@@ -1168,15 +1238,73 @@ impl AnimatorOwner for Owner<'_> {
                 && layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("smashwindow")) => {
                 self.state.window.as_mut().ok_or("missing smash window params")?.operating=false;
             }
+            "attackcollisioncheck" | "attackanim" | "playclicksound" | "shotdone"
+                if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("ranged")) => {
+                if let Some(a)=self.state.firearm_attack.as_mut(){
+                    let param=event.parameter_value.as_deref().unwrap_or("");
+                    let kind=match name.to_ascii_lowercase().as_str(){
+                        "attackcollisioncheck" if param.eq_ignore_ascii_case("Shot")&&!a.request.empty=>Some(FirearmContactKind::Shot),
+                        "playclicksound" if a.request.empty=>Some(FirearmContactKind::DryFire),
+                        "attackanim"=>{a.anim=param.eq_ignore_ascii_case("true");None}
+                        "shotdone"=>None,
+                        _=>None,
+                    };
+                    if let Some(kind)=kind {
+                        if !a.contacted {
+                            a.contacted=true;
+                            self.state.firearm_contacts.push(FirearmContact{item:a.request.item,native_id:a.request.native_id,kind});
+                        }
+                    }
+                }
+            }
+            "loadfinished" | "unloadfinished" | "rackbullet" | "rackingfinished" | "playreloadsound"
+            | "insertbullet" | "removebullet" | "insertbulletsound" | "removebulletsound"
+                if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("actions")) => {
+                if let Some(a)=self.state.firearm_action.as_mut().filter(|a|!a.finishing){
+                    // The original Lua plays the magazine event's fixed
+                    // sound only while a round is still transferable and
+                    // before this loop has already transferred one.
+                    if a.remaining>0&&!a.contacted&&matches!((name.to_ascii_lowercase().as_str(),a.request.kind),
+                        ("insertbulletsound",FirearmActionKind::LoadBullets)|("removebulletsound",FirearmActionKind::UnloadBullets)){
+                        let _=rand.next(i32::MAX); // DummyCharacterSoundEmitter.playSound
+                    }
+                    let (kind,finished)=match (name.to_ascii_lowercase().as_str(),a.request.kind){
+                        ("loadfinished",FirearmActionKind::InsertMagazine)=>(Some(FirearmActionContactKind::InsertMagazine),true),
+                        ("unloadfinished",FirearmActionKind::EjectMagazine)=>(Some(FirearmActionContactKind::EjectMagazine),true),
+                        ("rackbullet",FirearmActionKind::Rack)=>(Some(FirearmActionContactKind::Rack),false),
+                        ("rackingfinished",FirearmActionKind::Rack)=>(None,true),
+                        ("insertbullet",FirearmActionKind::LoadBullets) if a.remaining>0=>(Some(FirearmActionContactKind::InsertBullet),false),
+                        ("removebullet",FirearmActionKind::UnloadBullets) if a.remaining>0=>(Some(FirearmActionContactKind::RemoveBullet),false),
+                        ("loadfinished",FirearmActionKind::LoadBullets)|("unloadfinished",FirearmActionKind::UnloadBullets)=>(None,a.remaining==0),
+                        _=>(None,false),
+                    };
+                    let request=a.request;
+                    if let Some(kind)=kind {
+                        if !a.contacted {
+                            a.contacted=true;
+                            if a.magazine(){a.remaining-=1;}
+                            self.state.firearm_action_contacts.push(FirearmActionContact{item:request.item,native_id:request.native_id,kind});
+                        }
+                    }
+                    if finished {
+                        self.state.firearm_action_contacts.push(FirearmActionContact{item:request.item,native_id:request.native_id,kind:FirearmActionContactKind::Finished});
+                        a.finishing=true;
+                    }
+                }
+            }
+            // Outgoing magazine track events can arrive after the actions
+            // layer has lost its state. The original timed-action queue
+            // has no owner at this point; never mutate or play its sounds.
+            "insertbullet"|"removebullet"|"insertbulletsound"|"removebulletsound" => {},
             "attackcollisioncheck" | "attackanim" | "blockmovement" | "setmeleedelay" | "playswingsound" | "playervoicesound"
                 if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("melee")) => {
                 let param=event.parameter_value.as_deref().unwrap_or("");
                 if let Some(a)=self.state.melee_attack.as_mut(){
                     match name.to_ascii_lowercase().as_str(){
-                        "attackcollisioncheck" if param.eq_ignore_ascii_case("MeleeSwing")||param.eq_ignore_ascii_case("MeleeStab")=>{
+                        "attackcollisioncheck" if matches!(param.to_ascii_lowercase().as_str(),"meleeswing"|"meleestab"|"meleetofloor"|"meleestabtofloor")=>{
                             if !a.attacked{
                                 a.attacked=true;
-                                self.state.melee_contacts.push(MeleeContact{item:a.request.item,native_id:a.request.native_id,critical:a.critical,reaction:a.reaction});
+                                self.state.melee_contacts.push(MeleeContact{floor_target:a.request.floor_target,item:a.request.item,native_id:a.request.native_id,critical:a.critical,reaction:a.reaction});
                             }
                         }
                         "attackanim"=>a.anim=param.eq_ignore_ascii_case("true"),
@@ -1523,6 +1651,7 @@ impl PlayerController {
             input.interact_pressed=false;
             input.melee_pressed=false;
             self.state.melee_request=None;
+            self.state.firearm_request=None;
             self.state.stomp_request=None;
             self.state.shove_candidate=None;
         }
@@ -1548,7 +1677,7 @@ impl PlayerController {
         let shove_requested=input.melee_pressed && (input.aim_button||input.move_vector.get_length_squared()==0.0)
             && combat_gait_allowed && !input.crouch_button;
         let melee_requested=input.aim_button && !input.crouch_button;
-        if self.state.melee_attack.is_some() || self.state.shove.is_some_and(|a|a.entered)&&matches!(self.state.ai,AiState::Aim|AiState::Strafe){
+        if self.state.melee_attack.is_some() || self.state.firearm_attack.is_some() || self.state.shove.is_some_and(|a|a.entered)&&matches!(self.state.ai,AiState::Aim|AiState::Strafe){
             // Keep the ordinary melee child's aim/strafe root alive through
             // its animation, but don't discard live mouse aim. The original
             // IsoPlayer.updateInternal2 samples getAimVector every update.
@@ -1712,9 +1841,40 @@ impl PlayerController {
         }
         }
         // IsoPlayer.updateInternal2 melee branch, after movement/endurance.
+        if self.state.firearm_action.is_some() && (input.run_button||input.sprint_button||input.melee_pressed||self.player.sneaking) {
+            self.state.firearm_action=None;
+        }
+        // ISLoadBulletsInMagazine/ISUnloadBulletsFromMagazine.updateLoadingTime:
+        // one normalized cycle per second at ReloadSpeed. The asset drives the
+        // actual contact at 50%, and its End event decides completion.
+        if let Some(a)=self.state.firearm_action.as_mut().filter(|a|a.magazine()&&a.entered&&!a.finishing){
+            if let Some(t)=self.player.body_damage.thermoregulator.as_mut(){t.set_metabolic_target(1.6);} // Metabolics.LightDomestic
+            let previous=a.load_time;
+            a.load_time=(previous+time.animation_delta*a.request.reload_speed)%1.0;
+            if previous>a.load_time{a.contacted=false;}
+        }
+        if let Some(request)=self.state.firearm_request.take(){
+            if melee_requested && self.player.aiming && matches!(self.state.ai,AiState::Aim|AiState::Strafe)
+                && self.state.firearm_attack.is_none() && self.state.firearm_action.is_none()
+                && self.state.melee_attack.is_none() && self.state.shove.is_none() && self.state.stomp.is_none()
+                && self.state.inventory_action.is_none() && self.state.window.is_none()
+                && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
+                && !self.player.sneaking && !self.player.is_falling()
+                && self.state.ranged_weapon && self.state.equipment_weapon=="handgun"
+            {
+                if !request.single_shoot_speed.is_finite()||request.single_shoot_speed<=0.0
+                    ||!request.vertical_aim_angle.is_finite()||!request.recoil_var_y.is_finite(){
+                    return Err("invalid ranged animation facts".into());
+                }
+                self.state.firearm_aim_angle=request.vertical_aim_angle;
+                self.state.firearm_attack=Some(FirearmAttack{request,initiate:true,entered:false,anim:false,contacted:false});
+                self.player.charge_time=0.0;
+                self.player.use_charge_time=0.0;
+            }
+        }
         if let Some(target)=self.state.stomp_request.take(){
             if input.melee_pressed && input.move_vector.get_length_squared()==0.0 && matches!(self.state.ai,AiState::Idle|AiState::Aim)
-                && self.state.stomp.is_none() && self.state.shove.is_none() && self.state.melee_attack.is_none() && self.state.melee_delay<=0.0
+                && self.state.stomp.is_none() && self.state.shove.is_none() && self.state.melee_attack.is_none() && self.state.firearm_attack.is_none() && self.state.firearm_action.is_none() && self.state.melee_delay<=0.0
                 && self.state.inventory_action.is_none() && self.state.window.is_none() && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
                 && !self.player.sneaking && !self.player.is_falling() && combat_gait_allowed && !input.crouch_button {
                 self.state.stomp=Some(StompAttack{target,initiate:true,anim:false,attacked:false});
@@ -1722,7 +1882,7 @@ impl PlayerController {
         }
         if shove_requested && self.state.stomp.is_none() && self.state.melee_attack.is_none()
             && matches!(self.state.ai,AiState::Idle|AiState::Aim|AiState::Strafe) && self.state.shove.is_none()
-            && self.state.melee_delay<=0.0 && self.state.inventory_action.is_none()
+            && self.state.melee_delay<=0.0 && self.state.inventory_action.is_none() && self.state.firearm_attack.is_none() && self.state.firearm_action.is_none()
             && self.state.fence.is_none() && self.state.wall_climb.is_none()
             && self.state.rope.is_none() && self.state.window.is_none()
             && !self.player.sneaking && !self.player.is_falling() && !self.state.ranged_weapon
@@ -1759,7 +1919,7 @@ impl PlayerController {
         if let Some(request)=self.state.melee_request.take(){
             if melee_requested && self.player.aiming && matches!(self.state.ai,AiState::Aim|AiState::Strafe) && self.state.melee_attack.is_none()
                 && self.state.shove.is_none() && self.state.stomp.is_none() && self.state.melee_delay<=0.0
-                && self.state.inventory_action.is_none() && self.state.window.is_none()
+                && self.state.inventory_action.is_none() && self.state.firearm_attack.is_none() && self.state.firearm_action.is_none() && self.state.window.is_none()
                 && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
                 && !self.player.sneaking && !self.player.is_falling()
                 && matches!(self.state.equipment_weapon,"1handed"|"2handed"|"knife")
@@ -1780,7 +1940,7 @@ impl PlayerController {
                 let critical=if let Some(chance)=request.critical_chance{
                     let rolled=(rng.next(100) as f32)<chance;
                     rolled&&self.state.equipment_weapon!="knife"
-                }else{attack_type="miss";false};
+                }else{if request.floor_target.is_none(){attack_type="miss";}false};
                 // CombatManager.pressedAttack adds 10% after the normal
                 // calculateCombatSpeed clamp, only for a critical hit.
                 if critical {speed*=1.1;}
@@ -2153,10 +2313,22 @@ impl PlayerController {
             // their timing/masks/deferred rotation. aim-strafe maps to the
             // root Strafe singleton and does not enter a second AI state.
             if children.iter().any(|s| !matches!(s.to_ascii_lowercase().as_str(),
-                "turning" | "turning180" | "turningidle180" | "turningmovement180" | "turningaim180" | "aim-strafe" | "actions" | "melee" | "shoveaim")) {
+                "turning" | "turning180" | "turningidle180" | "turningmovement180" | "turningaim180" | "aim-strafe" | "actions" | "melee" | "ranged" | "shoveaim")) {
                 return Err(not_ported(&format!("player animation sublayers {children:?}")));
             }
             let melee_child=children.iter().any(|s|s.eq_ignore_ascii_case("melee"));
+            let ranged_child=children.iter().any(|s|s.eq_ignore_ascii_case("ranged"));
+            if ranged_child {
+                let a=self.state.firearm_attack.as_mut().ok_or("ranged child without validated attack")?;
+                a.entered=true;
+                a.initiate=false;
+            }else if self.state.firearm_attack.is_some_and(|a|a.entered) {
+                self.state.firearm_attack=None;
+            }
+            if let Some(a)=self.state.firearm_action.as_mut(){
+                if children.iter().any(|s|s.eq_ignore_ascii_case("actions")){a.entered=true;}
+                else if a.entered{self.state.firearm_action=None;}
+            }
             if melee_child {
                 let a=self.state.melee_attack.as_mut().ok_or("melee child without validated attack")?;
                 a.entered=true;
@@ -2674,6 +2846,8 @@ impl PlayerController {
         self.state.rope_exit=None;
         self.state.window=None;
         self.state.inventory_action=None;
+        self.state.firearm_request=None;
+        self.state.firearm_action=None;
         Ok(())
     }
     /// BodyDamage.AddRandomDamageFromZombie: replace the admitted reaction
@@ -2694,6 +2868,8 @@ impl PlayerController {
     pub fn death_animation_complete(&self)->bool{self.player.is_dead()&&self.state.ai==AiState::OnGround&&self.state.ground_anim_end==Some(true)}
     fn stop_fatal_input(&mut self){
         self.state.inventory_action=None;
+        self.state.firearm_request=None;
+        self.state.firearm_action=None;
         self.player.timed_action_active=false;
         self.state.melee_request=None;
         self.state.stomp_request=None;
@@ -2711,6 +2887,57 @@ impl PlayerController {
     pub fn hit_reaction_active(&self)->bool{self.state.hit_reaction.is_some()}
     pub fn take_hit_reaction_contacts(&mut self)->Vec<PlayerHitReactionContact>{std::mem::take(&mut self.state.hit_reaction_contacts)}
     pub fn set_melee_request(&mut self,request:Option<MeleeRequest>){self.state.melee_request=request;}
+    /// Supply a validated local ranged attack, consumed on the next input tick.
+    pub fn set_firearm_aim_angle(&mut self,angle:f32){self.state.firearm_aim_angle=angle;}
+    pub fn set_firearm_request(&mut self,request:Option<FirearmRequest>){self.state.firearm_request=request;}
+    pub fn take_firearm_contacts(&mut self)->Vec<FirearmContact>{std::mem::take(&mut self.state.firearm_contacts)}
+    pub fn firearm_active(&self)->bool{self.state.firearm_attack.is_some()}
+    pub fn active_firearm_animations(&self)->Vec<String>{
+        self.animator.sub_layer_ids().into_iter()
+            .filter(|&id|self.animator.state_name_of_layer(id).is_some_and(|s|s.eq_ignore_ascii_case("ranged")))
+            .filter_map(|id|self.animator.layer(id))
+            .flat_map(|layer|layer.get_live_anim_nodes().iter()).filter(|node|node.is_active())
+            .map(|node|self.animator.node_anim_name(node)).collect()
+    }
+    /// Original Lua magazine and rack actions enter the ordinary actions child.
+    pub fn request_firearm_action(&mut self,request:FirearmActionRequest)->Result<(),String>{
+        if matches!(request.kind,FirearmActionKind::LoadBullets|FirearmActionKind::UnloadBullets){
+            return Err("loose rounds require request_magazine_action".into());
+        }
+        if !self.state.ranged_weapon||self.state.equipment_weapon!="handgun"||request.reload_type!="handgun"{
+            return Err("firearm action outside admitted handgun reload graph".into());
+        }
+        self.start_firearm_action(request,0)
+    }
+    /// Original ISLoadBulletsInMagazine/ISUnloadBulletsFromMagazine.start.
+    /// remaining is the owner-validated number of possible round mutations.
+    pub fn request_magazine_action(&mut self,request:MagazineActionRequest)->Result<(),String>{
+        if request.remaining==0{return Err("magazine action has no rounds to transfer".into());}
+        self.start_firearm_action(FirearmActionRequest{item:request.item,native_id:request.native_id,
+            kind:match request.kind{MagazineActionKind::Load=>FirearmActionKind::LoadBullets,MagazineActionKind::Unload=>FirearmActionKind::UnloadBullets},
+            reload_type:"",reload_speed:request.reload_speed},request.remaining)
+    }
+    /// Refresh live capacity/ammunition availability after applying contacts.
+    pub fn set_magazine_remaining(&mut self,remaining:u32){
+        if let Some(a)=self.state.firearm_action.as_mut().filter(|a|a.magazine()&&!a.finishing){a.remaining=remaining;}
+    }
+    fn start_firearm_action(&mut self,request:FirearmActionRequest,remaining:u32)->Result<(),String>{
+        if self.player.is_dead()||self.player.is_falling()||self.player.on_floor||self.player.sneaking
+            ||self.player.in_vehicle||self.player.grappling||self.player.asleep
+            ||!matches!(self.state.ai,AiState::Idle|AiState::Aim|AiState::Strafe|AiState::Movement)
+            ||self.state.firearm_attack.is_some()||self.state.firearm_action.is_some()
+            ||self.state.melee_attack.is_some()||self.state.shove.is_some()||self.state.stomp.is_some()
+            ||self.state.inventory_action.is_some()||self.state.window.is_some()||self.state.fence.is_some()
+            ||self.state.rope.is_some()||self.state.wall_climb.is_some()
+            ||!request.reload_speed.is_finite()||request.reload_speed<=0.0 {
+            return Err("firearm action outside admitted standing reload graph".into());
+        }
+        self.state.firearm_action=Some(FirearmAction{request,entered:false,contacted:false,finishing:false,remaining,load_time:0.0});
+        Ok(())
+    }
+    pub fn take_firearm_action_contacts(&mut self)->Vec<FirearmActionContact>{std::mem::take(&mut self.state.firearm_action_contacts)}
+    pub fn firearm_action_active(&self)->bool{self.state.firearm_action.is_some()}
+    pub fn cancel_firearm_action(&mut self){self.state.firearm_action=None;}
     pub fn take_melee_contacts(&mut self)->Vec<MeleeContact>{std::mem::take(&mut self.state.melee_contacts)}
     pub fn melee_active(&self)->bool{self.state.melee_attack.is_some()}
     pub fn shove_active(&self)->bool{self.state.shove.is_some()}
@@ -3923,8 +4150,9 @@ mod tests {
         let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
         let assets=PlayerLocomotionAssets::load(&fs).unwrap();
-        for (weapon,critical_chance,run,sprint) in [("1handed",Some(0.0),false,false),("2handed",Some(100.0),false,false),("1handed",None,false,false),
-            ("1handed",Some(0.0),true,false),("1handed",Some(0.0),false,true)] {
+        for (weapon,critical_chance,run,sprint,floor_clip) in [("1handed",Some(0.0),false,false,None),("2handed",Some(100.0),false,false,None),("1handed",None,false,false,None),
+            ("1handed",Some(0.0),true,false,None),("1handed",Some(0.0),false,true,None),
+            ("1handed",None,false,false,Some("Bob_AttackFloor1Hand")),("2handed",None,false,false,Some("Bob_AttackFloorBat")),("knife",None,false,false,Some("Bob_AttackFloorStab"))] {
             let mut rand=RandAbstract::new(Random::new(42));
             let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
             c.state.equipment_weapon=weapon;
@@ -3933,7 +4161,7 @@ mod tests {
             let mut contacts=Vec::new();
             let mut clips=std::collections::BTreeSet::new();
             for tick in 0..180 {
-                if tick==20 {c.set_melee_request(Some(MeleeRequest{item:7,native_id:123,base_speed:1.0,skill:0,speed_multiplier:1.0,critical_chance}));}
+                if tick==20 {c.set_melee_request(Some(MeleeRequest{floor_target:floor_clip.map(|_|7),item:7,native_id:123,base_speed:1.0,skill:0,speed_multiplier:1.0,critical_chance}));}
                 let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),run_button:run,sprint_button:sprint,..Default::default()};
                 let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("begin {weapon} tick {tick}: {e}"));
                 let m=&c.player.base.moving;
@@ -3947,7 +4175,107 @@ mod tests {
             assert!(!clips.is_empty());
             assert_eq!(contacts.len(),1);
             assert_eq!(contacts[0].native_id,123);
+            if let Some(clip)=floor_clip {
+                assert!(clips.contains(clip),"expected {clip}, found {clips:?}");
+                assert_eq!(contacts[0].floor_target,Some(7));
+                assert_eq!(contacts[0].reaction,"Floor");
+            }
             assert!(!c.melee_active(),"attack child did not exit");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_handgun_fire_and_reload() {
+        let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets=PlayerLocomotionAssets::load(&fs).unwrap();
+        let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
+        let rates=MovementRateInputs::default();
+        for empty in [false,true] {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            c.state.equipment_weapon="handgun";
+            c.state.ranged_weapon=true;
+            let mut contacts=Vec::new();
+            let mut clips=std::collections::BTreeSet::new();
+            for tick in 0..240 {
+                if tick==20 {c.set_firearm_request(Some(FirearmRequest{item:7,native_id:123,empty,single_shoot_speed:1.0,vertical_aim_angle:0.0,recoil_var_y:0.0}));}
+                let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),..Default::default()};
+                let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("handgun begin {empty} tick {tick}: {e}"));
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("handgun finish {empty} tick {tick}: {e}"));
+                clips.extend(c.active_firearm_animations());
+                contacts.extend(c.take_firearm_contacts());
+            }
+            assert!(clips.contains(if empty{"Bob_IdleAimHandgun"}else{"Bob_AttackHandgun"}),"{clips:?}");
+            assert_eq!(contacts,vec![FirearmContact{item:7,native_id:123,kind:if empty{FirearmContactKind::DryFire}else{FirearmContactKind::Shot}}]);
+            assert!(!c.firearm_active());
+        }
+        for (kind,clip,contact) in [
+            (FirearmActionKind::InsertMagazine,"Bob_Reload_Handgun_Load",FirearmActionContactKind::InsertMagazine),
+            (FirearmActionKind::EjectMagazine,"Bob_Reload_Handgun_Load",FirearmActionContactKind::EjectMagazine),
+            (FirearmActionKind::Rack,"Bob_Reload_Handgun_Rack",FirearmActionContactKind::Rack),
+        ] {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            c.state.equipment_weapon="handgun";
+            c.state.ranged_weapon=true;
+            let mut contacts=Vec::new();
+            let mut clips=std::collections::BTreeSet::new();
+            for tick in 0..300 {
+                if tick==20 {c.request_firearm_action(FirearmActionRequest{item:7,native_id:123,kind,reload_type:"handgun",reload_speed:1.0}).unwrap();}
+                let d=c.begin_tick_with_rng_and_auto_drink(LocalPlayerInput::default(),&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("reload begin {kind:?} tick {tick}: {e}"));
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("reload finish {kind:?} tick {tick}: {e}"));
+                clips.extend(c.active_window_aux_animations());
+                contacts.extend(c.take_firearm_action_contacts());
+            }
+            assert!(clips.contains(clip),"{kind:?}: {clips:?}");
+            assert_eq!(contacts,vec![FirearmActionContact{item:7,native_id:123,kind:contact},FirearmActionContact{item:7,native_id:123,kind:FirearmActionContactKind::Finished}]);
+            assert!(!c.firearm_action_active());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_magazine_rounds() {
+        let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets=PlayerLocomotionAssets::load(&fs).unwrap();
+        let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
+        let rates=MovementRateInputs::default();
+        for (kind,contact) in [(MagazineActionKind::Load,FirearmActionContactKind::InsertBullet),
+            (MagazineActionKind::Unload,FirearmActionContactKind::RemoveBullet)] {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            let mut contacts=Vec::new();
+            let mut clips=std::collections::BTreeSet::new();
+            let mut contact_ticks=Vec::new();
+            for tick in 0..240 {
+                if tick==20 {c.request_magazine_action(MagazineActionRequest{item:7,native_id:123,kind,reload_speed:0.8,remaining:3}).unwrap();}
+                let d=c.begin_tick_with_rng_and_auto_drink(LocalPlayerInput::default(),&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("magazine begin {kind:?} tick {tick}: {e}"));
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("magazine finish {kind:?} tick {tick}: {e}"));
+                clips.extend(c.active_window_aux_animations());
+                for event in c.take_firearm_action_contacts(){
+                    if event.kind==contact{contact_ticks.push(tick);}
+                    contacts.push(event);
+                }
+            }
+            eprintln!("magazine {kind:?}: clips={clips:?}, contacts={contacts:?}, contact_ticks={contact_ticks:?}");
+            assert!(clips.contains("Bob_IdleLoadMagazine"),"{kind:?}: {clips:?}");
+            let mut expected=vec![FirearmActionContact{item:7,native_id:123,kind:contact};3];
+            expected.push(FirearmActionContact{item:7,native_id:123,kind:FirearmActionContactKind::Finished});
+            assert_eq!(contacts,expected);
+            assert!(contact_ticks.windows(2).all(|w|(37..=38).contains(&(w[1]-w[0]))),"{contact_ticks:?}");
+            assert!(!c.firearm_action_active());
         }
     }
 
@@ -3965,7 +4293,7 @@ mod tests {
             c.state.equipment_weapon=weapon;
             let mut contacts=Vec::new();let mut clips=std::collections::BTreeSet::new();let mut travel=0.0;
             for tick in 0..180 {
-                if tick==20 {c.set_melee_request(Some(MeleeRequest{item:7,native_id:123,base_speed:1.0,skill:0,speed_multiplier:1.0,critical_chance:Some(100.0)}));}
+                if tick==20 {c.set_melee_request(Some(MeleeRequest{floor_target:None,item:7,native_id:123,base_speed:1.0,skill:0,speed_multiplier:1.0,critical_chance:Some(100.0)}));}
                 let moving=if starts_moving{!stops_moving||tick<30}else{tick>=30};
                 let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),move_vector:if moving{Vector2::new(0.0,1.0)}else{Vector2::default()},..Default::default()};
                 let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("begin {weapon} tick {tick}: {e}"));

@@ -52,7 +52,7 @@ impl World<'_> {
                 w.put_int(self.containers[*c].id);w.put_int(*weight_reduction);self.container_save(*c,w).map(|_|())
             }
             Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
-            Kind::WindowTool => self.save_metal_bar(id,w),
+            Kind::WindowTool => self.save_stock_hand_weapon(id,w),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(data) => Self::save_clean_clothing(data,w),
         }
@@ -248,6 +248,11 @@ impl World<'_> {
                 w.put(1); // has originalScript
                 write_string(w,Some(script));
             }
+        }else if !it.weapon_attribute_order.is_empty(){
+            bits.add_flags(67108864);
+            self.save_weapon_attributes(id,w)?;
+        }else if it.weapon_script_info || it.tool_head.is_some() || it.sharpness.is_some(){
+            return Err(unported("weapon Attributes component missing members"));
         }else if it.key_script_info.is_some(){
             return Err(unported("key Script component without Attributes"));
         }
@@ -606,15 +611,18 @@ impl World<'_> {
             Some(full_type)=>{
                 if let Some(si)=self.scripts.find_item(&full_type){
                     let script=self.scripts.item(si);
-                    if script.has_components() && super::world::key_origin_attributes(script)?.is_none(){return Err(unported("InventoryItem.load entity components"));}
+                    if script.has_components() && !super::item::is_native_stock_weapon(&full_type)
+                        && super::world::key_origin_attributes(script)?.is_none(){return Err(unported("InventoryItem.load entity components"));}
                 }
                 self.create_item(&full_type)?
             }
             None=>None,
         };
         let Some(id)=created else{return if strict_keys{Err("unknown saved key registry ID".into())}else{Ok(None)};};
+        let exact_frame=strict_keys||super::item::is_native_stock_weapon(&self.items[id].full_type)
+            ||self.items[id].full_type=="Base.9mmClip";
         match self.load_item_fields(id,&mut frame,world_version,depth,strict_keys){
-            Ok(()) if !strict_keys||frame.remaining()==0=>Ok(Some(id)),
+            Ok(()) if !exact_frame||frame.remaining()==0=>Ok(Some(id)),
             Ok(())=>Err("saved key frame length mismatch".into()),
             Err(e) if strict_keys||e.starts_with("not ported")=>Err(e),
             Err(_)=>Ok(None),
@@ -654,24 +662,30 @@ impl World<'_> {
                 Ok(())
             }
             Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
-            Kind::WindowTool => self.load_metal_bar(id,b,world_version),
+            Kind::WindowTool => self.load_stock_hand_weapon(id,b,world_version),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),
         }
     }
 
-    /// HandWeapon.save for the original unmodified MetalBar script.
-    /// This noncombat representation has no mutable weapon subclass fields.
-    /// Reject every other native subclass encoding rather than discard it.
-    fn save_metal_bar(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
-        use crate::zombie::inventory::item_picker_roll::{script_float,script_int,script_str};
+    /// HandWeapon.save for the admitted stock melee weapons and attachment-free Pistol.
+    /// The three firearm booleans are stored in the original integer header.
+    fn save_stock_hand_weapon(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
+        use crate::zombie::inventory::item_picker_roll::{script_complex,script_float,script_int,script_str};
         let it=&self.items[id];
         let script=self.scripts.item(it.script);
-        if it.full_type!="Base.MetalBar"||script.has_components()
-            ||it.current_ammo_count!=0||it.model_index!=-1
+        let valid_model=match script_complex(script,"weaponspritesbyindex") {
+            Some(list)=>(0..crate::java::split_char(list,';').len() as i32).contains(&it.model_index),
+            None=>it.model_index==-1,
+        };
+        if !super::item::is_native_stock_weapon(&it.full_type)
+            ||(it.full_type!="Base.Pistol"&&it.current_ammo_count!=0)||!valid_model
             ||script_str(script,"fireMode").is_some(){
             return Err(unported("modified or unsupported window tool weapon"));
         }
+        let firearm=if it.full_type=="Base.Pistol" {
+            Some(crate::zombie::characters::player_firearm::state(self,id)?)
+        } else { None };
         let mut bits=BitHeaderWrite::alloc_write(HeaderSize::Integer,w);
         for (flag,key,default) in [(1,"maxRange",1.0)]{
             let value=script_float(script,key);
@@ -693,22 +707,118 @@ impl World<'_> {
         if cyclic>0.0{bits.add_flags(4096);w.put_float(cyclic);}
         let explosion=script_int(script,"explosionTimer");
         if explosion!=0{bits.add_flags(65536);w.put_int(explosion);}
+        if let Some(gun)=firearm {
+            if gun.contains_clip {bits.add_flags(524288);}
+            if gun.round_chambered {bits.add_flags(1048576);}
+            if gun.jammed {bits.add_flags(2097152);}
+            // The original does not serialize spentRoundChambered.
+        }
         for (flag,key,default) in [(8388608,"minSightRange",2.0),(16777216,"maxSightRange",6.0)]{
             let value=script_float(script,key);
             if value!=default{bits.add_flags(flag);w.put_float(value);}
         }
         bits.write(w)
     }
-    /// HandWeapon.load: only admit the exact stock, attachment-free
-    /// subclass state, since the bounded tool runtime does not model combat.
-    fn load_metal_bar(&self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
-        if version!=249{return Err(unported("MetalBar world version"));}
+    /// HandWeapon.load: admit exact stock, attachment-free fields and native firearm flags.
+    fn load_stock_hand_weapon(&mut self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
+        if version!=249{return Err(unported("HandWeapon world version"));}
+        if let Some(gun)=&mut self.items[id].firearm {
+            let start=b.position();
+            let bits=BitHeaderRead::alloc_read(HeaderSize::Integer,b)?;
+            gun.contains_clip=bits.has_flags(524288)?;
+            gun.round_chambered=bits.has_flags(1048576)?;
+            gun.jammed=bits.has_flags(2097152)?;
+            gun.spent_round_chambered=false;
+            b.set_position(start)?;
+        }
         let mut expected=ByteBufferWriter::new();
-        self.save_metal_bar(id,&mut expected)?;
+        self.save_stock_hand_weapon(id,&mut expected)?;
         if b.get_bytes(expected.bytes().len())?!=expected.bytes(){
-            return Err(unported("modified MetalBar HandWeapon fields"));
+            return Err(unported("modified stock HandWeapon fields"));
         }
         Ok(())
+    }
+
+    /// AttributeContainer.save and GameEntity.saveEntity, for original weapon
+    /// attributes only. The sparse IDs preserve their serialized insertion order.
+    fn save_weapon_attributes(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
+        let it=&self.items[id];
+        let order=&it.weapon_attribute_order;
+        let blade=matches!(it.full_type.as_str(),"Base.HuntingKnife"|"Base.Machete"|"Base.MeatCleaver");
+        if blade {
+            if order.as_slice()!=[0] || it.tool_head.is_some()
+                || !it.sharpness.is_some_and(|s|s.is_finite()&&(0.0..=1.0).contains(&s)) {
+                return Err(unported("blade Attributes state"));
+            }
+        }else if it.full_type=="Base.Hammer" {
+            let h=it.tool_head.as_ref().ok_or_else(||unported("Hammer missing HeadCondition"))?;
+            if !(2..=3).contains(&order.len()) || !order.contains(&1) || !order.contains(&4)
+                || order.iter().enumerate().any(|(i,a)|!matches!(*a,1|2|4)||order[..i].contains(a))
+                || it.sharpness.is_some() || !(0..=1000).contains(&h.max)
+                || !(0..=h.max).contains(&h.condition) || !(0..=1000).contains(&h.times_repaired)
+                || (!order.contains(&2)&&h.max!=it.condition_max) {
+                return Err(unported("Hammer Attributes state"));
+            }
+        }else{return Err(unported("weapon Attributes owner"));}
+        w.put(if it.weapon_script_info{2}else{1});
+        w.put_int(5+5*order.len() as i32);
+        w.put_short(1);w.put(8);w.put_short(order.len() as i16);
+        for &attr in order {
+            w.put(attr as i8);
+            match attr {
+                0=>w.put_float(it.sharpness.ok_or("missing Sharpness")?),
+                1|2|4=>{
+                    let h=it.tool_head.as_ref().ok_or("missing HeadCondition")?;
+                    w.put_int(match attr{1=>h.condition,2=>h.max,_=>h.times_repaired});
+                }
+                _=>return Err(unported("weapon Attributes member")),
+            }
+        }
+        if it.weapon_script_info {
+            w.put_int(6+it.full_type.len() as i32);w.put_short(9);w.put(1);w.put(1);
+            write_string(w,Some(&it.full_type));
+        }
+        Ok(())
+    }
+
+    /// GameEntity.loadEntity: reject unknown components and malformed lengths.
+    fn load_weapon_attributes(&mut self,id:ItemId,b:&mut ByteBuffer)->Result<(),String>{
+        let count=b.get()?;
+        if !(1..=2).contains(&count){return Err(unported("weapon entity component count"));}
+        let len=b.get_int()?;
+        if len<5||len as usize>b.remaining(){return Err("invalid weapon component length".into());}
+        let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+        if block.get_short()?!=1 || block.get()?!=8{return Err(unported("weapon Attributes storage"));}
+        let n=block.get_short()?;
+        if !(1..=3).contains(&n){return Err(unported("weapon Attributes count"));}
+        let it=&mut self.items[id];
+        let mut order=Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            let attr=block.get()? as u8;
+            if order.contains(&attr){return Err(unported("duplicate weapon attribute"));}
+            order.push(attr);
+            match attr {
+                0 if it.sharpness.is_some()=>it.sharpness=Some(block.get_float()?),
+                1|2|4 if it.tool_head.is_some()=>{
+                    let h=it.tool_head.as_mut().ok_or("missing HeadCondition")?;
+                    let value=block.get_int()?;
+                    match attr{1=>h.condition=value,2=>h.max=value,_=>h.times_repaired=value};
+                }
+                _=>return Err(unported("weapon Attributes member")),
+            }
+        }
+        if block.remaining()!=0{return Err("weapon component length mismatch".into());}
+        it.weapon_attribute_order=order;
+        it.weapon_script_info=count==2;
+        if count==2 {
+            let len=b.get_int()?;
+            if len<6||len as usize>b.remaining(){return Err("invalid weapon script component length".into());}
+            let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+            if block.get_short()?!=9||block.get()?!=1||block.get()?!=1{return Err(unported("weapon Script component flags"));}
+            if read_string(&mut block)?!=it.full_type||block.remaining()!=0{return Err(unported("weapon Script component original"));}
+        }
+        // Enforce the exact supported member set before a decoded item can escape.
+        self.save_weapon_attributes(id,&mut ByteBufferWriter::new())
     }
 
     /// Original Clothing.save/load with the static clean accessory
@@ -977,7 +1087,9 @@ impl World<'_> {
             self.items[id].world_scale = b.get_float()?;
         }
         self.items[id].is_initialised = bits.has_flags(33554432)?;
-        if bits.has_flags(67108864)? {
+        if bits.has_flags(67108864)? && (self.items[id].tool_head.is_some() || self.items[id].sharpness.is_some()) {
+            self.load_weapon_attributes(id,b)?;
+        }else if bits.has_flags(67108864)? {
             if self.items[id].key_origin.is_none(){return Err(unported("InventoryItem.load entity components"));}
             let count=b.get()?;
             if count==0 {self.items[id].key_origin=None;self.items[id].key_script_info=None;}
@@ -1401,5 +1513,65 @@ impl World<'_> {
         self.containers[c].has_been_looted = b.get()? != 0;
         self.containers[c].capacity = b.get_int()?;
         Ok(saved)
+    }
+}
+
+#[cfg(test)]
+mod combat_wear_fixture {
+    use super::*;
+    use crate::zombie::inventory::runtime::Scripts;
+    use crate::zombie::sandbox_options::SandboxOptions;
+    use crate::zombie::scripting::script_manager::ScriptManager;
+    use crate::zombie::world::dictionary_data::DictionaryData;
+
+    #[test]
+    #[ignore = "requires PZ_ROOT and original CombatWearFixtureProbe output"]
+    fn original_combat_wear_frames() {
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let fixture=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-combat-wear/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(fixture.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();
+        let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let mut world=World::new(&scripts,SandboxOptions::default(),1.,7);
+        for (n,ty) in ["Pistol","9mmClip","Hammer","HuntingKnife","Machete","MeatCleaver","Crowbar","Plank"].into_iter().enumerate(){
+            let raw=std::fs::read(fixture.join(format!("combat_{ty}.bin"))).unwrap();
+            let canonical=std::fs::read(fixture.join(format!("combat_{ty}_resaved.bin"))).unwrap();
+            let mut input=ByteBuffer::wrap(&raw);
+            let id=world.load_item_depth(&mut input,249,0,true).unwrap().unwrap();
+            assert_eq!(input.remaining(),0, "{ty} frame length");
+            let it=&world.items[id];
+            assert_eq!(it.id,8100+n as i32);
+            match ty {
+                "Pistol"=>{
+                    assert_eq!(it.condition,6);assert_eq!(it.current_ammo_count,7);
+                    let gun=it.firearm.as_ref().unwrap();
+                    assert!(gun.contains_clip&&gun.round_chambered&&gun.jammed);
+                }
+                "9mmClip"=>assert_eq!(it.current_ammo_count,11),
+                "Hammer"=>{
+                    let head=it.tool_head.as_ref().unwrap();
+                    assert_eq!((it.condition,head.condition,head.max,head.times_repaired),(5,3,10,2));
+                }
+                "HuntingKnife"|"Machete"|"MeatCleaver"=>assert_eq!((it.condition,it.sharpness),(5,Some(0.25))),
+                _=>assert_eq!(it.condition,5),
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(id,&mut output).unwrap();
+            assert_eq!(output.bytes(),canonical,"{ty} Java load/save bytes");
+            // Make the same native state from a fresh script, without importing a frame.
+            let fresh=world.create_item(&format!("Base.{ty}")).unwrap().unwrap();
+            let model=world.items[id].model_index;
+            let item=&mut world.items[fresh];item.id=8100+n as i32;item.model_index=model;
+            if ty=="Pistol" {
+                item.set_condition_no_sound(6);item.current_ammo_count=7;
+                let gun=item.firearm.as_mut().unwrap();gun.contains_clip=true;gun.round_chambered=true;gun.jammed=true;
+            }else if ty=="9mmClip" {item.current_ammo_count=11;}
+            else {
+                item.set_condition_no_sound(5);
+                if let Some(head)=&mut item.tool_head{head.condition=3;head.times_repaired=2;}
+                if item.sharpness.is_some(){item.sharpness=Some(0.25);}
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(fresh,&mut output).unwrap();
+            assert_eq!(output.bytes(),raw,"{ty} fresh Java bytes");
+        }
     }
 }

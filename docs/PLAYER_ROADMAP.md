@@ -599,3 +599,59 @@ equals the previously recorded interactions15 baseline and interactions17
 current output (target/interactions17-historical.log), but not the older
 Java golden 7085c8f3ae055e6d57d728193d16298bed43db1e3a3c401d12590f5910d22ceb.
 No golden hashes were modified.
+
+### Native firearm and melee-combat increment (2026-12-01)
+
+The original stock Base.Pistol, Base.9mmClip and Base.Bullets9mm now use
+native live inventory identities, magazine and chamber state, feeding,
+manual rack, dry fire, and source-derived jam checks. R selects a supported
+root-inventory magazine/reloads it from loose rounds as needed, inserts it
+and racks when required; X manually racks. RMB or Ctrl aims, LMB fires.
+Original handgun and magazine animation contacts drive mutations, not
+arbitrary elapsed-time ammo changes. The opt-in fresh-world
+`--firearm-demo` seeds the actual unloaded pistol, one empty magazine and
+three loose rounds without changing normal initial inventory.
+
+Live pistol targeting uses the original installed Human skeleton and
+ragdoll body-part/anchor definitions, with box/capsule intersections and
+separate camera and muzzle rays. The actual animated Prop1 bone and
+Handgun03 muzzle attachment produce the firing direction. The bounded
+same-level path admits clear resident LOS/open doors only. Body-part
+selection, source-derived chance/damage, outfit-derived protection,
+non-ragdoll hit reactions, aiming XP and world noise are connected to
+native zombie actors. This does not implement the entire original Bullet
+physics scene, and it is not a distance-only substitute for hit geometry.
+
+Melee now consumes the original animation contacts for supported armed
+floor attacks (one-handed, two-handed and knife), and applies the original
+floor-specific damage modifier. Admitted melee condition, hammer head
+condition, blade sharpness, combat/maintenance XP, outfit-derived defence
+and contact noise are integrated. Native v249 persistence retains these
+weapon fields, firearm ammunition/chamber/jam state, original item IDs,
+hand references and opaque worn records.
+
+Validation: the final test-profile build passed 245 engine and 51 client
+ordinary tests, plus both live pistol map tests and the live clothed zombie
+hammer/stomp regression. The pistol fixture loaded three rounds through
+the original action graph, fired them and dry-fired without creating or
+consuming nonexistent ammunition. A direct shot hit the original body
+collider (part 2), health 1.815 -> 0.593, and the actor continued ticking
+without a suspended reaction. Hammer/stomp passed after correcting the
+OnBreak admission check (1.1451983 -> 1.0823634 for the stomp). Earlier
+selected installed-asset tests passed the three armed floor clips,
+handgun firing/reloading, individual magazine load/unload contacts, ammo
+conservation and ragdoll geometry. The original Java CombatWearFixtureProbe
+produced byte-identical admitted item frames; the separate Rust player
+record test and independent original Java reopen accepted the changed
+inventory, hand references and wear. No new full combat RNG or tick parity
+oracle is claimed.
+
+Remaining limitations: other firearm types, attachments, spread,
+penetration, object impacts, full Bullet/ragdoll simulation and camera
+target adjustment, actual square lighting, FMOD audio, firearm condition
+loss on use, complete clothing damage and blood visuals, actual OnBreak
+replacement hooks, full melee weapon families and specialized grapples,
+jaw stab and related combat/AI states. A declared OnBreak hook no longer
+rejects ordinary wear; an actual unsupported break transition is still
+rejected. Same-level conservative LOS is not a complete projectile/world
+collision port. No new global percentage or complete-combat claim.

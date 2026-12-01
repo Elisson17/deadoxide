@@ -109,3 +109,19 @@ audit. No full player/zombie parity or new numerical completion score is
 claimed. Hair/beard rendering, general clothing defence, full population,
 interior light, corpse and save lifecycles, crawler and other special AI
 branches remain incomplete.
+
+### Native pistol and weapon wear (2026-12-01)
+
+The bounded original stock Pistol, magazine and loose ammunition are live
+items with original animation-contact reload/rack/fire actions, direct
+animated muzzle/body-collider hits on native resident zombies, same-level
+clear-LOS admission, targeted non-ragdoll reactions and noise. Supported
+armed prone attacks, melee condition/head wear, sharpness, combat XP and
+outfit-derived defence extend the existing combat slice. Native item
+frames and the rewritten player record pass original Java fixture/reopen
+checks. See PLAYER_ROADMAP.md for controls, actual validation and admitted
+scope. Other firearms, full projectile/world physics, firearm use wear,
+actual break replacement hooks, general clothing damage, full melee
+families and special combat states remain incomplete. The historical
+48/104 engineering index is not a new coverage audit or a percentage of
+complete game parity.

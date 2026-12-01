@@ -43,6 +43,9 @@ use door_context::DoorContextJob;
 #[path="desktop_combat.rs"]
 mod combat;
 use combat::DesktopCombat;
+#[path="desktop_firearm.rs"]
+mod firearm;
+use firearm::DesktopFirearm;
 use zomboid_scene::{
     scene::{DoorTarget,FloorGlassTarget, Mover, Scene, WindowTarget,RopeTarget,RopeTransition},
     sim::{GameClock, Player, Zombie, ShoveContact, TICK_HZ},
@@ -79,6 +82,7 @@ pub struct DesktopPlayer {
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
     combat:DesktopCombat,
+    firearm:DesktopFirearm,
     shove_weapon: ShoveWeapon,
     shove_damage_bounds: (f32,f32),
     shove_endurance_mod: f32,
@@ -207,6 +211,7 @@ impl DesktopPlayer {
             collision,
             rng,
             combat:DesktopCombat::default(),
+            firearm:DesktopFirearm::default(),
             shove_weapon:ShoveWeapon::from_bare_hands_item(scripts.item(index))?,
             shove_damage_bounds:ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
             shove_endurance_mod,shove_uses_endurance,shove_weight,
@@ -615,8 +620,12 @@ impl DesktopPlayer {
         let _hit_roll=self.rng.next(100);
         let rolled_damage=self.rng.next_float(self.shove_damage_bounds.0,self.shove_damage_bounds.1);
         // ConnectSwing rolls the sound radius branch before body part.
-        // There is no WorldSoundManager bridge in this client yet.
-        if self.rng.next(3)!=0 {let _=self.rng.next(7);}
+        let extra=if self.rng.next(3)!=0{if self.rng.next(7)==0{16}else{0}}else{10};
+        if let Some(world)=self.combat.world.as_ref(){
+            let pos=owner.position.map(|v|v as i32);
+            self.combat.sounds.add_player_sound(1,pos,8,8,world.lore.hearing);
+            if extra>0{self.combat.sounds.add_player_sound(1,pos,extra,extra,world.lore.hearing);}
+        }
         // ConnectSwing chooses a body part even with zero clothing defense.
         let _part=self.rng.next_range(0,10);
         let damage_split=player_combat::shove_damage_split(ShoveDamageInput{
@@ -642,6 +651,10 @@ impl DesktopPlayer {
             let loss=self.shove_weight*0.18*fitness*self.shove_endurance_mod*0.3*0.04;
             p.stats.remove(CharacterStat::Endurance,loss*ratio);
         }
+        let p=&mut self.controller.player;
+        let sandbox=self.assets.inventory_sandbox();
+        if p.stats.get(CharacterStat::Endurance)>0.5{p.award_combat_xp("Fitness",1.0,sandbox)?;}
+        p.award_combat_xp("Strength",1.0,sandbox)?;
         log::debug!("player shove target {}: {:?}",target.id,contact);
         Ok(())
     }
@@ -699,11 +712,13 @@ impl DesktopPlayer {
         let (equipment,weapon)=self.inventory_ui.equipment_movement(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
         self.controller.set_equipment_facts(weapon,equipment);
+        let aim=self.adjust_firearm_aim(scene,zombies,aim,clock)?;
         let melee=melee||self.attack_requests_shove(scene,zombies,aim,attack,weapon.weapon);
         // IsoPlayer.updateInternal2 clears running/sprinting while aiming.
         // Physical Shift/Alt must not veto attacks in the aimed root.
         let combat_gait_allowed=aim.is_some()||(!run&&!sprint);
         self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&combat_gait_allowed&&!crouch);
+        self.prepare_firearm(scene,clock,attack&&!melee&&combat_gait_allowed&&!crouch,aim.is_some())?;
         self.prepare_stomp_request(scene,zombies,aim,melee&&!keys.into_iter().any(|v|v)&&combat_gait_allowed&&!crouch)?;
         let candidate=if melee {
             self.standing_shove_target(scene,zombies,aim).map(|(owner,target)|{
@@ -809,6 +824,8 @@ impl DesktopPlayer {
             .finish_tick(time, in_room, &mut self.rng)?;
         self.finish_zombie_reaction_contacts(zombies);
         for contact in self.controller.take_melee_contacts(){self.resolve_melee_contact(scene,zombies,contact)?;}
+        for contact in self.controller.take_firearm_contacts(){self.resolve_firearm_contact(scene,zombies,clock,contact)?;}
+        for contact in self.controller.take_firearm_action_contacts(){self.resolve_firearm_action(scene,clock,contact)?;}
         for id in self.controller.take_stomp_contacts(){self.resolve_stomp_contact(scene,zombies,id)?;}
         for critical in self.controller.take_shove_contacts(){
             self.resolve_standing_shove(scene,zombies,critical)?;

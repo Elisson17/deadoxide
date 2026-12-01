@@ -284,6 +284,7 @@ pub struct MeleeWeapon {
     pub hit: super::iso_zombie_hit::HitWeapon,
     pub target: ShoveWeapon,
     pub min_range: f32,
+    pub weapon_length: f32,
     pub damage: (f32,f32),
     pub base_speed: f32,
     pub critical_chance: f32,
@@ -316,7 +317,7 @@ impl MeleeWeapon {
         let result=Self {
             target:ShoveWeapon{max_range:f("maxRange")?,min_angle:f("minAngle")?,max_angle:1.0,
                 push_back_mod:hit.push_back_mod,hit_angle_mod:hit.hit_angle_mod},
-            min_range:f("minRange")?, damage:(f("minDamage")?,f("maxDamage")?),
+            min_range:f("minRange")?, weapon_length:f("weaponLength")?, damage:(f("minDamage")?,f("maxDamage")?),
             base_speed:f("baseSpeed")?, critical_chance:f("criticalChance")?,
             endurance_mod:f("enduranceMod")?,uses_endurance:b("useEndurance")?,
             range_falloff:b("rangeFalloff")?,always_knockdown:b("alwaysKnockdown")?,
@@ -324,7 +325,7 @@ impl MeleeWeapon {
             hit,
         };
         if result.damage.0<0.0 || result.damage.1<result.damage.0 || result.target.max_range<=0.0
-            || result.min_range<0.0 || result.base_speed<=0.0 || result.max_hits<=0 {
+            || result.min_range<0.0 || result.weapon_length<0.0 || result.base_speed<=0.0 || result.max_hits<=0 {
             return Err("invalid melee weapon dimensions".into());
         }
         Ok(result)
@@ -357,6 +358,17 @@ impl MeleeWeapon {
         selected.sort_by(|a,b|a.dist_sq.total_cmp(&b.dist_sq));
         selected.truncate(if multihit{self.max_hits as usize}else{1});
         selected
+    }
+
+    /// Original automatic prone target range/cone. A standing target has
+    /// priority in the desktop bridge, as in calculateAttackVars.
+    pub fn select_prone(&self,owner:ShoveOwner,targets:&[ShoveTarget],skill:i32)->Option<ShoveHit>{
+        let range=self.target_range(skill);
+        targets.iter().filter(|t|!t.standing&&t.resident&&!t.blocked&&t.shootable&&!t.dead&&!t.fake_dead&&!t.grapple_only
+            &&(t.position[2]-owner.position[2]).abs()<0.5&&iso_dist_sq(delta(t.position,owner.position),0.0)<=9.0)
+            .map(|t|nearest_shove_point(owner,t))
+            .filter(|h|h.dist_sq<range.max_range*range.max_range&&h.dot>=range.min_angle/1.5&&h.dot<=range.max_angle)
+            .min_by(|a,b|a.dist_sq.total_cmp(&b.dist_sq))
     }
 
     /// zombie.CombatManager.calculateAttackVars: a standing target inside
@@ -421,6 +433,84 @@ impl MeleeWeapon {
     }
 }
 
+/// BloodClothingType.coveredParts, using BloodBodyPartType ordinals.
+/// Coverage is a set for defense: the original breaks after the first
+/// matching entry per garment, even if authored BloodLocation overlaps.
+pub fn blood_clothing_covers(name:&str,part:usize)->Result<bool,String>{
+    let parts:&[usize]=match name {
+        "Apron"=>&[6,7,11,12],
+        "ShirtNoSleeves"|"JumperNoSleeves"=>&[6,7,17],
+        "Shirt"=>&[6,7,17,4,5],
+        "ShirtLongSleeves"|"Jumper"=>&[6,7,17,4,5,2,3],
+        "Jacket"=>&[6,7,17,4,5,2,3,9],
+        "LongJacket"=>&[6,7,17,4,5,2,3,9,10,11,12],
+        "ShortsShort"=>&[10,11,12],
+        "Trousers"=>&[10,11,12,13,14],
+        "Shoes"=>&[15,16],
+        "FullHelmet"|"Head"=>&[8],
+        "Bag"=>&[17],
+        "Hands"=>&[0,1],
+        "Neck"=>&[9],
+        "Groin"=>&[10],
+        "UpperBody"=>&[6],
+        "LowerBody"=>&[7],
+        "LowerLegs"=>&[13,14],
+        "UpperLegs"=>&[11,12],
+        "LowerArms"=>&[2,3],
+        "UpperArms"=>&[4,5],
+        "Hand_L"=>&[0],"Hand_R"=>&[1],
+        "ForeArm_L"=>&[2],"ForeArm_R"=>&[3],
+        "UpperArm_L"=>&[4],"UpperArm_R"=>&[5],
+        "UpperLeg_L"=>&[11],"UpperLeg_R"=>&[12],
+        "LowerLeg_L"=>&[13],"LowerLeg_R"=>&[14],
+        "Foot_L"=>&[15],"Foot_R"=>&[16],
+        _=>return Err(format!("unknown BloodClothingType {name}")),
+    };
+    Ok(parts.contains(&part))
+}
+
+pub fn script_covers_body_part(script:&crate::zombie::scripting::item::Item,part:usize)->Result<bool,String>{
+    use crate::zombie::inventory::item_picker_roll::script_complex;
+    let Some(loc)=script_complex(script,"bloodlocation")else{return Ok(false);};
+    for name in loc.split(';').map(str::trim).filter(|n|!n.is_empty()){
+        if blood_clothing_covers(name,part)?{return Ok(true);}
+    }
+    Ok(false)
+}
+
+/// IsoGameCharacter.getBodyPartClothingDefense / Clothing.getDefForPart for
+/// the native zombie's original outfit visuals (no inventory-backed patch).
+/// The original creates a fresh Clothing instance when ItemVisual has no
+/// item. This projects that instance's script defense without fabricating
+/// inventory objects. Its factory RNG and later armor damage are separate.
+pub fn outfit_clothing_defense<'a>(
+    garments:impl IntoIterator<Item=(&'a crate::zombie::scripting::item::Item,
+        &'a crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual)>,
+    part:usize,ranged:bool,armor_factor:f32,max_defense:i32,
+)->Result<f32,String>{
+    use crate::zombie::inventory::{inventory_item::ItemType,item_picker_roll::{script_complex,script_float,script_item_type,script_int}};
+    if part>=18{return Err("invalid blood body part".into());}
+    let (mut scratch,mut bite)=(0.0f32,0.0f32);
+    for (script,visual) in garments{
+        if !matches!(script_item_type(script)?,ItemType::Clothing|ItemType::AlarmClockClothing)
+            ||script_int(script,"conditionMax")<=0
+            ||!script_covers_body_part(script,part)?
+            ||visual.holes.as_ref().is_some_and(|h|h[part]!=0){continue;}
+        // A visual-only zombie item does not have the original ClothingPatch map.
+        let defense=|key:&str|->Result<f32,String>{
+            match script_complex(script,key){
+                Some(value)=>value.trim().parse::<f32>().map(|v|v.min(100.0))
+                    .map_err(|_|format!("invalid {key} for {}",script.full_name())),
+                None=>Ok(0.0),
+            }
+        };
+        let neck=if part==9{script_float(script,"neckProtectionModifier").min(1.0)}else{1.0};
+        scratch+=defense(if ranged{"bulletdefense"}else{"scratchdefense"})?*neck;
+        bite+=defense(if ranged{"bulletdefense"}else{"bitedefense"})?*neck;
+    }
+    Ok(((scratch.min(100.0)*0.5+bite.min(100.0))*armor_factor).min(max_defense.min(100) as f32))
+}
+
 /// Space selects a prone target within the original automatic stomp distance.
 pub fn select_stomp_target(owner:ShoveOwner,weapon:ShoveWeapon,targets:&[ShoveTarget])->Option<ShoveHit>{
     if select_shove_target(owner,weapon,targets).is_some(){return None;}
@@ -434,11 +524,16 @@ pub fn select_stomp_target(owner:ShoveOwner,weapon:ShoveWeapon,targets:&[ShoveTa
 /// CombatManager.DoSwingCollisionBoneCheck: ten samples over the original
 /// 0.3-tile stomp ray, tested against the actual target's world-space bones.
 pub fn stomp_bone_hit(owner:ShoveOwner,bones:[[f32;2];6])->Option<usize>{
+    floor_weapon_bone_hit(owner,bones,0.3)
+}
+/// CombatManager.DoSwingCollisionBoneCheck uses weaponLength + 0.5 for
+/// armed attacks and 0.3 for the distinct stomp path.
+pub fn floor_weapon_bone_hit(owner:ShoveOwner,bones:[[f32;2];6],reach:f32)->Option<usize>{
     let dir=normalize(owner.forward);
     bones.iter().enumerate().find(|(i,p)|{
         let threshold=[0.28f32,0.28,0.13,0.13,0.23,0.23][*i];
         (1..=10).any(|step|{
-            let d=0.3*step as f32/10.0;
+            let d=reach*step as f32/10.0;
             length_sq([p[0]-owner.position[0]-dir[0]*d,p[1]-owner.position[1]-dir[1]*d])<threshold*threshold
         })
     }).map(|(i,_)|i)
@@ -495,6 +590,24 @@ mod tests {
         assert_eq!(w.select(owner(),&[t],7,false).len(),1);
         assert!((w.range_delta(owner(),&t,7)-2.4/1.1).abs()<1e-6);
     }
+    #[test]
+    fn original_clothing_coverage_defense_and_holes(){
+        use crate::zombie::{scripting::item::Item,core::skinnedmodel::visual::item_visual::ItemVisual};
+        let mut jacket=Item::new("Base","TestJacket");
+        for (key,value) in [("ItemType","base:clothing"),("BloodLocation","Jacket;Neck"),
+            ("ScratchDefense","20"),("BiteDefense","10"),("BulletDefense","30"),
+            ("NeckProtectionModifier","0.5"),("ConditionMax","10")]{
+            jacket.do_param(key,value).unwrap();
+        }
+        let mut visual=ItemVisual::default();
+        assert_eq!(outfit_clothing_defense([(&jacket,&visual)],6,false,2.0,85).unwrap(),40.0);
+        assert_eq!(outfit_clothing_defense([(&jacket,&visual)],9,false,2.0,85).unwrap(),20.0);
+        assert_eq!(outfit_clothing_defense([(&jacket,&visual)],6,true,2.0,85).unwrap(),85.0);
+        assert_eq!(outfit_clothing_defense([(&jacket,&visual)],15,false,2.0,85).unwrap(),0.0);
+        let mut holes=[0;18];holes[6]=-1;visual.holes=Some(holes);
+        assert_eq!(outfit_clothing_defense([(&jacket,&visual)],6,false,2.0,85).unwrap(),0.0);
+    }
+
     #[test]
     fn stomp_admission_and_sampled_bones() {
         let w=ShoveWeapon::BARE_HANDS;

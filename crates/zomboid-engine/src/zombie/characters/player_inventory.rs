@@ -60,6 +60,45 @@ impl PlayerInventory {
 
     pub fn items(&self) -> &[LiveItem] { &self.items }
     pub fn containers(&self) -> &[Container] { &self.containers }
+    /// InventoryItem.damageCheck for the actual equipped melee item.
+    /// All three original rolls are independent and ordered: blade, head,
+    /// then the item's ordinary condition. No inventory identities change.
+    pub fn melee_damage_check(&mut self,id:ItemId,native_id:i32,script:&crate::zombie::scripting::item::Item,
+        maintenance:i32,weapon_level:i32,multiplier:f32,rand:&mut RandAbstract<Random>)->Result<(),String>{
+        use crate::zombie::inventory::item_picker_roll::{script_float,script_int,script_complex,script_str};
+        let it=self.items.get_mut(id).ok_or("missing equipped melee item")?;
+        if self.equipment.primary()!=Some(id)||it.id!=native_id||it.container!=Some(self.root)||it.full_type!=script.full_name(){
+            return Err("melee wear item changed".into());
+        }
+        let has_break_hook=script_str(script,"onBreak").is_some()||script_complex(script,"onbreak").is_some();
+        // Merely declaring OnBreak must not exclude a stock Hammer. The
+        // hook is called only when the condition becomes zero. Stage the
+        // rolls so an unported actual break never publishes partial wear.
+        let mut staged=it.clone();
+        let original=it;
+        let it=&mut staged;
+        let skill=maintenance+weapon_level/2;
+        let chance=script_int(script,"conditionLowerChance") as f32;
+        let multiplier=multiplier.max(0.0);
+        if it.sharpness.is_some()&&rand.next_bool(2*(chance*(multiplier/2.0)+(skill/2) as f32) as i32){
+            let max=it.tool_head.as_ref().map_or(it.condition as f32/it.condition_max as f32,|h|h.condition as f32/h.max as f32);
+            let sharpness=it.sharpness.unwrap().min(max);
+            if sharpness<=0.0{
+                if let Some(h)=it.tool_head.as_mut(){h.condition=(h.condition-1).max(0);if h.condition==0{it.set_condition_no_sound(0);}}
+                else{it.set_condition_no_sound(it.condition-1);}
+                it.sharpness=Some(0.0);
+            }else{it.sharpness=Some((sharpness-1.0/it.condition_max as f32).clamp(0.0,1.0));}
+        }
+        if it.tool_head.is_some()&&rand.next_bool(((chance*script_float(script,"headConditionLowerChanceMultiplier")) as i32 as f32*multiplier+skill as f32) as i32){
+            let h=it.tool_head.as_mut().unwrap();h.condition=(h.condition-1).max(0);
+            if h.condition==0{it.set_condition_no_sound(0);}
+        }
+        if rand.next_bool((chance*multiplier+skill as f32) as i32){it.set_condition_no_sound(it.condition-1);}
+        if it.broken&&has_break_hook{return Err(format!("unported OnBreak transition for {}",script.full_name()));}
+        *original=staged;
+        Ok(())
+    }
+
     /// ItemContainer.haveThisKeyId searches direct Key instances and only
     /// key-ring InventoryContainers, not arbitrary bags in the inventory.
     pub fn key_ids(&self) -> Vec<i32> {

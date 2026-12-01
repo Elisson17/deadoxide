@@ -1290,6 +1290,9 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
+                        if !event.repeat && matches!(k,KeyCode::KeyR|KeyCode::KeyX) {
+                            if let Some(p)=self.real_player.as_mut(){if p.firearm_key(k==KeyCode::KeyX){return;}}
+                        }
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
@@ -1525,6 +1528,17 @@ impl ApplicationHandler for App {
                                 l.lua_inventory.as_ref().is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
                             let aim = (!aim_blocked && (l.world_aim_button || modifier_down(&self.keys,l.modifiers,KeyCode::ControlLeft,KeyCode::ControlRight,winit::keyboard::ModifiersState::CONTROL)))
                                 .then(|| desktop_aim_vector(self.cam, (l.config.width,l.config.height), l.cursor, player.position()));
+                            // BallisticsController.update uses the reticle's
+                            // ground-plane coordinates, independently of the
+                            // existing chest-height normalized movement aim.
+                            player.set_firearm_reticle(aim.map(|_|{
+                                let zoom=1.0/self.cam.zoom;
+                                let px=((l.cursor[0] as i32) as f32*zoom) as i32 as f32+
+                                    (self.cam.center[0]-l.config.width as f32*0.5*zoom) as i32 as f32;
+                                let py=((l.cursor[1] as i32) as f32*zoom) as i32 as f32+
+                                    (self.cam.center[1]-l.config.height as f32*0.5*zoom) as i32 as f32;
+                                [(px+2.0*py)/128.0,(px-2.0*py)/-128.0,0.0]
+                            }));
                             // Installed keyBinding.lua: KeybindId.MELEE = KEY_SPACE.
                             let melee = !aim_blocked && !player.inventory_ui.open
                                 && !l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active())
@@ -3232,6 +3246,8 @@ fn main() -> anyhow::Result<()> {
     anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
     let equipment_demo=a.iter().any(|s|s=="--equipment-demo");
     let cutting_demo=a.iter().any(|s|s=="--combat-demo");
+    let firearm_demo=a.iter().any(|s|s=="--firearm-demo");
+    anyhow::ensure!(!firearm_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"firearm demo requires a fresh world and real player");
     anyhow::ensure!(!cutting_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"combat demo requires a fresh world and real player");
     anyhow::ensure!(!equipment_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"equipment demo requires a fresh world and real player");
     let food_demo = a.iter().any(|s| s == "--food-demo");
@@ -3262,6 +3278,10 @@ fn main() -> anyhow::Result<()> {
         }
         if let Some(name)=player.configure_combat_demo(&scene,world.clock.as_ref(),equipment_demo,cutting_demo).map_err(anyhow::Error::msg)? {
             println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
+        }
+        if firearm_demo {
+            player.seed_firearm_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+            println!("firearm demo: unloaded original Pistol, magazine and three loose rounds. R reload, X rack, RMB/Ctrl aim + LMB fire. Same-level direct body-collider hits; no full ballistic physics.");
         }
         // Loading the original zombie graph, translations and script facts
         // on the first impact stalls the entire simulation/render thread.

@@ -694,6 +694,9 @@ mod tests {
                 e.equip_action(w,root,&group,item,HandEquip::Both)?;
                 assert_eq!(e.weapon_type(w)?.weapon,both_type);
             }
+            let gun = w.add_item_type(root,"Base.Pistol")?.unwrap();
+            e.equip_action(w,root,&group,gun,HandEquip::Primary)?;
+            assert_eq!(e.weapon_type(w)?, EquipmentWeaponType { weapon:"handgun", ranged_weapon:true });
             Ok(())
         }).unwrap();
     }

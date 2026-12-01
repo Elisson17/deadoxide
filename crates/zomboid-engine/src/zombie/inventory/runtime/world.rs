@@ -38,8 +38,8 @@ pub fn key_origin_attributes(script:&Item)->Result<Option<Vec<(u8,i32)>>,String>
 }
 
 /// The three stock cutting weapons have only an implicit, fresh Sharpness
-/// attribute. Combat reads that immutable script value; arbitrary attributes
-/// and native serialization of these items remain outside this slice.
+/// attribute. Combat and the native codec retain its live value separately
+/// from the script template.
 pub(crate) fn fresh_cutting_attributes(script: &Item) -> Result<bool,String> {
     if !matches!(script.full_name().as_str(),"Base.HuntingKnife"|"Base.Machete"|"Base.MeatCleaver") {
         return Ok(false);
@@ -261,6 +261,26 @@ impl<'a> World<'a> {
         }
         // AttributeContainer.readFromScript copies the template before OutfitRNG.
         item.tool_head = tool_head;
+        item.sharpness = fresh_blade.then_some(1.0);
+        if fresh_blade {
+            item.weapon_attribute_order = vec![0];
+            item.weapon_script_info = true;
+        } else if item.tool_head.is_some() {
+            // Item.DoParam inserts TimesHeadRepaired when HeadCondition is parsed;
+            // AttributesScript iterates the Java HashMap of named attributes.
+            let mut names = Vec::new();
+            let mut ids = Vec::new();
+            for (key,_) in script.attribute_params() {
+                match key {
+                    "headcondition"=>{names.extend(["HeadCondition","TimesHeadRepaired"]);ids.extend([1u8,4u8]);},
+                    "headconditionmax"=>{names.push("HeadConditionMax");ids.push(2u8);},
+                    "timesheadrepaired"=>{names.push("TimesHeadRepaired");ids.push(4u8);},
+                    _=>return Err(unported("Hammer attribute template member")),
+                }
+            }
+            item.weapon_attribute_order = crate::java::hash_map_order(&names).into_iter().map(|i| ids[i]).collect();
+            item.weapon_script_info = true;
+        }
         item.key_script_info=key_origin.as_ref().map(|_|script.full_name());
         item.key_origin = key_origin;
         // GameEntityFactory.CreateInventoryItemEntity precedes OutfitRNG.
@@ -536,7 +556,17 @@ impl<'a> World<'a> {
         if let Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=it.kind{return self.container_contents_weight(c);}
         if let Some(key) = &it.ammo_item {
             if let Some(si) = self.scripts.find_item(key) {
-                return script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
+                let ammo_weight = script_actual_weight(self.scripts.item(si));
+                let mut contents = 0.0;
+                if let Some(gun) = &it.firearm {
+                    if gun.have_chamber && gun.round_chambered { contents += ammo_weight; }
+                    if gun.contains_clip {
+                        if let Some(mag) = self.scripts.find_item(&gun.magazine_type) {
+                            contents += script_actual_weight(self.scripts.item(mag));
+                        }
+                    }
+                }
+                return contents + ammo_weight * it.current_ammo_count as f32;
             }
         }
         if let Some(fluid) = &it.fluid {

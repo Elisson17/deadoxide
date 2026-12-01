@@ -160,6 +160,35 @@ pub(crate) fn asset_path(root:&Path,relative:&str)->Result<PathBuf,String>{
 }
 
 impl EquipmentAssetLoader {
+    /// ModelInstance.getAttachmentWorldPosition uses parentBone model
+    /// transform and the script muzzle attachment (not the render mesh).
+    pub(crate) fn live_muzzle(&self,scripts:&ScriptManager,item:&LiveItem,pose:&SkeletonPose,skin:&SkinningData,
+        position:[f32;3],angle:f32)->Result<([f32;3],[f32;3]),String>{
+        let script=scripts.items.get(item.script).ok_or("missing muzzle item script")?;
+        let name=held_model_name(script,item.model_index)?;
+        let module=scripts.get_module(&script.module).ok_or("missing muzzle module")?;
+        let full=scripts.resolve_model_script(module,Some(name)).ok_or("missing muzzle model script")?;
+        let muzzle=self.named_attachment(&full,"muzzle")?.ok_or("missing actual muzzle attachment")?;
+        if muzzle.bone.is_some(){return Err("unsupported bone-bound muzzle".into());}
+        let index=skin.bone_indices.get(Hand::Primary.bone()).ok_or("missing weapon Prop1 bone")?;
+        let bone=pose.model_transforms.get(*index as usize).ok_or("missing animated Prop1")?;
+        let m=compose(bone,&muzzle.matrix);
+        // Model.vectorToWorldCoords. BallisticRay projects this raw
+        // attachment position onto the character plane exactly once.
+        let transform=|v:[f32;3]|{
+            let (sin,cos)=f64::from(angle).sin_cos();
+            let (x,z)=(-f64::from(v[0]),f64::from(v[2]));
+            [(x*cos-z*sin) as f32*1.5,(x*sin+z*cos) as f32*1.5,v[1]*0.61237234]
+        };
+        let origin=transform([m.m03,m.m13,m.m23]);
+        let mut direction=transform([m.m02,m.m12,m.m22]);
+        let len=direction.iter().map(|v|v*v).sum::<f32>().sqrt();
+        if !len.is_finite()||len<=0.0{return Err("invalid animated muzzle direction".into());}
+        for v in &mut direction{*v/=len;}
+        let start=std::array::from_fn(|i|position[i]+origin[i]);
+        Ok((start,direction))
+    }
+
     pub fn load_live_held(&self,scripts:&ScriptManager,item:&LiveItem,hand:Hand)->Result<EquipmentVisual,String>{
         let script=scripts.items.get(item.script).ok_or("held item script missing")?;
         let name=held_model_name(script,item.model_index)?;

@@ -27,15 +27,15 @@ use zomboid_scene::{scene::{Scene,Mover},sim::Zombie};
 
 #[derive(Default)]
 pub(super) struct DesktopCombat {
-    world:Option<ZombieWorld>,
-    actors:Vec<Option<IsoZombie>>,
+    pub(super) world:Option<ZombieWorld>,
+    pub(super) actors:Vec<Option<IsoZombie>>,
     live:bool,
-    suspended:std::collections::HashSet<usize>,
+    pub(super) suspended:std::collections::HashSet<usize>,
     hours_survived:f64,
     wound_effects:Option<LiveWoundOutcome>,
-    climate:Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    pub(super) climate:Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     paths:Option<crate::desktop_zombie_paths::ResidentZombiePaths>,
-    sounds:zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::WorldSounds,
+    pub(super) sounds:zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::WorldSounds,
     hearing:std::collections::HashMap<usize,zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::HearingState>,
     hearing_math:Option<Random>,
     outfits:Option<zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits>,
@@ -47,7 +47,11 @@ impl DesktopPlayer {
         let i=inv.equipment().primary()?;
         let item=inv.items().get(i)?;
         if item.container!=Some(inv.root)||!inv.containers().get(inv.root)?.items.contains(&i)||item.condition<=0{return None;}
-        let weapon=MeleeWeapon::from_item(scene.state.as_ref()?.world.scripts.items.get(item.script)?).ok()?;
+        let mut weapon=MeleeWeapon::from_item(scene.state.as_ref()?.world.scripts.items.get(item.script)?).ok()?;
+        if let Some(sharpness)=item.sharpness{
+            let maximum=item.tool_head.as_ref().map_or(item.condition as f32/item.condition_max as f32,|h|h.condition as f32/h.max as f32);
+            weapon.hit.critical_damage_multiplier*=(sharpness.min(maximum)+1.0)/2.0;
+        }
         Some((i,item.id,item.actual_weight,inv.equipment().secondary()==Some(i),weapon))
     }
     pub(super) fn melee_targets(&self,scene:&Scene,zombies:&[Zombie],forward:[f32;2])->(ShoveOwner,Vec<ShoveTarget>){
@@ -82,9 +86,10 @@ impl DesktopPlayer {
         let p=&self.controller.player;
         let skill=p.perk_level(weapon.skill_perk());
         let blunt=skill;
-        let hits=weapon.select(owner,&targets,blunt,false);
+        let mut hits=weapon.select(owner,&targets,blunt,false);
+        let floor_target=if hits.is_empty(){weapon.select_prone(owner,&targets,skill).map(|h|{hits.push(h);h.id})}else{None};
         // Close-target shove is selected by the input bridge before this
-        // request is submitted; floor weapon attacks remain unported.
+        // request is submitted. Automatic prone targeting uses the original default.
         let chance=hits.first().map(|h|{
             let z=&zombies[h.id];
             let dx=z.x-owner.position[0];let dy=z.y-owner.position[1];
@@ -95,7 +100,7 @@ impl DesktopPlayer {
                 heavy_load:p.moodles.get_moodle_level(MoodleType::HeavyLoad),panic:p.moodles.get_moodle_level(MoodleType::Panic),
                 toughness:self.assets.inventory_sandbox().get_int("ZombieLore.Toughness").unwrap_or(2),from_behind:behind})
         });
-        self.controller.set_melee_request(Some(MeleeRequest{item,native_id,skill,
+        self.controller.set_melee_request(Some(MeleeRequest{floor_target,item,native_id,skill,
             base_speed:weapon.base_speed*if weapon.hit.two_hand_weapon&&!both_hands{0.77}else{1.0},
             speed_multiplier:1.0,critical_chance:chance}));
     }
@@ -407,7 +412,12 @@ impl DesktopPlayer {
         let asthmatic=if p.has_trait("Asthmatic"){1.2}else{1.0};
         p.stats.remove(CharacterStat::Endurance,weapon.endurance_cost(weight,fitness,blunt,both_hands,true)*asthmatic);
         let multihit=matches!(self.assets.inventory_sandbox().get("MultiHitZombies"),Some(Value::Boolean(true)));
-        let hits=weapon.select(owner,&targets,blunt,multihit);
+        let (hits,floor_bone)=if let Some(id)=contact.floor_target{
+            let Some(hit)=weapon.select_prone(owner,&targets.iter().copied().filter(|t|t.id==id).collect::<Vec<_>>(),skill)else{return Ok(());};
+            let Some(bones)=self.stomp_bones(id)?else{return Ok(());};
+            let Some(bone)=player_combat::floor_weapon_bone_hit(owner,bones,weapon.weapon_length+0.5)else{return Ok(());};
+            (vec![hit],Some(bone))
+        }else{(weapon.select(owner,&targets,blunt,multihit),None)};
         if hits.is_empty(){return Ok(());}
         self.init_combat_world(scene)?;
         self.sync_combat_world(scene,contact.critical);
@@ -432,17 +442,23 @@ impl DesktopPlayer {
             let moodle=|m|p.moodles.get_moodle_level(m);
             let _hit_roll=self.rng.next(100);
             let rolled_damage=self.rng.next_float(weapon.damage.0,weapon.damage.1);
-            if self.rng.next(3)!=0{let _=self.rng.next(7);}
-            let _part=self.rng.next_range(0,10);
+            let sound_pos=owner.position.map(|v|v as i32);
+            let hearing=world.lore.hearing;
+            self.combat.sounds.add_player_sound(1,sound_pos,8,8,hearing);
+            let extra=if self.rng.next(3)!=0{if self.rng.next(7)==0{16}else{0}}else{10};
+            if extra>0{self.combat.sounds.add_player_sound(1,sound_pos,extra,extra,hearing);}
+            let floor=match floor_bone{Some(0)=>Some(FloorHit::Head(self.rng.next(3)+1)),Some(1)=>Some(FloorHit::Body),Some(_)=>Some(FloorHit::Legs),None=>None};
+            let part=match floor{Some(FloorHit::Head(_))=>self.rng.next_range(8,10),Some(FloorHit::Legs)=>self.rng.next_range(10,17),_=>self.rng.next_range(0,10)} as usize;
+            let defense=Self::native_target_defense(actor,&st.world.scripts,self.assets.inventory_sandbox(),part,false)?;
             let split=weapon.damage_split(ShoveDamageInput{
                 rolled_damage,strength:p.perk_level("Strength"),
                 arms_pain:p.body_damage.body_parts.iter().take(6).map(|b|b.get_pain(severity)).sum(),
                 trait_damage_modifier:[("Underweight",0.8),("Very Underweight",0.6),("Emaciated",0.4)].into_iter().filter(|(n,_)|p.has_trait(n)).map(|(_,v)|v).product(),
                 panic_level:moodle(MoodleType::Panic),stress_level:moodle(MoodleType::Stress),endurance_level:moodle(MoodleType::Endurance),
-                tired_level:moodle(MoodleType::Tired),total_defense:0.0,
-            },blunt,both_hands,hit_index);
+                tired_level:moodle(MoodleType::Tired),total_defense:defense,
+            },blunt,both_hands,hit_index)*match floor{Some(FloorHit::Head(_))=>3.0,Some(FloorHit::Legs)=>0.05,_=>1.0};
             let before=actor.character.health;
-            let modifiers=HitModifiers{mod_delta:weapon.range_delta(owner,target,blunt),wielder:HitWielder{
+            let modifiers=HitModifiers{floor_stomp:floor,floor_weapon_attack:floor.is_some(),mod_delta:weapon.range_delta(owner,target,blunt),wielder:HitWielder{
                 shoving_mod:player_combat::strength_modifier(p.perk_level("Strength")),endurance:p.stats.get(CharacterStat::Endurance),
                 strong:p.has_trait("Strong"),weak:p.has_trait("Weak"),weapon_level:skill,both_hands,forward:(dir.x,dir.y),
             },..Default::default()};
@@ -456,8 +472,124 @@ impl DesktopPlayer {
             marker.pending_move=Some([0.0,0.0]);
             let ratio=if damage<=0.0{1.0}else{(damage.min(actor.character.health)/weapon.damage.1.max(f32::EPSILON)).clamp(0.0,1.0)};
             p.stats.remove(CharacterStat::Endurance,weapon.endurance_cost(weight,fitness,blunt,both_hands,false)*ratio);
+            // XpUpdate.onWeaponHitXp: the original receives damageSplit,
+            // not the post-reduction health delta. RangeFalloff awards once.
+            if !weapon.range_falloff || hit_index == 0 {
+                Self::award_native_hit_xp(p,self.assets.inventory_sandbox(),&weapon.hit,split,hits.len() as i32)?;
+            }
+            // Original processMaintenanceCheck follows OnWeaponHitXp.
+            let script=&st.world.scripts.items[p.inventory.items()[item].script];
+            let maintenance=p.perk_level("Maintenance");
+            let mut level=-1;
+            if weapon.hit.is_of_category("axe"){level=p.perk_level("Axe");}
+            for (cat,perk) in [("spear","Spear"),("smallblade","SmallBlade"),("longblade","LongBlade"),("blunt","Blunt"),("smallblunt","SmallBlunt")]{
+                if weapon.hit.is_of_category(cat){level+=p.perk_level(perk);}
+            }
+            if level==-1{level=0;}
+            p.inventory.melee_damage_check(item,native_id,script,maintenance,level.min(10),1.0,&mut self.rng)?;
+            if self.rng.next_bool(2)&&(!weapon.hit.two_hand_weapon||both_hands||!self.rng.next_bool(3))
+                &&!script.tags.iter().any(|t|t.namespace=="base"&&t.path=="nomaintenancexp"){
+                let chance=match script.get("conditionLowerChance"){Some(zomboid_engine::zombie::scripting::item::Value::I32(n))=>*n,_=>return Err("missing maintenance chance".into())};
+                let amount=if chance>10{20.0/chance as f32}else{2.0};
+                p.award_combat_xp("Maintenance",amount,self.assets.inventory_sandbox())?;
+            }
             if actor.is_dead(){p.stats.remove(CharacterStat::Stress,0.02);}
             log::info!("melee {} -> zombie {}: health {:.3} -> {:.3}, critical={}, requested reaction={}",weapon.hit.full_name,hit.id,before,actor.character.health,contact.critical,contact.reaction);
+        }
+        Ok(())
+    }
+    /// Direct body-collider pistol hit with the original non-ragdoll reaction branch.
+    pub(super) fn resolve_native_pistol_hit(&mut self,scene:&Scene,zombies:&mut[Zombie],id:usize,part:u8,
+        shot:zomboid_engine::zombie::characters::player_firearm_hit::PistolShot,
+        script:&zomboid_engine::zombie::scripting::item::Item,aiming_delay:f32)->Result<(),String>{
+        use zomboid_engine::zombie::{characters::player_firearm_hit::{self as firearm_hit,ShotFacts},
+            scripting::item::Value as ItemValue,iso::weather::climate_manager::FLOAT_WIND_INTENSITY};
+        let st=scene.state.as_ref().ok_or("no native firearm scene")?;
+        let Some(actor)=self.combat.actors.get(id).and_then(Option::as_ref)else{return Ok(());};
+        if actor.is_dead()||self.combat.suspended.contains(&id){return Ok(());}
+        let p=&self.controller.player;
+        let pos=self.collision.position();
+        let target=&actor.character.moving;
+        let sandbox=self.assets.inventory_sandbox();
+        let double=|name:&str|match sandbox.get(name){Some(Value::Double(v))=>Ok(*v as f32),_=>Err(format!("missing {name}"))};
+        let severity=sandbox.get_int("InjurySeverity").ok_or("missing InjurySeverity")?;
+        let moodle=|m|p.moodles.get_moodle_level(m);
+        let mut vision=1.0;let mut visual_aid=false;
+        for worn in p.inventory.equipment().worn(){
+            if let Some(i)=p.inventory.items().get(worn.item).and_then(|i|st.world.scripts.items.get(i.script)){
+                if let Some(ItemValue::F32(v))=i.get("visionModifier"){if *v>0.0{vision/=v;}}
+                visual_aid|=matches!(i.get("visualAid"),Some(ItemValue::Bool(true)));
+            }
+        }
+        let (wind,rain,fog)=self.combat.climate.as_ref().map_or((0.0,0.0,0.0),|c|{
+            let sight=c.sight();
+            (c.manager.get_climate_float(FLOAT_WIND_INTENSITY).get_final_value(),sight.rain,sight.fog)
+        });
+        let facts=ShotFacts{aiming:p.perk_level("Aiming"),nimble:p.perk_level("Nimble"),
+            aiming_delay,been_moving:p.been_moving_for,distance:(target.x-pos.x).hypot(target.y-pos.y),prone:actor.is_prone(),
+            panic:moodle(MoodleType::Panic),stress:moodle(MoodleType::Stress),drunk:moodle(MoodleType::Drunk),
+            tired:moodle(MoodleType::Tired),endurance:moodle(MoodleType::Endurance),
+            arms_pain:p.body_damage.body_parts.iter().take(6).map(|b|b.get_pain(severity)).sum(),
+            marksman:p.has_trait("Marksman"),short_sighted:p.has_trait("Short Sighted"),visual_aid,eagle_eyed:p.has_trait("Eagle Eyed"),
+            moodle_multiplier:double("FirearmMoodleMultiplier")?,weather_multiplier:double("FirearmWeatherMultiplier")?,
+            trait_weather_modifier:if p.has_trait("Outdoorsman"){1.0}else{1.5},
+            outside:scene.player_terrain((target.x.floor() as i32,target.y.floor() as i32,target.z.floor() as i32)).is_some_and(|t|t.outside),
+            wind,rain,fog,square_light:None,
+            headgear_effect:matches!(sandbox.get("FirearmHeadGearEffect"),Some(Value::Boolean(true))),
+            vision_modifier:vision,toughness:sandbox.get_int("ZombieLore.Toughness").ok_or("missing zombie toughness")?};
+        let chance=shot.chance(facts);
+        let hit=self.rng.next(100)<=chance.hit;
+        let mode=sandbox.get_int("FirearmUseDamageChance").ok_or("missing firearm damage mode")?;
+        if !hit&&mode==1{return Ok(());}
+        let rolled=self.rng.next_float(shot.min_damage,shot.max_damage);
+        let critical=self.rng.next(100)<chance.critical;
+        let defense=Self::native_target_defense(actor,&st.world.scripts,sandbox,firearm_hit::blood_part(part,&mut self.rng)?,true)?;
+        let split=firearm_hit::location_damage(part,rolled,defense)?;
+        let weapon=HitWeapon::from_live_pistol(script)?;
+        let f=p.base.forward_direction;
+        let modifiers=HitModifiers{ranged_part:Some(part),ranged_critical_chance:chance.critical,ignore_damage:!hit,
+            wielder:HitWielder{shoving_mod:player_combat::strength_modifier(p.perk_level("Strength")),
+                endurance:p.stats.get(CharacterStat::Endurance),strong:false,weak:false,weapon_level:0,
+                both_hands:p.inventory.equipment().primary()==p.inventory.equipment().secondary(),forward:(f.x,f.y)},..Default::default()};
+        self.sync_combat_world(scene,critical);
+        let world=self.combat.world.as_mut().ok_or("missing firearm combat world")?;
+        if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
+        let actor=self.combat.actors[id].as_mut().ok_or("missing firearm target")?;
+        let before=actor.character.health;
+        actor.hit_live_sp(world,st,&weapon,split,modifiers)?;
+        let marker=&mut zombies[id];
+        marker.combat_health=Some(actor.character.health);marker.combat_prone=actor.is_prone();
+        marker.combat_dead=actor.is_dead();marker.combat_reacting=true;marker.pending_move=Some([0.0,0.0]);
+        if hit{Self::award_native_hit_xp(&mut self.controller.player,self.assets.inventory_sandbox(),&weapon,split,1)?;}
+        log::info!("pistol hit zombie {id}: part={part} chance={} critical={critical} health {before:.3} -> {:.3}",chance.hit,actor.character.health);
+        Ok(())
+    }
+    fn native_target_defense(actor:&IsoZombie,scripts:&zomboid_engine::zombie::scripting::script_manager::ScriptManager,
+        sandbox:&zomboid_engine::zombie::sandbox_options::SandboxOptions,part:usize,ranged:bool)->Result<f32,String>{
+        let Some(outfit)=actor.sp.live_outfit.as_ref()else{return Ok(0.0);};
+        let Some(Value::Double(factor))=sandbox.get("ZombieLore.ZombiesArmorFactor")else{return Err("missing armor factor".into());};
+        let max=sandbox.get_int("ZombieLore.ZombiesMaxDefense").ok_or("missing max zombie defense")?;
+        player_combat::outfit_clothing_defense(outfit.garments.iter().rev().filter_map(|garment|{
+            let (module,name)=garment.visual.full_type.split_once('.')?;
+            let script=scripts.items.iter().find(|s|s.module==module&&s.name==name)?;
+            Some((script,&garment.visual))
+        }),part,ranged,*factor as f32,max)
+    }
+    /// Native gameplay portion of XpUpdate.onWeaponHitXp; favorite-weapon
+    /// modData and Lua/UI notifications still require the character Lua bridge.
+    fn award_native_hit_xp(p:&mut zomboid_engine::zombie::characters::player_runtime::LocalPlayer,
+        sandbox:&zomboid_engine::zombie::sandbox_options::SandboxOptions, weapon:&HitWeapon,
+        split:f32,last_hit_count:i32)->Result<(),String>{
+        if weapon.ranged {
+            let xp=if p.perk_level("Aiming")<5{2.7}else{1.0};
+            p.award_combat_xp("Aiming",xp,sandbox)?;
+        }else{
+            if p.stats.get(CharacterStat::Endurance)>0.5{p.award_combat_xp("Fitness",1.0,sandbox)?;}
+            if last_hit_count>0{p.award_combat_xp("Strength",last_hit_count as f32,sandbox)?;}
+            for (category,perk) in [("axe","Axe"),("blunt","Blunt"),("spear","Spear"),
+                ("longblade","LongBlade"),("smallblade","SmallBlade"),("smallblunt","SmallBlunt")] {
+                if weapon.is_of_category(category){p.award_combat_xp(perk,(split*0.9).min(3.0),sandbox)?;}
+            }
         }
         Ok(())
     }
@@ -528,8 +660,16 @@ impl DesktopPlayer {
         let world=self.combat.world.as_mut().ok_or("stomp missing combat world")?;
         if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
         let actor=self.combat.actors[id].as_mut().ok_or("stomp missing native actor")?;
+        let st=scene.state.as_ref().ok_or("no native scene")?;
+        let part=match location{FloorHit::Head(_)=>self.rng.next_range(8,10),FloorHit::Legs=>self.rng.next_range(10,17),FloorHit::Body=>self.rng.next_range(0,10)} as usize;
+        let defense=Self::native_target_defense(actor,&st.world.scripts,self.assets.inventory_sandbox(),part,false)?;
+        let split=split*(1.0-defense/100.0).abs();
         let before=actor.character.health;
-        let damage=actor.hit_live_sp(world,scene.state.as_ref().ok_or("no native scene")?,&weapon,split,mods)?;
+        let sound_pos=owner.position.map(|v|v as i32);
+        self.combat.sounds.add_player_sound(1,sound_pos,8,8,world.lore.hearing);
+        let _=self.rng.next(3);
+        self.combat.sounds.add_player_sound(1,sound_pos,10,10,world.lore.hearing);
+        let damage=actor.hit_live_sp(world,st,&weapon,split,mods)?;
         let marker=&mut zombies[id];
         marker.combat_health=Some(actor.character.health);
         marker.combat_dead=actor.is_dead();marker.combat_prone=true;marker.combat_reacting=true;
@@ -538,6 +678,7 @@ impl DesktopPlayer {
             let ratio=if damage<=0.0{1.0}else{(damage.min(actor.character.health)/self.shove_damage_bounds.1).clamp(0.0,1.0)};
             p.stats.remove(CharacterStat::Endurance,loss*2.0*ratio);
         }
+        Self::award_native_hit_xp(p,self.assets.inventory_sandbox(),&weapon,split,1)?;
         if actor.is_dead(){p.stats.remove(CharacterStat::Stress,0.02);}
         log::info!("stomp zombie {id}: {location:?}, health {before:.3} -> {:.3}",actor.character.health);
         Ok(())
@@ -562,7 +703,7 @@ impl DesktopPlayer {
         p.combat.climate=None; // controlled fixture, no unrelated visual spotting
         p.tick_with_combat(scene,[false;4],false,false,false,None,false,false,clock,&mut targets,|_,_|{})?;
         let (_,native_id,_,_,_)=p.equipped_melee(scene).ok_or("hammer not equipped")?;
-        p.resolve_melee_contact(scene,&mut targets,MeleeContact{item:handle,native_id,critical:true,reaction:"HeadLeft"})?;
+        p.resolve_melee_contact(scene,&mut targets,MeleeContact{floor_target:None,item:handle,native_id,critical:true,reaction:"HeadLeft"})?;
         for _ in 0..180{
             targets[0].pending_move=Some([0.0,0.0]);
             if p.combat.actors[0].as_ref().is_some_and(|a|a.current_state==Some(ZombieState::OnGround)&&!a.is_dead()){break;}

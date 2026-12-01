@@ -5145,6 +5145,15 @@ impl Scene {
             TestResults::Clear | TestResults::ClearThroughOpenDoor)
     }
 
+    /// Conservative same-level firearm visibility slice. Closed doors,
+    /// windows and other through-object outcomes need their original impact path.
+    pub fn ordinary_firearm_path(&self,from:(i32,i32),to:(i32,i32),z:i32)->bool{
+        let Some(st)=&self.state else{return false;};
+        if st.get_grid_square(from.0,from.1,z).is_none()||st.get_grid_square(to.0,to.1,z).is_none(){return false;}
+        matches!(line_clear(&st.world.sprites,&st.world.alias,st,from.0,from.1,z,to.0,to.1,z,false,10000,false),
+            TestResults::Clear|TestResults::ClearThroughOpenDoor)
+    }
+
     /// zombie.iso.LosUtil.lineClear between two squares of one level, as a client computes it; a closed window or
     /// door in the way counts as seen through only where the original says so. `false` without engine state.
     pub fn line_clear(&self, from: (i32, i32), to: (i32, i32), z: i32) -> bool {
