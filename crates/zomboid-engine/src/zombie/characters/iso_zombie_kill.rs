@@ -24,7 +24,7 @@ use crate::zombie::iso::vector2::Vector2;
 
 /// The `IsoZombieGiblets` constructor: `velX += Rand.Next(4000) / 10000.0F - 0.2F` for both axes, then the sprite is
 /// hidden when `Rand.Next(3) != 0`. Only the draws matter (the object is never updated or read).
-fn make_giblets(world: &mut ZombieWorld) {
+pub(crate) fn make_giblets(world: &mut ZombieWorld) {
     let _ = world.rand.next(4000);
     let _ = world.rand.next(4000);
     let _ = world.rand.next(3);

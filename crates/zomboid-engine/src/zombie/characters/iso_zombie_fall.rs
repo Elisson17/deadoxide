@@ -80,13 +80,6 @@ impl IsoZombie {
         Ok(is_character_standing_on_other(p, m.x, m.y))
     }
 
-    /// zombie.characters.IsoZombie.setEatBodyTarget(null, force): the overload without a speed evaluates
-    /// `Rand.Next(0.64F, 0.96F)` for its `eatSpeed` argument whatever the target is. The zombie has no eat body
-    /// target (a corpse to eat is not ported), so `target != this.eatBodyTarget` is false and nothing else changes.
-    pub(crate) fn set_eat_body_target_null(&mut self, world: &mut ZombieWorld) {
-        world.rand.next_float(0.64, 0.96);
-    }
-
     /// zombie.ai.states.ZombieFallDownState.enter
     pub(crate) fn fall_down_enter(&mut self, world: &mut ZombieWorld) {
         self.sp.block_turning = true;
@@ -95,7 +88,7 @@ impl IsoZombie {
         if !self.is_dead() {
             self.sp.hit_reaction = String::new();
         }
-        self.set_eat_body_target_null(world);
+        self.set_eat_body_target(&mut world.rand, None, false);
         // setSitAgainstWall(false): no state any ported code reads
     }
 
@@ -117,7 +110,7 @@ impl IsoZombie {
         self.sp.stagger_back = false;
         self.sp.knocked_down = false;
         self.sp.hit_reaction = String::new();
-        self.set_eat_body_target_null(world);
+        self.set_eat_body_target(&mut world.rand, None, false);
         // setSitAgainstWall(false)
         if !self.sp.become_crawler {
             // "Tutorial" game mode is not the mode: startReanimateTimer
