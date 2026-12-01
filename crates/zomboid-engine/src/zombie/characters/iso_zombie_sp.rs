@@ -77,6 +77,16 @@ pub struct SinglePlayerWorld {
     pub blood_level: i32,
     /// The corpses `IsoDeadBody(died)` made, in order (the original puts them on the square's static moving objects)
     pub corpses: Vec<super::iso_zombie_kill::Corpse>,
+    /// the thumped doors and windows, and the changes the squares are to take after the tick
+    pub thump: super::iso_zombie_thump::SharedThumpWorld,
+    /// `SandboxOptions.instance.lore.thumpNoChasing` and `triggerHouseAlarm`
+    pub thump_no_chasing: bool,
+    pub trigger_house_alarm: bool,
+    /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
+    pub crowd: Vec<(f32, f32)>,
+    /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
+    /// loaded and a door cannot break)
+    pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
 }
 
 impl SinglePlayerWorld {
@@ -586,8 +596,16 @@ impl IsoZombie {
         if pz_math::fastfloor(m.z) != pz_math::fastfloor(p.z) {
             return false;
         }
-        // (no vehicle, no reanimated corpse, no ghost mode; `getThumpTarget() != null` is false, so the
-        // `isSomethingTo` clause cannot return)
+        // (no vehicle, no reanimated corpse, no ghost mode; a player is no bent fence object)
+        if self.sp.thump.target.get().is_some() {
+            let current = Self::sp_square(rd.squares, m.x, m.y, m.z);
+            let target_sq = Self::sp_square(rd.squares, p.x, p.y, p.z);
+            if let (Some(c), Some(t)) = (current, target_sq) {
+                if t.is_something_to(c, &Sq(rd.squares)) {
+                    return false;
+                }
+            }
+        }
         if self.side_of_staircase(rd) {
             return false;
         }
@@ -668,6 +686,7 @@ impl IsoZombie {
                 }
             },
             "bcrawling" => b(self.crawling),
+            "bthump" => b(self.get_thump(rd)),
             // `crawlerType`: only fall damage, fake death, Lua and the world stories write it (none ported), so 0
             "crawlertype" => Some(SlotValue::Int(0)),
             "bdead" => b(self.character.health <= 0.0),
@@ -1077,6 +1096,17 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         squares: &dyn GetSquare,
     ) -> Result<(), String> {
+        self.tick_sp_update(world, squares)?;
+        self.tick_sp_postupdate(world, squares)
+    }
+
+    /// `preupdate(); update();`: the first half of `tick_sp`, for an owner of the squares that applies what a thump of
+    /// the update changed before `postupdate` reads them.
+    pub fn tick_sp_update(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
         let spw = world
             .sp
             .clone()
@@ -1084,7 +1114,20 @@ impl IsoZombie {
         let rd = SpRead::new(squares, &spw);
         self.preupdate(world)?;
         self.update_sp(world, &rd)?;
-        rd.check()?;
+        rd.check()
+    }
+
+    /// `postupdate()`: the second half of `tick_sp`.
+    pub fn tick_sp_postupdate(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
+        let spw = world
+            .sp
+            .clone()
+            .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd = SpRead::new(squares, &spw);
         self.postupdate_sp(world, &rd)?;
         rd.check()
     }
@@ -1100,6 +1143,9 @@ impl IsoZombie {
             );
         }
         self.update_action_group(world, rd)?;
+        if self.sp.thump.timer > 0 {
+            self.sp.thump.timer -= 1;
+        }
         // doDeferredMovement: the root movement the animation player accumulated goes to the next position
         // (`updateEmitter`, `checkZombieEntersPlayerBuilding`, `updateMovementStatistics`, `OnZombieUpdate` change
         // nothing the oracle shows)
@@ -1149,9 +1195,7 @@ impl IsoZombie {
             let inc = 0.08f32 + world.rand.next(1000) as f32 / 8000.0f32;
             let _ = inc * 0.5f32;
         }
-        // tryThump(null): in the moving states (PathFind, Lunge) the feeler tile is `getFeelerTile(getFeelersize())`,
-        // the tile `(next - last)` ahead: this zombie does not move, so the vector is zero, the tile is the zombie's own
-        // square and `testCollideSpecialObjects(self)` is null: no thump, no climb.
+        self.try_thump(rd)?;
         self.damage_sheet_rope(world, rd.squares)?;
         self.allow_repath_delay = pz_math::clamp(self.allow_repath_delay - mult, 0.0, f32::MAX);
         if self.time_since_seen_flesh > self.memory as f32 && self.sp.target {
@@ -1249,6 +1293,7 @@ impl IsoZombie {
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
             // ZombieReanimateState and CrawlingZombieTurnState have no execute
             Some(ZombieState::Reanimate) | Some(ZombieState::CrawlingTurn) => Ok(()),
+            Some(ZombieState::Thump) => self.thump_execute(world, rd),
         }
     }
 
@@ -1277,6 +1322,7 @@ impl IsoZombie {
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
             ZombieState::CrawlingTurn => Ok(()),
+            ZombieState::Thump => self.thump_enter(world),
             ZombieState::Reanimate => {
                 // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1288,6 +1334,10 @@ impl IsoZombie {
         match state {
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
+            ZombieState::Thump => {
+                self.thump_exit();
+                Ok(())
+            }
             ZombieState::CrawlingTurn => {
                 self.allow_repath_delay = 0.0;
                 Ok(())
@@ -1470,6 +1520,14 @@ impl IsoZombie {
             p.angle_twist_delta = movement_turn_multiplier * twist_delta;
             p.max_twist_angle = max_twist;
         }
+    }
+
+    /// IsoGameCharacter.pathToSound(int, int, int): the behaviour's goal is the sound's square, then `pathToAux`.
+    pub fn path_to_sound(&mut self, x: i32, y: i32, z: i32, rd: &SpRead) -> Result<(), String> {
+        let m = &self.character.moving;
+        let chr = (m.x, m.y, m.z);
+        self.path.path_to_sound(chr, x, y, z);
+        self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
     }
 
     /// IsoGameCharacter.pathToAux (single-player, a zombie): the line between the zombie and the goal decides whether it

@@ -272,6 +272,7 @@ pub enum ZombieState {
     Reanimate,
     /// zombie.ai.states.CrawlingZombieTurnState
     CrawlingTurn,
+    Thump,
 }
 
 impl ZombieState {
@@ -290,6 +291,7 @@ impl ZombieState {
             ZombieState::GetUp => "ZombieGetUpState",
             ZombieState::Reanimate => "ZombieReanimateState",
             ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
+            ZombieState::Thump => "ThumpState",
         }
     }
 }
@@ -438,6 +440,8 @@ pub struct SpState {
     pub time_since_zombie_attack: i32,
     /// IsoGameCharacter `deferredMovementEnabled` (true until a state turns it off)
     pub deferred_movement_enabled: bool,
+    /// the thump target and the thump counters
+    pub thump: super::iso_zombie_thump::ThumpFields,
 }
 
 impl Default for SpState {
@@ -507,6 +511,7 @@ impl Default for SpState {
             render_effects: Vec::new(),
             time_since_zombie_attack: 1_000_000,
             deferred_movement_enabled: true,
+            thump: Default::default(),
         }
     }
 }

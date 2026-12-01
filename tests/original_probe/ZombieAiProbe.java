@@ -72,6 +72,47 @@ public class ZombieAiProbe {
 
     static void scenario(PrintStream out, String spec, IsoCell cell) throws Exception {
         String[] p = spec.split(":");
+        // fields after the mode (optional): `at=<x>,<y>` the zombie's start position; `thump=<N>,<x>,<y>` at tick N the
+        // zombie's thump target is set to the door or window of the square (x, y, 0), as a collision with it would set it;
+        // `strength=<n>` the lore option ZombieLore.Strength; `crowd=<n>,<x>,<y>` n zombies that only stand at (x, y) in the
+        // cell's zombie list (the thumpers `getSurroundingThumpers` counts), never updated; `walk=<N>,<x>,<y>` before tick
+        // N the zombie goes to a sound on square (x, y) in a straight walk (the path finder's turn is forced off);
+        // `barricade=<planks>,<opposite>[,<health>]` the thumped object gets a barricade of planks on its own square (0)
+        // or on the opposite one (1), each plank's health set to <health> if given
+        float zx = 8280.5f, zy = 11670.5f;
+        int thumpTick = -1, thumpX = 0, thumpY = 0;
+        int strength = -1, crowd = 0;
+        float crowdX = 0, crowdY = 0;
+        int walkTick = -1, walkX = 0, walkY = 0;
+        int planks = 0, opposite = 0, plankHealth = -1;
+        for (int i = 6; i < p.length; i++) {
+            String[] kv = p[i].split("=");
+            String[] v = kv[1].split(",");
+            if (kv[0].equals("at")) {
+                zx = Float.parseFloat(v[0]);
+                zy = Float.parseFloat(v[1]);
+            } else if (kv[0].equals("thump")) {
+                thumpTick = Integer.parseInt(v[0]);
+                thumpX = Integer.parseInt(v[1]);
+                thumpY = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("walk")) {
+                walkTick = Integer.parseInt(v[0]);
+                walkX = Integer.parseInt(v[1]);
+                walkY = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("barricade")) {
+                planks = Integer.parseInt(v[0]);
+                opposite = Integer.parseInt(v[1]);
+                if (v.length > 2) plankHealth = Integer.parseInt(v[2]);
+            } else if (kv[0].equals("strength")) {
+                strength = Integer.parseInt(v[0]);
+            } else if (kv[0].equals("crowd")) {
+                crowd = Integer.parseInt(v[0]);
+                crowdX = Float.parseFloat(v[1]);
+                crowdY = Float.parseFloat(v[2]);
+            } else {
+                throw new IllegalArgumentException(spec);
+            }
+        }
         long seed = Long.parseLong(p[1]);
         int ticks = Integer.parseInt(p[2]);
         float dx = Float.parseFloat(p[3]);
@@ -122,6 +163,18 @@ public class ZombieAiProbe {
             }
         }
         cell.chunkMap[0] = cm;
+        if (thumpTick >= 0) itemTextures();
+        if (strength >= 0) ActionContextProbe.setOption(SandboxOptions.instance.lore.strength, strength);
+        // the crowd before the player: its draws and object ids are not in the scenario's sequence
+        java.util.List<IsoZombie> crowdZombies = new java.util.ArrayList<>();
+        for (int i = 0; i < crowd; i++) {
+            IsoZombie c = new IsoZombie(cell);
+            c.setX(crowdX);
+            c.setY(crowdY);
+            c.setZ(0);
+            cell.getZombieList().add(c);
+            crowdZombies.add(c);
+        }
         // the player stand-in first, so its construction draws are not in the zombie's sequence
         int px = (int) Math.floor(8280.5f + dx), py = (int) Math.floor(11670.5f + dy);
         zombie.iso.IsoMovingObject.setIDCount(0);
@@ -156,13 +209,29 @@ public class ZombieAiProbe {
         }
         java.util.Collections.sort(varLines);
         for (String l : varLines) out.println(l);
-        IsoGridSquare sq = cell.getGridSquare(8280, 11670, 0);
+        IsoGridSquare sq = cell.getGridSquare((int) zx, (int) zy, 0);
         z.setCurrent(sq);
         z.setMovingSquareNow();
-        z.setX(8280.5f);
-        z.setY(11670.5f);
+        z.setX(zx);
+        z.setY(zy);
         z.setZ(0);
         cell.getObjectList().add(z);
+        IsoObject thumpObject = null;
+        zombie.iso.objects.IsoBarricade barricade = null;
+        String lastObj = "";
+        Runnable restoreThumped = () -> { };
+        if (thumpTick >= 0) {
+            for (IsoObject o : cell.getGridSquare(thumpX, thumpY, 0).getSpecialObjects()) {
+                if (o instanceof zombie.iso.objects.IsoDoor || o instanceof zombie.iso.objects.IsoWindow) thumpObject = o;
+            }
+            restoreThumped = snapshot(cell, thumpObject);
+            if (planks > 0) {
+                barricade = zombie.iso.objects.IsoBarricade.AddBarricadeToObject((zombie.iso.objects.interfaces.BarricadeAble) thumpObject, opposite == 1);
+                for (int i = 0; i < planks; i++) barricade.addPlank((zombie.characters.IsoGameCharacter) null, (zombie.inventory.InventoryItem) null);
+                if (plankHealth >= 0) barricade.setHealth(plankHealth);
+            }
+            out.println("OBJECT " + thumpObject.getClass().getSimpleName() + " " + thumpX + "," + thumpY + " strength=" + z.strength + " cognition=" + z.cognition);
+        }
         Object pfb = z.getPathFindBehavior2();
         java.util.Set<zombie.iso.objects.IsoDeadBody> seenCorpses = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         int prev = (Integer) ActionContextProbe.g(RandStandard.INSTANCE, "id");
@@ -193,6 +262,13 @@ public class ZombieAiProbe {
                     t.printStackTrace(System.err);
                 }
             }
+            if (n == thumpTick) z.setThumpTarget((zombie.iso.objects.interfaces.Thumpable) thumpObject);
+            if (n == walkTick) {
+                // a straight walk to a sound: the path finder's turn the line would ask for is forced off
+                z.pathToSound(walkX, walkY, 0);
+                z.setVariable("bPathfind", false);
+                z.setMoving(true);
+            }
             z.preupdate();
             z.update();
             z.postupdate();
@@ -207,6 +283,13 @@ public class ZombieAiProbe {
                 + " goal=" + ActionContextProbe.g(pfb, "goal")
                 + " " + vars(z));
             prev = draws;
+            // the thumped object and the zombie's thump fields, printed when they change
+            if (thumpObject != null) {
+                String obj = objectState(z, thumpObject);
+                if (barricade != null) obj += barricadeState(barricade);
+                if (!obj.equals(lastObj)) out.println("OBJ T " + n + " " + obj);
+                lastObj = obj;
+            }
             // a corpse the zombie left on the squares around it (`die()` -> `becomeCorpse()`), printed once when it appears
             for (zombie.iso.objects.IsoDeadBody body : corpses(cell)) {
                 if (seenCorpses.add(body)) out.println(corpseLine(n, body));
@@ -220,6 +303,21 @@ public class ZombieAiProbe {
                         + " lx=" + z.getLastX() + " ly=" + z.getLastY() + " tx=" + ActionContextProbe.g(pfb, "targetX") + " ty=" + ActionContextProbe.g(pfb, "targetY")
                         + " updating=" + z.isAnimationUpdatingThisFrame() + " path2=" + (z.getPath2() != null)
                         + " impulse=" + z.getImpulsex() + "," + z.getImpulsey() + " cur=" + (z.getCurrentSquare() != null) + " last=" + (z.getLastSquare() != null));
+                }
+            }
+        }
+        // a thump scenario ends with the squares around the object: their matrices (a removed door recalculates them) and
+        // their objects
+        if (thumpObject != null) {
+            for (int oy = thumpY - 2; oy <= thumpY + 2; oy++) {
+                for (int ox = thumpX - 2; ox <= thumpX + 2; ox++) {
+                    IsoGridSquare s = cell.getGridSquare(ox, oy, 0);
+                    if (s == null) continue;
+                    StringBuilder objects = new StringBuilder();
+                    for (int i = 0; i < s.getObjects().size(); i++) objects.append(' ').append(s.getObjects().get(i).getClass().getSimpleName());
+                    out.println("SQ " + ox + "," + oy + " c=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "collideMatrix"))
+                        + " p=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "pathMatrix"))
+                        + " v=" + Integer.toHexString((Integer) ActionContextProbe.g(s, "visionMatrix")) + objects);
                 }
             }
         }
@@ -249,6 +347,13 @@ public class ZombieAiProbe {
                 }
             }
         }
+        restoreThumped.run();
+        // the world sounds a thump or a smash added go with the scenario
+        zombie.WorldSoundManager.instance.soundList.clear();
+        for (IsoChunk ch : arr) {
+            if (ch != null) ch.soundList.clear();
+        }
+        cell.getZombieList().removeAll(crowdZombies);
         cell.getObjectList().remove(pl);
         psq.getMovingObjects().remove(pl);
         IsoPlayer.players[0] = null;
@@ -257,6 +362,106 @@ public class ZombieAiProbe {
         for (java.util.Map.Entry<String, Integer> e : saved.entrySet()) {
             ActionContextProbe.setOption(ActionContextProbe.g(SandboxOptions.instance.lore, Character.toLowerCase(e.getKey().charAt(0)) + e.getKey().substring(1)), e.getValue());
         }
+    }
+
+    // what a thump can change, put back after the scenario: the object's health, `destroyed` and sprite, and the object
+    // lists of its square and of the square on its other side (broken glass)
+    static Runnable snapshot(IsoCell cell, IsoObject o) throws Exception {
+        Object health = ActionContextProbe.g(o, "health"), destroyed = ActionContextProbe.g(o, "destroyed");
+        zombie.iso.sprite.IsoSprite sprite = o.getSprite();
+        IsoGridSquare a = o.getSquare();
+        java.util.List<IsoGridSquare> squares = new java.util.ArrayList<>();
+        squares.add(a);
+        for (int[] d : new int[][] {{0, -1}, {-1, 0}}) {
+            IsoGridSquare b = cell.getGridSquare(a.getX() + d[0], a.getY() + d[1], a.getZ());
+            if (b != null) squares.add(b);
+        }
+        java.util.List<java.util.List<IsoObject>> objects = new java.util.ArrayList<>(), special = new java.util.ArrayList<>();
+        for (IsoGridSquare s : squares) {
+            objects.add(copy(s.getObjects()));
+            special.add(copy(s.getSpecialObjects()));
+        }
+        // the matrices a removed object recalculates
+        java.util.List<IsoGridSquare> around = new java.util.ArrayList<>();
+        java.util.List<Object[]> matrices = new java.util.ArrayList<>();
+        for (int y = a.getY() - 3; y <= a.getY() + 3; y++) {
+            for (int x = a.getX() - 3; x <= a.getX() + 3; x++) {
+                for (int level = a.getZ() - 1; level <= a.getZ() + 1; level++) {
+                    IsoGridSquare s = cell.getGridSquare(x, y, level);
+                    if (s == null) continue;
+                    around.add(s);
+                    matrices.add(new Object[] {ActionContextProbe.g(s, "collideMatrix"), ActionContextProbe.g(s, "pathMatrix"), ActionContextProbe.g(s, "visionMatrix")});
+                }
+            }
+        }
+        return () -> {
+            try {
+                ZombieProbe.set(o, o.getClass(), "health", health);
+                ZombieProbe.set(o, o.getClass(), "destroyed", destroyed);
+                o.sprite = sprite;
+                for (int i = 0; i < squares.size(); i++) {
+                    IsoGridSquare s = squares.get(i);
+                    boolean changed = !copy(s.getObjects()).equals(objects.get(i)) || !copy(s.getSpecialObjects()).equals(special.get(i));
+                    if (changed) {
+                        s.getObjects().clear();
+                        for (IsoObject x : objects.get(i)) s.getObjects().add(x);
+                        s.getSpecialObjects().clear();
+                        for (IsoObject x : special.get(i)) s.getSpecialObjects().add(x);
+                        s.RecalcProperties();
+                    }
+                }
+                for (int i = 0; i < around.size(); i++) {
+                    ZombieProbe.set(around.get(i), IsoGridSquare.class, "collideMatrix", matrices.get(i)[0]);
+                    ZombieProbe.set(around.get(i), IsoGridSquare.class, "pathMatrix", matrices.get(i)[1]);
+                    ZombieProbe.set(around.get(i), IsoGridSquare.class, "visionMatrix", matrices.get(i)[2]);
+                }
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+    }
+
+    // The harness loads no textures, so `IsoWorldInventoryObject.updateSprite` (a broken door's planks and doorknob on
+    // the floor, in single-player) would throw on the item's null icon. The items a door drops get an empty `Texture`: its
+    // name is null, so the sprite takes the original's fallback texture name.
+    static void itemTextures() throws Exception {
+        java.lang.reflect.Field uf = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+        uf.setAccessible(true);
+        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) uf.get(null);
+        for (String type : new String[] {"UnusableWood", "MetalBar", "SheetMetal", "MetalPipe", "Wire", "Nails", "Screws", "Plank", "Doorknob", "Hinge", "Sheet"}) {
+            zombie.scripting.objects.Item item = zombie.scripting.ScriptManager.instance.getItem("Base." + type);
+            if (item != null && item.normalTexture == null) {
+                item.normalTexture = (zombie.core.textures.Texture) unsafe.allocateInstance(zombie.core.textures.Texture.class);
+            }
+        }
+    }
+
+    static java.util.List<IsoObject> copy(java.util.List<IsoObject> from) {
+        java.util.List<IsoObject> to = new java.util.ArrayList<>();
+        for (int i = 0; i < from.size(); i++) to.add(from.get(i));
+        return to;
+    }
+
+    static String barricadeState(zombie.iso.objects.IsoBarricade b) throws Exception {
+        int[] h = (int[]) ActionContextProbe.g(b, "plankHealth");
+        return " barricade=" + h[0] + "," + h[1] + "," + h[2] + "," + h[3] + " bsprite=" + (b.getSprite() == null || b.getSprite().getName() == null ? "-" : b.getSprite().getName())
+            + " bsquare=" + b.getSquare().getX() + "," + b.getSquare().getY() + " bindex=" + b.getObjectIndex();
+    }
+
+    static String objectState(IsoZombie z, IsoObject o) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        if (o instanceof zombie.iso.objects.IsoDoor d) {
+            sb.append("health=").append(d.getHealth()).append(" destroyed=").append(d.isDestroyed()).append(" open=").append(d.IsOpen());
+        } else if (o instanceof zombie.iso.objects.IsoWindow w) {
+            sb.append("health=").append(w.getHealth()).append(" destroyed=").append(w.isDestroyed()).append(" open=").append(w.IsOpen())
+                .append(" sprite=").append(w.getSprite() == null ? "-" : w.getSprite().getName())
+                .append(" canClimb=").append(w.canClimbThrough(z));
+        }
+        sb.append(" index=").append(o.getObjectIndex()).append(" surrounding=").append(z.getSurroundingThumpers());
+        sb.append(" thumpTarget=").append(z.getThumpTarget() == null ? "-" : z.getThumpTarget().getClass().getSimpleName())
+            .append(" thumpTimer=").append(z.getThumpTimer()).append(" timeThumping=").append(z.getTimeThumping())
+            .append(" thumpFlag=").append(ActionContextProbe.g(z, "thumpFlag")).append(" thumpCondition=").append(ActionContextProbe.g(z, "thumpCondition"));
+        return sb.toString();
     }
 
     // the `IsoDeadBody` objects on the squares around the zombie's (8280, 11670, 0)

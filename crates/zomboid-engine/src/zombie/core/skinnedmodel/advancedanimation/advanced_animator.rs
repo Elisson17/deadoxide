@@ -579,6 +579,45 @@ impl AdvancedAnimator {
         &self.layers[0]
     }
 
+    /// zombie.characters.ThumpAnimations.getLiveAnimNode and getAnimationTrack: the first live node of the root layer
+    /// whose source node has a `ThumpFrame` event, and the first of its tracks that plays; with the times (fractions of
+    /// the track) of those events (`getThumpTimes`).
+    pub fn thump_track(&self) -> Result<Option<(Vec<f32>, &AnimationTrack)>, String> {
+        let Some(set) = self.anim_set.as_ref() else {
+            return Ok(None);
+        };
+        for live in self.root_layer().get_live_anim_nodes() {
+            let node = node_of(set, &live.source)?;
+            let times: Vec<f32> = node
+                .events
+                .iter()
+                .filter(|e| {
+                    e.event_name
+                        .as_deref()
+                        .is_some_and(|n| java::equals_ignore_case(n, "ThumpFrame"))
+                })
+                .map(|e| match e.time {
+                    Some(AnimEventTime::Percentage) => e.time_pc,
+                    Some(AnimEventTime::Start) => 0.0,
+                    _ => 1.0,
+                })
+                .collect();
+            if times.is_empty() {
+                continue;
+            }
+            for &id in live.main_tracks() {
+                let track = self
+                    .track(id)
+                    .ok_or("ThumpAnimations: a live node's track is not in the player")?;
+                if track.is_playing {
+                    return Ok(Some((times, track)));
+                }
+            }
+            return Ok(None);
+        }
+        Ok(None)
+    }
+
     /// The sub layers in slot order.
     pub fn sub_layer_ids(&self) -> Vec<u32> {
         self.sub_layers.iter().map(|s| s.anim_layer).collect()

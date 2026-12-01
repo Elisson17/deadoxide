@@ -122,6 +122,7 @@ fn main() {
         | Some("zombiestep")
         | Some("zombiecrawl")
         | Some("zombiecrawlmove")
+        | Some("zombiethump")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])
@@ -10903,7 +10904,10 @@ pub fn zombieai(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let alias = std::rc::Rc::new(alias);
     let sprites = std::rc::Rc::new(sprites);
     // the item scripts, only when a scenario hits the zombie with a weapon of them
-    let scripts = if scenarios.iter().any(|s| s.contains(":hit")) {
+    let scripts = if scenarios
+        .iter()
+        .any(|s| s.contains(":hit") || s.contains(":thump="))
+    {
         Some(zomboid_engine::zombie::scripting::script_manager::ScriptManager::load(root)?)
     } else {
         None
@@ -10947,9 +10951,13 @@ fn zombie_ai_scenario(
 ) -> Result<(), String> {
     use zomboid_engine::java::{float_to_string as fl, Random};
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
+    use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
     use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
+    };
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{
+        add_barricade, ThumpTarget, DOOR_DROPS,
     };
     use zomboid_engine::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 
@@ -10998,8 +11006,48 @@ fn zombie_ai_scenario(
         "useRagdollVehicleCollision",
     ];
     let p: Vec<&str> = spec.split(':').collect();
-    if p.len() != 6 || p[0] != "zai" {
+    if p.len() < 6 || p[0] != "zai" {
         return Err(format!("bad scenario {spec}"));
+    }
+    // fields after the mode: `at=<x>,<y>` the zombie's start position; `thump=<N>,<x>,<y>` at tick N the zombie's thump
+    // target is set to the door or window of the square (x, y, 0), as a collision with it would set it
+    let mut at = (8280.5f32, 11670.5f32);
+    let mut thump = None;
+    // `strength=<n>`: ZombieLore.Strength; `crowd=<n>,<x>,<y>`: n zombies standing at (x, y) in the cell's zombie list
+    let mut strength = None;
+    let mut crowd = Vec::new();
+    // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
+    // finder's turn the line to it would ask for is forced off, the same way on both sides
+    let mut walk = None;
+    // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
+    let mut barricade = None;
+    for field in &p[6..] {
+        let (key, value) = field
+            .split_once('=')
+            .ok_or_else(|| format!("{spec}: {field}"))?;
+        let v: Vec<&str> = value.split(',').collect();
+        let float = |i: usize| {
+            v.get(i)
+                .and_then(|t| zomboid_engine::java::parse_float(t))
+                .ok_or_else(|| format!("{spec}: {field}"))
+        };
+        let int = |i: usize| {
+            v.get(i)
+                .and_then(|t| t.parse::<i32>().ok())
+                .ok_or_else(|| format!("{spec}: {field}"))
+        };
+        match key {
+            "at" => at = (float(0)?, float(1)?),
+            "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
+            "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
+            "barricade" => {
+                let health = if v.len() > 2 { Some(int(2)?) } else { None };
+                barricade = Some((int(0)?, int(1)?, health));
+            }
+            "strength" => strength = Some(int(0)?),
+            "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
+            _ => return Err(format!("{spec}: unknown field {field}")),
+        }
     }
     let seed: i64 = p[1].parse().map_err(|e| format!("{spec}: {e}"))?;
     let ticks: usize = p[2].parse().map_err(|e| format!("{spec}: {e}"))?;
@@ -11034,9 +11082,25 @@ fn zombie_ai_scenario(
             .ok_or_else(|| format!("{spec}: no item {hit_weapon_name}"))?;
         Some(HitWeapon::from_item(item)?)
     };
-    let sandbox = zombie_sandbox(None)?;
+    let overrides = strength.map(|s| format!("Strength={s}"));
+    let sandbox = zombie_sandbox(overrides.as_deref())?;
     let lore = Lore::from_sandbox(&sandbox)?;
-    let grid = ZombieGrid::new(chunks);
+    let dropped_items = scripts.map(|m| {
+        let list = m
+            .items
+            .iter()
+            .filter(|i| DOOR_DROPS.contains(&i.full_name().as_str()))
+            .map(|i| (i.full_name(), item_model_index_count(i)))
+            .collect();
+        std::rc::Rc::new(list)
+    });
+    // the scenario's own squares: a thumped door or window changes them
+    let mut chunks = chunks.to_vec();
+    let grid = ZombieGrid::new(&chunks);
+    let bool_option = |name: &str| match sandbox.get(name) {
+        Some(zomboid_engine::zombie::sandbox_options::Value::Boolean(b)) => Ok(*b),
+        _ => Err(format!("zombieai: the sandbox has no boolean {name}")),
+    };
     let spw = SinglePlayerWorld {
         player: PlayerStandIn {
             x: 8280.5f32 + dx,
@@ -11055,6 +11119,11 @@ fn zombie_ai_scenario(
             .get_int("BloodLevel")
             .ok_or("zombieai: the sandbox has no BloodLevel")?,
         corpses: Vec::new(),
+        thump: Default::default(),
+        thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
+        trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
+        crowd,
+        dropped_items,
     };
     let mut outfit_rng = OutfitRng::default();
     outfit_rng.set_seed(seed);
@@ -11085,11 +11154,48 @@ fn zombie_ai_scenario(
         let _ = writeln!(sb, "{l}");
     }
     rd.check()?;
-    z.place(8280.5, 11670.5, 0.0);
-    // `z.setCurrent(cell.getGridSquare(8280, 11670, 0))`
-    z.sp.current = Some((8280, 11670, 0));
+    z.place(at.0, at.1, 0.0);
+    // `z.setCurrent(cell.getGridSquare((int) x, (int) y, 0))`
+    z.sp.current = Some((at.0 as i32, at.1 as i32, 0));
+    let mut thump_target = None;
+    if let Some((_, x, y)) = thump {
+        let sq = grid
+            .get_grid_square(x, y, 0)
+            .ok_or_else(|| format!("{spec}: no square {x},{y}"))?;
+        let (index, object) = sq
+            .objects
+            .iter()
+            .enumerate()
+            .rfind(|(_, o)| {
+                o.special && matches!(o.kind, ObjectKind::IsoDoor(_) | ObjectKind::IsoWindow(_))
+            })
+            .ok_or_else(|| format!("{spec}: no door or window on {x},{y}"))?;
+        thump_target = Some(ThumpTarget { x, y, z: 0, index });
+        let _ = writeln!(
+            sb,
+            "OBJECT {} {x},{y} strength={} cognition={}",
+            object.kind.class_name(),
+            z.strength,
+            z.cognition
+        );
+    }
+    let mut last_object = String::new();
+    drop(rd);
+    drop(grid);
     let mut prev = world.rand.id();
     let mut corpses_printed = 0;
+    let mut barricade_target = None;
+    if let (Some((planks, opposite, health)), Some(t)) = (barricade, thump_target) {
+        barricade_target = Some(add_barricade(
+            &mut ZombieChunks(&mut chunks),
+            &spw.sprites,
+            &spw.alias,
+            t,
+            opposite == 1,
+            planks as usize,
+            health,
+        )?);
+    }
     for n in 1..=ticks {
         if force {
             z.sp.target = true;
@@ -11105,7 +11211,7 @@ fn zombie_ai_scenario(
             {
                 z.sp.become_crawler = true;
             }
-            let damage = z.hit_sp(&mut world, &grid, weapon, hit_split)?;
+            let damage = z.hit_sp(&mut world, &ZombieGrid::new(&chunks), weapon, hit_split)?;
             let _ = writeln!(
                 sb,
                 "HIT damage={} hp={} dead={} knockedDown={} staggerBack={} hitReaction={}",
@@ -11117,7 +11223,21 @@ fn zombie_ai_scenario(
                 z.sp.hit_reaction
             );
         }
-        z.tick_sp(&mut world, &grid)?;
+        if thump.is_some_and(|t| t.0 as usize == n) {
+            z.sp.thump.target.set(thump_target);
+        }
+        if let Some((_, x, y)) = walk.filter(|w| w.0 as usize == n) {
+            let grid = ZombieGrid::new(&chunks);
+            z.path_to_sound(x, y, 0, &SpRead::new(&grid, &spw))?;
+            z.sp_set_bool("bPathfind", false)?;
+            z.sp_set_bool("bMoving", true)?;
+        }
+        z.tick_sp_update(&mut world, &ZombieGrid::new(&chunks))?;
+        apply_square_edits(&spw, &mut chunks)?;
+        z.tick_sp_postupdate(&mut world, &ZombieGrid::new(&chunks))?;
+        apply_square_edits(&spw, &mut chunks)?;
+        let grid = ZombieGrid::new(&chunks);
+        let rd = SpRead::new(&grid, &spw);
         let draws = world.rand.id();
         let anim = z.anim.as_ref().ok_or("the zombie has no animator")?;
         let mut vars = String::new();
@@ -11173,6 +11293,14 @@ fn zombie_ai_scenario(
             vars.trim_end()
         );
         prev = draws;
+        // the thumped object and the zombie's thump fields, printed when they change
+        if let Some(t) = thump_target {
+            let line = object_state_line(&z, &rd, t, barricade_target)?;
+            if line != last_object {
+                let _ = writeln!(sb, "OBJ T {n} {line}");
+                last_object = line;
+            }
+        }
         // after the tick's line: `CORPSE T <tick> ...`, each corpse `IsoDeadBody(died)` made, once (as `ZombieAiProbe.java`)
         if let Some(sp) = world.sp.as_ref() {
             while corpses_printed < sp.corpses.len() {
@@ -11181,8 +11309,145 @@ fn zombie_ai_scenario(
             }
         }
     }
+    // a thump scenario ends with the squares around the object
+    if let Some((_, tx, ty)) = thump {
+        let grid = ZombieGrid::new(&chunks);
+        for y in ty - 2..=ty + 2 {
+            for x in tx - 2..=tx + 2 {
+                let Some(s) = grid.get_grid_square(x, y, 0) else {
+                    continue;
+                };
+                let objects: String = s
+                    .objects
+                    .iter()
+                    .map(|o| format!(" {}", o.kind.class_name()))
+                    .collect();
+                let _ = writeln!(
+                    sb,
+                    "SQ {x},{y} c={:x} p={:x} v={:x}{objects}",
+                    s.collide_matrix, s.path_matrix, s.vision_matrix
+                );
+            }
+        }
+    }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());
     Ok(())
+}
+
+/// The squares of a scenario's own chunks, writable for the changes a thump makes.
+struct ZombieChunks<'a>(&'a mut [IsoChunk]);
+impl GetSquare for ZombieChunks<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.0
+            .iter()
+            .find(|c| (c.wx, c.wy) == (x.div_euclid(8), y.div_euclid(8)))
+            .and_then(|c| c.get_grid_square(x.rem_euclid(8), y.rem_euclid(8), z))
+    }
+}
+impl zomboid_engine::zombie::characters::iso_zombie_thump::SquaresMut for ZombieChunks<'_> {
+    fn get_grid_square_mut(&mut self, x: i32, y: i32, z: i32) -> Option<&mut IsoGridSquare> {
+        self.0
+            .iter_mut()
+            .find(|c| (c.wx, c.wy) == (x.div_euclid(8), y.div_euclid(8)))
+            .and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z))
+    }
+}
+
+/// The squares take the changes the tick's thumps made.
+fn apply_square_edits(
+    world: &zomboid_engine::zombie::characters::iso_zombie_sp::SinglePlayerWorld,
+    chunks: &mut [IsoChunk],
+) -> Result<(), String> {
+    let edits = std::mem::take(&mut world.thump.borrow_mut().edits);
+    for edit in edits {
+        edit.apply(&mut ZombieChunks(chunks), &world.sprites, &world.alias)?;
+    }
+    Ok(())
+}
+
+/// The `OBJ` line of `tests/original_probe/ZombieAiProbe.java`: the thumped door or window and the zombie's thump fields.
+fn object_state_line(
+    z: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+    rd: &zomboid_engine::zombie::characters::iso_zombie_sp::SpRead,
+    t: zomboid_engine::zombie::characters::iso_zombie_thump::ThumpTarget,
+    barricade: Option<zomboid_engine::zombie::characters::iso_zombie_thump::ThumpTarget>,
+) -> Result<String, String> {
+    use zomboid_engine::java::float_to_string as fl;
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{barricade_planks, thumped_state};
+    let square = rd
+        .squares
+        .get_grid_square(t.x, t.y, t.z)
+        .ok_or("OBJ: no square")?;
+    let thump = rd.world.thump.borrow();
+    let (object, index) = match thump.removed_object(t) {
+        Some(o) => (o.clone(), -1),
+        None => (
+            square.objects.get(t.index).ok_or("OBJ: no object")?.clone(),
+            t.index as i32,
+        ),
+    };
+    drop(thump);
+    let state = thumped_state(rd, t)?;
+    let mut line = format!("health={} destroyed={}", state.health, state.destroyed);
+    match &object.kind {
+        ObjectKind::IsoDoor(d) => line.push_str(&format!(" open={}", d.open)),
+        ObjectKind::IsoWindow(w) => {
+            let name = object
+                .sprite
+                .and_then(|s| rd.world.sprites.sprite(s).name.clone());
+            line.push_str(&format!(
+                " open={} sprite={} canClimb={}",
+                w.open,
+                name.as_deref().unwrap_or("-"),
+                z.can_climb_through_window(rd, t)?
+            ));
+        }
+        _ => return Err("OBJ: not a door or window".into()),
+    }
+    let target = match z.sp.thump.target.get() {
+        None => "-",
+        Some(o) => rd
+            .squares
+            .get_grid_square(o.x, o.y, o.z)
+            .and_then(|s| s.objects.get(o.index))
+            .map_or("-", |o| o.kind.class_name()),
+    };
+    line.push_str(&format!(
+        " index={index} surrounding={} thumpTarget={target} thumpTimer={} timeThumping={} thumpFlag={} thumpCondition={}",
+        z.surrounding_thumpers(rd),
+        z.sp.thump.timer,
+        z.sp.thump.time_thumping,
+        z.sp.thump.flag,
+        fl(z.sp.thump.condition)
+    ));
+    if let Some(b) = barricade {
+        let h = barricade_planks(rd, b)?;
+        let thump = rd.world.thump.borrow();
+        let (object, index) = match thump.removed_object(b) {
+            Some(o) => (o, -1),
+            None => (
+                rd.squares
+                    .get_grid_square(b.x, b.y, b.z)
+                    .and_then(|s| s.objects.get(b.index))
+                    .ok_or("OBJ: no barricade")?,
+                b.index as i32,
+            ),
+        };
+        let name = object
+            .sprite
+            .and_then(|s| rd.world.sprites.sprite(s).name.clone());
+        line.push_str(&format!(
+            " barricade={},{},{},{} bsprite={} bsquare={},{} bindex={index}",
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            name.as_deref().unwrap_or("-"),
+            b.x,
+            b.y
+        ));
+    }
+    Ok(line)
 }
 
 /// The `CORPSE` line of `tests/original_probe/ZombieAiProbe.java` for a corpse `IsoDeadBody(died)` made.
