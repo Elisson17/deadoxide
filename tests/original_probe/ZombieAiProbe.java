@@ -183,10 +183,12 @@ public class ZombieAiProbe {
         cell.getObjectList().add(z);
         IsoObject thumpObject = null;
         String lastObj = "";
+        Runnable restoreThumped = () -> { };
         if (thumpTick >= 0) {
             for (IsoObject o : cell.getGridSquare(thumpX, thumpY, 0).getSpecialObjects()) {
                 if (o instanceof zombie.iso.objects.IsoDoor || o instanceof zombie.iso.objects.IsoWindow) thumpObject = o;
             }
+            restoreThumped = snapshot(cell, thumpObject);
             out.println("OBJECT " + thumpObject.getClass().getSimpleName() + " " + thumpX + "," + thumpY + " strength=" + z.strength + " cognition=" + z.cognition);
         }
         Object pfb = z.getPathFindBehavior2();
@@ -282,6 +284,12 @@ public class ZombieAiProbe {
                 }
             }
         }
+        restoreThumped.run();
+        // the world sounds a thump or a smash added go with the scenario
+        zombie.WorldSoundManager.instance.soundList.clear();
+        for (IsoChunk ch : arr) {
+            if (ch != null) ch.soundList.clear();
+        }
         cell.getObjectList().remove(pl);
         psq.getMovingObjects().remove(pl);
         IsoPlayer.players[0] = null;
@@ -290,6 +298,51 @@ public class ZombieAiProbe {
         for (java.util.Map.Entry<String, Integer> e : saved.entrySet()) {
             ActionContextProbe.setOption(ActionContextProbe.g(SandboxOptions.instance.lore, Character.toLowerCase(e.getKey().charAt(0)) + e.getKey().substring(1)), e.getValue());
         }
+    }
+
+    // what a thump can change, put back after the scenario: the object's health, `destroyed` and sprite, and the object
+    // lists of its square and of the square on its other side (broken glass)
+    static Runnable snapshot(IsoCell cell, IsoObject o) throws Exception {
+        Object health = ActionContextProbe.g(o, "health"), destroyed = ActionContextProbe.g(o, "destroyed");
+        zombie.iso.sprite.IsoSprite sprite = o.getSprite();
+        IsoGridSquare a = o.getSquare();
+        java.util.List<IsoGridSquare> squares = new java.util.ArrayList<>();
+        squares.add(a);
+        for (int[] d : new int[][] {{0, -1}, {-1, 0}}) {
+            IsoGridSquare b = cell.getGridSquare(a.getX() + d[0], a.getY() + d[1], a.getZ());
+            if (b != null) squares.add(b);
+        }
+        java.util.List<java.util.List<IsoObject>> objects = new java.util.ArrayList<>(), special = new java.util.ArrayList<>();
+        for (IsoGridSquare s : squares) {
+            objects.add(copy(s.getObjects()));
+            special.add(copy(s.getSpecialObjects()));
+        }
+        return () -> {
+            try {
+                ZombieProbe.set(o, o.getClass(), "health", health);
+                ZombieProbe.set(o, o.getClass(), "destroyed", destroyed);
+                o.sprite = sprite;
+                for (int i = 0; i < squares.size(); i++) {
+                    IsoGridSquare s = squares.get(i);
+                    boolean changed = !copy(s.getObjects()).equals(objects.get(i)) || !copy(s.getSpecialObjects()).equals(special.get(i));
+                    if (changed) {
+                        s.getObjects().clear();
+                        for (IsoObject x : objects.get(i)) s.getObjects().add(x);
+                        s.getSpecialObjects().clear();
+                        for (IsoObject x : special.get(i)) s.getSpecialObjects().add(x);
+                        s.RecalcProperties();
+                    }
+                }
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+    }
+
+    static java.util.List<IsoObject> copy(java.util.List<IsoObject> from) {
+        java.util.List<IsoObject> to = new java.util.ArrayList<>();
+        for (int i = 0; i < from.size(); i++) to.add(from.get(i));
+        return to;
     }
 
     static String objectState(IsoZombie z, IsoObject o) throws Exception {
