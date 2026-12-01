@@ -811,6 +811,9 @@ impl IsoObject {
                 ClassSave::Mannequin(Box::new(load_mannequin(b, world_version, ctx, s)?))
             }
             ObjectKind::IsoJukebox => return Err("loading saved jukeboxes is not ported".into()),
+            ObjectKind::IsoBarricade(_) => {
+                return Err("loading saved barricades is not ported".into())
+            }
             ObjectKind::IsoObject
             | ObjectKind::IsoBrokenGlass
             | ObjectKind::IsoWorldInventoryObject => ClassSave::None,

@@ -2,6 +2,7 @@ use super::chunk_save::ObjectSave;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType;
 use super::sprite_details::iso_object_type::IsoObjectType;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
 /// zombie.iso.objects.IsoDoor: the fields set when the map loader creates a door.
@@ -88,6 +89,15 @@ pub enum ObjectKind {
     /// zombie.iso.objects.IsoWorldInventoryObject: an item lying on the floor (state in `IsoObject::save`).
     IsoWorldInventoryObject,
     IsoBrokenGlass,
+    /// zombie.iso.objects.IsoBarricade of planks (metal sheets and bars are not modelled)
+    IsoBarricade(IsoBarricade),
+}
+
+/// zombie.iso.objects.IsoBarricade: the side of its square it stands on and the health of its four planks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IsoBarricade {
+    pub dir: IsoDirections,
+    pub plank_health: [i32; 4],
 }
 
 impl ObjectKind {
@@ -113,6 +123,7 @@ impl ObjectKind {
             ObjectKind::IsoTree(_) => "IsoTree",
             ObjectKind::IsoWorldInventoryObject => "IsoWorldInventoryObject",
             ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
+            ObjectKind::IsoBarricade(_) => "IsoBarricade",
         }
     }
 }

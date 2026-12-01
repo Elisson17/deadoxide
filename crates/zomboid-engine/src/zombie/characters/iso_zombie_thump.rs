@@ -2,7 +2,8 @@
 //! ThumpAnimations`, the collision that picks the thump target (`IsoZombie.collideWith`, `IsoZombie.tryThump`) and
 //! the thumped object's side (`IsoDoor`/`IsoWindow`: `Thump`, `getThumpableFor`, `getThumpCondition`, the smash).
 //!
-//! The world has no barricade, no `IsoThumpable` and no bent fence here. NOT PORTED (each an `Err`): a zombie whose
+//! Barricades are planks only (`zombie.iso.objects.IsoBarricade`: metal ones are not modelled), put there by a
+//! scenario; the world has no `IsoThumpable` and no bent fence here. NOT PORTED (each an `Err`): a zombie whose
 //! cognition opens the door or window, climbing (a window, a window frame, a hoppable door), a thumped window frame,
 //! a smashed window's alarm and attached glass, the lunge through a thumped-open door.
 use std::cell::RefCell;
@@ -10,12 +11,13 @@ use std::rc::Rc;
 
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{play_sound_impl, SpRead};
-use crate::zombie::core::math::pz_math;
+use crate::zombie::core::math::pz_math::{self, clamp_i32};
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::chunk_save::ClassSave;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
-use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
+use crate::zombie::iso::iso_object::{IsoBarricade, IsoObject, ObjectKind};
+use crate::zombie::iso::sprite::iso_sprite_manager::SpriteRef;
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::vector2::Vector2;
@@ -69,6 +71,8 @@ pub enum SquareEdit {
     AddWorldItem { x: i32, y: i32, z: i32 },
     /// `IsoWindow.smashWindow`: `destroyed`, and the smashed sprite
     SmashWindow(ThumpTarget),
+    /// `IsoBarricade.chooseSprite` after a plank broke: the sprite of the planks left
+    SetSprite { target: ThumpTarget, planks: usize },
     /// `IsoGridSquare.addBrokenGlass`: an `IsoBrokenGlass` of sprite `brokenglass_1_<variant>` as a special object
     AddBrokenGlass {
         x: i32,
@@ -88,7 +92,9 @@ impl SquareEdit {
         alias: &TilePropertyAliasMap,
     ) -> Result<(), String> {
         let (x, y, z) = match *self {
-            SquareEdit::RemoveObject(t) | SquareEdit::SmashWindow(t) => (t.x, t.y, t.z),
+            SquareEdit::RemoveObject(t)
+            | SquareEdit::SmashWindow(t)
+            | SquareEdit::SetSprite { target: t, .. } => (t.x, t.y, t.z),
             SquareEdit::AddWorldItem { x, y, z } | SquareEdit::AddBrokenGlass { x, y, z, .. } => {
                 (x, y, z)
             }
@@ -109,6 +115,16 @@ impl SquareEdit {
                     ObjectKind::IsoWorldInventoryObject,
                     None,
                 ));
+            }
+            SquareEdit::SetSprite { target, planks } => {
+                let o = sq
+                    .objects
+                    .get_mut(target.index)
+                    .ok_or("IsoBarricade.chooseSprite: the barricade is gone")?;
+                let ObjectKind::IsoBarricade(b) = o.kind else {
+                    return Err("IsoBarricade.chooseSprite: not a barricade".into());
+                };
+                o.sprite = Some(barricade_sprite(sm, b.dir, planks)?);
             }
             SquareEdit::SmashWindow(t) => {
                 let o = sq
@@ -136,6 +152,108 @@ impl SquareEdit {
         }
         Ok(())
     }
+}
+
+/// zombie.iso.objects.IsoBarricade.chooseSprite for planks.
+fn barricade_sprite(
+    sm: &IsoSpriteManager,
+    dir: IsoDirections,
+    planks: usize,
+) -> Result<SpriteRef, String> {
+    let name = if planks == 0 {
+        "media/ui/missing-tile.png".to_string()
+    } else {
+        let first = match dir {
+            IsoDirections::W => 8,
+            IsoDirections::N => 9,
+            IsoDirections::E => 0,
+            IsoDirections::S => 1,
+            _ => return Err("IsoBarricade.chooseSprite: not a side".into()),
+        };
+        format!("carpentry_01_{}", first + (planks - 1) * 2)
+    };
+    sm.named_map
+        .get(&name)
+        .copied()
+        .ok_or_else(|| format!("IsoBarricade.chooseSprite: no sprite {name}"))
+}
+
+/// zombie.iso.objects.IsoBarricade.AddBarricadeToObject, then `addPlank(null, null)` for each plank, and `setHealth`
+/// when a health is given: a barricade on the window's or door's square, or on the square opposite. Returns it.
+pub fn add_barricade(
+    squares: &mut dyn SquaresMut,
+    sm: &IsoSpriteManager,
+    alias: &TilePropertyAliasMap,
+    to: ThumpTarget,
+    opposite: bool,
+    planks: usize,
+    health: Option<i32>,
+) -> Result<ThumpTarget, String> {
+    let north = match squares
+        .get_grid_square(to.x, to.y, to.z)
+        .and_then(|s| s.objects.get(to.index))
+        .map(|o| &o.kind)
+    {
+        Some(ObjectKind::IsoWindow(w)) => w.north,
+        Some(ObjectKind::IsoDoor(d)) => d.north,
+        _ => return Err("IsoBarricade.AddBarricadeToObject: not a door or window".into()),
+    };
+    let (x, y) = match (opposite, north) {
+        (false, _) => (to.x, to.y),
+        (true, true) => (to.x, to.y - 1),
+        (true, false) => (to.x - 1, to.y),
+    };
+    let dir = match (north, opposite) {
+        (true, false) => IsoDirections::N,
+        (true, true) => IsoDirections::S,
+        (false, false) => IsoDirections::W,
+        (false, true) => IsoDirections::E,
+    };
+    let sq = squares
+        .get_grid_square_mut(x, y, to.z)
+        .ok_or("IsoBarricade.AddBarricadeToObject: no square")?;
+    // getNewBarricadeIndex: after the object on its own square, else after the floor (no curtain hangs here)
+    let index = if (x, y) == (to.x, to.y) {
+        to.index + 1
+    } else if sq.objects.iter().any(|o| matches!(o.kind, ObjectKind::IsoCurtain(_))) {
+        return Err("IsoBarricade.getNewBarricadeIndex: a curtain is not ported".into());
+    } else {
+        sq.objects
+            .iter()
+            .rposition(|o| o.has_property(sm, F::solidfloor))
+            .map_or(sq.objects.len(), |floor| floor + 1)
+    };
+    // `placeWallAndDoorCheck`: the barricade has no sprite yet
+    let mut plank_health = [0; 4];
+    let mut o = IsoObject::new(
+        ObjectKind::IsoBarricade(IsoBarricade { dir, plank_health }),
+        None,
+    );
+    o.special = true;
+    sq.objects.insert(index, o);
+    recalc_all_with_neighbours(squares, (x, y, to.z), sm, alias);
+    for p in plank_health.iter_mut().take(planks) {
+        *p = 1000;
+    }
+    if let Some(h) = health {
+        for p in plank_health.iter_mut().filter(|p| **p > 0) {
+            *p = clamp_i32(h, 0, 1000);
+        }
+    }
+    let sprite = barricade_sprite(sm, dir, plank_health.iter().filter(|p| **p > 0).count())?;
+    let sq = squares
+        .get_grid_square_mut(x, y, to.z)
+        .ok_or("IsoBarricade.addPlank: no square")?;
+    let o = &mut sq.objects[index];
+    o.kind = ObjectKind::IsoBarricade(IsoBarricade { dir, plank_health });
+    o.sprite = Some(sprite);
+    sq.recalc_properties(sm);
+    Ok(ThumpTarget {
+        x,
+        y,
+        z: to.z,
+        index,
+    })
 }
 
 /// zombie.iso.IsoGridSquare.ReCalculateAll(true, b): both squares' dirty properties, then the collide, path and vision
@@ -215,6 +333,8 @@ fn recalc_all_with_neighbours(
 #[derive(Debug, Default)]
 pub struct ThumpWorld {
     objects: Vec<(ThumpTarget, ThumpedObject)>,
+    /// the planks of the thumped barricades
+    barricades: Vec<(ThumpTarget, [i32; 4])>,
     /// the destroyed doors that left their square, as they were
     removed: Vec<(ThumpTarget, IsoObject)>,
     pub edits: Vec<SquareEdit>,
@@ -323,20 +443,43 @@ pub fn thumped_state(rd: &SpRead, t: ThumpTarget) -> Result<ThumpedObject, Strin
     }
 }
 
-/// `getThumpableFor(chr)` of a door or window without barricades: the object itself while it is closed and whole.
-fn is_thumpable(rd: &SpRead, t: ThumpTarget) -> Result<bool, String> {
-    let o = object(rd, t).ok_or("Thumpable: the object is not on its square")?;
-    let open = match &o.kind {
-        ObjectKind::IsoWindow(w) => w.open,
-        ObjectKind::IsoDoor(d) => d.open,
-        _ => {
-            return Err(format!(
-                "Thumpable: thumping an {} is not ported",
-                o.kind.class_name()
-            ))
-        }
-    };
-    Ok(!thumped_state(rd, t)?.destroyed && !open)
+/// The planks of the barricade at `t`: as thumped so far, else as it was put there.
+pub fn barricade_planks(rd: &SpRead, t: ThumpTarget) -> Result<[i32; 4], String> {
+    if let Some(p) = rd.world.thump.borrow().barricades.iter().find(|b| b.0 == t) {
+        return Ok(p.1);
+    }
+    match square(rd, t.x, t.y, t.z)
+        .and_then(|s| s.objects.get(t.index))
+        .map(|o| &o.kind)
+    {
+        Some(ObjectKind::IsoBarricade(b)) => Ok(b.plank_health),
+        _ => Err("IsoBarricade: no barricade".into()),
+    }
+}
+
+/// zombie.iso.objects.IsoBarricade.GetBarricadeOnSquare
+fn barricade_on_square(rd: &SpRead, x: i32, y: i32, z: i32, dir: IsoDirections) -> Option<ThumpTarget> {
+    let index = square(rd, x, y, z)?
+        .objects
+        .iter()
+        .position(|o| matches!(o.kind, ObjectKind::IsoBarricade(b) if b.dir == dir))?;
+    let t = ThumpTarget { x, y, z, index };
+    object(rd, t).map(|_| t)
+}
+
+/// The barricade of a door or window on its own square (`near`) or on the opposite one.
+fn barricade_of(rd: &SpRead, t: ThumpTarget, north: bool, own: bool) -> Option<ThumpTarget> {
+    match (own, north) {
+        (true, true) => barricade_on_square(rd, t.x, t.y, t.z, IsoDirections::N),
+        (true, false) => barricade_on_square(rd, t.x, t.y, t.z, IsoDirections::W),
+        (false, true) => barricade_on_square(rd, t.x, t.y - 1, t.z, IsoDirections::S),
+        (false, false) => barricade_on_square(rd, t.x - 1, t.y, t.z, IsoDirections::E),
+    }
+}
+
+/// zombie.iso.objects.IsoWindow.isBarricaded
+fn is_barricaded(rd: &SpRead, t: ThumpTarget, north: bool) -> bool {
+    barricade_of(rd, t, north, true).is_some() || barricade_of(rd, t, north, false).is_some()
 }
 
 /// InventoryItemFactory.CreateItem(type) -> Item.InstanceItem: the random draws of making one of a door's drops (the
@@ -392,7 +535,55 @@ fn drop_item(
 }
 
 impl IsoZombie {
-    /// IsoWindow.canClimbThrough(zombie) (no barricade, nobody closing it, not invincible on these squares).
+    /// zombie.iso.objects.IsoBarricade.GetBarricadeForCharacter, and with `opposite` GetBarricadeOppositeCharacter.
+    fn barricade_for(
+        &self,
+        rd: &SpRead,
+        t: ThumpTarget,
+        north: bool,
+        opposite: bool,
+    ) -> Option<ThumpTarget> {
+        let m = &self.character.moving;
+        let beyond = if north {
+            m.y < t.y as f32
+        } else {
+            m.x < t.x as f32
+        };
+        barricade_of(rd, t, north, beyond == opposite)
+    }
+
+    /// `getThumpableFor(zombie)` of a window (IsoWindow), a door (IsoDoor) or a barricade (IsoBarricade).
+    pub fn thumpable_for(&self, rd: &SpRead, t: ThumpTarget) -> Result<Option<ThumpTarget>, String> {
+        let o = object(rd, t).ok_or("Thumpable: the object is not on its square")?;
+        if matches!(o.kind, ObjectKind::IsoBarricade(_)) {
+            let destroyed = barricade_planks(rd, t)?.iter().all(|p| *p <= 0);
+            return Ok((!destroyed).then_some(t));
+        }
+        let (open, door, north) = match &o.kind {
+            ObjectKind::IsoWindow(w) => (w.open, false, w.north),
+            ObjectKind::IsoDoor(d) => (d.open, true, d.north),
+            _ => {
+                return Err(format!(
+                    "Thumpable: thumping an {} is not ported",
+                    o.kind.class_name()
+                ))
+            }
+        };
+        if let Some(b) = self.barricade_for(rd, t, north, false) {
+            return Ok(Some(b));
+        }
+        // a door gives the barricade behind it first, a window only when it is open or smashed itself
+        let behind = self.barricade_for(rd, t, north, true);
+        if door && behind.is_some() {
+            return Ok(behind);
+        }
+        if !thumped_state(rd, t)?.destroyed && !open {
+            return Ok(Some(t));
+        }
+        Ok(if door { None } else { behind })
+    }
+
+    /// IsoWindow.canClimbThrough(zombie) (nobody closing it, not invincible on these squares).
     pub fn can_climb_through_window(&self, rd: &SpRead, t: ThumpTarget) -> Result<bool, String> {
         let sq = square(rd, t.x, t.y, t.z).ok_or("IsoWindow.canClimbThrough: no square")?;
         let Some(ObjectKind::IsoWindow(w)) = object(rd, t).map(|o| &o.kind) else {
@@ -400,6 +591,9 @@ impl IsoZombie {
         };
         if sq.has(F::makeWindowInvincible) {
             return Err("IsoWindow.isInvincible: an invincible window is not ported".into());
+        }
+        if is_barricaded(rd, t, w.north) {
+            return Ok(false);
         }
         let state = thumped_state(rd, t)?;
         if !(state.health <= 0 || state.destroyed || w.open) {
@@ -531,8 +725,8 @@ impl IsoZombie {
             };
             self.thump_object(world, rd, current)?;
             let thumpable_for = match self.sp.thump.target.get() {
-                Some(t) if is_thumpable(rd, t)? => Some(t),
-                _ => None,
+                Some(t) => self.thumpable_for(rd, t)?,
+                None => None,
             };
             // `SoundManager.isListenerInRange(x, y, 70)`; nobody is asleep
             let (px, py) = (rd.world.player.x, rd.world.player.y);
@@ -576,6 +770,20 @@ impl IsoZombie {
         t: ThumpTarget,
     ) -> Result<(), String> {
         let o = object(rd, t).ok_or("ThumpState: the object is not on its square")?;
+        if matches!(o.kind, ObjectKind::IsoBarricade(_)) {
+            let planks = barricade_planks(rd, t)?;
+            let claw = self.sp_variable_string(None, "ThumpType", rd).as_deref() == Some("DoorClaw");
+            // ZombieThumpWood for a claw at planks, else ZombieThumpGeneric
+            self.sp.thump.flag = if claw && planks.iter().any(|p| *p > 0) {
+                8
+            } else {
+                1
+            };
+            // getThumpCondition: the highest plank left
+            let health = planks.iter().rev().find(|p| **p > 0).copied().unwrap_or(0);
+            self.sp.thump.condition = clamp_i32(health, 0, 1000) as f32 / 1000.0;
+            return Ok(());
+        }
         match &o.kind {
             ObjectKind::IsoWindow(_) => {
                 self.sp.thump.flag = if world.rand.next(3) == 0 { 2 } else { 3 };
@@ -620,7 +828,7 @@ impl IsoZombie {
         }
         let s = thumped_state(rd, t)?;
         self.sp.thump.condition =
-            pz_math::clamp_i32(s.health, 0, s.max_health) as f32 / s.max_health as f32;
+            clamp_i32(s.health, 0, s.max_health) as f32 / s.max_health as f32;
         Ok(())
     }
 
@@ -633,13 +841,17 @@ impl IsoZombie {
         let Some(t) = target else {
             return Ok(false);
         };
-        if thumped_state(rd, t)?.destroyed || object(rd, t).is_none() {
+        let Some(o) = object(rd, t) else {
+            return Ok(false);
+        };
+        let barricade = matches!(o.kind, ObjectKind::IsoBarricade(_));
+        if !barricade && thumped_state(rd, t)?.destroyed {
             return Ok(false);
         }
         if !rd.world.has_chunk_for_square(t.x, t.y) {
             return Ok(false);
         }
-        is_thumpable(rd, t)
+        Ok(self.thumpable_for(rd, t)?.is_some())
     }
 
     /// IsoGameCharacter.faceThisObject(door or window): along the object's axis from its own or the opposite square,
@@ -694,7 +906,12 @@ impl IsoZombie {
             Some(ObjectKind::IsoDoor(d)) => d.north,
             _ => return Err("ThumpState.slideAwayFromEdge: not a door or window".into()),
         };
-        let dist = 0.4f32;
+        // 0.47 off the edge when a barricade is on the zombie's side
+        let dist = if self.barricade_for(rd, t, north, false).is_some() {
+            0.47f32
+        } else {
+            0.4f32
+        };
         let (x, y) = (self.character.moving.x, self.character.moving.y);
         if north {
             let edge = t.y as f32;
@@ -718,6 +935,68 @@ impl IsoZombie {
         Ok(())
     }
 
+    /// zombie.iso.objects.IsoBarricade.Thump: the planks take the zombie's strength; a barricade without planks
+    /// leaves its square.
+    fn barricade_thump(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        t: ThumpTarget,
+    ) -> Result<(), String> {
+        let mut planks = barricade_planks(rd, t)?;
+        let count = |p: &[i32; 4]| p.iter().filter(|h| **h > 0).count();
+        let before = count(&planks);
+        if before == 0 {
+            return Ok(());
+        }
+        // Damage(strength): the last plank left
+        if let Some(p) = planks.iter_mut().rev().find(|p| **p > 0) {
+            *p = (*p as f32 - self.strength as f32) as i32;
+            if *p < 0 {
+                *p = 0;
+            }
+        }
+        let left = count(&planks);
+        {
+            let mut w = rd.world.thump.borrow_mut();
+            match w.barricades.iter_mut().find(|b| b.0 == t) {
+                Some(b) => b.1 = planks,
+                None => w.barricades.push((t, planks)),
+            }
+            if left != before {
+                w.edits.push(SquareEdit::SetSprite {
+                    target: t,
+                    planks: left,
+                });
+            }
+        }
+        if left != before {
+            play_sound_impl(
+                rd.world.game_sounds.as_ref(),
+                Some("BreakBarricadePlank"),
+                &mut world.rand,
+            )?;
+        }
+        if left == 0 {
+            let mut gone = object(rd, t)
+                .ok_or("IsoBarricade.Thump: the barricade is gone")?
+                .clone();
+            let ObjectKind::IsoBarricade(b) = &mut gone.kind else {
+                return Err("IsoBarricade.Thump: not a barricade".into());
+            };
+            b.plank_health = planks;
+            gone.sprite = Some(barricade_sprite(&rd.world.sprites, b.dir, 0)?);
+            let mut w = rd.world.thump.borrow_mut();
+            w.removed.push((t, gone));
+            w.edits.push(SquareEdit::RemoveObject(t));
+        } else {
+            // `setRenderEffect(Hit_Door, true)`
+            let _ = world.rand.next_float(15.0, 30.0);
+        }
+        // WorldSoundManager.addSound
+        Ok(())
+    }
+
     /// `thumpTarget.Thump(zombie)`: one thump event.
     fn thump_object(
         &mut self,
@@ -725,7 +1004,11 @@ impl IsoZombie {
         rd: &SpRead,
         t: ThumpTarget,
     ) -> Result<(), String> {
-        let (is_window, open, locked) = match object(rd, t).map(|o| &o.kind) {
+        let kind = object(rd, t).map(|o| &o.kind);
+        if matches!(kind, Some(ObjectKind::IsoBarricade(_))) {
+            return self.barricade_thump(world, rd, t);
+        }
+        let (is_window, open, locked) = match kind {
             Some(ObjectKind::IsoWindow(w)) => (true, w.open, w.locked),
             Some(ObjectKind::IsoDoor(d)) => (false, d.open, d.locked),
             _ => return Err("Thumpable.Thump: not a door or window".into()),
@@ -733,9 +1016,12 @@ impl IsoZombie {
         if !is_window && thumped_state(rd, t)?.destroyed {
             return Ok(());
         }
-        // getThumpableFor(zombie): null (an open or smashed object without a barricade) ends it
-        if !is_thumpable(rd, t)? {
-            return Ok(());
+        // getThumpableFor(zombie): null (an open or smashed object without a barricade) ends it; a barricade takes the
+        // thump instead
+        match self.thumpable_for(rd, t)? {
+            None => return Ok(()),
+            Some(b) if b != t => return self.barricade_thump(world, rd, b),
+            Some(_) => {}
         }
         let inside = self
             .sp
@@ -1078,7 +1364,7 @@ impl IsoZombie {
                 ))
             }
         }
-        if is_thumpable(rd, t)? {
+        if self.thumpable_for(rd, t)?.is_some() {
             if !rd.world.thump_no_chasing && !self.sp.target && !self.chasing_sound() {
                 self.sp_set_bool("bPathfind", false)?;
                 self.sp_set_bool("bMoving", false)?;
@@ -1162,7 +1448,7 @@ impl IsoZombie {
                 ))
             }
         }
-        if !is_thumpable(rd, t)? {
+        if self.thumpable_for(rd, t)?.is_none() {
             return Ok(());
         }
         let dif_x = feeler.0 - current.0;

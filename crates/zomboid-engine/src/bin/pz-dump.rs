@@ -10953,7 +10953,7 @@ fn zombie_ai_scenario(
     use zomboid_engine::zombie::characters::iso_zombie::{IsoZombie, Lore, ZombieWorld};
     use zomboid_engine::zombie::characters::iso_zombie_hit::HitWeapon;
     use zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count;
-    use zomboid_engine::zombie::characters::iso_zombie_thump::{ThumpTarget, DOOR_DROPS};
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{add_barricade, ThumpTarget, DOOR_DROPS};
     use zomboid_engine::zombie::characters::iso_zombie_sp::{
         PlayerStandIn, SinglePlayerWorld, SpRead,
     };
@@ -11017,6 +11017,8 @@ fn zombie_ai_scenario(
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
     let mut walk = None;
+    // `barricade=<planks>,<opposite>[,<health>]`: planks on the thumped object's square (0) or the opposite one (1)
+    let mut barricade = None;
     for field in &p[6..] {
         let (key, value) = field
             .split_once('=')
@@ -11036,6 +11038,14 @@ fn zombie_ai_scenario(
             "at" => at = (float(0)?, float(1)?),
             "thump" => thump = Some((int(0)?, int(1)?, int(2)?)),
             "walk" => walk = Some((int(0)?, int(1)?, int(2)?)),
+            "barricade" => {
+                let health = if v.len() > 2 {
+                    Some(int(2)?)
+                } else {
+                    None
+                };
+                barricade = Some((int(0)?, int(1)?, health));
+            }
             "strength" => strength = Some(int(0)?),
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
@@ -11176,6 +11186,18 @@ fn zombie_ai_scenario(
     drop(grid);
     let mut prev = world.rand.id();
     let mut corpses_printed = 0;
+    let mut barricade_target = None;
+    if let (Some((planks, opposite, health)), Some(t)) = (barricade, thump_target) {
+        barricade_target = Some(add_barricade(
+            &mut ZombieChunks(&mut chunks),
+            &spw.sprites,
+            &spw.alias,
+            t,
+            opposite == 1,
+            planks as usize,
+            health,
+        )?);
+    }
     for n in 1..=ticks {
         if force {
             z.sp.target = true;
@@ -11275,7 +11297,7 @@ fn zombie_ai_scenario(
         prev = draws;
         // the thumped object and the zombie's thump fields, printed when they change
         if let Some(t) = thump_target {
-            let line = object_state_line(&z, &rd, t)?;
+            let line = object_state_line(&z, &rd, t, barricade_target)?;
             if line != last_object {
                 let _ = writeln!(sb, "OBJ T {n} {line}");
                 last_object = line;
@@ -11350,9 +11372,10 @@ fn object_state_line(
     z: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
     rd: &zomboid_engine::zombie::characters::iso_zombie_sp::SpRead,
     t: zomboid_engine::zombie::characters::iso_zombie_thump::ThumpTarget,
+    barricade: Option<zomboid_engine::zombie::characters::iso_zombie_thump::ThumpTarget>,
 ) -> Result<String, String> {
     use zomboid_engine::java::float_to_string as fl;
-    use zomboid_engine::zombie::characters::iso_zombie_thump::thumped_state;
+    use zomboid_engine::zombie::characters::iso_zombie_thump::{barricade_planks, thumped_state};
     let square = rd
         .squares
         .get_grid_square(t.x, t.y, t.z)
@@ -11399,6 +11422,33 @@ fn object_state_line(
         z.sp.thump.flag,
         fl(z.sp.thump.condition)
     ));
+    if let Some(b) = barricade {
+        let h = barricade_planks(rd, b)?;
+        let thump = rd.world.thump.borrow();
+        let (object, index) = match thump.removed_object(b) {
+            Some(o) => (o, -1),
+            None => (
+                rd.squares
+                    .get_grid_square(b.x, b.y, b.z)
+                    .and_then(|s| s.objects.get(b.index))
+                    .ok_or("OBJ: no barricade")?,
+                b.index as i32,
+            ),
+        };
+        let name = object
+            .sprite
+            .and_then(|s| rd.world.sprites.sprite(s).name.clone());
+        line.push_str(&format!(
+            " barricade={},{},{},{} bsprite={} bsquare={},{} bindex={index}",
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            name.as_deref().unwrap_or("-"),
+            b.x,
+            b.y
+        ));
+    }
     Ok(line)
 }
 
