@@ -7,6 +7,11 @@ natives `sh tools/engine_check.sh` passed on all 91 oracle cases (including the 
 hash tests. UNKNOWN: whether the natives of build 26486631 differ from those of 25485521 in a way these cases do not reach (the
 native pathfinder `libPZPathFind`, assimp, `libjavafmod` behaviour on other inputs): the cases above are the evidence.
 
+Environment effects seen after the E67 stage 6 merge (measured on 2026-11-26 and 2026-12-01):
+- `pathsearch` failed once with 1 of 914 lines: Java printed `done=0` where the port and the golden hash say `done=1`. The probe waits at most 60 s for the Java path thread (`PathProbe.java`); the run alone afterwards was identical (914 lines).
+- `mods` counts every file under `media` (`MAP size`). Finder had created `media/.DS_Store` and `media/textures/.DS_Store`, which changed both outputs alike; both sides now leave `.DS_Store` out of the two counts, and the golden hash is the earlier one.
+- The Steam folder `common/ProjectZomboid` was missing on 2026-11-30 and present again on 2026-12-01 (cause UNKNOWN).
+
 ## FMOD sound banks by direct port/reverse engineering (2026-11-17)
 FMOD ships as a closed binary (`libfmodstudio` 2.03.09, reached through `fmod.javafmodJNI`) and the repository holds no source or format documentation, so there is nothing to port line by line: the bank format in `crates/zomboid-engine/src/native/fmod/` (`riff.rs`, `bank.rs`, `strings.rs`, `events.rs`, `fsb.rs`, `studio.rs`) and the `FMODManager.init` tables in `src/fmod/fmod/fmod_manager.rs` are reverse engineered from `media/sound/banks/Desktop/{ZomboidSound.strings,ZomboidMusic,ZomboidSound,ZomboidSoundMP}.bank` (and `radio.bank`, which `init()` does not load) and every claim is an oracle diff against the game's OWN `FMODManager.init()` running headless with the game's natives (`PZ_NATIVES`, the Steam macOS `Contents/Java`), `FmodBanksProbe` (`tests/original_probe`) against `pz-dump fmod*`. The banks (1.3 GB) are read with ranged reads; the sample data is never loaded.
 `sh tools/oracle.sh fmodbanks` -> `OK 209 lines identical`; `fmodstrings` -> `OK 11768`; `fmodevents` -> `OK 18542`; `fmodsamples` -> `OK 37366` (goldens `tests/golden/engine/fmod*.sha256`, tests `oracle_hashes.rs::fmod{banks,strings,events,samples}_matches_original`).
