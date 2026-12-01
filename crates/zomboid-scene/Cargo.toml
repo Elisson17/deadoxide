@@ -10,3 +10,6 @@ log = "0.4"
 chrono = "0.4.45"
 zomboid-content = { path = "../zomboid-content", default-features = false }
 zomboid-engine = { path = "../zomboid-engine" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

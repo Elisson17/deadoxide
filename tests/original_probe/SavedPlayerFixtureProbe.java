@@ -57,6 +57,54 @@ public final class SavedPlayerFixtureProbe {
             p.save(b, false);
             write(save.resolve("fixture_player.bin"), b);
             out.println("PLAYER " + Files.size(save.resolve("fixture_player.bin")));
+            if (args.length > 1 && args[1].equals("refs")) {
+                var shirt=InventoryItemFactory.CreateItem("Base.Tshirt_DefaultTEXTURE_TINT");
+                if(shirt==null)throw new AssertionError("shirt fixture");
+                shirt.setID(7777);p.getInventory().AddItem(shirt);
+                // Deliberately put the opaque clothing group before the admitted key.
+                // Rust emits admitted groups first, so both reference indexes must move.
+                p.getInventory().Remove(k);p.getInventory().AddItem(k);
+                p.setWornItem(zombie.scripting.objects.ItemBodyLocation.TSHIRT,shirt);
+                p.setPrimaryHandItem(k);
+                p.save(b,false);write(save.resolve("fixture_player_refs.bin"),b);
+                var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
+                var raw=ByteBuffer.wrap(Files.readAllBytes(save.resolve("fixture_player_refs.bin")));
+                q.load(raw,249,false);
+                if(raw.hasRemaining()||q.getPrimaryHandItem()==null||q.getPrimaryHandItem().getID()!=1111||q.getWornItems().size()!=1)throw new AssertionError("reference roundtrip");
+                out.println("REFS primary="+q.getPrimaryHandItem().getID()+" worn="+q.getWornItems().size());
+            }
+            if(args.length>2 && args[1].equals("refs")){
+                var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
+                var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[2])));q.load(raw,249,false);
+                if(raw.hasRemaining()||q.getPrimaryHandItem()==null||q.getPrimaryHandItem().getID()!=1111||q.getWornItems().size()!=1||q.getWornItems().getItemByIndex(0).getID()!=7777)throw new AssertionError("remapped reference roundtrip");
+                out.println("REWRITE REFS primary=1111 worn=7777 remainder=0");
+            } else if(args.length>2){
+                var q=new IsoPlayer(IsoWorld.instance.currentCell,new SurvivorDesc(),8280,11670,0);
+                var raw=ByteBuffer.wrap(Files.readAllBytes(Path.of(args[2])));q.load(raw,249,false);
+                if(raw.hasRemaining())throw new AssertionError("rewritten player remainder "+raw.remaining());
+                out.println("REWRITE pos="+q.getX()+","+q.getY()+","+q.getZ()+" items="+q.getInventory().getItems().size()+" remainder="+raw.remaining());
+                if(q.getX()!=8283.5f||q.getY()!=11667.5f||q.getZ()!=0f)throw new AssertionError("rewritten position");
+                var inv=q.getInventory();
+                if(inv.getItems().size()!=4)throw new AssertionError("rewritten root count");
+                var ring=(zombie.inventory.types.InventoryContainer)inv.getItemWithID(2222);
+                if(ring==null||ring.getContainer()!=inv||ring.getInventory().getItems().size()!=2)throw new AssertionError("rewritten ring");
+                for(int id:new int[]{1111,3333}){
+                    var nested=(Key)ring.getInventory().getItemWithID(id);
+                    int keyId=id==1111?7349:7342;
+                    if(nested==null||nested.getContainer()!=ring.getInventory()||nested.getKeyId()!=keyId||inv.haveThisKeyId(keyId)!=nested)throw new AssertionError("nested "+id);
+                    out.println("REWRITE nested="+id+" key="+nested.getKeyId());
+                }
+                for(int id:new int[]{4444,4445,4446}){
+                    var item=inv.getItemWithID(id);
+                    if(item==null||item.getContainer()!=inv)throw new AssertionError("root item "+id);
+                    out.println("REWRITE root="+id+" type="+item.getFullType());
+                }
+                for(var stat:zombie.characters.CharacterStat.ORDERED_STATS){
+                    float actual=q.getStats().get(stat),expected=p.getStats().get(stat);
+                    if(Float.floatToIntBits(actual)!=Float.floatToIntBits(expected))throw new AssertionError("stat mismatch "+stat+" "+actual+" "+expected);
+                    out.println("REWRITE stat="+stat+" bits="+Integer.toHexString(Float.floatToIntBits(actual)));
+                }
+            }
             try (var conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + save.resolve("fixture_players.db"))) {
                 try(var schema=conn.createStatement()) {
                     schema.executeUpdate("CREATE TABLE localPlayers (id INTEGER PRIMARY KEY NOT NULL,name STRING,wx INTEGER,wy INTEGER,x FLOAT,y FLOAT,z FLOAT,worldversion INTEGER,data BLOB,isDead BOOLEAN)");

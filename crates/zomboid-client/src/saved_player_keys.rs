@@ -202,6 +202,134 @@ pub fn export_mutated_inventory_section(w:&World<'_>,root:ContainerId,player:&Pl
     out.put_bytes(tail);Ok(out.bytes().to_vec())
 }
 
+/// Native positional references: 32-bit base character hands, then 16-bit
+/// worn locations and hands. Both load arrays include obsolete slots.
+struct PlayerTail {
+    stats_at:usize,
+    stats:zomboid_engine::zombie::characters::stats::Stats,
+    refs:Vec<(usize,bool,i32)>,
+}
+fn parse_player_tail(w:&World<'_>,tail:&[u8])->Result<PlayerTail,String>{
+    use zomboid_engine::zombie::characters::{
+        stats::Stats,body_damage::{body_damage::BodyDamage,body_part::BodySandbox,nutrition::Nutrition,fitness::Fitness},
+        traits::character_traits::CharacterTraits,iso_game_character::Xp,player_cheats::PlayerCheats,
+        player_craft_history::PlayerCraftHistory,
+    };
+    fn strings(b:&mut ByteBuffer,with_int:bool)->Result<(),String>{
+        let n=b.get_int()?;
+        if n<0||n as usize>b.remaining()/2{return Err("invalid player tail list count".into());}
+        for _ in 0..n {read_string(b)?;if with_int{b.get_int()?;}}
+        Ok(())
+    }
+    let mut b=ByteBuffer::wrap(tail);
+    if b.get()?!=0{return Err("sleeping player state not admitted for native rewrite".into());}
+    b.get_float()?;
+    let stats_at=b.position();
+    let stats=Stats::load(&mut b)?;
+    if stats.values.iter().any(|v|!v.is_finite()){return Err("nonfinite saved stats".into());}
+    let opt=|name:&str|w.sandbox.get_int(name).ok_or_else(||format!("missing sandbox option {name}"));
+    let sb=BodySandbox{transmission:opt("ZombieLore.Transmission")?,mortality:opt("ZombieLore.Mortality")?,injury_severity:opt("InjurySeverity")?};
+    BodyDamage::load(&mut b,249,&sb,0)?;
+    CharacterTraits::load(&mut b)?;Xp::load(&mut b)?;
+    let mut refs=Vec::new();
+    for _ in 0..2 {let at=b.position();refs.push((at,false,b.get_int()?));}
+    if b.get()?!=0{return Err("burning player state not admitted".into());}
+    b.get_bytes(8*4)?;strings(&mut b,true)?;
+    b.get_float()?;strings(&mut b,false)?;
+    b.get_bytes(4*4+15)?; // last sleep, smoke, beard, hair, 13 cheat flags, sneak, death drag
+    strings(&mut b,true)?;strings(&mut b,false)?;
+    b.get_long()?;PlayerCheats::default().load(&mut b)?;
+    b.get_double()?;b.get_int()?;
+    let worn=b.get()?;
+    if worn<0{return Err("negative worn count".into());}
+    for _ in 0..worn {
+        read_string(&mut b)?;
+        let at=b.position();refs.push((at,true,i32::from(b.get_short()?)));
+    }
+    for _ in 0..2{let at=b.position();refs.push((at,true,i32::from(b.get_short()?)));}
+    b.get_int()?;Nutrition::load(&mut b)?;
+    b.get()?;read_string(&mut b)?;b.get_bytes(12)?;read_string(&mut b)?;b.get_bytes(4)?;
+    if b.get()?!=0{return Err("saved vehicle occupancy not admitted for native rewrite".into());}
+    let mechanics=b.get_int()?;
+    if mechanics<0{return Err("negative mechanics count".into());}
+    b.get_bytes((mechanics as usize).checked_mul(16).ok_or("mechanics count overflow")?)?;
+    Fitness::load(&mut b)?;
+    let books=b.get_short()?;if books<0{return Err("negative read book count".into());}b.get_bytes(books as usize*2)?;
+    let media=b.get_short()?;if media<0{return Err("negative media count".into());}
+    for _ in 0..media{read_string(&mut b)?;}
+    b.get()?;PlayerCraftHistory::load(&mut b)?;
+    if b.remaining()!=0{return Err("unrecognized player tail bytes".into());}
+    Ok(PlayerTail{stats_at,stats,refs})
+}
+
+fn inventory_bounds(w:&World<'_>,origin:&PlayerData)->Result<(usize,usize,Vec<u8>),String>{
+    let original=export_original_inventory_section(w,origin)?;
+    let mut b=ByteBuffer::wrap(&origin.data);
+    if b.get()?!=1||b.get()?!=1{return Err("invalid IsoPlayer prefix".into());}
+    IsoMovingObject::load(&mut b,249)?;
+    if b.get()?==0{return Err("missing player descriptor".into());}
+    SurvivorDesc::load(&mut b,249)?;HumanVisual::load(&mut b)?;
+    let start=b.position();let end=start.checked_add(original.len()).ok_or("player inventory end overflow")?;
+    if origin.data.get(start..end)!=Some(original.as_slice())||end>=origin.data.len(){return Err("invalid original player tail boundary".into());}
+    Ok((start,end,original))
+}
+
+fn indexed_identities(bytes:&[u8])->Result<Vec<(i16,i32)>,String>{
+    let (_,groups,_)=raw_groups(bytes)?;
+    let mut seen=HashSet::new();let mut result=Vec::new();
+    for (group,ids) in groups {
+        let mut b=ByteBuffer::wrap(group);b.get_int()?;b.get_int()?;let registry=b.get_short()?;
+        for id in ids {if !seen.insert(id){return Err("duplicate indexed inventory identity".into());}result.push((registry,id));}
+    }
+    Ok(result)
+}
+
+pub fn saved_player_stats(w:&World<'_>,origin:&PlayerData)->Result<zomboid_engine::zombie::characters::stats::Stats,String>{
+    let (_,end,_)=inventory_bounds(w,origin)?;
+    Ok(parse_player_tail(w,&origin.data[end..])?.stats)
+}
+
+/// Native rewrite with remapped original equipment references. Unparsed or
+/// removed referenced items reject the operation. Other character fields
+/// remain byte-identical; only explicitly supplied live stats are updated.
+pub fn export_mutated_player_record(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3])->Result<PlayerData,String>{
+    export_mutated_player_record_with_stats(w,root,origin,position,None)
+}
+pub fn export_mutated_player_record_with_stats(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3],
+    stats:Option<&zomboid_engine::zombie::characters::stats::Stats>)->Result<PlayerData,String>{
+    if origin.is_dead||origin.world_version!=249||position.iter().any(|v|!v.is_finite()){
+        return Err("invalid player record or position".into());
+    }
+    let (start,end,original)=inventory_bounds(w,origin)?;
+    let rewritten=export_mutated_inventory_section(w,root,origin)?;
+    let old=indexed_identities(&original)?;let new=indexed_identities(&rewritten)?;
+    let mut tail=origin.data[end..].to_vec();
+    let fields=parse_player_tail(w,&tail)?;
+    for (at,short,index) in fields.refs{
+        if index==-1{continue;}
+        let identity=old.get(usize::try_from(index).map_err(|_|"invalid negative equipment reference")?).ok_or("equipment reference out of range")?;
+        let next=new.iter().position(|i|i==identity).ok_or("cannot remove referenced equipped item from native player inventory")?;
+        if short{
+            let n=i16::try_from(next).map_err(|_|"worn reference overflow")?;
+            tail[at..at+2].copy_from_slice(&n.to_be_bytes());
+        }else{
+            let n=i32::try_from(next).map_err(|_|"hand reference overflow")?;
+            tail[at..at+4].copy_from_slice(&n.to_be_bytes());
+        }
+    }
+    if let Some(stats)=stats{
+        use zomboid_engine::zombie::characters::stats::ORDERED_STATS;
+        for (i,(&v,(_,min,max,_))) in stats.values.iter().zip(ORDERED_STATS).enumerate(){
+            if !v.is_finite()||v<min||v>max{return Err("live stat outside native range".into());}
+            let at=fields.stats_at+i*4;tail[at..at+4].copy_from_slice(&v.to_be_bytes());
+        }
+    }
+    let mut result=origin.clone();let mut data=origin.data[..start].to_vec();
+    for (i,value) in position.iter().enumerate(){let at=10+i*4;data.get_mut(at..at+4).ok_or("missing native position")?.copy_from_slice(&value.to_be_bytes());}
+    data.extend_from_slice(&rewritten);data.extend_from_slice(&tail);
+    result.data=data;result.x=position[0];result.y=position[1];result.z=position[2];Ok(result)
+}
+
 pub fn load_saved_player_inventory(w:&mut World<'_>,root:ContainerId,db:&Path,sql_id:i32)->Result<usize,String>{
     let row=player_db::load_local_players(db)?.into_iter().find(|p|p.sql_id==sql_id).ok_or_else(||format!("missing saved local player {sql_id}"))?;
     import_saved_player_inventory(w,root,&row)
@@ -242,6 +370,7 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
             }
             match item.kind {
                 Kind::Key { key_id, .. } if key_id >= 0 => {},
+                Kind::Key { key_id:-1,digital_padlock:true,.. } if expanded => {},
                 Kind::KeyRing { container: Some(inner), .. } => todo.push(inner),
                 // Real normal keychain accessories (e.g. Base.P38) are
                 // complete runtime objects and keep their native item IDs.
@@ -316,7 +445,51 @@ mod tests {
         let mut restored=World::new(&scripts,SandboxOptions::default(),1.,99);let r=restored.new_container("none",50);
         import_selected(&mut restored,r,&player,&changed,true).unwrap();
         assert!(restored.items.iter().any(|i|i.id==1111&&matches!(i.kind,Kind::Key{key_id:7349,..})));
+        let key=w.items.iter().position(|i|i.id==1111).unwrap();
+        w.remove_item(root,key).unwrap();
+        w.add_item(inner,key).unwrap();
+        let stats=saved_player_stats(&w,&player).unwrap();
+        let rewritten=export_mutated_player_record_with_stats(&w,root,&player,[8283.5,11667.5,0.],Some(&stats)).unwrap();
+        let mut restarted=World::new(&scripts,SandboxOptions::default(),1.,99);
+        let rr=restarted.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut restarted,rr,&rewritten).unwrap(),6);
+        let k=restarted.items.iter().find(|i|i.id==1111).unwrap();
+        assert_ne!(k.container,Some(rr));
+        assert_eq!(saved_player_stats(&restarted,&rewritten).unwrap().values,stats.values);
+        assert_eq!(rewritten.x,8283.5);
+        std::fs::write(save.join("fixture_rust_rewritten.bin"),&rewritten.data).unwrap();
         assert_eq!(std::fs::read(&db).unwrap(),before);
+    }
+
+    #[test]
+    #[ignore = "requires original reference-bearing SavedPlayerFixtureProbe and PZ_ROOT"]
+    fn original_player_equipment_references_preserved() {
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let save=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture-refs-remap/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(save.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let mut player=player_db::load_local_players(&save.join("fixture_players.db")).unwrap().remove(0);
+        player.data=std::fs::read(save.join("fixture_player_refs.bin")).unwrap();
+        let mut w=World::new(&scripts,SandboxOptions::default(),1.,99);
+        let root=w.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut w,root,&player).unwrap(),1);
+        let (_,end,original)=inventory_bounds(&w,&player).unwrap();
+        let identities=indexed_identities(&original).unwrap();
+        let old=parse_player_tail(&w,&player.data[end..]).unwrap();
+        let old_ids:Vec<_>=old.refs.iter().filter(|(_,_,i)|*i>=0).map(|(_,_,i)|identities[*i as usize].1).collect();
+        assert!(old_ids.contains(&1111)&&old_ids.contains(&7777));
+        assert_eq!(identities.iter().map(|x|x.1).collect::<Vec<_>>(),vec![7777,1111]);
+        let rewritten=export_mutated_player_record(&w,root,&player,[8280.,11670.,0.]).unwrap();
+        let (_,end,section)=inventory_bounds(&w,&rewritten).unwrap();
+        let ids=indexed_identities(&section).unwrap();
+        let new=parse_player_tail(&w,&rewritten.data[end..]).unwrap();
+        assert_eq!(ids.iter().map(|x|x.1).collect::<Vec<_>>(),vec![1111,7777]);
+        std::fs::write(save.join("fixture_rust_rewritten_refs.bin"),&rewritten.data).unwrap();
+        assert_eq!(new.refs.iter().filter(|(_,_,i)|*i>=0).map(|(_,_,i)|ids[*i as usize].1).collect::<Vec<_>>(),old_ids);
+        let key=w.items.iter().position(|i|i.id==1111).unwrap();
+        w.remove_item(root,key).unwrap();
+        assert!(export_mutated_player_record(&w,root,&player,[8280.,11670.,0.]).unwrap_err().contains("referenced equipped item"));
     }
 
     #[test]

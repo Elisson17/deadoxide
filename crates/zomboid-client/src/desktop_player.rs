@@ -1,6 +1,6 @@
 //! Desktop integration of the controlled local human. Saved-player rows
-//! supply spawn coordinates and a bounded key inventory restore; no player
-//! save writer or complete character restoration is implied.
+//! supply spawn coordinates, admitted inventory and stats; native export
+//! rewrites supported fields and preserves the original remaining record.
 use crate::{
     character_renderer::{load_body_texture, CharacterRenderer},
     desktop_inventory::{DesktopInventory, InventoryColumn},
@@ -56,6 +56,8 @@ pub struct DesktopPlayer {
     pub controller: PlayerController,
     pub inventory_ui: DesktopInventory,
     saved_inventory_origin:Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
+    saved_inventory_db:Option<PathBuf>,
+    pending_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction,f32)>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
@@ -169,6 +171,8 @@ impl DesktopPlayer {
             controller,
             inventory_ui: DesktopInventory::new(None, false)?,
             saved_inventory_origin:None,
+            saved_inventory_db:None,
+            pending_lock:None,
             assets,
             collision,
             rng,
@@ -274,30 +278,48 @@ impl DesktopPlayer {
         let row=zomboid_engine::zombie::characters::iso_player::player_db::load_local_players(db)?
             .into_iter().find(|p|p.sql_id==id).ok_or("missing saved local player")?;
         self.saved_inventory_origin=None;
-        let (n,expanded)=self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
+        self.saved_inventory_db=None;
+        let (n,expanded,stats)=self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,
             |w|match crate::saved_player_keys::import_saved_player_inventory(w,root,&row) {
-                Ok(n)=>Ok((n,true)),
+                Ok(n)=>Ok((n,true,crate::saved_player_keys::saved_player_stats(w,&row).map_err(|e|log::warn!("saved stats not admitted: {e}")).ok())),
                 Err(e)=>{
                     log::warn!("expanded saved inventory rejected; attempting strict key-only restore: {e}");
-                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false))
+                    crate::saved_player_keys::import_saved_player_keys(w,root,&row).map(|n|(n,false,None))
                 }
             })?;
-        if expanded{self.saved_inventory_origin=Some(row);}
+        if let Some(stats)=stats{self.controller.player.stats=stats;}
+        if expanded{self.saved_inventory_origin=Some(row);self.saved_inventory_db=Some(db.to_path_buf());}
         Ok(n)
     }
 
-    pub fn prepare_native_export(&mut self,scene:&Scene,clock:Option<&GameClock>,destination:PathBuf)
+    pub fn prepare_native_export(&mut self,scene:&Scene,clock:Option<&GameClock>,destination:PathBuf,full:bool)
         ->Result<zomboid_scene::scene::NativeInteractionExport,String>{
         if self.window_action_busy(){return Err("finish pending interaction before export".into());}
         let origin=self.saved_inventory_origin.as_ref().ok_or("native export requires successful expanded player inventory restoration")?;
+        if full {
+            if self.controller.player.is_dead()||self.controller.player.asleep{return Err("cannot export dead or sleeping live player".into());}
+            let equipment=self.controller.player.inventory.equipment();
+            if equipment.primary().is_some()||equipment.secondary().is_some()||!equipment.worn().is_empty(){
+                return Err("live equipment changes cannot yet be serialized into the original character tail".into());
+            }
+        }
         let scripts=self.inventory_ui.scripts(scene)?;
         let root=self.controller.player.inventory.root;
+        let p=self.position();
+        let stats=self.controller.player.stats.clone();
         self.controller.player.inventory.with_world(&scripts,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),|w|{
                 let inventory=crate::saved_player_keys::export_mutated_inventory_section(w,root,origin)?;
                 let containers=self.inventory_ui.native_container_edits(w)?;
-                Ok(zomboid_scene::scene::NativeInteractionExport{destination,player_inventory:Some(inventory),containers})
+                let player_update=if full{
+                    Some(zomboid_scene::scene::NativePlayerUpdate{
+                        source_db:self.saved_inventory_db.clone().ok_or("missing original player database")?,
+                        expected:origin.clone(),
+                        replacement:crate::saved_player_keys::export_mutated_player_record_with_stats(w,root,origin,[p.x,p.y,p.z],Some(&stats))?,
+                    })
+                }else{None};
+                Ok(zomboid_scene::scene::NativeInteractionExport{destination,player_inventory:(!full).then_some(inventory),player_update,containers})
             })
     }
 
@@ -667,8 +689,74 @@ impl DesktopPlayer {
 
     pub fn clear_context_key(&mut self) { self.context_key.clear(); }
 
+    pub fn pick_lock_target(&self,scene:&Scene,world_pixel:[f32;2])->Option<zomboid_scene::scene::locks::LockTarget>{
+        let sq=self.controller.player.current_square?;
+        let mut hits=scene.lock_targets(sq).into_iter().filter(|t|Self::sprite_hit(scene,t.square,t.object_index,world_pixel));
+        let hit=hits.next()?;if hits.next().is_some(){None}else{Some(hit)}
+    }
+
+    pub fn keyed_lock_menu_options(&self,target:zomboid_scene::scene::locks::LockTarget)->Vec<(zomboid_scene::scene::locks::LockAction,&'static str)>{
+        use zomboid_scene::scene::locks::LockAction as A;
+        let inv=&self.controller.player.inventory;
+        if target.code!=0{return vec![];}
+        if target.padlock{
+            return if target.key_id!=-1&&inv.key_ids().contains(&target.key_id){vec![(A::RemovePadlock,"Remove Padlock")]}else{vec![]};
+        }
+        inv.containers()[inv.root].items.iter().copied().filter(|&i|{
+            let item=&inv.items()[i];item.full_type=="Base.Padlock"&&item.container==Some(inv.root)
+        }).map(|i|(A::InstallPadlock(i),"Put Padlock")).collect()
+    }
+
+    /// ISPadlockAction/ISPadlockByCodeAction base duration 20, adjusted by
+    /// ISBaseTimedAction. Admission is rechecked at completion, not at click alone.
+    pub fn request_lock_action(&mut self,scene:&Scene,clock:Option<&GameClock>,
+        target:zomboid_scene::scene::locks::LockTarget,action:zomboid_scene::scene::locks::LockAction)->Result<(),String>{
+        if self.window_action_busy()||self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active()
+            ||self.controller.player.is_dead()||self.controller.player.asleep||self.controller.player.aiming{
+            return Err("player busy or unable to lock".into());
+        }
+        if self.controller.player.current_square!=Some(target.approach)||!scene.lock_targets(target.approach).contains(&target){
+            return Err("lock target is no longer reachable".into());
+        }
+        let t=self.inventory_snapshot(scene,clock)?.timed;
+        let duration=20.0f64*(1.+f64::from(t.unhappy)/4.)*(1.+f64::from(t.drunk)/4.)
+            *(1.+f64::from(t.hand_pain)/300.)*f64::from(t.time_modifier);
+        if !duration.is_finite()||duration<0.||duration>i32::MAX as f64{return Err("invalid padlock action duration".into());}
+        self.pending_lock=Some((target,action,duration as i32 as f32));Ok(())
+    }
+
+    /// Return a completed zero-animation action. The caller must execute
+    /// the staged mutation before any other inventory/world action.
+    pub fn tick_lock_action(&mut self,clock:Option<&GameClock>,cancel:bool)
+        ->Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction)>{
+        let (target,action,left)=self.pending_lock.as_mut()?;
+        if cancel||self.controller.player.current_square!=Some(target.approach)||self.controller.player.is_dead()||self.controller.player.asleep{
+            self.pending_lock=None;return None;
+        }
+        *left-=Self::inventory_clock(clock).get_multiplier();
+        if *left>0.{None}else{let result=(*target,*action);self.pending_lock=None;Some(result)}
+    }
+
+    /// Private clone of the complete live arena and RNG. No item/key is
+    /// consumed if the authoritative scene rejects a stale mutation.
+    pub fn complete_lock_action(&mut self,scene:&mut Scene,clock:Option<&GameClock>,
+        worker:Option<&mut zomboid_scene::async_stream::AsyncWorldStreamer>,
+        target:zomboid_scene::scene::locks::LockTarget,action:zomboid_scene::scene::locks::LockAction)->Result<(),String>{
+        if self.controller.player.current_square!=Some(target.approach){return Err("lock approach changed".into());}
+        let scripts=self.inventory_ui.scripts(scene)?;
+        let mut inventory=self.controller.player.inventory.clone();
+        let mut rng=self.rng.clone();let root=inventory.root;
+        let mutation=inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
+            self.assets.equipped_encumbrance_multiplier(),&mut rng,|w|scene.prepare_lock(target,w,root,action))?;
+        drop(scripts);
+        if let Some(w)=worker{w.apply_lock_mutation(mutation.clone())?;}
+        scene.apply_lock_mutation(mutation)?;
+        self.controller.player.inventory=inventory;self.rng=rng;
+        Ok(())
+    }
+
     pub fn window_action_busy(&self)->bool {
-        self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
+        self.pending_lock.is_some() || self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
     }
 
     /// Actual window sprite alpha hit test, restricted to cardinal adjacent windows.

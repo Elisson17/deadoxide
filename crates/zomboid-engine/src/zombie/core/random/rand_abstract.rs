@@ -2,6 +2,7 @@ use crate::java::JavaRandom;
 
 /// zombie.core.random.RandAbstract: the game's range helpers over a `java.util.Random`-shaped generator.
 /// `RandStandard`/`RandLua` wrap a CellularAutomatonRNG, `RandSeeded` a plain `java.util.Random`.
+#[derive(Clone)]
 pub struct RandAbstract<R: JavaRandom> {
     id: i32,
     pub rand: R,

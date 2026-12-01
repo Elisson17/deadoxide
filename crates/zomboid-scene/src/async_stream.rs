@@ -28,6 +28,7 @@ enum Command {
     PickupFloorGlass { target: FloorGlassTarget },
     Priority { wx: i32, wy: i32 },
     ExportNative { request: crate::scene::NativeInteractionExport, reply: Sender<Result<usize,String>> },
+    LockMutation { mutation:crate::scene::locks::LockMutation, reply:Sender<Result<(),String>> },
 }
 
 pub enum Completion {
@@ -149,6 +150,25 @@ impl AsyncWorldStreamer {
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
+    /// Commit a prevalidated inventory/lock transition in worker order.
+    /// While blocked the desktop cannot perform another inventory action.
+    pub fn apply_lock_mutation(&mut self,mutation:crate::scene::locks::LockMutation)->Result<(),String>{
+        let (reply,rx)=mpsc::channel();
+        self.sender.send(Command::LockMutation{mutation,reply}).map_err(|e|e.to_string())?;
+        loop{
+            match rx.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("lock mutation worker disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
+                Ok(c)=>self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            }
+        }
+    }
+
     /// Close-time barrier: export from the authoritative worker after earlier mutations.
     /// Drain its bounded publication channel while awaiting the reply.
     pub fn export_native_interactions(&mut self, request:crate::scene::NativeInteractionExport)->Result<usize,String>{
@@ -214,6 +234,15 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
                   previous: &mut (f32, f32),
                   priority: &mut Option<(i32, i32)>) -> bool {
     match command {
+        Command::LockMutation{mutation,reply}=>{
+            let result=scene.apply_lock_mutation_unrebuilt(mutation);
+            if result.is_ok() && !publish(scene,cache,tx,StreamReport::default(),false){
+                // The authoritative scene was changed. A dead client cannot
+                // continue its inventory transaction or export this worker.
+                return false;
+            }
+            let _=reply.send(result);true
+        }
         Command::ExportNative{request,reply}=>{let _=reply.send(scene.export_native_interactions(request));true}
         Command::Move { x, y } => {
             if let Some((old_x, old_y)) = *target { *previous = (old_x, old_y); }

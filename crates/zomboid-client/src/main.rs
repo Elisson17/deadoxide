@@ -735,6 +735,7 @@ fn door_feedback(window:&Window,target:DoorTarget,result:Result<bool,String>){
             DoorOutcome::Locked=>"Door locked".to_owned(),
             DoorOutcome::Barricaded=>"Door barricaded".to_owned(),
             DoorOutcome::Obstructed=>"Door blocked".to_owned(),
+            DoorOutcome::UnknownObstruction=>"Door obstruction unknown (unsupported saved vehicle)".to_owned(),
         },
     };
     log::info!("{message} at {:?} object {}",target.square,target.object_index);
@@ -956,7 +957,7 @@ struct App {
     scene: Scene,
     async_stream: Option<AsyncWorldStreamer>,
     native_export:Option<std::path::PathBuf>,
-    native_export_error:Option<String>,
+    native_export_full:bool,
     live: Option<Live>,
     cam: Camera,
     world: World,
@@ -1072,20 +1073,20 @@ impl ApplicationHandler for App {
         let Some(l) = &mut self.live else { return };
         match ev {
             WindowEvent::CloseRequested => {
-                if self.native_export.is_some() && l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()){
-                    log::warn!("finish pending inventory timed action before closing with native export");
+                if self.native_export.is_some() && (l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()) || self.real_player.as_ref().is_some_and(|p|p.window_action_busy())){
+                    log::warn!("finish pending physical/inventory action before closing with native export");
                     return;
                 }
-                if let Some(destination)=self.native_export.take(){
+                if let Some(destination)=self.native_export.clone(){
                     let result=self.real_player.as_mut().ok_or("native export requires controlled player".to_string())
-                        .and_then(|p|p.prepare_native_export(&self.scene,self.world.clock.as_ref(),destination))
+                        .and_then(|p|p.prepare_native_export(&self.scene,self.world.clock.as_ref(),destination,self.native_export_full))
                         .and_then(|request|match &mut self.async_stream{
                             Some(worker)=>worker.export_native_interactions(request),
                             None=>self.scene.export_native_interactions(request),
                         });
                     match result{
-                        Ok(n)=>println!("native interaction overlay exported: {n} chunks"),
-                        Err(e)=>{log::error!("native interaction export rejected: {e}");self.native_export_error=Some(e);}
+                        Ok(n)=>{println!("native interaction export completed: {n} chunks");self.native_export=None;},
+                        Err(e)=>{log::error!("native interaction export rejected: {e}; session retained");l.window.set_title(&format!("Deadoxide: save export rejected: {e}"));return;}
                     }
                 }
                 el.exit();
@@ -1291,6 +1292,9 @@ impl ApplicationHandler for App {
                                     Err(e)=>door_feedback(&l.window,target,Err(e)),
                                 }
                             }
+                            Ok(Some(lua_inventory::WorldMenuSelection::Lock(target,action)))=>{
+                                if let Err(e)=p.request_lock_action(&self.scene,self.world.clock.as_ref(),target,action){log::error!("padlock action: {e}");}
+                            }
                             Ok(Some(lua_inventory::WorldMenuSelection::FloorGlass(target)))=>{
                                 if let Err(e)=p.request_floor_glass_pickup(&self.scene,target){log::error!("floor glass pickup: {e}");}
                             }
@@ -1329,10 +1333,11 @@ impl ApplicationHandler for App {
                                     self.cam.center[0]+(l.cursor[0] as f32-l.config.width as f32*0.5)/self.cam.zoom,
                                     self.cam.center[1]+(l.cursor[1] as f32-l.config.height as f32*0.5)/self.cam.zoom,
                                 ];
-                                match (p.pick_adjacent_window(&self.scene,world_pixel),p.pick_adjacent_floor_glass(&self.scene,world_pixel),p.pick_adjacent_door(&self.scene,world_pixel)) {
-                                    (Some(target),None,None)=>if let Err(e)=ui.open_window_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("window menu: {e}");},
-                                    (None,Some(target),None)=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
-                                    (None,None,Some(target))=>if let Err(e)=ui.open_door_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("door menu: {e}");},
+                                match (p.pick_adjacent_window(&self.scene,world_pixel),p.pick_adjacent_floor_glass(&self.scene,world_pixel),p.pick_adjacent_door(&self.scene,world_pixel),p.pick_lock_target(&self.scene,world_pixel)) {
+                                    (Some(target),None,None,None)=>if let Err(e)=ui.open_window_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("window menu: {e}");},
+                                    (None,Some(target),None,None)=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
+                                    (None,None,Some(target),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("door menu: {e}");},
+                                    (None,None,None,Some(target))=>if let Err(e)=ui.open_lock_menu(p,target,l.cursor[0],l.cursor[1]){log::error!("lock menu: {e}");},
                                     _=>{}
                                 }
                             }
@@ -1427,6 +1432,17 @@ impl ApplicationHandler for App {
                             let melee = !aim_blocked && !player.inventory_ui.open
                                 && !l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active())
                                 && self.keys.contains(&KeyCode::Space);
+                            if let Some((target,action))=player.tick_lock_action(self.world.clock.as_ref(),keys.iter().any(|v|*v)||run||sprint||aim.is_some()||melee){
+                                let sync=self.async_stream.is_none();
+                                match player.complete_lock_action(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),target,action){
+                                    Ok(())=>{
+                                        if sync{l.gfx.set_instances(&self.scene);}
+                                        if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                        l.window.set_title("Deadoxide | Padlock action completed");
+                                    }
+                                    Err(e)=>log::error!("padlock action rejected: {e}"),
+                                }
+                            }
                             let context_allowed = !player.inventory_ui.open && !l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) && !keys.iter().any(|v| *v)
                                 && !sprint && !crouch && aim.is_none() && !melee
                                 && !l.lua_inventory.as_ref().is_some_and(|ui| ui.timed_action_active());
@@ -1751,6 +1767,11 @@ fn main() -> anyhow::Result<()> {
     env_logger::init();
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if let Some(i)=a.iter().position(|s|s=="--native-save-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_native_save(&root,fixture,output);
+    }
     if a.iter().any(|s| s == "--door-trace") {
         return player_door_trace::run(&root);
     }
@@ -1837,8 +1858,10 @@ fn main() -> anyhow::Result<()> {
     if persist_worldgen && save_dir.is_none() {
         return Err(anyhow::anyhow!("--persist-worldgen requires --save <existing save folder>"));
     }
-    let native_export=a.iter().position(|s|s=="--export-native-interactions").map(|i|{
-        let dest=std::path::PathBuf::from(a.get(i+1).ok_or_else(||anyhow::anyhow!("--export-native-interactions requires a new directory"))?);
+    let native_export_full=a.iter().any(|s|s=="--export-native-save");
+    anyhow::ensure!(!(native_export_full && a.iter().any(|s|s=="--export-native-interactions")),"choose one export mode");
+    let native_export=a.iter().position(|s|s=="--export-native-interactions"||s=="--export-native-save").map(|i|{
+        let dest=std::path::PathBuf::from(a.get(i+1).ok_or_else(||anyhow::anyhow!("native export requires a new directory"))?);
         let source=save_dir.as_ref().ok_or_else(||anyhow::anyhow!("native export requires --save"))?;
         anyhow::ensure!(!persist_worldgen && !dest.exists(),"native export must be isolated and cannot use --persist-worldgen");
         let parent=dest.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).canonicalize()?;
@@ -3087,7 +3110,7 @@ fn main() -> anyhow::Result<()> {
         scene,
         async_stream,
         native_export,
-        native_export_error:None,
+        native_export_full,
         live: None,
         cam,
         world,
@@ -3108,7 +3131,6 @@ fn main() -> anyhow::Result<()> {
         fbo,
     };
     el.run_app(&mut app)?;
-    if let Some(e)=app.native_export_error{return Err(anyhow::anyhow!(e));}
     Ok(())
 }
 

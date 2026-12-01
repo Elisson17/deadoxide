@@ -43,7 +43,10 @@ mod fbo_render_info;
 mod garage;
 mod double_door;
 mod vehicle_obstruction;
+pub mod locks;
 mod native_export;
+mod native_transaction;
+pub use native_transaction::NativePlayerUpdate;
 pub use native_export::NativeInteractionExport;
 pub use fbo_render_info::{FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer};
 
@@ -347,10 +350,12 @@ struct SaveFiles {
     scripts: ScriptManager,
     recorded_media: RecordedMedia,
     recorded_media_lua: String,
+    native_baseline: std::result::Result<std::collections::BTreeMap<std::path::PathBuf,native_transaction::Stamp>,String>,
 }
 
 impl SaveFiles {
     fn open(root: &Path, dir: &Path) -> Result<Self> {
+        let native_baseline=native_transaction::scan(dir);
         let read =
             |p: std::path::PathBuf| vfs::read(&p).map_err(|e| anyhow!("{}: {e}", p.display()));
         let dictionary =
@@ -371,6 +376,7 @@ impl SaveFiles {
             scripts: ScriptManager::load(root).map_err(|e| anyhow!(e))?,
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
+            native_baseline,
         })
     }
 
@@ -2347,7 +2353,7 @@ enum WindowObjectMutation { Toggle, BreakLock, RemoveGlass }
 
 /// Resident ordinary door selected by the original contextual lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DoorOutcome { Toggle, Locked, Barricaded, Obstructed }
+pub enum DoorOutcome { Toggle, Locked, Barricaded, Obstructed, UnknownObstruction }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DoorTarget {
@@ -2513,9 +2519,7 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
         && (actor.room==owner.room || actor.room==other.room);
     // The original tests the door's own square, not standability of both
     // adjacent square centres. Vehicles are not yet live scene obstacles.
-    use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
-    let custom_lock = obj.save.as_ref().and_then(|s|s.mod_data.as_ref()).is_some_and(|t|
-        t.entries.iter().any(|(k,v)|matches!((k,v),(LuaValue::String(k),LuaValue::Boolean(true)) if k=="CustomLock")));
+    let custom_lock=locks::custom_lock(obj);
     let building_key = |sq:&IsoGridSquare| {
         let grid=&st.world.meta_grid;
         let room=grid.iso_rooms.get(sq.room?)?;
@@ -2526,12 +2530,19 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     let mut next_locked=d.locked;
     let mut next_locked_by_key=d.locked_by_key;
     let mut matching_key=false;
-    let obstructed=if let Some(group)=&group {
-        double_door::static_obstructed(st,group)||st.vehicle_obstruction.double(st,group)?
-    } else if garage {
-        st.vehicle_obstruction.garage(st,&garage::resolve_group(st,square,index)?)?
-    } else {
-        owner.has(F::solid)||owner.has(F::solidtrans)||owner.has_tree||st.vehicle_obstruction.ordinary(st,square)?
+    // The original does not query obstructions until after the lock gates.
+    let obstructed=||->Result<bool,String>{
+        if let Some(group)=&group {
+            if double_door::static_obstructed(st,group){Ok(true)}else{st.vehicle_obstruction.double(st,group)}
+        } else if garage {
+            st.vehicle_obstruction.garage(st,&garage::resolve_group(st,square,index)?)
+        } else if owner.has(F::solid)||owner.has(F::solidtrans)||owner.has_tree {Ok(true)}
+        else {st.vehicle_obstruction.ordinary(st,square)}
+    };
+    let obstruction_outcome=||match obstructed(){
+        Ok(false)=>None,
+        Ok(true)=>Some(DoorOutcome::Obstructed),
+        Err(e)=>{log::warn!("door obstruction unknown: {e}");Some(DoorOutcome::UnknownObstruction)}
     };
     // IsoDoor clears a hoppable gate's locks even before barricade admission.
     if hoppable&&!thumpable{next_locked=false;next_locked_by_key=false;}
@@ -2542,7 +2553,7 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
         else {
             if next_locked_by_key && matching_key {next_locked=false;next_locked_by_key=false;}
             if next_locked && actor.has(F::exterior) && !d.open {DoorOutcome::Locked}
-            else if obstructed {DoorOutcome::Obstructed}
+            else if let Some(outcome)=obstruction_outcome(){outcome}
             else {next_locked=false;next_locked_by_key=false;DoorOutcome::Toggle}
         }
     } else {
@@ -2568,7 +2579,7 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
                 interior==owner_side
             } else {matching_key};
             if !d.open && next_locked && !unlock {DoorOutcome::Locked}
-            else if obstructed {DoorOutcome::Obstructed}
+            else if let Some(outcome)=obstruction_outcome(){outcome}
             else {next_locked=false;next_locked_by_key=false;DoorOutcome::Toggle}
         }
     };

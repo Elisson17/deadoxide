@@ -13,6 +13,7 @@ pub enum WorldMenuSelection {
     Window(WindowTarget,WindowMenuAction),
     FloorGlass(FloorGlassTarget),
     Door(DoorTarget),
+    Lock(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction),
 }
 
 pub struct LuaInventory {
@@ -103,6 +104,16 @@ impl LuaInventory {
         self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
         self.ui.open_window_menu(&mut self.manager,x,y,&[(if target.open{"Close Door"}else{"Open Door"},true)]).map_err(lua_error)?;
         self.window_menu=Some(vec![WorldMenuSelection::Door(target)]);
+        Ok(())
+    }
+    pub fn open_lock_menu(&mut self,p:&DesktopPlayer,target:zomboid_scene::scene::locks::LockTarget,x:f64,y:f64)->Result<(),String>{
+        if self.timed_action_active()||p.window_action_busy(){return Err("player busy".into());}
+        let options=p.keyed_lock_menu_options(target);
+        if options.is_empty(){return Ok(());}
+        let labels:Vec<_>=options.iter().map(|(_,label)|(*label,true)).collect();
+        self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
+        self.ui.open_window_menu(&mut self.manager,x,y,&labels).map_err(lua_error)?;
+        self.window_menu=Some(options.into_iter().map(|(action,_)|WorldMenuSelection::Lock(target,action)).collect());
         Ok(())
     }
     pub fn open_floor_glass_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:FloorGlassTarget,x:f64,y:f64)->Result<(),String>{

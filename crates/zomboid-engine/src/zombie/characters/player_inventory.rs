@@ -17,6 +17,7 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 /// containers. Runtime script lookups are borrowed for each operation; no
 /// self-reference, re-creation of items, or new random seed per operation.
 /// Caller must keep the same script registry/index for the arena's lifetime.
+#[derive(Clone)]
 pub struct PlayerInventory {
     pub root: ContainerId,
     rand: RandAbstract<Random>,

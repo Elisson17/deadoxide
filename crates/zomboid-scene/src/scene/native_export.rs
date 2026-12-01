@@ -1,6 +1,6 @@
 //! Explicit native interaction overlay, never an overwrite of the source save.
-//! The player section is intentionally separate: worn/attached indexes in the
-//! unported tail of IsoPlayer.save make rewriting the whole blob unsafe.
+//! Overlay mode emits the inventory section separately; snapshot mode uses
+//! a prevalidated player record with remapped positional references.
 use super::{Scene, SaveFiles, IsoChunk, SaveLoadContext, InventoryItemFactory, RandAbstract, java};
 use crate::world_inventory::{NativeContainerEdit,square_identity};
 use std::{collections::{BTreeMap,BTreeSet},fs,io::Write,path::PathBuf};
@@ -10,6 +10,7 @@ use zomboid_engine::{java_nio::ByteBuffer,zombie::inventory::item_container::Ite
 pub struct NativeInteractionExport {
     pub destination: PathBuf,
     pub player_inventory: Option<Vec<u8>>,
+    pub player_update:Option<super::NativePlayerUpdate>,
     pub containers: Vec<NativeContainerEdit>,
 }
 
@@ -48,7 +49,7 @@ impl Scene {
     /// a new output directory. No runtime object is replaced by the export.
     pub fn export_native_interactions(&mut self,request:NativeInteractionExport)->Result<usize,String>{
         if request.destination.exists(){return Err("native export destination already exists".into());}
-        if !request.containers.is_empty() && request.player_inventory.is_none(){
+        if !request.containers.is_empty() && request.player_inventory.is_none() && request.player_update.is_none(){
             return Err("container edits require a coordinated native player inventory section".into());
         }
         let st=self.state.as_mut().ok_or("native export requires engine scene")?;
@@ -102,6 +103,10 @@ impl Scene {
             bytes.push((wx,wy,ch.save_to_buffer(&st.world.sprites,Some(&save.dictionary))
                 .map_err(|e|format!("chunk {wx},{wy}: {e}"))?));
         }
+        if let Some(update)=request.player_update{
+            super::native_transaction::commit_snapshot(&save.dir,&request.destination,&bytes,&update,save.native_baseline.as_ref().map_err(Clone::clone)?)?;
+            return Ok(bytes.len());
+        }
         // Preserve the original registries/metadata, not freshly invented IDs.
         let mut metadata=Vec::new();
         for name in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","map_worldgen.bin"]{
@@ -140,7 +145,7 @@ mod tests{
             assert!(scene.toggle_door_target_unrebuilt(door).map_err(anyhow::Error::msg)?);
             scene.stream_around(8200.5,11664.5)?;
             assert!(!scene.stream_chunk_resident(door.square.0.div_euclid(8),door.square.1.div_euclid(8)));
-            let n=scene.export_native_interactions(NativeInteractionExport{destination:output.clone(),player_inventory:None,containers:vec![]}).map_err(anyhow::Error::msg)?;
+            let n=scene.export_native_interactions(NativeInteractionExport{destination:output.clone(),player_inventory:None,player_update:None,containers:vec![]}).map_err(anyhow::Error::msg)?;
             assert!(n>=1 && output.join("COMPLETE.txt").is_file());
             assert_eq!(fs::read(fixture.join("WorldDictionary.bin"))?,original);
             let mut loaded=load_streaming(&root,Some(&output),8139.5,11664.5,2,false)?;
@@ -148,7 +153,7 @@ mod tests{
             let ObjectKind::IsoDoor(d)=&obj.kind else{panic!("reloaded object is not a door")};
             assert!(d.open && !d.locked && !d.locked_by_key);
             assert!(!loaded.test_collide_adjacent(start,0,1,0));
-            assert!(loaded.export_native_interactions(NativeInteractionExport{destination:output.clone(),player_inventory:None,containers:vec![]}).is_err());
+            assert!(loaded.export_native_interactions(NativeInteractionExport{destination:output.clone(),player_inventory:None,player_update:None,containers:vec![]}).is_err());
             Ok(())
         })();
         if output.exists(){fs::remove_dir_all(&output)?;}

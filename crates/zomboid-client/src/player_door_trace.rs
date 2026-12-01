@@ -346,3 +346,96 @@ pub fn run_windows(root:&Path)->Result<()> {
     println!("REPORTED WINDOW TRACE OK (stationary open/close, counter traversal by E/menu, fixed lock failure, async denial, smash and clear)");
     Ok(())
 }
+
+/// Restart the supported native state from an isolated copy of a Java fixture.
+/// This command never selects the user's personal save.
+pub fn run_native_save(root:&Path,fixture:&Path,output:&Path)->Result<()>{
+    use zomboid_engine::zombie::{characters::{iso_player::player_db,stats::CharacterStat},inventory::runtime::item::Kind,sandbox_options::SandboxOptions};
+    let source=output.join("source");
+    let destination=output.join("restart");
+    std::fs::create_dir(output)?;
+    std::fs::create_dir(&source)?;
+    for file in ["WorldDictionary.bin","map_meta.bin","map_basements.bin","recorded_media.bin","vehicles.db"]{
+        std::fs::copy(fixture.join(file),source.join(file))?;
+    }
+    std::fs::copy(fixture.join("fixture_players.db"),source.join("players.db"))?;
+    std::fs::write(source.join("opaque.bin"),b"preserve me")?;
+    let before=std::fs::read(source.join("players.db"))?;
+    let center=(8139.5,11664.5);
+    let mut scene=scene::load_streaming(root,Some(&source),center.0,center.1,2,false)?;
+    let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(source.clone()),center,2,false).map_err(anyhow::Error::msg)?;
+    let p=(8136,11670,0);let other=(8136,11669,0);
+    let mut actor=player(root,&scene,other,D::S)?;
+    actor.configure_inventory(Some(&source),false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.restore_saved_keys(&scene,&source,&source.join("players.db"),1,None).map_err(anyhow::Error::msg)?==6);
+    {
+        let scripts=actor.inventory_ui.scripts(&scene).map_err(anyhow::Error::msg)?;
+        let inv=&mut actor.controller.player.inventory;let r=inv.root;
+        inv.with_world(&scripts,&SandboxOptions::default(),&DesktopPlayer::inventory_clock(None),1.,|w|{
+            let key=w.items.iter().position(|i|i.id==1111).ok_or("missing key")?;
+            let ring=w.items.iter().find(|i|i.id==2222).ok_or("missing ring")?;
+            let Kind::KeyRing{container:Some(inner),..}=ring.kind else{return Err("missing ring container".into());};
+            w.remove_item(r,key)?;w.add_item(inner,key)?;Ok(())
+        }).map_err(anyhow::Error::msg)?;
+    }
+    actor.controller.player.stats.set(CharacterStat::Hunger,0.42);
+    let open=target(&mut actor,&scene,p,2,DoorOutcome::Toggle)?;
+    worker.toggle_door_target(open).map_err(anyhow::Error::msg)?;
+    ensure!(wait_door(&mut worker,&mut scene,open)?.map_err(anyhow::Error::msg)?);
+    state(&scene,p,2,true)?;
+    worker.request(center.0+64.,center.1).map_err(anyhow::Error::msg)?;
+    let deadline=Instant::now()+Duration::from_secs(120);
+    while scene.stream_chunk_resident(p.0.div_euclid(8),p.1.div_euclid(8)){
+        for c in worker.poll(){match c{Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;},Completion::Failed(e)=>return Err(anyhow!(e)),_=>return Err(anyhow!("unexpected completion"))}}
+        ensure!(Instant::now()<deadline,"parking timeout");std::thread::sleep(Duration::from_millis(5));
+    }
+    let request=actor.prepare_native_export(&scene,None,destination.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(worker.export_native_interactions(request).map_err(anyhow::Error::msg)?>0);
+    ensure!(std::fs::read(source.join("players.db"))?==before);
+    ensure!(std::fs::read(destination.join("opaque.bin"))?==b"preserve me");
+    let request=actor.prepare_native_export(&scene,None,destination.clone(),true).map_err(anyhow::Error::msg)?;
+    ensure!(worker.export_native_interactions(request).is_err(),"existing destination replaced");
+    let mut request=actor.prepare_native_export(&scene,None,output.join("bad-row"),true).map_err(anyhow::Error::msg)?;
+    request.player_update.as_mut().unwrap().expected.data.push(0);
+    ensure!(worker.export_native_interactions(request).is_err(),"stale row admitted");
+    ensure!(!output.join("bad-row").exists());
+    ensure!(!std::fs::read_dir(output)?.any(|p|p.is_ok_and(|p|p.file_name().to_string_lossy().starts_with(".deadoxide-stage-"))));
+    std::fs::write(source.join("opaque.bin"),b"changed concurrently")?;
+    let request=actor.prepare_native_export(&scene,None,output.join("stale-source"),true).map_err(anyhow::Error::msg)?;
+    ensure!(worker.export_native_interactions(request).is_err(),"changed source admitted");
+    ensure!(!output.join("stale-source").exists());
+    drop(worker);drop(actor);drop(scene);
+    let row=player_db::load_local_players(&destination.join("players.db")).map_err(anyhow::Error::msg)?.into_iter().find(|p|p.sql_id==1).ok_or_else(||anyhow!("missing restarted row"))?;
+    ensure!((row.x,row.y,row.z)==(8136.5,11669.5,0.));
+    let scene=scene::load_streaming(root,Some(&destination),center.0,center.1,2,false)?;
+    state(&scene,p,2,true)?;
+    ensure!(!scene.test_collide_adjacent(other,0,1,0));
+    let mut actor=player(root,&scene,other,D::S)?;
+    actor.configure_inventory(Some(&destination),false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.restore_saved_keys(&scene,&destination,&destination.join("players.db"),1,None).map_err(anyhow::Error::msg)?==6);
+    ensure!(actor.controller.player.stats.get(CharacterStat::Hunger)==0.42);
+    {
+        let scripts=actor.inventory_ui.scripts(&scene).map_err(anyhow::Error::msg)?;
+        let inv=&mut actor.controller.player.inventory;
+        inv.with_world(&scripts,&SandboxOptions::default(),&DesktopPlayer::inventory_clock(None),1.,|w|{
+            let key=w.items.iter().find(|i|i.id==1111).ok_or("missing restarted key")?;
+            let ring=w.items.iter().find(|i|i.id==2222).ok_or("missing restarted ring")?;
+            let Kind::KeyRing{container:Some(inner),..}=ring.kind else{return Err("missing ring container".into());};
+            if key.container!=Some(inner){return Err("restart ownership mismatch".into());}Ok(())
+        }).map_err(anyhow::Error::msg)?;
+    }
+    std::fs::write(output.join("rewritten-player.bin"),row.data)?;
+    println!("NATIVE SAVE TRACE OK (parked door, nested key, stats, coordinates, opaque file, no overwrite, source unchanged, restart)");
+    Ok(())
+}
+
+
+#[cfg(test)]
+#[test]
+#[ignore="requires original mixed Java fixture and installed game assets"]
+fn real_native_save_restart()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-saved-player-fixture-mixed/Saves/Multiplayer/oracle");
+    let temp=tempfile::tempdir()?;
+    run_native_save(&root,&fixture,&temp.path().join("native-restart"))
+}

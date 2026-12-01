@@ -7829,6 +7829,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "chrono",
+ "libc",
  "log",
  "zomboid-content",
  "zomboid-engine",
