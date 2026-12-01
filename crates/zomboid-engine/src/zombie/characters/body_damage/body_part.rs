@@ -171,6 +171,32 @@ impl BodyPart {
         self.set_scratch_time(injury_time(time, injury_severity));
     }
 
+    /// BodyPart.generateZombieInfection: always consumes a roll, even in saliva-only/no-transmission games.
+    fn generate_zombie_infection<R: JavaRandom>(&mut self,rand:&mut RandAbstract<R>,chance:i32,sb:BodySandbox) {
+        if rand.next(100)<chance {self.is_infected=true;}
+        if sb.transmission==2||sb.transmission==4 {self.is_infected=false;self.is_fake_infected=false;}
+        if self.is_infected&&sb.mortality==7 {self.is_infected=false;self.is_fake_infected=true;}
+    }
+    /// BodyDamage.SetScratched -> BodyPart.setScratched(true,false).
+    pub fn zombie_scratch<R:JavaRandom>(&mut self,rand:&mut RandAbstract<R>,fast:bool,slow:bool,sb:BodySandbox){
+        self.set_foot_scratch(rand,fast,slow,sb.injury_severity);
+        self.generate_zombie_infection(rand,7,sb);
+    }
+    /// BodyDamage.SetCut -> BodyPart.setCut(true,false).
+    pub fn zombie_laceration<R:JavaRandom>(&mut self,rand:&mut RandAbstract<R>,fast:bool,slow:bool,sb:BodySandbox){
+        self.set_foot_cut(rand,fast,slow,sb.injury_severity);
+        self.generate_zombie_infection(rand,25,sb);
+    }
+    /// BodyPart.SetBitten(true): bite time is not scaled by InjurySeverity.
+    pub fn zombie_bite<R:JavaRandom>(&mut self,rand:&mut RandAbstract<R>,fast:bool,slow:bool,sb:BodySandbox){
+        self.bitten=true;self.bleeding=true;self.is_bleeding_stemmed=false;self.is_cauterized=false;self.bandaged=false;self.infected_wound=true;
+        self.bite_time=rand.next_float(50.0,80.0);
+        if fast {self.bite_time=rand.next_float(30.0,50.0);}else if slow {self.bite_time=rand.next_float(80.0,150.0);}
+        if sb.transmission!=4 {self.is_infected=true;self.is_fake_infected=false;}
+        if self.is_infected&&sb.mortality==7 {self.is_infected=false;self.is_fake_infected=true;}
+        self.generate_bleeding_with_rand(rand,sb.injury_severity);
+    }
+
     /// zombie.characters.BodyDamage.BodyPart.generateBleeding: accumulate each active wound in order.
     pub fn generate_bleeding_with_rand<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>, injury_severity: i32) {
         let mut time = 0.0f32;

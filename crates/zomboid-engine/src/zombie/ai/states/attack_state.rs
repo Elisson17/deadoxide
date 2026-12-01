@@ -5,10 +5,23 @@ use crate::zombie::characters::iso_zombie_sp::SpRead;
 use crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent;
 use crate::zombie::iso::vector2::Vector2;
 
+/// Actual animation contact, before the original target-side admission and injury draws.
+#[derive(Clone,Debug)]
+pub struct ZombieAttackContact {
+    pub position:[f32;3],
+    pub crawling:bool,
+    pub inactive:bool,
+    pub reaction:String,
+}
+
 impl IsoZombie {
+    pub fn enable_live_player_attack_contacts(&mut self) { self.sp.live_player_attack_contacts=true; }
+    pub fn take_player_attack_contacts(&mut self)->Vec<ZombieAttackContact> { std::mem::take(&mut self.sp.player_attack_contacts) }
+    pub fn take_player_defense_contacts(&mut self)->Vec<ZombieAttackContact> { std::mem::take(&mut self.sp.player_defense_contacts) }
     /// zombie.ai.states.AttackState.enter: `AttackOutcome` "start", `AttackDidDamage` and `ZombieBiteDone` cleared.
     pub(crate) fn attack_enter(&mut self) -> Result<(), String> {
         self.sp.attack_outcome = "start".to_string();
+        self.sp.skip_test_defence=false;
         self.sp_clear_variable("AttackDidDamage")?;
         self.sp_clear_variable("ZombieBiteDone")
     }
@@ -42,13 +55,18 @@ impl IsoZombie {
         if !self.sp.target {
             self.sp.target_seen_time = 10.0;
         }
-        if self.sp.target
+        if self.sp.target && !self.sp.skip_test_defence
             && outcome != "started"
             && player_hit_reaction
                 .as_deref()
                 .is_some_and(|s| !s.is_empty())
         {
-            return Err("AttackState.execute: the target's defence test is not ported".into());
+            if !self.sp.live_player_attack_contacts {
+                return Err("AttackState.execute: the target's defence test is not ported".into());
+            }
+            self.sp.skip_test_defence=true;
+            let m=&self.character.moving;
+            self.sp.player_defense_contacts.push(ZombieAttackContact{position:[m.x,m.y,m.z],crawling:self.crawling,inactive:self.inactive,reaction:player_hit_reaction.unwrap_or_default()});
         }
         // setShootable(true)
         if self.sp.target && !self.crawling {
@@ -112,9 +130,12 @@ impl IsoZombie {
             .to_string();
         }
         if crate::java::equals_ignore_case(name, "AttackCollisionCheck") && self.sp.target {
-            return Err(
-                "AttackState.animEvent: AttackCollisionCheck (the bite) is not ported".into(),
-            );
+            if !self.sp.live_player_attack_contacts {
+                return Err("AttackState.animEvent: AttackCollisionCheck (the bite) is not ported".into());
+            }
+            let m=&self.character.moving;
+            let reaction=self.sp_variable_string(Some(ctx),"PlayerHitReaction",rd).unwrap_or_default();
+            self.sp.player_attack_contacts.push(ZombieAttackContact{position:[m.x,m.y,m.z],crawling:self.crawling,inactive:self.inactive,reaction});
         }
         if crate::java::equals_ignore_case(name, "EatBody") {
             return Err("AttackState.animEvent: EatBody is not ported".into());

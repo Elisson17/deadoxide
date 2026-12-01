@@ -5,3 +5,5 @@ pub mod clothing_item_reference;
 pub mod outfit;
 pub mod outfit_manager;
 pub mod outfit_rng;
+
+pub mod zombie_outfits;

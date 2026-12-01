@@ -1,6 +1,6 @@
-//! Native melee and floor-stomp combat bridge. The original actor is constructed
-//! lazily for a hit marker, and owns damage, stagger and death state. The
-//! marker population/renderer is still diagnostic, not a full zombie manager.
+//! Native single-player combat bridge. Live actors share the same health,
+//! movement and hit-reaction state as melee targets. Diagnostic traces
+//! retain lazy construction; the live population is still provisional.
 use super::DesktopPlayer;
 use std::rc::Rc;
 use zomboid_engine::{java::Random,zombie::{
@@ -11,7 +11,10 @@ use zomboid_engine::{java::Random,zombie::{
         iso_zombie_hit::{HitModifiers,HitWielder,HitWeapon,FloorHit},
         survivor_factory::SurvivorFactory,
         player_combat::{self,MeleeWeapon,MeleeCritFacts,ShoveOwner,ShoveTarget,ShoveDamageInput},
-        player_controller::{MeleeRequest,MeleeContact},
+        player_controller::{MeleeRequest,MeleeContact,PlayerHitReaction,PlayerHitReactionContactKind,PlayerFrameTime},
+        body_damage::{body_part::BodySandbox,body_update::{LiveWoundFacts,LiveWoundOutcome},
+            zombie_attack::{self,AttackSide,ZombieContactFacts,ZombieDefenseFacts,ZombieAttackFacts}},
+
         stats::CharacterStat,
     },
     core::{random::rand_abstract::RandAbstract,translator::Translator,
@@ -26,6 +29,16 @@ use zomboid_scene::{scene::{Scene,Mover},sim::Zombie};
 pub(super) struct DesktopCombat {
     world:Option<ZombieWorld>,
     actors:Vec<Option<IsoZombie>>,
+    live:bool,
+    suspended:std::collections::HashSet<usize>,
+    hours_survived:f64,
+    wound_effects:Option<LiveWoundOutcome>,
+    climate:Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    paths:Option<crate::desktop_zombie_paths::ResidentZombiePaths>,
+    sounds:zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::WorldSounds,
+    hearing:std::collections::HashMap<usize,zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::HearingState>,
+    hearing_math:Option<Random>,
+    outfits:Option<zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits>,
 }
 
 impl DesktopPlayer {
@@ -37,16 +50,26 @@ impl DesktopPlayer {
         let weapon=MeleeWeapon::from_item(scene.state.as_ref()?.world.scripts.items.get(item.script)?).ok()?;
         Some((i,item.id,item.actual_weight,inv.equipment().secondary()==Some(i),weapon))
     }
-    fn melee_targets(&self,scene:&Scene,zombies:&[Zombie],forward:[f32;2])->(ShoveOwner,Vec<ShoveTarget>){
+    pub(super) fn melee_targets(&self,scene:&Scene,zombies:&[Zombie],forward:[f32;2])->(ShoveOwner,Vec<ShoveTarget>){
         let pos=self.collision.position();
         let owner=ShoveOwner{position:[pos.x,pos.y,pos.z],forward};
         let targets=zombies.iter().enumerate().filter(|(_,z)|
             z.z==pos.z.floor() as i32&&(z.x-pos.x).abs()<=3.0&&(z.y-pos.y).abs()<=3.0
-        ).map(|(id,z)|ShoveTarget{
-            id,position:[z.x,z.y,z.z as f32],head:None,pelvis:None,standing:!z.combat_prone,
-            shootable:!z.combat_dead,dead:z.combat_dead,fake_dead:false,grapple_only:false,
-            lunging_at_owner:false,resident:scene.current_square(z.x,z.y,z.z as f32).is_some(),
-            blocked:!scene.ordinary_shove_path(pos,Mover{x:z.x,y:z.y,z:z.z as f32}),
+        ).map(|(id,z)|{
+            let actor=self.combat.actors.get(id).and_then(Option::as_ref).filter(|_|z.native_owned);
+            let standing=actor.map_or(!z.combat_prone,|a|!a.is_prone());
+            let head=actor.and_then(|a|{
+                let h=a.live_bone_world("Bip01_Head",0.0)?;
+                Some(if let Some(n)=a.live_bone_world("Bip01_HeadNub",0.0){std::array::from_fn(|i|(h[i]+n[i])*0.5)}
+                else {a.live_bone_world("Bip01_Head",0.075).unwrap_or(h)})
+            });
+            ShoveTarget{
+                id,position:[z.x,z.y,z.z as f32],head,pelvis:actor.and_then(|a|a.live_bone_world("Bip01_Pelvis",0.0)),standing,
+                prone_end:actor.filter(|_|!standing).and_then(|a|a.live_bone_world("Bip01_DressFrontNub",0.0).or_else(||a.live_bone_world("Bip01_DressFront02",0.2))),
+                shootable:!z.combat_dead&&(!z.native_owned||actor.is_some_and(|a|a.sp.shootable)&&!self.combat.suspended.contains(&id)),dead:z.combat_dead,fake_dead:false,grapple_only:false,
+                lunging_at_owner:actor.is_some_and(|a|a.sp.target&&a.current_state==Some(ZombieState::Lunge)),resident:scene.current_square(z.x,z.y,z.z as f32).is_some(),
+                blocked:!scene.ordinary_shove_path(pos,Mover{x:z.x,y:z.y,z:z.z as f32}),
+            }
         }).collect();
         (owner,targets)
     }
@@ -127,9 +150,215 @@ impl DesktopPlayer {
         if let Some(sp)=self.combat.world.as_mut().and_then(|w|w.sp.as_mut()){
             let pos=self.collision.position();
             sp.player.x=pos.x;sp.player.y=pos.y;sp.player.z=pos.z;sp.player.critical_hit=critical;
+            sp.player.health=if self.controller.player.is_dead(){0.0}else{self.controller.player.base.health};
             if let Some(st)=scene.state.as_ref(){sp.loaded_chunks=st.chunks.iter().map(|c|(c.wx,c.wy)).collect();}
         }
     }
+    /// The existing provisional spawn list is not the original population manager.
+    /// Admit resident actors once; never let a live actor run the marker AI as well.
+    pub(crate) fn init_live_zombies(&mut self,scene:&Scene,zombies:&mut[Zombie],clock:Option<&zomboid_scene::sim::GameClock>,save_dir:Option<&std::path::Path>)->Result<(),String>{
+        self.init_combat_world(scene)?;
+        let st=scene.state.as_ref().ok_or("missing native scene")?;
+        let days=(Self::inventory_clock(clock).get_world_age_hours()/24.0).max(0.0) as i32;
+        let world=self.combat.world.as_mut().ok_or("missing native world")?;
+        // Renderer has no weather shader. Core default fog quality is zero.
+        self.combat.climate=Some(crate::desktop_climate::init_desktop_climate(
+            &self.equipment_root,st,clock,self.assets.inventory_sandbox(),save_dir,"Apocalypse",0,false,&mut world.rand)?);
+        self.combat.paths=Some(crate::desktop_zombie_paths::ResidentZombiePaths::new(scene)?);
+        // Independent java.lang.Math.random stream, deterministic in this local run.
+        self.combat.hearing_math=Some(Random::new(0x48454152494e47));
+        let saved_outfits=save_dir.map(|d|d.join("z_outfits.bin")).filter(|p|p.is_file()).map(std::fs::read).transpose().map_err(|e|e.to_string())?;
+        let mut outfits=zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits::load(&self.equipment_root,&st.world.scripts,saved_outfits.as_deref(),&mut world.rand)?;
+        outfits.set_world_age_days(days as f32);
+        self.combat.outfits=Some(outfits);
+        let no_black=matches!(self.assets.inventory_sandbox().get("NoBlackClothes"),Some(Value::Boolean(true)));
+        self.combat.live=true;
+        self.combat.actors.resize_with(zombies.len(),||None);
+        for (id,z) in zombies.iter_mut().enumerate(){
+            z.native_owned=true;
+            z.pending_move=Some([0.0,0.0]);
+            if scene.current_square(z.x,z.y,z.z as f32).is_none(){continue;}
+            let mut actor=crate::desktop_zombies::prepare_live_actor_with_age(world,st,z,id,days)?;
+            crate::desktop_zombies::dress_live_actor(&mut actor,world,st,self.combat.outfits.as_mut().ok_or("missing live outfit manager")?,no_black)?;
+            actor.enable_live_player_attack_contacts();
+            actor.enable_live_pathfinding();
+            crate::desktop_zombies::sync_live_marker(&actor,z);
+            self.combat.actors[id]=Some(actor);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn fresh_world_clock(&self)->Result<zomboid_scene::sim::GameClock,String>{
+        let s=self.assets.inventory_sandbox();
+        let get=|n:&str|s.get_int(n).ok_or_else(||format!("missing sandbox {n}"));
+        Ok(zomboid_scene::sim::GameClock{
+            time:match get("StartTime")?{1=>7.0,3=>12.0,4=>14.0,5=>17.0,6=>21.0,7=>0.0,8=>2.0,9=>5.0,_=>9.0},
+            year:1993+get("StartYear")?-1,
+            month:u8::try_from(get("StartMonth")?-1).map_err(|e|e.to_string())?,
+            day:u8::try_from(get("StartDay")?-1).map_err(|e|e.to_string())?,
+            minutes_per_day:zomboid_content::sandbox::day_length_minutes(u8::try_from(get("DayLength")?).map_err(|e|e.to_string())?)
+                .ok_or("unsupported DayLength")? as f32,
+            effective_multiplier:1.6,nights_survived:0,
+        })
+    }
+
+    pub(crate) fn live_zombie_actors(&self)->impl Iterator<Item=(usize,&IsoZombie)>{
+        self.combat.actors.iter().enumerate().filter(move |_|self.combat.live)
+            .filter_map(|(i,a)|a.as_ref().map(|a|(i,a)))
+    }
+
+    pub(crate) fn zombie_renderers(&self,root:&std::path::Path)->Result<crate::desktop_zombies::ZombieRenderers,String>{
+        crate::desktop_zombies::ZombieRenderers::new(root,self.assets.clips.clone())
+    }
+
+    pub(super) fn target_has_target(&self,id:usize,diagnostic:bool)->bool{
+        if self.combat.live{self.combat.actors.get(id).and_then(Option::as_ref).is_some_and(|a|a.sp.target)}else{diagnostic}
+    }
+
+    // The admitted live worn items are clean glasses/nose accessories, with
+    // no scratch/bite coverage. Do not treat unknown armor as bare skin.
+    fn ordinary_wound_clothing(&self)->bool{
+        let inv=&self.controller.player.inventory;
+        inv.equipment().worn().iter().all(|w|inv.items().get(w.item).is_some_and(|i|
+            i.clothing().is_some_and(|c|c.bite_defense==0.0&&c.scratch_defense==0.0&&c.blood_level==0.0&&c.dirtiness==0.0)))
+    }
+
+    fn wound_facts(&self,time:PlayerFrameTime)->LiveWoundFacts{
+        let p=&self.controller.player;
+        let s=self.assets.inventory_sandbox();
+        let effects=self.combat.wound_effects;
+        LiveWoundFacts{multiplier:time.multiplier,thirty_fps_multiplier:time.thirty_fps_multiplier,
+            lock_fps:1.0/time.real_seconds,hours_survived:self.combat.hours_survived,
+            mortality:s.get_int("ZombieLore.Mortality").unwrap_or(5),
+            injury_severity:s.get_int("InjurySeverity").unwrap_or(2),
+            resilient:p.has_trait("Resilient"),prone_to_illness:p.has_trait("ProneToIllness"),
+            asleep:p.asleep,current_square:p.current_square.is_some(),
+            reduce_infection_power:effects.map_or(0.0,|o|o.reduce_infection_power),
+            pain_effect:effects.map_or(0.0,|o|o.pain_effect),..Default::default()}
+    }
+
+    pub(super) fn prepare_live_wounds(&mut self,time:PlayerFrameTime){
+        if !self.combat.live||self.controller.player.is_dead(){return;}
+        // GameTime.update: local player's survival hours accumulate by the
+        // actual game-day duration, independent of world age.
+        let minutes=30.0/time.delta_minutes_per_day;
+        self.combat.hours_survived+=(1.0/minutes/60.0*time.multiplier/2.0) as f64;
+        if self.ordinary_wound_clothing(){
+            self.controller.set_live_wound_facts(self.wound_facts(time));
+        }
+    }
+
+    pub(super) fn finish_live_wounds(&mut self){
+        if let Some(o)=self.controller.take_live_wound_outcome(){self.combat.wound_effects=Some(o);}
+    }
+
+    pub(super) fn apply_native_separation(&mut self,scene:&Scene,zombies:&mut[Zombie]){
+        if !self.combat.live{return;}
+        for (id,z) in zombies.iter_mut().enumerate(){
+            if !z.native_owned||!z.native_pushable||z.combat_dead{continue;}
+            let Some([dx,dy])=z.pending_move.take()else{continue;};
+            if dx==0.0&&dy==0.0{continue;}
+            let Some(actor)=self.combat.actors.get_mut(id).and_then(Option::as_mut)else{continue;};
+            let mut m=Mover{x:z.x,y:z.y,z:z.z as f32};
+            scene.move_character(&mut m,dx,dy);
+            if let Some(sq)=scene.current_square(m.x,m.y,m.z){
+                actor.place(m.x,m.y,m.z);
+                actor.sp.current=Some(sq);
+                crate::desktop_zombies::sync_live_marker(actor,z);
+            }
+        }
+    }
+
+    pub(super) fn finish_zombie_reaction_contacts(&mut self,zombies:&mut[Zombie]){
+        for c in self.controller.take_hit_reaction_contacts(){
+            let Some(actor)=self.combat.actors.get_mut(c.attacker).and_then(Option::as_mut)else{continue;};
+            if actor.is_dead(){continue;}
+            // PlayerHitReactionState.animEvent, targeting attackedBy.
+            match c.kind{
+                PlayerHitReactionContactKind::PushAwayZombie=>{actor.sp.hit_force=0.03;actor.sp.stagger_back=true;},
+                PlayerHitReactionContactKind::Defend=>actor.sp.hit_reaction="BiteDefended".into(),
+            }
+            if let Some(z)=zombies.get_mut(c.attacker){crate::desktop_zombies::sync_live_marker(actor,z);}
+        }
+    }
+
+    fn surrounding_attackers(&self,include_crawlers:bool)->i32{
+        let p=self.collision.position();
+        self.combat.actors.iter().flatten().filter(|a|{
+            let m=&a.character.moving;
+            a.sp.target&&!a.is_dead()&&matches!(a.current_state,Some(ZombieState::Attack|ZombieState::Lunge))
+                &&(include_crawlers||!a.crawling)&&m.z.floor()==p.z.floor()
+                &&(m.x-p.x).powi(2)+(m.y-p.y).powi(2)<0.80999994
+        }).count() as i32
+    }
+
+    fn receive_zombie_contact(&mut self,scene:&Scene,id:usize,c:zomboid_engine::zombie::ai::states::attack_state::ZombieAttackContact,defense:bool,time:PlayerFrameTime)->Result<(),String>{
+        let pos=self.collision.position();
+        let p=&self.controller.player;
+        let forward=p.base.forward_direction;
+        let side=zombie_attack::attack_side([pos.x,pos.y],[forward.x,forward.y],[c.position[0],c.position[1]]);
+        let behind={
+            let mut d=zomboid_engine::zombie::iso::vector2::Vector2::new(pos.x-c.position[0],pos.y-c.position[1]);
+            d.normalize();d.x*forward.x+d.y*forward.y>0.6
+        };
+        let skill=self.equipped_melee(scene).map_or(0,|(_,_,_,_,w)|p.perk_level(w.skill_perk()));
+        let attackers=self.surrounding_attackers(false);
+        let sb=self.assets.inventory_sandbox();
+        let strength=sb.get_int("ZombieLore.Strength").ok_or("missing ZombieLore.Strength")?;
+        let moodle=|m|p.moodles.get_moodle_level(m);
+        if defense{
+            let facts=ZombieDefenseFacts{side,crawling:c.crawling,surrounding_attackers:attackers,knife_death:false,
+                weapon_level:skill,fitness:p.perk_level("Fitness"),strength:p.perk_level("Strength"),
+                endurance:moodle(MoodleType::Endurance),heavy_load:moodle(MoodleType::HeavyLoad),
+                tired:moodle(MoodleType::Tired),drunk:moodle(MoodleType::Drunk),lore_strength:strength};
+            if zombie_attack::test_zombie_defense(&mut self.rng,facts)&&c.reaction=="Bite"{
+                self.controller.request_hit_reaction(id,PlayerHitReaction::BiteDefended,behind)?;
+            }
+            return Ok(());
+        }
+        if !self.ordinary_wound_clothing(){return Err("native zombie damage: unsupported clothing coverage".into());}
+        let facts=ZombieContactFacts{player_position:[pos.x,pos.y,pos.z],zombie_position:c.position,side,
+            crawling:c.crawling,player_dead:p.is_dead(),player_on_floor:p.on_floor,
+            attack_type_active:self.controller.melee_active(),aim_at_floor:self.controller.stomp_active(),
+            do_shove:self.controller.shove_active(),blocked:!scene.ordinary_shove_path(pos,Mover{x:c.position[0],y:c.position[1],z:c.position[2]})};
+        if !zombie_attack::attack_contact_admitted(&mut self.rng,facts){return Ok(());}
+        let reaction=match (c.reaction.as_str(),side){
+            ("Bite",AttackSide::Left)=>PlayerHitReaction::BiteRight,
+            ("Bite",AttackSide::Right)=>PlayerHitReaction::BiteLeft,
+            ("Bite",_)=>PlayerHitReaction::Bite,
+            ("CrawlerBite",AttackSide::Left)=>PlayerHitReaction::CrawlerBiteRight,
+            ("CrawlerBite",AttackSide::Right)=>PlayerHitReaction::CrawlerBiteLeft,
+            ("CrawlerBite",_)=>PlayerHitReaction::CrawlerBite,
+            _=>return Err(format!("unsupported zombie attack reaction {:?}",c.reaction)),
+        };
+        let drag_down_attackers=self.surrounding_attackers(matches!(sb.get("ZombieLore.ZombiesCrawlersDragDown"),Some(Value::Boolean(true))));
+        let facts=ZombieAttackFacts{side,weapon_level:skill,surrounding_attackers:attackers,drag_down_attackers,
+            lore_strength:strength,rear_vulnerability:sb.get_int("RearVulnerability").ok_or("missing RearVulnerability")?,
+            drag_down_enabled:matches!(sb.get("ZombieLore.ZombiesDragDown"),Some(Value::Boolean(true))),
+            thick_skinned:p.has_trait("ThickSkinned"),thin_skinned:p.has_trait("ThinSkinned"),
+            fast_healer:p.has_trait("FastHealer"),slow_healer:p.has_trait("SlowHealer"),crawling:c.crawling,inactive:c.inactive,
+            body_sandbox:BodySandbox{transmission:sb.get_int("ZombieLore.Transmission").ok_or("missing Transmission")?,
+                mortality:sb.get_int("ZombieLore.Mortality").ok_or("missing Mortality")?,
+                injury_severity:sb.get_int("InjurySeverity").ok_or("missing InjurySeverity")?},
+            ..Default::default()};
+        // The target's actual graph is admitted before mutating the body.
+        self.controller.request_hit_reaction(id,reaction,behind)?;
+        let wound=self.wound_facts(time);
+        let p=&mut self.controller.player;
+        let out=p.body_damage.apply_zombie_attack(&mut p.stats,&mut self.rng,facts)?;
+        let updated=p.body_damage.tick_live_wounds(&mut p.stats,&p.moodles,&mut self.rng,wound)?;
+        self.combat.wound_effects=Some(updated);
+        if let Some(actor)=self.combat.actors.get_mut(id).and_then(Option::as_mut){
+            actor.sp.attack_did_damage=out.attack_did_damage;
+            actor.sp.hit_dir=zomboid_engine::zombie::iso::vector2::Vector2::new(c.position[0]-pos.x,c.position[1]-pos.y);
+            actor.sp.hit_dir.normalize();
+        }
+        log::info!("native zombie {id} contact: {:?}, part={:?}, damage={}, health={}",out.kind,out.part,out.damage,p.body_damage.overall_body_health);
+        if updated.dead{p.base.health=0.0;}
+        if out.drag_down{self.controller.request_zombie_drag_down(id,behind)?;}
+        Ok(())
+    }
+
     /// IsoZombie.Hit / IsoGameCharacter.Hit: ordinary standing shove sets
     /// ignoreDamage and multiplies the range delta by 1.5. Use the same
     /// native actor and reaction graph as a weapon hit, including knockdown.
@@ -146,11 +375,13 @@ impl DesktopPlayer {
         if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
         // Diagnostic traces can replace a marker with a fresh Zombie at the
         // same index. Do not transfer the old actor's health/fall state.
-        if slot.is_none()||marker.combat_health.is_none(){*slot=Some(IsoZombie::new(world)?);}
+        if slot.is_none()||(!marker.native_owned&&marker.combat_health.is_none()){*slot=Some(IsoZombie::new(world)?);}
         let actor=slot.as_mut().ok_or("missing native shove actor")?;
-        actor.place(marker.x,marker.y,marker.z as f32);
-        actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
-        actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
+        if !marker.native_owned{
+            actor.place(marker.x,marker.y,marker.z as f32);
+            actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
+            actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
+        }
         if actor.current_state.is_none(){actor.tick_sp(world,st)?;}
         let p=&self.controller.player;
         let mods=HitModifiers{ignore_damage:true,mod_delta:player_combat::shove_range_delta(owner,self.shove_weapon,&target)*1.5,
@@ -158,7 +389,7 @@ impl DesktopPlayer {
                 strong:p.has_trait("Strong"),weak:p.has_trait("Weak"),weapon_level:0,both_hands:false,forward:(owner.forward[0],owner.forward[1])},..Default::default()};
         let damage=actor.hit_live_sp(world,st,&weapon,split,mods)?;
         marker.combat_health=Some(actor.character.health);
-        marker.combat_prone=actor.on_floor||actor.sp.knocked_down;
+        marker.combat_prone=if marker.native_owned{actor.is_prone()}else{actor.on_floor||actor.sp.knocked_down};
         marker.combat_dead=actor.is_dead();
         marker.combat_reacting=true;
         marker.pending_move=Some([0.0,0.0]);
@@ -189,11 +420,13 @@ impl DesktopPlayer {
             let world=self.combat.world.as_mut().ok_or("missing combat world")?;
             let slot=&mut self.combat.actors[hit.id];
             if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(hit.id+1) as i32;}
-            if slot.is_none()||marker.combat_health.is_none(){*slot=Some(IsoZombie::new(world)?);}
+            if slot.is_none()||(!marker.native_owned&&marker.combat_health.is_none()){*slot=Some(IsoZombie::new(world)?);}
             let actor=slot.as_mut().ok_or("missing native melee actor")?;
-            actor.place(marker.x,marker.y,marker.z as f32);
-            actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
-            actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
+            if !marker.native_owned{
+                actor.place(marker.x,marker.y,marker.z as f32);
+                actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
+                actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
+            }
             if actor.current_state.is_none(){actor.tick_sp(world,st)?;}
             let p=&mut self.controller.player;
             let moodle=|m|p.moodles.get_moodle_level(m);
@@ -217,7 +450,7 @@ impl DesktopPlayer {
             // the full named animation hit-reaction graph is not ported.
             let damage=actor.hit_live_sp(world,st,&weapon.hit,split,modifiers)?;
             marker.combat_health=Some(actor.character.health);
-            marker.combat_prone=actor.on_floor||actor.sp.knocked_down;
+            marker.combat_prone=if marker.native_owned{actor.is_prone()}else{actor.on_floor||actor.sp.knocked_down};
             marker.combat_dead=actor.is_dead();
             marker.combat_reacting=true;
             marker.pending_move=Some([0.0,0.0]);
@@ -231,23 +464,19 @@ impl DesktopPlayer {
     /// Evaluate the original animation's current skeleton, not invented floor offsets.
     fn stomp_bones(&mut self,id:usize)->Result<Option<[[f32;2];6]>,String>{
         let Some(actor)=self.combat.actors.get_mut(id).and_then(Option::as_mut) else{return Ok(None);};
-        if actor.is_dead()||!actor.on_floor||actor.current_state!=Some(ZombieState::OnGround){return Ok(None);}
-        let Some(anim)=actor.anim.as_ref()else{return Ok(None);};
-        let Some(player)=actor.sp.anim_player.as_mut()else{return Ok(None);};
-        player.set_counter_rotation_bone("Bip01");
-        let angle=player.get_rendered_angle();
-        let skin=self.assets.skinning();
-        let pose=player.update_standard_pose_from_clips(&self.assets.clips,anim.animator.tracks(),true)?;
+        if actor.is_dead()||!actor.is_prone(){return Ok(None);}
+        if !self.combat.live {
+            // The legacy oracle deliberately does not evaluate a visual pose.
+            // Its diagnostic fixture explicitly samples one for combat only.
+            let Some(anim)=actor.anim.as_ref()else{return Ok(None);};
+            let Some(player)=actor.sp.anim_player.as_mut()else{return Ok(None);};
+            player.set_counter_rotation_bone("Bip01");
+            player.update_standard_pose_from_clips(&self.assets.clips,anim.animator.tracks(),true)?;
+        }
         let mut bones=[[0.0;2];6];
-        let (sin,cos)=(angle as f64).sin_cos();
-        let pos=&actor.character.moving;
         for (i,name) in ["Bip01_Head","Bip01_Spine","Bip01_L_Calf","Bip01_R_Calf","Bip01_L_Foot","Bip01_R_Foot"].iter().enumerate(){
-            let index=*skin.bone_indices.get(name).ok_or_else(||format!("stomp bone missing: {name}"))? as usize;
-            let m=pose.model_transforms.get(index).ok_or("stomp pose bone missing")?;
-            // Model.vectorToWorldCoords: flip model X, rotate Y, swap Y/Z,
-            // scale the horizontal axes by 1.5, then add world position.
-            let x=-m.m03 as f64;let z=m.m23 as f64;
-            bones[i]=[pos.x+((x*cos-z*sin) as f32)*1.5,pos.y+((x*sin+z*cos) as f32)*1.5];
+            let Some(b)=actor.live_bone_world(name,0.0)else{return Ok(None);};
+            bones[i]=[b[0],b[1]];
         }
         Ok(Some(bones))
     }
@@ -259,8 +488,10 @@ impl DesktopPlayer {
         for t in &mut targets{
             if !t.standing {
                 if let Some(bones)=self.stomp_bones(t.id)? {
-                    t.head=Some([bones[0][0],bones[0][1],t.position[2]]);
-                    t.pelvis=Some([bones[1][0],bones[1][1],t.position[2]]);
+                    if !self.combat.live {
+                        t.head=Some([bones[0][0],bones[0][1],t.position[2]]);
+                        t.pelvis=Some([bones[1][0],bones[1][1],t.position[2]]);
+                    }
                 }else{t.shootable=false;}
             }
         }
@@ -325,6 +556,11 @@ impl DesktopPlayer {
         let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
         p.controller.player.base.set_forward_iso_direction(dir)?;
         let mut targets=[Zombie::new(spawn.x+aim.x*0.95,spawn.y+aim.y*0.95,0,0.0)];
+        // Exercise the same actor ownership, outfit initialization, native
+        // pose evaluation and per-tick combat as the normal desktop game.
+        p.init_live_zombies(scene,&mut targets,clock,None)?;
+        p.combat.climate=None; // controlled fixture, no unrelated visual spotting
+        p.tick_with_combat(scene,[false;4],false,false,false,None,false,false,clock,&mut targets,|_,_|{})?;
         let (_,native_id,_,_,_)=p.equipped_melee(scene).ok_or("hammer not equipped")?;
         p.resolve_melee_contact(scene,&mut targets,MeleeContact{item:handle,native_id,critical:true,reaction:"HeadLeft"})?;
         for _ in 0..180{
@@ -332,7 +568,19 @@ impl DesktopPlayer {
             if p.combat.actors[0].as_ref().is_some_and(|a|a.current_state==Some(ZombieState::OnGround)&&!a.is_dead()){break;}
             p.tick_with_combat(scene,[false;4],false,false,false,None,false,false,clock,&mut targets,|_,_|{})?;
         }
+        if p.combat.suspended.contains(&0) {return Err("live fixture zombie suspended before stomp".into());}
         let bones=p.stomp_bones(0)?.ok_or("critical hammer fixture did not yield a living grounded actor")?;
+        let actor=p.combat.actors[0].as_ref().ok_or("missing live zombie")?;
+        let outfit=actor.sp.live_outfit.as_ref().ok_or("missing live outfit")?;
+        assert!(!outfit.garments.is_empty(),"ordinary zombie must have clothing");
+        // Check the same actual resolved visuals the live renderer consumes.
+        let mut loader=crate::zombie_outfit_visual::ZombieOutfitVisualLoader::new(root)?;
+        let items=outfit.garments.iter().map(|g|g.visual.clone()).collect::<Vec<_>>();
+        let skin_name=actor.character.human_visual.skin_texture_name.as_deref().ok_or("missing skin")?;
+        let dressed=loader.load(actor.character.female,skin_name,&items,p.assets.skinning())?;
+        let (naked,_,_)=crate::character_renderer::load_body_texture(root,skin_name)?;
+        assert!(dressed.rgba!=naked||!dressed.equipment.is_empty(),"live outfit must visibly change the body");
+        println!("LIVE OUTFIT {} garments={} meshes={} omitted={:?}",outfit.name,items.len(),dressed.equipment.len(),dressed.omitted);
         // Position the fixture through the same collision resolver at an
         // actual spine sample. This is setup, not a substitute for stomp motion.
         let dest=[bones[1][0]-aim.x*0.22,bones[1][1]-aim.y*0.22];
@@ -351,6 +599,7 @@ impl DesktopPlayer {
         for tick in 0..150{
             targets[0].pending_move=Some([0.0,0.0]);
             p.tick_with_combat(scene,[false;4],false,false,false,None,tick==0,false,clock,&mut targets,|_,_|{})?;
+            if p.combat.suspended.contains(&0){return Err(format!("live fixture zombie suspended at stomp tick {tick}"));}
             if p.controller.stomp_active(){clips.extend(p.controller.active_root_animations());}
             reaction|=p.combat.actors[0].as_ref().is_some_and(|a|a.current_state==Some(ZombieState::FloorHitReaction));
             if targets[0].combat_health.is_some_and(|h|h<before)&&!p.controller.stomp_active()&&(reaction||targets[0].combat_dead){break;}
@@ -363,19 +612,132 @@ impl DesktopPlayer {
         Ok(())
     }
 
-    pub(super) fn tick_combat_reactions(&mut self,scene:&Scene,zombies:&mut[Zombie])->Result<(),String>{
+    pub(super) fn add_player_footstep(&mut self,event:&zomboid_engine::zombie::characters::player_controller::PlayerFootstep){
+        if self.combat.live {
+            if let Some(world)=self.combat.world.as_ref(){self.combat.sounds.add_footstep(event,world.lore.hearing);}
+        }
+    }
+
+    pub(super) fn tick_combat_reactions(&mut self,scene:&Scene,zombies:&mut[Zombie],clock:Option<&zomboid_scene::sim::GameClock>)->Result<(),String>{
         self.sync_combat_world(scene,false);
+        let time=Self::frame_time(&self.assets,clock)?;
         let Some(world)=self.combat.world.as_mut()else{return Ok(());};
         let st=scene.state.as_ref().ok_or("no native combat scene")?;
-        for (id,(slot,marker)) in self.combat.actors.iter_mut().zip(zombies).enumerate(){
-            if !marker.combat_reacting{continue;}
+        world.multiplier=time.multiplier;
+        let p=&self.controller.player;
+        let no_black=matches!(self.assets.inventory_sandbox().get("NoBlackClothes"),Some(Value::Boolean(true)));
+        let days=(Self::inventory_clock(clock).get_world_age_hours()/24.0).max(0.0) as i32;
+        let pos=self.collision.position();
+        let ps=scene.current_square(pos.x,pos.y,pos.z);
+        let exterior=ps.and_then(|sq|scene.player_terrain(sq)).is_some_and(|t|t.outside);
+        let climate=self.combat.climate.as_mut().map(|c|{
+            let sight=if let Some(clock)=clock{crate::desktop_climate::tick_desktop_climate(c,clock,&mut world.rand)}else{c.sight()};
+            (sight,crate::desktop_climate::exterior_light_proxy(c,exterior))
+        });
+        if let Some((c,_))=climate{world.raining=c.rain>0.0;}
+        self.combat.sounds.update();
+        if let Some(paths)=self.combat.paths.as_mut(){paths.service(scene,&mut self.combat.actors)?;}
+        let mut seen=false;
+        let mut could_seen=false;
+        let mut contacts=Vec::new();
+        let mut defenses=Vec::new();
+        for (id,(slot,marker)) in self.combat.actors.iter_mut().zip(zombies.iter_mut()).enumerate(){
+            if !self.combat.live&&!marker.combat_reacting{continue;}
+            if self.combat.live{
+                marker.pending_move=Some([0.0,0.0]);
+                if self.combat.suspended.contains(&id){continue;}
+                if slot.is_none()&&scene.current_square(marker.x,marker.y,marker.z as f32).is_some(){
+                    let mut a=crate::desktop_zombies::prepare_live_actor_with_age(world,st,marker,id,days)?;
+                    let outfits=self.combat.outfits.as_mut().ok_or("missing live outfit manager")?;
+                    outfits.set_world_age_days(days as f32);
+                    crate::desktop_zombies::dress_live_actor(&mut a,world,st,outfits,no_black)?;
+                    a.enable_live_player_attack_contacts();
+                    a.enable_live_pathfinding();
+                    *slot=Some(a);
+                }
+                let Some(actor)=slot.as_mut()else{continue;};
+                if scene.current_square(marker.x,marker.y,marker.z as f32).is_none(){continue;}
+                // Existing LOS is geometric, not the native LightingJNI couldSee
+                // buffer. Only use the explicitly bounded exterior-light proxy.
+                // Interior light, vehicles and stealth XP remain pending.
+                actor.sp.live_player_forward=Some([p.base.forward_direction.x,p.base.forward_direction.y]);
+                actor.sp.can_see_target=false;
+                if let (Some((light,Some(rgb))),Some((px,py,pz)))=(climate,ps){
+                    use zomboid_engine::zombie::characters::iso_zombie::iso_zombie_spot::SpotFacts;
+                    use zomboid_engine::zombie::iso::{iso_grid_square::GetSquare,sprite_details::iso_flag_type::IsoFlagType};
+                    let zx=marker.x.floor() as i32;let zy=marker.y.floor() as i32;
+                    let clear=marker.z==pz&&scene.line_clear((px,py),(zx,zy),pz)&&scene.line_clear((zx,zy),(px,py),pz);
+                    let look=actor.look_vector();
+                    let facts=SpotFacts{player_position:[pos.x,pos.y,pos.z],zombie_look:[look.x,look.y],player_light_rgb:rgb,
+                        target_light_level:Some(rgb.into_iter().fold(0.0f32,f32::max)),daylight:light.daylight,ambient:light.ambient,
+                        rain:light.rain,fog:light.fog,view_dist:light.view_dist,view_dist_max:light.view_dist_max,lore_sight:world.lore.sight,
+                        worn_vision_modifier:1.0,movement_length:p.movement_last_frame.get_length(),running:p.running||p.sprinting,
+                        sneaking:p.sneaking,aiming:p.aiming,sneak_level:p.perk_level("Sneak"),
+                        inconspicuous:p.has_trait("Inconspicuous"),conspicuous:p.has_trait("Conspicuous"),
+                        shelter_modifier:crate::desktop_zombies::sneak_shelter(st,(px,py,pz),(zx,zy,marker.z)),
+                        vision_blocked:!clear,player_dead:p.is_dead(),player_ghost:false,
+                        zombie_smoke:st.get_grid_square(zx,zy,marker.z).is_some_and(|s|s.has(IsoFlagType::smoke)),
+                        player_seen_this_frame:seen,player_could_be_seen_this_frame:could_seen,player_just_moved:p.just_moved,
+                        zombie_square_can_see:clear,zombie_square_could_see:clear,realworld_seconds:time.real_seconds,multiplier:time.multiplier};
+                    let outcome=actor.spot_player(&mut world.rand,facts)?;
+                    seen=outcome.seen;could_seen=outcome.could_seen;
+                    if outcome.targeted{
+                        actor.record_live_path_observation(facts.player_position);
+                        if actor.allow_repath_delay<=0.0&&actor.current_state!=Some(ZombieState::Lunge){
+                            if let Err(e)=actor.request_live_player_path(world,st,facts.player_position){
+                                log::warn!("native zombie {id} path admission: {e}");
+                                self.combat.suspended.insert(id);
+                                marker.native_pushable=false;
+                                continue;
+                            }
+                            let _spot_sound=world.rand.next(5);
+                            actor.allow_repath_delay=480.0;
+                        }
+                    }
+                }
+                if actor.sp.died_body{crate::desktop_zombies::sync_live_marker(actor,marker);continue;}
+                if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
+                let hearing=self.combat.hearing.entry(id).or_default();
+                let sounds=&self.combat.sounds;
+                let math=self.combat.hearing_math.as_mut().ok_or("missing hearing RNG")?;
+                let (rain,fog)=climate.map(|(c,_)|(c.rain,c.fog)).unwrap_or_default();
+                let result=actor.tick_live_visual_sp_with_hearing(world,st,1.0,|actor,world,squares|{
+                    use zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::{HearingFacts,SoundRoom};
+                    let m=&actor.character.moving;
+                    let f=actor.character.forward_direction;
+                    let facts=HearingFacts{position:[m.x,m.y,m.z],forward:[f.x,f.y],hearing:actor.hearing,
+                        lore_hearing:world.lore.hearing,worn_hearing_multiplier:1.0,rain,fog,
+                        thirty_fps_multiplier:world.thirty_fps_multiplier(),time_since_seen_flesh:actor.time_since_seen_flesh,
+                        time_since_respond_to_sound:actor.time_since_respond_to_sound,has_square:actor.sp.current.is_some(),
+                        ordinary_active:!actor.is_dead()&&!actor.crawling,
+                        moving_path:matches!(actor.current_state,Some(ZombieState::PathFind|ZombieState::WalkToward)),
+                        path_goal:actor.path.goal,path_target:[actor.path.target_x,actor.path.target_y,actor.path.target_z]};
+                    let out=hearing.respond(sounds,&mut world.rand,facts,
+                        |[x,y,z]|squares.get_grid_square(x,y,z).map(|sq|sq.room.map_or(SoundRoom::Outdoor,SoundRoom::Room)),
+                        |[x,y,z],[tx,ty,tz]|z==tz&&scene.line_clear((x,y),(tx,ty),z),||math.next_double());
+                    actor.apply_live_hearing_result(world,squares,&out)
+                });
+                if let Err(e)=result{
+                    // Do not retry a partially executed state or replace it
+                    // with marker AI. The actor is explicitly suspended.
+                    log::warn!("native zombie {id} suspended: {e}");
+                    self.combat.suspended.insert(id);
+                    marker.native_pushable=false;
+                    continue;
+                }
+                crate::desktop_zombies::sync_live_marker(actor,marker);
+                marker.native_pushable=!actor.is_prone()&&!matches!(actor.current_state,Some(ZombieState::Attack|ZombieState::FaceTarget));
+                defenses.extend(actor.take_player_defense_contacts().into_iter().map(|c|(id,c)));
+                contacts.extend(actor.take_player_attack_contacts().into_iter().map(|c|(id,c)));
+                continue;
+            }
             let Some(actor)=slot.as_mut()else{continue;};
             if scene.current_square(marker.x,marker.y,marker.z as f32).is_none(){continue;}
             if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
             actor.tick_sp(world,st)?;
             marker.combat_health=Some(actor.character.health);
             marker.combat_dead=actor.is_dead();
-            marker.combat_prone=actor.on_floor||actor.sp.knocked_down;
+            marker.combat_prone=if marker.native_owned{actor.is_prone()}else{actor.on_floor||actor.sp.knocked_down};
             marker.x=actor.character.moving.x;marker.y=actor.character.moving.y;
             marker.heading=actor.character.forward_direction.y.atan2(actor.character.forward_direction.x);
             marker.combat_reacting=if marker.combat_dead{!actor.sp.died_body}else{marker.combat_prone||matches!(actor.current_state,Some(ZombieState::StaggerBack|ZombieState::FallDown|ZombieState::GetUp|ZombieState::OnGround|ZombieState::FloorHitReaction))};
@@ -383,6 +745,138 @@ impl DesktopPlayer {
             // native stagger completes (the harness skips reacting actors).
             marker.stagger_delay=if actor.current_state==Some(ZombieState::StaggerBack){actor.character.moving.state_event_delay_timer.max(0.0)}else{0.0};
         }
+        for (defense,events) in [(true,defenses),(false,contacts)] {
+            for (id,c) in events{
+                if self.combat.suspended.contains(&id){continue;}
+                if let Err(e)=self.receive_zombie_contact(scene,id,c,defense,time){
+                    log::warn!("native zombie {id} contact outside supported slice: {e}");
+                    self.combat.suspended.insert(id);
+                    if let Some(z)=zombies.get_mut(id){z.native_pushable=false;}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use zomboid_scene::sim::Player;
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
+    fn real_live_zombie_outfit_and_stomp()->Result<(),String>{
+        use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
+        let _=env_logger::builder().is_test(true).filter_level(log::LevelFilter::Info).try_init();
+        let root=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let scene=zomboid_scene::scene::load_streaming(&root,None,8282.5,11670.5,2,false).map_err(|e|e.to_string())?;
+        DesktopPlayer::trace_stomp(&root,&scene,Player{x:8282.5,y:11670.5,z:0},IsoDirections::W,None)
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 and GPU"]
+    fn real_live_zombie_outfit_render()->Result<(),String>{
+        let _=env_logger::builder().is_test(true).filter_level(log::LevelFilter::Info).try_init();
+        let root=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let scene=zomboid_scene::scene::load_streaming(&root,None,8282.5,11670.5,2,false).map_err(|e|e.to_string())?;
+        let mut p=DesktopPlayer::new(&root,&scene,Player{x:8282.5,y:11670.5,z:0},None)?;
+        let mut zombies=Vec::new();
+        for dy in [-2.0f32,-0.8,0.8,2.0] {
+            for dx in [-1.4f32,1.4] {
+                let (x,y)=(8282.5+dx,11670.5+dy);
+                if scene.current_square(x,y,0.0).is_some() {
+                    zombies.push(Zombie::new(x,y,0,0.0));
+                }
+            }
+        }
+        assert!(zombies.len()>=4);
+        p.init_live_zombies(&scene,&mut zombies,None,None)?;
+        p.combat.climate=None;
+        p.tick_with_combat(&scene,[false;4],false,false,false,None,false,false,None,&mut zombies,|_,_|{})?;
+        let mut loader=crate::zombie_outfit_visual::ZombieOutfitVisualLoader::new(&root)?;
+        for (id,a) in p.live_zombie_actors() {
+            let o=a.sp.live_outfit.as_ref().ok_or("no outfit")?;
+            let name=a.character.human_visual.skin_texture_name.as_deref().ok_or("no skin")?;
+            let items=o.garments.iter().map(|g|g.visual.clone()).collect::<Vec<_>>();
+            let visual=loader.load(a.character.female,name,&items,p.assets.skinning())?;
+            let (naked,_,_)=crate::character_renderer::load_body_texture(&root,name)?;
+            assert!(visual.rgba!=naked||!visual.equipment.is_empty(),"naked zombie {id}");
+            println!("OUTFIT {id}: {} garments={} meshes={} omitted={:?}",o.name,items.len(),visual.equipment.len(),visual.omitted);
+        }
+        let center=zomboid_scene::scene::iso(8282.5,11670.5,0);
+        let cam=crate::Camera{center:[center[0],center[1]-48.0],zoom:1.6,max_level:(0-scene.min_level) as usize,ambient:1.0};
+        let output=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/live-zombie-outfits.png");
+        crate::screenshot(&root,&scene,cam,(1280,720),None,Some(&mut p),false,Vec::new(),&output.to_string_lossy(),true).map_err(|e|format!("outfit screenshot: {e:#}"))
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
+    fn real_live_zombie_hears_player_footsteps() -> Result<(),String> {
+        let _=env_logger::builder().is_test(true).filter_level(log::LevelFilter::Info).try_init();
+        let root=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let scene=zomboid_scene::scene::load_streaming(&root,None,8282.5,11670.5,2,false).map_err(|e|e.to_string())?;
+        let mut p=DesktopPlayer::new(&root,&scene,Player{x:8282.5,y:11670.5,z:0},None)?;
+        let mut clock=p.fresh_world_clock()?;
+        let mut zombies=[Zombie::new(8280.5,11670.5,0,std::f32::consts::PI)];
+        p.init_live_zombies(&scene,&mut zombies,Some(&clock),None)?;
+        // Isolate hearing from the visual admission path, which has its own
+        // real-map pursuit regression. Footsteps still come from actual tracks.
+        p.combat.climate=None;
+        let mut emitted=false;
+        for tick in 0..180 {
+            let keys=if (tick/15)%2==0{[true,false,false,false]}else{[false,false,true,false]};
+            clock.advance(false);
+            p.tick_with_combat(&scene,keys,true,false,false,None,false,false,Some(&clock),&mut zombies,|_,_|{})?;
+            let a=p.combat.actors[0].as_ref().ok_or("missing native actor")?;
+            assert!(!p.combat.suspended.contains(&0),"hearing suspended at tick {tick}");
+            assert!(!a.sp.target,"hearing must not manufacture a visual target");
+            emitted|=!p.combat.sounds.sounds().is_empty();
+            if a.sp.last_heard_sound.is_some() {
+                assert!(emitted);
+                assert_eq!(a.path.goal,zomboid_engine::zombie::pathfind::path_find_behavior2::Goal::Sound);
+                return Ok(());
+            }
+        }
+        Err(format!("no admitted sound path after real footstep events (emitted={emitted})"))
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 (PZ_ROOT)"]
+    fn real_live_zombie_spots_pursues_and_wounds_player() -> Result<(),String> {
+        let _=env_logger::builder().is_test(true).filter_level(log::LevelFilter::Info).try_init();
+        let root=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let scene=zomboid_scene::scene::load_streaming(&root,None,8282.5,11670.5,2,false).map_err(|e|e.to_string())?;
+        let spawn=Player{x:8282.5,y:11670.5,z:0};
+        let mut p=DesktopPlayer::new(&root,&scene,spawn,None)?;
+        let mut clock=p.fresh_world_clock()?;
+        let mut zombies=[Zombie::new(8280.5,11670.5,0,0.)];
+        let start=zombies[0].x;
+        assert!(scene.player_terrain((8282,11670,0)).is_some_and(|t|t.outside),"fixture must be outside");
+        assert!(scene.line_clear((8280,11670),(8282,11670),0),"fixture must have line of sight");
+        p.init_live_zombies(&scene,&mut zombies,Some(&clock),None)?;
+        let mut seen=false;
+        let mut moving=false;
+        let mut reaction=false;
+        let mut wounded=false;
+        let mut states=std::collections::BTreeSet::new();
+        for tick in 0..900 {
+            clock.advance(false);
+            p.tick_with_combat(&scene,[false;4],false,false,false,None,false,false,Some(&clock),&mut zombies,|_,_|{})?;
+            let a=p.combat.actors[0].as_ref().ok_or("missing live actor")?;
+            assert!(!p.combat.suspended.contains(&0),"native actor suspended at {tick}, state={:?}, pos=({},{})",a.current_state,zombies[0].x,zombies[0].y);
+            assert_eq!(zombies[0].x,a.character.moving.x);
+            assert_eq!(zombies[0].y,a.character.moving.y);
+            assert_eq!(zombies[0].combat_health,Some(a.character.health));
+            seen|=a.sp.target;
+            moving|=(zombies[0].x-start).abs()>0.25;
+            states.insert(format!("{:?}",a.current_state));
+            reaction|=p.controller.hit_reaction_active();
+            wounded|=p.controller.player.body_damage.body_parts.iter().any(|b|b.bitten||b.scratched||b.cut);
+            if seen&&moving&&reaction&&wounded {break;}
+        }
+        println!("LIVE ZOMBIE seen={seen} moving={moving} reaction={reaction} wounded={wounded} states={states:?}, pos=({},{})",zombies[0].x,zombies[0].y);
+        assert!(seen&&moving&&reaction&&wounded,"live pursuit/contact/wound incomplete");
         Ok(())
     }
 }

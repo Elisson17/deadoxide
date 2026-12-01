@@ -69,7 +69,7 @@ impl PlayerLocomotionAssets {
         let animation_set = sets.get_animation_set_rc(fs, "player", false)?;
         let (clips, _) = AnimationClips::load_with_keyframes(fs, "Human")?;
         let (motion_scale, rotation_scale) = advanced_animator::load_defaults(fs)?;
-        for name in ["idle", "movement", "run", "sprint", "aim", "strafe", "aim-strafe", "aim-sneak", "climbfence", "climbwall", "climbrope", "climbdownrope", "openwindow", "closewindow", "climbwindow", "smashwindow", "actions", "slowidleblend", "bumped", "bumped-bump", "collide", "getup", "falling", "knockeddown", "onground"] {
+        for name in ["idle", "movement", "run", "sprint", "aim", "strafe", "aim-strafe", "aim-sneak", "climbfence", "climbwall", "climbrope", "climbdownrope", "openwindow", "closewindow", "climbwindow", "smashwindow", "actions", "slowidleblend", "bumped", "bumped-bump", "collide", "getup", "falling", "knockeddown", "onground", "hitreaction", "hitreaction-bite", "hitreaction-bitegeneric", "hitreaction-crawlerbite", "hitreaction-enddeath", "falldown"] {
             if !action_group.state_lookup.contains_key(name) || !animation_set.contains_state(name) {
                 return Err(format!("missing player action/animation state {name}"));
             }
@@ -173,20 +173,22 @@ enum AiState {
     CollideWall,
     GetUp,
     Falling,
+    FallDown,
     KnockedDown,
     OnGround,
+    HitReaction,
 }
 
 impl AiState {
     fn ignores_movement(self) -> bool {
-        matches!(self, Self::ClimbFence | Self::ClimbWall | Self::ClimbRope | Self::ClimbDownRope | Self::OpenWindow | Self::CloseWindow | Self::ClimbWindow | Self::SmashWindow | Self::CollideWall | Self::GetUp | Self::KnockedDown | Self::OnGround)
+        matches!(self, Self::ClimbFence | Self::ClimbWall | Self::ClimbRope | Self::ClimbDownRope | Self::OpenWindow | Self::CloseWindow | Self::ClimbWindow | Self::SmashWindow | Self::CollideWall | Self::GetUp | Self::FallDown | Self::KnockedDown | Self::OnGround | Self::HitReaction)
     }
     fn is_rope(self)->bool { matches!(self,Self::ClimbRope|Self::ClimbDownRope) }
     fn is_window(self) -> bool {
         matches!(self, Self::OpenWindow | Self::CloseWindow | Self::ClimbWindow | Self::SmashWindow)
     }
     fn is_collision_reaction(self)->bool {
-        matches!(self,Self::Bumped|Self::CollideWall|Self::GetUp|Self::Falling|Self::KnockedDown|Self::OnGround)
+        matches!(self,Self::Bumped|Self::CollideWall|Self::GetUp|Self::Falling|Self::FallDown|Self::KnockedDown|Self::OnGround)
     }
 }
 
@@ -211,8 +213,10 @@ fn ai_state_for(root: &str) -> Result<AiState, String> {
         "collide" => Ok(AiState::CollideWall),
         "getup" => Ok(AiState::GetUp),
         "falling" => Ok(AiState::Falling),
+        "falldown" => Ok(AiState::FallDown),
         "knockeddown" => Ok(AiState::KnockedDown),
         "onground" => Ok(AiState::OnGround),
+        "hitreaction" | "hitreaction-bite" | "hitreaction-bitegeneric" | "hitreaction-crawlerbite" | "hitreaction-enddeath" => Ok(AiState::HitReaction),
         _ => Err(not_ported(&format!("player AI state {root}"))),
     }
 }
@@ -470,7 +474,28 @@ struct MeleeAttack {
 }
 #[derive(Clone,Copy,Debug)]
 struct StompAttack {target:usize,initiate:bool,anim:bool,attacked:bool}
+/// The original AttackState reaction variable, including crawler side variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerHitReaction { Bite, BiteLeft, BiteRight, BiteDefended, CrawlerBite, CrawlerBiteLeft, CrawlerBiteRight, EndDeath }
+impl PlayerHitReaction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bite=>"Bite", Self::BiteLeft=>"BiteLEFT", Self::BiteRight=>"BiteRIGHT",
+            Self::BiteDefended=>"BiteDefended", Self::CrawlerBite=>"CrawlerBite",
+            Self::CrawlerBiteLeft=>"CrawlerBiteLEFT", Self::CrawlerBiteRight=>"CrawlerBiteRIGHT", Self::EndDeath=>"EndDeath",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerHitReactionContactKind { PushAwayZombie, Defend }
+/// Captures the actual attackedBy actor identity at the animation event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerHitReactionContact { pub attacker: usize, pub kind: PlayerHitReactionContactKind }
+#[derive(Clone, Copy, Debug)]
+struct HitReactionRequest { attacker:usize, reaction:PlayerHitReaction, from_behind:bool }
 struct AnimState {
+    hit_reaction:Option<HitReactionRequest>,
+    hit_reaction_contacts:Vec<PlayerHitReactionContact>,
     stomp_request:Option<usize>,
     stomp:Option<StompAttack>,
     stomp_contacts:Vec<usize>,
@@ -538,12 +563,15 @@ struct AnimState {
     was_knocked_down:bool,
     reanimate_timer:f32,
     death_from_fall:bool,
+    death_drag_down:bool,
+    playing_death_sound:bool,
     ground_anim_end:Option<bool>,
 }
 
 impl Default for AnimState {
     fn default() -> Self {
         Self {
+            hit_reaction:None,hit_reaction_contacts:Vec::new(),
             stomp_request:None,stomp:None,stomp_contacts:Vec::new(),
             shove:None, shove_candidate:None, shove_contacts:Vec::new(), melee_delay:0.0,
             melee_request:None,melee_attack:None,melee_contacts:Vec::new(),
@@ -561,7 +589,7 @@ impl Default for AnimState {
             last_collide_time:0.0,get_up_walk:None,get_up_quick:None,
             fall_damage:FallDamage::default(),last_landing:None,land_anim_finished:None,
             get_up_from_fall:None,knocked_down:false,was_knocked_down:false,reanimate_timer:0.0,
-            death_from_fall:false,ground_anim_end:None,
+            death_from_fall:false,death_drag_down:false,playing_death_sound:false,ground_anim_end:None,
         }
     }
 }
@@ -627,6 +655,11 @@ impl AnimState {
             self.land_anim_finished=None;
             self.fall_damage.reset();
         }
+        if self.ai==AiState::FallDown {
+            // PlayerFallDownState.exit.
+            player.ignore_movement=false;
+            player.on_floor=true;
+        }
         if self.ai==AiState::KnockedDown {
             player.ignore_movement=false;
             player.block_movement=false;
@@ -655,6 +688,12 @@ impl AnimState {
             player.block_movement=false;
         }
         if self.ai==AiState::Stomp {self.stomp=None;}
+        if self.ai==AiState::HitReaction {
+            // PlayerHitReactionState.exit. All four graph roots are the same
+            // Java State singleton; change_ai returns early between them.
+            player.ignore_movement=false;
+            self.hit_reaction=None;
+        }
         self.ai = ai;
         if ai == AiState::Idle {
             player.aiming = false;
@@ -672,6 +711,20 @@ impl AnimState {
             self.snapshot_ai_params(player, ai);
         }
         match ai {
+            AiState::HitReaction=>{
+                // PlayerHitReactionState.enter: forceStop first action,
+                // ignoreMovement=true, setIsAiming(false). The desktop owns
+                // Lua action rollback; clear the controller's action binding.
+                player.aiming=false;
+                self.inventory_action=None;
+                player.timed_action_active=false;
+                self.melee_attack=None;
+                self.melee_request=None;
+                self.shove=None;
+                self.shove_candidate=None;
+                self.stomp=None;
+                self.stomp_request=None;
+            }
             AiState::Stomp=>{if let Some(a)=self.stomp.as_mut(){a.initiate=false;}}
             AiState::Shove=>{
                 // SwipeStatePlayer.enter consumes initiateAttack.
@@ -690,6 +743,11 @@ impl AnimState {
                 // PlayerFallingState does not set ignoreMovement.
                 self.land_anim_finished=None;
             }
+            AiState::FallDown=>{
+                // PlayerFallDownState.enter: clear knockedDown; Kill(null) in local SP.
+                self.knocked_down=false;
+                if player.is_dead(){player.base.health=0.0;player.body_damage.overall_body_health=0.0;}
+            }
             AiState::KnockedDown=>{player.block_movement=true;}
             AiState::OnGround=>{player.block_movement=true;self.ground_anim_end=Some(false);}
             AiState::GetUp=>{
@@ -706,7 +764,7 @@ impl AnimState {
 
     fn snapshot_ai_params(&mut self, player: &LocalPlayer, ai: AiState) {
         match ai {
-            AiState::Idle | AiState::ClimbFence | AiState::ClimbWall | AiState::ClimbRope | AiState::ClimbDownRope | AiState::OpenWindow | AiState::CloseWindow | AiState::ClimbWindow | AiState::SmashWindow | AiState::Shove | AiState::Stomp | AiState::WindowAux | AiState::SlowIdleBlend | AiState::Bumped | AiState::CollideWall | AiState::GetUp | AiState::Falling | AiState::KnockedDown | AiState::OnGround => {}
+            AiState::Idle | AiState::ClimbFence | AiState::ClimbWall | AiState::ClimbRope | AiState::ClimbDownRope | AiState::OpenWindow | AiState::CloseWindow | AiState::ClimbWindow | AiState::SmashWindow | AiState::Shove | AiState::Stomp | AiState::WindowAux | AiState::SlowIdleBlend | AiState::Bumped | AiState::CollideWall | AiState::GetUp | AiState::Falling | AiState::FallDown | AiState::KnockedDown | AiState::OnGround | AiState::HitReaction => {}
             AiState::Movement => {
                 self.state_run = player.is_running();
                 self.state_sprint = player.is_sprinting();
@@ -791,6 +849,7 @@ impl AnimState {
             "playervoicesound" if self.ai.is_collision_reaction() => (SlotValue::Bool(self.collision_voice?),false),
             "getupwalk" => (SlotValue::Bool(self.get_up_walk?),false),
             "getupquick" => (SlotValue::Bool(self.get_up_quick?),false),
+            "bclient" => (SlotValue::Bool(false),true),
             "onbed" | "sittingonfurniture" | "sitonground" => (SlotValue::Bool(false),true),
             "climbfencestarted" if self.ai==AiState::ClimbWall => (SlotValue::Bool(self.wall_climb.as_ref()?.started),false),
             "climbfencefinished" if self.ai==AiState::ClimbWall => (SlotValue::Bool(self.wall_climb.as_ref()?.finished),false),
@@ -856,8 +915,11 @@ impl AnimState {
             "shoveanim" => (SlotValue::Bool(self.shove.is_some_and(|a|a.anim)),false),
             "bshoveaiming" => (SlotValue::Bool(player.aiming&&self.shove.is_some()),true),
             "slowingmovement" => (SlotValue::Bool(self.shove.is_some_and(|a|a.slowing)||self.melee_attack.is_some_and(|a|a.slowing)),true),
-            "hashitreaction"
-            | "bisgrappling" | "bdograpple"
+            "hashitreaction" => (SlotValue::Bool(self.hit_reaction.is_some()),true),
+            "hitreaction" => (SlotValue::String(Some(self.hit_reaction.map_or("",|r|r.reaction.as_str()).into())),false),
+            "frombehind" => (SlotValue::Bool(self.hit_reaction.is_some_and(|r|r.from_behind)),false),
+            "hitpvp" => (SlotValue::Bool(false),false),
+            "bisgrappling" | "bdograpple"
             | "isoverencumbered" => (SlotValue::Bool(false), true),
             "intrees" if self.ai==AiState::Bumped => (SlotValue::Bool(false),true),
             // WeaponType.UNARMED.getType() is the empty string.
@@ -1045,6 +1107,31 @@ impl AnimatorOwner for Owner<'_> {
         // IsoGameCharacter.OnAnimEvent: handler, ActionContext.reportEvent, then AI state's event.
         // Idle and PlayerMovementState have no additional gameplay event in this asset subset.
         match name.to_ascii_lowercase().as_str() {
+            "pushawayzombie" | "defend" => {
+                // Java dispatches these events to PlayerHitReactionState,
+                // not to the outgoing state's handler. Never select a new
+                // nearest zombie in the consumer of this contact.
+                if self.state.ai==AiState::HitReaction {
+                    if let Some(request)=self.state.hit_reaction {
+                        let kind=if name.eq_ignore_ascii_case("Defend") {PlayerHitReactionContactKind::Defend}
+                            else {PlayerHitReactionContactKind::PushAwayZombie};
+                        self.state.hit_reaction_contacts.push(PlayerHitReactionContact{attacker:request.attacker,kind});
+                    }
+                }
+            }
+            "deathsound" if self.state.ai==AiState::HitReaction => {
+                // PlayerHitReactionState.animEvent: latch DeathEaten voice once.
+                // DummyCharacterSoundEmitter.playVocals returns zero.
+                if self.state.hit_reaction.is_some(){self.state.playing_death_sound=true;}
+            }
+            "death" if self.state.ai==AiState::HitReaction => {
+                // PlayerHitReactionState.animEvent: only with attackedBy zombie.
+                if self.state.hit_reaction.is_some(){
+                    self.player.on_floor=true;
+                    self.player.base.health=0.0;
+                    self.player.body_damage.overall_body_health=0.0;
+                }
+            }
             "turnaround_flipskeleton" if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("climbwindow"))=>{
                 let track=_track.ok_or("missing skeleton flip track")?;
                 let bone=event.parameter_value.as_deref().ok_or("missing skeleton flip bone")?;
@@ -1315,6 +1402,8 @@ pub struct PlayerController {
     end_regen: i32,
     sandbox: SandboxOptions,
     climb_correction: Option<([f32;2],[f32;2])>,
+    live_wounds: Option<super::body_damage::body_update::LiveWoundFacts>,
+    wound_outcome: Option<super::body_damage::body_update::LiveWoundOutcome>,
 }
 
 impl PlayerController {
@@ -1346,7 +1435,7 @@ impl PlayerController {
         player.on_floor = false;
         Ok(Self { player, animator, animation_player, clips: Rc::clone(&assets.clips),
             state: AnimState::default(), frame_time: None, input_prepared: false,
-            globals: assets.globals.clone(), end_regen: assets.end_regen, sandbox: assets.sandbox.clone(), climb_correction: None })
+            globals: assets.globals.clone(), end_regen: assets.end_regen, sandbox: assets.sandbox.clone(), climb_correction: None, live_wounds: None, wound_outcome: None })
     }
 
     /// Consume the root calculated by the previous postupdate; no dt multiplication.
@@ -1363,7 +1452,7 @@ impl PlayerController {
         if self.state.last_collide_time>0.0 {
             self.state.last_collide_time-=time.thirty_fps_multiplier;
         }
-        let delta = if self.state.death_from_fall {
+        let delta = if self.player.is_dead() || self.state.death_from_fall {
             self.player.consume_deferred_movement(&mut self.animation_player)
         } else {self.player.try_consume_deferred_movement(&mut self.animation_player)?};
         // IsoMovingObject.moveUnmodded sets the next coordinates; its current coordinates
@@ -1377,14 +1466,27 @@ impl PlayerController {
     }
 
     fn validate_input(&self, input: &LocalPlayerInput, rates: &MovementRateInputs) -> Result<(), String> {
+        if self.player.is_dead() && !self.state.death_from_fall {
+            // Local standing death graph only; unsupported traversal/grapple deaths remain explicit.
+            if self.player.in_vehicle||self.player.grappling||self.player.has_path||self.player.asleep
+                || !matches!(self.state.ai,AiState::Idle|AiState::Movement|AiState::Aim|AiState::Strafe|AiState::Shove|AiState::Stomp|AiState::SlowIdleBlend|AiState::HitReaction|AiState::FallDown|AiState::OnGround){
+                return Err(not_ported("fatal injury outside local standing death graph"));
+            }
+            return Ok(());
+        }
         if input.gamepad
             || rates.foot_injury_update_required
             || !rates.bag_speed_modifiers.is_empty() || rates.equipped_no_sprint || rates.tutorial
             || (self.player.on_floor&&!self.state.ai.is_collision_reaction()&&!self.state.death_from_fall) || (self.player.is_dead()&&!self.state.death_from_fall) || self.player.asleep
-            || (self.player.ignore_movement && !self.state.ai.ignores_movement()) || (self.player.block_movement&&!self.state.ai.is_collision_reaction()) || self.player.has_path
-            || self.player.in_vehicle || self.player.timed_action_active || self.player.grappling
+            || (self.player.ignore_movement && !self.state.ai.ignores_movement()) || (self.player.block_movement&&!self.state.ai.is_collision_reaction()&&!self.death_drag_down_active()) || self.player.has_path
+            || self.player.in_vehicle || (self.player.timed_action_active&&!self.hit_reaction_active()) || self.player.grappling
             || self.player.auto_walk || self.player.animating_backwards
-            || input.attack_pressed || input.interact_pressed
+            // IsoPlayer.updateInternal2: ignoreMovement returns before the
+            // attack/context handlers. The public begin_tick entry points
+            // validate the raw input before prepare_input consumes it.
+            // Admit these keys only while the incoming/active hit reaction
+            // owns input; prepare_input suppresses both before dispatch.
+            || (!self.hit_reaction_active() && (input.attack_pressed || input.interact_pressed))
         {
             return Err(not_ported("player controller outside unarmed standing keyboard/mouse locomotion"));
         }
@@ -1405,6 +1507,25 @@ impl PlayerController {
         auto_drink: impl FnOnce(&mut LocalPlayer) -> Result<(), String>,
         separate: impl FnOnce(&mut LocalPlayer,&mut AnimState,Option<&mut RandAbstract<Random>>)->Result<(),String>,
     ) -> Result<(), String> {
+        if self.player.is_dead() && !self.state.death_from_fall {
+            self.validate_input(&input,rates)?;
+            self.stop_fatal_input();
+            self.live_wounds=None;
+            self.input_prepared=true;
+            return Ok(());
+        }
+        let reacting=self.hit_reaction_active();
+        if reacting {
+            // The request may have arrived after the last action-context
+            // update. Do not start another user action in that pending tick.
+            // Active reactions still use the original deferred root motion.
+            input.attack_pressed=false;
+            input.interact_pressed=false;
+            input.melee_pressed=false;
+            self.state.melee_request=None;
+            self.state.stomp_request=None;
+            self.state.shove_candidate=None;
+        }
         self.validate_input(&input, rates)?;
         // IsoGameCharacter.isInTrees2 explicitly excludes BumpedState.
         let mut suppressed_trees;
@@ -1459,7 +1580,7 @@ impl PlayerController {
             self.state.rope=None;self.state.rope_exit=None;
         }
         let pending_window = self.state.window.is_some() && !active_window;
-        if active_climb || active_window || self.state.ai.ignores_movement() || self.state.death_from_fall {
+        if active_climb || active_window || reacting || self.state.ai.ignores_movement() || self.state.death_from_fall {
             // IsoPlayer.updateInternal2: sneak/near-wall precede the
             // ignoreMovement early return. Ordinary movement and player
             // endurance update do not run; the base stats stage still does.
@@ -1729,16 +1850,34 @@ impl PlayerController {
         self.player.moodles.update_injuries(&self.player.stats,&self.player.body_damage,dead)?;
         self.player.update_carry_strength();
         // BodyDamage.Update occurs after Moodles.Update and before calculateStats.
-        // Standing healthy slice: food healing is handled by the full body tick
-        // once injuries/health updates are live.
-        self.player.body_damage.advance_food_timer(time.multiplier);
-        // The initial glass injury is live. Project its stored damage and pain
-        // without claiming the still-unconnected BodyPart.DamageUpdate lifecycle.
-        if self.player.body_damage.body_parts.iter().any(|p|
-            p.health<100.0 || p.deep_wound_time>0.0 || p.scratch_time>0.0 || p.cut_time>0.0) {
-            let severity=self.sandbox.get_int("InjurySeverity").ok_or("missing InjurySeverity sandbox option")?;
-            self.player.body_damage.refresh_local_injury_pain(&mut self.player.stats,severity,time.multiplier);
-            self.player.body_damage.refresh_local_injury_health();
+        if let Some(facts)=self.live_wounds.take() {
+            let rng=rand.as_deref_mut().ok_or("live wounds require explicit RNG")?;
+            let outcome=self.player.body_damage.tick_live_wounds(&mut self.player.stats,&self.player.moodles,rng,facts)?;
+            self.wound_outcome=Some(outcome);
+            if outcome.force_wake_up {self.player.asleep=false;}
+            if outcome.dead {
+                self.player.base.health=0.0;
+                self.stop_fatal_input();
+                self.input_prepared=true;
+                return Ok(());
+            }
+        } else {
+            // Standing healthy slice: food healing is handled by the full body tick
+            // once injuries/health updates are live.
+            self.player.body_damage.advance_food_timer(time.multiplier);
+            // The initial glass injury is live. Project its stored damage and pain
+            // without claiming the still-unconnected BodyPart.DamageUpdate lifecycle.
+            if self.player.body_damage.body_parts.iter().any(|p|
+                p.health<100.0 || p.deep_wound_time>0.0 || p.scratch_time>0.0 || p.cut_time>0.0) {
+                let severity=self.sandbox.get_int("InjurySeverity").ok_or("missing InjurySeverity sandbox option")?;
+                self.player.body_damage.refresh_local_injury_pain(&mut self.player.stats,severity,time.multiplier);
+                self.player.body_damage.refresh_local_injury_health();
+            }
+        }
+        if self.player.is_dead(){
+            self.stop_fatal_input();
+            self.input_prepared=true;
+            return Ok(());
         }
         self.player.stats.last_endurance = self.player.stats.get(CharacterStat::Endurance);
         // IsoGameCharacter.updateThirst / updateStats_Awake call IsRunning(), which
@@ -2007,7 +2146,8 @@ impl PlayerController {
             }
             if ai==AiState::Falling&&!self.player.is_falling(){return Err("falling without vertical fall".into());}
             if ai==AiState::KnockedDown&&!self.state.knocked_down{return Err("knockeddown without landing event".into());}
-            if ai==AiState::OnGround&&!self.state.death_from_fall{return Err(not_ported("on-ground outside height fall")); }
+            if ai==AiState::FallDown&&!self.player.is_dead(){return Err(not_ported("nonfatal ordinary falldown"));}
+            if ai==AiState::OnGround&&!self.state.death_from_fall&&!self.player.is_dead(){return Err(not_ported("living on-ground outside height fall")); }
             // IsoPlayer.initializeStates registers no AI state for these turning child states;
             // the original StateMachine receives null child slots. The AnimLayer itself owns
             // their timing/masks/deferred rotation. aim-strafe maps to the
@@ -2148,7 +2288,7 @@ impl PlayerController {
     }
 
     pub fn set_inventory_action(&mut self, action:Option<(&'static str,&'static str)>) {
-        self.state.inventory_action=action;
+        if !self.hit_reaction_active() {self.state.inventory_action=action;}
     }
 
     pub fn pose(&self) -> Option<&SkeletonPose> { self.animation_player.standard_pose() }
@@ -2167,7 +2307,7 @@ impl PlayerController {
     }
 
     fn validate_stationary_adjacent_action(&self,start:Square)->Result<(),String>{
-        if self.frame_time.is_some() || self.state.fence.is_some() || self.state.wall_climb.is_some() || self.state.rope.is_some() || self.state.window.is_some() || self.state.ai != AiState::Idle
+        if self.hit_reaction_active() || self.frame_time.is_some() || self.state.fence.is_some() || self.state.wall_climb.is_some() || self.state.rope.is_some() || self.state.window.is_some() || self.state.ai != AiState::Idle
             || self.player.current_square != Some(start) || self.player.player_moving
             || self.player.aiming || self.player.sneaking || self.player.is_running() || self.player.is_sprinting()
             || self.player.force_aim || self.player.force_run || self.player.force_sprint
@@ -2194,7 +2334,7 @@ impl PlayerController {
     /// IsoMovingObject.checkVaultOver: direct state request, no Lua facing wait.
     /// The caller supplies the actual collision-selected, safe low-fence span.
     pub fn request_auto_vault(&mut self,start:Square,end:Square)->Result<bool,String>{
-        if self.frame_time.is_none() || !self.input_prepared
+        if self.hit_reaction_active() || self.frame_time.is_none() || !self.input_prepared
             || self.state.ai!=AiState::Movement || self.state.fence.is_some()
             || self.state.window.is_some() || self.state.wall_climb.is_some() || self.state.collide_wall || self.state.bump_side.is_some()
             || self.player.is_falling() || self.player.is_dead()
@@ -2298,7 +2438,7 @@ impl PlayerController {
             if self.state.ai!=AiState::CollideWall{self.state.collide_wall=false;}
             return Ok(false);
         }
-        if self.player.is_falling()||self.state.death_from_fall{return Ok(false);}
+        if self.hit_reaction_active()||self.player.is_falling()||self.player.is_dead()||self.state.death_from_fall{return Ok(false);}
         if self.state.collide_wall||!self.player.is_sprinting()
             || !contact.valid(self.player.base.forward_iso_direction()) {return Ok(false);}
         if self.state.ai.is_collision_reaction()||self.state.ai.is_window()||self.state.fence.is_some()||self.state.wall_climb.is_some()
@@ -2324,7 +2464,7 @@ impl PlayerController {
     fn apply_character_contact_at_stage(state:&mut AnimState,player:&mut LocalPlayer,
         facts:CharacterContact,rand:&mut RandAbstract<Random>)->Result<Option<CharacterBump>,String>{
         if !facts.x.is_finite()||!facts.y.is_finite(){return Err("non-finite character contact".into());}
-        if player.is_falling(){return Ok(None);}
+        if state.hit_reaction.is_some()||player.is_falling(){return Ok(None);}
         if facts.reanimated_grapple_only||player.walk_speed<=0.2
             ||player.running_time<=0.5||state.bumped_character==Some(facts.id){return Ok(None);}
         if state.ai.is_window()||state.window.is_some()||state.fence.is_some()||state.wall_climb.is_some()
@@ -2515,6 +2655,61 @@ impl PlayerController {
             .map(|node|self.animator.node_anim_name(node))
             .collect()
     }
+    /// Supply the actual admitted single-player zombie attack reaction, after
+    /// the caller resolves injury/defense and the original behind test.
+    /// Repeated attacks update attackedBy and hitReaction as Java does; do not
+    /// restart clips, create artificial delays, or discard queued contacts.
+    pub fn request_hit_reaction(&mut self,attacker:usize,reaction:PlayerHitReaction,from_behind:bool)->Result<(),String>{
+        if self.player.is_dead()||self.player.on_floor||self.player.is_falling()||self.player.in_vehicle||self.player.grappling||self.player.asleep
+            || !matches!(self.state.ai,AiState::Idle|AiState::Movement|AiState::Aim|AiState::Strafe|AiState::Shove|AiState::Stomp|AiState::SlowIdleBlend|AiState::HitReaction) {
+            return Err(not_ported("zombie hit reaction outside ordinary living standing player"));
+        }
+        let reaction=if self.state.death_drag_down {PlayerHitReaction::EndDeath}else{reaction};
+        self.state.hit_reaction=Some(HitReactionRequest{attacker,reaction,from_behind});
+        // Cancel pending, not yet entered, timed adjacent operations. Their
+        // scene owner must cancel the associated job before further mutation.
+        self.state.fence=None;
+        self.state.wall_climb=None;
+        self.state.rope=None;
+        self.state.rope_exit=None;
+        self.state.window=None;
+        self.state.inventory_action=None;
+        Ok(())
+    }
+    /// BodyDamage.AddRandomDamageFromZombie: replace the admitted reaction
+    /// with EndDeath after the original crowd threshold is resolved. The
+    /// victim is alive until the animation Death event (or a fatal wound).
+    pub fn request_zombie_drag_down(&mut self,attacker:usize,from_behind:bool)->Result<(),String>{
+        if !self.state.hit_reaction.is_some_and(|r|r.attacker==attacker)||self.player.on_floor{
+            return Err("drag-down requires the admitted standing zombie contact".into());
+        }
+        self.state.death_drag_down=true;
+        self.state.hit_reaction=Some(HitReactionRequest{attacker,reaction:PlayerHitReaction::EndDeath,from_behind});
+        Ok(())
+    }
+    /// EndDeath is latched until the player reaches the ground; later bites do not replace it.
+    pub fn death_drag_down_active(&self)->bool{self.state.death_drag_down&&!self.player.on_floor}
+    /// The rendered terminal ground pose is ready. Corpse creation and reanimation
+    /// are owned by the scene and not represented by this controller.
+    pub fn death_animation_complete(&self)->bool{self.player.is_dead()&&self.state.ai==AiState::OnGround&&self.state.ground_anim_end==Some(true)}
+    fn stop_fatal_input(&mut self){
+        self.state.inventory_action=None;
+        self.player.timed_action_active=false;
+        self.state.melee_request=None;
+        self.state.stomp_request=None;
+        self.state.shove_candidate=None;
+        self.player.aiming=false;
+    }
+    /// Supply the live owner facts for the next BodyDamage.Update stage.
+    /// Oracle and other controlled callers keep their original narrow tick.
+    pub fn set_live_wound_facts(&mut self,facts:super::body_damage::body_update::LiveWoundFacts){
+        self.live_wounds=Some(facts);
+    }
+    pub fn take_live_wound_outcome(&mut self)->Option<super::body_damage::body_update::LiveWoundOutcome>{
+        self.wound_outcome.take()
+    }
+    pub fn hit_reaction_active(&self)->bool{self.state.hit_reaction.is_some()}
+    pub fn take_hit_reaction_contacts(&mut self)->Vec<PlayerHitReactionContact>{std::mem::take(&mut self.state.hit_reaction_contacts)}
     pub fn set_melee_request(&mut self,request:Option<MeleeRequest>){self.state.melee_request=request;}
     pub fn take_melee_contacts(&mut self)->Vec<MeleeContact>{std::mem::take(&mut self.state.melee_contacts)}
     pub fn melee_active(&self)->bool{self.state.melee_attack.is_some()}
@@ -2563,6 +2758,202 @@ mod tests {
             |_,_| Ok(HumanVisual::default()), |_,_| Ok(())).unwrap();
         p.current_square = Some((10,20,0));
         p
+    }
+
+    #[test]
+    fn player_hit_reaction_singleton_lifecycle_and_target_contacts() {
+        let mut rand=RandAbstract::new(Random::new(42));
+        let mut player=test_player(&mut rand);
+        let mut state=AnimState::default();
+        let mut ctx=ActionContext::new();
+        player.aiming=true;
+        player.timed_action_active=true;
+        state.inventory_action=Some(("Loot",""));
+        state.hit_reaction=Some(HitReactionRequest{attacker:41,reaction:PlayerHitReaction::Bite,from_behind:true});
+        assert!(state.get_variable(&player,"hashitreaction").unwrap().get_value_bool());
+        assert!(state.get_variable(&player,"FromBehind").unwrap().get_value_bool());
+        state.change_ai(&mut player,ai_state_for("hitreaction").unwrap());
+        assert!(player.ignore_movement && !player.aiming && !player.timed_action_active);
+        assert!(state.inventory_action.is_none());
+        // Root changes do not exit and re-enter the Java singleton.
+        state.change_ai(&mut player,ai_state_for("hitreaction-biteGeneric").unwrap());
+        assert_eq!(state.hit_reaction.unwrap().attacker,41);
+        {
+            let mut owner=Owner{player:&mut player,state:&mut state,ctx:&mut ctx,injury_severity:2,attack_block_movements:true};
+            owner.on_anim_event(0,Some("hitreaction-biteGeneric"),None,&AnimEvent{event_name:Some("PushAwayZombie".into()),..Default::default()},&mut rand).unwrap();
+            // A later admitted attack changes attackedBy, not an already
+            // emitted contact's target identity.
+            owner.state.hit_reaction=Some(HitReactionRequest{attacker:99,reaction:PlayerHitReaction::BiteDefended,from_behind:false});
+            owner.on_anim_event(0,Some("hitreaction-bite"),None,&AnimEvent{event_name:Some("Defend".into()),..Default::default()},&mut rand).unwrap();
+        }
+        state.change_ai(&mut player,AiState::Idle);
+        assert!(!player.ignore_movement && state.hit_reaction.is_none());
+        assert_eq!(state.get_variable(&player,"hitreaction").unwrap().get_value_string().as_deref(),Some(""));
+        // Outgoing animation events after exit cannot emit another contact.
+        let mut owner=Owner{player:&mut player,state:&mut state,ctx:&mut ctx,injury_severity:2,attack_block_movements:true};
+        owner.on_anim_event(0,Some("hitreaction-bite"),None,&AnimEvent{event_name:Some("PushAwayZombie".into()),..Default::default()},&mut rand).unwrap();
+        assert_eq!(owner.state.hit_reaction_contacts,[
+            PlayerHitReactionContact{attacker:41,kind:PlayerHitReactionContactKind::PushAwayZombie},
+            PlayerHitReactionContact{attacker:99,kind:PlayerHitReactionContactKind::Defend},
+        ]);
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_zombie_hit_reactions() {
+        let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets=PlayerLocomotionAssets::load(&fs).unwrap();
+        let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
+        let rates=MovementRateInputs::default();
+        use PlayerHitReaction::*;
+        use PlayerHitReactionContactKind::*;
+        for (reaction,behind,weapon,expected_clip,expected_contact) in [
+            (Bite,false,"","Bob_BiteReact_1Hand",PushAwayZombie),
+            (Bite,true,"","Bob_BiteReactBehind_1Hand",PushAwayZombie),
+            (BiteLeft,false,"1handed","Bob_BiteReact_1Hand_L",PushAwayZombie),
+            (BiteRight,false,"1handed","Bob_BiteReact_1Hand_R",PushAwayZombie),
+            (Bite,false,"knife","Bob_BiteReact_Bat",PushAwayZombie),
+            (BiteDefended,false,"","Bob_BiteDefend",Defend),
+            (BiteDefended,false,"1handed","Bob_BiteDefend",Defend),
+            (CrawlerBite,false,"","Bob_BiteCrawlerReact",PushAwayZombie),
+            (CrawlerBiteLeft,false,"","Bob_BiteCrawlerReact",PushAwayZombie),
+            (CrawlerBiteRight,false,"","Bob_BiteCrawlerReact",PushAwayZombie),
+        ] {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            c.state.equipment_weapon=weapon;
+            // Raw attack/context inputs must still be rejected outside the
+            // supported reaction slice; the gate is not a general bypass.
+            let blocked_keys=LocalPlayerInput{attack_pressed:true,interact_pressed:true,..Default::default()};
+            assert!(c.validate_input(&blocked_keys,&rates).is_err());
+            // Enter a real aimed movement state first; incoming bite must
+            // preempt user input and eventually return control via the graph.
+            let mut seen=Vec::new();
+            let mut roots=Vec::new();
+            let mut contacts=Vec::new();
+            let mut recovered=false;
+            let mut seen_block=false;
+            for tick in 0..240 {
+                if tick==12 {
+                    c.request_hit_reaction(37,reaction,behind).unwrap();
+                    assert!(c.hit_reaction_active());
+                    // begin_tick validates before the input-consuming stage.
+                    assert!(c.validate_input(&blocked_keys,&rates).is_ok());
+                }
+                let active=c.hit_reaction_active();
+                let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.,0.),move_vector:Vector2::new(0.,1.),
+                    melee_pressed:active,attack_pressed:active,interact_pressed:active,..Default::default()};
+                let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("{reaction:?} {weapon} begin {tick}: {e}"));
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("{reaction:?} {weapon} finish {tick}: {e}"));
+                roots.push(c.action_state().to_ascii_lowercase());
+                if c.state.ai==AiState::HitReaction {
+                    assert!(c.player.ignore_movement && !c.player.aiming);
+                    assert!(!c.melee_active()&&!c.shove_active()&&!c.stomp_active());
+                    seen_block=true;
+                }
+                seen.extend(c.active_root_animations());
+                contacts.extend(c.take_hit_reaction_contacts());
+                assert!(c.take_shove_contacts().is_empty());
+                assert!(c.take_melee_contacts().is_empty());
+                assert!(c.take_stomp_contacts().is_empty());
+                if tick>12 && !c.hit_reaction_active() {
+                    assert!(!c.player.ignore_movement);
+                    recovered=true;
+                    break;
+                }
+            }
+            assert!(seen_block && recovered,"{reaction:?} {weapon}: stuck at {}",c.action_state());
+            assert!(roots.iter().any(|s|s=="hitreaction"),"{reaction:?} {weapon}: missing original reaction entry: {roots:?}");
+            let expected_root=if matches!(reaction,CrawlerBite|CrawlerBiteLeft|CrawlerBiteRight){"hitreaction-crawlerbite"}
+                else if weapon=="knife"{"hitreaction-bitegeneric"}else{"hitreaction-bite"};
+            assert!(roots.iter().any(|s|s==expected_root),"{reaction:?} {weapon}: missing original {expected_root}: {roots:?}");
+            assert_eq!(roots.last().map(String::as_str),Some("idle"));
+            assert!(c.validate_input(&blocked_keys,&rates).is_err());
+            assert!(seen.iter().any(|s|s==expected_clip),"{reaction:?} {weapon}: missing {expected_clip}, clips={seen:?}");
+            assert_eq!(contacts,[PlayerHitReactionContact{attacker:37,kind:expected_contact}],"{reaction:?} {weapon}");
+            // The next normal input tick should once again reach aiming.
+            for _ in 0..8 {
+                let d=c.begin_tick_with_rng_and_auto_drink(LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.,0.),..Default::default()},&rates,time,&mut rand,|_|Ok(())).unwrap();
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap();
+            }
+            assert!(c.player.aiming,"{reaction:?}: input did not recover");
+            assert!(c.take_hit_reaction_contacts().is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_fatal_wound_and_drag_down() {
+        let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets=PlayerLocomotionAssets::load(&fs).unwrap();
+        let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,
+            animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
+        let rates=MovementRateInputs::default();
+        // A fatal health update with no recent bite, a fatal update during
+        // a bite, and the crowd's EndDeath transition are distinct inputs.
+        for mode in 0..3 {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            let mut roots=std::collections::BTreeSet::new();
+            let mut clips=std::collections::BTreeSet::new();
+            let mut saw_alive_end_death=false;
+            for tick in 0..600 {
+                if tick==8 && mode!=0 {
+                    c.request_hit_reaction(37,PlayerHitReaction::Bite,false).unwrap();
+                }
+                if tick==12 {
+                    if mode==2 {
+                        c.request_zombie_drag_down(37,false).unwrap();
+                        assert!(c.death_drag_down_active());
+                        assert!(!c.player.is_dead());
+                        // BodyDamage.AddRandomDamageFromZombie preserves EndDeath.
+                        c.request_hit_reaction(38,PlayerHitReaction::BiteRight,false).unwrap();
+                        assert_eq!(c.state.hit_reaction.unwrap().reaction,PlayerHitReaction::EndDeath);
+                    } else {
+                        c.player.body_damage.overall_body_health=0.0;
+                    }
+                }
+                let input=if tick>=12 {LocalPlayerInput{move_vector:Vector2::new(1.,0.),
+                    aim_button:true,aim_vector:Vector2::new(0.,1.),attack_pressed:true,interact_pressed:true,
+                    melee_pressed:true,..Default::default()}}else{LocalPlayerInput::default()};
+                let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(()))
+                    .unwrap_or_else(|e|panic!("fatal mode={mode} tick={tick} begin: {e}"));
+                let p=&c.player.base.moving;
+                let (x,y,z)=(p.x+d.x,p.y+d.y,p.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("fatal mode={mode} tick={tick} finish: {e}"));
+                let state=c.action_state().to_ascii_lowercase();
+                saw_alive_end_death|=state=="hitreaction-enddeath"&&!c.player.is_dead();
+                roots.insert(state);
+                clips.extend(c.active_root_animations());
+                if tick>=12 {
+                    assert!(c.take_melee_contacts().is_empty());
+                    assert!(c.take_shove_contacts().is_empty());
+                    assert!(c.take_stomp_contacts().is_empty());
+                }
+                if c.death_animation_complete(){break;}
+            }
+            assert!(c.death_animation_complete(),"fatal mode={mode}: roots={roots:?}, clips={clips:?}");
+            assert!(c.player.on_floor&&c.player.ignore_movement&&c.player.block_movement);
+            assert_eq!(c.player.base.health,0.0);
+            assert_eq!(c.player.body_damage.overall_body_health,0.0);
+            assert!(roots.contains("onground")&&clips.contains("Zombie_Idle_FloorOnBack"));
+            if mode==2 {
+                assert!(saw_alive_end_death&&roots.contains("hitreaction-enddeath")&&clips.contains("Bob_EndDeath"));
+                assert!(c.state.playing_death_sound);
+                assert!(!c.death_drag_down_active());
+            } else {
+                assert!(roots.contains("falldown")&&clips.contains("Zombie_Death"));
+            }
+        }
     }
 
     #[test]

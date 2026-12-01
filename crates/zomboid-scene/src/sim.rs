@@ -555,6 +555,9 @@ pub struct Zombie {
     pub combat_prone:bool,
     pub combat_dead:bool,
     pub combat_reacting:bool,
+    /// The desktop IsoZombie owns this actor; the diagnostic harness must not move it.
+    pub native_owned:bool,
+    pub native_pushable:bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -567,7 +570,7 @@ pub struct ShoveContact {
 
 impl Zombie {
     pub fn new(x:f32,y:f32,z:i32,heading:f32)->Self {
-        Self {x,y,z,heading,pending_move:None,stagger_delay:0.0,last_shove:None,combat_health:None,combat_prone:false,combat_dead:false,combat_reacting:false}
+        Self {x,y,z,heading,pending_move:None,stagger_delay:0.0,last_shove:None,combat_health:None,combat_prone:false,combat_dead:false,combat_reacting:false,native_owned:false,native_pushable:true}
     }
 
     /// zombie.ai.states.StaggerBackState.getMaxStaggerTime / enter. Only the
@@ -582,7 +585,7 @@ impl Zombie {
 
     /// Existing harness chase/wander, deliberately not the original zombie AI.
     fn prepare_move(&mut self,p:Player,rng:&mut Rng) {
-        if self.combat_dead||self.combat_prone||self.combat_reacting {self.pending_move=Some([0.0,0.0]);return;}
+        if self.native_owned||self.combat_dead||self.combat_prone||self.combat_reacting {self.pending_move=Some([0.0,0.0]);return;}
         if self.pending_move.is_some(){return;}
         if self.stagger_delay > 0.0 {
             self.pending_move = Some([0.0,0.0]);
@@ -653,7 +656,7 @@ impl World {
         }
         let p = self.player;
         for z in &mut self.zombies {
-            if z.combat_dead||z.combat_reacting||z.combat_prone {z.pending_move=None;continue;}
+            if z.native_owned||z.combat_dead||z.combat_reacting||z.combat_prone {z.pending_move=None;continue;}
             z.prepare_move(p,&mut self.rng);
             let [sx,sy]=z.pending_move.take().expect("prepared harness movement");
             let mut zp = Player {

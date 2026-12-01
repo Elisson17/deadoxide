@@ -99,3 +99,13 @@ Final release validation: 327 ordinary tests, 27 selected asset/native fixture t
 ### Contextual door/lock actions and native nested metal materials (2026-12-01)
 
 Resident distant ordinary door toggles and admitted storage lock selection now use exact targets, bounded collision-checked walking with real root motion, cancellation and arrival revalidation. Distant code dialogs open only on arrival; timed lock completion requires a one-shot ready token and reserved item identity. Incomplete or ambiguous double/garage groups reject without unlocking. The lower-level original partial-group helpers remain distinct. Base.Garbagebag and Base.Plasticbag support native nested ownership/IDs and original timed transfer before automatic metal equipment; the original direct preflight is preserved. The original two-level bag fixture covers actual door work, untouched material, fuel, XP, worn/keyring identity and two native restarts. Other bag classes, worn bag traversal, complete nested-window fixture, original navmesh, door padlock installation, full lock queue/FIFO result semantics, dynamic vehicles, fresh-world key RNG and full original interactive save acceptance are not established. These extend existing partial categories; engineering index stays **48/104**, not a percentage of game parity.
+
+### Live zombie and outfit/floor-combat increment (2026-12-01)
+
+See PLAYER_ROADMAP.md for the bounded live zombie integration and actual
+clothing, floor-stomp, pursuit/wound, hearing and GPU render regressions.
+The previous table predates these changes and is not a fresh coverage
+audit. No full player/zombie parity or new numerical completion score is
+claimed. Hair/beard rendering, general clothing defence, full population,
+interior light, corpse and save lifecycles, crawler and other special AI
+branches remain incomplete.

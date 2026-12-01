@@ -531,7 +531,7 @@ impl IsoZombie {
         if self.side_of_staircase(rd) {
             return false;
         }
-        // `isCurrentState(ZombieTurnAlerted)`: not ported as a state, never current
+        if self.current_state==Some(ZombieState::TurnAlerted) && !self.is_facing_target(rd) {return false;}
         let len = self.sp.vector_to_target.get_length();
         if len > 3.5f32 {
             return false;
@@ -596,6 +596,8 @@ impl IsoZombie {
             "hitforce" => f(self.sp.hit_force),
             "hitdir.x" => f(self.sp.hit_dir.x),
             "hitdir.y" => f(self.sp.hit_dir.y),
+            "frombehind" => b(self.sp.hit_from_behind),
+            "issitting" => b(self.sp.sit_against_wall),
             "fallonfront" => b(self.sp.fall_on_front),
             "bbecomecrawler" => b(self.sp.become_crawler),
             "reanimatetimer" => f(self.sp.reanimate_timer),
@@ -792,6 +794,7 @@ impl IsoZombie {
                 "bonfloor" => self.on_floor = v,
                 "bknockeddown" => self.sp.knocked_down = v,
                 "fallonfront" => self.sp.fall_on_front = v,
+                "frombehind" => self.sp.hit_from_behind = v,
                 "bbecomecrawler" => self.sp.become_crawler = v,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = v,
                 "attackdiddamage" => self.sp.attack_did_damage = v,
@@ -821,6 +824,7 @@ impl IsoZombie {
                 "bmoving" => self.sp.is_moving = string_utils::try_parse_boolean(Some(v)),
                 "bonfloor" => self.on_floor = string_utils::try_parse_boolean(Some(v)),
                 "hitreaction" => self.sp.hit_reaction = v.to_string(),
+                "frombehind" => self.sp.hit_from_behind = string_utils::try_parse_boolean(Some(v)),
                 "fallonfront" => self.sp.fall_on_front = string_utils::try_parse_boolean(Some(v)),
                 "bbecomecrawler" => {
                     self.sp.become_crawler = string_utils::try_parse_boolean(Some(v))
@@ -858,6 +862,7 @@ impl IsoZombie {
                 "bbecomecrawler" => self.sp.become_crawler = false,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = false,
                 "hitreaction" => self.sp.hit_reaction = String::new(),
+                "frombehind" => self.sp.hit_from_behind = false,
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!("clearVariable({key}): the setter is not ported"))
                 }
@@ -900,7 +905,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.shouldBeTurning (a zombie: not `blockTurning`, no player movement, `aimAtFloor` false;
     /// `ZombieFallDownState` is not ported).
-    fn should_be_turning(&self) -> bool {
+    pub(crate) fn should_be_turning(&self) -> bool {
         let is_twisting = self.is_twisting();
         if self.current_state == Some(ZombieState::FallDown) || self.sp.block_turning {
             false
@@ -1029,21 +1034,57 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         squares: &dyn GetSquare,
     ) -> Result<(), String> {
+        self.tick_sp_impl(world, squares, None, None)
+    }
+
+    /// zombie.characters.IsoGameCharacter.postUpdateAnimating: evaluate the
+    /// visible model using the same tracks that supply deferred movement.
+    /// The headless oracle deliberately continues to use tick_sp instead.
+    pub fn tick_live_visual_sp(
+        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+    ) -> Result<(), String> {
+        self.tick_sp_impl(world, squares, Some(max_alpha), None)
+    }
+
+    /// Live hearing integration at IsoZombie.update's RespondToSound site.
+    /// The scene owns the sound manager and its independent Math.random
+    /// stream; it is consulted only after the original memory/vector stage.
+    pub fn tick_live_visual_sp_with_hearing(
+        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+        mut hearing: impl FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.tick_sp_impl(world, squares, Some(max_alpha), Some(&mut hearing))
+    }
+
+    pub fn live_visual_pose(&self) -> Option<&crate::zombie::core::skinnedmodel::animation::pose::SkeletonPose> {
+        self.sp.anim_player.as_ref()?.standard_pose()
+    }
+
+    pub fn live_visual_angle(&self) -> Option<f32> {
+        Some(self.sp.anim_player.as_ref()?.get_rendered_angle())
+    }
+
+    fn tick_sp_impl(&mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, alpha: Option<f32>,
+        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    ) -> Result<(), String> {
         let spw = world
             .sp
             .clone()
             .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
         let rd = SpRead::new(squares, &spw);
-        self.preupdate(world)?;
-        self.update_sp(world, &rd)?;
+        if self.path.live_enabled {self.path.live_ticks+=1;}
+        self.preupdate_with_alpha(world, alpha.unwrap_or(0.0))?;
+        self.update_sp(world, &rd, hearing)?;
         rd.check()?;
-        self.postupdate_sp(world, &rd)?;
+        self.postupdate_sp(world, &rd, alpha.is_some())?;
         rd.check()
     }
 
     /// zombie.characters.IsoZombie.update -> updateInternal for the single-player zombie with a plain player target
     /// (no sounds, no corpses, no other zombies, no vehicles, no doors or windows in reach).
-    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
+    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead,
+        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    ) -> Result<(), String> {
         let mult = world.multiplier;
         let thirty = world.thirty_fps_multiplier();
         if super::iso_zombie::zombie_inactivity_phase(&world.lore)? != self.inactive {
@@ -1085,6 +1126,7 @@ impl IsoZombie {
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
                 | Some(ZombieState::FloorHitReaction)
+                | Some(ZombieState::HitReaction)
         ) {
             return Ok(());
         }
@@ -1116,8 +1158,20 @@ impl IsoZombie {
                 );
             }
         }
-        // (farming plant and campfire of the square, setLastHeardSound, RespondToSound (no world sound exists),
-        // ZombieGroupManager.update (a lone zombie): UNKNOWN)
+        // Farming plants and campfire checks remain outside this slice.
+        // IsoZombie.update: clear lastHeardSound outside the two supported
+        // path states (the other exception, ClimbThroughWindow, is unported).
+        // The headless/no-hearing tick retains its original behavior.
+        if let Some(respond_to_sound)=hearing {
+            if !matches!(self.current_state,Some(ZombieState::PathFind|ZombieState::WalkToward)) {
+                self.sp.last_heard_sound=None;
+            }
+            if self.time_since_seen_flesh>240.0 && self.time_since_respond_to_sound>5.0 {
+                respond_to_sound(self,world,rd.squares)?;
+            }
+        }
+        // RespondToSound may reset the timer. Increment it afterwards, not
+        // before the callback, even in the tick a sound starts a new path.
         self.time_since_respond_to_sound += thirty;
         self.separate(rd)?;
         self.update_search_for_corpse_sp(thirty)
@@ -1141,10 +1195,12 @@ impl IsoZombie {
         match self.current_state {
             None => Ok(()),
             Some(ZombieState::Idle) => self.idle_execute_sp(world, rd),
+            Some(ZombieState::PathFind) if self.path.live_enabled => self.path_find_execute_live(world,rd),
             Some(ZombieState::PathFind) => self.path_find_execute(),
             Some(ZombieState::Lunge) => self.lunge_execute(world, rd),
             Some(ZombieState::Attack) => self.attack_execute(rd),
             Some(ZombieState::FaceTarget) => self.face_target_execute(rd),
+            Some(ZombieState::TurnAlerted) => Ok(()), // base State.execute
             Some(ZombieState::WalkToward) => self.walk_toward_execute(world, rd),
             Some(ZombieState::StaggerBack) => {
                 self.stagger_back_execute();
@@ -1153,10 +1209,7 @@ impl IsoZombie {
             // ZombieFallDownState and ZombieGetUpState have no execute (the base State's is empty)
             Some(ZombieState::FallDown) | Some(ZombieState::GetUp) => Ok(()),
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
-            Some(ZombieState::FloorHitReaction)=>{
-                if let Some(p)=self.sp.anim_player.as_mut(){p.target_angle=p.angle;}
-                Ok(())
-            }
+            Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)=>self.hit_reaction_execute(world.multiplier),
         }
     }
 
@@ -1173,6 +1226,7 @@ impl IsoZombie {
             }
             ZombieState::Attack => self.attack_enter(),
             ZombieState::FaceTarget => Ok(()),
+            ZombieState::TurnAlerted => self.turn_alerted_enter(),
             ZombieState::WalkToward => self.walk_toward_enter(),
             ZombieState::StaggerBack => {
                 self.stagger_back_enter();
@@ -1184,13 +1238,14 @@ impl IsoZombie {
             }
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
-            ZombieState::FloorHitReaction=>Ok(()),
+            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_enter(),
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState, world: &mut ZombieWorld) -> Result<(), String> {
+    fn state_exit(&mut self, state: ZombieState, world: &mut ZombieWorld, rd:Option<&SpRead>) -> Result<(), String> {
         match state {
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
+            ZombieState::TurnAlerted => self.turn_alerted_exit(rd.ok_or("ZombieTurnAlerted.exit requires current square view")?),
             ZombieState::PathFind => self.path_find_exit(),
             ZombieState::Attack => self.attack_exit(),
             ZombieState::WalkToward => self.walk_toward_exit(),
@@ -1204,13 +1259,7 @@ impl IsoZombie {
             }
             // ZombieOnGroundState.exit is empty
             ZombieState::OnGround => Ok(()),
-            ZombieState::FloorHitReaction=>{
-                if self.sp.target {self.allow_repath_delay=0.0;}
-                self.sp.stagger_back=false;
-                if !self.is_dead(){self.sp.hit_reaction.clear();}
-                self.set_eat_body_target_null(world);
-                Ok(())
-            }
+            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_exit(world),
             ZombieState::GetUp => {
                 self.get_up_exit();
                 Ok(())
@@ -1225,12 +1274,16 @@ impl IsoZombie {
         new_state: Option<ZombieState>,
         world: &mut ZombieWorld,
     ) -> Result<(), String> {
+        self.change_root_state_with_read(new_state,world,None)
+    }
+
+    fn change_root_state_with_read(&mut self,new_state:Option<ZombieState>,world:&mut ZombieWorld,rd:Option<&SpRead>)->Result<(),String>{
         if self.current_state == new_state {
             return Ok(());
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p, world)?;
+            self.state_exit(p, world,rd)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;
@@ -1246,6 +1299,7 @@ impl IsoZombie {
         &mut self,
         anim: &mut ZombieAnim,
         world: &mut ZombieWorld,
+        rd:&SpRead,
     ) -> Result<(), String> {
         let root = anim.action_context.get_current_state_name();
         let children = anim.action_context.get_child_state_names();
@@ -1256,13 +1310,13 @@ impl IsoZombie {
                 "IsoZombie.actionStateChanged: sub states {children:?} are not ported"
             ));
         }
-        self.change_root_state(Some(ai), world)
+        self.change_root_state_with_read(Some(ai), world,Some(rd))
     }
 
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
     /// player, the turning flags, the action context, the animator and the player's angles; then
     /// `canSeeTarget = isTargetVisible()`.
-    fn postupdate_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
+    fn postupdate_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead, visual: bool) -> Result<(), String> {
         let mut anim = self
             .anim
             .take()
@@ -1273,7 +1327,7 @@ impl IsoZombie {
             return Err(e);
         }
         let r = if anim.animation_updating_this_frame {
-            self.post_update_animating_sp(&mut anim, world, rd)
+            self.post_update_animating_sp(&mut anim, world, rd, visual)
         } else {
             Ok(())
         };
@@ -1281,7 +1335,7 @@ impl IsoZombie {
         r?;
         // IsoZombie.postUpdateInternal: `canSeeTarget = isTargetVisible()`: `getCurrentSquare().isCouldSee(playerIndex)`;
         // the squares' LOS is never computed headless (measured false for every square in the scenarios)
-        self.sp.can_see_target = false;
+        if !self.path.live_enabled {self.sp.can_see_target = false;}
         // `targetSeenTime > 0 && !canSeeTarget`: reset
         if self.sp.target_seen_time > 0.0 && !self.sp.can_see_target {
             self.sp.target_seen_time = 0.0;
@@ -1294,6 +1348,7 @@ impl IsoZombie {
         anim: &mut ZombieAnim,
         world: &mut ZombieWorld,
         rd: &SpRead,
+        visual: bool,
     ) -> Result<(), String> {
         self.sp_ensure_anim_player();
         self.sp_update_player_forward();
@@ -1311,7 +1366,7 @@ impl IsoZombie {
         rd.check()?;
         if changed {
             self.sp.previous_action_state = anim.action_context.peek_previous_state_name();
-            self.action_state_changed_sp(anim, world)?;
+            self.action_state_changed_sp(anim, world,rd)?;
         }
         let dt = world.time_delta() * anim.animation_time_scale;
         // `if (this.getCurrentSquare() != null) getAdvancedAnimator().update(animDeltaT)`: a zombie that just became a
@@ -1355,7 +1410,19 @@ impl IsoZombie {
         // updateAnimation_NonVisualOnly: DoAngles, then calculateDeferredMovement
         if let Some(p) = self.sp.anim_player.as_mut() {
             p.do_angles(dt);
-            anim.animator.calculate_deferred_movement(p)?;
+            if visual {
+                // IsoGameCharacter.onAnimPlayerCreated registers these Human
+                // bindings; player-specific weapon reparenting is not used.
+                p.set_counter_rotation_bone("Bip01");
+                p.set_twist_bones(&["Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head"]);
+                let clips = &world.anim_assets.as_ref().ok_or("missing zombie visual assets")?.clips;
+                let skin = clips.skinning_data().ok_or("missing zombie animation skinning data")?;
+                let normalize = p.standard_pose_needs_first_frame(skin);
+                anim.animator.calculate_deferred_movement_with_normalization(p, normalize)?;
+                p.update_standard_pose_from_clips(clips, anim.animator.tracks(), true)?;
+            } else {
+                anim.animator.calculate_deferred_movement(p)?;
+            }
         }
         Ok(())
     }
@@ -1594,8 +1661,8 @@ impl AnimatorOwner for SpOwner<'_> {
                     );
                 }
             }
-            if self.z.current_state==Some(ZombieState::FloorHitReaction)&&java::equals_ignore_case(name,"KnockDown"){
-                self.z.on_floor=true;self.z.sp.knocked_down=true;
+            if matches!(self.z.current_state,Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)){
+                self.z.hit_reaction_anim_event(event,self.rd)?;
             }
             // StaggerBackState.animEvent: FallOnFront, SetState (an FMOD parameter)
             if self.z.current_state == Some(ZombieState::StaggerBack)

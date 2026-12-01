@@ -74,6 +74,7 @@ impl RigidBinding {
 }
 
 /// CPU assets; uploaded only when the caller changes the effective loadout.
+#[derive(Clone)]
 pub struct EquipmentVisual {
     pub(super) vertices: VertexArray,
     pub(super) elements: Vec<i32>,
@@ -138,7 +139,7 @@ fn script_files(dir:&Path,out:&mut Vec<PathBuf>)->Result<(),String>{
     Ok(())
 }
 
-fn asset_path(root:&Path,relative:&str)->Result<PathBuf,String>{
+pub(crate) fn asset_path(root:&Path,relative:&str)->Result<PathBuf,String>{
     let mut path=root.to_path_buf();
     for component in relative.replace('\\',"/").split('/') {
         if component.is_empty() || component=="." || component==".." || component.contains(':'){
@@ -291,6 +292,16 @@ impl EquipmentAssetLoader {
         let texture=asset_path(&self.root,&format!("media/textures/{texture}.png"))?;
         let bytes=std::fs::read(&texture).map_err(|e|format!("{}: {e}",texture.display()))?;
         let (rgba,w,h)=zomboid_content::atlas::decode_png(&bytes)?;
+        let mesh=self.load_worn_geometry(clothing,name,skinning)?;
+        Ok(mesh.with_texture(rgba,(w,h)))
+    }
+
+    /// PopTemplateManager.addClothingItem, mesh-only path. The outfit
+    /// compositor resolves texture choices, color and CharacterMask first.
+    pub(crate) fn load_worn_geometry(&self,clothing:&ClothingItem,name:&str,skinning:&SkinningData)->Result<EquipmentVisual,String>{
+        if clothing.failed || clothing.shader.as_deref().is_some_and(|s|!s.trim().is_empty() && s!="basicEffect"){
+            return Err("unsupported clothing model shader".into());
+        }
         let (path,selection)=self.mesh_path(name)?;
         let bytes=std::fs::read(&path).map_err(|e|format!("{}: {e}",path.display()))?;
         let imported=assimp::import_file(&path.to_string_lossy(),&bytes,"mesh")?;
@@ -326,7 +337,15 @@ impl EquipmentAssetLoader {
             // unlike basicEffect_static.vert's per-instance mesh transform.
             (mesh.vertices,mesh.elements,EquipmentBinding::Skinned(Box::new(skin)))
         };
-        Ok(EquipmentVisual{vertices,elements,rgba,size:(w,h),binding})
+        Ok(EquipmentVisual{vertices,elements,rgba:Vec::new(),size:(0,0),binding})
+    }
+}
+
+impl EquipmentVisual {
+    pub(crate) fn with_texture(mut self,rgba:Vec<u8>,size:(u32,u32))->Self{
+        self.rgba=rgba;
+        self.size=size;
+        self
     }
 }
 

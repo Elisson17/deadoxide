@@ -495,10 +495,9 @@ impl IsoZombie {
         );
         if pz_math::fastfloor(m.z) == 0
             && !in_building
-            && !Self::is_in_loaded_area(
-                pz_math::fastfloor(self.sp.next_x),
-                pz_math::fastfloor(self.sp.next_y),
-            )
+            && !(if self.path.live_enabled {
+                rd.world.has_chunk_for_square(pz_math::fastfloor(self.sp.next_x),pz_math::fastfloor(self.sp.next_y))
+            }else{Self::is_in_loaded_area(pz_math::fastfloor(self.sp.next_x),pz_math::fastfloor(self.sp.next_y))})
             && path_or_walk
         {
             return Err(
@@ -788,6 +787,12 @@ impl IsoZombie {
             return;
         };
         let mut d = player.get_deferred_movement(true);
+        // IsoGameCharacter.doDeferredMovement: attached path2 is moved by
+        // PathFindBehavior2.update using the very same deferred magnitude.
+        if self.path.live_enabled && self.path.live_path_attached {
+            if self.current_state==Some(ZombieState::WalkToward) {self.path.live_path_attached=false;}
+            return;
+        }
         // `getPath2() != null` never holds headless (no path is found); not climbing
         if self.current_state == Some(ZombieState::WalkToward) {
             let mut target_vec = Vector2::new(

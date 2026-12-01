@@ -223,6 +223,13 @@ impl AnimationPlayer {
         self.standard_pose.as_ref().map(|s| &s.pose)
     }
 
+    /// Resolve a bone of the completed simulation pose by its original name.
+    pub fn standard_bone_transform(&self,name:&str)->Option<&crate::org::lwjgl::util::vector::matrix4f::Matrix4f>{
+        let s=self.standard_pose.as_ref()?;
+        let index=*s.skinning.bone_indices.get(name)? as usize;
+        s.pose.model_transforms.get(index)
+    }
+
     /// zombie.core.skinnedmodel.animation.AnimationPlayer.transformRootChildBones:
     /// multiply the named bone's current local matrix, then rebuild every model
     /// transform in parent order. Preserve that matrix for the current frame and

@@ -531,3 +531,71 @@ knockdown, floor stomp and nine held shove contacts). Engine 210 and client
 50 ordinary tests passed before concurrent zombie/wound changes. The
 release rebuild was interrupted by compilation errors in the separate
 in-progress wound extraction; final release validation is outstanding.
+
+## Native live zombies, ordinary outfits and floor combat (2026-12-01)
+
+The desktop now owns resident IsoZombie instances, with scene markers as
+projections rather than a second health/movement simulation. Actual action
+groups, animation tracks, root motion and skeletons run in the desktop tick.
+Native resident collision, path and vision matrices are published together
+on rebuild and streaming updates. This fixes the stationary zombie while
+its lunge animation produces motion. Ordinary resident path requests,
+exterior spotting with the source-derived climate bridge, player footstep
+world sounds, alerted turning, attacks, defended bites, wound evolution
+and bounded fatal player reactions are connected. Headless scenario
+stand-ins retain their separate deterministic path.
+
+Ordinary zombies now select their outfits through installed clothing.xml,
+ZombiesZoneDefinition, DefaultClothing, UnderwearDefinition, BodyLocations
+and hair/beard definitions; the persistent outfit seed resolves real
+ItemVisuals. The renderer applies authored body masks, texture choices,
+tints/hues, UV layers, decals and skinned garment meshes from the installed
+assets. Each actor retains its selected appearance and cached GPU model.
+An offscreen draw through the normal shared-depth render path produced
+target/live-zombie-outfits.png: eight actual outfits, four to seven
+garments per zombie, zero omitted assets in that fixture. Hair/beard
+selection is retained, but rendering hair/beard models is not yet wired.
+
+Space selects a prone target using the actual head midpoint, pelvis and
+dress-front bone, instead of treating the actor center or a knockdown flag
+as the prone geometry. Contact evaluates the six real stomp bones from the
+completed simulation pose, including during admitted floor reactions and
+get-up, without re-evaluating a live skeleton during target selection.
+The live stepped-on check tests the original four bones with the player's
+actual forward direction; prone actors are excluded from standing pushes.
+The original live combat fixture knocks down an actor, positions the player
+near the spine using collision-resolved movement, then presses Space via
+the same tick bridge used by normal gameplay. The installed clip
+Bob_AttackFloorStamp reduced health 1.1451983 -> 1.0826952 and entered the
+floor reaction. The fixture's critical hammer hit is controlled setup;
+this does not constitute a physical keyboard recording.
+
+Validation before release: 240 engine, 74 scene, 51 client ordinary tests;
+installed-asset outfit seed replay, male/female clothing compositor,
+live outfit/stomp, GPU outfit render, pursuit/bite wound, footstep hearing,
+alerted turn, defended bite and fatal player animation tests passed.
+No new Java differential is claimed for the live changes.
+
+Remaining limitations include original outdoor population/virtualization,
+actual lighting buffers and complete interior visibility, general clothing
+defence/damage and blood/dirt overlays, hair/beard rendering, special zone
+outfits, corpse lifecycle and zombie/player save persistence, crawler
+conversion, eating bodies, obstacles/special attack states and complete
+world RNG/AI parity. The existing provisional spawn list remains distinct
+from the original population manager; the indoor population substrate is
+not wired into runtime spawn scheduling. Unsupported state branches are
+explicitly reported, not replaced with marker simulation.
+
+Final release validation: the optimized client and pz-dump built
+successfully. The real-map melee trace passed all standing blunt/cutting
+contacts, knockdown, death and live clothed-actor stomp
+(1.107655 -> 1.002111); the controls trace passed all four inventory
+configurations and all eight aimed attacks with/without Shift. Twenty of
+twenty-one selected historical oracle hashes match, including all five
+zombie oracles, player combat, movement, pathfinding and climate.
+Actioncontext remains the known historical discrepancy: current
+15d0a609d61fdd5be37e388374a7d8160212bb125921e67c82bd12268f7bdbe4
+equals the previously recorded interactions15 baseline and interactions17
+current output (target/interactions17-historical.log), but not the older
+Java golden 7085c8f3ae055e6d57d728193d16298bed43db1e3a3c401d12590f5910d22ceb.
+No golden hashes were modified.

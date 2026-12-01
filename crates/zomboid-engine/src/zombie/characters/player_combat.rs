@@ -17,6 +17,8 @@ pub struct ShoveTarget {
     /// head-axis sample). None means the bounded center-only approximation.
     pub head: Option<[f32; 3]>,
     pub pelvis: Option<[f32; 3]>,
+    /// Original prone dress-front bone (or axis fallback).
+    pub prone_end: Option<[f32; 3]>,
     pub standing: bool,
     pub shootable: bool,
     pub dead: bool,
@@ -126,7 +128,8 @@ pub fn nearest_shove_point(owner: ShoveOwner, target: &ShoveTarget) -> ShoveHit 
     let mut point=target.position;
     let mut best_dist=f32::MAX;
     let mut best_dot=f32::NEG_INFINITY;
-    for candidate in [target.head, target.pelvis, Some(target.position)].into_iter().flatten() {
+    let third=if target.standing||target.head.is_none()||target.prone_end.is_none(){Some(target.position)}else{target.prone_end};
+    for candidate in [target.head, target.pelvis, third].into_iter().flatten() {
         let offset=delta(candidate,owner.position);
         let unit=normalize(offset);
         let dot=(unit[0]*forward[0]+unit[1]*forward[1]).clamp(-1.0,1.0);
@@ -457,7 +460,7 @@ pub struct MeleeCritFacts{
 mod tests {
     use super::*;
     fn owner()->ShoveOwner {ShoveOwner{position:[0.0;3],forward:[1.0,0.0]}}
-    fn target(id:usize,x:f32,y:f32)->ShoveTarget {ShoveTarget{id,position:[x,y,0.0],head:None,pelvis:None,standing:true,shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,resident:true,blocked:false}}
+    fn target(id:usize,x:f32,y:f32)->ShoveTarget {ShoveTarget{id,position:[x,y,0.0],head:None,pelvis:None,prone_end:None,standing:true,shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,resident:true,blocked:false}}
     #[test]
     fn standing_shove_cone_range_blockage_and_stable_ties() {
         let w=ShoveWeapon::BARE_HANDS;

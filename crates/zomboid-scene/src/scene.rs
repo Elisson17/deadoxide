@@ -45,6 +45,7 @@ mod double_door;
 mod vehicle_obstruction;
 pub mod locks;
 pub mod metal_barricade;
+pub mod population;
 mod context_path;
 mod native_export;
 mod native_transaction;
@@ -1100,9 +1101,9 @@ fn room_index(state: &SceneState) -> HashMap<(i32, i32, i32), i32> {
 fn present_chunk(
     state: &SceneState, chunk: &IsoChunk, atlas: &Atlas,
     rooms: &HashMap<(i32, i32, i32), i32>,
-) -> (ChunkPresentation, Vec<(i32, i32, i32, i32)>) {
+) -> (ChunkPresentation, Vec<(i32, i32, i32, i32, i32, i32)>) {
     let mut out = ChunkPresentation::default();
-    let mut vision_updates = Vec::new();
+    let mut matrix_updates = Vec::new();
     let world = &state.world;
     let (aw, ah) = (atlas.width as f32, atlas.height as f32);
     let mut placements = HashSet::new();
@@ -1110,9 +1111,9 @@ fn present_chunk(
     for z in chunk.get_min_level()..=chunk.get_max_level() {
         for i in 0..64 {
             let Some(sq) = chunk.get_grid_square(i % 8, i / 8, z) else { continue; };
-            let (matrix, _path, vision) = sq.calculate_matrices(&world.alias, state);
+            let (matrix, path, vision) = sq.calculate_matrices(&world.alias, state);
             out.collision.set_collide_matrix(sq.x, sq.y, sq.z, matrix);
-            vision_updates.push((sq.x, sq.y, sq.z, vision));
+            matrix_updates.push((sq.x, sq.y, sq.z, matrix, path, vision));
             let mut mask = 0u16;
             for dy in -1..=1 {
                 for dx in -1..=1 {
@@ -1169,7 +1170,7 @@ fn present_chunk(
         }
     }
     out.depth_usage = depth_usage.into();
-    (out, vision_updates)
+    (out, matrix_updates)
 }
 
 /// Prepared off the World Streamer worker. Only changed chunks and their affected
@@ -1185,7 +1186,8 @@ pub struct StreamSnapshot {
     pub presentations: Vec<((i32, i32), ChunkPresentation)>,
     /// Grid-square vision matrices recalculated when neighbouring chunks change.
     /// These are part of the native IsoGridSquare state, not merely GPU data.
-    pub vision_updates: Vec<(i32, i32, i32, i32)>,
+    /// Resident square coordinates and native collide/path/vision matrices.
+    pub matrix_updates: Vec<(i32, i32, i32, i32, i32, i32)>,
     pub min_level: i32,
     pub missing: u64,
     pub rooms: Option<HashMap<(i32, i32, i32), i32>>,
@@ -1278,22 +1280,24 @@ impl Scene {
     }
 
     fn update_stream_presentations(&mut self, dirty: &HashSet<(i32, i32)>, refresh_rooms: bool)
-        -> Vec<(i32, i32, i32, i32)> {
+        -> Vec<(i32, i32, i32, i32, i32, i32)> {
         let Some(state) = self.state.as_ref() else { return Vec::new(); };
         if refresh_rooms { self.rooms = room_index(state); }
         let mut rendered = Vec::new();
         for key in dirty {
             let Some(&ci) = state.chunk_index.get(key) else { continue; };
-            let (part, visions) = present_chunk(state, &state.chunks[ci], &self.atlas, &self.rooms);
-            rendered.push((*key, part, visions));
+            let (part, matrices) = present_chunk(state, &state.chunks[ci], &self.atlas, &self.rooms);
+            rendered.push((*key, part, matrices));
         }
         let Some(state) = self.state.as_mut() else { return Vec::new(); };
         let mut updates = Vec::new();
-        for (key, part, visions) in rendered {
-            for &(x, y, z, vision) in &visions {
+        for (key, part, matrices) in rendered {
+            for &(x, y, z, collide, path, vision) in &matrices {
                 if let Some(sq) = state.square_mut(x, y, z) {
+                    sq.collide_matrix = collide;
+                    sq.path_matrix = path;
                     sq.vision_matrix = vision;
-                    updates.push((x, y, z, vision));
+                    updates.push((x, y, z, collide, path, vision));
                 }
             }
             self.presentations.insert(key, part);
@@ -1385,7 +1389,7 @@ impl Scene {
         if initial || bounds_changed {
             dirty.extend(keys.iter().copied());
         }
-        let vision_updates = self.update_stream_presentations(&dirty, bounds_changed);
+        let matrix_updates = self.update_stream_presentations(&dirty, bounds_changed);
         for key in &removed {
             cache.previous.remove(key);
             self.presentations.remove(key);
@@ -1456,7 +1460,7 @@ impl Scene {
         } else { None };
         Ok(StreamSnapshot {
             report, chunks: chunk_changes, removed, sprite_names,
-            atlas, atlas_delta, presentations, vision_updates,
+            atlas, atlas_delta, presentations, matrix_updates,
             min_level: state.levels.0, missing: state.missing,
             rooms: rooms_changed.then(|| self.rooms.clone()),
             window, loaded_from_save: state.loaded_from_save,
@@ -1591,10 +1595,13 @@ impl Scene {
         state.chunk_index = state.chunks.iter().enumerate()
             .map(|(i, c)| ((c.wx, c.wy), i)).collect();
         // The worker updated these squares while preparing per-chunk collision.
-        // Applying only their presentation left the foreground's vision_matrix
-        // stale, breaking native-state parity and potentially line-of-sight.
-        for (x, y, z, vision) in snapshot.vision_updates {
+        // Native movement and LOS read the actual square matrices, not
+        // renderer collision masks. Propagate all three, including unchanged
+        // chunks whose neighbours were loaded, removed or edited.
+        for (x, y, z, collide, path, vision) in snapshot.matrix_updates {
             if let Some(square) = state.square_mut(x, y, z) {
+                square.collide_matrix = collide;
+                square.path_matrix = path;
                 square.vision_matrix = vision;
             }
         }
@@ -2181,7 +2188,7 @@ impl Scene {
         // not a hard split of the first actor's correction. Original separation
         // is sequential and each actor moves only one eighth of penetration.
         for &(_,index,_,backward,mut zn) in &pairs {
-            if backward && character_separation_step(&mut zn,next,width).is_some() {
+            if backward && (!zombies[index].native_owned || zombies[index].native_pushable) && character_separation_step(&mut zn,next,width).is_some() {
                 let z=&mut zombies[index];
                 z.pending_move=Some([zn[0]-z.x,zn[1]-z.y]);
             }
@@ -5180,7 +5187,7 @@ impl Scene {
             let (zmin, zmax) = *levels;
             let missing = *missing;
             let atlas = &self.atlas;
-            let mut visions: Vec<(i32, i32, i32, i32)> = Vec::new();
+            let mut matrices: Vec<(i32, i32, i32, i32, i32, i32)> = Vec::new();
 
             let mut collision = Collision::default();
             {
@@ -5195,9 +5202,9 @@ impl Scene {
                     }
                 }
                 for sq in grid.0.values() {
-                    let (c, _path, vision) = sq.calculate_matrices(&world.alias, &grid);
+                    let (c, path, vision) = sq.calculate_matrices(&world.alias, &grid);
                     collision.set_collide_matrix(sq.x, sq.y, sq.z, c);
-                    visions.push((sq.x, sq.y, sq.z, vision));
+                    matrices.push((sq.x, sq.y, sq.z, c, path, vision));
                     let mut mask = 0u16;
                     for dy in -1..=1 {
                         for dx in -1..=1 {
@@ -5321,11 +5328,13 @@ impl Scene {
             self.floor_pass = floor_pass;
             self.depth_kind = depth_kind;
             self.rooms = rooms;
-            pending = visions;
+            pending = matrices;
         }
-        // zombie.iso.IsoGridSquare.visionMatrix, read by the ported line of sight.
-        for (x, y, z, v) in pending {
+        // Native square matrices used by movement, path admission and LOS.
+        for (x, y, z, c, p, v) in pending {
             if let Some(sq) = state.square_mut(x, y, z) {
+                sq.collide_matrix = c;
+                sq.path_matrix = p;
                 sq.vision_matrix = v;
             }
         }
@@ -6348,6 +6357,14 @@ mod async_stream_parity_tests {
                         assert_eq!(a.collision.collide_matrix(tx, ty, z),
                             b.collision.collide_matrix(tx, ty, z),
                             "collide matrix at {tx},{ty},{z}");
+                        let native = |scene: &Scene| scene.state.as_ref().unwrap()
+                            .get_grid_square(tx,ty,z)
+                            .map(|sq| (sq.collide_matrix,sq.path_matrix,sq.vision_matrix));
+                        assert_eq!(native(a),native(b),"native matrices at {tx},{ty},{z}");
+                        if let Some((matrix,_,_))=native(a) {
+                            assert_eq!(Some(matrix),a.collision.collide_matrix(tx,ty,z),
+                                "native/presentation collision at {tx},{ty},{z}");
+                        }
                         for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                             assert_eq!(a.collision.can_step((tx, ty), (tx + dx, ty + dy), z),
                                 b.collision.can_step((tx, ty), (tx + dx, ty + dy), z),

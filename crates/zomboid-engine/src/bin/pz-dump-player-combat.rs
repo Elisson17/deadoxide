@@ -19,7 +19,7 @@ pub fn playercombat()->Result<String,String>{
         let range_delta=[0.3,1.0,1.5,2.0][(n/11)%4];
         let x=[0.0,0.25,0.8,1.1,-0.5][n%5];
         let y=[0.0,0.25,-0.5][(n/3)%3];
-        let t=ShoveTarget{id:0,position:[x,y,0.0],head:None,pelvis:None,standing:true,shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,resident:true,blocked:false};
+        let t=ShoveTarget{id:0,position:[x,y,0.0],head:None,pelvis:None,prone_end:None,standing:true,shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,resident:true,blocked:false};
         let result=resolve_shove(owner,w,&t,ShoveForceInput{damage_split:split,range_delta,strength,endurance,strong,weak,critical:false,always_knocked_down:false});
         writeln!(out,"HIT {n} {:x} {} {:x} {:x} {:x} {:x}",strength_modifier(strength).to_bits(),shove_critical_chance(strength,end,heavy,panic,false,false) as i32,
             result.hit_direction[0].to_bits(),result.hit_direction[1].to_bits(),result.hit_force.to_bits(),shove_stagger_time(result.hit_force,strength).to_bits()).unwrap();

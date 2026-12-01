@@ -581,20 +581,10 @@ impl DesktopPlayer {
         self.tick_with_melee(scene,keys,run,sprint,crouch,aim,false,clock,zombies,prioritize)
     }
 
-    /// The desktop still has marker zombies, not live IsoZombie actors.
-    /// Use their centers; no fabricated animated head/pelvis locations.
+    /// Use the same live geometry as ordinary weapon contacts.
     fn standing_shove_target(&self,scene:&Scene,zombies:&[Zombie],aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>)->Option<(ShoveOwner,ShoveTarget)> {
-        let pos=self.collision.position();
-        let forward=aim.unwrap_or(self.controller.player.base.forward_direction);
-        let owner=ShoveOwner{position:[pos.x,pos.y,pos.z],forward:[forward.x,forward.y]};
-        let targets:Vec<_>=zombies.iter().enumerate().filter(|(_,z)|{
-            !z.combat_dead&&!z.combat_prone&&z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
-        }).map(|(id,z)|ShoveTarget{
-            id,position:[z.x,z.y,z.z as f32],head:None,pelvis:None,standing:true,
-            shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,
-            resident:scene.current_square(z.x,z.y,z.z as f32).is_some(),
-            blocked:!scene.ordinary_shove_path(pos,Mover{x:z.x,y:z.y,z:z.z as f32}),
-        }).collect();
+        let dir=aim.unwrap_or(self.controller.player.base.forward_direction);
+        let (owner,targets)=self.melee_targets(scene,zombies,[dir.x,dir.y]);
         let hit=player_combat::select_shove_target(owner,self.shove_weapon,&targets)?;
         Some((owner,*targets.iter().find(|t|t.id==hit.id)?))
     }
@@ -669,7 +659,7 @@ impl DesktopPlayer {
         aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool,attack:bool,clock:Option<&GameClock>,
         zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
     )->Result<(),String>{
-        self.tick_combat_reactions(scene,zombies)?;
+        self.tick_combat_reactions(scene,zombies,clock)?;
         self.collision_tick+=1;
         if let (Some(action),Some(target))=(self.pending_metal,self.window_target){
             use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
@@ -723,7 +713,7 @@ impl DesktopPlayer {
                 let dist=toward.get_length();
                 toward.normalize();
                 ShoveInitiationFacts{from_behind:toward.x*z.heading.cos()+toward.y*z.heading.sin()>0.6,
-                    target_has_target:dist<12.0}
+                    target_has_target:self.target_has_target(target.id,dist<12.0)}
             })
         }else{None};
         self.controller.set_shove_target(candidate);
@@ -757,6 +747,7 @@ impl DesktopPlayer {
         };
         self.previous_run = run;
         let time = Self::frame_time(&self.assets, clock)?;
+        self.prepare_live_wounds(time);
         let inventory_ui = &self.inventory_ui;
         let sandbox = self.assets.inventory_sandbox();
         let multiplier = self.assets.equipped_encumbrance_multiplier();
@@ -780,6 +771,8 @@ impl DesktopPlayer {
             }).collect();
             Ok((zomboid_engine::zombie::iso::vector2::Vector2::new(separated.delta[0],separated.delta[1]),contacts))
         })?;
+        self.finish_live_wounds();
+        self.apply_native_separation(scene,zombies);
         if !bumps.is_empty(){
             self.last_bump_tick=Some(self.collision_tick);
             // Harness zombies have no animator. The target-side response is
@@ -814,6 +807,7 @@ impl DesktopPlayer {
             .in_room;
         self.controller
             .finish_tick(time, in_room, &mut self.rng)?;
+        self.finish_zombie_reaction_contacts(zombies);
         for contact in self.controller.take_melee_contacts(){self.resolve_melee_contact(scene,zombies,contact)?;}
         for id in self.controller.take_stomp_contacts(){self.resolve_stomp_contact(scene,zombies,id)?;}
         for critical in self.controller.take_shove_contacts(){
@@ -824,9 +818,9 @@ impl DesktopPlayer {
             self.collision.resolve_rope(scene,self.rope_target.ok_or("missing resident rope target")?,&self.controller.player)?;
             self.collision.sync(&mut self.controller.player);
         }
-        // The original event is produced, including its RNG draw; the
-        // desktop's placeholder zombie AI has no WorldSoundManager bridge yet.
+        // Use the original footstep event and its already-drawn noise radius.
         for footstep in self.controller.take_footsteps() {
+            self.add_player_footstep(&footstep);
             log::trace!("player footstep: {:?}", footstep);
         }
         Ok(())

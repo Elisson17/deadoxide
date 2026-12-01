@@ -9,6 +9,10 @@ mod player_fall_trace;
 mod player_climb_trace;
 mod character_renderer;
 mod desktop_player;
+mod desktop_zombies;
+mod zombie_outfit_visual;
+mod desktop_zombie_paths;
+mod desktop_climate;
 mod desktop_inventory;
 mod saved_player_keys;
 mod inventory_panel;
@@ -569,12 +573,12 @@ impl Gfx {
     fn draw_player(&mut self, target: &wgpu::TextureView, size: (u32,u32), cam: Camera,
                    _scene: &Scene, markers: &[Instance], player: &DesktopPlayer,
                    renderer: &mut CharacterRenderer) -> Result<(), String> {
-        self.draw_player_sample(target,size,cam,_scene,markers,player,renderer,None)
+        self.draw_player_sample(target,size,cam,_scene,markers,player,renderer,None,None)
     }
 
     fn draw_player_sample(&mut self,target:&wgpu::TextureView,size:(u32,u32),cam:Camera,
         scene:&Scene,markers:&[Instance],player:&DesktopPlayer,renderer:&mut CharacterRenderer,
-        sample:Option<&visual_interpolation::VisualSample>)->Result<(),String>{
+        sample:Option<&visual_interpolation::VisualSample>,zombie_renderers:Option<&mut desktop_zombies::ZombieRenderers>)->Result<(),String>{
         if let Some(e)=&self.depth_error { return Err(e.clone()); }
         let p = sample.map_or_else(||player.position(),|s|s.position);
         let z = p.z.floor() as i32;
@@ -592,6 +596,19 @@ impl Gfx {
                 CharacterView { position: [p.x,p.y,p.z], rendered_angle: sample.map_or_else(||player.angle(),|s|s.angle),
                     camera_center: cam.center, zoom: cam.zoom, viewport: size, ambient: cam.ambient,
                     square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth),pose,skin)?;
+        }
+        if let Some(renderers)=zombie_renderers {
+            for (id,actor) in player.live_zombie_actors(){
+                let m=&actor.character.moving;
+                if m.z.floor() as i32>max_z||scene.current_square(m.x,m.y,m.z).is_none(){continue;}
+                let c=iso(m.x,m.y,m.z.floor() as i32);
+                // Cull models outside the viewport before palette/upload work.
+                if (c[0]-cam.center[0]).abs()*cam.zoom>size.0 as f32*0.5+128.0
+                    ||(c[1]-cam.center[1]).abs()*cam.zoom>size.1 as f32*0.5+256.0{continue;}
+                renderers.draw(&self.device,&self.queue,&mut enc,target,self.format,depth,actor,id,
+                    CharacterView{position:[m.x,m.y,m.z],rendered_angle:0.0,camera_center:cam.center,
+                        zoom:cam.zoom,viewport:size,ambient:cam.ambient,square_depth:None},center)?;
+            }
         }
         // FBORenderCell.performRenderTiles: translucent floors/objects
         // follow the player and other opaque moving models.
@@ -668,7 +685,8 @@ fn screenshot(
     let mut mk: Vec<Instance> = extra;
     if let Some(p) = real_player {
         let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
-        gfx.draw_player(&view, size, cam, scene, &mk, p, &mut renderer).map_err(anyhow::Error::msg)?;
+        let mut zombie_renderers=if p.live_zombie_actors().next().is_some(){Some(p.zombie_renderers(root).map_err(anyhow::Error::msg)?)}else{None};
+        gfx.draw_player_sample(&view,size,cam,scene,&mk,p,&mut renderer,None,zombie_renderers.as_mut()).map_err(anyhow::Error::msg)?;
         if p.inventory_ui.open {
             if diagnostic_inventory {
                 let panel = inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, root).map_err(anyhow::Error::msg)?;
@@ -799,6 +817,7 @@ struct Live {
     config: wgpu::SurfaceConfiguration,
     gfx: Gfx,
     character_renderer: Option<CharacterRenderer>,
+    zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
     inventory_panel: Option<inventory_panel::InventoryPanel>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
@@ -1096,12 +1115,18 @@ impl ApplicationHandler for App {
                 Err(e) => log::error!("inventory preload: {e}"),
             }
         }
+        let zombie_renderers=match self.real_player.as_ref().filter(|p|p.live_zombie_actors().next().is_some())
+            .map(|p|p.zombie_renderers(&self.root)).transpose(){
+            Ok(r)=>r,
+            Err(e)=>{log::error!("native zombie renderer: {e}");el.exit();return;}
+        };
         self.live = Some(Live {
             window,
             surface,
             config,
             gfx,
             character_renderer,
+            zombie_renderers,
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
@@ -1808,7 +1833,7 @@ impl ApplicationHandler for App {
                     .world
                     .zombies
                     .iter()
-                    .filter(|z|!z.combat_dead)
+                    .filter(|z|!z.combat_dead&&!z.native_owned)
                     .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
                     .collect();
                 if self.real_player.is_none() {
@@ -1824,7 +1849,7 @@ impl ApplicationHandler for App {
                         let view = f.texture.create_view(&Default::default());
                         let size = (l.config.width,l.config.height);
                         if let (Some(p), Some(renderer)) = (&self.real_player, &mut l.character_renderer) {
-                            if let Err(e) = l.gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,visual_sample.as_ref()) {
+                            if let Err(e) = l.gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,visual_sample.as_ref(),l.zombie_renderers.as_mut()) {
                                 log::error!("Human render: {e}");
                                 el.exit();
                                 return;
@@ -3242,6 +3267,12 @@ fn main() -> anyhow::Result<()> {
         // on the first impact stalls the entire simulation/render thread.
         let started=std::time::Instant::now();
         player.init_combat_world(&scene).map_err(anyhow::Error::msg)?;
+        if save_dir.is_none() && world.clock.is_none() {
+            world.clock=Some(player.fresh_world_clock().map_err(anyhow::Error::msg)?);
+        }
+        player.init_live_zombies(&scene,&mut world.zombies,world.clock.as_ref(),save_dir.as_deref()).map_err(anyhow::Error::msg)?;
+        println!("zombies: native actors from provisional diagnostic population ({} admitted; population persistence/outfits not ported)",world.zombies.iter().filter(|z|z.native_owned).count());
+
         println!("combat: native reaction assets preloaded in {:.2}s",started.elapsed().as_secs_f64());
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
