@@ -233,7 +233,7 @@ impl<'a> World<'a> {
         let mut item = LiveItem::instance(si, script, class)?;
         match &mut item.kind {
             Kind::Key{key_id,padlock:true,..}=>*key_id=self.rand.next(10_000_000),
-            Kind::KeyRing{container,..}=>{
+            Kind::KeyRing{container,..}|Kind::Bag{container,..}=>{
                 *container=Some(self.new_container(&script.name,crate::zombie::inventory::item_picker_roll::script_weight_capacity(script).1));
             }
             _=>{}
@@ -519,7 +519,7 @@ impl<'a> World<'a> {
     /// InventoryItem.getContentsWeight: the rounds it holds, or fluid amount.
     pub fn contents_weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
-        if let Kind::KeyRing{container:Some(c),..}=it.kind{return self.container_contents_weight(c);}
+        if let Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=it.kind{return self.container_contents_weight(c);}
         if let Some(key) = &it.ammo_item {
             if let Some(si) = self.scripts.find_item(key) {
                 return script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
@@ -538,7 +538,7 @@ impl<'a> World<'a> {
 
     /// InventoryItem.getEquippedWeight
     pub fn equipped_weight(&self, id: ItemId) -> f32 {
-        if let Kind::KeyRing{weight_reduction,..}=self.items[id].kind {
+        if let Kind::KeyRing{weight_reduction,..}|Kind::Bag{weight_reduction,..}=self.items[id].kind {
             return self.actual_weight(id)*self.equipped_multiplier + self.contents_weight(id)*(1.0-weight_reduction as f32/100.0);
         }
         (self.actual_weight(id) + self.contents_weight(id)) * self.equipped_multiplier

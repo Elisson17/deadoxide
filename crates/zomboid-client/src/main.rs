@@ -736,6 +736,7 @@ fn door_feedback(window:&Window,target:DoorTarget,result:Result<bool,String>){
             DoorOutcome::Barricaded=>"Door barricaded".to_owned(),
             DoorOutcome::Obstructed=>"Door blocked".to_owned(),
             DoorOutcome::UnknownObstruction=>"Door obstruction unknown (unsupported saved vehicle)".to_owned(),
+            DoorOutcome::IncompleteGroup=>"Door group incomplete or not fully resident".to_owned(),
         },
     };
     log::info!("{message} at {:?} object {}",target.square,target.object_index);
@@ -1298,29 +1299,17 @@ impl ApplicationHandler for App {
                                 }
                             }
                             Ok(Some(lua_inventory::WorldMenuSelection::Door(target)))=>{
-                                match p.request_door_menu_action(&self.scene,target){
-                                    Ok(target)=>{
-                                        if let Some(worker)=&self.async_stream{
-                                            match worker.toggle_door_target(target){
-                                                Ok(())=>p.await_door_mutation(target),
-                                                Err(e)=>door_feedback(&l.window,target,Err(e)),
-                                            }
-                                        }else{
-                                            let result=self.scene.toggle_door(target);
-                                            if matches!(result,Ok(true)){l.gfx.set_instances(&self.scene);}
-                                            door_feedback(&l.window,target,result);
-                                        }
-                                    }
-                                    Err(e)=>door_feedback(&l.window,target,Err(e)),
-                                }
+                                if let Err(e)=p.request_context_door(&self.scene,target){door_feedback(&l.window,target,Err(e));}
                             }
                             Ok(Some(lua_inventory::WorldMenuSelection::DoorMetal(target,action)))=>{
                                 if let Err(e)=p.request_door_metal(&self.scene,target,action){log::error!("door metal request: {e}");}
                             }
                             Ok(Some(lua_inventory::WorldMenuSelection::Lock(target,action)))=>{
-                                if let Err(e)=p.request_lock_action(&self.scene,self.world.clock.as_ref(),target,action){log::error!("padlock action: {e}");}
+                                if let Err(e)=p.request_context_lock(&self.scene,target,action){log::error!("padlock action: {e}");}
                             }
-                            Ok(Some(lua_inventory::WorldMenuSelection::Code(..)))=>log::error!("unresolved code dialog request"),
+                            Ok(Some(lua_inventory::WorldMenuSelection::Code(target,item)))=>{
+                                if let Err(e)=p.request_context_code(&self.scene,target,item){log::error!("code approach: {e}");}
+                            }
                             Ok(Some(lua_inventory::WorldMenuSelection::FloorGlass(target)))=>{
                                 if let Err(e)=p.request_floor_glass_pickup(&self.scene,target){log::error!("floor glass pickup: {e}");}
                             }
@@ -1364,8 +1353,15 @@ impl ApplicationHandler for App {
                                     (None,Some(target),None,None)=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
                                     (None,None,Some(target),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("door menu: {e}");},
                                     (None,None,None,Some(target))=>if let Err(e)=ui.open_lock_menu(p,target,l.cursor[0],l.cursor[1]){log::error!("lock menu: {e}");},
-                                    (None,None,None,None)=>if let Some(t)=p.pick_context_metal_door(&self.scene,world_pixel){
-                                        if let Err(e)=ui.open_context_metal_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context metal menu: {e}");}
+                                    (None,None,None,None)=>{
+                                        match (p.pick_context_door(&self.scene,world_pixel),p.pick_context_lock(&self.scene,world_pixel)){
+                                            (Some(t),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context door menu: {e}");},
+                                            (None,Some(t))=>if let Err(e)=ui.open_lock_menu(p,t,l.cursor[0],l.cursor[1]){log::error!("context lock menu: {e}");},
+                                            (None,None)=>if let Some(t)=p.pick_context_metal_door(&self.scene,world_pixel){
+                                                if let Err(e)=ui.open_context_metal_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context metal menu: {e}");}
+                                            },
+                                            _=>{}
+                                        }
                                     },
                                     _=>{}
                                 }
@@ -1510,6 +1506,11 @@ impl ApplicationHandler for App {
                             }
                             if let Some(ui)=&mut l.lua_inventory{
                                 let cancel=keys.iter().any(|v|*v)||run||sprint||crouch||aim.is_some()||melee;
+                                match player.advance_context_door(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),ui,cancel){
+                                    Ok(true)=>l.gfx.set_instances(&self.scene),
+                                    Ok(false)=>{},
+                                    Err(e)=>log::info!("context door/lock stopped: {e}"),
+                                }
                                 match player.advance_door_metal(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),ui,cancel){
                                     Ok(true)=>l.gfx.set_instances(&self.scene),
                                     Ok(false)=>{},

@@ -309,6 +309,12 @@ pub(super) fn cancel_equipment(ui:&InventoryUi,manager:&mut LuaManager)->R<()>{
     Ok(())
 }
 
+pub(super) fn cancel_transfer(ui:&InventoryUi,manager:&mut LuaManager,item:usize,source:usize)->R<()>{
+    let lua={let s=ui.state.borrow();s.timed.current.as_ref().filter(|a|a.equipment.is_none()&&a.consume_portion.is_none()&&a.drink_ratios.is_none()&&a.item==item&&a.source==source).map(|a|a.lua.clone())};
+    if let Some(lua)=lua{reset(ui,manager,&lua)?;}
+    Ok(())
+}
+
 fn array(value: Object) -> R<TableRef> {
     if let Object::Table(t) = value { Ok(t) } else { Err(unsupported("timed queue list")) }
 }

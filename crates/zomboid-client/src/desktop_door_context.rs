@@ -1,0 +1,173 @@
+//! Resident contextual approach for original ISOpenCloseDoor (zero duration)
+//! and ISPadlockAction/ISPadlockByCodeAction (20 ticks before modifiers).
+use super::*;
+use std::collections::VecDeque;
+use zomboid_engine::zombie::iso::vector2::Vector2;
+use zomboid_scene::{async_stream::AsyncWorldStreamer,scene::locks::{LockTarget,LockAction}};
+
+type Square=(i32,i32,i32);
+#[derive(Clone,Copy)]
+enum Action {
+    Door(DoorTarget),
+    Lock(LockTarget,LockAction),
+    Code(LockTarget,Option<usize>),
+}
+pub(super) struct DoorContextJob{
+    action:Action,
+    goal:Square,
+    previous:Square,
+    route:VecDeque<Square>,
+    ticks:u32,
+    step_ticks:u32,
+    replans:u8,
+    item:Option<(usize,i32)>,
+}
+impl DesktopPlayer{
+    fn context_action_available(&self)->bool{
+        !self.window_action_busy()&&!self.controller.fence_climb_pending_or_active()
+            &&!self.controller.rope_pending_or_active()&&!self.controller.player.is_dead()
+            &&!self.controller.player.asleep&&!self.controller.player.aiming
+    }
+    pub fn pick_context_door(&self,scene:&Scene,pixel:[f32;2])->Option<DoorTarget>{
+        let start=self.controller.player.current_square?;
+        let st=scene.state.as_ref()?;
+        let keys=self.controller.player.inventory.key_ids();
+        let room=st.get_grid_square(start.0,start.1,start.2)?.room;
+        let mut hit=None;
+        for y in start.1-12..=start.1+12{
+            for x in start.0-12..=start.0+12{
+                let square=(x,y,start.2);
+                let Some(s)=st.get_grid_square(x,y,start.2)else{continue;};
+                for (i,_) in s.objects.iter().enumerate(){
+                    if !Self::sprite_hit(scene,square,i,pixel){continue;}
+                    let best=scene.context_door_approaches(square,i,&keys).into_iter()
+                        .filter_map(|t|{
+                            let a=t.approach();
+                            let same_room=st.get_grid_square(a.0,a.1,a.2)?.room==room;
+                            scene.context_path(start,a).ok().map(|p|((!same_room,p.len()),t))
+                        }).min_by_key(|(rank,_)|*rank);
+                    if let Some((_,t))=best{
+                        if hit.is_some(){return None;}
+                        hit=Some(t);
+                    }
+                }
+            }
+        }
+        hit
+    }
+    pub fn pick_context_lock(&self,scene:&Scene,pixel:[f32;2])->Option<LockTarget>{
+        let start=self.controller.player.current_square?;
+        let mut hit:Option<(usize,LockTarget)>=None;
+        for y in start.1-12..=start.1+12{
+            for x in start.0-12..=start.0+12{
+                let approach=(x,y,start.2);
+                for t in scene.lock_targets(approach){
+                    if !Self::sprite_hit(scene,t.square,t.object_index,pixel){continue;}
+                    let Ok(path)=scene.context_path(start,approach)else{continue;};
+                    if let Some((len,old))=hit{
+                        if (old.square,old.object_index)!=(t.square,t.object_index){return None;}
+                        if len<=path.len(){continue;}
+                    }
+                    hit=Some((path.len(),t));
+                }
+            }
+        }
+        hit.map(|(_,t)|t)
+    }
+    fn queue_context_door(&mut self,scene:&Scene,action:Action)->Result<(),String>{
+        if !self.context_action_available(){return Err("player busy or unable to approach".into());}
+        let (goal,handle)=match action{
+            Action::Door(t)=>{
+                scene.revalidate_context_door(t,&self.controller.player.inventory.key_ids())?;
+                (t.approach(),None)
+            }
+            Action::Lock(t,a)=>{
+                if !scene.lock_targets(t.approach).contains(&t){return Err("stale lock context".into());}
+                let h=match a{LockAction::InstallPadlock(i)|LockAction::InstallCode{item:i,..}=>Some(i),_=>None};
+                (t.approach,h)
+            }
+            Action::Code(t,h)=>{
+                if !scene.lock_targets(t.approach).contains(&t){return Err("stale code context".into());}
+                (t.approach,h)
+            }
+        };
+        let inv=&self.controller.player.inventory;
+        let item=handle.map(|h|{
+            let i=inv.items().get(h).ok_or("missing lock item")?;
+            if i.container!=Some(inv.root)||inv.equipment().is_equipped(h){return Err("lock item not available");}
+            Ok((h,i.id))
+        }).transpose()?;
+        let start=self.controller.player.current_square.ok_or("no approach square")?;
+        let route=scene.context_path(start,goal)?.into();
+        self.door_context_job=Some(DoorContextJob{action,goal,previous:start,route,ticks:0,step_ticks:0,replans:0,item});
+        Ok(())
+    }
+    pub fn request_context_door(&mut self,scene:&Scene,t:DoorTarget)->Result<(),String>{
+        self.queue_context_door(scene,Action::Door(t))
+    }
+    pub fn request_context_lock(&mut self,scene:&Scene,t:LockTarget,a:LockAction)->Result<(),String>{
+        self.queue_context_door(scene,Action::Lock(t,a))
+    }
+    pub fn request_context_code(&mut self,scene:&Scene,t:LockTarget,item:Option<usize>)->Result<(),String>{
+        self.queue_context_door(scene,Action::Code(t,item))
+    }
+    pub(super) fn context_door_move_vector(&self)->Option<Vector2>{
+        let job=self.door_context_job.as_ref()?;
+        let q=*job.route.front()?;
+        let p=self.position();
+        let dx=q.0 as f32+0.5-p.x;let dy=q.1 as f32+0.5-p.y;
+        let mut v=Vector2::new((dx-dy)*0.5,(dx+dy)*0.5);
+        if v.get_length_squared()>0.0{v.set_length(1.95);}
+        Some(v)
+    }
+    pub fn advance_context_door(&mut self,scene:&mut Scene,clock:Option<&GameClock>,
+        worker:Option<&mut AsyncWorldStreamer>,ui:&mut crate::lua_inventory::LuaInventory,cancel:bool)->Result<bool,String>{
+        let Some(mut job)=self.door_context_job.take()else{return Ok(false);};
+        if cancel||self.controller.player.is_dead()||self.controller.player.asleep||self.controller.player.aiming{return Err("context approach cancelled".into());}
+        let inv=&self.controller.player.inventory;
+        if let Some((h,id))=job.item{
+            if !inv.items().get(h).is_some_and(|i|i.id==id&&i.container==Some(inv.root))
+                ||inv.equipment().is_equipped(h)||inv.items().iter().filter(|i|i.container.is_some()&&i.id==id).count()!=1{
+                return Err("reserved lock item changed".into());
+            }
+        }
+        match job.action{
+            Action::Door(t)=>scene.revalidate_context_door(t,&inv.key_ids())?,
+            Action::Lock(t,_)|Action::Code(t,_)=>{
+                if !scene.lock_targets(t.approach).contains(&t){return Err("lock context changed".into());}
+            }
+        }
+        let p=self.position();
+        let current=self.controller.player.current_square.ok_or("approach square lost")?;
+        job.ticks+=1;
+        if job.ticks>1200{return Err("context approach timed out".into());}
+        if job.route.front().is_some_and(|&q|current!=q&&current!=job.previous){
+            job.replans+=1;
+            if job.replans>8{return Err("context route repeatedly deviated".into());}
+            job.route=scene.context_path(current,job.goal)?.into();job.previous=current;job.step_ticks=0;
+        }
+        if let Some(&q)=job.route.front(){
+            if !scene.context_path_edge(job.previous,q){return Err("context path became blocked or unloaded".into());}
+            if current==q&&(p.x-q.0 as f32-0.5).hypot(p.y-q.1 as f32-0.5)<0.19{
+                job.previous=q;job.route.pop_front();job.step_ticks=0;
+            }else{
+                job.step_ticks+=1;
+                if job.step_ticks>180{return Err("context approach made no progress".into());}
+            }
+        }
+        if !job.route.is_empty(){self.door_context_job=Some(job);return Ok(false);}
+        if current!=job.goal||!scene.context_standable(current){return Err("context approach lost".into());}
+        match job.action{
+            Action::Door(t)=>{
+                // ISOpenCloseDoor has zero duration. Face the selected edge;
+                // existing worker mutation retains unlock-before-obstruction order.
+                self.controller.player.base.set_forward_iso_direction(t.direction)?;
+                let t=self.request_door_menu_action(scene,t)?;
+                if let Some(w)=worker{w.toggle_door_target(t)?;self.await_door_mutation(t);Ok(false)}
+                else{scene.toggle_door(t)}
+            }
+            Action::Lock(t,a)=>{self.request_lock_action(scene,clock,t,a)?;Ok(false)}
+            Action::Code(t,h)=>{let p=self.position();ui.open_context_code_dialog(t,h,[p.x,p.y,p.z])?;Ok(false)}
+        }
+    }
+}

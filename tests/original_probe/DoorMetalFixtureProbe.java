@@ -39,7 +39,15 @@ public final class DoorMetalFixtureProbe {
         check(!raw.hasRemaining()&&tool!=null&&q.getPrimaryHandItem()==tool&&q.getSecondaryHandItem()==null,"native hands");
         check(tool.getCurrentUses()==(removed?6:8),"native fuel");
         check(inv.getItemWithID(7101)==null&&inv.getItemWithID(7102)==null&&inv.getItemWithID(7103)==null&&inv.getItemWithID(7104)==null,"consumed IDs");
-        check(inv.getItemWithID(7105)!=null&&inv.getItemWithID(7105).getCondition()==8,"remaining fourth bar");
+        check(inv.getItemWithIDRecursiv(7105)!=null&&inv.getItemWithIDRecursiv(7105).getCondition()==8,"remaining fourth bar");
+        if(inv.getItemWithID(7130)!=null){
+            var outer=(InventoryContainer)inv.getItemWithID(7130);
+            var inner=(InventoryContainer)outer.getInventory().getItemWithID(7131);
+            check(inner!=null&&outer.getInventory().id==8130&&inner.getInventory().id==8131,"nested container identities");
+            check(inner.getInventory().getItems().size()==1&&inner.getInventory().getItemWithID(7105)!=null,"untouched fourth bar ownership");
+            check(outer.getInventory().getItems().size()==1,"outer bag retained only inner bag");
+            out.println("NESTED native bag IDs 7130/7131 container IDs 8130/8131 untouched 7105");
+        }
         check(inv.haveThisKeyId(7612)!=null&&inv.haveThisKeyId(7612).getID()==7121,"nested key");
         check(q.getWornItems().size()==2&&q.getWornItem(zombie.scripting.objects.ItemBodyLocation.EYES).getID()==7110
             &&q.getWornItem(zombie.scripting.objects.ItemBodyLocation.NOSE).getID()==7111,"worn IDs");
@@ -114,6 +122,20 @@ public final class DoorMetalFixtureProbe {
             actor.setWornItem(glasses.getBodyLocation(),glasses);actor.setWornItem(nose.getBodyLocation(),nose);
             var ring=(InventoryContainer)add(actor,"KeyRing",7120,-1);
             var nested=(Key)InventoryItemFactory.CreateItem("Base.Key1");nested.setID(7121);nested.setKeyId(7612);ring.getInventory().AddItem(nested);
+            boolean bagged=args.length==2&&args[1].equals("nested");
+            InventoryContainer outer=null,inner=null;
+            if(bagged){
+                outer=(InventoryContainer)add(actor,"Garbagebag",7130,-1);
+                inner=(InventoryContainer)add(actor,"Plasticbag",7131,-1);
+                outer.getInventory().id=8130;inner.getInventory().id=8131;
+                actor.getInventory().Remove(inner);outer.getInventory().AddItem(inner);
+                actor.getInventory().Remove(tool);outer.getInventory().AddItem(tool);
+                actor.getInventory().Remove(sheet);outer.getInventory().AddItem(sheet);
+                for(var bar:bars){actor.getInventory().Remove(bar);inner.getInventory().AddItem(bar);}
+                check(actor.getInventory().getItemWithID(7100)==null&&actor.getInventory().getItemWithIDRecursiv(7100)==tool,"nested torch");
+                check(inner.getInventory().getItemWithID(7105)==bars[3],"second depth ownership");
+                Files.writeString(save.resolve("fixture_nested.txt"),"7130 7131 8130 8131");
+            }
             actor.getXp().AddXP(PerkFactory.Perks.MetalWelding,70f,true,false,false);
             actor.getXp().addXpMultiplier(PerkFactory.Perks.MetalWelding,3f,1,1);
             at(actor,ch.getGridSquare(1,1,0));
@@ -135,12 +157,17 @@ public final class DoorMetalFixtureProbe {
             at(actor,sq);ordinary.ToggleDoorActual(actor);check(ordinary.IsOpen(),"open original ordinary door");
             chunk(save.resolve("map/"+WX+"/"+WY+".bin"),ch);
             ordinary.ToggleDoorActual(actor);check(!ordinary.IsOpen(),"close original ordinary door");
+            if(bagged){
+                outer.getInventory().Remove(tool);actor.getInventory().AddItem(tool);
+                outer.getInventory().Remove(sheet);actor.getInventory().AddItem(sheet);
+            }
             actor.setPrimaryHandItem(tool);actor.setSecondaryHandItem(sheet);
             var sb=IsoBarricade.AddBarricadeToObject(ordinary,actor);
             check(sb!=null&&sb.getObjectIndex()==ordinary.getObjectIndex()+1,"owner-side order");
             var consumed=actor.getInventory().RemoveAll("SheetMetal",1);check(consumed.get(0)==sheet,"sheet identity");
             sb.addMetal(actor,sheet);tool.Use();actor.setSecondaryHandItem(null);
             actor.getXp().AddXP(PerkFactory.Perks.MetalWelding,6f,true,false,false);
+            if(bagged){for(int i=0;i<3;i++){inner.getInventory().Remove(bars[i]);actor.getInventory().AddItem(bars[i]);}}
             at(actor,cs);actor.setSecondaryHandItem(bars[0]);
             var bb=IsoBarricade.AddBarricadeToObject(built,actor);
             var consumedBars=actor.getInventory().RemoveAll("MetalBar",3);check(consumedBars.get(0)==bars[0]&&consumedBars.get(1)==bars[1]&&consumedBars.get(2)==bars[2],"bar IDs");

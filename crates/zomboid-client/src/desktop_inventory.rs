@@ -256,7 +256,7 @@ impl DesktopInventory {
             for &id in &container.items {
                 let Some(item) = player.inventory.items().get(id) else { continue; };
                 if item.container != Some(c) { continue; }
-                if let Kind::KeyRing { container: Some(inner), .. } = item.kind { pending.push(inner); }
+                if let Kind::KeyRing { container: Some(inner), .. }|Kind::Bag { container: Some(inner), .. } = item.kind { pending.push(inner); }
             }
         }
         let mut handles: Vec<_> = seen.into_iter().collect();
@@ -496,7 +496,7 @@ impl DesktopInventory {
                         literature: it.item_type == ItemType::Literature,
                         window_tool: matches!(it.kind,Kind::WindowTool),
                         key_id: if let Kind::Key { key_id, .. } = it.kind { Some(key_id) } else { None },
-                        key_ring: if let Kind::KeyRing { container, .. } = it.kind { container } else { None },
+                        key_ring: if let Kind::KeyRing { container, .. }|Kind::Bag { container, .. } = it.kind { container } else { None },
                         key_is_padlock: matches!(it.kind, Kind::Key { padlock: true, .. }),
                         key_is_digital_padlock: matches!(it.kind, Kind::Key { digital_padlock: true, .. }),
                         hand_equip_eligible: zomboid_engine::zombie::characters::player_equipment::validate_hand_item(w,root,id).is_ok(),
@@ -808,7 +808,7 @@ fn container_subtree(w:&World<'_>,root:ContainerId)->Result<HashSet<ItemId>,Stri
         for &id in &container.items{
             let item=w.items.get(id).ok_or("missing nested item")?;
             if !items.insert(id)||item.container!=Some(c){return Err("invalid nested item ownership".into());}
-            if let Kind::KeyRing{container:Some(inner),..}=item.kind {pending.push(inner);}
+            if let Kind::KeyRing{container:Some(inner),..}|Kind::Bag{container:Some(inner),..}=item.kind {pending.push(inner);}
         }
     }
     Ok(items)
@@ -829,7 +829,7 @@ fn validate_container(w: &World<'_>, c: ContainerId, existing: Option<&World<'_>
         // These are ordinary factory metadata, not arbitrary saved Lua state.
         let defaults = LiveItem::instance(item.script, w.scripts.item(item.script), item.item_type)?;
         if !(matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Food | ItemType::Key)
-            || matches!(item.kind,Kind::KeyRing{container:Some(_),..}))
+            || matches!(item.kind,Kind::KeyRing{container:Some(_),..}|Kind::Bag{container:Some(_),..}))
             || item.fluid.is_some()
             || item.registry_id < 0 || item.attached_slot >= 0
             || item.attached_slot_type.is_some() || item.attached_to_model.is_some()

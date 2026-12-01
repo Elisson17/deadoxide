@@ -63,6 +63,7 @@ pub fn resolve_group(st:&SceneState,square:Square,index:usize)->Result<GarageGro
             let mut candidates=sq.objects.iter().enumerate().filter_map(|(i,_)|part(st,pos,i).ok())
                 .filter(|(p,orientation)|*orientation==north&&if step<0{p.index<=current.index}else{p.index>=current.index});
             let Some((p,_))=candidates.next()else{break;};
+            if candidates.next().is_some(){return Err("ambiguous garage section".into());}
             result.push(p);
             current=p;
         }
@@ -279,6 +280,11 @@ mod tests {
         assert!(toggle_group(st,&full).is_err());
         let partial=resolve_group(st,pos,index).map_err(anyhow::Error::msg)?;
         assert_eq!(partial.parts.len(),3);
+        let target=super::super::checked_door(st,pos,super::super::IsoDirections::N,pos,index,&[]).map_err(anyhow::Error::msg)?;
+        assert_eq!(target.outcome,super::super::DoorOutcome::IncompleteGroup);
+        assert!(!scene.toggle_door_target_unrebuilt(target).map_err(anyhow::Error::msg)?);
+        let st=scene.state.as_mut().unwrap();
+        assert_eq!(resolve_group(st,pos,index).map_err(anyhow::Error::msg)?,partial);
         assert_eq!(toggle_group(st,&partial).map_err(anyhow::Error::msg)?,vec![(1024,1449)]);
         let parked=st.stream.as_mut().unwrap().parked.remove(&key).unwrap();
         let obj=&parked.get_grid_square(0,6,0).unwrap().objects[last.object_index];

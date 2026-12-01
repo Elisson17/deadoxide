@@ -2371,7 +2371,7 @@ enum WindowObjectMutation { Toggle, BreakLock, RemoveGlass }
 
 /// Resident ordinary door selected by the original contextual lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DoorOutcome { Toggle, Locked, Barricaded, Obstructed, UnknownObstruction }
+pub enum DoorOutcome { Toggle, Locked, Barricaded, Obstructed, UnknownObstruction, IncompleteGroup }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DoorTarget {
@@ -2395,6 +2395,11 @@ pub struct DoorTarget {
     garage: bool,
     double_door: bool,
     group_identity: u64,
+    native_identity: u64,
+}
+
+impl DoorTarget {
+    pub fn approach(self)->(i32,i32,i32){self.start}
 }
 
 /// zombie.iso.objects.IsoDoor.getSpriteEdge: contextual door precedence.
@@ -2503,12 +2508,19 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     // Identify every section by stable original sprite IDs and native state,
     // so a stale selection cannot silently toggle a changed neighbouring part.
     use std::hash::{Hash, Hasher};
+    let dictionary=st.stream.as_ref().and_then(|s|s.save.as_ref()).or(st.fixed_save.as_ref()).map(|s|&s.dictionary);
     let mut group_hash=std::collections::hash_map::DefaultHasher::new();
+    let hash_part=|p:(i32,i32,i32),i:usize,h:&mut std::collections::hash_map::DefaultHasher|->Result<(),String>{
+        let o=st.get_grid_square(p.0,p.1,p.2).and_then(|sq|sq.objects.get(i)).ok_or("group object disappeared")?;
+        if o.save.is_some(){zomboid_engine::zombie::iso::chunk_save_writer::native_door_record(o,sm,dictionary)?.hash(h);}
+        Ok(())
+    };
     if let Some(group)=&group {
         group.north.hash(&mut group_hash);
         for p in &group.parts {
             (p.square,p.destination,p.destination_resident,p.object_index,p.index,sm.sprite(p.closed_sprite).id,
                 sm.sprite(p.open_sprite).id,p.open,p.locked,p.locked_by_key,p.key_id,p.thumpable).hash(&mut group_hash);
+            hash_part(p.square,p.object_index,&mut group_hash)?;
         }
     } else if garage {
         let group=garage::resolve_group(st,square,index)?;
@@ -2516,9 +2528,20 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
         for p in &group.parts {
             (p.square,p.object_index,p.index,sm.sprite(p.closed_sprite).id,
                 sm.sprite(p.open_sprite).id,p.open,p.locked,p.locked_by_key,p.key_id).hash(&mut group_hash);
+            hash_part(p.square,p.object_index,&mut group_hash)?;
         }
     }
     let group_identity=if double_door||garage {group_hash.finish()}else{0};
+    // Low-level original helpers intentionally expose Java's partial updates.
+    // Gameplay admission must not invoke them on incomplete resident groups:
+    // a streamed-out inner leaf otherwise disappears when Java moves it.
+    let incomplete_group=if let Some(g)=&group{
+        g.parts.len()!=4||g.parts.iter().any(|p|p.open!=d.open||!p.destination_resident)
+    }else if garage{
+        let g=garage::resolve_group(st,square,index)?;
+        g.parts.first().is_none_or(|p|p.index!=1)||g.parts.last().is_none_or(|p|p.index!=3)
+            ||g.parts.iter().any(|p|p.open!=d.open)
+    }else{false};
     let hoppable=!d.open && [F::HoppableN,F::HoppableW].into_iter().any(|f|cs.properties.has(f));
     if thumpable && garage{return Err(reject("unsupported constructed garage door"));}
     let opposite = if d.north { (square.0,square.1.wrapping_sub(1),square.2) }
@@ -2565,7 +2588,12 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
     // IsoDoor clears a hoppable gate's locks even before barricade admission.
     if hoppable&&!thumpable{next_locked=false;next_locked_by_key=false;}
 
-    let outcome = if barricaded { DoorOutcome::Barricaded } else if thumpable {
+    // An incomplete resident group is a streaming/admission failure, not
+    // an original obstruction event. Do not run even the unlock prefix.
+    let outcome = if incomplete_group {
+        next_locked=d.locked;next_locked_by_key=d.locked_by_key;
+        DoorOutcome::IncompleteGroup
+    } else if barricaded { DoorOutcome::Barricaded } else if thumpable {
         matching_key=resolved_key_id!=-1&&keys.contains(&resolved_key_id);
         if next_locked_by_key && actor.has(F::exterior) && !matching_key {DoorOutcome::Locked}
         else {
@@ -2601,9 +2629,16 @@ fn checked_door(st:&SceneState,start:(i32,i32,i32),dir:IsoDirections,
             else {next_locked=false;next_locked_by_key=false;DoorOutcome::Toggle}
         }
     };
+    let mut identity=std::collections::hash_map::DefaultHasher::new();
+    // Authored objects may not have native records yet; the existing exact
+    // sprite/state identity remains part of the target even in that case.
+    if obj.save.is_some(){
+        zomboid_engine::zombie::iso::chunk_save_writer::native_door_record(obj,sm,dictionary)?.hash(&mut identity);
+    }
+    let native_identity=identity.finish();
     Ok(DoorTarget { square,object_index:index,open:d.open,north:d.north,direction:dir,start,
         closed_sprite_id:cs.id,open_sprite_id:os.id,outcome,locked:d.locked,
-        locked_by_key:d.locked_by_key,key_id:d.key_id,resolved_key_id,matching_key,next_locked,next_locked_by_key,thumpable,garage,double_door,group_identity })
+        locked_by_key:d.locked_by_key,key_id:d.key_id,resolved_key_id,matching_key,next_locked,next_locked_by_key,thumpable,garage,double_door,group_identity,native_identity })
 }
 
 /// zombie.iso.objects.IsoWindow.canClimbThroughHelper: the original uses an
@@ -3277,6 +3312,27 @@ impl Scene {
         }
     }
 
+    /// Original luautils.walkAdjWindowOrDoor uses an adjacent free tile;
+    /// this bounded port only admits actual directional resident candidates.
+    pub fn context_door_approaches(&self,square:(i32,i32,i32),index:usize,keys:&[i32])->Vec<DoorTarget>{
+        use IsoDirections as D;
+        let mut out=Vec::new();
+        for dir in [D::N,D::W,D::S,D::E]{
+            for start in [square,(square.0-dir.dx(),square.1-dir.dy(),square.2)]{
+                if let Ok(Some(t))=self.door_in_direction_with_keys(start,dir,keys){
+                    if t.square==square&&t.object_index==index&&!out.contains(&t){out.push(t);}
+                }
+            }
+        }
+        out
+    }
+    pub fn revalidate_context_door(&self,t:DoorTarget,keys:&[i32])->Result<(),String>{
+        if self.door_in_direction_with_keys(t.start,t.direction,keys)?!=Some(t){
+            return Err("context door identity or state changed".into());
+        }
+        Ok(())
+    }
+
     /// Observe the same window after a queued animation event, allowing its
     /// mutable state to change but rejecting a replaced or unsupported object.
     pub fn observe_window(&self, target:WindowTarget) -> std::result::Result<WindowTarget,String> {
@@ -3346,6 +3402,7 @@ impl Scene {
     }
 
     fn apply_checked_door_toggle(&mut self,target:DoorTarget)->Result<bool,String>{
+        if target.outcome==DoorOutcome::IncompleteGroup{return Ok(false);}
         let st = self.state.as_mut().ok_or("player world unavailable")?;
         let (x,y,z) = target.square;
         if target.double_door && target.outcome==DoorOutcome::Toggle {

@@ -5,7 +5,7 @@ use zomboid_engine::{
     zombie::{
         characters::{iso_player::{player_db, PlayerData}, survivor_desc::SurvivorDesc},
         core::{random::rand_abstract::RandAbstract, skinnedmodel::visual::human_visual::HumanVisual},
-        inventory::{inventory_item::ItemType, runtime::{ContainerId, World, item::{Kind, is_key_ring_script}}},
+        inventory::{inventory_item::ItemType, runtime::{ContainerId, World, item::{Kind, is_key_ring_script,is_material_bag}}},
         iso::iso_moving_object::IsoMovingObject,
     },
 };
@@ -67,7 +67,7 @@ fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Resul
             || (zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(full)
                 && matches!(w.script_class(script),Ok(ItemType::Clothing))))
             && !w.scripts.item(script).has_components();
-        if ring || key || ordinary {
+        if ring || key || ordinary || (expanded&&is_material_bag(full)&&matches!(w.script_class(script),Ok(ItemType::Container))) {
             if w.scripts.registry_id(full) != registry || w.scripts.is_obsolete(script) {
                 return Err(format!("invalid saved key registry mapping {full}"));
             }
@@ -149,7 +149,7 @@ fn canonical_name_bytes(stage:&World<'_>,bytes:&[u8],depth:usize)->Result<Vec<u8
             table.rawset(key,name.clone());prefix.put_int(bits|1);table.save(&mut prefix);
         }
         let rest=b.position();
-        if let Kind::KeyRing{container:Some(inner),..}=item.kind {
+        if let Kind::KeyRing{container:Some(inner),..}|Kind::Bag{container:Some(inner),..}=item.kind {
             // The actual subclass ends in its native container. Its canonical
             // length identifies the exact base+ring header boundary.
             let mut saved=ByteBufferWriter::new();stage.save_item(id,&mut saved)?;
@@ -196,7 +196,7 @@ pub fn export_mutated_inventory_section(w:&World<'_>,root:ContainerId,player:&Pl
             let item=w.items.get(id).ok_or("missing export item")?;
             if item.container!=Some(c)||!seen.insert(item.id)||reserved.contains(&item.id){return Err("invalid or conflicting export identity".into());}
             if !opaque.is_empty()&&!known.contains(&item.id){return Err("new ID cannot be checked against opaque descendants".into());}
-            if let Kind::KeyRing{container:Some(inner),..}=item.kind{todo.push(inner);}
+            if let Kind::KeyRing{container:Some(inner),..}|Kind::Bag{container:Some(inner),..}=item.kind{todo.push(inner);}
         }
     }
     let mut native=ByteBufferWriter::new(); w.container_save(root,&mut native)?;
@@ -586,6 +586,7 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
         if !seen_containers.insert(c) { return Err("shared or cyclic key ring".into()); }
         for &id in &stage.containers.get(c).ok_or("missing saved ring container")?.items {
             let item = stage.items.get(id).ok_or("missing saved ring item")?;
+            let in_bag=stage.items.iter().any(|parent|matches!(parent.kind,Kind::Bag{container:Some(inner),..} if inner==c));
             if !seen_items.insert(id) || item.container != Some(c) || !ids.insert(item.id) {
                 return Err(format!("duplicate or invalid saved item ID {}", item.id));
             }
@@ -593,12 +594,13 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
                 Kind::Key { key_id, .. } if key_id >= 0 => {},
                 Kind::Key { key_id:-1,digital_padlock:true,.. } if expanded => {},
                 Kind::KeyRing { container: Some(inner), .. } => todo.push(inner),
+                Kind::Bag { container: Some(inner), .. } if expanded && (c==src||in_bag) => todo.push(inner),
                 // Real normal keychain accessories (e.g. Base.P38) are
                 // complete runtime objects and keep their native item IDs.
                 Kind::Combo if c != src && stage.has_tag(id,"base:fitskeyring") => {},
-                Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && c==src => {},
-                Kind::Drainable(_) if expanded && c==src && item.full_type=="Base.BlowTorch" => {},
-                Kind::WindowTool if expanded && c==src && item.full_type=="Base.MetalBar" => {},
+                Kind::Combo | Kind::Literature(_) | Kind::Food(_) if expanded && (c==src||in_bag) => {},
+                Kind::Drainable(_) if expanded && (c==src||in_bag) && item.full_type=="Base.BlowTorch" => {},
+                Kind::WindowTool if expanded && (c==src||in_bag) && item.full_type=="Base.MetalBar" => {},
                 Kind::Clothing(_) if expanded && c==src && zomboid_engine::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type) => {},
                 _ => return Err(format!("unsupported saved ring content {}", item.full_type)),
             }
@@ -623,7 +625,7 @@ fn import_selected(w:&mut World<'_>,root:ContainerId,player:&PlayerData,bytes:&[
     let top = stage.containers[src].items.clone();
     for mut item in stage.items {
         item.container = item.container.map(remap);
-        if let Kind::KeyRing { ref mut container, .. } = item.kind { *container = container.map(remap); }
+        if let Kind::KeyRing { ref mut container, .. } | Kind::Bag { ref mut container, .. } = item.kind { *container = container.map(remap); }
         w.items.push(item);
     }
     for (c, mut container) in stage.containers.into_iter().enumerate() {

@@ -109,12 +109,15 @@ impl LuaInventory {
     }
     pub fn open_door_menu(&mut self,p:&DesktopPlayer,scene:&Scene,target:DoorTarget,x:f64,y:f64)->Result<(),String>{
         if self.timed_action_active(){return Err("player is busy".into());}
-        p.request_door_menu_action(scene,target)?;
+        if p.window_action_busy(){return Err("player busy".into());}
+        scene.revalidate_context_door(target,&p.controller.player.inventory.key_ids())?;
+        let start=p.controller.player.current_square.ok_or("no approach square")?;
+        if start!=target.approach(){scene.context_path(start,target.approach())?;}
         self.ui.set_inventory_pages_visible(&mut self.manager,p.inventory_ui.open).map_err(lua_error)?;
         let mut labels=vec![(if target.open{"Close Door"}else{"Open Door"},true)];
         let mut actions=vec![WorldMenuSelection::Door(target)];
-        if let Some(start)=p.controller.player.current_square{
-            if let Ok(t)=scene.door_metal_target(target.square,target.object_index,start,&p.controller.player.inventory.key_ids()){
+        {
+            if let Ok(t)=scene.door_metal_target(target.square,target.object_index,target.approach(),&p.controller.player.inventory.key_ids()){
                 for (action,label,enabled) in p.door_metal_options(scene,t){
                     labels.push((label,enabled));actions.push(WorldMenuSelection::DoorMetal(t,action));
                 }
@@ -170,6 +173,12 @@ impl LuaInventory {
         self.ui.close_digital_code(&mut self.manager).map_err(lua_error)?;
         self.ui.close_context_menu(&mut self.manager).map_err(lua_error)
     }
+    pub fn open_context_code_dialog(&mut self,target:zomboid_scene::scene::locks::LockTarget,item:Option<usize>,pos:[f32;3])->Result<(),String>{
+        self.ui.set_character_position(pos);
+        self.ui.open_digital_code(&mut self.manager).map_err(lua_error)?;
+        self.code_dialog=Some((target,item,pos));
+        Ok(())
+    }
     pub fn code_dialog_open(&self)->bool{self.code_dialog.is_some()}
     pub fn code_digit(&mut self,digit:u8)->Result<(),String>{
         self.ui.digital_code_digit(&mut self.manager,digit).map_err(lua_error)
@@ -204,8 +213,9 @@ impl LuaInventory {
             if let WorldMenuSelection::Code(target,item)=selected {
                 let pos=self.ui.character_position().ok_or("code dialog requires player coordinates")?;
                 self.ui.close_context_menu(&mut self.manager).map_err(lua_error)?;
-                self.ui.open_digital_code(&mut self.manager).map_err(lua_error)?;
-                self.code_dialog=Some((target,item,pos));
+                let square=(pos[0].floor() as i32,pos[1].floor() as i32,pos[2].floor() as i32);
+                if square!=target.approach{return Ok(Some(selected));}
+                self.open_context_code_dialog(target,item,pos)?;
                 return Ok(None);
             }
             return Ok(Some(selected));
@@ -222,6 +232,15 @@ impl LuaInventory {
         self.ui.queue_context_equip(&mut self.manager,item,primary).map_err(lua_error)?;
         if !self.ui.timed_action_active(){return Err("original equip queue did not start".into());}
         Ok(())
+    }
+    pub fn queue_context_transfer(&mut self,player:&mut DesktopPlayer,scene:&Scene,clock:Option<&GameClock>,item:usize,source:usize)->Result<(),String>{
+        self.sync_world(player,scene,clock,true)?;
+        self.ui.queue_context_transfer(&mut self.manager,item,source).map_err(lua_error)?;
+        if !self.ui.timed_action_active(){return Err("original transfer queue did not start".into());}
+        Ok(())
+    }
+    pub fn cancel_context_transfer(&mut self,item:usize,source:usize)->Result<(),String>{
+        self.ui.cancel_context_transfer(&mut self.manager,item,source).map_err(lua_error)
     }
     pub fn cancel_context_equip(&mut self)->Result<(),String>{
         self.ui.cancel_context_equip(&mut self.manager).map_err(lua_error)

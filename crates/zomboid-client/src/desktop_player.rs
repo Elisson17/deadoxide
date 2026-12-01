@@ -37,6 +37,9 @@ use zomboid_engine::{
 #[path="desktop_metal_context.rs"]
 mod metal_context;
 use metal_context::DoorMetalJob;
+#[path="desktop_door_context.rs"]
+mod door_context;
+use door_context::DoorContextJob;
 use zomboid_scene::{
     scene::{DoorTarget,FloorGlassTarget, Mover, Scene, WindowTarget,RopeTarget,RopeTransition},
     sim::{GameClock, Player, Zombie, ShoveContact, TICK_HZ},
@@ -63,9 +66,12 @@ pub struct DesktopPlayer {
     saved_hand_protection:Option<[bool;2]>,
     saved_worn_protection:Option<bool>,
     door_metal_job:Option<DoorMetalJob>,
+    door_context_job:Option<DoorContextJob>,
     pending_metal:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
     metal_publication:Option<zomboid_scene::scene::metal_barricade::MetalBarricadeMutation>,
     pending_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction,f32)>,
+    pending_lock_identity:Option<(usize,i32,usize)>,
+    ready_lock:Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction)>,
     assets: PlayerLocomotionAssets,
     pub collision: PlayerCollision,
     rng: RandAbstract<Random>,
@@ -183,9 +189,12 @@ impl DesktopPlayer {
             saved_hand_protection:None,
             saved_worn_protection:None,
             door_metal_job:None,
+            door_context_job:None,
             pending_metal:None,
             metal_publication:None,
             pending_lock:None,
+            pending_lock_identity:None,
+            ready_lock:None,
             assets,
             collision,
             rng,
@@ -395,6 +404,23 @@ impl DesktopPlayer {
     }
 
     pub fn transfer_inventory_handle(&mut self, scene: &Scene, clock: Option<&GameClock>, item: usize, source: usize, destination: usize) -> Result<zomboid_engine::zombie::characters::player_inventory::TransferOutcome, String> {
+        if self.context_transfer_allowed(item,source,destination){
+            use zomboid_engine::zombie::characters::player_inventory::TransferOutcome;
+            let p=&self.controller.player;
+            let mut inventory=p.inventory.clone();let mut rng=self.rng.clone();
+            let root=inventory.root;let scripts=self.inventory_ui.scripts(scene)?;
+            let outcome=inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
+                self.assets.equipped_encumbrance_multiplier(),&mut rng,|w,e|{
+                    let result=e.transfer_item(w,root,source,destination,item,&p.traits)?;
+                    if result!=TransferOutcome::Moved{return Err("reserved material transfer rejected".into());}
+                    if let Some(origin)=self.saved_inventory_origin.as_ref(){
+                        let pos=self.position();let mask=self.saved_hand_protection.ok_or("unknown native hands")?;
+                        crate::saved_player_keys::export_mutated_player_record_with_equipment(w,root,origin,[pos.x,pos.y,pos.z],Some(&p.stats),e,mask)?;
+                    }
+                    Ok(result)
+                })?;
+            drop(scripts);self.controller.player.inventory=inventory;self.rng=rng;return Ok(outcome);
+        }
         if self.window_action_busy() {return Err("window action owns inventory materials".into());}
         if self.controller.player.inventory.items().get(item).and_then(|it| it.container) != Some(source) {
             return Err("stale Lua transfer source".into());
@@ -649,7 +675,7 @@ impl DesktopPlayer {
             rates.foot_injury = Some(FootInjuryInputs { barefoot: !equipment.shoes_present, broken_glass: true, terrain_modifier: 0, lock_fps: TICK_HZ as i32 });
         }
         let input = LocalPlayerInput {
-            move_vector: self.context_move_vector().unwrap_or_else(||LocalPlayerInput::keyboard_move_vector(
+            move_vector: self.context_door_move_vector().or_else(||self.context_move_vector()).unwrap_or_else(||LocalPlayerInput::keyboard_move_vector(
                 keys[0], keys[1], keys[2], keys[3], run, true,
             )),
             run_button: run,
@@ -767,11 +793,32 @@ impl DesktopPlayer {
         if self.controller.player.current_square!=Some(target.approach)||!scene.lock_targets(target.approach).contains(&target){
             return Err("lock target is no longer reachable".into());
         }
+        let inv=&self.controller.player.inventory;
+        use zomboid_scene::scene::locks::LockAction as A;
+        let chosen=match action{
+            A::InstallPadlock(h)|A::InstallCode{item:h,..}=>Some(h),
+            A::RemovePadlock=>{
+                let scripts=self.inventory_ui.scripts(scene)?;
+                let mut probe=inv.clone();
+                let root=probe.root;
+                Some(probe.with_world(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
+                    self.assets.equipped_encumbrance_multiplier(),|w|zomboid_scene::scene::locks::matching_key(w,root,target.key_id).ok_or("matching key required".into()))?)
+            }
+            A::RemoveCode(_)=>None,
+        };
+        let identity=chosen.map(|h|{
+            let i=inv.items().get(h).ok_or("lock item missing")?;
+            let owner=i.container.ok_or("lock item detached")?;
+            if inv.equipment().is_equipped(h)||inv.items().iter().filter(|i|i.container.is_some()&&i.id==inv.items()[h].id).count()!=1{
+                return Err("equipped or duplicate lock identity".to_owned());
+            }
+            Ok((h,i.id,owner))
+        }).transpose()?;
         let t=self.inventory_snapshot(scene,clock)?.timed;
         let duration=20.0f64*(1.+f64::from(t.unhappy)/4.)*(1.+f64::from(t.drunk)/4.)
             *(1.+f64::from(t.hand_pain)/300.)*f64::from(t.time_modifier);
         if !duration.is_finite()||duration<0.||duration>i32::MAX as f64{return Err("invalid padlock action duration".into());}
-        self.pending_lock=Some((target,action,duration as i32 as f32));Ok(())
+        self.pending_lock_identity=identity;self.pending_lock=Some((target,action,duration as i32 as f32));Ok(())
     }
 
     /// Return a completed zero-animation action. The caller must execute
@@ -780,10 +827,10 @@ impl DesktopPlayer {
         ->Option<(zomboid_scene::scene::locks::LockTarget,zomboid_scene::scene::locks::LockAction)>{
         let (target,action,left)=self.pending_lock.as_mut()?;
         if cancel||self.controller.player.current_square!=Some(target.approach)||self.controller.player.is_dead()||self.controller.player.asleep{
-            self.pending_lock=None;return None;
+            self.pending_lock=None;self.pending_lock_identity=None;return None;
         }
         *left-=Self::inventory_clock(clock).get_multiplier();
-        if *left>0.{None}else{let result=(*target,*action);self.pending_lock=None;Some(result)}
+        if *left>0.{None}else{let result=(*target,*action);self.pending_lock=None;self.ready_lock=Some(result);Some(result)}
     }
 
     /// Private clone of the complete live arena and RNG. No item/key is
@@ -791,12 +838,37 @@ impl DesktopPlayer {
     pub fn complete_lock_action(&mut self,scene:&mut Scene,clock:Option<&GameClock>,
         worker:Option<&mut zomboid_scene::async_stream::AsyncWorldStreamer>,
         target:zomboid_scene::scene::locks::LockTarget,action:zomboid_scene::scene::locks::LockAction)->Result<(),String>{
+        if self.ready_lock!=Some((target,action)){return Err("lock action has no matching completed timer".into());}
+        self.ready_lock=None;
+        let identity=self.pending_lock_identity.take();
         if self.controller.player.current_square!=Some(target.approach){return Err("lock approach changed".into());}
+        let p=&self.controller.player;
+        if let Some((h,id,owner))=identity{
+            let inv=&p.inventory;
+            if !inv.items().get(h).is_some_and(|i|i.id==id&&i.container==Some(owner))||inv.equipment().is_equipped(h)
+                ||inv.items().iter().filter(|i|i.container.is_some()&&i.id==id).count()!=1{return Err("reserved lock item changed".into());}
+        }
         let scripts=self.inventory_ui.scripts(scene)?;
-        let mut inventory=self.controller.player.inventory.clone();
+        let mut inventory=p.inventory.clone();
         let mut rng=self.rng.clone();let root=inventory.root;
-        let mutation=inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
-            self.assets.equipped_encumbrance_multiplier(),&mut rng,|w|scene.prepare_lock(target,w,root,action))?;
+        let mutation=inventory.with_equipment_world_rng(&scripts,self.assets.inventory_sandbox(),&Self::inventory_clock(clock),
+            self.assets.equipped_encumbrance_multiplier(),&mut rng,|w,e|{
+                use zomboid_scene::scene::locks::LockAction as A;
+                let consumed=match action{
+                    A::InstallPadlock(h)|A::InstallCode{item:h,..}=>Some(h),
+                    A::RemovePadlock=>zomboid_scene::scene::locks::matching_key(w,root,target.key_id),
+                    A::RemoveCode(_)=>None,
+                };
+                if consumed.is_some_and(|h|e.is_equipped(h))||identity.is_some_and(|(h,_,_)|consumed!=Some(h)){
+                    return Err("lock resource changed or equipped".into());
+                }
+                let m=scene.prepare_lock(target,w,root,action)?;
+                if let Some(origin)=self.saved_inventory_origin.as_ref(){
+                    let pos=self.position();let mask=self.saved_hand_protection.ok_or("unknown native hands")?;
+                    crate::saved_player_keys::export_mutated_player_record_with_equipment(w,root,origin,[pos.x,pos.y,pos.z],Some(&p.stats),e,mask)?;
+                }
+                Ok(m)
+            })?;
         drop(scripts);
         if let Some(w)=worker{w.apply_lock_mutation(mutation.clone())?;}
         scene.apply_lock_mutation(mutation)?;
@@ -805,7 +877,7 @@ impl DesktopPlayer {
     }
 
     pub fn window_action_busy(&self)->bool {
-        self.door_metal_job.is_some() || self.pending_lock.is_some() || self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
+        self.door_context_job.is_some() || self.door_metal_job.is_some() || self.pending_lock.is_some() || self.ready_lock.is_some() || self.door_waiting.is_some() || self.controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some()
     }
 
     /// Actual window sprite alpha hit test, restricted to cardinal adjacent windows.
@@ -1080,10 +1152,10 @@ impl DesktopPlayer {
             && !self.available_items("Base.Plank").is_empty() && self.available_items("Base.Nails").len()>=2 && scene.validate_window_mutation(t,WindowMutation::Barricade{plank_health:1000}).is_ok()));}
         if count>0 {opts.push((A::Unbarricade,"Unbarricade",(!self.available_items("Base.Hammer").is_empty() || !self.available_items("Base.Crowbar").is_empty()) && scene.validate_window_mutation(t,WindowMutation::Unbarricade).is_ok()));}
         if t.barricade.is_none(){
-            opts.push((A::MetalSheet,"Barricade (metal sheet)",self.metal_preflight(scene,t,false,false).is_ok()));
-            opts.push((A::MetalBars,"Barricade (metal bars)",self.metal_preflight(scene,t,false,true).is_ok()));
+            opts.push((A::MetalSheet,"Barricade (metal sheet)",(self.metal_preflight(scene,t,false,false).is_ok()||self.window_context_metal_available(scene,t,A::MetalSheet))));
+            opts.push((A::MetalBars,"Barricade (metal bars)",(self.metal_preflight(scene,t,false,true).is_ok()||self.window_context_metal_available(scene,t,A::MetalBars))));
         } else if t.barricade.is_some_and(|b|b.metal_health>0||b.metal_bar_health>0) {
-            opts.push((A::RemoveMetal,"Remove metal barricade",self.metal_preflight(scene,t,true,false).is_ok()));
+            opts.push((A::RemoveMetal,"Remove metal barricade",(self.metal_preflight(scene,t,true,false).is_ok()||self.window_context_metal_available(scene,t,A::RemoveMetal))));
         }
         opts
     }
@@ -1148,7 +1220,7 @@ impl DesktopPlayer {
             }
             A::MetalSheet|A::MetalBars|A::RemoveMetal=>{
                 let remove=action==A::RemoveMetal;
-                let metal=self.metal_preflight(scene,t,remove,action==A::MetalBars)?;
+                let metal=match self.metal_preflight(scene,t,remove,action==A::MetalBars){Ok(m)=>m,Err(_)=>{self.request_context_metal(scene,t.into(),action)?;return Ok(None);}};
                 let p=&self.controller.player;
                 let aux=WindowAuxAction::MetalWork{remove,welding:p.perk_level("MetalWelding")};
                 let base=aux.duration(p.perk_level("Woodwork"),p.has_trait("Handy"));
@@ -1330,7 +1402,7 @@ impl DesktopPlayer {
         let forward = self.controller.player.base.forward_direction;
         let facing = IsoDirections::from_angle_xy(forward.x, forward.y);
         let controller = &mut self.controller;
-        if !allow || self.door_waiting.is_some() || controller.rope_pending_or_active() || controller.fence_climb_pending_or_active() || controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some() {
+        if !allow || self.door_context_job.is_some() || self.door_metal_job.is_some() || self.pending_lock.is_some() || self.door_waiting.is_some() || controller.rope_pending_or_active() || controller.fence_climb_pending_or_active() || controller.window_action_pending_or_active() || self.window_waiting.is_some() || self.floor_glass_waiting.is_some() {
             // This bounded host action cannot be queued while another
             // interaction or movement owns the player.
             self.context_key.clear();

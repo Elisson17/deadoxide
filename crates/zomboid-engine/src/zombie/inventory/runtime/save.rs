@@ -48,10 +48,10 @@ impl World<'_> {
             Kind::Literature(_) => self.save_literature(id, w),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
             Kind::Key{key_id,number_of_key,..}=>{w.put_int(*key_id);w.put(*number_of_key);Ok(())}
-            Kind::KeyRing{container:Some(c),weight_reduction}=>{
+            Kind::KeyRing{container:Some(c),weight_reduction}|Kind::Bag{container:Some(c),weight_reduction}=>{
                 w.put_int(self.containers[*c].id);w.put_int(*weight_reduction);self.container_save(*c,w).map(|_|())
             }
-            Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
+            Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
             Kind::WindowTool => self.save_metal_bar(id,w),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(data) => Self::save_clean_clothing(data,w),
@@ -490,8 +490,8 @@ impl World<'_> {
     /// zombie.inventory.CompressIdenticalItems.areItemsIdentical for items without a container, attributes or
     /// component: the same `byteData`, and the same bytes saved with the id 0.
     fn items_identical(&self, a: ItemId, b: ItemId, bytes_a: &[u8]) -> Result<bool, String> {
-        if matches!(self.items[a].kind,Kind::KeyRing{container:Some(c),..} if !self.containers[c].items.is_empty())
-            || matches!(self.items[b].kind,Kind::KeyRing{container:Some(c),..} if !self.containers[c].items.is_empty()) {return Ok(false);}
+        if matches!(self.items[a].kind,Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..} if !self.containers[c].items.is_empty())
+            || matches!(self.items[b].kind,Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..} if !self.containers[c].items.is_empty()) {return Ok(false);}
         match (&self.items[a].key_origin,&self.items[b].key_origin){
             (Some(a),Some(b)) if a.len()==b.len() && a.iter().all(|v|b.contains(v))=>{},
             (None,None)=>{},
@@ -645,15 +645,15 @@ impl World<'_> {
                 if let Kind::Key{key_id,number_of_key,..}=&mut self.items[id].kind{*key_id=key;*number_of_key=number;}
                 Ok(())
             }
-            Kind::KeyRing{container:Some(c),..}=>{
+            Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=>{
                 self.containers[c].id=b.get_int()?;
                 let reduction=b.get_int()?.clamp(0,100);
-                if let Kind::KeyRing{weight_reduction,..}=&mut self.items[id].kind{*weight_reduction=reduction;}
+                if let Kind::KeyRing{weight_reduction,..}|Kind::Bag{weight_reduction,..}=&mut self.items[id].kind{*weight_reduction=reduction;}
                 let saved=self.container_load_depth(c,b,world_version,depth+1,strict_keys)?;
-                if saved.iter().any(Option::is_none){return Err(unported("key ring contains unsupported saved items"));}
+                if saved.iter().any(Option::is_none){return Err(unported("inventory container contains unsupported saved items"));}
                 Ok(())
             }
-            Kind::KeyRing{container:None,..}=>Err("key ring missing inventory".into()),
+            Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
             Kind::WindowTool => self.load_metal_bar(id,b,world_version),
             Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
             Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),

@@ -107,6 +107,7 @@ pub fn resolve_group(st:&SceneState,square:Square,index:usize)->Result<DoubleDoo
         let Some(sq)=st.get_grid_square(pos.0,pos.1,pos.2)else{continue;};
         let mut candidates=sq.objects.iter().enumerate().filter_map(|(j,_)|part(st,pos,j).ok()).filter(|(p,n,_)|p.index==i+1&&*n==north&&p.thumpable==selected.thumpable);
         let Some((p,_,_))=candidates.next()else{continue;};
+        if candidates.next().is_some(){return Err("ambiguous double door section".into());}
         parts.push(p);
     }
     Ok(DoubleDoorGroup{selected,anchor,north,parts})
@@ -500,6 +501,11 @@ mod tests {
         st.chunk_index=st.chunks.iter().enumerate().map(|(i,c)|((c.wx,c.wy),i)).collect();
         let partial=resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?;
         assert!(!partial.parts[1].destination_resident);
+        let target=super::super::checked_door(st,anchor,D::N,anchor,index,&[]).map_err(anyhow::Error::msg)?;
+        assert_eq!(target.outcome,super::super::DoorOutcome::IncompleteGroup);
+        assert!(!scene.toggle_door_target_unrebuilt(target).map_err(anyhow::Error::msg)?);
+        let st=scene.state.as_mut().unwrap();
+        assert_eq!(resolve_group(st,anchor,index).map_err(anyhow::Error::msg)?,partial);
         let touched=toggle_group(st,&partial).map_err(anyhow::Error::msg)?;
         assert!(!touched.contains(&(1041,1444)));
         assert!(st.get_grid_square(8336,11551,0).unwrap().objects.iter().all(|o|o.sprite!=Some(full.parts[1].closed_sprite)));

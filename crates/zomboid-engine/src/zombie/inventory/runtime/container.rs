@@ -214,14 +214,14 @@ impl World<'_> {
     }
 
     fn would_create_container_cycle(&self,c:ContainerId,item:ItemId)->bool{
-        let Kind::KeyRing{container:Some(inner),..}=self.items[item].kind else{return false;};
+        let (Kind::KeyRing{container:Some(inner),..}|Kind::Bag{container:Some(inner),..})=self.items[item].kind else{return false;};
         let mut seen=std::collections::HashSet::new();
         let mut pending=vec![inner];
         while let Some(i)=pending.pop(){
             if i==c||!seen.insert(i){return true;}
             let Some(container)=self.containers.get(i)else{return true;};
             for &id in &container.items{
-                if let Some(it)=self.items.get(id){if let Kind::KeyRing{container:Some(next),..}=it.kind{pending.push(next);}}
+                if let Some(it)=self.items.get(id){if let Kind::KeyRing{container:Some(next),..}|Kind::Bag{container:Some(next),..}=it.kind{pending.push(next);}}
                 else{return true;}
             }
         }

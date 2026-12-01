@@ -1348,6 +1348,26 @@ impl InventoryUi {
         manager.thread.call_args(&add,&[action])?;
         Ok(())
     }
+    /// Original single-player transfer queue for a player-owned nested item.
+    pub fn queue_context_transfer(&self,manager:&mut LuaManager,item:usize,source:usize)->R<()>{
+        let (character,item,src,dest)={
+            let state=self.state.borrow();
+            let root=state.snapshot()?.player;
+            if state.timed.current.is_some()||state.owner(item)?!=source||source==root||state.outermost_container(source)?!=root{
+                return Err(unsupported("context transfer requires an owned nested item and idle queue"));
+            }
+            (state.proxy(Kind::Player)?,state.proxy(Kind::Item(item))?,state.proxy(Kind::Container(source))?,state.proxy(Kind::Container(root))?)
+        };
+        let class=get(&manager.env,"ISInventoryTransferAction")?;
+        let action=invoke(&mut manager.thread,&class,"new",&[character,item,src,dest,number(0)])?;
+        let queue=get(&manager.env,"ISTimedActionQueue")?;
+        let add=manager.thread.tableget(&queue,&Object::str("add"))?;
+        manager.thread.call_args(&add,&[action])?;
+        Ok(())
+    }
+    pub fn cancel_context_transfer(&self,manager:&mut LuaManager,item:usize,source:usize)->R<()>{
+        timed::cancel_transfer(self,manager,item,source)
+    }
     pub fn cancel_context_equip(&self,manager:&mut LuaManager)->R<()>{
         timed::cancel_equipment(self,manager)
     }
@@ -1742,7 +1762,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     while let Some(item)=pending.pop(){
                         let i=s.item(item)?;
                         if i.key_id.is_some_and(|k|f64::from(k)==key){found=Some(item);break;}
-                        if let Some(inner)=i.key_ring {
+                        if let Some(inner)=i.key_ring.filter(|_|!crate::zombie::inventory::runtime::item::is_material_bag(&i.full_type)) {
                             if !seen.insert(inner){return Err(unsupported("cyclic inventory snapshot"));}
                             pending.extend(s.container(inner)?.items.iter().rev().copied());
                         }
@@ -1787,7 +1807,7 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     let c = c.ok_or_else(|| unsupported("timed ground container"))?;
                     if method == "hasRoomFor" && proxy_kind(&cf.get(1)) != Some(Kind::Player) { return Err(unsupported(method)); }
                     let mut allowed=timed::item_allowed(c,i);
-                    if s.containing_item(id)?.is_some(){
+                    if s.containing_item(id)?.is_some_and(|h|s.item(h).is_ok_and(|i|!crate::zombie::inventory::runtime::item::is_material_bag(&i.full_type))){
                         allowed &= i.category=="Key"||i.tags.iter().any(|t|t.trim_start_matches("base:").eq_ignore_ascii_case("fitskeyring"));
                     }
                     if let Some(inner)=i.key_ring{

@@ -202,7 +202,7 @@ pub(super) fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w
         || (item.item_type == ItemType::Clothing && item.is_clothing())
         || (item.full_type=="Base.BlowTorch" && item.item_type==ItemType::Drainable
             && matches!(item.kind,crate::zombie::inventory::runtime::item::Kind::Drainable(_)))
-        || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::KeyRing{container:Some(_),..})
+        || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::KeyRing{container:Some(_),..}|crate::zombie::inventory::runtime::item::Kind::Bag{container:Some(_),..})
         || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::WindowTool | crate::zombie::inventory::runtime::item::Kind::BrokenGlass(_)))
         || item.attached_slot >= 0
         || matches!(item.type_name.as_str(), "CandleLit" | "Lantern_HurricaneLit") {

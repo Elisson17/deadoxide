@@ -54,7 +54,7 @@ impl World<'_> {
             Kind::Clothing(_) => Err("not ported: activated Clothing update".into()),
             Kind::Food(_) => self.food_update(id),
             Kind::Drainable(_) => self.drainable_update(id),
-            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
+            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::Bag{..} | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
         }
     }
 

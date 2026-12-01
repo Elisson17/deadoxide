@@ -21,6 +21,12 @@ pub fn is_key_ring_script(item:&Item)->bool {
     item.name=="KeyRing" || ResourceLocation::of("base:keyring").is_ok_and(|tag|item.tags.contains(&tag))
 }
 
+/// Scoped original InventoryContainer scripts without custom acceptance,
+/// clothing visuals, components or transforming OnCreate behavior.
+pub fn is_material_bag(full_type:&str)->bool {
+    matches!(full_type,"Base.Plasticbag"|"Base.Garbagebag")
+}
+
 /// `StringUtils.moduleDotType(module, type)`: a type that holds a '.' is already a full type.
 pub fn module_dot_type(module: &str, type_name: Option<&str>) -> Option<String> {
     type_name.map(|t| {
@@ -220,6 +226,7 @@ pub enum Kind {
     Key { key_id:i32, number_of_key:i8, padlock:bool, digital_padlock:bool },
     /// Original InventoryContainer restricted to scripts marked keyring.
     KeyRing { container:Option<ContainerId>, weight_reduction:i32 },
+    Bag { container:Option<ContainerId>, weight_reduction:i32 },
     /// Unequipped ordinary HandWeapon used as a window construction tool/material.
     WindowTool,
     /// Base.BrokenGlass Moveable, retaining its actual original world sprite variant.
@@ -349,7 +356,7 @@ impl LiveItem {
             item_type,
             ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature | ItemType::Key
         ) && !(item_type == ItemType::Clothing && is_clean_clothing(&item.full_name()))
-            && !(item_type == ItemType::Container && is_key_ring_script(item))
+            && !(item_type == ItemType::Container && (is_key_ring_script(item)||is_material_bag(&item.full_name())))
             && !(item_type == ItemType::Weapon && is_window_tool(&item.full_name()))
             && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
                 && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
@@ -365,6 +372,7 @@ impl LiveItem {
             item_type,
             kind: match item_type {
                 ItemType::Key => Kind::Key {key_id:-1,number_of_key:if script_bool(item,"padlock"){2}else{0},padlock:script_bool(item,"padlock"),digital_padlock:script_bool(item,"digitalPadlock")},
+                ItemType::Container if is_material_bag(&item.full_name()) => Kind::Bag {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100)},
                 ItemType::Container => Kind::KeyRing {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100)},
                 ItemType::Weapon => Kind::WindowTool,
                 ItemType::Moveable => Kind::BrokenGlass(0),
@@ -605,7 +613,7 @@ impl LiveItem {
         it.color_blue = cb as f32 / 255.0f32;
         it.remote_range = script_int(item, "remoteRange");
         it.item_capacity = script_int(item, "itemCapacity") as f32;
-        if matches!(it.kind,Kind::KeyRing{..}) {it.item_capacity=script_weight_capacity(item).1 as f32;}
+        if matches!(it.kind,Kind::KeyRing{..}|Kind::Bag{..}) {it.item_capacity=script_weight_capacity(item).1 as f32;}
         it.max_capacity = script_int(item, "maxCapacity");
         // `item.copyModData(this.defaultModData)` (the parameters `DoParam` has no branch for: a number when the value
         // parses as a double, else the text), then `item.setTooltip(this.tooltip)`: `getModData().rawset("Tooltip", tooltip)`
@@ -672,7 +680,7 @@ impl LiveItem {
     pub fn category(&self) -> &'static str {
         match self.kind {
             Kind::Key{..} => "Key",
-            Kind::KeyRing{..} => "Container",
+            Kind::KeyRing{..}|Kind::Bag{..} => "Container",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
             Kind::WindowTool => "Weapon",
@@ -686,7 +694,7 @@ impl LiveItem {
         match self.kind {
             Kind::Combo => "ComboItem",
             Kind::Key{..} => "Key",
-            Kind::KeyRing{..} => "InventoryContainer",
+            Kind::KeyRing{..}|Kind::Bag{..} => "InventoryContainer",
             Kind::WindowTool => "HandWeapon",
             Kind::BrokenGlass(_) => "Moveable",
             Kind::Drainable(_) => "DrainableComboItem",

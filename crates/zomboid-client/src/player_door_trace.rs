@@ -506,6 +506,40 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
         for (pos,n) in arrows.into_iter().zip(digits){for _ in 0..n{ensure!(click(ui,pos)?.is_none());}}
         Ok(())
     };
+    // Exercise the new contextual walk on the actual lock fixture.
+    // Choose a reachable distant floor, not a synthetic teleport in the action.
+    {
+        let start=((-3i32)..=3).flat_map(|dx|((-3i32)..=3).map(move |dy|(approach.0+dx,approach.1+dy,0)))
+            .filter(|s|s.0.abs_diff(approach.0)+s.1.abs_diff(approach.1)>=3)
+            .find(|&s|scene.context_path(s,approach).is_ok()).ok_or_else(||anyhow!("no distant lock fixture approach"))?;
+        // Spawn the diagnostic actor at this real resident start; actual
+        // action below moves exclusively through the player controller.
+        let mut distant=player(root,&scene,start,D::E)?;
+        distant.controller.player.inventory=actor.controller.player.inventory.clone();
+        distant.configure_inventory(Some(fixture),false).map_err(anyhow::Error::msg)?;
+        let mut distant_ui=LuaInventory::new(root,(1280,720),distant.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+        let target=lock_target(&scene)?;
+        distant_ui.open_lock_menu(&distant,target,100.,100.).map_err(anyhow::Error::msg)?;
+        let pos=find(&mut distant_ui,"Use Combination Padlock")?;
+        ensure!(click(&mut distant_ui,pos)?==Some(WorldMenuSelection::Code(target,Some(item))));
+        ensure!(!distant_ui.code_dialog_open());
+        distant.request_context_code(&scene,target,Some(item)).map_err(anyhow::Error::msg)?;
+        ensure!(distant.advance_context_door(&mut scene,None,None,&mut distant_ui,true).is_err());
+        ensure!(distant.collision.square()==Some(start)&&!distant.window_action_busy());
+        distant.request_context_code(&scene,target,Some(item)).map_err(anyhow::Error::msg)?;
+        for _ in 0..1800{
+            distant.advance_context_door(&mut scene,None,None,&mut distant_ui,false).map_err(anyhow::Error::msg)?;
+            if distant_ui.code_dialog_open(){break;}
+            distant.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+        }
+        ensure!(distant_ui.code_dialog_open()&&distant.collision.square()==Some(approach)&&!distant.window_action_busy());
+        let cancel=find(&mut distant_ui,"Cancel")?;ensure!(click(&mut distant_ui,cancel)?.is_none());
+        ensure!(lock_target(&scene)?.code==0&&distant.controller.player.inventory.items()[item].container.is_some());
+        // Continue the actual installation with this same actor, rather than
+        // substituting a newly spawned adjacent player for the timed action.
+        actor=distant;ui=distant_ui;
+        println!("DISTANT LOCK TRACE OK (Lua selection, cancellation, collision approach, delayed original code dialog)");
+    }
     // 000 is not a valid installation. The original dialog closes without
     // queuing an action. Cancel and sub-tile movement also leave state intact.
     open(&mut ui,&actor,&scene,"Use Combination Padlock")?;
@@ -523,6 +557,7 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
     let selected=click(&mut ui,ok)?;
     ensure!(selected==Some(WorldMenuSelection::Lock(target,A::InstallCode{item,code:321})),"unexpected dialog result {selected:?}");
     let mut worker=AsyncWorldStreamer::spawn(root.to_owned(),Some(fixture.to_owned()),(8283.5,11667.5),1,false).map_err(anyhow::Error::msg)?;
+    ensure!(actor.complete_lock_action(&mut scene,None,Some(&mut worker),target,A::InstallCode{item,code:321}).is_err(),"untimed lock mutation accepted");
     actor.request_lock_action(&scene,None,target,A::InstallCode{item,code:321}).map_err(anyhow::Error::msg)?;
     ensure!(actor.tick_lock_action(None,true).is_none()&&!actor.window_action_busy(),"cancellation queued mutation");
     actor.request_lock_action(&scene,None,target,A::InstallCode{item,code:321}).map_err(anyhow::Error::msg)?;
@@ -562,7 +597,13 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
     ensure!(lock_target(&scene)?.code==0);
     let inv=&actor.controller.player.inventory;
     ensure!(inv.containers()[inv.root].items.iter().filter(|&&i|inv.items()[i].full_type=="Base.CombinationPadlock").count()==1);
-    println!("DIGITAL CODE TRACE OK (original menu and dialog, 000/wrong/cancel/movement denial, timed action, worker, native reload, returned item)");
+    let removed=output.with_extension("removed");
+    worker.export_native_interactions(scene::NativeInteractionExport{destination:removed.clone(),player_inventory:None,player_update:None,containers:vec![]}).map_err(anyhow::Error::msg)?;
+    drop(worker);
+    drop(scene);
+    let saved=scene::load_streaming(root,Some(&removed),8283.5,11667.5,1,false)?;
+    ensure!(lock_target(&saved)?.code==0);
+    println!("DIGITAL CODE TRACE OK (original menu and dialog, 000/wrong/cancel/movement denial, timed action, worker, two native reloads, returned item)");
     Ok(())
 }
 
@@ -720,14 +761,20 @@ fn run_metal_work(root:&Path,fixture:&Path,output:&Path,bars:bool)->Result<()> {
             actor.controller.set_inventory_action(None);ensure!(!ui.timed_action_active());
             for _ in 0..30{actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;}
             let enabled=actor.window_menu_options(&scene,t).iter().any(|(a,_,enabled)|*a==install_action&&*enabled);
-            ensure!(enabled==(option==equip_option),"welding menu ignored hand: id={id} option={option} enabled={enabled} preflight={:?} equipment={:?}",actor.metal_preflight(&scene,t,false,true),actor.controller.player.inventory.equipment());
+            ensure!(enabled,"owned materials should admit contextual equipment");
+            ensure!(actor.metal_preflight(&scene,t,false,true).is_ok()==(option==equip_option),"direct welding must still require exact hands");
             if option=="Unequip"{
-                ensure!(actor.request_window_menu_action(&scene,t,install_action).is_err(),"welding accepted unequipped torch");
+                let before=actor.controller.player.inventory.containers()[actor.controller.player.inventory.root].items.clone();
+                ensure!(actor.request_window_menu_action(&scene,t,install_action).map_err(anyhow::Error::msg)?.is_none());
+                ensure!(actor.window_action_busy(),"contextual equipment job missing");
+                ensure!(actor.advance_door_metal(&mut scene,None,None,&mut ui,true).is_err(),"contextual cancellation accepted");
+                ensure!(!actor.window_action_busy()&&actor.controller.player.inventory.containers()[actor.controller.player.inventory.root].items==before);
+                ensure!(scene.observe_window(t).map_err(anyhow::Error::msg)?==t);
             }
         }
         check(&actor,10,Some(material_id),new_worn)?;
         }
-        println!("BARS actual inventory unequip/equip torch and bar and disabled construction verified");
+        println!("BARS actual inventory unequip/equip torch and bar, direct preflight and contextual cancellation verified");
     }
     actor.inventory_ui.open=false;ui.set_inventory_visible(false).map_err(anyhow::Error::msg)?;
     let select=|ui:&mut LuaInventory,p:&DesktopPlayer,scene:&Scene,target:WindowTarget,action:A,label:&str|->Result<()>{
@@ -905,6 +952,7 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
     const ORD:(i32,i32,i32)=(8283,11667,0);
     const BUILT:(i32,i32,i32)=(8285,11669,0);
     const START:(i32,i32,i32)=(8281,11665,0);
+    let nested_materials=fixture.join("fixture_nested.txt").exists();
     let viewport=(1280,720);
     let source=output.join("source");
     std::fs::create_dir(output)?;std::fs::create_dir_all(source.join("map/1035"))?;
@@ -936,7 +984,7 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
     let inspect=|p:&DesktopPlayer,fuel:i32,xp:f32,phase:i32|->Result<()>{
         let inv=&p.controller.player.inventory;
         let root=&inv.containers()[inv.root].items;
-        let torch=root.iter().copied().find(|&h|inv.items()[h].id==7100).ok_or_else(||anyhow!("missing original torch"))?;
+        let torch=inv.items().iter().enumerate().find(|(_,i)|i.id==7100&&i.container.is_some()).map(|(h,_)|h).ok_or_else(||anyhow!("missing original torch"))?;
         ensure!(inv.items()[torch].uses==fuel);
         if phase>0{ensure!(inv.equipment().primary()==Some(torch));}
         ensure!(p.controller.player.xp.xp_map.get("MetalWelding")==Some(&xp));
@@ -950,7 +998,17 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
         ensure!(nested.id==7121&&nested.container==Some(c)&&matches!(nested.kind,Kind::Key{key_id:7612,..}));
         for id in [7101,7102,7103,7104,7105]{
             let expected=match id{7101=>phase<2,7102..=7104=>phase<3,_=>true};
-            ensure!(root.iter().any(|&h|inv.items()[h].id==id)==expected,"unexpected material {id} at phase {phase}");
+            ensure!(inv.items().iter().any(|i|i.container.is_some()&&i.id==id)==expected,"unexpected material {id} at phase {phase}");
+        }
+        if nested_materials{
+            let outer=inv.items().iter().find(|i|i.id==7130&&i.container==Some(inv.root)).ok_or_else(||anyhow!("outer bag lost"))?;
+            let Kind::Bag{container:Some(c),..}=outer.kind else{anyhow::bail!("outer bag codec");};
+            let inner=inv.items().iter().find(|i|i.id==7131&&i.container==Some(c)).ok_or_else(||anyhow!("inner bag lost"))?;
+            let Kind::Bag{container:Some(d),..}=inner.kind else{anyhow::bail!("inner bag codec");};
+            ensure!(inv.containers()[c].id==8130&&inv.containers()[d].id==8131);
+            ensure!(inv.items().iter().any(|i|i.id==7105&&i.container==Some(d)),"untouched bar moved");
+            if phase==0{ensure!(inv.items()[torch].container==Some(c));}
+            if phase>=3{ensure!(inv.containers()[c].items.len()==1&&inv.containers()[d].items.len()==1);}
         }
         if phase>=3{ensure!(inv.equipment().secondary().is_none());}
         if phase==4{
@@ -962,7 +1020,7 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
     let load_actor=|s:&Scene,dir:&Path,at:(i32,i32,i32),expected:usize|->Result<DesktopPlayer>{
         let mut p=player(root,s,at,D::N)?;
         p.configure_inventory(Some(dir),false).map_err(anyhow::Error::msg)?;
-        ensure!(p.restore_saved_keys(s,dir,&dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==expected);
+        ensure!(p.restore_saved_keys(s,dir,&dir.join("players.db"),1,None).map_err(anyhow::Error::msg)?==expected+if nested_materials{2}else{0});
         Ok(p)
     };
     fn poll(worker:&mut AsyncWorldStreamer,scene:&mut Scene,actor:&mut DesktopPlayer)->Result<()>{
@@ -985,7 +1043,7 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
         let mut saw_equip=false;let mut saw_work=false;let mut saw_walk=false;let mut committed=false;
         let start=actor.collision.square();
         let deadline=Instant::now()+Duration::from_secs(150);
-        for tick in 0..1800{
+        for tick in 0..3600{
             if let Some(w)=worker.as_deref_mut(){poll(w,scene,actor)?;}
             if !actor.window_action_busy()&&!ui.timed_action_active(){break;}
             let cancel=cancel_animation&&saw_work;
@@ -1036,12 +1094,59 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
         if ready{break;}
         ensure!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));
     }
+    if nested_materials{
+        // Select exact original door through its contextual menu from a
+        // distant resident square, cancel, then walk and close by worker.
+        let start=actor.collision.square().unwrap();
+        let candidates=scene.context_door_approaches(ORD,1,&[]);
+        let t=candidates.into_iter().filter(|t|t.open&&t.outcome==DoorOutcome::Toggle)
+            .filter_map(|t|scene.context_path(start,t.approach()).ok().map(|path|(path.len(),t)))
+            .min_by_key(|(n,_)|*n).ok_or_else(||anyhow!("no distant open-door approach"))?.1;
+        ui.open_door_menu(&actor,&scene,t,240.,160.).map_err(anyhow::Error::msg)?;
+        let mut pos=None;
+        for cmd in ui.draw_commands(viewport).map_err(anyhow::Error::msg)?{
+            if let DrawCommand::Text{text,position,..}=cmd{if String::from_utf16_lossy(&text)=="Close Door"{pos=Some(position);}}
+        }
+        let [x,y]=pos.ok_or_else(||anyhow!("missing original close menu"))?;
+        let (x,y)=(f64::from(x)+2.,f64::from(y)+2.);
+        let mut selection=None;
+        for event in [MouseEvent::Move{x,y},MouseEvent::Down{x,y,button:0},MouseEvent::Up{x,y,button:0}]{
+            selection=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)?.or(selection);
+        }
+        ensure!(selection==Some(WorldMenuSelection::Door(t)));
+        actor.request_context_door(&scene,t).map_err(anyhow::Error::msg)?;
+        ensure!(actor.advance_context_door(&mut scene,None,Some(&mut worker),&mut ui,true).is_err());
+        ensure!(actor.collision.square()==Some(start)&&!actor.window_action_busy());
+        actor.request_context_door(&scene,t).map_err(anyhow::Error::msg)?;
+        for _ in 0..1800{
+            poll(&mut worker,&mut scene,&mut actor)?;
+            if !actor.window_action_busy(){break;}
+            actor.advance_context_door(&mut scene,None,Some(&mut worker),&mut ui,false).map_err(anyhow::Error::msg)?;
+            actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ensure!(!actor.window_action_busy()&&actor.collision.square()==Some(t.approach())&&start!=t.approach());
+        ensure!(!scene.observe_door_metal(scene.door_metal_target(ORD,1,ORD,&[]).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?.door.open);
+        let closed=scene.context_door_approaches(ORD,1,&[]).into_iter().filter(|t|!t.open&&t.outcome==DoorOutcome::Toggle)
+            .filter_map(|t|scene.context_path(actor.collision.square().unwrap(),t.approach()).ok().map(|p|(p.len(),t))).min_by_key(|(n,_)|*n).ok_or_else(||anyhow!("no reopen approach"))?.1;
+        actor.request_context_door(&scene,closed).map_err(anyhow::Error::msg)?;
+        for _ in 0..1800{
+            poll(&mut worker,&mut scene,&mut actor)?;
+            if !actor.window_action_busy(){break;}
+            actor.advance_context_door(&mut scene,None,Some(&mut worker),&mut ui,false).map_err(anyhow::Error::msg)?;
+            actor.tick(&scene,[false;4],false,false,None,|_,_|{}).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ensure!(!actor.window_action_busy());
+        println!("DISTANT DOOR TRACE OK (Lua selection, cancellation, real root motion, worker close/reopen)");
+    }
     let t=scene.door_metal_target(ORD,1,ORD,&[]).map_err(anyhow::Error::msg)?;
     ensure!(t.door.open,"original open door fixture");
     select(&mut ui,&actor,&scene,t,A::MetalSheet,"Barricade (metal sheet)")?;
+    let before_cancel=actor.collision.square();
     actor.request_door_metal(&scene,t,A::MetalSheet).map_err(anyhow::Error::msg)?;
     ensure!(actor.advance_door_metal(&mut scene,None,Some(&mut worker),&mut ui,true).is_err());
-    ensure!(actor.collision.square()==Some(START)&&!actor.window_action_busy());
+    ensure!(actor.collision.square()==before_cancel&&!actor.window_action_busy());
     inspect(&actor,10,70.,0)?;
     actor.request_door_metal(&scene,t,A::MetalSheet).map_err(anyhow::Error::msg)?;
     drive(&mut actor,&mut scene,&mut ui,Some(&mut worker),true)?;
@@ -1107,6 +1212,7 @@ pub fn run_door_metal(root:&Path,fixture:&Path,output:&Path)->Result<()>{
         ensure!(!t.door.open&&t.barricade.is_none(),"second restart changed door");
     }
     dump(&removed_dir,&output.join("removed-player.bin"))?;
+    if nested_materials{println!("NESTED METAL TRACE OK (two native bag levels, timed transfer, preserved identities and untouched contents)");}
     println!("DOOR METAL TRACE OK (original native fixture, closed-edge detour, Lua auto-equip, open-door close, cancellation, FIFO, parked export, two restarts)");
     Ok(())
 }
@@ -1122,4 +1228,16 @@ fn real_door_metal_context_restart()->Result<()>{
     }
     let temp=tempfile::tempdir()?;
     run_door_metal(&root,&fixture,&temp.path().join("door-metal"))
+}
+
+
+#[cfg(test)]
+#[test]
+#[ignore="requires original nested-material native fixture"]
+fn real_nested_metal_context_restart()->Result<()>{
+    let root=std::path::PathBuf::from(std::env::var("PZ_ROOT")?);
+    let fixture=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/nested-metal-probe/pz-oracle-nested-metal/Saves/Multiplayer/oracle");
+    if let Some(output)=std::env::var_os("DEADOXIDE_NESTED_METAL_OUTPUT"){return run_door_metal(&root,&fixture,&std::path::PathBuf::from(output));}
+    let temp=tempfile::tempdir()?;
+    run_door_metal(&root,&fixture,&temp.path().join("nested-metal"))
 }
