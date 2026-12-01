@@ -419,13 +419,20 @@ public class ZombieAiProbe {
                 }
             }
         }
-        if (see) out.println("OUTFIT " + OutfitRNG.Next(1000000));
+        // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a
+        // hit: the blood a hit puts on the zombie's clothing draws from it and is not ported
+        if (see && hitTicks.isEmpty()) out.println("OUTFIT " + OutfitRNG.Next(1000000));
         out.println("END " + spec + " draws=" + ActionContextProbe.g(RandStandard.INSTANCE, "id"));
         cell.getObjectList().remove(z);
         // the corpse (an `IsoDeadBody` on a square's static moving objects, counted by `CorpseCount`) goes with the scenario
         for (zombie.iso.objects.IsoDeadBody body : corpses(cell)) {
             body.removeFromWorld();
             body.getSquare().getStaticMovingObjects().remove(body);
+        }
+        if (corpse != null && corpse.getSquare().getStaticMovingObjects().contains(corpse)) {
+            // the scenario's own corpse may lie farther off
+            corpse.removeFromWorld();
+            corpse.getSquare().getStaticMovingObjects().remove(corpse);
         }
         // leave no trace for the next scenario of this JVM: the zombie is in the moving-object list of every square it
         // stood on or moved from, and a rustled bush keeps its `objectRenderEffects` (the headless world never updates it)

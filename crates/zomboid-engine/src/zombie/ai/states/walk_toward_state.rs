@@ -109,13 +109,14 @@ impl IsoZombie {
         let target_x = self.path.target_x;
         let target_y = self.path.target_y;
         let mut temp = Vector2::new(target_x - mx, target_y - my);
-        let dist = temp.get_length();
+        let mut dist = temp.get_length();
         if dist < 0.25f32 {
-            // setX/setY/setNextX/setNextY(target): the movement's next position is not modelled
-            return Err(
-                "WalkTowardState.execute: arriving within 0.25 of the target (setNextX/setNextY are not modelled)"
-                    .into(),
-            );
+            // setX/setY (each sets the next position too), then setNextX/setNextY
+            self.character.moving.x = target_x;
+            self.character.moving.y = target_y;
+            self.sp.next_x = target_x;
+            self.sp.next_y = target_y;
+            dist = 0.0;
         }
         if dist < 0.025f32 {
             self.sp_set_bool("bPathfind", false)?;

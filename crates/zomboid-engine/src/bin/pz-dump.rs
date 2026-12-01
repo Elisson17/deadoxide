@@ -11688,7 +11688,9 @@ fn zombie_ai_scenario(
             }
         }
     }
-    if see {
+    // where the outfit generator stands (the blood draws on the player and the eating zombie). Not compared after a hit:
+    // the blood a hit puts on the zombie's clothing draws from it and is not ported
+    if see && hit_ticks.is_empty() {
         let _ = writeln!(sb, "OUTFIT {}", world.outfit_rng.next(1_000_000));
     }
     let _ = writeln!(sb, "END {spec} draws={}", world.rand.id());

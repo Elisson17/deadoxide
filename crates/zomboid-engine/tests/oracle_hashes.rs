@@ -503,6 +503,27 @@ fn zombieclimb_matches_original() {
 }
 
 #[test]
+fn zombieattack_matches_original() {
+    // ZombieAiProbe's attack and eating scenarios; keep in step with the `zombieattack` line of tools/oracle.sh
+    check(
+        "zombieattack",
+        &[
+            "zai:360:600:0.6:0:force:see=1",
+            "zai:361:900:-0.6:0:force:see=1",
+            "zai:362:900:0:0.6:force:see=1",
+            "zai:360:600:0.6:0:force:see=1:hurt=40",
+            "zai:301:3600:3.0:0:hit20@Base.BaseballBat@1.0@ck:see=1",
+            "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1",
+            "zai:367:600:3.0:0:none:see=1:corpse=8280.5,11671.1,2",
+            "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1,3",
+            "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5",
+            "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5",
+            "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5",
+        ],
+    );
+}
+
+#[test]
 fn zombiekill_matches_original() {
     // ZombieAiProbe's kill scenarios; keep in step with the `zombiekill` line of tools/oracle.sh
     check(

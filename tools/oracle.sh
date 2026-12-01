@@ -354,6 +354,25 @@ sel zombieclimb && server_case zombieclimb ZombieAiProbe \
   "zai:333:600:5.0:-2.0:force:at=8285.5,11667.5:open=1:thump=100000,8285,11669:move=12,8285.5,11671.5,100,8285.5,11673.5" \
   "zai:300:3300:-6.0:3.0:force:at=8285.5,11669.4:thump=5,8285,11669:move=2645,8285.5,11672.0,2660,8285.5,11666.5,2900,8285.5,11664.5" \
   "zai:340:400:2.0:-0.5:force:at=8285.5,11669.4:bump=20,left,120,right"
+# the zombie's attack carried to its end, and eating: the player's defence test, the damage and the body update from the
+# front, behind and the side, a crawler's walk up and bites, the player's death and the zombie eating it, a lying corpse
+# (beside the zombie, walked to, with two or three zombies already on its list). Forced the same way on both sides
+# (`see=1`): the squares are visible, the zombie has seen its target for a second before every tick, the weather is
+# fixed, the player's emitter is the game's dummy one; `hurt=` sets the body parts' health, `corpse=` lays the corpse
+# there with a count of other zombies on its list (they are not ticked) and ends the wait before the corpse search.
+# After a hit the outfit generator's position is not compared (the blood on the zombie's clothing is not ported).
+sel zombieattack && server_case zombieattack ZombieAiProbe \
+  "zai:360:600:0.6:0:force:see=1" \
+  "zai:361:900:-0.6:0:force:see=1" \
+  "zai:362:900:0:0.6:force:see=1" \
+  "zai:360:600:0.6:0:force:see=1:hurt=40" \
+  "zai:301:3600:3.0:0:hit20@Base.BaseballBat@1.0@ck:see=1" \
+  "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1" \
+  "zai:367:600:3.0:0:none:see=1:corpse=8280.5,11671.1,2" \
+  "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1,3" \
+  "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5" \
+  "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5" \
+  "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin
