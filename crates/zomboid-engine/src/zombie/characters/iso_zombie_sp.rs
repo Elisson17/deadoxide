@@ -1278,7 +1278,7 @@ impl IsoZombie {
             ZombieState::GetUp => self.get_up_enter(),
             ZombieState::CrawlingTurn => Ok(()),
             ZombieState::Reanimate => {
-                // zombie.clearVariable("ReanimateAnim"); parameterZombieState.setState(Idle): an FMOD parameter
+                // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
             }
         }
