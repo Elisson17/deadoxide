@@ -477,7 +477,8 @@ impl IsoZombie {
         // `!GameServer.server && !GameClient.client`: setKnockedDown(crit || onFloor || alwaysKnockedDown), the zombie is never always knocked down
         self.sp.knocked_down = rd.world.player.critical_hit || self.on_floor;
         // checkClimbOverFenceHit / checkClimbThroughWindowHit: the zombie is in neither state
-        if self.should_become_crawler(world, rd,modifiers.floor_stomp) {
+        // Standing shove is not a crawler-conversion attack.
+        if !modifiers.ignore_damage && self.should_become_crawler(world, rd,modifiers.floor_stomp) {
             self.sp.become_crawler = true;
         }
         Ok(())

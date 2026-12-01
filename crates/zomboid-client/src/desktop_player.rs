@@ -568,12 +568,12 @@ impl DesktopPlayer {
 
     /// The desktop still has marker zombies, not live IsoZombie actors.
     /// Use their centers; no fabricated animated head/pelvis locations.
-    fn standing_shove_target(&self,scene:&Scene,zombies:&[Zombie])->Option<(ShoveOwner,ShoveTarget)> {
+    fn standing_shove_target(&self,scene:&Scene,zombies:&[Zombie],aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>)->Option<(ShoveOwner,ShoveTarget)> {
         let pos=self.collision.position();
-        let forward=self.controller.player.base.forward_direction;
+        let forward=aim.unwrap_or(self.controller.player.base.forward_direction);
         let owner=ShoveOwner{position:[pos.x,pos.y,pos.z],forward:[forward.x,forward.y]};
         let targets:Vec<_>=zombies.iter().enumerate().filter(|(_,z)|{
-            !z.combat_dead&&!z.combat_prone&&!z.combat_reacting&&z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
+            !z.combat_dead&&!z.combat_prone&&z.z==pos.z.floor() as i32 && (z.x-pos.x).abs()<=3.0 && (z.y-pos.y).abs()<=3.0
         }).map(|(id,z)|ShoveTarget{
             id,position:[z.x,z.y,z.z as f32],head:None,pelvis:None,standing:true,
             shootable:true,dead:false,fake_dead:false,grapple_only:false,lunging_at_owner:false,
@@ -596,7 +596,7 @@ impl DesktopPlayer {
             let loss=self.shove_weight.max(1.0)*0.18*fitness*self.shove_endurance_mod*0.3*0.04;
             p.stats.remove(CharacterStat::Endurance,loss*trait_mod);
         }
-        let Some((owner,target))=self.standing_shove_target(scene,zombies) else {
+        let Some((owner,target))=self.standing_shove_target(scene,zombies,None) else {
             log::debug!("player shove: no admitted standing target");
             return Ok(());
         };
@@ -628,6 +628,15 @@ impl DesktopPlayer {
             stagger_time_mod:self.shove_weapon.push_back_mod*player_combat::strength_modifier(strength),
             knocked_down:result.knocked_down};
         zombies[target.id].receive_shove(contact);
+        let damage=self.resolve_native_shove(scene,&mut zombies[target.id],owner,target,damage_split,critical)?;
+        if self.shove_uses_endurance {
+            let p=&mut self.controller.player;
+            let fitness=[1.0,0.95,0.92,0.89,0.87,0.85,0.83,0.81,0.79,0.77,0.75]
+                .get(p.perk_level("Fitness") as usize).copied().unwrap_or(1.0);
+            let ratio=if damage<=0.0{1.0}else{(damage.min(zombies[target.id].combat_health.unwrap_or(0.0))/self.shove_damage_bounds.1).min(1.0)};
+            let loss=self.shove_weight*0.18*fitness*self.shove_endurance_mod*0.3*0.04;
+            p.stats.remove(CharacterStat::Endurance,loss*ratio);
+        }
         log::debug!("player shove target {}: {:?}",target.id,contact);
         Ok(())
     }
@@ -685,10 +694,11 @@ impl DesktopPlayer {
         let (equipment,weapon)=self.inventory_ui.equipment_movement(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
         self.controller.set_equipment_facts(weapon,equipment);
+        let melee=melee||self.attack_requests_shove(scene,zombies,aim,attack,weapon.weapon);
         self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&!run&&!sprint&&!crouch);
         self.prepare_stomp_request(scene,zombies,aim,melee&&!keys.into_iter().any(|v|v)&&!run&&!sprint&&!crouch)?;
         let candidate=if melee {
-            self.standing_shove_target(scene,zombies).map(|(owner,target)|{
+            self.standing_shove_target(scene,zombies,aim).map(|(owner,target)|{
                 let z=&zombies[target.id];
                 let mut toward=zomboid_engine::zombie::iso::vector2::Vector2::new(
                     target.position[0]-owner.position[0],target.position[1]-owner.position[1]);

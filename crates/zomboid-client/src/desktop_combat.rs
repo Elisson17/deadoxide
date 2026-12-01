@@ -34,8 +34,7 @@ impl DesktopPlayer {
         let i=inv.equipment().primary()?;
         let item=inv.items().get(i)?;
         if item.container!=Some(inv.root)||!inv.containers().get(inv.root)?.items.contains(&i)||item.condition<=0{return None;}
-        let scripts=self.inventory_ui.scripts(scene).ok()?;
-        let weapon=MeleeWeapon::from_item(scripts.item(item.script)).ok()?;
+        let weapon=MeleeWeapon::from_item(scene.state.as_ref()?.world.scripts.items.get(item.script)?).ok()?;
         Some((i,item.id,item.actual_weight,inv.equipment().secondary()==Some(i),weapon))
     }
     fn melee_targets(&self,scene:&Scene,zombies:&[Zombie],forward:[f32;2])->(ShoveOwner,Vec<ShoveTarget>){
@@ -61,9 +60,8 @@ impl DesktopPlayer {
         let skill=p.perk_level(weapon.skill_perk());
         let blunt=skill;
         let hits=weapon.select(owner,&targets,blunt,false);
-        // Automatic close-target shove and floor attacks are not admitted by
-        // the standing weapon bridge.
-        if hits.first().is_some_and(|h|h.dist_sq<weapon.min_range*weapon.min_range){return;}
+        // Close-target shove is selected by the input bridge before this
+        // request is submitted; floor weapon attacks remain unported.
         let chance=hits.first().map(|h|{
             let z=&zombies[h.id];
             let dx=z.x-owner.position[0];let dy=z.y-owner.position[1];
@@ -78,7 +76,19 @@ impl DesktopPlayer {
             base_speed:weapon.base_speed*if weapon.hit.two_hand_weapon&&!both_hands{0.77}else{1.0},
             speed_multiplier:1.0,critical_chance:chance}));
     }
-    fn init_combat_world(&mut self,scene:&Scene)->Result<(),String>{
+
+    /// CombatManager.calculateAttackVars: the original treats an aimed attack
+    /// with bare hands, or an ordinary swing inside MinRange, as a shove.
+    pub(super) fn attack_requests_shove(&self,scene:&Scene,zombies:&[Zombie],aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,attack:bool,weapon_type:&str)->bool {
+        if !attack||self.controller.melee_active()||self.controller.stomp_active(){return false;}
+        let Some(mut dir)=aim else{return false;};
+        if weapon_type.is_empty()||weapon_type=="unarmed" {return true;}
+        dir.normalize();
+        let Some((_,_,_,_,weapon))=self.equipped_melee(scene) else{return false;};
+        let (owner,targets)=self.melee_targets(scene,zombies,[dir.x,dir.y]);
+        weapon.needs_close_shove(owner,&targets,self.controller.player.perk_level(weapon.skill_perk()))
+    }
+    pub(crate) fn init_combat_world(&mut self,scene:&Scene)->Result<(),String>{
         if self.combat.world.is_some(){return Ok(());}
         let st=scene.state.as_ref().ok_or("no native combat scene")?;
         let root=&self.equipment_root;
@@ -120,6 +130,40 @@ impl DesktopPlayer {
             if let Some(st)=scene.state.as_ref(){sp.loaded_chunks=st.chunks.iter().map(|c|(c.wx,c.wy)).collect();}
         }
     }
+    /// IsoZombie.Hit / IsoGameCharacter.Hit: ordinary standing shove sets
+    /// ignoreDamage and multiplies the range delta by 1.5. Use the same
+    /// native actor and reaction graph as a weapon hit, including knockdown.
+    pub(super) fn resolve_native_shove(&mut self,scene:&Scene,marker:&mut Zombie,owner:ShoveOwner,target:ShoveTarget,split:f32,critical:bool)->Result<f32,String>{
+        self.init_combat_world(scene)?;
+        self.sync_combat_world(scene,critical);
+        let st=scene.state.as_ref().ok_or("no native combat scene")?;
+        let bare=st.world.scripts.items.iter().find(|i|i.module=="Base"&&i.name=="BareHands").ok_or("missing Base.BareHands")?;
+        let weapon=HitWeapon::from_item(bare)?;
+        let id=target.id;
+        if self.combat.actors.len()<=id{self.combat.actors.resize_with(id+1,||None);}
+        let world=self.combat.world.as_mut().ok_or("missing combat world")?;
+        let slot=&mut self.combat.actors[id];
+        if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
+        // Diagnostic traces can replace a marker with a fresh Zombie at the
+        // same index. Do not transfer the old actor's health/fall state.
+        if slot.is_none()||marker.combat_health.is_none(){*slot=Some(IsoZombie::new(world)?);}
+        let actor=slot.as_mut().ok_or("missing native shove actor")?;
+        actor.place(marker.x,marker.y,marker.z as f32);
+        actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
+        actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
+        if actor.current_state.is_none(){actor.tick_sp(world,st)?;}
+        let p=&self.controller.player;
+        let mods=HitModifiers{ignore_damage:true,mod_delta:player_combat::shove_range_delta(owner,self.shove_weapon,&target)*1.5,
+            wielder:HitWielder{shoving_mod:player_combat::strength_modifier(p.perk_level("Strength")),endurance:p.stats.get(CharacterStat::Endurance),
+                strong:p.has_trait("Strong"),weak:p.has_trait("Weak"),weapon_level:0,both_hands:false,forward:(owner.forward[0],owner.forward[1])},..Default::default()};
+        let damage=actor.hit_live_sp(world,st,&weapon,split,mods)?;
+        marker.combat_health=Some(actor.character.health);
+        marker.combat_prone=actor.on_floor||actor.sp.knocked_down;
+        marker.combat_dead=actor.is_dead();
+        marker.combat_reacting=true;
+        marker.pending_move=Some([0.0,0.0]);
+        Ok(damage)
+    }
     pub(super) fn resolve_melee_contact(&mut self,scene:&Scene,zombies:&mut[Zombie],contact:MeleeContact)->Result<(),String>{
         let Some((item,native_id,weight,both_hands,weapon))=self.equipped_melee(scene) else{return Ok(());};
         if item!=contact.item||native_id!=contact.native_id{return Ok(());}
@@ -145,8 +189,8 @@ impl DesktopPlayer {
             let world=self.combat.world.as_mut().ok_or("missing combat world")?;
             let slot=&mut self.combat.actors[hit.id];
             if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(hit.id+1) as i32;}
-            if slot.is_none(){*slot=Some(IsoZombie::new(world)?);}
-            let actor=slot.as_mut().unwrap();
+            if slot.is_none()||marker.combat_health.is_none(){*slot=Some(IsoZombie::new(world)?);}
+            let actor=slot.as_mut().ok_or("missing native melee actor")?;
             actor.place(marker.x,marker.y,marker.z as f32);
             actor.sp.current=Some((marker.x.floor() as i32,marker.y.floor() as i32,marker.z));
             actor.character.set_forward_direction(marker.heading.cos(),marker.heading.sin())?;
@@ -335,6 +379,9 @@ impl DesktopPlayer {
             marker.x=actor.character.moving.x;marker.y=actor.character.moving.y;
             marker.heading=actor.character.forward_direction.y.atan2(actor.character.forward_direction.x);
             marker.combat_reacting=if marker.combat_dead{!actor.sp.died_body}else{marker.combat_prone||matches!(actor.current_state,Some(ZombieState::StaggerBack|ZombieState::FallDown|ZombieState::GetUp|ZombieState::OnGround|ZombieState::FloorHitReaction))};
+            // The marker's old standalone timer must not run after the
+            // native stagger completes (the harness skips reacting actors).
+            marker.stagger_delay=if actor.current_state==Some(ZombieState::StaggerBack){actor.character.moving.state_event_delay_timer.max(0.0)}else{0.0};
         }
         Ok(())
     }

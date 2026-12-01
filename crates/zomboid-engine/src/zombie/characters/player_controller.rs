@@ -429,6 +429,7 @@ pub struct ShoveInitiationFacts {
 #[derive(Clone, Copy, Debug)]
 struct ShoveAttack {
     initiate: bool,
+    entered: bool,
     attacked: bool,
     critical: bool,
     anim: bool,
@@ -674,7 +675,7 @@ impl AnimState {
             AiState::Stomp=>{if let Some(a)=self.stomp.as_mut(){a.initiate=false;}}
             AiState::Shove=>{
                 // SwipeStatePlayer.enter consumes initiateAttack.
-                if let Some(attack)=self.shove.as_mut(){attack.initiate=false;}
+                if let Some(attack)=self.shove.as_mut(){attack.initiate=false;attack.entered=true;}
             }
             AiState::Bumped=>{
                 self.bump_done=false;
@@ -730,6 +731,11 @@ impl AnimState {
         self.excess_twist = degrees * animation.excess_twist;
         let twisting = self.target_twist.abs() > 1.0;
         self.turning = if player.player_moving { twisting }
+            // IsoPlayer.isAttacking: ordinary non-NONE AttackType.
+            // IsoGameCharacter.shouldBeTurning permits turning while
+            // attacking, even without an excess twist. Floor attacks
+            // are intentionally excluded.
+            else if self.melee_attack.is_some() { true }
             else { self.excess_twist.abs() > 1.0 || (self.turning && twisting) };
         self.turning90 = self.turning && (self.turning90 || self.target_twist.abs() > 65.0);
         let was_turning_around = self.turning_around;
@@ -847,10 +853,11 @@ impl AnimState {
             "attackvariationx" => (SlotValue::Float(self.melee_attack.map_or(0.0,|a|a.variation)),true),
             "attackvariationy" => (SlotValue::Float(0.0),true),
             "combatspeed" => (SlotValue::Float(self.melee_attack.map_or(1.0,|a|a.speed)),true),
-            "shoveanim" => (SlotValue::Bool(self.shove.is_some_and(|a|a.anim)),true),
+            "shoveanim" => (SlotValue::Bool(self.shove.is_some_and(|a|a.anim)),false),
+            "bshoveaiming" => (SlotValue::Bool(player.aiming&&self.shove.is_some()),true),
             "slowingmovement" => (SlotValue::Bool(self.shove.is_some_and(|a|a.slowing)||self.melee_attack.is_some_and(|a|a.slowing)),true),
             "hashitreaction"
-            | "bisgrappling" | "bdograpple" | "bshoveaiming"
+            | "bisgrappling" | "bdograpple"
             | "isoverencumbered" => (SlotValue::Bool(false), true),
             "intrees" if self.ai==AiState::Bumped => (SlotValue::Bool(false),true),
             // WeaponType.UNARMED.getType() is the empty string.
@@ -936,6 +943,11 @@ impl AnimatorOwner for Owner<'_> {
         event: &AnimEvent, rand: &mut RandAbstract<Random>,
     ) -> Result<(), String> {
         let Some(name) = event.event_name.as_deref().filter(|n| !n.trim().is_empty()) else { return Ok(()); };
+        if matches!(&event.kind, AnimEventKind::FlagWhileAlive { variable_reference, .. } if variable_reference.name.eq_ignore_ascii_case("ShoveAnim"))
+            && layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("shoveAim")) {
+            self.ctx.report_event_for_state(layer_state_name,name);
+            return Ok(());
+        }
         // Global SetVariable handler, then state animation event. Only the
         // two original success-clip writes are admitted here.
         if let AnimEventKind::SetVariable { variable_reference, set_variable_value } = &event.kind {
@@ -1104,13 +1116,12 @@ impl AnimatorOwner for Owner<'_> {
                 }
             }
             "attackcollisioncheck" | "shoveanim" | "blockmovement" | "setmeleedelay"
-                if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("shove")) => {
+                if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("shove")||s.eq_ignore_ascii_case("shoveAim")) => {
                 // ShoveDefault.xml and SwipeStatePlayer.animEvent.
                 let param=event.parameter_value.as_deref().unwrap_or("");
                 if name.eq_ignore_ascii_case("setmeleedelay") {
                     self.state.melee_delay=param.parse::<f32>().map_err(|_|"invalid SetMeleeDelay")?.max(0.0);
-                } else if self.state.ai==AiState::Shove {
-                    let attack=self.state.shove.as_mut().ok_or("missing shove attack")?;
+                } else if let Some(attack)=self.state.shove.as_mut() {
                     match name.to_ascii_lowercase().as_str() {
                         "attackcollisioncheck" if param.eq_ignore_ascii_case("Shove")=>{
                             if !attack.attacked {
@@ -1271,7 +1282,12 @@ impl AnimatorOwner for Owner<'_> {
         Ok(())
     }
 
-    fn set_variable_bool(&mut self, reference: &AnimationVariableReference, _value: bool) -> Result<(), String> {
+    fn set_variable_bool(&mut self, reference: &AnimationVariableReference, value: bool) -> Result<(), String> {
+        // ShoveAim/ShoveDefault.xml: FlagWhileAlive=ShoveAnim.
+        if reference.name.eq_ignore_ascii_case("ShoveAnim"){
+            if let Some(attack)=self.state.shove.as_mut(){attack.anim=value;}
+            return Ok(());
+        }
         Err(not_ported(&format!("player locomotion animator flag {}", reference.name)))
     }
 
@@ -1402,16 +1418,21 @@ impl PlayerController {
         self.player.in_trees_no_bush=rates.in_trees_no_bush;
         self.player.tree_trip_pending=false;
         self.state.rope_penalty=rates.rope_zombie_penalty;
-        // This first slice is the stationary, non-aimed root shove. Aiming
-        // substates and movement during attacks require their own state lifecycle.
-        let stationary_shove=input.melee_pressed && input.move_vector.get_length_squared()==0.0
-            && !input.aim_button && !input.run_button && !input.sprint_button && !input.crouch_button;
+        // Ordinary Space shove, including the original upper-body shoveAim
+        // while aiming/strafe. Non-aimed moving/running shove is still excluded.
+        let shove_requested=input.melee_pressed && (input.aim_button||input.move_vector.get_length_squared()==0.0)
+            && !input.run_button && !input.sprint_button && !input.crouch_button;
         let melee_requested=input.aim_button
             && !input.run_button&&!input.sprint_button&&!input.crouch_button;
-        if self.state.melee_attack.is_some(){
-            // The original melee child is shared by aim and strafe.
+        if self.state.melee_attack.is_some() || self.state.shove.is_some_and(|a|a.entered)&&matches!(self.state.ai,AiState::Aim|AiState::Strafe){
+            // Keep the ordinary melee child's aim/strafe root alive through
+            // its animation, but don't discard live mouse aim. The original
+            // IsoPlayer.updateInternal2 samples getAimVector every update.
+            // Retain the last heading only if the aim key has been released.
+            if !input.aim_button||input.aim_vector.get_length_squared()==0.0 {
+                input.aim_vector=self.player.base.forward_direction;
+            }
             input.aim_button=true;
-            input.aim_vector=self.player.base.forward_direction;
             input.run_button=false;
             input.sprint_button=false;
             input.crouch_button=false;
@@ -1575,13 +1596,16 @@ impl PlayerController {
                 self.state.stomp=Some(StompAttack{target,initiate:true,anim:false,attacked:false});
             }
         }
-        if stationary_shove && self.state.stomp.is_none() && self.state.ai==AiState::Idle && self.state.shove.is_none()
+        if shove_requested && self.state.stomp.is_none() && self.state.melee_attack.is_none()
+            && matches!(self.state.ai,AiState::Idle|AiState::Aim|AiState::Strafe) && self.state.shove.is_none()
             && self.state.melee_delay<=0.0 && self.state.inventory_action.is_none()
             && self.state.fence.is_none() && self.state.wall_climb.is_none()
             && self.state.rope.is_none() && self.state.window.is_none()
-            && !self.player.aiming && !self.player.sneaking && !self.player.is_falling()
-            && self.player.inventory.equipment().primary().is_none()
-            && self.player.inventory.equipment().secondary().is_none() {
+            && !self.player.sneaking && !self.player.is_falling() && !self.state.ranged_weapon
+            // On the first aim tick, let the root enter Aim/Strafe before
+            // submitting a child attack (idle has no shove child).
+            && ((self.player.aiming&&matches!(self.state.ai,AiState::Aim|AiState::Strafe)) || (!self.player.aiming&&self.state.ai==AiState::Idle))
+        {
             let rng=rand.as_deref_mut().ok_or("shove requires original RNG")?;
             // CombatManager.pressedAttack: UNARMED possibleAttack weighted
             // draw, combat-speed draw (Bob_Shove has literal speed .8),
@@ -1601,7 +1625,9 @@ impl PlayerController {
                     target.from_behind,target.target_has_target);
                 (rng.next(100) as f32)<chance
             });
-            self.state.shove=Some(ShoveAttack{initiate:true,attacked:false,critical,anim:false,slowing:false});
+            self.state.shove=Some(ShoveAttack{initiate:true,entered:false,attacked:false,critical,anim:false,slowing:false});
+            self.player.charge_time=0.0;
+            self.player.use_charge_time=0.0;
         }
         self.state.shove_candidate=None;
         // CombatManager.pressedAttack, ordinary standing aimed blunt swing.
@@ -1631,8 +1657,15 @@ impl PlayerController {
                     let rolled=(rng.next(100) as f32)<chance;
                     rolled&&self.state.equipment_weapon!="knife"
                 }else{attack_type="miss";false};
+                // CombatManager.pressedAttack adds 10% after the normal
+                // calculateCombatSpeed clamp, only for a critical hit.
+                if critical {speed*=1.1;}
                 self.state.melee_attack=Some(MeleeAttack{request,initiate:true,anim:false,attacked:false,entered:false,
                     critical,attack_type,variation,speed,slowing:false,reaction:""});
+                // IsoPlayer.updateInternal2 consumes the accumulated charge
+                // on an attempted attack; subsequent swings must recharge.
+                self.player.charge_time=0.0;
+                self.player.use_charge_time=0.0;
             }
         }
         // IsoGameCharacter.updateInternal decrements meleeDelay after player input.
@@ -1977,7 +2010,7 @@ impl PlayerController {
             // their timing/masks/deferred rotation. aim-strafe maps to the
             // root Strafe singleton and does not enter a second AI state.
             if children.iter().any(|s| !matches!(s.to_ascii_lowercase().as_str(),
-                "turning" | "turning180" | "turningidle180" | "turningmovement180" | "turningaim180" | "aim-strafe" | "actions" | "melee")) {
+                "turning" | "turning180" | "turningidle180" | "turningmovement180" | "turningaim180" | "aim-strafe" | "actions" | "melee" | "shoveaim")) {
                 return Err(not_ported(&format!("player animation sublayers {children:?}")));
             }
             let melee_child=children.iter().any(|s|s.eq_ignore_ascii_case("melee"));
@@ -1987,6 +2020,15 @@ impl PlayerController {
                 a.initiate=false;
             }else if self.state.melee_attack.is_some_and(|a|a.entered) {
                 self.state.melee_attack=None;
+            }
+            let shove_child=children.iter().any(|s|s.eq_ignore_ascii_case("shoveAim"));
+            if shove_child {
+                let a=self.state.shove.as_mut().ok_or("aimed shove child without validated attack")?;
+                if !a.entered {let _=rand.next_long(i64::MAX);}
+                a.entered=true;
+                a.initiate=false;
+            }else if self.state.ai!=AiState::Shove&&ai!=AiState::Shove&&self.state.shove.is_some_and(|a|a.entered) {
+                self.state.shove=None;
             }
             self.state.previous_state = ctx.peek_previous_state_name();
             // StateMachineComponent.actionStateChanged updates the animator before entering the AI state.
@@ -2473,6 +2515,7 @@ impl PlayerController {
     pub fn set_melee_request(&mut self,request:Option<MeleeRequest>){self.state.melee_request=request;}
     pub fn take_melee_contacts(&mut self)->Vec<MeleeContact>{std::mem::take(&mut self.state.melee_contacts)}
     pub fn melee_active(&self)->bool{self.state.melee_attack.is_some()}
+    pub fn shove_active(&self)->bool{self.state.shove.is_some()}
     pub fn set_stomp_request(&mut self,target:Option<usize>){self.state.stomp_request=target;}
     pub fn take_stomp_contacts(&mut self)->Vec<usize>{std::mem::take(&mut self.state.stomp_contacts)}
     pub fn stomp_active(&self)->bool{self.state.stomp.is_some()}
@@ -3603,6 +3646,38 @@ mod tests {
 
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_aimed_shove() {
+        let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets=PlayerLocomotionAssets::load(&fs).unwrap();
+        let time=PlayerFrameTime{multiplier:1.6,thirty_fps_multiplier:1.0,real_seconds:1.0/30.0,animation_delta:1.0/30.0,delta_minutes_per_day:1.0};
+        let rates=MovementRateInputs::default();
+        for (weapon,moving) in [("",false),("1handed",false),("1handed",true)] {
+            let mut rand=RandAbstract::new(Random::new(42));
+            let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
+            c.state.equipment_weapon=weapon;
+            let mut contacts=0;
+            let mut seen=false;
+            for tick in 0..150 {
+                let input=LocalPlayerInput{aim_button:true,aim_vector:Vector2::new(1.0,0.0),
+                    move_vector:if moving{Vector2::new(0.0,1.0)}else{Vector2::default()},
+                    melee_pressed:tick==20||tick==85,..Default::default()};
+                let d=c.begin_tick_with_rng_and_auto_drink(input,&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("aimed shove begin {weapon} {moving} {tick}: {e}"));
+                let m=&c.player.base.moving;
+                let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
+                c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
+                c.finish_tick(time,false,&mut rand).unwrap_or_else(|e|panic!("aimed shove finish {weapon} {moving} {tick}: {e}"));
+                seen|=c.player.action_context.get_child_state_names().iter().any(|s|s.eq_ignore_ascii_case("shoveAim"));
+                contacts+=c.take_shove_contacts().len();
+            }
+            assert!(seen,"aimed shove substate absent {weapon} {moving}");
+            assert_eq!(contacts,2,"wrong contact count {weapon} {moving}");
+            assert!(!c.shove_active(),"shove stuck {weapon} {moving}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
     fn real_player_asset_locomotion() {
         let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
@@ -3641,6 +3716,9 @@ mod tests {
                 let (x,y,z)=(p.x+delta.x,p.y+delta.y,p.z);
                 c.player.set_resolved_position(x,y,z,Some((x.floor() as i32,y.floor() as i32,z.floor() as i32)));
                 c.finish_tick(time,false,&mut rand).unwrap_or_else(|e| panic!("{expected} keys={keys:?} tick={tick}: {e}"));
+                if tick>=15 {
+                    assert_eq!(c.action_state().to_ascii_lowercase(),expected,"unstable gait at tick {tick} keys={keys:?}");
+                }
                 turning_child_seen |= c.player.action_context.get_child_state_names()
                     .iter().any(|s| s.to_ascii_lowercase().starts_with("turning"));
                 footstep_count += c.take_footsteps().len();

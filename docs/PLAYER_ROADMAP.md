@@ -454,3 +454,49 @@ completed the original Bob_Attack1Hand01_Hit animation. This is a
 desktop-input adapter and real-map regression, not a physical mouse or
 keyboard recording. The original close-range, unarmed aimed attack and
 other combat limitations are unchanged.
+
+### Locomotion presentation and combat responsiveness (2026-12-01)
+
+Following reports of incorrect Shift running and stiff combat, the desktop
+render sample now interpolates across ordinary action-state transitions,
+keeping position, skeleton and camera on the same timeline. Existing guards
+for teleports, floor changes and large turns remain. Equipment movement and
+equipped weapon queries read live item handles and their original script
+indices without rebuilding the inventory script registry on every tick.
+No arbitrary movement speed or animation scale adjustments were made.
+
+The controller preserves live mouse aim during ordinary melee and uses the
+original attacking turning condition, critical speed multiplier and charge
+reset. The desktop attack latch consumes a pending click only on entry into
+a new melee, shove or stomp, rather than while a previous attack is active.
+The original shoveAim child and its animation events now support stationary
+and moving aimed shoves, including non-firearm equipped weapons. Aimed
+unarmed LMB and ordinary swings within MinRange request a shove rather than
+discarding the attack. Contact range falloff uses the base weapon reach,
+not the skill-expanded admission range. Standing shoves now invoke the
+native IsoZombie hit/reaction path with ignoreDamage, and the marker's
+stagger timer follows the native reaction. A fresh marker does not inherit
+an old actor's health. The interactive client preloads reaction assets at
+startup instead of initializing them on first contact (startup/memory cost
+is moved, not eliminated).
+
+Validation: 209 engine and 50 client ordinary tests passed, no failures;
+22 engine and 20 client tests remain ignored by default. The installed-asset
+locomotion, blunt melee, moving melee/stomp, aimed-shove, unarmed-shove
+and aim/strafe tests passed.
+The release build and all three real-map traces passed. In cell 32_45 the
+controls trace held movement for all 30 walking ticks and run for all 30
+Shift ticks, with respective displacements 1.3696284 and 2.60661 tiles.
+The short-click Hammer trace produced exactly one hit. Melee trace covered
+Hammer, Crowbar, HuntingKnife, MeatCleaver, Machete, death and floor stomp;
+the shove trace completed its single and nine-contact held scenarios.
+The gait displacement matches the earlier release: this is a presentation
+and responsiveness fix, not a change to the underlying running speed.
+
+No new Java differential, graphical gameplay recording or comparable
+interactive frame-time benchmark was performed. The shove trace checks
+the existing contact markers; native critical shove knockdown and health
+preservation are not independently asserted there. Special jaw-stab close
+kills, firearm shoves, non-aimed moving shoves, run/sprint/crouch attacks,
+complete zombie rendering/AI and other earlier combat limitations remain
+outside this slice. No golden or historical coverage-score changes.

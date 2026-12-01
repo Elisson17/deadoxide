@@ -8,7 +8,7 @@ use super::worn_items::body_locations::{BodyLocation, BodyLocationGroup};
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::{floating_point_correction, script_bool, script_complex, script_float, script_str};
 use crate::zombie::inventory::runtime::{ContainerId, ItemId, LiveItem, World};
-use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+use crate::zombie::scripting::{item::Item, objects::resource_location::ResourceLocation};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,12 +232,18 @@ impl PlayerEquipment {
     /// WeaponType.getWeaponType(IsoGameCharacter, primary, secondary),
     /// not the HandWeapon-only overload (two hands must actually hold it).
     pub fn weapon_type(&self, world: &World<'_>) -> Result<EquipmentWeaponType, String> {
+        self.weapon_type_for_items(&world.scripts.manager.items,&world.items)
+    }
+
+    /// Read-only frame query: arena handles already refer to the installed
+    /// script index. No WorldDictionary or item-name index is required.
+    pub fn weapon_type_for_items(&self, scripts:&[Item], items:&[LiveItem]) -> Result<EquipmentWeaponType, String> {
         let Some(id) = self.primary else { return Ok(EquipmentWeaponType { weapon: "", ranged_weapon: false }); };
-        let item = world.items.get(id).ok_or("unknown primary handle")?;
+        let item = items.get(id).ok_or("unknown primary handle")?;
         if item.item_type != ItemType::Weapon {
             return Ok(EquipmentWeaponType { weapon: "", ranged_weapon: false });
         }
-        let script = world.scripts.item(item.script);
+        let script = scripts.get(item.script).ok_or("unknown primary script")?;
         let swing = script_str(script, "swingAnim").ok_or("missing HandWeapon swing animation")?;
         let both = self.secondary == Some(id) && script_bool(script, "twoHandWeapon");
         let (weapon, ranged_weapon) = if swing.eq_ignore_ascii_case("Stab") { ("knife", false) }
@@ -428,6 +434,14 @@ impl PlayerEquipment {
     /// ordinary Clothing only. The separate calcRunSpeedModByClothing
     /// method is not used by updateSpeedModifiers in this version.
     pub fn movement_modifiers(&self, world: &World<'_>, traits: &CharacterTraits) -> Result<EquipmentMovement, String> {
+        self.movement_modifiers_for_items(&world.scripts.manager.items,&world.items,traits)
+    }
+
+    pub fn movement_modifiers_for_items(&self, scripts:&[Item], items:&[LiveItem], traits:&CharacterTraits) -> Result<EquipmentMovement,String> {
+        let has_tag=|item:&LiveItem, tag:&str| -> Result<bool,String> {
+            let script=scripts.get(item.script).ok_or("unknown worn item script")?;
+            Ok(script.tags.contains(&ResourceLocation::of(tag)?))
+        };
         let shoe = self.worn_item(&ResourceLocation::of("Shoes")?);
         let gloves = self.worn_item(&ResourceLocation::of("Hands")?);
         let mut result = EquipmentMovement {
@@ -437,22 +451,22 @@ impl PlayerEquipment {
         };
         let desensitized = traits.get(&ResourceLocation::of("Desensitized")?);
         for worn in &self.worn {
-            let item = world.items.get(worn.item).ok_or("unknown worn handle")?;
+            let item = items.get(worn.item).ok_or("unknown worn handle")?;
             if item.item_type != ItemType::Clothing { return Err("not ported: non-clothing wearable modifiers".into()); }
-            let script = world.scripts.item(item.script);
+            let script = scripts.get(item.script).ok_or("unknown worn script")?;
             result.combat_speed_modifier += script_float(script, "combatSpeedModifier") - 1.0;
             if !desensitized { result.clothing_discomfort_modifier += script_float(script, "discomfortModifier"); }
-            if world.has_tag(worn.item, "base:noragdoll") { result.clothing_can_ragdoll = false; }
+            if has_tag(item,"base:noragdoll")? { result.clothing_can_ragdoll = false; }
         }
         result.clothing_discomfort_modifier = result.clothing_discomfort_modifier.max(0.0);
         if let Some(id) = shoe {
-            result.shoes_condition = world.items.get(id).ok_or("unknown shoe handle")?.condition;
+            result.shoes_condition = items.get(id).ok_or("unknown shoe handle")?.condition;
         }
         if !result.shoes_present || result.shoes_condition == 0 {
             result.run_speed_modifier *= 0.85;
             result.walk_speed_modifier *= 0.85;
         }
-        if let Some(id) = gloves { result.awkward_gloves = world.has_tag(id, "base:awkwardgloves"); }
+        if let Some(id) = gloves { result.awkward_gloves = has_tag(items.get(id).ok_or("unknown glove handle")?,"base:awkwardgloves")?; }
         Ok(result)
     }
 }

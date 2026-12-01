@@ -356,6 +356,13 @@ impl MeleeWeapon {
         selected
     }
 
+    /// zombie.CombatManager.calculateAttackVars: a standing target inside
+    /// MinRange converts the swing into a shove. The separate knife jaw-stab
+    /// branch is outside the ordinary standing swing implementation.
+    pub fn needs_close_shove(&self,owner:ShoveOwner,targets:&[ShoveTarget],skill:i32)->bool {
+        self.select(owner,targets,skill,false).first().is_some_and(|h|h.dist_sq<self.min_range*self.min_range)
+    }
+
     /// IsoPlayer.calculateCritChance; ordinary local melee zombie target.
     pub fn critical(&self, facts:MeleeCritFacts)->f32 {
         if self.always_knockdown{return 100.0;}
@@ -394,8 +401,9 @@ impl MeleeWeapon {
         split*=fatigue(input.tired_level);
         split*(1.0-input.total_defense/100.0).abs()
     }
-    pub fn range_delta(&self,owner:ShoveOwner,target:&ShoveTarget,blunt:i32)->f32 {
-        if self.range_falloff {2.0}else{shove_range_delta(owner,self.target_range(blunt),target)}
+    /// CombatManager.ConnectSwing uses getMaxRange(owner), without getRangeMod.
+    pub fn range_delta(&self,owner:ShoveOwner,target:&ShoveTarget,_blunt:i32)->f32 {
+        if self.range_falloff {2.0}else{shove_range_delta(owner,self.target,target)}
     }
     /// CombatManager.processWeaponEndurance, and the base of applyMeleeEnduranceLoss.
     /// The latter uses actual weight rather than getEffectiveWeight.
@@ -460,6 +468,29 @@ mod tests {
         assert_eq!(select_shove_target(owner(),w,&[target(8,0.7,0.0),target(7,0.7,0.0)]).unwrap().id,8);
         let mut lunge=target(9,1.2,0.0);lunge.lunging_at_owner=true;
         assert_eq!(select_shove_target(owner(),w,&[lunge]).unwrap().id,9);
+    }
+    #[test]
+    fn close_swing_routes_to_shove_only_for_admitted_standing_target() {
+        // Ordinary Base.Hammer source fields: MinRange=.61, MaxRange=1.1,
+        // MinAngle=.67. A nearby blocked/behind target must not force a shove.
+        let mut item=crate::zombie::scripting::item::Item::new("Base","Hammer");
+        item.load("item Hammer { Categories = base:smallblunt, SwingAnim = Bat, BaseSpeed = 1.0, MinRange = 0.61, MaxRange = 1.1, MinAngle = 0.67, MinDamage = 0.5, MaxDamage = 1.0, MaxHitcount = 1, }").unwrap();
+        let w=MeleeWeapon::from_item(&item).unwrap();
+        assert!(w.needs_close_shove(owner(),&[target(0,0.60,0.0)],0));
+        assert!(!w.needs_close_shove(owner(),&[target(0,0.61,0.0)],0));
+        let mut blocked=target(1,0.2,0.0);blocked.blocked=true;
+        let mut prone=target(2,0.3,0.0);prone.standing=false;
+        assert!(!w.needs_close_shove(owner(),&[blocked,prone,target(3,-0.3,0.0),target(4,0.9,0.0)],0));
+    }
+    #[test]
+    fn skilled_range_affects_admission_but_not_contact_range_delta() {
+        let mut item=crate::zombie::scripting::item::Item::new("Base","Crowbar");
+        item.load("item Crowbar { Categories = base:blunt, SwingAnim = Bat, BaseSpeed = 1.0, MaxRange = 1.1, MinRange = 0.61, MinAngle = 0.67, MinDamage = 0.5, MaxDamage = 1.0, MaxHitcount = 1, RangeFalloff = false, }").unwrap();
+        let w=MeleeWeapon::from_item(&item).unwrap();
+        let t=target(0,1.2,0.0);
+        assert!(w.select(owner(),&[t],6,false).is_empty());
+        assert_eq!(w.select(owner(),&[t],7,false).len(),1);
+        assert!((w.range_delta(owner(),&t,7)-2.4/1.1).abs()<1e-6);
     }
     #[test]
     fn stomp_admission_and_sampled_bones() {

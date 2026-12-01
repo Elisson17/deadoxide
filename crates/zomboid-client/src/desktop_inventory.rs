@@ -315,11 +315,16 @@ impl DesktopInventory {
         })
     }
 
-    pub fn equipment_movement(&self,scene:&Scene,player:&mut LocalPlayer,sandbox:&SandboxOptions,clock:&GameTime,multiplier:f64)
+    pub fn equipment_movement(&self,scene:&Scene,player:&mut LocalPlayer,_sandbox:&SandboxOptions,_clock:&GameTime,_multiplier:f64)
         ->Result<(zomboid_engine::zombie::characters::player_equipment::EquipmentMovement,zomboid_engine::zombie::characters::player_equipment::EquipmentWeaponType),String>{
-        let scripts=self.scripts(scene)?;
-        let traits=&player.traits;
-        player.inventory.with_equipment_world(&scripts,sandbox,clock,multiplier,|w,e|Ok((e.movement_modifiers(w,traits)?,e.weapon_type(w)?)))
+        // Every inventory mutation already reconciles equipment and refreshes
+        // carried weight. The movement query only reads the live arena and
+        // its installed item scripts, not the expensive name/registry maps.
+        let scripts=&scene.state.as_ref().ok_or("missing engine world")?.world.scripts.items;
+        let inv=&player.inventory;
+        let e=inv.equipment();
+        Ok((e.movement_modifiers_for_items(scripts,inv.items(),&player.traits)?,
+            e.weapon_type_for_items(scripts,inv.items())?))
     }
 
     pub fn seed_food_demo(&self, scene: &Scene, player: &mut LocalPlayer, sandbox: &SandboxOptions,

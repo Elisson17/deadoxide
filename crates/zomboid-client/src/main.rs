@@ -1567,6 +1567,7 @@ impl ApplicationHandler for App {
                             self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
                             player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
+                            let was_attacking=player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active();
                             let attack=l.world_attack.sample(aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()));
                             if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, attack, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
@@ -1580,7 +1581,7 @@ impl ApplicationHandler for App {
                                 l.window.set_title(&format!("Deadoxide | player paused: {e}"));
                                 self.player_failed = true;
                             }
-                            if player.controller.melee_active(){l.world_attack.accepted();}
+                            if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){l.world_attack.accepted();}
                             if !self.player_failed {
                                 match player.complete_door_metal_event(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut()){
                                     Ok(true)=>{
@@ -3241,6 +3242,11 @@ fn main() -> anyhow::Result<()> {
             player.equip_demo_weapon(&scene,world.clock.as_ref(),name).map_err(anyhow::Error::msg)?;
             println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
         }
+        // Loading the original zombie graph, translations and script facts
+        // on the first impact stalls the entire simulation/render thread.
+        let started=std::time::Instant::now();
+        player.init_combat_world(&scene).map_err(anyhow::Error::msg)?;
+        println!("combat: native reaction assets preloaded in {:.2}s",started.elapsed().as_secs_f64());
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
             println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
@@ -3485,9 +3491,15 @@ fn desktop_controls_trace(root:&std::path::Path,scene:&Scene,near:Player,clock:O
     for (index,mods) in [M::empty(),M::SHIFT].into_iter().enumerate(){
         let run=modifier_down(&physical,mods,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT);
         let start=p.position();
-        for _ in 0..30{
+        let started=std::time::Instant::now();
+        let mut states=std::collections::BTreeMap::new();
+        for tick in 0..30{
             p.tick(scene,keys,run,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+            let state=p.controller.action_state();
+            *states.entry(state.clone()).or_insert(0)+=1;
+            if tick>=12 {anyhow::ensure!(state==if run{"run"}else{"movement"},"unstable gait: {state} at tick {tick}");}
         }
+        println!("CONTROLS gait states={states:?}, 30 ticks={:.2}ms",started.elapsed().as_secs_f64()*1000.0);
         let end=p.position();
         distances[index]=(end.x-start.x).hypot(end.y-start.y);
         println!("CONTROLS {} state={} displacement={} at ({},{})",if run{"run"}else{"walk"},p.controller.action_state(),distances[index],end.x,end.y);
