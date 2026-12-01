@@ -265,6 +265,7 @@ pub enum ZombieState {
     OnGround,
     /// zombie.ai.states.ZombieGetUpState
     GetUp,
+    FloorHitReaction,
 }
 
 impl ZombieState {
@@ -281,6 +282,7 @@ impl ZombieState {
             ZombieState::FallDown => "ZombieFallDownState",
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
+            ZombieState::FloorHitReaction => "ZombieHitReactionState",
         }
     }
 }
@@ -365,6 +367,7 @@ pub struct SpState {
     pub stagger_time_mod: f32,
     pub hit_dir: Vector2,
     pub hit_reaction: String,
+    pub floor_hit_head:i32,
     pub stagger_back: bool,
     pub become_crawler: bool,
     pub use_physic_hit_reaction: bool,
@@ -449,6 +452,7 @@ impl Default for SpState {
             stagger_time_mod: 0.0,
             hit_dir: Vector2::default(),
             hit_reaction: String::new(),
+            floor_hit_head:0,
             stagger_back: false,
             become_crawler: false,
             use_physic_hit_reaction: false,

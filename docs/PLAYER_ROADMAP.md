@@ -377,3 +377,55 @@ integration round; the original-asset controller test and existing
 `--melee-trace` passed: Hammer reduced target health to 1.6290761,
 Crowbar to 1.3780125; three additional contacts completed native
 knockdown and death with health 0. No original golden files changed.
+
+## Moving melee, floor stomps and fresh cutting weapons (2026-12-01)
+
+Ordinary aimed melee now uses the original melee child from both Aim and
+Strafe, preserving animation-driven movement and collision resolution during
+the swing. Run, sprint and crouched attack initiation remain outside this
+slice. The contact is emitted once by the installed animation graph, with
+equipped-item identity and target reach checked at impact. Moving and
+stationary transitions preserve the existing hammer/crowbar path.
+
+The live inventory and hand-equipment bridge admit the stock HuntingKnife,
+Machete and MeatCleaver, including their implicit fresh Sharpness=1.0
+attribute and indexed weapon visuals. The knife uses the original knife
+animation and MeleeStab event; the other two use the original swinging
+category. The respective SmallBlade, LongBlade and Axe perk queries are
+used. Ordinary knife critical attacks are suppressed as in the original
+non-close-kill branch. Long-blade death uses the original HeadSlice sound
+selection. This does not implement close kills, arbitrary weapons,
+sharpness changes, weapon wear, or new native weapon save formats.
+
+Stationary Space selects a living native OnGround actor when no standing
+shove target takes priority. The original Stomp state/animation supplies
+the contact and cooldown; six samples from the native animated skeleton
+(head, spine, calves and feet) feed the original ten-point 0.3-tile
+collision ray. Damage accounts for strength, shoes, fatigue and hit
+location, then uses the native zombie hit lifecycle and floor-reaction
+graph. Target selection is bounded to marker center/head/spine samples,
+rather than the complete original prone hit-list geometry. The older
+unarmed standing shove remains unchanged. Moving stomps, prone weapon
+swings, crawling conversion, complete zombie population/AI, graphical
+zombie models, full shared-world RNG, armor, XP and exact special reaction
+parity remain outside this slice. No new Java differential is claimed.
+
+Use `--combat-demo` in a fresh world to seed the three cutting weapons
+(or combine with `--equipment-demo` for the existing blunt weapons).
+Equip the weapon in inventory, close inventory, hold RMB or left Ctrl,
+then left-click while standing or walking. Stop moving and press Space
+near a living downed zombie to stomp.
+
+Validation: the installed-asset controller tests passed for the prior
+blunt path, moving swings (including movement starting/stopping during
+the attack), knife, and unarmed/one-/two-handed stationary stomps
+including aiming. The debug `--melee-trace` passed against cell 32_45:
+old hammer/crowbar damage and death, moving HuntingKnife (0.25098377
+tiles of resolved movement, health 1.644558), MeatCleaver (1.7192769),
+Machete (1.357301) and a native floor stomp (1.1179707 -> 1.0670798,
+floor reaction observed). No golden updates or coverage-score revision.
+
+Final validation: 207 engine, 74 scene and 47 client ordinary tests
+passed, plus both installed-asset melee controller tests and the existing
+`--shove-trace`. The release build and expanded `--melee-trace` passed
+with the same combat results as debug.

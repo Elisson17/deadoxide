@@ -129,7 +129,7 @@ pub struct LiteratureData {
 
 /// Only these actual scripts have a bounded non-combat live representation.
 pub fn is_window_tool(name: &str) -> bool {
-    matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank" | "Base.MetalBar")
+    matches!(name, "Base.Hammer" | "Base.Crowbar" | "Base.Plank" | "Base.MetalBar" | "Base.HuntingKnife" | "Base.Machete" | "Base.MeatCleaver")
 }
 
 /// The three original integer attributes of a fresh hammer's tool head.

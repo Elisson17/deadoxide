@@ -37,6 +37,19 @@ pub fn key_origin_attributes(script:&Item)->Result<Option<Vec<(u8,i32)>>,String>
     Ok(Some(order.into_iter().map(|i|values[i]).collect()))
 }
 
+/// The three stock cutting weapons have only an implicit, fresh Sharpness
+/// attribute. Combat reads that immutable script value; arbitrary attributes
+/// and native serialization of these items remain outside this slice.
+pub(crate) fn fresh_cutting_attributes(script: &Item) -> Result<bool,String> {
+    if !matches!(script.full_name().as_str(),"Base.HuntingKnife"|"Base.Machete"|"Base.MeatCleaver") {
+        return Ok(false);
+    }
+    if !script.components.is_empty() || script.attribute_params().collect::<Vec<_>>() != vec![("sharpness","1.0")] {
+        return Err(unported(format!("cutting weapon attributes ({})",script.full_name())));
+    }
+    Ok(true)
+}
+
 /// The only component-bearing weapon admitted here is the original Hammer
 /// with implicit HeadCondition attributes. Explicit component blocks and
 /// unrelated attributes still require their own runtime implementation.
@@ -214,11 +227,12 @@ impl<'a> World<'a> {
         };
         let script = self.scripts.item(si);
         let class = self.script_class(si)?;
-        let tool_head = if class == ItemType::Weapon && super::item::is_window_tool(&script.full_name()) {
+        let fresh_blade = class == ItemType::Weapon && fresh_cutting_attributes(script)?;
+        let tool_head = if class == ItemType::Weapon && !fresh_blade && super::item::is_window_tool(&script.full_name()) {
             window_tool_head(script)?
         } else { None };
         let key_origin = if class == ItemType::Key { key_origin_attributes(script)? } else { None };
-        let fluid = if script.has_components() && tool_head.is_none() && key_origin.is_none() {
+        let fluid = if script.has_components() && !fresh_blade && tool_head.is_none() && key_origin.is_none() {
             if class != ItemType::Normal {
                 return Err(unported(format!("fluid component class ({})", script.full_name())));
             }

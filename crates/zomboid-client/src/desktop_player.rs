@@ -439,6 +439,19 @@ impl DesktopPlayer {
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng)
     }
 
+    /// Separate opt-in fixture: don't perturb the older equipment demo RNG.
+    pub fn seed_cutting_demo(&mut self,scene:&Scene,clock:Option<&GameClock>)->Result<(),String>{
+        let scripts=self.inventory_ui.scripts(scene)?;
+        let root=self.controller.player.inventory.root;
+        self.controller.player.inventory.with_world_rng(&scripts,self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier(),&mut self.rng,|w|{
+                for name in ["Base.HuntingKnife","Base.Machete","Base.MeatCleaver"]{
+                    w.add_item_type(root,name)?.ok_or_else(||format!("missing combat demo weapon {name}"))?;
+                }
+                Ok(())
+            })
+    }
+
     pub fn complete_equipment(&mut self,scene:&Scene,clock:Option<&GameClock>,
         group:&zomboid_engine::zombie::characters::worn_items::body_locations::BodyLocationGroup,item:usize,
         action:zomboid_engine::zombie::lua::inventory_ui::EquipmentAction)->Result<(),String>{
@@ -661,7 +674,8 @@ impl DesktopPlayer {
         let (equipment,weapon)=self.inventory_ui.equipment_movement(scene,&mut self.controller.player,self.assets.inventory_sandbox(),
             &Self::inventory_clock(clock),self.assets.equipped_encumbrance_multiplier())?;
         self.controller.set_equipment_facts(weapon,equipment);
-        self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&!keys.into_iter().any(|v|v)&&!run&&!sprint&&!crouch);
+        self.prepare_melee_request(scene,zombies,aim,attack&&!melee&&!run&&!sprint&&!crouch);
+        self.prepare_stomp_request(scene,zombies,aim,melee&&!keys.into_iter().any(|v|v)&&!run&&!sprint&&!crouch)?;
         let candidate=if melee {
             self.standing_shove_target(scene,zombies).map(|(owner,target)|{
                 let z=&zombies[target.id];
@@ -762,6 +776,7 @@ impl DesktopPlayer {
         self.controller
             .finish_tick(time, in_room, &mut self.rng)?;
         for contact in self.controller.take_melee_contacts(){self.resolve_melee_contact(scene,zombies,contact)?;}
+        for id in self.controller.take_stomp_contacts(){self.resolve_stomp_contact(scene,zombies,id)?;}
         for critical in self.controller.take_shove_contacts(){
             self.resolve_standing_shove(scene,zombies,critical)?;
         }

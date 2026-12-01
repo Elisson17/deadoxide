@@ -138,6 +138,7 @@ pub fn ai_state_for(root: &str) -> Result<ZombieState, String> {
         "ZombieFallDownState" => Ok(ZombieState::FallDown),
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
+        "ZombieHitReactionState" if lower=="hitreaction-onfloor" => Ok(ZombieState::FloorHitReaction),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),

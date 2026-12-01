@@ -328,7 +328,7 @@ impl IsoZombie {
         // `player.isDoShove() && !wielder.isAimAtFloor()`: the stand-in does not shove
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
-        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade"){0.0}else{weapon.push_back_mod*modifiers.wielder.shoving_mod};
+        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade"){0.0}else{weapon.push_back_mod*modifiers.wielder.shoving_mod*if weapon.is_of_category("axe")&&modifiers.wielder.weapon_level>=6{2.0}else{1.0}};
         // wielder.addWorldSoundUnlessInvisible(5, 1, false): a world sound nobody answers within a scenario (the
         // zombie reacts to sounds only after `timeSinceSeenFlesh > 240`, which a hit resets)
         self.calculate_hit_direction(weapon, rd);
@@ -393,8 +393,8 @@ impl IsoZombie {
         if !modifiers.ignore_damage {
             self.sp.hit_force *= 2.0f32;
         }
-        // `!isoPlayer.isDoShove() && !bIgnoreDamage`
-        if !modifiers.ignore_damage {
+        // Floor shoves do not receive the standing behind-target damage bonus.
+        if !modifiers.ignore_damage && modifiers.floor_stomp.is_none() {
             let m = &self.character.moving;
             let mut o_pos = Vector2::new(m.x, m.y);
             o_pos.x -= p.x;
@@ -466,20 +466,25 @@ impl IsoZombie {
         anim.action_context.report_event("wasHit");
         if !modifiers.remote {
             self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
+            if let Some(location)=modifiers.floor_stomp {
+                self.sp.stagger_back=false;
+                self.sp.hit_reaction="Floor".into();
+                self.sp.floor_hit_head=match location{FloorHit::Head(n)=>n,_=>0};
+            }
         }
         // setTarget(wielder): `GameClient.client` is false
         self.sp.target = true;
         // `!GameServer.server && !GameClient.client`: setKnockedDown(crit || onFloor || alwaysKnockedDown), the zombie is never always knocked down
         self.sp.knocked_down = rd.world.player.critical_hit || self.on_floor;
         // checkClimbOverFenceHit / checkClimbThroughWindowHit: the zombie is in neither state
-        if self.should_become_crawler(world, rd) {
+        if self.should_become_crawler(world, rd,modifiers.floor_stomp) {
             self.sp.become_crawler = true;
         }
         Ok(())
     }
 
     /// IsoZombie.shouldBecomeCrawler(attacker): the player stand-in, neither shoving nor aiming at the floor.
-    fn should_become_crawler(&mut self, world: &mut ZombieWorld, _rd: &SpRead) -> bool {
+    fn should_become_crawler(&mut self, world: &mut ZombieWorld, _rd: &SpRead, floor:Option<FloorHit>) -> bool {
         if self.sp.become_crawler {
             return true;
         }
@@ -491,7 +496,7 @@ impl IsoZombie {
             return false;
         }
         // isCloseKilled() is false; `!player.isAimAtFloor() && player.isDoShove()` is false
-        world.rand.next_bool(30)
+        world.rand.next_bool(match floor{Some(FloorHit::Legs)=>7,Some(_)=>15,None=>30})
     }
 
     /// zombie.CombatManager.processHit(weapon, wielder, target) for a melee weapon: the draws of
@@ -734,7 +739,10 @@ impl Default for HitWielder{
         strong:false,weak:false,weapon_level:WIELDER_WEAPON_LEVEL,both_hands:false,forward:WIELDER_FORWARD}}
 }
 #[derive(Clone, Copy, Debug)]
+pub enum FloorHit {Head(i32),Body,Legs}
+#[derive(Clone, Copy, Debug)]
 pub struct HitModifiers {
+    pub floor_stomp:Option<FloorHit>,
     pub ignore_damage: bool,
     pub mod_delta: f32,
     pub remote: bool,
@@ -744,6 +752,7 @@ pub struct HitModifiers {
 impl Default for HitModifiers {
     fn default() -> Self {
         HitModifiers {
+            floor_stomp:None,
             ignore_damage: false,
             mod_delta: 1.0,
             remote: false,

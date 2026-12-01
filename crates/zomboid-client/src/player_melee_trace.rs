@@ -82,5 +82,37 @@ pub fn run(root:&Path,scene:&Scene,clock:Option<&GameClock>)->anyhow::Result<()>
     anyhow::ensure!(zombies[1].combat_dead&&!zombies[1].combat_reacting&&attacks>0,"native death or recovery not completed");
     anyhow::ensure!(zombies[0].combat_health.is_none(),"rear target was hit by repeated swing");
     println!("MELEE DEATH OK {attacks} contacts, knockdown observed={saw_prone}, health={:?}",zombies[1].combat_health);
+    // Isolated new stock cutting inventory and moving strike fixture. Keep
+    // the previous seeded hammer/crowbar regression unchanged.
+    for name in ["Base.HuntingKnife","Base.MeatCleaver","Base.Machete"] {
+        let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.seed_cutting_demo(scene,clock).map_err(anyhow::Error::msg)?;
+        let inv=&p.controller.player.inventory;
+        let handle=inv.containers()[inv.root].items.iter().copied().find(|&i|inv.items()[i].full_type==name)
+            .ok_or_else(||anyhow::anyhow!("missing cutting weapon {name}"))?;
+        p.complete_equipment(scene,clock,&group,handle,EquipmentAction::Primary).map_err(anyhow::Error::msg)?;
+        let pos=p.position();
+        let mut targets=[Zombie::new(pos.x+aim.x*0.79,pos.y+aim.y*0.79,0,0.0)];
+        let approach=match dir {IsoDirections::N=>[true,false,false,true],IsoDirections::S=>[false,true,true,false],IsoDirections::E=>[false,true,false,true],_=>[true,false,true,false]};
+        let mut clips=std::collections::BTreeSet::new();
+        let mut motion=0.0;
+        for tick in 0..200{
+            targets[0].pending_move=Some([0.0,0.0]);
+            let before=p.position();
+            let active=p.controller.melee_active();
+            let keys=if name=="Base.HuntingKnife"&&(45..53).contains(&tick){approach}else{[false;4]};
+            let mut aim_now=Vector2::new(targets[0].x-before.x,targets[0].y-before.y);aim_now.normalize();
+            p.tick_with_combat(scene,keys,false,false,false,Some(aim_now),false,tick==45,clock,&mut targets,|_,_|{})
+                .map_err(|e|anyhow::anyhow!("{name} cutting tick {tick}: {e}"))?;
+            let after=p.position();
+            if active{motion+=((after.x-before.x).powi(2)+(after.y-before.y).powi(2)).sqrt();}
+            clips.extend(p.controller.active_melee_animations());
+            if targets[0].combat_health.is_some()&&!p.controller.melee_active(){break;}
+        }
+        anyhow::ensure!(targets[0].combat_health.is_some()&&!clips.is_empty(),"{name} did not hit: {clips:?}, motion={motion}, pos=({},{}), target=({},{})",p.position().x,p.position().y,targets[0].x,targets[0].y);
+        if name=="Base.HuntingKnife"{anyhow::ensure!(motion>0.0,"moving stab had no resolved displacement");}
+        println!("CUTTING OK {name}: health={:?}, motion={motion}, clips={clips:?}",targets[0].combat_health);
+    }
+    DesktopPlayer::trace_stomp(root,scene,spawn,dir,clock).map_err(anyhow::Error::msg)?;
     Ok(())
 }

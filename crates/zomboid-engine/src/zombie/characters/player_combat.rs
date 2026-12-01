@@ -296,7 +296,7 @@ impl MeleeWeapon {
     /// swinging tool weapons already admitted by the live inventory factory.
     pub fn from_item(item: &crate::zombie::scripting::item::Item) -> Result<Self,String> {
         use crate::zombie::scripting::item::Value;
-        if !item.enabled || !matches!(item.full_name().as_str(), "Base.Hammer"|"Base.Crowbar"|"Base.Plank"|"Base.MetalBar") {
+        if !item.enabled || !matches!(item.full_name().as_str(), "Base.Hammer"|"Base.Crowbar"|"Base.Plank"|"Base.MetalBar"|"Base.HuntingKnife"|"Base.Machete"|"Base.MeatCleaver") {
             return Err("unsupported live melee weapon".into());
         }
         let f=|name:&str| match item.get(name) {
@@ -307,7 +307,7 @@ impl MeleeWeapon {
             Some(Value::Bool(v))=>Ok(*v),_=>Err(format!("invalid melee script bool {name}")),
         };
         let hit=super::iso_zombie_hit::HitWeapon::from_item(item)?;
-        if !hit.melee || !matches!(item.get("swingAnim"),Some(Value::Str(Some(s))) if s.eq_ignore_ascii_case("Bat")) {
+        if !hit.melee || !matches!(item.get("swingAnim"),Some(Value::Str(Some(s))) if s.eq_ignore_ascii_case("Bat")||s.eq_ignore_ascii_case("Stab")) {
             return Err("unsupported melee attack category".into());
         }
         let result=Self {
@@ -330,12 +330,15 @@ impl MeleeWeapon {
     /// HandWeapon.getRangeMod, only the two admitted blunt categories.
     pub fn target_range(&self, blunt_level:i32)->ShoveWeapon {
         let mut target=self.target;
-        if self.hit.is_of_category("blunt") && blunt_level>=7 {target.max_range*=1.2;}
+        if (self.hit.is_of_category("blunt")||self.hit.is_of_category("axe")) && blunt_level>=7 {target.max_range*=1.2;}
         target
     }
 
-    pub fn skill_level(&self, blunt:i32,small_blunt:i32)->i32 {
-        if self.hit.is_of_category("smallblunt"){small_blunt}else{blunt}
+    pub fn skill_perk(&self)->&'static str {
+        for (category,perk) in [("smallblunt","SmallBlunt"),("axe","Axe"),("longblade","LongBlade"),("smallblade","SmallBlade")] {
+            if self.hit.is_of_category(category){return perk;}
+        }
+        "Blunt"
     }
 
     /// CombatManager.calculateHitInfoList, ordinary standing targets only.
@@ -375,7 +378,7 @@ impl MeleeWeapon {
     /// The native target receives this split and range factor, not an invented
     /// health subtraction. No defense is assumed by this helper: caller supplies it.
     pub fn damage_split(&self,input:ShoveDamageInput,blunt_level:i32,both_hands:bool,hit_index:usize)->f32 {
-        let category_mod=if self.hit.is_of_category("blunt") {
+        let category_mod=if self.hit.is_of_category("blunt")||self.hit.is_of_category("axe") {
             if blunt_level>=7{1.2}else if blunt_level>=3{1.1}else{1.0}
         }else{1.0};
         let mut damage=input.rolled_damage*(category_mod*strength_modifier(input.strength));
@@ -401,10 +404,39 @@ impl MeleeWeapon {
         let weight=if effective{weight.max(1.0)}else{weight};
         let fatigue=[1.0,0.95,0.92,0.89,0.87,0.85,0.83,0.81,0.79,0.77,0.75]
             .get(fitness as usize).copied().unwrap_or(1.0);
-        let weapon_fatigue=if self.hit.is_of_category("blunt")&&blunt>=8{0.8}else{1.0};
+        let weapon_fatigue=if (self.hit.is_of_category("blunt")||self.hit.is_of_category("axe"))&&blunt>=8{0.8}else{1.0};
         let penalty=if self.hit.two_hand_weapon&&!both_hands{weight/1.5/10.0}else{0.0};
         (weight*0.18*weapon_fatigue*fatigue*self.endurance_mod*0.3+penalty)*0.04
     }
+}
+
+/// Space selects a prone target within the original automatic stomp distance.
+pub fn select_stomp_target(owner:ShoveOwner,weapon:ShoveWeapon,targets:&[ShoveTarget])->Option<ShoveHit>{
+    if select_shove_target(owner,weapon,targets).is_some(){return None;}
+    targets.iter().filter(|t|!t.standing&&t.resident&&!t.blocked&&t.shootable&&!t.dead&&!t.fake_dead&&!t.grapple_only
+        &&(t.position[2]-owner.position[2]).abs()<0.5)
+        .map(|t|nearest_shove_point(owner,t))
+        .filter(|h|h.dist_sq<0.6*0.6&&h.dot>=weapon.min_angle/1.5&&h.dot<=weapon.max_angle)
+        .min_by(|a,b|a.dist_sq.total_cmp(&b.dist_sq))
+}
+
+/// CombatManager.DoSwingCollisionBoneCheck: ten samples over the original
+/// 0.3-tile stomp ray, tested against the actual target's world-space bones.
+pub fn stomp_bone_hit(owner:ShoveOwner,bones:[[f32;2];6])->Option<usize>{
+    let dir=normalize(owner.forward);
+    bones.iter().enumerate().find(|(i,p)|{
+        let threshold=[0.28f32,0.28,0.13,0.13,0.23,0.23][*i];
+        (1..=10).any(|step|{
+            let d=0.3*step as f32/10.0;
+            length_sq([p[0]-owner.position[0]-dir[0]*d,p[1]-owner.position[1]-dir[1]*d])<threshold*threshold
+        })
+    }).map(|(i,_)|i)
+}
+pub fn stomp_damage(roll:f32,strength:i32,shoe_power:f32,endurance:i32,tired:i32,bone:usize)->f32{
+    // The original floor shove overrides the earlier panic/stress-adjusted split.
+    let d=(roll+strength as f32*0.2)*shoe_power;
+    let fatigue=|level|match level{1=>0.5,2=>0.2,3=>0.1,4=>0.05,_=>1.0};
+    d*fatigue(endurance)*fatigue(tired)*match bone{0=>3.0,1=>1.0,_=>0.05}
 }
 
 #[derive(Clone,Copy,Debug)]
@@ -428,6 +460,22 @@ mod tests {
         assert_eq!(select_shove_target(owner(),w,&[target(8,0.7,0.0),target(7,0.7,0.0)]).unwrap().id,8);
         let mut lunge=target(9,1.2,0.0);lunge.lunging_at_owner=true;
         assert_eq!(select_shove_target(owner(),w,&[lunge]).unwrap().id,9);
+    }
+    #[test]
+    fn stomp_admission_and_sampled_bones() {
+        let w=ShoveWeapon::BARE_HANDS;
+        let mut prone=target(1,0.3,0.0);prone.standing=false;
+        assert_eq!(select_stomp_target(owner(),w,&[prone]).unwrap().id,1);
+        assert!(select_stomp_target(owner(),w,&[prone,target(2,0.5,0.0)]).is_none());
+        prone.blocked=true;
+        assert!(select_stomp_target(owner(),w,&[prone]).is_none());
+        prone.blocked=false;prone.dead=true;
+        assert!(select_stomp_target(owner(),w,&[prone]).is_none());
+        let mut bones=[[2.0,2.0];6];
+        assert_eq!(stomp_bone_hit(owner(),bones),None);
+        bones[3]=[0.3,0.0];assert_eq!(stomp_bone_hit(owner(),bones),Some(3));
+        bones[0]=[0.3,0.0];assert_eq!(stomp_bone_hit(owner(),bones),Some(0));
+        assert!((stomp_damage(0.8,5,0.5,1,2,0)-0.27).abs()<1e-6);
     }
     #[test]
     fn nearest_sample_and_maximum_dot_are_independent() {

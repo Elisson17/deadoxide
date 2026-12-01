@@ -477,7 +477,8 @@ pub(super) fn owned_item<'w>(world: &'w World<'_>, root: ContainerId, id: ItemId
 fn reject_special_equipment(world: &World<'_>, id: ItemId, item: &LiveItem) -> Result<(), String> {
     let script = world.scripts.item(item.script);
     if item.attached_slot >= 0 || item.activated || item.can_be_activated
-        || (script.has_components() && !(item.full_type == "Base.Hammer" && item.tool_head.is_some()))
+        || (script.has_components() && !(item.full_type == "Base.Hammer" && item.tool_head.is_some())
+            && !crate::zombie::inventory::runtime::world::fresh_cutting_attributes(script)?)
         || item.fluid.is_some()
         || world.has_tag(id, "base:heavyitem") || world.has_tag(id, "base:replaceprimary")
         || world.has_tag(id, "base:keyring")

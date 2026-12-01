@@ -3160,6 +3160,8 @@ fn main() -> anyhow::Result<()> {
     let water_demo=a.iter().any(|s|s=="--water-demo");
     anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
     let equipment_demo=a.iter().any(|s|s=="--equipment-demo");
+    let cutting_demo=a.iter().any(|s|s=="--combat-demo");
+    anyhow::ensure!(!cutting_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"combat demo requires a fresh world and real player");
     anyhow::ensure!(!equipment_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"equipment demo requires a fresh world and real player");
     let food_demo = a.iter().any(|s| s == "--food-demo");
     anyhow::ensure!(!food_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "food demo requires a fresh world and real player");
@@ -3188,6 +3190,7 @@ fn main() -> anyhow::Result<()> {
             player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         }
         if equipment_demo {player.seed_equipment_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
+        if cutting_demo {player.seed_cutting_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
             println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");

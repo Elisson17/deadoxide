@@ -591,6 +591,7 @@ impl IsoZombie {
             // IsoGameCharacter.hasHitReaction / getHitReaction, IsoZombie.isStaggerBack, getHitForce, getHitDir
             "hashitreaction" => b(!self.sp.hit_reaction.is_empty()),
             "hitreaction" => s(&self.sp.hit_reaction),
+            "hitheadtype" => Some(SlotValue::Float(self.sp.floor_hit_head as f32)),
             "bstaggerback" => b(self.sp.stagger_back),
             "hitforce" => f(self.sp.hit_force),
             "hitdir.x" => f(self.sp.hit_dir.x),
@@ -1083,6 +1084,7 @@ impl IsoZombie {
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
+                | Some(ZombieState::FloorHitReaction)
         ) {
             return Ok(());
         }
@@ -1151,6 +1153,10 @@ impl IsoZombie {
             // ZombieFallDownState and ZombieGetUpState have no execute (the base State's is empty)
             Some(ZombieState::FallDown) | Some(ZombieState::GetUp) => Ok(()),
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
+            Some(ZombieState::FloorHitReaction)=>{
+                if let Some(p)=self.sp.anim_player.as_mut(){p.target_angle=p.angle;}
+                Ok(())
+            }
         }
     }
 
@@ -1178,10 +1184,11 @@ impl IsoZombie {
             }
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
+            ZombieState::FloorHitReaction=>Ok(()),
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState) -> Result<(), String> {
+    fn state_exit(&mut self, state: ZombieState, world: &mut ZombieWorld) -> Result<(), String> {
         match state {
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
             ZombieState::PathFind => self.path_find_exit(),
@@ -1197,6 +1204,13 @@ impl IsoZombie {
             }
             // ZombieOnGroundState.exit is empty
             ZombieState::OnGround => Ok(()),
+            ZombieState::FloorHitReaction=>{
+                if self.sp.target {self.allow_repath_delay=0.0;}
+                self.sp.stagger_back=false;
+                if !self.is_dead(){self.sp.hit_reaction.clear();}
+                self.set_eat_body_target_null(world);
+                Ok(())
+            }
             ZombieState::GetUp => {
                 self.get_up_exit();
                 Ok(())
@@ -1216,7 +1230,7 @@ impl IsoZombie {
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p)?;
+            self.state_exit(p, world)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;
@@ -1579,6 +1593,9 @@ impl AnimatorOwner for SpOwner<'_> {
                             .into(),
                     );
                 }
+            }
+            if self.z.current_state==Some(ZombieState::FloorHitReaction)&&java::equals_ignore_case(name,"KnockDown"){
+                self.z.on_floor=true;self.z.sp.knocked_down=true;
             }
             // StaggerBackState.animEvent: FallOnFront, SetState (an FMOD parameter)
             if self.z.current_state == Some(ZombieState::StaggerBack)

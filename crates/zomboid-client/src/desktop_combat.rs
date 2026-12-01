@@ -1,4 +1,4 @@
-//! Standing blunt-weapon combat bridge. The original actor is constructed
+//! Native melee and floor-stomp combat bridge. The original actor is constructed
 //! lazily for a hit marker, and owns damage, stagger and death state. The
 //! marker population/renderer is still diagnostic, not a full zombie manager.
 use super::DesktopPlayer;
@@ -8,7 +8,7 @@ use zomboid_engine::{java::Random,zombie::{
         action::action_group::ActionGroups,
         iso_zombie::{IsoZombie,Lore,ZombieWorld,ZombieAnimAssets,ZombieState},
         iso_zombie_sp::{SinglePlayerWorld,PlayerStandIn},
-        iso_zombie_hit::{HitModifiers,HitWielder},
+        iso_zombie_hit::{HitModifiers,HitWielder,HitWeapon,FloorHit},
         survivor_factory::SurvivorFactory,
         player_combat::{self,MeleeWeapon,MeleeCritFacts,ShoveOwner,ShoveTarget,ShoveDamageInput},
         player_controller::{MeleeRequest,MeleeContact},
@@ -58,8 +58,8 @@ impl DesktopPlayer {
         let Some((item,native_id,_,both_hands,weapon))=self.equipped_melee(scene) else{return;};
         let (owner,targets)=self.melee_targets(scene,zombies,[aim.x,aim.y]);
         let p=&self.controller.player;
-        let blunt=p.perk_level("Blunt");
-        let skill=weapon.skill_level(blunt,p.perk_level("SmallBlunt"));
+        let skill=p.perk_level(weapon.skill_perk());
+        let blunt=skill;
         let hits=weapon.select(owner,&targets,blunt,false);
         // Automatic close-target shove and floor attacks are not admitted by
         // the standing weapon bridge.
@@ -126,8 +126,8 @@ impl DesktopPlayer {
         let dir=self.controller.player.base.forward_direction;
         let (owner,targets)=self.melee_targets(scene,zombies,[dir.x,dir.y]);
         let p=&mut self.controller.player;
-        let blunt=p.perk_level("Blunt");
-        let skill=weapon.skill_level(blunt,p.perk_level("SmallBlunt"));
+        let skill=p.perk_level(weapon.skill_perk());
+        let blunt=skill;
         let fitness=p.perk_level("Fitness");
         let asthmatic=if p.has_trait("Asthmatic"){1.2}else{1.0};
         p.stats.remove(CharacterStat::Endurance,weapon.endurance_cost(weight,fitness,blunt,both_hands,true)*asthmatic);
@@ -184,6 +184,141 @@ impl DesktopPlayer {
         }
         Ok(())
     }
+    /// Evaluate the original animation's current skeleton, not invented floor offsets.
+    fn stomp_bones(&mut self,id:usize)->Result<Option<[[f32;2];6]>,String>{
+        let Some(actor)=self.combat.actors.get_mut(id).and_then(Option::as_mut) else{return Ok(None);};
+        if actor.is_dead()||!actor.on_floor||actor.current_state!=Some(ZombieState::OnGround){return Ok(None);}
+        let Some(anim)=actor.anim.as_ref()else{return Ok(None);};
+        let Some(player)=actor.sp.anim_player.as_mut()else{return Ok(None);};
+        player.set_counter_rotation_bone("Bip01");
+        let angle=player.get_rendered_angle();
+        let skin=self.assets.skinning();
+        let pose=player.update_standard_pose_from_clips(&self.assets.clips,anim.animator.tracks(),true)?;
+        let mut bones=[[0.0;2];6];
+        let (sin,cos)=(angle as f64).sin_cos();
+        let pos=&actor.character.moving;
+        for (i,name) in ["Bip01_Head","Bip01_Spine","Bip01_L_Calf","Bip01_R_Calf","Bip01_L_Foot","Bip01_R_Foot"].iter().enumerate(){
+            let index=*skin.bone_indices.get(name).ok_or_else(||format!("stomp bone missing: {name}"))? as usize;
+            let m=pose.model_transforms.get(index).ok_or("stomp pose bone missing")?;
+            // Model.vectorToWorldCoords: flip model X, rotate Y, swap Y/Z,
+            // scale the horizontal axes by 1.5, then add world position.
+            let x=-m.m03 as f64;let z=m.m23 as f64;
+            bones[i]=[pos.x+((x*cos-z*sin) as f32)*1.5,pos.y+((x*sin+z*cos) as f32)*1.5];
+        }
+        Ok(Some(bones))
+    }
+    pub(super) fn prepare_stomp_request(&mut self,scene:&Scene,zombies:&[Zombie],aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool)->Result<(),String>{
+        self.controller.set_stomp_request(None);
+        if !melee||self.controller.stomp_active()||self.controller.melee_active(){return Ok(());}
+        let dir=aim.unwrap_or(self.controller.player.base.forward_direction);
+        let (owner,mut targets)=self.melee_targets(scene,zombies,[dir.x,dir.y]);
+        for t in &mut targets{
+            if !t.standing {
+                if let Some(bones)=self.stomp_bones(t.id)? {
+                    t.head=Some([bones[0][0],bones[0][1],t.position[2]]);
+                    t.pelvis=Some([bones[1][0],bones[1][1],t.position[2]]);
+                }else{t.shootable=false;}
+            }
+        }
+        if let Some(hit)=player_combat::select_stomp_target(owner,self.shove_weapon,&targets){
+            self.controller.set_stomp_request(Some(hit.id));
+        }
+        Ok(())
+    }
+    pub(super) fn resolve_stomp_contact(&mut self,scene:&Scene,zombies:&mut[Zombie],id:usize)->Result<(),String>{
+        let dir=self.controller.player.base.forward_direction;
+        let (owner,targets)=self.melee_targets(scene,zombies,[dir.x,dir.y]);
+        let Some(target)=targets.iter().find(|t|t.id==id&&!t.standing&&t.resident&&!t.blocked&&!t.dead)else{return Ok(());};
+        let p=&mut self.controller.player;
+        let fitness=[1.0,0.95,0.92,0.89,0.87,0.85,0.83,0.81,0.79,0.77,0.75]
+            .get(p.perk_level("Fitness") as usize).copied().unwrap_or(1.0);
+        let loss=self.shove_weight*0.18*fitness*self.shove_endurance_mod*0.3*0.04;
+        if self.shove_uses_endurance {p.stats.remove(CharacterStat::Endurance,loss*if p.has_trait("Asthmatic"){1.2}else{1.0});}
+        let Some(bones)=self.stomp_bones(id)?else{return Ok(());};
+        let Some(bone)=player_combat::stomp_bone_hit(owner,bones)else{return Ok(());};
+        let scripts=self.inventory_ui.scripts(scene)?;
+        let bare=scripts.item(scripts.find_item("Base.BareHands").ok_or("missing Base.BareHands")?);
+        let weapon=HitWeapon::from_item(bare)?;
+        self.sync_combat_world(scene,false);
+        let p=&mut self.controller.player;
+        let moodle=|m|p.moodles.get_moodle_level(m);
+        let shoes=zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation::of("Shoes")?;
+        let shoe_power=p.inventory.equipment().worn_item(&shoes).and_then(|i|p.inventory.items()[i].clothing()).map_or(0.5,|c|c.stomp_power);
+        let location=match bone{0=>FloorHit::Head(self.rng.next(3)+1),1=>FloorHit::Body,_=>FloorHit::Legs};
+        let split=player_combat::stomp_damage(self.rng.next_float(0.7,1.0),p.perk_level("Strength"),shoe_power,
+            moodle(MoodleType::Endurance),moodle(MoodleType::Tired),bone);
+        let mods=HitModifiers{floor_stomp:Some(location),mod_delta:player_combat::shove_range_delta(owner,self.shove_weapon,target),
+            wielder:HitWielder{shoving_mod:player_combat::strength_modifier(p.perk_level("Strength")),endurance:p.stats.get(CharacterStat::Endurance),
+                strong:p.has_trait("Strong"),weak:p.has_trait("Weak"),weapon_level:0,both_hands:false,forward:(dir.x,dir.y)},..Default::default()};
+        let world=self.combat.world.as_mut().ok_or("stomp missing combat world")?;
+        if let Some(sp)=world.sp.as_mut(){sp.zombie_object_id=(id+1) as i32;}
+        let actor=self.combat.actors[id].as_mut().ok_or("stomp missing native actor")?;
+        let before=actor.character.health;
+        let damage=actor.hit_live_sp(world,scene.state.as_ref().ok_or("no native scene")?,&weapon,split,mods)?;
+        let marker=&mut zombies[id];
+        marker.combat_health=Some(actor.character.health);
+        marker.combat_dead=actor.is_dead();marker.combat_prone=true;marker.combat_reacting=true;
+        marker.pending_move=Some([0.0,0.0]);
+        if self.shove_uses_endurance{
+            let ratio=if damage<=0.0{1.0}else{(damage.min(actor.character.health)/self.shove_damage_bounds.1).clamp(0.0,1.0)};
+            p.stats.remove(CharacterStat::Endurance,loss*2.0*ratio);
+        }
+        if actor.is_dead(){p.stats.remove(CharacterStat::Stress,0.02);}
+        log::info!("stomp zombie {id}: {location:?}, health {before:.3} -> {:.3}",actor.character.health);
+        Ok(())
+    }
+    /// Headless regression: the fixture's first critical hammer contact
+    /// creates the actual native floor state; all subsequent stomp contacts
+    /// come from the player's original animation graph.
+    pub(crate) fn trace_stomp(root:&std::path::Path,scene:&Scene,spawn:zomboid_scene::sim::Player,dir:zomboid_engine::zombie::iso::iso_directions::IsoDirections,clock:Option<&zomboid_scene::sim::GameClock>)->Result<(),String>{
+        use zomboid_engine::zombie::{characters::worn_items::body_locations::BodyLocationGroup,iso::vector2::Vector2,lua::inventory_ui::EquipmentAction};
+        let mut p=Self::new(root,scene,spawn,clock)?;
+        p.seed_equipment_demo(scene,clock)?;
+        let group=BodyLocationGroup::new("Human").map_err(|e|format!("{e:?}"))?;
+        let inv=&p.controller.player.inventory;
+        let handle=inv.containers()[inv.root].items.iter().copied().find(|&i|inv.items()[i].full_type=="Base.Hammer").ok_or("missing fixture hammer")?;
+        p.complete_equipment(scene,clock,&group,handle,EquipmentAction::Primary)?;
+        let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
+        p.controller.player.base.set_forward_iso_direction(dir)?;
+        let mut targets=[Zombie::new(spawn.x+aim.x*0.95,spawn.y+aim.y*0.95,0,0.0)];
+        let (_,native_id,_,_,_)=p.equipped_melee(scene).ok_or("hammer not equipped")?;
+        p.resolve_melee_contact(scene,&mut targets,MeleeContact{item:handle,native_id,critical:true,reaction:"HeadLeft"})?;
+        for _ in 0..180{
+            targets[0].pending_move=Some([0.0,0.0]);
+            if p.combat.actors[0].as_ref().is_some_and(|a|a.current_state==Some(ZombieState::OnGround)&&!a.is_dead()){break;}
+            p.tick_with_combat(scene,[false;4],false,false,false,None,false,false,clock,&mut targets,|_,_|{})?;
+        }
+        let bones=p.stomp_bones(0)?.ok_or("critical hammer fixture did not yield a living grounded actor")?;
+        // Position the fixture through the same collision resolver at an
+        // actual spine sample. This is setup, not a substitute for stomp motion.
+        let dest=[bones[1][0]-aim.x*0.22,bones[1][1]-aim.y*0.22];
+        for _ in 0..80 {
+            let pos=p.position();
+            let mut d=Vector2::new(dest[0]-pos.x,dest[1]-pos.y);
+            if d.get_length()<0.015{break;}
+            if d.get_length()>0.05{d.set_length(0.05);}
+            p.collision.resolve(scene,d)?;
+            p.collision.sync(&mut p.controller.player);
+        }
+        p.controller.player.base.set_forward_direction(aim.x,aim.y)?;
+        let before=targets[0].combat_health.ok_or("missing fixture zombie health")?;
+        let mut clips=std::collections::BTreeSet::new();
+        let mut reaction=false;
+        for tick in 0..150{
+            targets[0].pending_move=Some([0.0,0.0]);
+            p.tick_with_combat(scene,[false;4],false,false,false,None,tick==0,false,clock,&mut targets,|_,_|{})?;
+            if p.controller.stomp_active(){clips.extend(p.controller.active_root_animations());}
+            reaction|=p.combat.actors[0].as_ref().is_some_and(|a|a.current_state==Some(ZombieState::FloorHitReaction));
+            if targets[0].combat_health.is_some_and(|h|h<before)&&!p.controller.stomp_active()&&(reaction||targets[0].combat_dead){break;}
+        }
+        let after=targets[0].combat_health.ok_or("lost grounded actor")?;
+        if after>=before||!clips.iter().any(|c|c.starts_with("Bob_AttackFloorStamp"))||p.controller.stomp_active()||(!reaction&&!targets[0].combat_dead){
+            return Err(format!("stomp fixture failed: {before} -> {after}, clips={clips:?}, floor reaction={reaction}, active={}",p.controller.stomp_active()));
+        }
+        println!("STOMP OK native actor {before} -> {after}, clips={clips:?}, floor reaction={reaction}");
+        Ok(())
+    }
+
     pub(super) fn tick_combat_reactions(&mut self,scene:&Scene,zombies:&mut[Zombie])->Result<(),String>{
         self.sync_combat_world(scene,false);
         let Some(world)=self.combat.world.as_mut()else{return Ok(());};
@@ -199,7 +334,7 @@ impl DesktopPlayer {
             marker.combat_prone=actor.on_floor||actor.sp.knocked_down;
             marker.x=actor.character.moving.x;marker.y=actor.character.moving.y;
             marker.heading=actor.character.forward_direction.y.atan2(actor.character.forward_direction.x);
-            marker.combat_reacting=if marker.combat_dead{!actor.sp.died_body}else{marker.combat_prone||matches!(actor.current_state,Some(ZombieState::StaggerBack|ZombieState::FallDown|ZombieState::GetUp|ZombieState::OnGround))};
+            marker.combat_reacting=if marker.combat_dead{!actor.sp.died_body}else{marker.combat_prone||matches!(actor.current_state,Some(ZombieState::StaggerBack|ZombieState::FallDown|ZombieState::GetUp|ZombieState::OnGround|ZombieState::FloorHitReaction))};
         }
         Ok(())
     }
