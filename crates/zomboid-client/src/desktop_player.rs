@@ -452,6 +452,17 @@ impl DesktopPlayer {
             })
     }
 
+    /// Only used by the explicit combat demo, not save restoration or the
+    /// existing inventory/equipment fixture.
+    pub fn equip_demo_weapon(&mut self,scene:&Scene,clock:Option<&GameClock>,name:&str)->Result<(),String>{
+        use zomboid_engine::zombie::{characters::worn_items::body_locations::BodyLocationGroup,lua::inventory_ui::EquipmentAction};
+        let inv=&self.controller.player.inventory;
+        let handle=inv.containers()[inv.root].items.iter().copied().find(|&i|inv.items()[i].full_type==name)
+            .ok_or_else(||format!("missing demo weapon {name}"))?;
+        let group=BodyLocationGroup::new("Human").map_err(|e|format!("{e:?}"))?;
+        self.complete_equipment(scene,clock,&group,handle,EquipmentAction::Primary)
+    }
+
     pub fn complete_equipment(&mut self,scene:&Scene,clock:Option<&GameClock>,
         group:&zomboid_engine::zombie::characters::worn_items::body_locations::BodyLocationGroup,item:usize,
         action:zomboid_engine::zombie::lua::inventory_ui::EquipmentAction)->Result<(),String>{

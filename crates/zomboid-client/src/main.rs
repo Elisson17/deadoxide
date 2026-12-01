@@ -757,6 +757,42 @@ fn window_feedback(window:&Window,mutation:WindowMutation,result:Result<(),Strin
     log::info!("{message}");window.set_title(&format!("zomboid-rs | {message}"));
 }
 
+/// A click is an input edge as well as a held button. A short press can
+/// occur entirely between two 30 Hz ticks, or before Aim has entered.
+#[derive(Default)]
+struct WorldAttackInput {
+    held: bool,
+    pending_ticks: u8,
+}
+
+impl WorldAttackInput {
+    fn press(&mut self, aimed: bool) {
+        self.held = aimed;
+        self.pending_ticks = if aimed { 6 } else { 0 };
+    }
+
+    fn release(&mut self) { self.held = false; }
+
+    fn clear(&mut self) { *self = Self::default(); }
+
+    fn sample(&mut self, allowed: bool) -> bool {
+        if !allowed {
+            self.clear();
+            return false;
+        }
+        let requested = self.held || self.pending_ticks > 0;
+        self.pending_ticks = self.pending_ticks.saturating_sub(1);
+        requested
+    }
+
+    fn accepted(&mut self) { self.pending_ticks = 0; }
+}
+
+fn modifier_down(keys: &std::collections::HashSet<KeyCode>, modifiers: winit::keyboard::ModifiersState,
+    left: KeyCode, right: KeyCode, modifier: winit::keyboard::ModifiersState) -> bool {
+    modifiers.contains(modifier) || keys.contains(&left) || keys.contains(&right)
+}
+
 struct Live {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -769,7 +805,7 @@ struct Live {
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
-    world_attack_button: bool,
+    world_attack: WorldAttackInput,
     world_right_down: Option<(std::time::Instant,[f64;2])>,
     modifiers: winit::keyboard::ModifiersState,
 }
@@ -1071,7 +1107,7 @@ impl ApplicationHandler for App {
             lua_ui_renderer,
             cursor: [0.0; 2],
             world_aim_button: false,
-            world_attack_button: false,
+            world_attack: WorldAttackInput::default(),
             world_right_down: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
         });
@@ -1104,7 +1140,7 @@ impl ApplicationHandler for App {
                 self.keys.clear(); self.drag = None;
                 if let Some(p) = &mut self.real_player { p.clear_context_key(); }
                 l.world_aim_button = false;
-                l.world_attack_button = false;
+                l.world_attack.clear();
                 l.world_right_down = None;
                 if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
                 l.modifiers = winit::keyboard::ModifiersState::empty();
@@ -1155,6 +1191,7 @@ impl ApplicationHandler for App {
                                 if p.window_action_busy(){return;}
                                 if l.inventory_panel.is_some() || l.lua_ui_renderer.is_some() {
                                     p.inventory_ui.open = !p.inventory_ui.open;
+                                    l.world_attack.clear();l.world_aim_button=false;l.world_right_down=None;
                                     if let Some(ui)=&mut l.lua_inventory {
                                         if let Err(e)=ui.set_inventory_visible(p.inventory_ui.open){log::error!("inventory visibility: {e}");}
                                     }
@@ -1276,7 +1313,7 @@ impl ApplicationHandler for App {
                 state,
                 ..
             } => {
-                if button==MouseButton::Left && state==ElementState::Released {l.world_attack_button=false;}
+                if button==MouseButton::Left && state==ElementState::Released {l.world_attack.release();}
                 if button == MouseButton::Right {
                     l.world_aim_button = false;
                 }
@@ -1376,9 +1413,11 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if button != MouseButton::Left { return; }
-                l.world_attack_button = state==ElementState::Pressed
-                    && (l.world_aim_button||self.keys.contains(&KeyCode::ControlLeft));
-                if l.world_attack_button {self.drag=None;l.world_right_down=None;return;}
+                if state==ElementState::Pressed {
+                    let aimed=l.world_aim_button||modifier_down(&self.keys,l.modifiers,KeyCode::ControlLeft,KeyCode::ControlRight,winit::keyboard::ModifiersState::CONTROL);
+                    l.world_attack.press(aimed);
+                    if aimed {self.drag=None;l.world_right_down=None;return;}
+                }
                 self.drag = if state == ElementState::Pressed {
                     Some((f64::NAN, 0.0))
                 } else {
@@ -1451,15 +1490,15 @@ impl ApplicationHandler for App {
                             let down = |a,b| self.keys.contains(&a) || self.keys.contains(&b);
                             let keys = [down(KeyCode::KeyW,KeyCode::ArrowUp),down(KeyCode::KeyS,KeyCode::ArrowDown),
                                 down(KeyCode::KeyA,KeyCode::ArrowLeft),down(KeyCode::KeyD,KeyCode::ArrowRight)];
-                            let run = down(KeyCode::ShiftLeft,KeyCode::ShiftRight);
-                            let sprint = down(KeyCode::AltLeft,KeyCode::AltRight);
+                            let run = modifier_down(&self.keys,l.modifiers,KeyCode::ShiftLeft,KeyCode::ShiftRight,winit::keyboard::ModifiersState::SHIFT);
+                            let sprint = modifier_down(&self.keys,l.modifiers,KeyCode::AltLeft,KeyCode::AltRight,winit::keyboard::ModifiersState::ALT);
                             // Installed keyBinding.lua: KeybindId.CROUCH = KEY_C.
                             let crouch = self.keys.contains(&KeyCode::KeyC);
                             // CharacterInputKeyBinding.Aim.isKeyDownInWorld.
                             // Keep the original inventory hit test authoritative.
                             let aim_blocked = l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) || (player.inventory_ui.open && (self.diagnostic_inventory ||
                                 l.lua_inventory.as_ref().is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
-                            let aim = (!aim_blocked && (l.world_aim_button || self.keys.contains(&KeyCode::ControlLeft)))
+                            let aim = (!aim_blocked && (l.world_aim_button || modifier_down(&self.keys,l.modifiers,KeyCode::ControlLeft,KeyCode::ControlRight,winit::keyboard::ModifiersState::CONTROL)))
                                 .then(|| desktop_aim_vector(self.cam, (l.config.width,l.config.height), l.cursor, player.position()));
                             // Installed keyBinding.lua: KeybindId.MELEE = KEY_SPACE.
                             let melee = !aim_blocked && !player.inventory_ui.open
@@ -1528,7 +1567,8 @@ impl ApplicationHandler for App {
                             self.world.prepare_zombie_steps();
                             let worker = &mut self.async_stream;
                             player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
-                            if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, l.world_attack_button&&aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()), self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
+                            let attack=l.world_attack.sample(aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()));
+                            if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, attack, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
                                         log::error!("stream movement priority: {e}");
@@ -1536,9 +1576,11 @@ impl ApplicationHandler for App {
                                 }
                             }) {
                                 // Do not silently resume fixed-speed movement on an unsupported branch.
-                                log::error!("local player paused: {e}");
+                                eprintln!("local player paused: {e}");
+                                l.window.set_title(&format!("Deadoxide | player paused: {e}"));
                                 self.player_failed = true;
                             }
+                            if player.controller.melee_active(){l.world_attack.accepted();}
                             if !self.player_failed {
                                 match player.complete_door_metal_event(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut()){
                                     Ok(true)=>{
@@ -1981,7 +2023,7 @@ fn main() -> anyhow::Result<()> {
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
     let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
-        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--controls-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
         Some(AsyncWorldStreamer::spawn(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,
@@ -2630,6 +2672,9 @@ fn main() -> anyhow::Result<()> {
     if a.iter().any(|s| s == "--collision-trace") {
         return player_collision_trace::run(&root,&scene,world.clock.as_ref());
     }
+    if a.iter().any(|s|s=="--controls-trace") {
+        return desktop_controls_trace(&root,&scene,world.player,world.clock.as_ref());
+    }
     if a.iter().any(|s| s == "--player-trace") {
         let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         for (name,keys,run,sprint) in [
@@ -3190,7 +3235,12 @@ fn main() -> anyhow::Result<()> {
             player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         }
         if equipment_demo {player.seed_equipment_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
-        if cutting_demo {player.seed_cutting_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
+        if cutting_demo {
+            player.seed_cutting_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+            let name=if equipment_demo{"Base.Hammer"}else{"Base.HuntingKnife"};
+            player.equip_demo_weapon(&scene,world.clock.as_ref(),name).map_err(anyhow::Error::msg)?;
+            println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
+        }
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
         if a.iter().any(|s| s == "--diagnostic-inventory") {
             println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
@@ -3263,6 +3313,41 @@ fn advance_world(
 #[cfg(test)]
 mod event_integration_tests {
     use super::*;
+    #[test]
+    fn world_attack_click_survives_release_and_aim_entry() {
+        let mut attack=WorldAttackInput::default();
+        attack.press(true);
+        attack.release();
+        assert!(attack.sample(true)); // first tick enters Aim
+        assert!(attack.sample(true)); // second tick can start the swing
+        attack.accepted();
+        assert!(!attack.sample(true));
+        attack.press(true);
+        assert!(attack.sample(true));
+        attack.accepted();
+        assert!(attack.sample(true)); // held attack may repeat
+        attack.release();
+        assert!(!attack.sample(true));
+        attack.press(true);
+        attack.release();
+        for _ in 0..6 {assert!(attack.sample(true));}
+        assert!(!attack.sample(true));
+        attack.press(true);
+        assert!(!attack.sample(false)); // UI/focus/aim lost
+        assert!(!attack.sample(true));
+    }
+
+    #[test]
+    fn world_modifiers_accept_native_event_and_physical_keys() {
+        use winit::keyboard::ModifiersState as M;
+        let mut keys=std::collections::HashSet::new();
+        assert!(modifier_down(&keys,M::SHIFT,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        assert!(!modifier_down(&keys,M::empty(),KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        keys.insert(KeyCode::ShiftRight);
+        assert!(modifier_down(&keys,M::empty(),KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        assert!(modifier_down(&keys,M::CONTROL,KeyCode::ControlLeft,KeyCode::ControlRight,M::CONTROL));
+    }
+
     #[test]
     fn lua_chum_tracks_world_clock_and_expires() -> anyhow::Result<()> {
         let collision = sim::Collision::default();
@@ -3360,6 +3445,76 @@ mod event_integration_tests {
         assert_eq!(actual, format!("{events}|"));
         Ok(())
     }
+}
+
+/// Reproduce a released-before-tick LMB click and native Shift modifier
+/// on a collision-resolved clear corridor in the installed map.
+fn desktop_controls_trace(root:&std::path::Path,scene:&Scene,near:Player,clock:Option<&sim::GameClock>)->anyhow::Result<()>{
+    use zomboid_engine::zombie::iso::{iso_directions::IsoDirections as D,vector2::Vector2,iso_grid_square::GetSquare};
+    use winit::keyboard::ModifiersState as M;
+    let st=scene.state.as_ref().ok_or_else(||anyhow::anyhow!("no native scene"))?;
+    let (cx,cy)=(near.x.floor() as i32,near.y.floor() as i32);
+    let mut fixture=None;
+    'find: for r in 0..25i32{
+        for dy in -r..=r{for dx in -r..=r{
+            if dx.abs().max(dy.abs())!=r{continue;}
+            for (dir,keys) in [(D::N,[true,false,false,true]),(D::S,[false,true,true,false]),(D::E,[false,true,false,true]),(D::W,[true,false,true,false])]{
+                let mut previous=None;
+                let clear=(-1..=8).all(|i|{
+                    let (x,y)=(cx+dx+dir.dx()*i,cy+dy+dir.dy()*i);
+                    let pos=Mover{x:x as f32+0.5,y:y as f32+0.5,z:0.0};
+                    let ok=st.get_grid_square(x,y,0).is_some_and(|sq|!sq.has_stairs()&&sq.get_floor(&st.world.sprites).is_some())
+                        &&!scene.collision.blocked(x,y,0)
+                        &&scene.player_terrain((x,y,0)).is_some_and(|t|!t.in_trees)
+                        &&previous.is_none_or(|p|scene.ordinary_shove_path(p,pos));
+                    previous=Some(pos);
+                    ok
+                });
+                if clear{fixture=Some((Player{x:(cx+dx) as f32+0.5,y:(cy+dy) as f32+0.5,z:0},dir,keys));break 'find;}
+            }
+        }}
+    }
+    let (spawn,dir,keys)=fixture.ok_or_else(||anyhow::anyhow!("no clear corridor for controls trace"))?;
+    let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+    p.seed_equipment_demo(scene,clock).map_err(anyhow::Error::msg)?;
+    p.seed_cutting_demo(scene,clock).map_err(anyhow::Error::msg)?;
+    p.equip_demo_weapon(scene,clock,"Base.Hammer").map_err(anyhow::Error::msg)?;
+    p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+    let physical=std::collections::HashSet::new();
+    let mut distances=[0.0f32;2];
+    for (index,mods) in [M::empty(),M::SHIFT].into_iter().enumerate(){
+        let run=modifier_down(&physical,mods,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT);
+        let start=p.position();
+        for _ in 0..30{
+            p.tick(scene,keys,run,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        }
+        let end=p.position();
+        distances[index]=(end.x-start.x).hypot(end.y-start.y);
+        println!("CONTROLS {} state={} displacement={} at ({},{})",if run{"run"}else{"walk"},p.controller.action_state(),distances[index],end.x,end.y);
+        anyhow::ensure!(p.controller.player.is_running()==run,"unexpected run flag");
+    }
+    anyhow::ensure!(distances[0]>0.0&&distances[1]>distances[0],"running did not exceed walking: {distances:?}");
+    for _ in 0..30{p.tick(scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+    let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
+    let pos=p.position();
+    let mut zombies=[sim::Zombie::new(pos.x+aim.x*0.95,pos.y+aim.y*0.95,0,0.0)];
+    let mut attack=WorldAttackInput::default();
+    // RMB aim and a complete LMB click arrive before the first tick.
+    attack.press(true);attack.release();
+    let mut clips=std::collections::BTreeSet::new();
+    let mut hits=0;
+    for _ in 0..150{
+        zombies[0].pending_move=Some([0.0,0.0]);
+        let before=zombies[0].combat_health;
+        p.tick_with_combat(scene,[false;4],false,false,false,Some(aim),false,attack.sample(true),clock,&mut zombies,|_,_|{})
+            .map_err(anyhow::Error::msg)?;
+        if p.controller.melee_active(){attack.accepted();}
+        clips.extend(p.controller.active_melee_animations());
+        hits+=usize::from(zombies[0].combat_health!=before);
+    }
+    anyhow::ensure!(hits==1&&!p.controller.melee_active()&&!clips.is_empty(),"short click failed: hits={hits}, clips={clips:?}");
+    println!("CONTROLS OK clear spawn ({},{}), single short click hits={hits}, health={:?}, clips={clips:?}",spawn.x,spawn.y,zombies[0].combat_health);
+    Ok(())
 }
 
 /// First unblocked square on a spiral around (gx, gy) at level 0.

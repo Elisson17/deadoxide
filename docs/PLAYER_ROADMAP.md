@@ -429,3 +429,28 @@ Final validation: 207 engine, 74 scene and 47 client ordinary tests
 passed, plus both installed-asset melee controller tests and the existing
 `--shove-trace`. The release build and expanded `--melee-trace` passed
 with the same combat results as debug.
+
+### Desktop combat input regression
+
+The optional fresh-world `--combat-demo` now equips HuntingKnife, or
+Hammer when combined with `--equipment-demo`. The previous demo only
+seeded items. A world LMB press while aiming is latched for up to six
+simulation ticks, until accepted by the controller, so a press/release
+between frames or on initial Aim entry is not lost. Releasing aim,
+opening inventory or losing focus clears the pending request. Held
+attacks retain the previous repeat behavior. Keyboard modifiers are
+sampled from both native modifier events and physical key codes; aim
+still takes precedence over running in the original controller. Fatal
+player-controller errors are reported directly in the terminal and
+window title instead of only through the logger.
+
+The headless `--controls-trace` uses the desktop input latch and
+modifier sampling with the full combat/equipment demo in a clear real-map
+corridor. At cell 32_45 near (8284.5,11658.5), the verified clear spawn
+(8283.5,11657.5) gave 1.3696284 tiles walking and 2.60661 tiles running
+over 30 ticks each. A released-before-first-tick click on initial aim
+entry caused exactly one native Hammer hit (health 1.7214351) and
+completed the original Bob_Attack1Hand01_Hit animation. This is a
+desktop-input adapter and real-map regression, not a physical mouse or
+keyboard recording. The original close-range, unarmed aimed attack and
+other combat limitations are unchanged.
