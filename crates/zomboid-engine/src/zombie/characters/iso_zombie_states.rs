@@ -186,6 +186,7 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
         "ZombieReanimateState" => Ok(ZombieState::Reanimate),
         "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
+        "ThumpState" => Ok(ZombieState::Thump),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),
