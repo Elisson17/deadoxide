@@ -140,10 +140,13 @@ impl IsoZombie {
         }
         if self.sp.become_crawler {
             // isBeingSteppedOn / isUnderVehicle, then setCrawler(true), setCanWalk(false), setReanimate(true)
+            // `!isBeingSteppedOn() && !isUnderVehicle()` (no vehicle exists)
             if !self.is_being_stepped_on(rd)? {
-                return Err(
-                    "ZombieOnGroundState.execute: the conversion to a crawler (setCrawler) is not ported".into(),
-                );
+                self.crawling = true;
+                self.sp.can_walk = false;
+                self.sp.reanimate = true;
+                // `!isInvulnerable()` (the zombie is not)
+                self.sp.become_crawler = false;
             }
             return Ok(());
         }

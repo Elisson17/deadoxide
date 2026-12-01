@@ -117,6 +117,7 @@ fn main() {
             inventory_dump::inventory(Path::new(&a[2]), Path::new(&a[3]))
         }
         Some("zombieai") | Some("zombiehit") | Some("zombiekill") | Some("zombiestep")
+        | Some("zombiecrawl")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])
@@ -9010,6 +9011,8 @@ fn zombie_anim_assets(
         zomboid_engine::zombie::characters::iso_zombie::ZombieAnimAssets {
             action_group: groups.get_action_group_rc(&fs, "zombie"),
             anim_set: sets.get_animation_set_rc(&fs, "zombie", false)?,
+            crawler_action_group: groups.get_action_group_rc(&fs, "zombie-crawler"),
+            crawler_anim_set: sets.get_animation_set_rc(&fs, "zombie-crawler", false)?,
             clips: std::rc::Rc::new(clips),
             motion_scale,
             rotation_scale,
@@ -11086,6 +11089,11 @@ fn zombie_ai_scenario(
             weapon.create_item_draws(&mut world);
             if let Some(sp) = world.sp.as_mut() {
                 sp.player.critical_hit = hit_critical;
+            }
+            if hit_spec.get(3).is_some_and(|f| f.contains('k'))
+                && hit_ticks.iter().min() == Some(&n)
+            {
+                z.sp.become_crawler = true;
             }
             let damage = z.hit_sp(&mut world, &grid, weapon, hit_split)?;
             let _ = writeln!(

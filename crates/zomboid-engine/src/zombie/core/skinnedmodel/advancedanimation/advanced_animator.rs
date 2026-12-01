@@ -930,6 +930,22 @@ impl AdvancedAnimator {
         Ok(true)
     }
 
+    /// AdvancedAnimator.OnAnimDataChanged(false): the animation set of the character's `GetAnimSetName()`, the animation
+    /// player's `reset()` (every track is released: its listeners are told, the layers' nodes forget them), then the
+    /// root layer and the sub layers reset.
+    pub fn on_anim_data_changed(
+        &mut self,
+        anim_set: Option<Rc<AnimationSet>>,
+        env: &mut Env,
+    ) -> Result<(), String> {
+        self.anim_set = anim_set;
+        let ids: Vec<u32> = self.tracks.iter().map(|t| t.id).collect();
+        for id in ids {
+            self.remove_track(Some(id));
+        }
+        self.reset(env)
+    }
+
     /// AdvancedAnimator.reset: every layer forgets its state and releases its nodes.
     pub fn reset(&mut self, env: &mut Env) -> Result<(), String> {
         let ids: Vec<u32> = self.layers.iter().map(|l| l.id).collect();

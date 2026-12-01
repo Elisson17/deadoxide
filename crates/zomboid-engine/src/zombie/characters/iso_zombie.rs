@@ -98,6 +98,9 @@ pub struct ZombieWorld {
 pub struct ZombieAnimAssets {
     pub action_group: Rc<ActionGroup>,
     pub anim_set: Rc<AnimationSet>,
+    /// `ActionGroup.getActionGroup("zombie-crawler")` and `AnimationSet.GetAnimationSet("zombie-crawler", false)`
+    pub crawler_action_group: Rc<ActionGroup>,
+    pub crawler_anim_set: Rc<AnimationSet>,
     pub clips: Rc<AnimationClips>,
     /// `AdvancedAnimator.motionScale` and `rotationScale` (`media/AnimSets/Defaults.xml`)
     pub motion_scale: f32,
@@ -265,6 +268,8 @@ pub enum ZombieState {
     OnGround,
     /// zombie.ai.states.ZombieGetUpState
     GetUp,
+    /// zombie.ai.states.ZombieReanimateState
+    Reanimate,
 }
 
 impl ZombieState {
@@ -281,6 +286,7 @@ impl ZombieState {
             ZombieState::FallDown => "ZombieFallDownState",
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
+            ZombieState::Reanimate => "ZombieReanimateState",
         }
     }
 }
@@ -367,6 +373,10 @@ pub struct SpState {
     pub hit_reaction: String,
     pub stagger_back: bool,
     pub become_crawler: bool,
+    /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
+    pub reanimate: bool,
+    pub can_walk: bool,
+    pub crawler_states: bool,
     pub use_physic_hit_reaction: bool,
     pub fall_on_front: bool,
     pub last_hit_part: i32,
@@ -451,6 +461,9 @@ impl Default for SpState {
             hit_reaction: String::new(),
             stagger_back: false,
             become_crawler: false,
+            reanimate: false,
+            can_walk: true,
+            crawler_states: false,
             use_physic_hit_reaction: false,
             fall_on_front: false,
             last_hit_part: 0,

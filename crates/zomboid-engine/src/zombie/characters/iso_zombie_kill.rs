@@ -243,9 +243,8 @@ impl IsoZombie {
     /// copies off the dead character. Nothing in it draws a random number (`pathToLocationF` of nearby zombies is for
     /// a corpse that was not a zombie).
     fn new_dead_body(&mut self, world: &mut ZombieWorld) -> Result<Corpse, String> {
-        if self.crawling {
-            return Err("IsoDeadBody: the corpse of a crawling zombie is not ported".into());
-        }
+        // `setFallOnFront(died.isFallOnFront())`; a crawling zombie that is not reanimating falls on its front
+        let fall_on_front = self.sp.fall_on_front || (self.crawling && !self.sp.reanimate);
         let m = &self.character.moving;
         let mut moving = IsoMovingObject::at(m.x, m.y, m.z);
         moving.offset_x = m.offset_x;
@@ -275,14 +274,14 @@ impl IsoZombie {
             attached_items: Vec::new(),
             death_time: 0.0,
             reanimate_time: 0.0,
-            fall_on_front: self.sp.fall_on_front,
+            fall_on_front,
             killed_by_fall: false,
             was_skeleton: false,
             angle: self.anim_angle_radians(),
             animal_rot_stage_at_death: 0,
             rotten_texture: None,
             skel_inv_icon: None,
-            crawling: false,
+            crawling: self.crawling,
             fake_dead: false,
             ragdoll_fall: false,
             died_bone_transforms: Vec::new(),

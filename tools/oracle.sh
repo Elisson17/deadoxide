@@ -303,6 +303,15 @@ sel zombiestep && server_case zombiestep ZombieAiProbe \
   "zai:71:500:0.5:0:hit20@Base.BaseballBat@1.0@c" "zai:72:500:0.2:0.2:hit20@Base.LeadPipe@1.0@c" \
   "zai:73:500:-1.0:0.3:hit20@Base.Axe@1.0@c" "zai:74:500:0.9:0:hit20@Base.HuntingKnife@1.0@c" \
   "zai:75:300:0.4:0:hit20@Base.BaseballBat@100.0"
+# E65e: the crawler conversion (flag `k` forces `becomeCrawler` on the first hit: both sides set it before the hit): `ZombieOnGroundState`
+# -> `setCrawler`, the switch to the zombie-crawler action group / animation set / AI states, `ZombieReanimateState`, the
+# crawler's idle, wander and pathfind, hits on a crawler, the crawler's corpse
+sel zombiecrawl && server_case zombiecrawl ZombieAiProbe \
+  "zai:300:3400:3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:300:600:3.0:0:hit20,300,330,360,390,420,450,480@Base.BaseballBat@1.0@ck" \
+  "zai:301:400:3.0:0:hit20,150@Base.BaseballBat@1.0@ck" \
+  "zai:302:400:3.0:0:hit20,108@Base.BaseballBat@1.0@ck" \
+  "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin
