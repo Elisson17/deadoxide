@@ -440,6 +440,22 @@ fn zombiecrawl_matches_original() {
             "zai:301:400:3.0:0:hit20,150@Base.BaseballBat@1.0@ck",
             "zai:302:400:3.0:0:hit20,108@Base.BaseballBat@1.0@ck",
             "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:351:700:3.0:0:hit20,400@Base.BaseballBat@1.0@c",
+        ],
+    );
+}
+
+#[test]
+fn zombiecrawlmove_matches_original() {
+    // ZombieAiProbe's moving crawler scenarios; keep in step with the `zombiecrawlmove` line of tools/oracle.sh
+    check(
+        "zombiecrawlmove",
+        &[
+            "zai:301:2600:3.0:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2540:3.0:0:hit20,2480@Base.BaseballBat@1.0@ck",
+            "zai:301:2590:0:-3.0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2800:-3.0:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2000:-2.0:-3.0:hit20@Base.BaseballBat@1.0@ck",
         ],
     );
 }

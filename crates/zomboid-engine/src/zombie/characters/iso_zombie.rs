@@ -270,6 +270,8 @@ pub enum ZombieState {
     GetUp,
     /// zombie.ai.states.ZombieReanimateState
     Reanimate,
+    /// zombie.ai.states.CrawlingZombieTurnState
+    CrawlingTurn,
 }
 
 impl ZombieState {
@@ -287,6 +289,7 @@ impl ZombieState {
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
             ZombieState::Reanimate => "ZombieReanimateState",
+            ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
         }
     }
 }

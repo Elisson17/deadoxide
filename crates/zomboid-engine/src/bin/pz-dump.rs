@@ -116,8 +116,12 @@ fn main() {
         Some("invbytes") if a.len() == 4 => {
             inventory_dump::inventory(Path::new(&a[2]), Path::new(&a[3]))
         }
-        Some("zombieai") | Some("zombiehit") | Some("zombiekill") | Some("zombiestep")
+        Some("zombieai")
+        | Some("zombiehit")
+        | Some("zombiekill")
+        | Some("zombiestep")
         | Some("zombiecrawl")
+        | Some("zombiecrawlmove")
             if a.len() >= 4 =>
         {
             zombieai(Path::new(&a[2]), &a[3..])

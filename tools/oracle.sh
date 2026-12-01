@@ -303,7 +303,8 @@ sel zombiestep && server_case zombiestep ZombieAiProbe \
   "zai:71:500:0.5:0:hit20@Base.BaseballBat@1.0@c" "zai:72:500:0.2:0.2:hit20@Base.LeadPipe@1.0@c" \
   "zai:73:500:-1.0:0.3:hit20@Base.Axe@1.0@c" "zai:74:500:0.9:0:hit20@Base.HuntingKnife@1.0@c" \
   "zai:75:300:0.4:0:hit20@Base.BaseballBat@100.0"
-# E65e: the crawler conversion (flag `k` forces `becomeCrawler` on the first hit: both sides set it before the hit): `ZombieOnGroundState`
+# E65e: the crawler conversion (flag `k` forces `becomeCrawler` on the first hit: both sides set it before the hit; seed 351
+# draws it itself, `NextBool(30)`): `ZombieOnGroundState`
 # -> `setCrawler`, the switch to the zombie-crawler action group / animation set / AI states, `ZombieReanimateState`, the
 # crawler's idle, wander and pathfind, hits on a crawler, the crawler's corpse
 sel zombiecrawl && server_case zombiecrawl ZombieAiProbe \
@@ -311,7 +312,16 @@ sel zombiecrawl && server_case zombiecrawl ZombieAiProbe \
   "zai:300:600:3.0:0:hit20,300,330,360,390,420,450,480@Base.BaseballBat@1.0@ck" \
   "zai:301:400:3.0:0:hit20,150@Base.BaseballBat@1.0@ck" \
   "zai:302:400:3.0:0:hit20,108@Base.BaseballBat@1.0@ck" \
-  "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck"
+  "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:351:700:3.0:0:hit20,400@Base.BaseballBat@1.0@c"
+# E65e: the crawling zombie moves: `CrawlingZombieTurnState`, then its wander walk in `WalkTowardState` with the target
+# (`pathToCharacter`, the turn direction), up to the attack (whose defence test is not ported)
+sel zombiecrawlmove && server_case zombiecrawlmove ZombieAiProbe \
+  "zai:301:2600:3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2540:3.0:0:hit20,2480@Base.BaseballBat@1.0@ck" \
+  "zai:301:2590:0:-3.0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2800:-3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2000:-2.0:-3.0:hit20@Base.BaseballBat@1.0@ck"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin

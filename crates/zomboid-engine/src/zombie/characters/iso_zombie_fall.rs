@@ -2,25 +2,24 @@
 //! `ZombieGetUpState`, and the animation events they and `IsoGameCharacter` handle (`FallOnFront`, `SetOnFloor`,
 //! `SetKnockedDown`, `IsAlmostUp`).
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a dead or fake dead zombie (`die()`, the corpse), the conversion to a crawler
-//! (`setCrawler(true)`, `setReanimate`: stage 3), a reanimated-for-grapple zombie, and the previous AI states of
-//! `ZombieGetUpState` other than the ones a hit leads from. `isBeingSteppedOn` needs the bone positions of the lying
-//! zombie (`Model.boneToWorldCoords`, not ported): it is answered only while the player stand-in is too far away to
-//! stand on it.
+//! `ZombieOnGroundState.execute` also converts a zombie that is to become a crawler (`setCrawler(true)`,
+//! `setCanWalk(false)`, `setReanimate(true)`) once nobody stands on it.
+//!
+//! NOT PORTED (UNKNOWN, each an `Err`): a fake dead zombie, a reanimated-for-grapple zombie, and the previous AI states
+//! of `ZombieGetUpState` other than the ones a hit leads from.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::SpRead;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 
-/// The farthest a point `DoCollisionBoneCheck` tests can be from the zombie's position: a bone of a lying skeleton
-/// (spine, calves, head: at most 1.3 from its root) plus the largest radius it tests (0.32) plus the wielder's reach
-/// along its forward direction (0.3). A player farther away cannot be standing on the zombie.
+/// The forward direction of the player stand-in (it faces west).
+const WIELDER_FORWARD: (f32, f32) = (-1.0, 0.0);
+
 /// The bone world positions `Model.boneToWorldCoords` gives: the headless animation player never poses its bones
 /// (`IsoGameCharacter.updateAnimPlayer` sets `updateBones = false`, so `AnimationPlayer.updateInternal` only does
 /// `updateAnimation_NonVisualOnly` and `modelTransforms` stay identity), so every bone's `m03/m13/m23` is 0 and
 /// `vectorToWorldCoords` leaves the character's own position.
-const WIELDER_FORWARD: (f32, f32) = (-1.0, 0.0);
-
+///
 /// zombie.ai.states.ZombieOnGroundState.isCharacterStandingOnOther(standing, prone): the spine (0.32), the left and right
 /// calf (0.18) and the head (0.28) are tested in turn by `DoCollisionBoneCheck`; with every bone at the prone zombie's
 /// own position they differ only in the length.

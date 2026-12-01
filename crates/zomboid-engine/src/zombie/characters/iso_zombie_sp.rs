@@ -34,6 +34,7 @@ use crate::zombie::core::skinnedmodel::animation::animation_player::{
 use crate::zombie::core::skinnedmodel::animation::animation_track::AnimationTrack;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::game_sounds::GameSounds;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::vector2::Vector2;
@@ -470,6 +471,61 @@ impl IsoZombie {
         }
     }
 
+    /// The `turndirection` callback of IsoZombie.registerVariableCallbacks: "left" or "right" toward the target (or
+    /// the point `WalkTowardState` walks to), "" when already facing it. `getPath2() != null` is never true here.
+    pub(crate) fn turn_direction(&self, rd: &SpRead) -> &'static str {
+        let v = if self.sp.target && self.sp.vector_to_target.get_length() != 0.0 {
+            self.sp.vector_to_target
+        } else if self.current_state == Some(ZombieState::WalkToward) {
+            let mut v = self.walk_toward_target_location(rd);
+            v.x -= self.character.moving.x;
+            v.y -= self.character.moving.y;
+            v
+        } else {
+            return "";
+        };
+        let target_dir = IsoDirections::from_angle_xy(v.x, v.y);
+        let forward = self.character.forward_iso_direction();
+        if forward == target_dir {
+            return "";
+        }
+        // CrawlingZombieTurnState.calculateDir(owner, targetDir): true turns left
+        let diff = target_dir.ordinal() as i32 - forward.ordinal() as i32;
+        let left = if diff > 0 { diff <= 4 } else { diff < -4 };
+        if left {
+            "left"
+        } else {
+            "right"
+        }
+    }
+
+    /// zombie.ai.states.CrawlingZombieTurnState.animEvent: TurnSome turns the forward direction part of the way (the
+    /// event's time in the clip), TurnComplete snaps to the next direction.
+    fn crawling_turn_anim_event(&mut self, event: &AnimEvent) -> Result<(), String> {
+        let name = event.event_name.as_deref().unwrap_or("");
+        let left = event
+            .parameter_value
+            .as_deref()
+            .is_some_and(|p| java::equals_ignore_case("left", p));
+        let forward = self.character.forward_iso_direction();
+        let end = if left {
+            forward.rot_left()
+        } else {
+            forward.rot_right()
+        };
+        if java::equals_ignore_case(name, "TurnSome") {
+            let a = forward.to_vector();
+            let b = end.to_vector();
+            let t = event.time_pc;
+            // PZMath.lerp(out, a, b, t)
+            self.character
+                .set_forward_direction(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)?;
+        } else if java::equals_ignore_case(name, "TurnComplete") {
+            self.character.set_forward_iso_direction(end)?;
+        }
+        Ok(())
+    }
+
     /// IsoZombie.getShouldAttack for a plain player on its feet (not in a vehicle, not a ghost, not on the floor) and a
     /// zombie that is not crawling, fake dead or reanimated.
     fn get_should_attack(&self, rd: &SpRead) -> bool {
@@ -612,6 +668,8 @@ impl IsoZombie {
                 }
             },
             "bcrawling" => b(self.crawling),
+            // `crawlerType`: only fall damage, fake death, Lua and the world stories write it (none ported), so 0
+            "crawlertype" => Some(SlotValue::Int(0)),
             "bdead" => b(self.character.health <= 0.0),
             "alerted" => b(self.sp.alerted),
             "attackdiddamage" => b(self.sp.attack_did_damage),
@@ -676,23 +734,7 @@ impl IsoZombie {
                     _ => f(5.0),
                 }
             }
-            "turndirection" => {
-                // `getPath2() != null` is never true here; a target at a distance turns by the `calculateDir` of
-                // CrawlingZombieTurnState unless it is already in the target's direction
-                if self.sp.target && self.sp.vector_to_target.get_length() != 0.0 {
-                    let v = self.sp.vector_to_target;
-                    let target_dir =
-                        crate::zombie::iso::iso_directions::IsoDirections::from_angle_xy(v.x, v.y);
-                    if self.character.forward_iso_direction() == target_dir {
-                        s("")
-                    } else {
-                        rd.flag("turndirection (CrawlingZombieTurnState.calculateDir)");
-                        None
-                    }
-                } else {
-                    s("")
-                }
-            }
+            "turndirection" => s(self.turn_direction(rd)),
             _ => None,
         }
     }
@@ -1091,6 +1133,8 @@ impl IsoZombie {
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
+                // `ensureOnTile` and everything after it is skipped while a crawler turns
+                | Some(ZombieState::CrawlingTurn)
         ) {
             return Ok(());
         }
@@ -1203,8 +1247,8 @@ impl IsoZombie {
             // ZombieFallDownState and ZombieGetUpState have no execute (the base State's is empty)
             Some(ZombieState::FallDown) | Some(ZombieState::GetUp) => Ok(()),
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
-            // ZombieReanimateState has no execute
-            Some(ZombieState::Reanimate) => Ok(()),
+            // ZombieReanimateState and CrawlingZombieTurnState have no execute
+            Some(ZombieState::Reanimate) | Some(ZombieState::CrawlingTurn) => Ok(()),
         }
     }
 
@@ -1232,6 +1276,7 @@ impl IsoZombie {
             }
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
+            ZombieState::CrawlingTurn => Ok(()),
             ZombieState::Reanimate => {
                 // zombie.clearVariable("ReanimateAnim"); parameterZombieState.setState(Idle): an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1243,6 +1288,10 @@ impl IsoZombie {
         match state {
             ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
+            ZombieState::CrawlingTurn => {
+                self.allow_repath_delay = 0.0;
+                Ok(())
+            }
             ZombieState::PathFind => self.path_find_exit(),
             ZombieState::Attack => self.attack_exit(),
             ZombieState::WalkToward => self.walk_toward_exit(),
@@ -1638,6 +1687,9 @@ impl AnimatorOwner for SpOwner<'_> {
                             .into(),
                     );
                 }
+            }
+            if self.z.current_state == Some(ZombieState::CrawlingTurn) {
+                self.z.crawling_turn_anim_event(event)?;
             }
             // ZombieReanimateState.animEvent: FallOnFront, ReanimateAnimFinishing
             if self.z.current_state == Some(ZombieState::Reanimate) {

@@ -1,6 +1,6 @@
-//! The AI states a zombie's action states map to: `IsoZombie.initializeStates` (the non-crawler branch) registers a
-//! `State` for each lower-cased action state name; a name that is not registered gets the machine's default state,
-//! `ZombieIdleState` (`StateMachineComponent.actionStateChanged`: `tryGetAIState(name)`, else `defaultState`).
+//! The AI states a zombie's action states map to: `IsoZombie.initializeStates` (the crawling and the other branch)
+//! registers a `State` for each lower-cased action state name; a name that is not registered gets the machine's default
+//! state, `ZombieIdleState` (`StateMachineComponent.actionStateChanged`: `tryGetAIState(name)`, else `defaultState`).
 use super::iso_zombie::ZombieState;
 
 /// `registerAIState(name, State.instance())` of `IsoZombie.initializeStates` for a zombie that does not crawl:
@@ -185,6 +185,7 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
         "ZombieReanimateState" => Ok(ZombieState::Reanimate),
+        "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),

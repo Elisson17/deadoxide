@@ -10,7 +10,7 @@
 //!
 //! NOT PORTED (UNKNOWN, each an `Err`): a dead zombie that no hit killed (`die()` would `Kill(getAttackedBy())`), a
 //! zombie that wears or carries items (`DoZombieInventory` makes them: the harness zombie is naked), a corpse of a
-//! crawling, burning or reanimated zombie, a weapon of the long blade category (`isKilledBySlicingWeapon` reads the
+//! burning or reanimated zombie, a weapon of the long blade category (`isKilledBySlicingWeapon` reads the
 //! wielder's attacking weapon), the radial blood splash of bare hands (`weapon == player.bareHands`: the stand-in's
 //! own bare hands are not the item a scenario makes), the blood on the corpse's `HumanVisual` (`addBlood` is not
 //! ported, so the copy is the zombie's visual as it was), `deathTime` and the corpse's save.
