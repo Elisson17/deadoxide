@@ -74,7 +74,7 @@ impl IsoZombie {
             let (px, py, pz) = (p.x, p.y, p.z);
             let (zx, zy) = (self.character.moving.x, self.character.moving.y);
             let crawling = self.crawling;
-            let surrounding = self.surrounding_attacking(px, py, pz, false);
+            let surrounding = self.surrounding_attacking(&rd.world.attackers, px, py, pz, false);
             let strength = world.lore.strength;
             let combat = world.player_combat.as_deref_mut().ok_or(NO_BODY)?;
             let side = combat.test_dot_side(px, py, zx, zy);
@@ -258,13 +258,13 @@ impl IsoZombie {
             }
         }
         // setAttackedBy(zombie): the stand-in's field, not read
-        let surrounding = self.surrounding_attacking(px, py, pz, false);
+        let surrounding = self.surrounding_attacking(&rd.world.attackers, px, py, pz, false);
         // `ZombieLore.ZombiesCrawlersDragDown`
         let crawlers = combat
             .body
             .world
             .sandbox_bool("ZombieLore.ZombiesCrawlersDragDown");
-        let drag_down = self.surrounding_attacking(px, py, pz, crawlers);
+        let drag_down = self.surrounding_attacking(&rd.world.attackers, px, py, pz, crawlers);
         let strength = bite.strength;
         let outfit = &mut *bite.outfit;
         let did = combat.with_rand(rand, |c| -> Result<bool, String> {

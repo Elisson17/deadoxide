@@ -104,6 +104,8 @@ pub struct SinglePlayerWorld {
     pub bent_fence_tiles: Option<Rc<std::collections::HashSet<String>>>,
     /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
     pub crowd: Vec<(f32, f32)>,
+    /// extra attacking zombies placed on the player's squares (`getSurroundingAttackingZombies` counts them)
+    pub attackers: Vec<(f32, f32)>,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,

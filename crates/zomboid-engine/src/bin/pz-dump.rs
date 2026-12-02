@@ -10768,12 +10768,13 @@ fn player_state_line(
         None => i32::from(e.listed == Some(EatTarget::Player)),
     };
     let mut line = format!(
-        "eat={} speed={} bodyToEat={} eating={eating} voice={} dead={} react={} blood=",
+        "eat={} speed={} bodyToEat={} eating={eating} voice={} dead={} dragDown={} react={} blood=",
         name(e.target),
         hx(e.speed),
         name(e.body_to_eat.map(EatTarget::Body)),
         z.sp.voice_choice,
         u8::from(c.is_dead()),
+        u8::from(c.death_drag_down),
         c.hit_reaction
     );
     for b in c.blood {
@@ -11320,6 +11321,7 @@ fn zombie_ai_scenario(
     let mut strength = None;
     let mut speed = None;
     let mut crowd = Vec::new();
+    let mut attackers = Vec::new();
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
     let mut walk = None;
@@ -11389,6 +11391,7 @@ fn zombie_ai_scenario(
             // read by `zombie_block`: the scenario's own chunks
             "chunks" => {}
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
+            "attackers" => attackers = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
         }
     }
@@ -11507,6 +11510,7 @@ fn zombie_ai_scenario(
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
         crowd,
+        attackers,
         zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
         fence_thumpers_required: sandbox
             .get_int("ZombieLore.FenceThumpersRequired")

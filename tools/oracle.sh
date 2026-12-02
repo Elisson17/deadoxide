@@ -411,7 +411,10 @@ sel zombieattack && server_case zombieattack ZombieAiProbe \
   "zai:361:900:-0.6:0:force:see=1:speed=1" \
   "zai:362:900:0:0.6:force:see=1:speed=1" \
   "zai:360:600:0.6:0:force:see=1:hurt=40:speed=1" \
-  "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1:speed=1"
+  "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1:speed=1" \
+  "zai:374:600:0.6:0:force:see=1:attackers=2,8281.6,11670.5" \
+  "zai:375:600:0.6:0:force:see=1:strength=1:attackers=1,8281.6,11670.5" \
+  "zai:376:540:3.0:0:hit300@Base.BaseballBat@100.0@e:corpse=8280.5,11671.1"
 # turning zombies of the attack, on the x86_64 JRE: the arm64 `libjassimp` gives some rotation keys one ulp off, so the
 # arm64 JVM's `zai:363:900:0:-0.6:force:see=1` differs from the port in 10 lines (`look`, ticks 15-24) and the x86_64 one
 # is byte-identical (`zombieattack` stays on the arm64 JVM)
