@@ -90,8 +90,8 @@ public class ZombieAiProbe {
         // `force` stops once the player is dead
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
-        int strength = -1, crowd = 0, speed = -1;
-        float crowdX = 0, crowdY = 0;
+        int strength = -1, crowd = 0, speed = -1, attackers = 0;
+        float crowdX = 0, crowdY = 0, attackersX = 0, attackersY = 0;
         int walkTick = -1, walkX = 0, walkY = 0;
         int planks = 0, opposite = 0, plankHealth = -1;
         int blockX = 1034, blockY = 1458;
@@ -147,6 +147,10 @@ public class ZombieAiProbe {
                 crowd = Integer.parseInt(v[0]);
                 crowdX = Float.parseFloat(v[1]);
                 crowdY = Float.parseFloat(v[2]);
+            } else if (kv[0].equals("attackers")) {
+                attackers = Integer.parseInt(v[0]);
+                attackersX = Float.parseFloat(v[1]);
+                attackersY = Float.parseFloat(v[2]);
             } else {
                 throw new IllegalArgumentException(spec);
             }
@@ -217,6 +221,17 @@ public class ZombieAiProbe {
             cell.getZombieList().add(c);
             crowdZombies.add(c);
         }
+        java.util.List<IsoZombie> attackerZombies = new java.util.ArrayList<>();
+        for (int i = 0; i < attackers; i++) {
+            IsoZombie a = new IsoZombie(cell);
+            IsoGridSquare asq = cell.getGridSquare((int) Math.floor(attackersX), (int) Math.floor(attackersY), 0);
+            a.setCurrent(asq);
+            a.setMovingSquareNow();
+            a.setX(attackersX);
+            a.setY(attackersY);
+            a.setZ(0);
+            attackerZombies.add(a);
+        }
         // the corpse before the stand-in: its draws and object ids are not in the scenario's sequence either
         zombie.iso.objects.IsoDeadBody corpse = null;
         if (corpseX >= 0) {
@@ -242,6 +257,10 @@ public class ZombieAiProbe {
         IsoPlayer.players[0] = pl;
         cell.getObjectList().add(pl);
         IsoCamera.setCameraCharacter(pl);
+        for (IsoZombie a : attackerZombies) {
+            a.target = pl;
+            a.getStateMachine().changeState(zombie.ai.states.AttackState.instance(), null, false);
+        }
         java.lang.reflect.Field rf = RandAbstract.class.getDeclaredField("rand");
         rf.setAccessible(true);
         // PZ_RANDTRACE=1: every draw of the global Rand prints its Java stack on stderr (debug aid, not part of the oracle)
@@ -469,6 +488,9 @@ public class ZombieAiProbe {
             if (ch != null) ch.soundList.clear();
         }
         cell.getZombieList().removeAll(crowdZombies);
+        for (IsoZombie a : attackerZombies) {
+            if (a.getCurrentSquare() != null) a.getCurrentSquare().getMovingObjects().remove(a);
+        }
         cell.getObjectList().remove(pl);
         psq.getMovingObjects().remove(pl);
         IsoPlayer.players[0] = null;
@@ -593,7 +615,7 @@ public class ZombieAiProbe {
         StringBuilder sb = new StringBuilder("eat=" + (eat == null ? "-" : eat == pl ? "player" : eat == corpse ? "corpse" : "other")
             + " speed=" + BodyProbe.f((Float) ActionContextProbe.g(z, "eatSpeed")) + " bodyToEat=" + (z.bodyToEat == null ? "-" : z.bodyToEat == corpse ? "corpse" : "other")
             + " eating=" + (corpse == null ? pl.getEatingZombies().size() : corpse.getEatingZombies().size()) + " voice=" + ActionContextProbe.g(z, "voiceChoice")
-            + " dead=" + (pl.isDead() ? 1 : 0) + " react=" + pl.getHitReaction() + " blood=");
+            + " dead=" + (pl.isDead() ? 1 : 0) + " dragDown=" + (pl.isDeathDragDown() ? 1 : 0) + " react=" + pl.getHitReaction() + " blood=");
         for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
             sb.append(' ').append(Math.round(pl.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
         }
