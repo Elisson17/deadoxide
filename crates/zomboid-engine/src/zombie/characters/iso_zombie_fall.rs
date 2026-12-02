@@ -160,7 +160,10 @@ impl IsoZombie {
     pub(crate) fn get_up_enter(&mut self) -> Result<(), String> {
         let previous = self.sp.previous_state;
         match previous {
-            Some(ZombieState::OnGround) | Some(ZombieState::FallDown) | None => {}
+            Some(ZombieState::OnGround)
+            | Some(ZombieState::FallDown)
+            | Some(ZombieState::EatBody)
+            | None => {}
             Some(other) => {
                 return Err(format!(
                     "ZombieGetUpState: getting up from {} is not ported",

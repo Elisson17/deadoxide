@@ -283,6 +283,8 @@ pub enum ZombieState {
     Bumped,
     /// zombie.ai.states.ZombieEatBodyState
     EatBody,
+    /// zombie.ai.states.ZombieHitReactionState
+    HitReaction,
 }
 
 impl ZombieState {
@@ -296,6 +298,7 @@ impl ZombieState {
             ZombieState::FaceTarget => "ZombieFaceTargetState",
             ZombieState::WalkToward => "WalkTowardState",
             ZombieState::StaggerBack => "StaggerBackState",
+            ZombieState::HitReaction => "ZombieHitReactionState",
             ZombieState::FallDown => "ZombieFallDownState",
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
@@ -391,6 +394,13 @@ pub struct SpState {
     pub hit_dir: Vector2,
     pub hit_reaction: String,
     pub stagger_back: bool,
+    /// `ZombieHitReactionState.TURN_TO_PLAYER` and `HIT_REACTION_TIMER` (the state's parameters)
+    pub turn_to_player: bool,
+    pub hit_reaction_timer: f32,
+    /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
+    pub world_sound_made: bool,
+    /// `IsoZombie.collideWhileHit`
+    pub collide_while_hit: bool,
     pub become_crawler: bool,
     /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
     pub reanimate: bool,
@@ -489,6 +499,10 @@ impl Default for SpState {
             hit_dir: Vector2::default(),
             hit_reaction: String::new(),
             stagger_back: false,
+            turn_to_player: false,
+            hit_reaction_timer: 0.0,
+            world_sound_made: false,
+            collide_while_hit: true,
             become_crawler: false,
             reanimate: false,
             can_walk: true,

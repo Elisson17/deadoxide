@@ -13,7 +13,9 @@
 //! (`IsoWallBloodSplat` objects: their random draws are reproduced, the objects are not kept).
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
+use crate::java::Random;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -443,8 +445,9 @@ impl IsoZombie {
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
         self.sp.stagger_time_mod = weapon.stagger_back_time_mod();
-        // wielder.addWorldSoundUnlessInvisible(5, 1, false): a world sound nobody answers within a scenario (the
-        // zombie reacts to sounds only after `timeSinceSeenFlesh > 240`, which a hit resets)
+        // wielder.addWorldSoundUnlessInvisible(5, 1, false): the zombie reacts to it only after `timeSinceSeenFlesh >
+        // 240` (which a hit resets): `update_sp` refuses that (`RespondToSound` is not ported)
+        self.sp.world_sound_made = true;
         self.calculate_hit_direction(weapon, rd);
         // setAttackedBy(wielder): the stand-in
         let damage = if modifiers.remote {
@@ -643,16 +646,20 @@ impl IsoZombie {
                 true,
             );
         }
-        // `target instanceof IsoZombie && getEatBodyTarget() != null`: a zombie that is hit while it eats is not ported
-        // (the hit scenarios have no corpse)
+        // `target instanceof IsoZombie && getEatBodyTarget() != null`: the reaction is ON_KNEES or EATING (it replaces any
+        // other, `hitReaction != NONE`: no stagger back); `getEatBodyTarget()` is the zombie's own field, not the
+        // variable that reads and updates it
         if self.sp.eat.get().target.is_some() {
-            return Err(
-                "CombatManager.processHit: a hit on a zombie that eats is not ported".into(),
-            );
+            let on_knees = {
+                let ctx = self.anim.as_ref().map(|a| &a.action_context);
+                self.sp_variable_boolean(ctx, "onknees", rd)
+            };
+            self.sp.hit_reaction = if on_knees { "OnKnees" } else { "Eating" }.to_string();
+            // getBodyPart(default): the spine, no draw; createCombatData: `usePhysicHitReaction()` is false
+            return Ok(());
         }
         // `hitReaction == FLOOR`: no
         // hitReaction == NONE: setStaggerBack(true), setHitReaction("")
-        let _ = rd;
         self.sp.stagger_back = true;
         self.sp.hit_reaction = String::new();
         // createCombatData: `usePhysicHitReaction()` is false
@@ -835,6 +842,73 @@ impl IsoZombie {
         if let Some(p) = self.sp.anim_player.as_mut() {
             p.target_angle = p.angle;
         }
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.enter: `isSitAgainstWall()` is false for every zombie of this port.
+    pub(crate) fn hit_reaction_enter(&mut self) -> Result<(), String> {
+        self.sp.collide_while_hit = true;
+        self.sp.turn_to_player = false;
+        self.sp.hit_reaction_timer = 0.0;
+        self.sp_clear_variable("onknees")
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.execute: the timer, then the turn (`TURN_TO_PLAYER` is set only by the
+    /// `ZombieTurnToPlayer` event, which is `Err` in `hit_reaction_anim_event`) or `setTargetToAngle()`.
+    pub(crate) fn hit_reaction_execute(&mut self, world: &ZombieWorld) {
+        self.sp.hit_reaction_timer += world.multiplier;
+        if let Some(p) = self.sp.anim_player.as_mut() {
+            p.target_angle = p.angle;
+        }
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.exit: `setEatBodyTarget(null, false)` draws the eat speed.
+    pub(crate) fn hit_reaction_exit(&mut self, rand: &mut RandAbstract<Random>) {
+        self.sp.collide_while_hit = true;
+        // `target != null`: `allowRepathDelay = 0`, `setTarget(target)` (the same target: nothing)
+        if self.sp.target {
+            self.allow_repath_delay = 0.0;
+        }
+        self.sp.stagger_back = false;
+        if !self.is_dead() {
+            self.sp.hit_reaction = String::new();
+        }
+        self.set_eat_body_target(rand, None, false);
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.animEvent. The events of the hit reactions of a zombie that eats
+    /// (`KnockDown`, `FallOnFront`, `SetState`, `PlaySound`) are ported; the others are `Err`.
+    pub(crate) fn hit_reaction_anim_event(
+        &mut self,
+        event: &crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent,
+    ) -> Result<(), String> {
+        let Some(name) = event.event_name.as_deref() else {
+            return Ok(());
+        };
+        let is = |n: &str| crate::java::equals_ignore_case(name, n);
+        let flag = event
+            .parameter_value
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        if is("DoDeath") && flag && !self.is_dead() {
+            return Err("ZombieHitReactionState.animEvent: DoDeath (a death) is not ported".into());
+        }
+        if is("PlayDeathSound") || is("SplatBlood") || is("ZombieTurnToPlayer") {
+            return Err(format!(
+                "ZombieHitReactionState.animEvent: {name} is not ported"
+            ));
+        }
+        if is("Collide") && self.speed_type == 1 {
+            self.sp.collide_while_hit = false;
+        }
+        if is("CancelKnockDown") && flag {
+            self.sp.knocked_down = false;
+        }
+        if is("KnockDown") {
+            self.on_floor = true;
+            self.sp.knocked_down = true;
+        }
+        // SetState: `parameterZombieState` (an FMOD parameter), `ActiveAnimFinishing`: nothing
+        Ok(())
     }
 
     /// zombie.ai.states.StaggerBackState.exit: `setStaggerBack(false)`, `setShootable(true)`,

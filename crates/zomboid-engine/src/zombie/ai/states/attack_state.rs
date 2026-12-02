@@ -90,9 +90,20 @@ impl IsoZombie {
             self.sp_set_bool("bOnFloor", false)?;
         }
         if self.sp.target && self.speed_type == 1 && (outcome == "start" || outcome == "success") {
-            return Err(
-                "AttackState.execute: a sprinter's slow factor on the target is not ported".into(),
-            );
+            // the target is the stand-in player (`IsoGameCharacter` fields; `GameServer.server` is false)
+            let multiplier = world.multiplier;
+            let combat = world.player_combat.as_deref_mut().ok_or(NO_BODY)?;
+            if combat.slow_factor <= 0.0 {
+                combat.slow_timer = 30.0;
+            }
+            combat.slow_timer += multiplier;
+            if combat.slow_timer > 60.0 {
+                combat.slow_timer = 60.0;
+            }
+            combat.slow_factor += 0.03f32;
+            if combat.slow_factor >= 0.5 {
+                combat.slow_factor = 0.5;
+            }
         }
         // target.setTimeSinceZombieAttack(0), setLastTargettedBy(this): the stand-in's fields, not read
         if !self.crawling {

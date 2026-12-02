@@ -824,6 +824,8 @@ impl IsoZombie {
         let value = match ty {
             "Boolean" if text != "?" => SlotValue::Bool(text == "true"),
             "Float" => SlotValue::Float(java::parse_float(text).unwrap_or(0.0)),
+            // `hitHeadType`: the field `hitHeadWhileOnFloor`, set only by the player's melee targeting (never here)
+            "Int" if text != "?" => SlotValue::Int(text.parse().unwrap_or(0)),
             "String" if NULL_STRINGS.contains(&name) => SlotValue::String(None),
             "String" => SlotValue::String(Some(text.to_string())),
             _ => {
@@ -1240,6 +1242,7 @@ impl IsoZombie {
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
+                | Some(ZombieState::HitReaction)
                 // `ensureOnTile` and everything after it is skipped while a crawler turns or the zombie climbs
                 | Some(ZombieState::CrawlingTurn)
                 | Some(ZombieState::ClimbFence)
@@ -1273,6 +1276,15 @@ impl IsoZombie {
         }
         // (farming plant and campfire of the square, setLastHeardSound, RespondToSound (no world sound exists),
         // ZombieGroupManager.update (a lone zombie): UNKNOWN)
+        if self.sp.world_sound_made
+            && self.time_since_seen_flesh > 240.0
+            && self.time_since_respond_to_sound > 5.0
+        {
+            return Err(
+                "IsoZombie.RespondToSound: a zombie that answers the world sound of a hit is not ported"
+                    .into(),
+            );
+        }
         self.time_since_respond_to_sound += thirty;
         self.separate(rd)?;
         self.update_search_for_corpse_sp(world, rd, thirty)
@@ -1365,6 +1377,10 @@ impl IsoZombie {
             Some(ZombieState::Lunge) => self.lunge_execute(world, rd),
             Some(ZombieState::Attack) => self.attack_execute(world, rd),
             Some(ZombieState::EatBody) => self.eat_body_execute(world, rd),
+            Some(ZombieState::HitReaction) => {
+                self.hit_reaction_execute(world);
+                Ok(())
+            }
             Some(ZombieState::FaceTarget) => self.face_target_execute(rd),
             Some(ZombieState::WalkToward) => self.walk_toward_execute(world, rd),
             Some(ZombieState::StaggerBack) => {
@@ -1419,6 +1435,7 @@ impl IsoZombie {
             ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
             ZombieState::Bumped => self.bumped_enter(),
             ZombieState::EatBody => self.eat_body_enter(world),
+            ZombieState::HitReaction => self.hit_reaction_enter(),
             ZombieState::Reanimate => {
                 // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1426,8 +1443,17 @@ impl IsoZombie {
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState, rd: &SpRead) -> Result<(), String> {
+    fn state_exit(
+        &mut self,
+        state: ZombieState,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         match state {
+            ZombieState::HitReaction => {
+                self.hit_reaction_exit(&mut world.rand);
+                Ok(())
+            }
             ZombieState::ClimbFence => self.climb_fence_exit(),
             ZombieState::ClimbWindow => self.climb_window_exit(),
             ZombieState::Bumped => self.bumped_exit(rd),
@@ -1478,7 +1504,7 @@ impl IsoZombie {
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p, rd)?;
+            self.state_exit(p, world, rd)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;
@@ -1917,6 +1943,9 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                     self.z.sp.reanimate = false;
                     self.z.sp.fall_on_front = true;
                 }
+            }
+            if self.z.current_state == Some(ZombieState::HitReaction) {
+                self.z.hit_reaction_anim_event(event)?;
             }
             // StaggerBackState.animEvent: FallOnFront, SetState (an FMOD parameter)
             if self.z.current_state == Some(ZombieState::StaggerBack)

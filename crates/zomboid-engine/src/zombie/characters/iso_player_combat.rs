@@ -57,6 +57,10 @@ pub struct PlayerCombat {
     pub hit_reaction: String,
     /// `HumanVisual.blood`, one byte for each `BloodBodyPartType`
     pub blood: [u8; BLOOD_PARTS],
+    /// `IsoGameCharacter.slowFactor` and `slowTimer`: a sprinter's bite slows its target (the player's own update that
+    /// lets them run down is not ported: the stand-in is never updated)
+    pub slow_factor: f32,
+    pub slow_timer: f32,
 }
 
 impl PlayerCombat {
@@ -68,6 +72,8 @@ impl PlayerCombat {
             look_angle: -std::f32::consts::PI,
             hit_reaction: String::new(),
             blood: [0; BLOOD_PARTS],
+            slow_factor: 0.0,
+            slow_timer: 0.0,
         }
     }
 
