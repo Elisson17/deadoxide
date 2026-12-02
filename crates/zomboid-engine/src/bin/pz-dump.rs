@@ -10779,6 +10779,7 @@ fn player_state_line(
     for b in c.blood {
         let _ = write!(line, " {b}");
     }
+    let _ = write!(line, " slow={},{}", hx(c.slow_factor), hx(c.slow_timer));
     line.push_str(" zblood");
     for b in z.character.human_visual.blood {
         let _ = write!(line, " {}", b as u8);
@@ -11317,6 +11318,7 @@ fn zombie_ai_scenario(
     let mut thump = None;
     // `strength=<n>`: ZombieLore.Strength; `crowd=<n>,<x>,<y>`: n zombies standing at (x, y) in the cell's zombie list
     let mut strength = None;
+    let mut speed = None;
     let mut crowd = Vec::new();
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
@@ -11383,6 +11385,7 @@ fn zombie_ai_scenario(
                 barricade = Some((int(0)?, int(1)?, health));
             }
             "strength" => strength = Some(int(0)?),
+            "speed" => speed = Some(int(0)?),
             // read by `zombie_block`: the scenario's own chunks
             "chunks" => {}
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
@@ -11424,7 +11427,19 @@ fn zombie_ai_scenario(
             .ok_or_else(|| format!("{spec}: no item {hit_weapon_name}"))?;
         Some(HitWeapon::from_item(item)?)
     };
-    let overrides = strength.map(|s| format!("Strength={s}"));
+    let overrides = match (strength, speed) {
+        (None, None) => None,
+        (s, v) => Some(
+            [
+                s.map(|s| format!("Strength={s}")),
+                v.map(|v| format!("Speed={v}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(","),
+        ),
+    };
     let sandbox = zombie_sandbox(overrides.as_deref())?;
     let lore = Lore::from_sandbox(&sandbox)?;
     let dropped_items = scripts.map(|m| {

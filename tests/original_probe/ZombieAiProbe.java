@@ -90,7 +90,7 @@ public class ZombieAiProbe {
         // `force` stops once the player is dead
         float zx = 8280.5f, zy = 11670.5f;
         int thumpTick = -1, thumpX = 0, thumpY = 0;
-        int strength = -1, crowd = 0;
+        int strength = -1, crowd = 0, speed = -1;
         float crowdX = 0, crowdY = 0;
         int walkTick = -1, walkX = 0, walkY = 0;
         int planks = 0, opposite = 0, plankHealth = -1;
@@ -139,6 +139,8 @@ public class ZombieAiProbe {
                 for (int k = 0; k < v.length; k += 3) {
                     moves.put(Integer.parseInt(v[k]), new float[] {Float.parseFloat(v[k + 1]), Float.parseFloat(v[k + 2])});
                 }
+            } else if (kv[0].equals("speed")) {
+                speed = Integer.parseInt(v[0]);
             } else if (kv[0].equals("strength")) {
                 strength = Integer.parseInt(v[0]);
             } else if (kv[0].equals("crowd")) {
@@ -204,6 +206,7 @@ public class ZombieAiProbe {
         cell.chunkMap[0] = cm;
         if (thumpTick >= 0) itemTextures();
         if (strength >= 0) ActionContextProbe.setOption(SandboxOptions.instance.lore.strength, strength);
+        if (speed >= 0) ActionContextProbe.setOption(SandboxOptions.instance.lore.speed, speed);
         // the crowd before the player: its draws and object ids are not in the scenario's sequence
         java.util.List<IsoZombie> crowdZombies = new java.util.ArrayList<>();
         for (int i = 0; i < crowd; i++) {
@@ -594,6 +597,7 @@ public class ZombieAiProbe {
         for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
             sb.append(' ').append(Math.round(pl.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
         }
+        sb.append(" slow=" + BodyProbe.f((Float) ActionContextProbe.g(pl, "slowFactor")) + "," + BodyProbe.f((Float) ActionContextProbe.g(pl, "slowTimer")));
         sb.append(" zblood");
         for (int i = 0; i < zombie.characterTextures.BloodBodyPartType.MAX.index(); i++) {
             sb.append(' ').append(Math.round(z.getHumanVisual().getBlood(zombie.characterTextures.BloodBodyPartType.FromIndex(i)) * 255.0f));
