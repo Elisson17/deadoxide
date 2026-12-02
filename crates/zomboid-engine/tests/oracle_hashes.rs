@@ -522,6 +522,12 @@ fn zombieattack_matches_original() {
             "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5",
             "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5",
             "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5",
+            "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:366:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:367:470:3.0:0:hit200@Base.Axe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:368:520:3.0:0:hit250@Base.HuntingKnife@1.0@ce:see=1:corpse=8280.5,11671.1,2",
+            "zai:369:480:3.0:0:hit200,205@Base.LeadPipe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:370:400:3.0:0:hit120@Base.BaseballBat@1.0@e:see=1:corpse=8277.5,11670.5",
         ],
     );
 }

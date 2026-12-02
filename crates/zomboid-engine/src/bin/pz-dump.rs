@@ -11404,7 +11404,9 @@ fn zombie_ai_scenario(
     } else {
         Vec::new()
     };
-    let force = p[5] == "force" || !hit_ticks.is_empty();
+    // flag `e` of the hit: the zombie is not forced to target the player
+    let force = p[5] == "force"
+        || (!hit_ticks.is_empty() && !hit_spec.get(3).is_some_and(|f| f.contains('e')));
     let hit_weapon_name = hit_spec.get(1).copied().unwrap_or("Base.BaseballBat");
     let hit_split: f32 = match hit_spec.get(2) {
         Some(t) => zomboid_engine::java::parse_float(t).ok_or_else(|| format!("{spec}: split"))?,

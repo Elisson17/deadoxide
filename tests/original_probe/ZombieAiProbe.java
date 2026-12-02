@@ -153,16 +153,17 @@ public class ZombieAiProbe {
         int ticks = Integer.parseInt(p[2]);
         float dx = Float.parseFloat(p[3]);
         float dy = Float.parseFloat(p[4]);
-        boolean force = p[5].equals("force") || p[5].startsWith("hit");
         // `hit<N>[,<M>...][@<weapon>[@<damageSplit>[@<flags>]]]`: like force, and at tick N (and M, ...) the player stand-in hits
         // the zombie through `IsoZombie.Hit(weapon, player, damageSplit, false, 1.0f, false)` with the item of that script
-        // (default Base.BaseballBat, 1.0); flags: `c` = the wielder's critical hit is set before the hit
+        // (default Base.BaseballBat, 1.0); flags: `c` = the wielder's critical hit is set before the hit, `e` = not forced
         String[] hm = p[5].split("@");
         java.util.Set<Integer> hitTicks = new java.util.HashSet<>();
         if (hm[0].startsWith("hit")) for (String t : hm[0].substring(3).split(",")) hitTicks.add(Integer.parseInt(t));
         String hitWeapon = hm.length > 1 ? hm[1] : "Base.BaseballBat";
         float hitSplit = hm.length > 2 ? Float.parseFloat(hm[2]) : 1.0f;
         String hitFlags = hm.length > 3 ? hm[3] : "";
+        // flag `e`: the zombie is not forced to target the player (it keeps eating its corpse)
+        boolean force = p[5].equals("force") || (p[5].startsWith("hit") && !hitFlags.contains("e"));
         if (!ActionContextProbe.chunksLoaded) {
             ActionContextProbe.loadChunks(cell);
             ActionContextProbe.chunksLoaded = true;
