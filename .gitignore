@@ -20,3 +20,4 @@ screenshots/port_all_levels.png
 screenshots/port_cpu_*.png
 screenshots/port_z0_before_alignment.png
 tests/golden/spawn_rosewood/port_*.png
+.DS_Store

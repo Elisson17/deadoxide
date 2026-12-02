@@ -65,6 +65,27 @@ server_case() {
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
   fi
 }
+# server_case_x86 <name> <ProbeClass> [args...]: like server_case, on the game's bundled x86_64 JRE with the x86_64 slice
+# of its natives (under Rosetta on an arm64 Mac). The port follows the x86-64 build of `libjassimp`: on arm64 some
+# rotation keys of the animation clips are one ulp off, which a turning zombie passes on to its look angle.
+PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
+server_case_x86() {
+  name=$1; probe=$2; shift 2
+  [ -d "$PZ_NATIVES" ] && [ -x "$PZ_JRE_X86" ] || { echo "FAIL $name: no natives or x86_64 JRE (set PZ_NATIVES, PZ_JRE_X86)"; fail=1; return; }
+  emu=""; [ "$(uname -m)" = arm64 ] && emu="arch -x86_64"
+  javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-x86 tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+    || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
+  (cd "$ROOT" && $emu "$PZ_JRE_X86" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-x86:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+    || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe, x86_64)"; fail=1; return; }
+  ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
+    || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
+  if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
+    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
+  else
+    echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
+  fi
+}
 # game_case <name> <ProbeClass> [args...]: the probe runs parts of the ORIGINAL game standalone (no server): the pinned
 # jar with this OS's natives, from the game root; its first argument is a fresh scratch cache dir, then the args.
 # A probe may use another probe's code (javac finds it in tests/original_probe).
@@ -280,6 +301,128 @@ sel zombiehit && server_case zombiehit ZombieAiProbe \
   "zai:48:200:3.0:3.0:hit25@Base.LeadPipe@1.0@c" "zai:51:250:2.0:0:hit20,60@Base.BaseballBat@1.0" \
   "zai:52:250:0.5:0:hit20,50,80,110,140@Base.LeadPipe@1.0" "zai:53:250:3.0:0:hit20,25,30,35,40@Base.BareHands@1.0" \
   "zai:54:250:2.0:0:hit20,60,100@Base.Axe@0.5" "zai:55:250:0.5:0:hit20,24@Base.HuntingKnife@0.5"
+# E65c: a melee hit that kills (health <= 0): Kill, onKilled, DoDeath (the blood splat, giblet and sound draws), the fall,
+# die() and the IsoDeadBody it leaves (a CORPSE line), from several directions and weapons, repeated hits to the kill
+sel zombiekill && server_case zombiekill ZombieAiProbe \
+ "zai:100:300:2.0:0:hit20@Base.BaseballBat@100.0" "zai:101:170:0.5:0:hit20@Base.BaseballBat@100.0@c" \
+ "zai:102:200:0:-2.0:hit20@Base.BaseballBat@100.0" "zai:103:200:1.5:1.5:hit20@Base.BaseballBat@100.0@c" \
+ "zai:110:300:2.0:0:hit20@Base.Axe@100.0" "zai:111:170:0.5:0:hit20@Base.Axe@100.0@c" \
+ "zai:112:200:0:-2.0:hit20@Base.Axe@100.0" "zai:113:200:1.5:1.5:hit20@Base.Axe@100.0@c" \
+ "zai:120:300:2.0:0:hit20@Base.HuntingKnife@100.0" "zai:121:170:0.5:0:hit20@Base.HuntingKnife@100.0@c" \
+ "zai:122:200:0:-2.0:hit20@Base.HuntingKnife@100.0" "zai:123:200:1.5:1.5:hit20@Base.HuntingKnife@100.0@c" \
+ "zai:130:300:2.0:0:hit20@Base.LeadPipe@100.0" "zai:131:170:0.5:0:hit20@Base.LeadPipe@100.0@c" \
+ "zai:132:200:0:-2.0:hit20@Base.LeadPipe@100.0" "zai:133:200:1.5:1.5:hit20@Base.LeadPipe@100.0@c" \
+ "zai:140:300:2.0:0:hit20@Base.BareHands@100.0" "zai:141:170:0.5:0:hit20@Base.BareHands@100.0@c" \
+ "zai:142:200:0:-2.0:hit20@Base.BareHands@100.0" "zai:143:200:1.5:1.5:hit20@Base.BareHands@100.0@c" \
+ "zai:200:300:3.0:0:hit20,60,100,140,180,220@Base.BaseballBat@3.0" \
+ "zai:201:250:2.0:0:hit20,22@Base.Axe@100.0" "zai:202:400:3.0:0:hit5@Base.LeadPipe@100.0@c" \
+ "zai:203:400:4.0:-3.0:hit30@Base.Axe@100.0"
+# E65d: `isBeingSteppedOn` (the bone world positions of the headless animation player: every bone at the zombie's own
+# position) with the player stand-in close to a lying zombie: the reanimate timer restarts, the get-up comes late
+sel zombiestep && server_case zombiestep ZombieAiProbe \
+  "zai:47:500:-0.5:0:hit20@Base.Axe@1.0@c" "zai:46:500:0:0.5:hit20@Base.BaseballBat@1.0@c" \
+  "zai:71:500:0.5:0:hit20@Base.BaseballBat@1.0@c" "zai:72:500:0.2:0.2:hit20@Base.LeadPipe@1.0@c" \
+  "zai:73:500:-1.0:0.3:hit20@Base.Axe@1.0@c" "zai:74:500:0.9:0:hit20@Base.HuntingKnife@1.0@c" \
+  "zai:75:300:0.4:0:hit20@Base.BaseballBat@100.0"
+# E65e: the crawler conversion (flag `k` forces `becomeCrawler` on the first hit: both sides set it before the hit; seed 351
+# draws it itself, `NextBool(30)`): `ZombieOnGroundState`
+# -> `setCrawler`, the switch to the zombie-crawler action group / animation set / AI states, `ZombieReanimateState`, the
+# crawler's idle, wander and pathfind, hits on a crawler, the crawler's corpse
+sel zombiecrawl && server_case zombiecrawl ZombieAiProbe \
+  "zai:300:3400:3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:300:600:3.0:0:hit20,300,330,360,390,420,450,480@Base.BaseballBat@1.0@ck" \
+  "zai:301:400:3.0:0:hit20,150@Base.BaseballBat@1.0@ck" \
+  "zai:302:400:3.0:0:hit20,108@Base.BaseballBat@1.0@ck" \
+  "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:351:700:3.0:0:hit20,400@Base.BaseballBat@1.0@c"
+# E65e: the crawling zombie moves: `CrawlingZombieTurnState`, then its wander walk in `WalkTowardState` with the target
+# (`pathToCharacter`, the turn direction), up to the attack (whose defence test is not ported)
+sel zombiecrawlmove && server_case zombiecrawlmove ZombieAiProbe \
+  "zai:301:2600:3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2540:3.0:0:hit20,2480@Base.BaseballBat@1.0@ck" \
+  "zai:301:2590:0:-3.0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2800:-3.0:0:hit20@Base.BaseballBat@1.0@ck" \
+  "zai:301:2000:-2.0:-3.0:hit20@Base.BaseballBat@1.0@ck"
+# E65f: `ThumpState` against map windows and doors and against plank barricades. Forced the same way on both sides: the
+# thump target (`thump=`), a straight walk to a sound (`walk=`: the path finder's turn is switched off), the lore
+# Strength, standing zombies beside a door, and the barricade with its planks' health
+sel zombiethump && server_case zombiethump ZombieAiProbe \
+  "zai:300:2760:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669" \
+  "zai:300:600:-6.0:3.0:none:at=8285.5,11668.5:thump=5,8285,11669" \
+  "zai:301:3200:-6.0:3.0:none:at=8284.6,11667.5:thump=5,8284,11667" \
+  "zai:302:600:-6.0:3.0:none:at=8287.5,11669.5:thump=40,8287,11669" \
+  "zai:303:600:2.0:-4.0:force:at=8285.5,11669.4:thump=5,8285,11669" \
+  "zai:304:1500:5.0:3.0:none:at=8285.5,11668.5:thump=100000,8285,11669:walk=5,8285,11671" \
+  "zai:305:700:5.0:3.0:none:at=8287.5,11664.4:thump=100000,8287,11665:walk=5,8287,11667" \
+  "zai:300:2400:-6.0:3.0:none:at=8287.5,11665.4:thump=5,8287,11665:strength=1:crowd=20,8287.5,11665.8" \
+  "zai:306:1100:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669:barricade=2,0,6" \
+  "zai:307:3300:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669:barricade=1,1,6" \
+  "zai:308:700:5.0:3.0:none:at=8285.5,11668.5:thump=100000,8285,11669:walk=5,8285,11671:barricade=4,1" \
+  "zai:309:900:-6.0:3.0:none:at=8287.5,11665.4:thump=5,8287,11665:barricade=1,0,6" \
+  "zai:310:700:-6.0:3.0:none:at=8284.4,11667.5:thump=5,8284,11667:barricade=3,0,3"
+# the climbs of a lunging zombie over hoppable fences in all four directions and through an open or smashed window
+# (ClimbOverFenceState, ClimbThroughWindowState), and a bumped zombie (BumpedState). The scenarios force what the same
+# way on both sides: the player stand-in is moved (move=), a window starts open (open=1), the bump type is set (bump=).
+# The probe's animation keys come from this machine's libjassimp: on arm64 some rotation keys differ by one ulp from the
+# x86-64 build the port follows (see animscene), so the scenarios keep to clips without such a key.
+sel zombieclimb && server_case zombieclimb ZombieAiProbe \
+  "zai:320:700:0.0:14.9:force:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,125,8280.5,11680.5" \
+  "zai:321:600:0.0:14.9:force:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,100,8280.5,11677.5" \
+  "zai:325:700:0.0:14.0:force:chunks=1034,1460:at=8280.5,11681.0:move=12,8280.5,11686.5,125,8280.5,11690.0" \
+  "zai:350:700:-22.0:0.0:force:chunks=1032,1458:at=8256.5,11670.5:move=12,8261.5,11670.5,125,8265.5,11670.5" \
+  "zai:351:700:-21.0:0.0:force:chunks=1032,1458:at=8261.5,11670.5:move=12,8256.5,11670.5,125,8252.5,11670.5" \
+  "zai:330:500:5.0:-1.0:force:at=8285.5,11670.5:open=1:thump=100000,8285,11669:move=12,8285.5,11667.5" \
+  "zai:333:600:5.0:-2.0:force:at=8285.5,11667.5:open=1:thump=100000,8285,11669:move=12,8285.5,11671.5,100,8285.5,11673.5" \
+  "zai:300:3300:-6.0:3.0:force:at=8285.5,11669.4:thump=5,8285,11669:move=2645,8285.5,11672.0,2660,8285.5,11666.5,2900,8285.5,11664.5" \
+  "zai:340:400:2.0:-0.5:force:at=8285.5,11669.4:bump=20,left,120,right"
+# the zombie's attack carried to its end, and eating: the player's defence test, the damage and the body update from the
+# front, behind and the side, a crawler's walk up and bites, the player's death and the zombie eating it, a lying corpse
+# (beside the zombie, walked to, with two or three zombies already on its list). Forced the same way on both sides
+# (`see=1`): the squares are visible, the zombie has seen its target for a second before every tick, the weather is
+# fixed, the player's emitter is the game's dummy one; `hurt=` sets the body parts' health, `corpse=` lays the corpse
+# there with a count of other zombies on its list (they are not ticked) and ends the wait before the corpse search.
+# `hit...@e` hits a zombie that is not forced to target the player (eating its corpse, or walking to it); the scenarios
+# end before the zombie answers the world sound of the hit (`RespondToSound` is not ported and the port refuses it).
+# `speed=1` makes every zombie a sprinter: its bite slows the player (`slowFactor`, `slowTimer`, printed with the player).
+# After a hit the outfit generator's position is compared too: the zombie's blood (BloodClothingType.addBlood) and a
+# slashing weapon's damage texture (DamageModelDefinitions.OnHitZombie) draw from it.
+sel zombieattack && server_case zombieattack ZombieAiProbe \
+  "zai:360:600:0.6:0:force:see=1" \
+  "zai:361:900:-0.6:0:force:see=1" \
+  "zai:362:900:0:0.6:force:see=1" \
+  "zai:360:600:0.6:0:force:see=1:hurt=40" \
+  "zai:301:3600:3.0:0:hit20@Base.BaseballBat@1.0@ck:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.Axe@1.0:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.HuntingKnife@1.0:see=1" \
+  "zai:301:25:3.0:0:hit20@Base.LeadPipe@1.0:see=1" \
+  "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1" \
+  "zai:367:600:3.0:0:none:see=1:corpse=8280.5,11671.1,2" \
+  "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1,3" \
+  "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5" \
+  "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5" \
+  "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5" \
+  "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1" \
+  "zai:366:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1" \
+  "zai:367:470:3.0:0:hit200@Base.Axe@1.0@e:see=1:corpse=8280.5,11671.1" \
+  "zai:368:520:3.0:0:hit250@Base.HuntingKnife@1.0@ce:see=1:corpse=8280.5,11671.1,2" \
+  "zai:369:480:3.0:0:hit200,205@Base.LeadPipe@1.0@e:see=1:corpse=8280.5,11671.1" \
+  "zai:370:400:3.0:0:hit120@Base.BaseballBat@1.0@e:see=1:corpse=8277.5,11670.5" \
+  "zai:360:600:0.6:0:force:see=1:speed=1" \
+  "zai:361:900:-0.6:0:force:see=1:speed=1" \
+  "zai:362:900:0:0.6:force:see=1:speed=1" \
+  "zai:360:600:0.6:0:force:see=1:hurt=40:speed=1" \
+  "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1:speed=1" \
+  "zai:374:600:0.6:0:force:see=1:attackers=2,8281.6,11670.5" \
+  "zai:375:600:0.6:0:force:see=1:strength=1:attackers=1,8281.6,11670.5" \
+  "zai:376:540:3.0:0:hit300@Base.BaseballBat@100.0@e:corpse=8280.5,11671.1"
+# turning zombies of the attack, on the x86_64 JRE: the arm64 `libjassimp` gives some rotation keys one ulp off, so the
+# arm64 JVM's `zai:363:900:0:-0.6:force:see=1` differs from the port in 10 lines (`look`, ticks 15-24) and the x86_64 one
+# is byte-identical (`zombieattack` stays on the arm64 JVM)
+sel zombieattackx && server_case_x86 zombieattackx ZombieAiProbe \
+  "zai:363:900:0:-0.6:force:see=1" \
+  "zai:371:700:0.5:0.5:force:see=1" \
+  "zai:372:700:-0.5:-0.5:force:see=1" \
+  "zai:373:700:0:0.7:force:see=1:hurt=40"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin

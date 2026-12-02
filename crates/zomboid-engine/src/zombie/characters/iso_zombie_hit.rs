@@ -13,7 +13,9 @@
 //! (`IsoWallBloodSplat` objects: their random draws are reproduced, the objects are not kept).
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
+use crate::java::Random;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -42,6 +44,20 @@ const BODY_PART_TORSO_LOWER: i32 = 7;
 const BLOOD_UPPER_ARM_L: i32 = 4;
 const BLOOD_GROIN: i32 = 10;
 
+/// What `ClothingItemReference.randomize` reads of a damage texture's clothing item (the file
+/// `media/clothing/clothingItems/<name>.xml`): which draws it makes.
+#[derive(Clone, Debug)]
+pub struct DamageAsset {
+    /// `ClothingItem.mame`, the file's name
+    pub name: String,
+    pub base_textures: usize,
+    pub texture_choices: usize,
+    pub allow_random_hue: bool,
+    pub allow_random_tint: bool,
+    /// a decal group is named
+    pub decal_group: bool,
+}
+
 /// zombie.inventory.types.HandWeapon, the fields the hit chain reads, made from the item script
 /// (`Item.InstanceItem`'s weapon branch, `HandWeapon.setScriptItem`).
 #[derive(Clone, Debug)]
@@ -58,11 +74,17 @@ pub struct HitWeapon {
     pub push_back_mod: f32,
     pub knock_back_on_no_death: bool,
     pub splat_blood_on_no_death: bool,
+    /// `getSplatNumber()`: the script's `SplatNumber` (default 2), the blood splats of a kill
+    pub splat_number: i32,
     /// `getCriticalDamageMultiplier()`: the script's `critDmgMultiplier` times the Sharpness multiplier
     pub critical_damage_multiplier: f32,
     /// `hitAngleMod`, radians
     pub hit_angle_mod: f32,
     pub two_hand_weapon: bool,
+    /// `getDamageCategory()`: the script's `DamageCategory` ("Slash", "Blunt" ...), which `DamageModelDefinitions` reads
+    pub damage_category: Option<String>,
+    /// `isDamageMakeHole()`
+    pub damage_make_hole: bool,
     /// The size of the `WeaponSpritesByIndex` list, else the larger of the `StaticModelsByIndex` and
     /// `WorldStaticModelsByIndex` lists (`InventoryItem.synchWithVisual` picks `modelIndex = Rand.Next(size)`).
     pub model_index_count: Option<i32>,
@@ -81,10 +103,6 @@ impl HitWeapon {
         };
         let mut categories = Vec::new();
         let mut sharpness: Option<f32> = None;
-        let mut weapon_sprites: Option<i32> = None;
-        let mut static_models: Option<i32> = None;
-        let mut world_static_models: Option<i32> = None;
-        let count = |val: &str| crate::java::split_char(val, ';').len() as i32;
         for (key, val) in &item.unported {
             match key.as_str() {
                 "categories" => {
@@ -92,9 +110,6 @@ impl HitWeapon {
                         categories.push(ResourceLocation::of(part.trim())?);
                     }
                 }
-                "weaponspritesbyindex" => weapon_sprites = Some(count(val)),
-                "staticmodelsbyindex" => static_models = Some(count(val)),
-                "worldstaticmodelsbyindex" => world_static_models = Some(count(val)),
                 "sharpness" => {
                     sharpness = Some(
                         crate::java::parse_float(val)
@@ -125,16 +140,7 @@ impl HitWeapon {
             }
             critical_damage_multiplier *= (s + 1.0f32) / 2.0f32;
         }
-        // Item.InstanceItem: the static model lists are kept only when non-empty (a list is never empty here)
-        let model_index_count = if weapon_sprites.is_some() {
-            weapon_sprites
-        } else {
-            match (static_models, world_static_models) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) | (None, Some(a)) => Some(a),
-                (None, None) => None,
-            }
-        };
+        let model_index_count = item_model_index_count(item);
         Ok(HitWeapon {
             full_name: item.full_name(),
             melee: !categories.is_empty(),
@@ -144,23 +150,38 @@ impl HitWeapon {
             push_back_mod: f("pushBackMod")?,
             knock_back_on_no_death: b("knockBackOnNoDeath")?,
             splat_blood_on_no_death: b("splatBloodOnNoDeath")?,
+            splat_number: match item.get("splatNumber") {
+                Some(Value::I32(v)) => *v,
+                _ => return Err("Item field splatNumber is not an integer".to_string()),
+            },
             critical_damage_multiplier,
             // `(float) Math.toRadians(hitAngleMod)`
             hit_angle_mod: f64::from(f("hitAngleMod")?).to_radians() as f32,
             two_hand_weapon: b("twoHandWeapon")?,
+            damage_category: match item.get("damageCategory") {
+                Some(Value::Str(Some(s))) => Some(s.clone()),
+                _ => None,
+            },
+            damage_make_hole: b("damageMakeHole")?,
             model_index_count,
         })
     }
 
     /// InventoryItemFactory.CreateItem(type) -> Item.InstanceItem: the random draws of making the item. The outfit
-    /// seed `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `synchWithVisual`'s `modelIndex = Rand.Next(size)`
+    /// seed `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))` (put back afterwards), then `synchWithVisual`'s `modelIndex = Rand.Next(size)`
     /// when the script lists weapon sprites or static models by index, then `item.id = Rand.Next(2146250223)`. (The
     /// item configurator and `initialiseItem` draw nothing for the weapons measured.)
     pub fn create_item_draws(&self, world: &mut ZombieWorld) {
-        let _ = world.rand.next(i32::MAX);
+        // `seed = OutfitRNG.getSeed(); OutfitRNG.setSeed(Rand.Next(MAX)); item.synchWithVisual(); OutfitRNG.setSeed(seed)`:
+        // `LocationRNG.getSeed` is the seeding state (not the generator's position), so the outfit generator restarts
+        // from the seed it had, 2 splitmix steps on
+        let seed = world.outfit_rng.get_seed();
+        let outfit_seed = world.rand.next(i32::MAX);
+        world.outfit_rng.set_seed(i64::from(outfit_seed));
         if let Some(n) = self.model_index_count {
             let _ = world.rand.next(n);
         }
+        world.outfit_rng.set_seed(seed);
         let _ = world.rand.next(2146250223);
     }
 
@@ -181,6 +202,26 @@ impl HitWeapon {
             self.push_back_mod * 1.0f32 * WIELDER_SHOVING_MOD
         }
     }
+}
+
+/// Item.InstanceItem -> synchWithVisual: the size of the list `modelIndex = Rand.Next(size)` picks from, if any: the
+/// weapon sprites by index, else the static models or world static models by index (the lists are kept only when
+/// non-empty).
+pub fn item_model_index_count(item: &Item) -> Option<i32> {
+    let (mut weapon_sprites, mut static_models, mut world_static_models) = (None, None, None);
+    let count = |val: &str| crate::java::split_char(val, ';').len() as i32;
+    for (key, val) in &item.unported {
+        match key.as_str() {
+            "weaponspritesbyindex" => weapon_sprites = Some(count(val)),
+            "staticmodelsbyindex" => static_models = Some(count(val)),
+            "worldstaticmodelsbyindex" => world_static_models = Some(count(val)),
+            _ => {}
+        }
+    }
+    weapon_sprites.or(match (static_models, world_static_models) {
+        (Some(a), Some(b)) => Some(i32::max(a, b)),
+        (a, b) => a.or(b),
+    })
 }
 
 /// IsoMovingObject.getVectorFromDirection(vec, dir)
@@ -231,6 +272,13 @@ impl IsoZombie {
         damage_split: f32,
         modifiers: HitModifiers,
     ) -> Result<f32, String> {
+        // `checkClimbOverFenceHit` / `checkClimbThroughWindowHit` knock a climbing zombie down
+        if matches!(
+            self.current_state,
+            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+        ) {
+            return Err("IsoZombie.Hit: a hit on a climbing zombie is not ported".into());
+        }
         let mut body_part = world
             .rand
             .next_range(BODY_PART_TORSO_UPPER, BODY_PART_TORSO_LOWER + 1);
@@ -240,8 +288,7 @@ impl IsoZombie {
         if rd.world.player.critical_hit && world.rand.next_bool(3) {
             body_part = BODY_PART_HEAD;
         }
-        // LuaEventManager.triggerEvent("OnHitZombie", ...): DamageModelDefinitions.OnHitZombie (visual damage
-        // textures; no draw measured)
+        self.on_hit_zombie(world, rd, weapon, body_part)?;
         self.sp.last_hit_part = body_part;
         let damage = self.hit_character(world, rd, weapon, damage_split, modifiers)?;
         self.time_since_seen_flesh = 0.0;
@@ -261,9 +308,98 @@ impl IsoZombie {
             )
         {
             self.sp.hit_force = 0.5;
-            self.change_state(ZombieState::StaggerBack, world)?;
+            self.change_state(ZombieState::StaggerBack, world, rd)?;
         }
         Ok(damage)
+    }
+
+    /// LuaEventManager.triggerEvent("OnHitZombie", zombie, wielder, bodyPart, weapon): the game's one handler,
+    /// `DamageModelDefinitions.OnHitZombie` (media/lua/shared/Definitions/DamageModelDefinitions.lua). Its table has
+    /// one row for every body part a melee hit picks (torso, head) and critical state, all for the damage category
+    /// "Slash", so a slashing weapon always has exactly one texture to put on the zombie (`ZombRand(1, 2)` is the Lua
+    /// generator `RandLua`, whose position the port does not track: UNKNOWN, not read anywhere). The texture is a
+    /// body visual drawn with `ClothingItemReference.randomize` (the `OutfitRNG` probability, hue, tint, base texture,
+    /// texture choice and decal draws of its clothing item) and, for a weapon that makes holes, three holes.
+    fn on_hit_zombie(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        weapon: &HitWeapon,
+        body_part: i32,
+    ) -> Result<(), String> {
+        // DamageModelDefinitions.addDefinition(texture, bodyPart, {"Slash"}, criticalHit)
+        const DEFINITIONS: [(&str, i32, bool); 6] = [
+            ("ZedDmg_BELLY_Slash", BODY_PART_TORSO_LOWER, false),
+            ("ZedDmg_BELLY_Skin", BODY_PART_TORSO_LOWER, true),
+            ("ZedDmg_CHEST_Slash", BODY_PART_TORSO_UPPER, false),
+            ("ZedDmg_BELLY_Skin", BODY_PART_TORSO_UPPER, true),
+            ("ZedDmg_HEAD_Slash", BODY_PART_HEAD, false),
+            ("ZedDmg_HEAD_Skin", BODY_PART_HEAD, true),
+        ];
+        if weapon.damage_category.as_deref() != Some("Slash") {
+            return Ok(());
+        }
+        let crit = rd.world.player.critical_hit;
+        // checkCrit: a row with `criticalHit` needs a critical hit, one without needs none
+        let mut possible = DEFINITIONS
+            .iter()
+            .filter(|(_, part, row_crit)| *part == body_part && *row_crit == crit);
+        let Some((texture, _, _)) = possible.next() else {
+            return Ok(());
+        };
+        if possible.next().is_some() {
+            return Err(
+                "OnHitZombie: more than one damage texture (ZombRand is not tracked)".into(),
+            );
+        }
+        // IsoGameCharacter.addVisualDamage -> addBodyVisualFromItemType("Base." + texture)
+        let asset = rd
+            .world
+            .damage_assets
+            .get(*texture)
+            .ok_or_else(|| format!("OnHitZombie: the clothing item {texture} is not loaded"))?;
+        // ClothingItemReference.randomize: `active = OutfitRNG.Next(0, 1) <= probability`, the hue and tint, the
+        // picked base texture and texture choice, the decal
+        let _ = world.outfit_rng.next_float(0.0, 1.0);
+        if asset.allow_random_hue || asset.allow_random_tint || asset.decal_group {
+            return Err(format!(
+                "OnHitZombie: the clothing item {texture} has a random hue, tint or decal (not ported)"
+            ));
+        }
+        let base_texture = world
+            .outfit_rng
+            .pick_random_index(asset.base_textures)
+            .map_or(-1, |i| i as i32);
+        let texture_choice = world
+            .outfit_rng
+            .pick_random_index(asset.texture_choices)
+            .map_or(-1, |i| i as i32);
+        // isDuplicateBodyVisual: the same clothing item, texture choice and base texture
+        let visuals = &mut self.character.human_visual.body_visuals;
+        let duplicate = visuals.iter().any(|v| {
+            v.clothing_item_name == asset.name
+                && v.texture_choice == texture_choice
+                && v.base_texture == base_texture
+        });
+        if !duplicate {
+            visuals.push(
+                crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual {
+                    full_type: format!("Base.{texture}"),
+                    clothing_item_name: asset.name.clone(),
+                    base_texture,
+                    texture_choice,
+                    ..Default::default()
+                },
+            );
+        }
+        // `weapon:isDamageMakeHole()`: three `addHole(BloodBodyPartType.FromIndex(BodyPartType.ToIndex(part)))`: with
+        // nothing worn the hole goes on the HumanVisual (`setHole`: -1)
+        if weapon.damage_make_hole {
+            for _ in 0..3 {
+                self.character.human_visual.holes[body_part as usize] = -1;
+            }
+        }
+        Ok(())
     }
 
     /// `IsoZombie.Hit` with the single-player world's read view made as `tick_sp` makes it.
@@ -309,8 +445,9 @@ impl IsoZombie {
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
         self.sp.stagger_time_mod = weapon.stagger_back_time_mod();
-        // wielder.addWorldSoundUnlessInvisible(5, 1, false): a world sound nobody answers within a scenario (the
-        // zombie reacts to sounds only after `timeSinceSeenFlesh > 240`, which a hit resets)
+        // wielder.addWorldSoundUnlessInvisible(5, 1, false): the zombie reacts to it only after `timeSinceSeenFlesh >
+        // 240` (which a hit resets): `update_sp` refuses that (`RespondToSound` is not ported)
+        self.sp.world_sound_made = true;
         self.calculate_hit_direction(weapon, rd);
         // setAttackedBy(wielder): the stand-in
         let damage = if modifiers.remote {
@@ -427,15 +564,16 @@ impl IsoZombie {
             }
         }
         if self.is_dead() {
-            return Err(
-                "IsoGameCharacter.hitConsequences: the kill (Kill/die, the corpse) is not ported"
-                    .into(),
-            );
+            // `!isOnKillDone()`: wielder.setZombieKills(+1), then `Kill(weapon, wielder)` (no server, no client)
+            if !self.sp.on_kill_done {
+                self.kill(world, rd, weapon)?;
+            }
+        } else {
+            if weapon.splat_blood_on_no_death {
+                self.splat_blood(world, rd, 2, 0.2f32)?;
+            }
+            // `!weapon.isRanged() && knockBackOnNoDeath`: wielder.xp.AddXP(Strength, 2.0F), invisible to the zombie
         }
-        if weapon.splat_blood_on_no_death {
-            self.splat_blood(world, rd, 2, 0.2f32)?;
-        }
-        // `!weapon.isRanged() && knockBackOnNoDeath`: wielder.xp.AddXP(Strength, 2.0F), invisible to the zombie
         // IsoZombie.hitConsequences
         let anim = self
             .anim
@@ -495,13 +633,33 @@ impl IsoZombie {
         self.calculate_shot_direction(world);
         // applyBlood with HitReaction.NONE: the default branch
         // (a blunt weapon and any weapon that is not unarmed draw the same random body part)
+        // (`addBlood(part, false, !blunt, true)`: a blunt weapon splashes, any other bites)
         if weapon.is_of_category("blunt") || !weapon.is_of_category("unarmed") {
-            let _part = world.rand.next_range(BLOOD_UPPER_ARM_L, BLOOD_GROIN);
+            let part = world.rand.next_range(BLOOD_UPPER_ARM_L, BLOOD_GROIN);
+            let blunt = weapon.is_of_category("blunt");
+            self.add_blood(
+                &mut world.outfit_rng,
+                rd.world.clothing_degradation,
+                Some(part as usize),
+                false,
+                !blunt,
+                true,
+            );
         }
-        // `target instanceof IsoZombie && getEatBodyTarget() != null`: the zombie eats nothing here
+        // `target instanceof IsoZombie && getEatBodyTarget() != null`: the reaction is ON_KNEES or EATING (it replaces any
+        // other, `hitReaction != NONE`: no stagger back); `getEatBodyTarget()` is the zombie's own field, not the
+        // variable that reads and updates it
+        if self.sp.eat.get().target.is_some() {
+            let on_knees = {
+                let ctx = self.anim.as_ref().map(|a| &a.action_context);
+                self.sp_variable_boolean(ctx, "onknees", rd)
+            };
+            self.sp.hit_reaction = if on_knees { "OnKnees" } else { "Eating" }.to_string();
+            // getBodyPart(default): the spine, no draw; createCombatData: `usePhysicHitReaction()` is false
+            return Ok(());
+        }
         // `hitReaction == FLOOR`: no
         // hitReaction == NONE: setStaggerBack(true), setHitReaction("")
-        let _ = rd;
         self.sp.stagger_back = true;
         self.sp.hit_reaction = String::new();
         // createCombatData: `usePhysicHitReaction()` is false
@@ -540,7 +698,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.splatBlood(dist, alpha) -> IsoGridSquare.splatBlood: the draws of the wall splats on the
     /// west and north walls within `dist` squares (the `IsoWallBloodSplat` objects themselves are not kept).
-    fn splat_blood(
+    pub(crate) fn splat_blood(
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
@@ -667,8 +825,9 @@ impl IsoZombie {
         &mut self,
         state: ZombieState,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
-        self.change_root_state(Some(state), world)
+        self.change_root_state(Some(state), world, rd)
     }
 
     /// zombie.ai.states.StaggerBackState.enter: `stateEventDelayTimer = getMaxStaggerTime` (no network).
@@ -683,6 +842,73 @@ impl IsoZombie {
         if let Some(p) = self.sp.anim_player.as_mut() {
             p.target_angle = p.angle;
         }
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.enter: `isSitAgainstWall()` is false for every zombie of this port.
+    pub(crate) fn hit_reaction_enter(&mut self) -> Result<(), String> {
+        self.sp.collide_while_hit = true;
+        self.sp.turn_to_player = false;
+        self.sp.hit_reaction_timer = 0.0;
+        self.sp_clear_variable("onknees")
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.execute: the timer, then the turn (`TURN_TO_PLAYER` is set only by the
+    /// `ZombieTurnToPlayer` event, which is `Err` in `hit_reaction_anim_event`) or `setTargetToAngle()`.
+    pub(crate) fn hit_reaction_execute(&mut self, world: &ZombieWorld) {
+        self.sp.hit_reaction_timer += world.multiplier;
+        if let Some(p) = self.sp.anim_player.as_mut() {
+            p.target_angle = p.angle;
+        }
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.exit: `setEatBodyTarget(null, false)` draws the eat speed.
+    pub(crate) fn hit_reaction_exit(&mut self, rand: &mut RandAbstract<Random>) {
+        self.sp.collide_while_hit = true;
+        // `target != null`: `allowRepathDelay = 0`, `setTarget(target)` (the same target: nothing)
+        if self.sp.target {
+            self.allow_repath_delay = 0.0;
+        }
+        self.sp.stagger_back = false;
+        if !self.is_dead() {
+            self.sp.hit_reaction = String::new();
+        }
+        self.set_eat_body_target(rand, None, false);
+    }
+
+    /// zombie.ai.states.ZombieHitReactionState.animEvent. The events of the hit reactions of a zombie that eats
+    /// (`KnockDown`, `FallOnFront`, `SetState`, `PlaySound`) are ported; the others are `Err`.
+    pub(crate) fn hit_reaction_anim_event(
+        &mut self,
+        event: &crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent,
+    ) -> Result<(), String> {
+        let Some(name) = event.event_name.as_deref() else {
+            return Ok(());
+        };
+        let is = |n: &str| crate::java::equals_ignore_case(name, n);
+        let flag = event
+            .parameter_value
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        if is("DoDeath") && flag && !self.is_dead() {
+            return Err("ZombieHitReactionState.animEvent: DoDeath (a death) is not ported".into());
+        }
+        if is("PlayDeathSound") || is("SplatBlood") || is("ZombieTurnToPlayer") {
+            return Err(format!(
+                "ZombieHitReactionState.animEvent: {name} is not ported"
+            ));
+        }
+        if is("Collide") && self.speed_type == 1 {
+            self.sp.collide_while_hit = false;
+        }
+        if is("CancelKnockDown") && flag {
+            self.sp.knocked_down = false;
+        }
+        if is("KnockDown") {
+            self.on_floor = true;
+            self.sp.knocked_down = true;
+        }
+        // SetState: `parameterZombieState` (an FMOD parameter), `ActiveAnimFinishing`: nothing
+        Ok(())
     }
 
     /// zombie.ai.states.StaggerBackState.exit: `setStaggerBack(false)`, `setShootable(true)`,

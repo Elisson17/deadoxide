@@ -5,15 +5,18 @@
 //!
 //! Measured assumptions of the headless world (oracle `zombieai`): no vehicle exists (`PolygonalMap2.resolveCollision`
 //! builds its obstacle polygons from squares only when a vehicle polygon is already there, so it returns the position it
-//! is given), no door or window of the scenarios' squares is in reach, the player stand-in does not move.
+//! is given), the player stand-in does not move. A door or window in the way becomes the thump target
+//! (`iso_zombie_thump.rs`, oracle `zombiethump`).
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a collision that stops the zombie (the thump, hop and bend checks of
-//! `checkBreakHoppable`/`checkHitHoppable`/`checkBreakBendableFence`, `Collided`'s Lua event), stairs and sloped
-//! surfaces, `virtualizeZombie`, a zombie without a square.
+//! NOT PORTED (UNKNOWN, each an `Err`): climbing or breaking a fence (`checkHitHoppable`, `checkBreakHoppable`,
+//! `checkBreakBendableFence`), stairs and sloped surfaces, `virtualizeZombie`, a zombie without a square.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
+use super::iso_zombie_thump::ThumpTarget;
 use crate::zombie::core::math::pz_math;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
+use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::vector2::Vector2;
 
 /// IsoChunkMap.chunkGridWidth (the static default; the dedicated server never calls `CalcChunkWidth`) and the chunk
@@ -73,7 +76,7 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.getFeelerTile(dist): the square `dist` ahead of the zombie along (next - last).
-    fn get_feeler_tile(&self, rd: &SpRead, dist: f32) -> Option<Pos> {
+    pub(crate) fn get_feeler_tile(&self, rd: &SpRead, dist: f32) -> Option<Pos> {
         let mut vec = Vector2::new(
             self.sp.next_x - self.sp.last_x,
             self.sp.next_y - self.sp.last_y,
@@ -91,10 +94,10 @@ impl IsoZombie {
 
     /// IsoGridSquare.testCollideAdjacent(zombie, x, y, z) for a zombie (no `IsoPlayer`, not a server or a client): a
     /// square with `collideMatrix == -1` collides with everything, an offset beyond one square collides, then the
-    /// special objects (doors, windows) of the squares, then the square's stored collide matrix (`useSlowCollision` is
-    /// false). `Err` for a special object (`collideWith` raises a Lua event and `setCollidedObject` remembers it).
+    /// special objects (doors, windows) of the squares (`collideWith`, a collision), then the square's stored collide
+    /// matrix (`useSlowCollision` is false).
     fn test_collide_adjacent(
-        &self,
+        &mut self,
         rd: &SpRead,
         from: Pos,
         x: i32,
@@ -117,14 +120,18 @@ impl IsoZombie {
         // shouldIgnoreCollisionWithSquare: `getSitOnFurnitureObject() == null`, `hasPath()` false
         if let Some(t) = target {
             let g = Sq(rd.squares);
-            if from_sq
-                .test_collide_special_objects(&rd.world.alias, Some(t), &g)
-                .is_some()
-            {
-                return Err(
-                    "IsoGridSquare.testCollideAdjacent: a special object (door, window) is in the way (not ported)"
-                        .into(),
-                );
+            if let Some(o) = from_sq.test_collide_special_objects(&rd.world.alias, Some(t), &g) {
+                // (`setCollidedWithDoor` and `setCollidedObject` are read for players only)
+                self.collide_with(
+                    rd,
+                    ThumpTarget {
+                        x: o.0,
+                        y: o.1,
+                        z: o.2,
+                        index: o.3,
+                    },
+                )?;
+                return Ok(true);
             }
         }
         Ok(from_sq.collide_matrix & (1 << ((x + 1) + (y + 1) * 3 + (z + 1) * 9)) != 0)
@@ -136,8 +143,12 @@ impl IsoZombie {
         if (!self.on_floor && !self.sp.knocked_down) && !idle_or_staggering {
             return false;
         }
-        // !isCrawling() || path2 == null && !isMoving(): then not climbing a fence or a window (no such state yet)
-        !self.crawling || !self.sp.is_moving
+        // !isCrawling() || path2 == null && !isMoving(): then not climbing a fence or a window
+        (!self.crawling || !self.sp.is_moving)
+            && !matches!(
+                self.current_state,
+                Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+            )
     }
 
     /// IsoMovingObject.slideAwayToCollisionPos(collNewPosX, collNewPosY, instant)
@@ -182,13 +193,13 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.setX: `x`, and `nx` with it.
-    fn set_x(&mut self, x: f32) {
+    pub(crate) fn set_x(&mut self, x: f32) {
         self.character.moving.x = x;
         self.sp.next_x = x;
     }
 
     /// IsoMovingObject.setY
-    fn set_y(&mut self, y: f32) {
+    pub(crate) fn set_y(&mut self, y: f32) {
         self.character.moving.y = y;
         self.sp.next_y = y;
     }
@@ -205,7 +216,7 @@ impl IsoZombie {
     /// IsoGameCharacter.resolveCollisionWithNeighboringSquares(inRadius, newPos): whether the next position is past a
     /// wall of the square the zombie stands on, and where it is pushed to.
     fn resolve_collision_with_neighboring_squares(
-        &self,
+        &mut self,
         rd: &SpRead,
         in_radius: f32,
     ) -> Result<Option<(f32, f32)>, String> {
@@ -300,40 +311,86 @@ impl IsoZombie {
         x >= x_min && x < x_min + width && y >= y_min && y < y_min + width
     }
 
-    /// IsoMovingObject.checkBreakHoppable + checkHitHoppable + checkBreakBendableFence(current) after a collision: they
-    /// make a crawling zombie thump a hoppable fence, a zombie climb a hoppable fence it hit head on, or a zombie
-    /// thump a bendable fence. The squares on the collided edge must hold nothing of the kind (no wall, fence, window or
-    /// door flag on either square, and the zombie is not crawling); `Err` otherwise.
-    fn check_collision_edge_effects(&self, rd: &SpRead, last: Pos, cur: Pos) -> Result<(), String> {
-        use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
-        if self.crawling {
-            return Err(
-                "IsoMovingObject.checkBreakHoppable: a crawling zombie (not ported)".into(),
-            );
+    /// IsoMovingObject.checkBreakHoppable + checkHitHoppable + checkBreakBendableFence(current) after a collision
+    /// (`last` is the square the zombie was on). A walking zombie that hit a hoppable fence head on climbs it
+    /// (`climbOverFence`, from the current square). A crawling zombie thumping a hoppable object or window frame and a
+    /// zombie thumping a bendable fence are not ported: an `Err` when the flags that would start it are on the collided
+    /// edge.
+    fn check_collision_edge_effects(&mut self, rd: &SpRead) -> Result<(), String> {
+        let state = self.current_state;
+        if matches!(
+            state,
+            Some(ZombieState::Attack) | Some(ZombieState::StaggerBack)
+        ) {
+            return Ok(());
         }
-        for p in [last, cur] {
-            let Some(sq) = Self::move_square(rd, p) else {
+        let (n, s, w, e) = (
+            self.sp.collided_n,
+            self.sp.collided_s,
+            self.sp.collided_w,
+            self.sp.collided_e,
+        );
+        let Some(last) = self.sp.last.and_then(|p| Self::move_square(rd, p)) else {
+            return Ok(());
+        };
+        let beside =
+            |dx: i32, dy: i32| rd.squares.get_grid_square(last.x + dx, last.y + dy, last.z);
+        // the four head-on cases in the order the checks run: the side, the square holding the edge, the neighbour
+        // on that side, whether the edge runs east-west
+        use IsoDirections as D;
+        let sides = [
+            (w && !n && !s, Some(last), beside(-1, 0), false, D::W),
+            (n && !e && !w, Some(last), beside(0, -1), true, D::N),
+            (s && !e && !w, beside(0, 1), beside(0, 1), true, D::S),
+            (e && !n && !s, beside(1, 0), beside(1, 0), false, D::E),
+        ];
+        let climbing = matches!(
+            state,
+            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+        );
+        for (hit, holder, neighbour, north, dir) in sides {
+            if !hit {
                 continue;
+            }
+            let Some(holder) = holder else { continue };
+            let (hop, frame) = if north {
+                (F::HoppableN, F::WindowN)
+            } else {
+                (F::HoppableW, F::WindowW)
             };
-            let edge = [
-                F::HoppableN,
-                F::HoppableW,
-                F::TallHoppableN,
-                F::TallHoppableW,
-                F::collideN,
-                F::collideW,
-                F::windowN,
-                F::windowW,
-                F::WindowN,
-                F::WindowW,
-                F::doorN,
-                F::doorW,
-                F::DoorWallN,
-                F::DoorWallW,
-            ];
-            if edge.iter().any(|f| sq.has(*f)) {
+            // checkBreakHoppable (crawlers): `getHoppableTo` finds a hoppable object or a window frame
+            if self.crawling
+                && state != Some(ZombieState::CrawlingTurn)
+                && (holder.has(hop) || holder.has(frame))
+            {
                 return Err(
-                    "IsoMovingObject.checkHitHoppable: a fence, wall, window or door edge is hit (climbOverFence, thump and bend are not ported)"
+                    "IsoMovingObject.checkBreakHoppable: a crawler thumping a fence or window frame is not ported"
+                        .into(),
+                );
+            }
+            // checkHitHoppable (walking zombies): the fence flag, no staircase along it
+            let stairs = |sq: &IsoGridSquare| {
+                if north {
+                    sq.has_stairs_west()
+                } else {
+                    sq.has_stairs_north()
+                }
+            };
+            if !self.crawling
+                && !climbing
+                && holder.has(hop)
+                && !stairs(last)
+                && !neighbour.is_some_and(stairs)
+            {
+                self.climb_over_fence(rd, dir)?;
+            }
+            // checkBreakBendableFence: an unbent bendable fence on the edge
+            if state != Some(ZombieState::CrawlingTurn)
+                && rd.world.fence_thumpers_required >= 1
+                && holder.objects.iter().any(|o| rd.world.is_bendable_name(o))
+            {
+                return Err(
+                    "IsoMovingObject.checkBreakBendableFence: a bendable fence is not ported"
                         .into(),
                 );
             }
@@ -357,11 +414,13 @@ impl IsoZombie {
             self.set_current_square_from_position(rd, nx, ny, z);
         }
         if self.sp.current != self.sp.last && self.sp.last.is_some() && self.sp.current.is_some() {
-            // `chr.getCurrentState().isIgnoreCollide(...)`: false for the ported states
             let (last, cur) = (
                 self.sp.last.unwrap_or_default(),
                 self.sp.current.unwrap_or_default(),
             );
+            if self.is_ignore_collide(last, cur) {
+                return Ok(false);
+            }
             let (dx, dy, dz) = (cur.0 - last.0, cur.1 - last.1, cur.2 - last.2);
             if self.test_collide_adjacent(rd, last, dx, dy, dz)? {
                 if last.0 < cur.0 {
@@ -377,7 +436,7 @@ impl IsoZombie {
                     self.sp.collided_n = true;
                 }
                 self.sp.current = self.sp.last;
-                self.check_collision_edge_effects(rd, last, cur)?;
+                self.check_collision_edge_effects(rd)?;
                 self.favour_collided_axes(favour);
                 self.sp.collided_this_frame = true;
                 return Ok(true);
@@ -406,6 +465,9 @@ impl IsoZombie {
             // `chr.isClimbing()` false
             let feeler = self.get_feeler_tile(rd, 0.5);
             if let Some(feeler) = feeler {
+                if feeler != cur && self.is_ignore_collide(cur, feeler) {
+                    return Ok(false);
+                }
                 if feeler != cur
                     && self.test_collide_adjacent(
                         rd,
@@ -428,9 +490,7 @@ impl IsoZombie {
                         if cur.1 > feeler.1 {
                             self.sp.collided_n = true;
                         }
-                        // the hop and bend checks look at `last` and its neighbour on the collided side
-                        let last = self.sp.last.unwrap_or(cur);
-                        self.check_collision_edge_effects(rd, last, feeler)?;
+                        self.check_collision_edge_effects(rd)?;
                         self.favour_collided_axes(favour);
                     }
                     self.sp.collided_this_frame = true;
@@ -580,6 +640,13 @@ impl IsoZombie {
     /// stairs, else 1. `doTreeNoises` only collects the square for the tree sound manager, which the headless world
     /// never runs.
     fn get_global_movement_mod(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> f32 {
+        // IsoGameCharacter.getGlobalMovementMod: 1 while climbing a fence or a window
+        if matches!(
+            self.current_state,
+            Some(ZombieState::ClimbFence) | Some(ZombieState::ClimbWindow)
+        ) {
+            return 1.0;
+        }
         let z = self.character.moving.z;
         if self.sp.current.is_some() && z - (pz_math::fastfloor(z) as f32) < 0.5f32 {
             if let Some(cur) = self.sp.current {
@@ -633,23 +700,35 @@ impl IsoZombie {
     }
 
     /// IsoMovingObject.separate for an IsoZombie in the single-player world (called by IsoZombie.updateInternal after
-    /// `wasSeparated = false`): a zombie that is solid (not on the floor) and pushable (not attacking or facing its
-    /// target) pushes itself out of the player stand-in when that one stands on its own square or on a square of its
+    /// `wasSeparated = false`): a zombie that is solid (not on the floor, falling or getting up) and pushable (not
+    /// thumping, attacking, eating or facing its target) pushes itself out of the player stand-in when that one stands on its own square or on a square of its
     /// `nav` (the neighbours the chunk's `doGridNav` linked: those of the same chunk and level, not blocked by a wall,
     /// window, door or stairs) and `|next - playerNext| < width + playerWidth`: `nextX/nextY -= diff.setLength((len -
     /// twidth) / 8)`, i.e. away from the player by an eighth of the overlap. `collideWith(player)` only raises the Lua
     /// event `OnCharacterCollide` (no handler in the game's Lua; `getThumpableFor` of a player is null).
     pub(crate) fn separate(&mut self, rd: &SpRead) -> Result<(), String> {
         use crate::zombie::iso::vector2::Vector2;
-        // IsoZombie.isSolidForSeparate: none of FakeDead/FallDown/OnGround/GetUp/HitReaction is ported, not sitting
-        // against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`, `solid`, `!isOnFloor`
-        if self.sp.current.is_none() || self.on_floor {
+        // IsoZombie.isSolidForSeparate: not in FallDown, OnGround or GetUp (FakeDead and HitReaction are not
+        // ported), not sitting against a wall, not a ragdoll; IsoMovingObject.isSolidForSeparate: `current != null`,
+        // `solid`, `!isOnFloor`
+        if self.sp.current.is_none()
+            || self.on_floor
+            || matches!(
+                self.current_state,
+                Some(ZombieState::FallDown)
+                    | Some(ZombieState::OnGround)
+                    | Some(ZombieState::GetUp)
+            )
+        {
             return Ok(());
         }
-        // IsoZombie.isPushableForSeparate
+        // IsoZombie.isPushableForSeparate (AttackVehicleState is not ported)
         if matches!(
             self.current_state,
-            Some(ZombieState::Attack) | Some(ZombieState::FaceTarget)
+            Some(ZombieState::Thump)
+                | Some(ZombieState::Attack)
+                | Some(ZombieState::EatBody)
+                | Some(ZombieState::FaceTarget)
         ) {
             return Ok(());
         }
@@ -756,7 +835,7 @@ impl IsoZombie {
     pub(crate) fn move_unmodded(&mut self, mut dir_x: f32, mut dir_y: f32, rd: &SpRead) {
         let lunging_or_attacking = matches!(
             self.current_state,
-            Some(ZombieState::Lunge) | Some(ZombieState::Attack)
+            Some(ZombieState::Lunge) | Some(ZombieState::Attack) | Some(ZombieState::StaggerBack)
         );
         if self.speed_type == 1 && lunging_or_attacking && self.sp.target {
             let dx = rd.world.player.x - self.character.moving.x;

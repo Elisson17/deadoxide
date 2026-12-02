@@ -90,6 +90,8 @@ pub struct ZombieWorld {
     /// `Some` for the single-player game (`GameServer.server` false): the player the zombie can target and the loaded
     /// chunks. `None` is the dedicated server's world, where the zombie has no variables and no target.
     pub sp: Option<super::iso_zombie_sp::SinglePlayerWorld>,
+    /// the body of the player of `sp`, which a bite damages; `None`: no bite can be made
+    pub player_combat: Option<Box<super::iso_player_combat::PlayerCombat>>,
 }
 
 /// What `ActionGroup.getActionGroup("zombie")`, `AnimationSet.GetAnimationSet("zombie")` and the skeleton's animation
@@ -98,6 +100,9 @@ pub struct ZombieWorld {
 pub struct ZombieAnimAssets {
     pub action_group: Rc<ActionGroup>,
     pub anim_set: Rc<AnimationSet>,
+    /// `ActionGroup.getActionGroup("zombie-crawler")` and `AnimationSet.GetAnimationSet("zombie-crawler", false)`
+    pub crawler_action_group: Rc<ActionGroup>,
+    pub crawler_anim_set: Rc<AnimationSet>,
     pub clips: Rc<AnimationClips>,
     /// `AdvancedAnimator.motionScale` and `rotationScale` (`media/AnimSets/Defaults.xml`)
     pub motion_scale: f32,
@@ -265,6 +270,21 @@ pub enum ZombieState {
     OnGround,
     /// zombie.ai.states.ZombieGetUpState
     GetUp,
+    /// zombie.ai.states.ZombieReanimateState
+    Reanimate,
+    /// zombie.ai.states.CrawlingZombieTurnState
+    CrawlingTurn,
+    Thump,
+    /// zombie.ai.states.ClimbOverFenceState
+    ClimbFence,
+    /// zombie.ai.states.ClimbThroughWindowState
+    ClimbWindow,
+    /// zombie.ai.states.BumpedState
+    Bumped,
+    /// zombie.ai.states.ZombieEatBodyState
+    EatBody,
+    /// zombie.ai.states.ZombieHitReactionState
+    HitReaction,
 }
 
 impl ZombieState {
@@ -278,9 +298,17 @@ impl ZombieState {
             ZombieState::FaceTarget => "ZombieFaceTargetState",
             ZombieState::WalkToward => "WalkTowardState",
             ZombieState::StaggerBack => "StaggerBackState",
+            ZombieState::HitReaction => "ZombieHitReactionState",
             ZombieState::FallDown => "ZombieFallDownState",
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
+            ZombieState::Reanimate => "ZombieReanimateState",
+            ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
+            ZombieState::Thump => "ThumpState",
+            ZombieState::ClimbFence => "ClimbOverFenceState",
+            ZombieState::ClimbWindow => "ClimbThroughWindowState",
+            ZombieState::Bumped => "BumpedState",
+            ZombieState::EatBody => "ZombieEatBodyState",
         }
     }
 }
@@ -366,13 +394,30 @@ pub struct SpState {
     pub hit_dir: Vector2,
     pub hit_reaction: String,
     pub stagger_back: bool,
+    /// `ZombieHitReactionState.TURN_TO_PLAYER` and `HIT_REACTION_TIMER` (the state's parameters)
+    pub turn_to_player: bool,
+    pub hit_reaction_timer: f32,
+    /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
+    pub world_sound_made: bool,
+    /// `IsoZombie.collideWhileHit`
+    pub collide_while_hit: bool,
     pub become_crawler: bool,
+    /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
+    pub reanimate: bool,
+    pub can_walk: bool,
+    pub crawler_states: bool,
     pub use_physic_hit_reaction: bool,
     pub fall_on_front: bool,
     pub last_hit_part: i32,
     /// IsoGameCharacter `blockTurning` (set while falling down) and `reanimateTimer`; ZombieGetUpState's `PREV_STATE`
     pub block_turning: bool,
     pub reanimate_timer: f32,
+    /// `onKillDone`, `onDeathDone` (`Kill`/`die`), and the negation of `doDeathSound` (initialiser true)
+    pub on_kill_done: bool,
+    pub on_death_done: bool,
+    pub death_sound_done: bool,
+    /// `diedBody != null`: the corpse `becomeCorpse` made is in `SinglePlayerWorld.corpses`
+    pub died_body: bool,
     pub get_up_prev_state: Option<ZombieState>,
     /// `canSeeTarget`
     pub can_see_target: bool,
@@ -419,6 +464,16 @@ pub struct SpState {
     pub time_since_zombie_attack: i32,
     /// IsoGameCharacter `deferredMovementEnabled` (true until a state turns it off)
     pub deferred_movement_enabled: bool,
+    /// the thump target and the thump counters
+    pub thump: super::iso_zombie_thump::ThumpFields,
+    pub climb: super::iso_zombie_climb::ClimbFields,
+    pub bump: super::iso_zombie_climb::BumpFields,
+    /// AttackState's `SKIP_TEST_DEFENCE` parameter
+    pub attack_defence_tested: bool,
+    /// `voiceChoice` (-1 until the first sound that needs one)
+    pub voice_choice: i32,
+    /// `eatBodyTarget`, `eatSpeed`, `bodyToEat`
+    pub eat: std::cell::Cell<super::iso_zombie_eat::EatFields>,
 }
 
 impl Default for SpState {
@@ -444,12 +499,23 @@ impl Default for SpState {
             hit_dir: Vector2::default(),
             hit_reaction: String::new(),
             stagger_back: false,
+            turn_to_player: false,
+            hit_reaction_timer: 0.0,
+            world_sound_made: false,
+            collide_while_hit: true,
             become_crawler: false,
+            reanimate: false,
+            can_walk: true,
+            crawler_states: false,
             use_physic_hit_reaction: false,
             fall_on_front: false,
             last_hit_part: 0,
             block_turning: false,
             reanimate_timer: 0.0,
+            on_kill_done: false,
+            on_death_done: false,
+            death_sound_done: false,
+            died_body: false,
             get_up_prev_state: None,
             can_see_target: false,
             alerted: false,
@@ -481,6 +547,12 @@ impl Default for SpState {
             render_effects: Vec::new(),
             time_since_zombie_attack: 1_000_000,
             deferred_movement_enabled: true,
+            thump: Default::default(),
+            climb: Default::default(),
+            bump: Default::default(),
+            attack_defence_tested: false,
+            voice_choice: -1,
+            eat: Default::default(),
         }
     }
 }

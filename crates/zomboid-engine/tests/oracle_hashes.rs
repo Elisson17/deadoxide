@@ -413,6 +413,182 @@ fn pathsearch_matches_original() {
 }
 
 #[test]
+fn zombiestep_matches_original() {
+    // ZombieAiProbe's stepped-on scenarios; keep in step with the `zombiestep` line of tools/oracle.sh
+    check(
+        "zombiestep",
+        &[
+            "zai:47:500:-0.5:0:hit20@Base.Axe@1.0@c",
+            "zai:46:500:0:0.5:hit20@Base.BaseballBat@1.0@c",
+            "zai:71:500:0.5:0:hit20@Base.BaseballBat@1.0@c",
+            "zai:72:500:0.2:0.2:hit20@Base.LeadPipe@1.0@c",
+            "zai:73:500:-1.0:0.3:hit20@Base.Axe@1.0@c",
+            "zai:74:500:0.9:0:hit20@Base.HuntingKnife@1.0@c",
+            "zai:75:300:0.4:0:hit20@Base.BaseballBat@100.0",
+        ],
+    );
+}
+
+#[test]
+fn zombiecrawl_matches_original() {
+    // ZombieAiProbe's crawler scenarios; keep in step with the `zombiecrawl` line of tools/oracle.sh
+    check(
+        "zombiecrawl",
+        &[
+            "zai:300:3400:3.0:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:300:600:3.0:0:hit20,300,330,360,390,420,450,480@Base.BaseballBat@1.0@ck",
+            "zai:301:400:3.0:0:hit20,150@Base.BaseballBat@1.0@ck",
+            "zai:302:400:3.0:0:hit20,108@Base.BaseballBat@1.0@ck",
+            "zai:303:300:0.5:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:351:700:3.0:0:hit20,400@Base.BaseballBat@1.0@c",
+        ],
+    );
+}
+
+#[test]
+fn zombiecrawlmove_matches_original() {
+    // ZombieAiProbe's moving crawler scenarios; keep in step with the `zombiecrawlmove` line of tools/oracle.sh
+    check(
+        "zombiecrawlmove",
+        &[
+            "zai:301:2600:3.0:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2540:3.0:0:hit20,2480@Base.BaseballBat@1.0@ck",
+            "zai:301:2590:0:-3.0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2800:-3.0:0:hit20@Base.BaseballBat@1.0@ck",
+            "zai:301:2000:-2.0:-3.0:hit20@Base.BaseballBat@1.0@ck",
+        ],
+    );
+}
+
+#[test]
+fn zombiethump_matches_original() {
+    // ZombieAiProbe's thump scenarios; keep in step with the `zombiethump` line of tools/oracle.sh
+    check(
+        "zombiethump",
+        &[
+            "zai:300:2760:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669",
+            "zai:300:600:-6.0:3.0:none:at=8285.5,11668.5:thump=5,8285,11669",
+            "zai:301:3200:-6.0:3.0:none:at=8284.6,11667.5:thump=5,8284,11667",
+            "zai:302:600:-6.0:3.0:none:at=8287.5,11669.5:thump=40,8287,11669",
+            "zai:303:600:2.0:-4.0:force:at=8285.5,11669.4:thump=5,8285,11669",
+            "zai:304:1500:5.0:3.0:none:at=8285.5,11668.5:thump=100000,8285,11669:walk=5,8285,11671",
+            "zai:305:700:5.0:3.0:none:at=8287.5,11664.4:thump=100000,8287,11665:walk=5,8287,11667",
+            "zai:300:2400:-6.0:3.0:none:at=8287.5,11665.4:thump=5,8287,11665:strength=1:crowd=20,8287.5,11665.8",
+            "zai:306:1100:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669:barricade=2,0,6",
+            "zai:307:3300:-6.0:3.0:none:at=8285.5,11669.4:thump=5,8285,11669:barricade=1,1,6",
+            "zai:308:700:5.0:3.0:none:at=8285.5,11668.5:thump=100000,8285,11669:walk=5,8285,11671:barricade=4,1",
+            "zai:309:900:-6.0:3.0:none:at=8287.5,11665.4:thump=5,8287,11665:barricade=1,0,6",
+            "zai:310:700:-6.0:3.0:none:at=8284.4,11667.5:thump=5,8284,11667:barricade=3,0,3",
+        ],
+    );
+}
+
+#[test]
+fn zombieclimb_matches_original() {
+    // ZombieAiProbe's climb and bump scenarios; keep in step with the `zombieclimb` line of tools/oracle.sh
+    check(
+        "zombieclimb",
+        &[
+            "zai:320:700:0.0:14.9:force:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,125,8280.5,11680.5",
+            "zai:321:600:0.0:14.9:force:chunks=1034,1460:at=8280.5,11687.6:move=12,8280.5,11683.6,100,8280.5,11677.5",
+            "zai:325:700:0.0:14.0:force:chunks=1034,1460:at=8280.5,11681.0:move=12,8280.5,11686.5,125,8280.5,11690.0",
+            "zai:350:700:-22.0:0.0:force:chunks=1032,1458:at=8256.5,11670.5:move=12,8261.5,11670.5,125,8265.5,11670.5",
+            "zai:351:700:-21.0:0.0:force:chunks=1032,1458:at=8261.5,11670.5:move=12,8256.5,11670.5,125,8252.5,11670.5",
+            "zai:330:500:5.0:-1.0:force:at=8285.5,11670.5:open=1:thump=100000,8285,11669:move=12,8285.5,11667.5",
+            "zai:333:600:5.0:-2.0:force:at=8285.5,11667.5:open=1:thump=100000,8285,11669:move=12,8285.5,11671.5,100,8285.5,11673.5",
+            "zai:300:3300:-6.0:3.0:force:at=8285.5,11669.4:thump=5,8285,11669:move=2645,8285.5,11672.0,2660,8285.5,11666.5,2900,8285.5,11664.5",
+            "zai:340:400:2.0:-0.5:force:at=8285.5,11669.4:bump=20,left,120,right",
+        ],
+    );
+}
+
+#[test]
+fn zombieattack_matches_original() {
+    // ZombieAiProbe's attack and eating scenarios; keep in step with the `zombieattack` line of tools/oracle.sh
+    check(
+        "zombieattack",
+        &[
+            "zai:360:600:0.6:0:force:see=1",
+            "zai:361:900:-0.6:0:force:see=1",
+            "zai:362:900:0:0.6:force:see=1",
+            "zai:360:600:0.6:0:force:see=1:hurt=40",
+            "zai:301:3600:3.0:0:hit20@Base.BaseballBat@1.0@ck:see=1",
+            "zai:301:25:3.0:0:hit20@Base.Axe@1.0:see=1",
+            "zai:301:25:3.0:0:hit20@Base.HuntingKnife@1.0:see=1",
+            "zai:301:25:3.0:0:hit20@Base.LeadPipe@1.0:see=1",
+            "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1",
+            "zai:367:600:3.0:0:none:see=1:corpse=8280.5,11671.1,2",
+            "zai:365:600:3.0:0:none:see=1:corpse=8280.5,11671.1,3",
+            "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5",
+            "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5",
+            "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5",
+            "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:366:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:367:470:3.0:0:hit200@Base.Axe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:368:520:3.0:0:hit250@Base.HuntingKnife@1.0@ce:see=1:corpse=8280.5,11671.1,2",
+            "zai:369:480:3.0:0:hit200,205@Base.LeadPipe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:370:400:3.0:0:hit120@Base.BaseballBat@1.0@e:see=1:corpse=8277.5,11670.5",
+            "zai:360:600:0.6:0:force:see=1:speed=1",
+            "zai:361:900:-0.6:0:force:see=1:speed=1",
+            "zai:362:900:0:0.6:force:see=1:speed=1",
+            "zai:360:600:0.6:0:force:see=1:hurt=40:speed=1",
+            "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1:speed=1",
+            "zai:374:600:0.6:0:force:see=1:attackers=2,8281.6,11670.5",
+            "zai:375:600:0.6:0:force:see=1:strength=1:attackers=1,8281.6,11670.5",
+            "zai:376:540:3.0:0:hit300@Base.BaseballBat@100.0@e:corpse=8280.5,11671.1",
+        ],
+    );
+}
+
+#[test]
+fn zombieattackx_matches_original() {
+    // ZombieAiProbe's turning attack scenarios on the x86_64 JRE; keep in step with the `zombieattackx` line of tools/oracle.sh
+    check(
+        "zombieattackx",
+        &[
+            "zai:363:900:0:-0.6:force:see=1",
+            "zai:371:700:0.5:0.5:force:see=1",
+            "zai:372:700:-0.5:-0.5:force:see=1",
+            "zai:373:700:0:0.7:force:see=1:hurt=40",
+        ],
+    );
+}
+
+#[test]
+fn zombiekill_matches_original() {
+    // ZombieAiProbe's kill scenarios; keep in step with the `zombiekill` line of tools/oracle.sh
+    check(
+        "zombiekill",
+        &[
+            "zai:100:300:2.0:0:hit20@Base.BaseballBat@100.0",
+            "zai:101:170:0.5:0:hit20@Base.BaseballBat@100.0@c",
+            "zai:102:200:0:-2.0:hit20@Base.BaseballBat@100.0",
+            "zai:103:200:1.5:1.5:hit20@Base.BaseballBat@100.0@c",
+            "zai:110:300:2.0:0:hit20@Base.Axe@100.0",
+            "zai:111:170:0.5:0:hit20@Base.Axe@100.0@c",
+            "zai:112:200:0:-2.0:hit20@Base.Axe@100.0",
+            "zai:113:200:1.5:1.5:hit20@Base.Axe@100.0@c",
+            "zai:120:300:2.0:0:hit20@Base.HuntingKnife@100.0",
+            "zai:121:170:0.5:0:hit20@Base.HuntingKnife@100.0@c",
+            "zai:122:200:0:-2.0:hit20@Base.HuntingKnife@100.0",
+            "zai:123:200:1.5:1.5:hit20@Base.HuntingKnife@100.0@c",
+            "zai:130:300:2.0:0:hit20@Base.LeadPipe@100.0",
+            "zai:131:170:0.5:0:hit20@Base.LeadPipe@100.0@c",
+            "zai:132:200:0:-2.0:hit20@Base.LeadPipe@100.0",
+            "zai:133:200:1.5:1.5:hit20@Base.LeadPipe@100.0@c",
+            "zai:140:300:2.0:0:hit20@Base.BareHands@100.0",
+            "zai:141:170:0.5:0:hit20@Base.BareHands@100.0@c",
+            "zai:142:200:0:-2.0:hit20@Base.BareHands@100.0",
+            "zai:143:200:1.5:1.5:hit20@Base.BareHands@100.0@c",
+            "zai:200:300:3.0:0:hit20,60,100,140,180,220@Base.BaseballBat@3.0",
+            "zai:201:250:2.0:0:hit20,22@Base.Axe@100.0",
+            "zai:202:400:3.0:0:hit5@Base.LeadPipe@100.0@c",
+            "zai:203:400:4.0:-3.0:hit30@Base.Axe@100.0",
+        ],
+    );
+}
+
+#[test]
 fn zombiehit_matches_original() {
     // ZombieAiProbe's hit scenarios; keep in step with the `zombiehit` line of tools/oracle.sh
     check(

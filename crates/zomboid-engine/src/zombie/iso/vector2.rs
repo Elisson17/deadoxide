@@ -56,6 +56,14 @@ impl Vector2 {
         self.y = ry as f32;
     }
 
+    /// zombie.iso.Vector2.setLengthAndDirection: both parts in double, `(float)` each.
+    pub fn set_length_and_direction(&mut self, direction: f32, length: f32) -> &mut Self {
+        let r = f64::from(direction);
+        self.x = (crate::java_fdlibm::cos(r) * f64::from(length)) as f32;
+        self.y = (crate::java_fdlibm::sin(r) * f64::from(length)) as f32;
+        self
+    }
+
     /// zombie.iso.Vector2.setLength: `normalize()`, then both parts times `length`.
     pub fn set_length(&mut self, length: f32) -> &mut Self {
         self.normalize();

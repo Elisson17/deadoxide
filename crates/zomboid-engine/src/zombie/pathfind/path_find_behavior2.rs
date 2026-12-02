@@ -98,6 +98,36 @@ impl PathFindBehavior2 {
         self.set_data(chr, x as f32 + 0.5, y as f32 + 0.5, z as f32);
     }
 
+    /// zombie.pathfind.PathFindBehavior2.pathToLocationF(float, float, float)
+    pub fn path_to_location_f(&mut self, chr: (f32, f32, f32), x: f32, y: f32, z: f32) {
+        self.is_cancel = false;
+        self.started_moving = false;
+        self.goal = Goal::Location;
+        self.set_data(chr, x, y, z);
+    }
+
+    /// zombie.pathfind.PathFindBehavior2.pathToSound(int, int, int)
+    pub fn path_to_sound(&mut self, chr: (f32, f32, f32), x: i32, y: i32, z: i32) {
+        self.is_cancel = false;
+        self.started_moving = false;
+        self.goal = Goal::Sound;
+        self.set_data(chr, x as f32 + 0.5, y as f32 + 0.5, z as f32);
+    }
+
+    /// `getTargetChar() != null`: the goal is a character
+    pub fn has_target_character(&self) -> bool {
+        self.goal == Goal::Character
+    }
+
+    /// zombie.pathfind.PathFindBehavior2.pathToCharacter(target) for the player stand-in, on foot and not sitting on
+    /// furniture: the goal is the character, the data its position.
+    pub fn path_to_character(&mut self, chr: (f32, f32, f32), target: (f32, f32, f32)) {
+        self.is_cancel = false;
+        self.started_moving = false;
+        self.goal = Goal::Character;
+        self.set_data(chr, target.0, target.1, target.2);
+    }
+
     /// zombie.pathfind.PathFindBehavior2.update(): the part before a path is found. A not-yet-running request is queued
     /// at the polygonal map (`addRequest`, not modelled: it never completes headless) and the progress becomes
     /// `notyetfound`; a pending one keeps the behaviour `Working`. `Err` for the branches that need a found path.
