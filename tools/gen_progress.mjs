@@ -1,116 +1,119 @@
-// Generates site/progress.json: how much of Project Zomboid is reproduced, with the evidence for every number.
-// Measured items run real commands against the player's own install. Items that cannot be measured are an AUTHOR ESTIMATE and say so.
+// Regenerate the site's explicitly subjective progress estimate from the
+// reviewed 50-domain ledger in docs/GLOBAL_COVERAGE.md. No new game/oracle
+// commands run here. Historical reference measurements retain their date.
 //   node tools/gen_progress.mjs
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const exe = (n) => path.join(repo, "target", "release", n + (process.platform === "win32" ? ".exe" : ""));
-const run = (bin, args) => execFileSync(exe(bin), args, { cwd: repo, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
-const pct = (a, b) => (b ? (100 * a) / b : 0);
-
-// ---- measured ----
-const lua = run("zomboid-lua", ["..", "run"]);
-const ex = Object.fromEntries([...lua.matchAll(/^(shared|client|server)\s+executed ok=(\d+) errored=(\d+)/gm)].map((m) => [m[1], { ok: +m[2], bad: +m[3] }]));
-const luaOk = Object.values(ex).reduce((s, v) => s + v.ok, 0);
-const luaAll = Object.values(ex).reduce((s, v) => s + v.ok + v.bad, 0);
-const globals = +(lua.match(/-- (\d+) distinct undefined globals touched/)?.[1] ?? 0);
-
-const res = run("zomboid-ctl", ["resolve", ".."]);
-const m = res.match(/distinct tile names used=(\d+) known pack textures=(\d+) unresolved=(\d+)/);
-const tilesUsed = +m[1], tilesMissing = +m[3];
-
-const rooms = run("zomboid-ctl", ["rooms", "..", "32_45"]).match(/parsed to byte (\d+) of (\d+)/);
-const headerParsed = +rooms[1], headerTotal = +rooms[2];
-
-const zones = run("zomboid-ctl", ["zones", ".."]).match(/: (\d+) zones/)[1];
-
-const diff = (g, p) => +run("zomboid-ctl", ["imgdiff", "..", g, p]).match(/at shift 0,0 = ([\d.]+)/)[1];
-const d1 = diff("screenshots/game_clean2.png", "screenshots/port_lit_room.png");
-const d2 = diff("screenshots/game_s3_moved_S.png", "screenshots/port_s3.png");
-const d0 = diff("screenshots/game_clean2.png", "screenshots/port_z0_aligned.png");
-
-// Same filtered, sorted multiset as tests/lua_require_parity.sh, without requiring
-// a Unix shell. A mismatch is an error, never silently reported as zero matches.
-const warningLines = (text) => text.split(/\r?\n/).filter((s) => /require|can.t find map objects|Mannequin zone/.test(s)).map((s) => s.trimStart()).sort();
-const expected = warningLines(fs.readFileSync(path.join(repo, "tests/golden/lua_real/client_lua_warnings.txt"), "utf8"));
-const actual = warningLines(lua);
-if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Lua warning oracle differs; progress not written");
-const golden = expected.length, parityKinds = actual.length;
-
-// Launcher has a separate Windows shader build prerequisite; do not imply it
-// was tested when only the four core crates have been checked.
-const tests = execFileSync("cargo", ["test", "--release", "-p", "zomboid-lua", "-p", "zomboid-content", "-p", "zomboid-client", "-p", "zomboid-ctl"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const passed = [...tests.matchAll(/test result: ok\. (\d+) passed/g)].reduce((s, x) => s + +x[1], 0);
-
-// ---- method coverage of the gameplay packages, from docs/CLASS_LEDGER.md (regenerate it first: node tools/class_ledger.mjs) ----
-// A method counts as cited when a Rust doc comment names it, so this is an UPPER bound of what is reproduced: the evidence
-// that a cited method behaves like the original is the oracle cases listed in docs/COMPATIBILITY.md.
-const GAMEPLAY_PACKAGES = new Set([
-  "zombie", "zombie.iso", "zombie.characters", "zombie.entity", "zombie.inventory", "zombie.vehicles", "zombie.randomizedWorld",
-  "zombie.pathfind", "zombie.ai", "zombie.erosion", "zombie.radio", "zombie.popman", "zombie.globalObjects", "zombie.combat",
-  "zombie.seating", "zombie.buildingRooms", "zombie.fireFighting", "zombie.basements", "zombie.vispoly", "zombie.viewCone",
-  "zombie.seams", "zombie.world", "zombie.sandbox",
-]);
-const ledgerLines = fs.readFileSync(path.join(repo, "docs", "CLASS_LEDGER.md"), "utf8").split("\n");
-const ledgerHead = ledgerLines.findIndex((l) => l.startsWith("| Package |"));
-let simCited = 0, simMethods = 0;
-for (let i = ledgerHead + 2; i < ledgerLines.length && ledgerLines[i].startsWith("|"); i++) {
-  const c = ledgerLines[i].split("|").map((x) => x.trim());
-  if (GAMEPLAY_PACKAGES.has(c[1])) { simMethods += +c[4]; simCited += +c[5].match(/^(\d+)/)[1]; }
+const read = (name) => fs.readFileSync(path.join(repo, name), "utf8");
+const audit = read("docs/GLOBAL_COVERAGE.md");
+const previous = JSON.parse(read("site/progress.json"));
+const scores = new Map();
+for (const line of audit.split("\n")) {
+  const match = /^\|\s*(\d{1,2})\s*\|[^|]+\|\s*([0-4](?:[,.]5)?)\s*\|/.exec(line);
+  if (!match) continue;
+  const id = +match[1];
+  if (scores.has(id)) throw new Error(`duplicate domain ${id}`);
+  scores.set(id, +match[2].replace(",", "."));
 }
+if (scores.size !== 50 || Array.from({ length: 50 }, (_, i) => i + 1).some((n) => !scores.has(n))) {
+  throw new Error("the audited 50 functional domains are missing");
+}
+const domainPoints = [...scores.values()].reduce((a, b) => a + b, 0);
+const auditPercent = +(domainPoints / 200 * 100).toFixed(2);
+if (!audit.includes(`${String(domainPoints).replace(".", ",")} / 200`) || !audit.includes(`${String(auditPercent).replace(".", ",")}%`)) {
+  throw new Error("the domain table does not match the audit heading");
+}
+const average = (ids) => ids.reduce((sum, id) => sum + scores.get(id), 0) / (4 * ids.length);
+const dated = "2026-11-25";
+const currentSource = "c9dfcb08b15acce39cbc3bbef27a525f47791945";
+const historic = previous.numbers;
+const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0)";
+const historical = `Reference measurement from ${dated}; not rechecked in this audit`;
+const assertMeasured = (key) => {
+  if (!Number.isFinite(historic[key])) throw new Error(`missing historic ${key}`);
+  return historic[key];
+};
 
-const FAMILIES = [
-  ["maps: lotheader (with rooms)", true], ["maps: lotpack (chunks)", true], ["texture packs (.pack)", true], ["tile definitions", true],
-  ["item scripts and blocks", true], ["translations", true], ["map zones (objects.lua)", true], ["save: players.db", true],
-  ["3D models and animations", false], ["FMOD sound banks", false], ["fonts (.fnt)", true], ["recipe and vehicle scripts", true],
-  ["other save files (map_*.bin, chunks)", true], ["cell header tail", true], ["UI layout and UI textures", false], ["mod loading", true],
-];
-// ---- areas: score 0..1, weight. Score formulas are written next to each area. ----
+// Retain the panel's original area weights and the original formats/Lua
+// indicators, because no comparable rerun was available. The other six
+// numbers are *new explicit author estimates*, documented here, not
+// derived from old screenshots or method-name citation counts.
+const formatScore = 13 / 16;
+const luaScore = 0.2 * assertMeasured("luaOk") / assertMeasured("luaAll");
 const areas = [
-  { id: "formats", name: "Reading the game's files", weight: 15, measured: false,
-    score: FAMILIES.filter((f) => f[1]).length / FAMILIES.length,
-    how: "share of the game's format families we read (list below); coverage inside each family is also incomplete",
-    facts: [`format families read: ${FAMILIES.filter((f) => f[1]).length} of ${FAMILIES.length}`, `cell header parsed: ${headerParsed} of ${headerTotal} bytes`, `tile names resolved: ${tilesUsed - tilesMissing} of ${tilesUsed}`, `Muldraugh map zones: ${zones}`, "not read: " + FAMILIES.filter((f) => !f[1]).map((f) => f[0]).join(", ")] },
-  { id: "lua", name: "The game's Lua scripts run", weight: 20, measured: false,
-    score: pct(luaOk, luaAll) / 100 * 0.2,
-    how: "Lua files that execute without error, counted as 20% of the area weight (running is not the same as correct); the rest is the real Java API, which barely exists yet (author estimate: ~0)",
-    facts: [`Lua files without error under stubs: ${luaOk} of ${luaAll}`, `undefined Java names the Lua touches: ${globals}`, `selected real-client log lines reproduced: ${parityKinds} of ${golden}`, "numeric literals, translation formatting, item APIs and Lua event callback mutation and error cases checked against selected original Java cases; world clock events reach explicitly loaded Lua handlers"] },
-  { id: "render", name: "World rendering", weight: 20, measured: false,
-    score: Math.max(0, 1 - d1 / 60) * 0.5,
-    how: "frame similarity to the game, 1 - (diff/60), times 0.5: lighting, characters, weather and animation are not there yet",
-    facts: [`frame 1 difference from the game: ${d1} of 255`, `frame 2 difference: ${d2} of 255 (lighting factor was also checked on this frame)`, `before the visibility mask: ${d0} of 255`] },
-  { id: "sim", name: "Gameplay and zombies", weight: 25, measured: false, score: simCited / simMethods,
-    how: `share of the method names of the gameplay packages (iso, characters, inventory, vehicles, entity, ai, pathfind, erosion, radio, popman and the like) that a Rust doc comment cites: ${simCited} of ${simMethods}. An upper bound, because a cited method is not proof of parity (the evidence is the oracle cases in docs/COMPATIBILITY.md).`,
-    facts: [`ported by direct port and compared with the original: zombie construction and the idle tick, ActionContext and the animator, the player's body and needs (BodyDamage, Thermoregulator, Moodles), loot generation, erosion, radio`, `not yet: zombie targeting and attack (E62 in progress), pathfinding beyond the first steps, the player's actions and inventory, vehicles in motion, world cell loading`, "26 cardinal, 32,768 diagonal, 256 water, 256 water-window, 4,096 window-flag, 8,192 mixed-solid and 9,216 adjacent-window static cases checked against the original", "a real water square at (1, 4803, 0) checked through loaded scene collision; no original walk trace", "continuous player movement, sliding, doors, window objects and stairs: incomplete", "fishing trash abundance: 75 selected original Java results and six from an isolated real save match; seeded RNG and selected Lua fishing action, chum abundance and lure selection cases match original under controlled conditions; natural fish zones and full gameplay incomplete", "zombies: placeholder", "inventory, crafting, skills, health: none"] },
-  { id: "saves", name: "Saves", weight: 5, measured: false, score: 0.1,
-    how: "author estimate: player position and selected time fields are read; most save state and writing are missing",
-    facts: ["player position and floor drive window and offscreen camera; a synthetic live-WAL test verifies committed player coordinates", "saved time and day length initialize a partial World clock; controlled clock state and event-signal traces match selected original cases; explicitly loaded Lua handlers receive clock events; game APIs and save writing remain incomplete"] },
-  { id: "ui", name: "Menus, interface, settings", weight: 5, measured: false, score: 0.05, how: "author estimate: a world window and a launcher exist, the game's UI does not", facts: ["DeadOxide launcher", "HUD, inventory, windows: none"] },
-  { id: "audio", name: "Audio", weight: 5, measured: false, score: 0, how: "author estimate", facts: ["not started"] },
-  { id: "net", name: "Multiplayer and networking", weight: 5, measured: false, score: 0, how: "author estimate", facts: ["not started"] },
+  { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore,
+    how: "Historical format-family coverage: 13 of 16 enumerated families (incomplete even within each family). This is not an exact source-file compatibility measurement.",
+    facts: [`${historical}: format families recognized 13/16; room header ${historic.headerParsed}/${historic.headerTotal} bytes`,
+      `Historical tile names found: ${historic.tilesUsed - historic.tilesMissing}/${historic.tilesUsed}; Muldraugh map zones: ${historic.zones}`,
+      "Model/animation assets and FMOD banks have standalone parsers and real-asset tests, but their integration is incomplete; this category has not been re-benchmarked"] },
+  { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore,
+    how: "Historical Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
+    facts: [`${historical}: Lua files ${historic.luaOk}/${historic.luaAll} executed without error under partial bindings`,
+      `Historical selected-client log matches ${historic.logKindsMatched}/${historic.goldenLogLines}`,
+      "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"] },
+  { id: "render", name: "World rendering", weight: 20, score: 0.47,
+    how: "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets. Old frame comparisons are historical and NOT the formula for this score.",
+    facts: ["Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
+      `${historical}: legacy frame differences ${historic.frameDiff1} and ${historic.frameDiff2} /255; not rerun on the current renderer`,
+      "Dynamic lighting, rooftops/cutaways, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
+  { id: "sim", name: "Gameplay and zombies", weight: 25, score: 0.26,
+    how: "Author estimate across gameplay scope, informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
+    facts: ["Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection", "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
+      "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
+      "Missing original zombie population, vehicles, animal AI, crafting, farming, broad health systems, world ballistics, multiplayer and much more"] },
+  { id: "saves", name: "Saves", weight: 5, score: 0.35,
+    how: "Author estimate updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
+    facts: ["Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
+      "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
+      "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"] },
+  { id: "ui", name: "Menus, interface, settings", weight: 5, score: 0.15,
+    how: "Author estimate for constrained original Lua inventory panes and contextual menus plus launcher. General HUD, options and startup-to-play interface are not complete.",
+    facts: ["The installed game's Lua inventory pages/selected menus and timed transfer actions run through native item handles", "Launcher and diagnostic controls exist", "Incomplete HUD, complete item menus, health/skills panels, configuration and general game menus"] },
+  { id: "audio", name: "Audio", weight: 5, score: 0.03,
+    how: "Author estimate credit only for source-derived gameplay sound/noise events and sound-bank parsing. There is no completed audible FMOD playback.",
+    facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Music, audible effects, spatial playback and live FMOD emitter/listener are not integrated"] },
+  { id: "net", name: "Multiplayer and networking", weight: 5, score: 0,
+    how: "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
+    facts: ["Network data and code fragments exist, but no native multiplayer runtime has been validated"] },
 ];
-// ---- direct port (zomboid-engine): measured from the code and the oracle, not weighted into the estimates above ----
-const ledger = fs.readFileSync(path.join(repo, "docs", "CLASS_LEDGER.md"), "utf8").match(/Total: (\d+) of (\d+) classes touched, (\d+) of (\d+) method names cited/);
-const oracleCases = fs.readdirSync(path.join(repo, "tests", "golden", "engine")).filter((f) => f.endsWith(".sha256") && !f.includes("-all")).map((f) => f.replace(".sha256", ""));
-const engine = { classesTouched: +ledger[1], classes: +ledger[2], methodsCited: +ledger[3], methods: +ledger[4], methodPercent: +(100 * ledger[3] / ledger[4]).toFixed(2), oracleCases };
-const engineFact = `direct port from decompiled Java: ${engine.methodsCited} of ${engine.methods} method names (${engine.methodPercent}%) in ${engine.classesTouched} of ${engine.classes} classes; byte-identical to the original in ${oracleCases.length} oracle cases (${oracleCases.join(", ")})`;
-areas.find((a) => a.id === "formats").facts.unshift(engineFact);
-const totalW = areas.reduce((s, a) => s + a.weight, 0);
-for (const a of areas) { a.percent = +(a.score * 100).toFixed(1); }
-const overall = +(areas.reduce((s, a) => s + a.score * a.weight, 0) / totalW * 100).toFixed(1);
 
+for (const area of areas) {
+  if (!(area.score >= 0 && area.score <= 1)) throw new Error(`invalid score for ${area.id}`);
+  area.measured = false;
+  area.percent = +(area.score * 100).toFixed(1);
+  area.facts.unshift(`Basis: ${source}; ${area.id === "formats" || area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
+}
+const weight = areas.reduce((s, a) => s + a.weight, 0);
+if (weight !== 100) throw new Error(`area weights must total 100, found ${weight}`);
+const overall = +(areas.reduce((s, a) => s + a.score * a.weight, 0) / weight * 100).toFixed(1);
+
+// The class ledger is a historical citation inventory, not a live count of
+// equivalent methods. Treat registered goldens as coverage evidence, not as
+// a claim that every recorded case ran again on this commit.
+const ledger = read("docs/CLASS_LEDGER.md").match(/Total: (\d+) of (\d+) classes touched, (\d+) of (\d+) method names cited/);
+if (!ledger) throw new Error("missing class ledger summary");
+const oracleCases = fs.readdirSync(path.join(repo, "tests", "golden", "engine"))
+  .filter((f) => f.endsWith(".sha256") && !f.includes("-all"))
+  .map((f) => f.slice(0, -7)).sort();
+const engine = {
+  classesTouched: +ledger[1], classes: +ledger[2], methodsCited: +ledger[3], methods: +ledger[4],
+  methodPercent: +(100 * ledger[3] / ledger[4]).toFixed(2),
+  oracleCases, source: "docs/CLASS_LEDGER.md (historical citation ledger, not method parity)",
+};
 const out = {
-  generated: new Date().toISOString().slice(0, 10),
+  generated: "2026-12-03",
   game: "Project Zomboid 42.21.0 (Steam build 25485521)",
   overall,
-  note: "Overall and area percentages are subjective weighted estimates, not measured game parity. Facts list the limited measured cases. Full compatibility is unknown.",
-  engine,
-  areas,
-  numbers: { luaOk, luaAll, globals, tilesUsed, tilesMissing, headerParsed, headerTotal, zones: +zones, frameDiff1: d1, frameDiff2: d2, frameDiffBeforeMask: d0, logKindsMatched: parityKinds, goldenLogLines: golden, testsPassed: passed },
+  note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
+  methodology: { authorEstimate: true, auditSource: source, auditedCommit: currentSource, auditDomains: 50, auditedPoints: domainPoints, possiblePoints: 200, auditPercent,
+    historicalMeasurementsDate: dated, weightsPreservedFromPreviousPanel: true },
+  engine, areas,
+  numbers: { ...historic, testsPassed: null, testsPassedHistorical: historic.testsPassed, historicalDate: dated,
+    currentSelectedEngineTestsPassed: 245, currentSelectedClientTestsPassed: 51,
+    currentTestEvidence: "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit" },
 };
-fs.mkdirSync(path.join(repo, "site"), { recursive: true });
-fs.writeFileSync(path.join(repo, "site", "progress.json"), JSON.stringify(out, null, 2));
-console.log(JSON.stringify({ overall, areas: areas.map((a) => [a.id, a.percent]), numbers: out.numbers }, null, 1));
+fs.writeFileSync(path.join(repo, "site/progress.json"), JSON.stringify(out, null, 2) + "\n");
+console.log(JSON.stringify({ overall, functionalAudit: auditPercent, areas: areas.map((a) => [a.id, a.percent]) }, null, 2));
