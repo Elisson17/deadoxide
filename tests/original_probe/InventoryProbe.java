@@ -81,7 +81,7 @@ public class InventoryProbe {
     }
 
     static boolean modelled(ItemType t) {
-        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER;
+        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER || t == ItemType.CLOTHING;
     }
 
     // why the script is not created in this report, or null
@@ -207,6 +207,11 @@ public class InventoryProbe {
             b.append(" cap=").append(ic.getCapacity()).append(" ecap=").append(ic.getEffectiveCapacity(null)).append(" wr=").append(ic.getWeightReduction());
             b.append(" ccap=").append(ct.getCapacity()).append('/').append(ct.capacity).append(" cid=").append(ct.id).append(" ctype=").append(ct.getType());
             b.append(" n=").append(ct.getItems().size()).append(" cw=").append(f(ct.getContentsWeight())).append(" maxsize=").append(f(ic.getMaxItemSize()));
+        } else if (it instanceof zombie.inventory.types.Clothing cl) {
+            b.append(" sprite=").append(cl.getSpriteName()).append(" dirty=").append(f(cl.getDirtiness())).append(" blood=").append(f(cl.getBloodLevel()));
+            b.append(" wet=").append(f(cl.getWetness())).append(" ins=").append(f(cl.getInsulation())).append(" wind=").append(f(cl.getWindresistance()));
+            b.append(" water=").append(f(cl.getWaterResistance())).append(" bite=").append(f(cl.getBiteDefense())).append(" scratch=").append(f(cl.getScratchDefense()));
+            b.append(" bullet=").append(f(cl.getBulletDefense())).append(" patches=").append(cl.getPatchesNumber());
         }
         return b.toString();
     }

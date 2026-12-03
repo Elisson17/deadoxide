@@ -666,6 +666,23 @@ impl<'a> Scenario<'a> {
                     f(w.bag_max_item_size(id))
                 );
             }
+            Kind::Clothing(c) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len)
+                );
+            }
             Kind::Combo => {}
         }
         b
@@ -1610,6 +1627,7 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::Food
             | ItemType::Literature
             | ItemType::Container
+            | ItemType::Clothing
     )
 }
 

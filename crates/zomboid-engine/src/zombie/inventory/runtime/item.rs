@@ -1,7 +1,11 @@
 //! zombie.inventory.InventoryItem and the item classes `Item.InstanceItem` makes of the scripts the port models:
 //! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food, Literature and InventoryContainer (a bag).
+use super::clothing::{parse_blood_location, ClothingData};
 use super::visual::Visual;
+use crate::java::Random;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
+use crate::zombie::core::math::pz_math;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::firearm::ammo_item_key;
 use crate::zombie::inventory::item_picker_roll::{
@@ -139,6 +143,8 @@ pub enum Kind {
     Literature(LiteratureData),
     /// zombie.inventory.types.InventoryContainer
     Bag(BagData),
+    /// zombie.inventory.types.Clothing
+    Clothing(Box<ClothingData>),
 }
 
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
@@ -242,7 +248,13 @@ impl LiveItem {
     /// class constructor, the class branch's setters and the setters after it, in the original's order. A bag's own
     /// `ItemContainer` is made by the caller (`World::create_item`: it lives in the arena of the world). Every other
     /// class (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
-    pub fn instance(script: usize, item: &Item, item_type: ItemType) -> Result<LiveItem, String> {
+    pub fn instance(
+        script: usize,
+        item: &Item,
+        item_type: ItemType,
+        rand: &mut RandAbstract<Random>,
+        world_age_hours: f32,
+    ) -> Result<LiveItem, String> {
         let ammo_item = match script_complex(item, "ammotype") {
             None => None,
             Some(v) => Some(
@@ -258,6 +270,7 @@ impl LiveItem {
                 | ItemType::Food
                 | ItemType::Literature
                 | ItemType::Container
+                | ItemType::Clothing
         ) {
             return Err(unported(format!("item class {item_type:?}")));
         }
@@ -431,6 +444,58 @@ impl LiveItem {
                 });
                 it.set_replace_on_use(text(item, "replaceOnUse"));
             }
+            ItemType::Clothing => {
+                // `Item.InstanceItem` for `ItemType.CLOTHING`: `paletteChoices` draw (if any), then `new Clothing(...)`
+                // which draws `new Color(Rand.Next(255), Rand.Next(255), Rand.Next(255))` and sets `lastWetnessUpdate`
+                let palette = script_complex(item, "palettes").and_then(|v| {
+                    let choices: Vec<&str> = crate::java::split_char(v, '/')
+                        .into_iter()
+                        .map(crate::java::trim)
+                        .collect();
+                    if choices.is_empty() {
+                        None
+                    } else {
+                        let idx = rand.next(choices.len() as i32) as usize;
+                        Some(choices[idx].to_string())
+                    }
+                });
+                let r = rand.next(255) as f32 / 255.0f32;
+                let g = rand.next(255) as f32 / 255.0f32;
+                let b = rand.next(255) as f32 / 255.0f32;
+                it.col = [r, g, b, 1.0];
+                let def = |k: &str| {
+                    script_complex(item, k)
+                        .and_then(|v| crate::java::parse_float(crate::java::trim(v)))
+                        .map_or(0.0f32, |x| x.min(100.0f32))
+                };
+                it.kind = Kind::Clothing(Box::new(ClothingData {
+                    temperature: script_float(item, "temperature"),
+                    insulation: script_float(item, "insulation"),
+                    windresistance: script_float(item, "windresist"),
+                    water_resistance: script_float(item, "waterresist"),
+                    patches: None,
+                    sprite_name: text(item, "spriteName"),
+                    palette,
+                    blood_level: 0.0,
+                    dirtyness: 0.0,
+                    wetness: 0.0,
+                    weight_wet: script_float(item, "weightWet"),
+                    last_wetness_update: world_age_hours,
+                    condition_lower_chance: script_int(item, "conditionLowerChance"),
+                    stomp_power: script_float(item, "stompPower"),
+                    run_speed_modifier: script_float(item, "runSpeedModifier"),
+                    combat_speed_modifier: script_float(item, "combatSpeedModifier"),
+                    remove_on_broken: script_bool(item, "removeOnBroken"),
+                    can_have_holes: script_bool(item, "canHaveHoles"),
+                    bite_defense: def("bitedefense"),
+                    scratch_defense: def("scratchdefense"),
+                    bullet_defense: def("bulletdefense"),
+                    neck_protection_modifier: script_float(item, "neckProtectionModifier"),
+                    chance_to_fall: script_int(item, "chanceToFall"),
+                    blood_clothing_type: script_complex(item, "bloodlocation")
+                        .map(parse_blood_location),
+                }));
+            }
             ItemType::Container => {
                 // `new InventoryContainer(...)`, then `setItemCapacity(capacity)`, `setCapacity(capacity)`,
                 // `setWeightReduction(weightReduction)` and `setCanBeEquipped(canBeEquipped)`; the ItemContainer
@@ -561,9 +626,26 @@ impl LiveItem {
         };
     }
 
-    /// `instanceof Clothing`: none of the classes modelled here.
+    /// `instanceof Clothing`
     pub fn is_clothing(&self) -> bool {
-        false
+        matches!(self.kind, Kind::Clothing(_))
+    }
+
+    /// `Clothing.getWeight`: lerps `getActualWeight()` toward `weightWet` (or `weight * 1.25`) by `wetness / 100`.
+    pub fn clothing_weight(&self, actual_weight: f32) -> Option<f32> {
+        let Kind::Clothing(c) = &self.kind else {
+            return None;
+        };
+        let weight_wet = if c.weight_wet <= 0.0 {
+            actual_weight * 1.25f32
+        } else {
+            c.weight_wet
+        };
+        Some(pz_math::lerp(
+            actual_weight,
+            weight_wet,
+            c.wetness / 100.0f32,
+        ))
     }
 
     /// InventoryItem.getCategory (`mainCategory` is never set by a script) and the overrides of the classes.
@@ -572,6 +654,7 @@ impl LiveItem {
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
             Kind::Bag(_) => "Container",
+            Kind::Clothing(_) => "Clothing",
             _ => "Item",
         }
     }
@@ -584,6 +667,7 @@ impl LiveItem {
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
             Kind::Bag(_) => "InventoryContainer",
+            Kind::Clothing(_) => "Clothing",
         }
     }
 

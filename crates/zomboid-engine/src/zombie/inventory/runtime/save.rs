@@ -6,6 +6,7 @@
 //! read back by the same code that reads a save file of the game (the `loadItem` framing, the flag headers); what an
 //! item of a class this port does not model would need (a visual, a component, an animal track, a texture) is
 //! `Err("not ported ...")`.
+use super::clothing::ClothingPatch;
 use super::container::Container;
 use super::item::{ContainerId, ItemId, Kind};
 use super::visual::Visual;
@@ -56,6 +57,7 @@ impl World<'_> {
                 w.put_int(b.weight_reduction);
                 self.container_save(b.container, w).map(|_| ())
             }
+            Kind::Clothing(_) => self.save_clothing(id, w),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
         }
     }
@@ -606,6 +608,7 @@ impl World<'_> {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
             Kind::Bag(_) => self.load_bag(id, b, world_version),
+            Kind::Clothing(_) => self.load_clothing(id, b),
             Kind::Combo | Kind::Drainable(_) => Ok(()),
         }
     }
@@ -647,6 +650,120 @@ impl World<'_> {
         let script = self.scripts.item(self.items[id].script);
         let mut tmp = self.items[id].clone();
         self.synch_with_visual(&mut tmp, script)?;
+        self.items[id] = tmp;
+        Ok(())
+    }
+
+    /// zombie.inventory.types.Clothing.save (after `super.save`).
+    fn save_clothing(&self, id: ItemId, w: &mut ByteBufferWriter) -> Result<(), String> {
+        let Kind::Clothing(c) = &self.items[id].kind else {
+            return Ok(());
+        };
+        let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+        if let Some(s) = &c.sprite_name {
+            bits.add_flags(1);
+            write_string(w, Some(s));
+        }
+        if c.dirtyness != 0.0 {
+            bits.add_flags(2);
+            w.put_float(c.dirtyness);
+        }
+        if c.blood_level != 0.0 {
+            bits.add_flags(4);
+            w.put_float(c.blood_level);
+        }
+        if c.wetness != 0.0 {
+            bits.add_flags(8);
+            w.put_float(c.wetness);
+        }
+        if c.last_wetness_update != 0.0 {
+            bits.add_flags(16);
+            w.put_float(c.last_wetness_update);
+        }
+        if let Some(patches) = &c.patches {
+            bits.add_flags(32);
+            w.put(patches.len() as i8);
+            // java.util.HashMap<Integer, ClothingPatch> iteration order (capacity starts at 16, doubles past 12)
+            let cap = if patches.len() > 12 { 32 } else { 16 };
+            for bucket in 0..cap {
+                for (part, patch) in patches {
+                    let h = (*part as u32) ^ ((*part as u32) >> 16);
+                    if (h as usize & (cap - 1)) == bucket {
+                        w.put(*part as i8);
+                        patch.save(w);
+                    }
+                }
+            }
+        }
+        bits.write(w)
+    }
+
+    /// zombie.inventory.types.Clothing.load (after `super.load`): flags, then `synchWithVisual` and `lastWetnessUpdate`.
+    fn load_clothing(&mut self, id: ItemId, b: &mut ByteBuffer) -> Result<(), String> {
+        let bits = BitHeaderRead::alloc_read(HeaderSize::Byte, b)?;
+        if !bits.equals(0) {
+            let mut sprite = None;
+            let mut dirtyness = None;
+            let mut blood = None;
+            let mut wetness = None;
+            let mut last_wet = None;
+            let mut patches = None;
+            if bits.has_flags(1)? {
+                sprite = Some(read_string(b)?);
+            }
+            if bits.has_flags(2)? {
+                dirtyness = Some(b.get_float()?);
+            }
+            if bits.has_flags(4)? {
+                blood = Some(b.get_float()?);
+            }
+            if bits.has_flags(8)? {
+                wetness = Some(b.get_float()?);
+            }
+            if bits.has_flags(16)? {
+                last_wet = Some(b.get_float()?);
+            }
+            if bits.has_flags(32)? {
+                let n = i32::from(b.get()?);
+                let mut list: Vec<(i32, ClothingPatch)> = Vec::new();
+                for _ in 0..n {
+                    let part = i32::from(b.get()?);
+                    let patch = ClothingPatch::load(b)?;
+                    if let Some(slot) = list.iter_mut().find(|(k, _)| *k == part) {
+                        slot.1 = patch;
+                    } else {
+                        list.push((part, patch));
+                    }
+                }
+                patches = Some(list);
+            }
+            if let Kind::Clothing(c) = &mut self.items[id].kind {
+                if let Some(s) = sprite {
+                    c.sprite_name = Some(s);
+                }
+                if let Some(v) = dirtyness {
+                    c.dirtyness = v;
+                }
+                if let Some(v) = blood {
+                    c.blood_level = v;
+                }
+                if let Some(v) = wetness {
+                    c.wetness = v;
+                }
+                if let Some(v) = last_wet {
+                    c.last_wetness_update = v;
+                }
+                if let Some(p) = patches {
+                    c.patches = Some(p);
+                }
+            }
+        }
+        let script = self.scripts.item(self.items[id].script);
+        let mut tmp = self.items[id].clone();
+        self.synch_with_visual(&mut tmp, script)?;
+        if let Kind::Clothing(c) = &mut tmp.kind {
+            c.last_wetness_update = self.game_time.get_world_age_hours() as f32;
+        }
         self.items[id] = tmp;
         Ok(())
     }
