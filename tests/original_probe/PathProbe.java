@@ -148,19 +148,18 @@ public class PathProbe {
             PolygonalMap2.instance.init(IsoWorld.instance.getMetaGrid());
             pmInit = true;
         }
-        int before = loaded.size();
         ignore = true;
         loadChunks(cell, cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
         ignore = false;
-        for (int i = before; i < loaded.size(); i++) PolygonalMap2.instance.addChunkToWorld(loaded.get(i));
+        for (; javaAdded < loaded.size(); javaAdded++) PolygonalMap2.instance.addChunkToWorld(loaded.get(javaAdded));
         waitPm();
     }
 
-    // native mode (PathfindNative.useNativeCode = true, libPZPathFind): the chunks loaded since `from` are added to the native
+    // native mode (PathfindNative.useNativeCode = true, libPZPathFind): any chunks not yet added are added to the native
     // world and its thread is waited for, as PathExplore did (the Java world above only enumerates the walkable squares)
-    static void nativeWorld(int from) throws Exception {
+    static void nativeWorld() throws Exception {
         zombie.pathfind.nativeCode.PathfindNative.useNativeCode = true;
-        for (int i = from; i < loaded.size(); i++) zombie.pathfind.nativeCode.PathfindNative.instance.addChunkToWorld(loaded.get(i));
+        for (; nativeAdded < loaded.size(); nativeAdded++) zombie.pathfind.nativeCode.PathfindNative.instance.addChunkToWorld(loaded.get(nativeAdded));
         Object th = zombie.pathfind.nativeCode.PathfindNativeThread.instance;
         long t0 = System.currentTimeMillis();
         while (!((java.util.Collection<?>) g(th, "chunkTaskQueue")).isEmpty() && System.currentTimeMillis() - t0 < 120000) Thread.sleep(50);
@@ -169,6 +168,8 @@ public class PathProbe {
 
     static boolean pmInit = false;
     static boolean ignore = false;
+    static int javaAdded = 0;
+    static int nativeAdded = 0;
 
     // wait for the PolyPathThread to drain its queues and finish the rebuild after the last task
     static void waitPm() throws Exception {
@@ -301,9 +302,8 @@ public class PathProbe {
         String kind = p[7];
         boolean onSquares = p.length > 8 && p[8].equals("sq");
         boolean nat = p.length > 8 && p[p.length - 1].equals("native");
-        int before = loaded.size();
         javaWorld(cell, cx1, cy1, cx2, cy2);
-        if (nat) nativeWorld(before);
+        if (nat) nativeWorld();
         ArrayList<int[]> walk = new ArrayList<>();
         if (onSquares) {
             for (int wy = cy1; wy <= cy2; wy++) {
@@ -397,9 +397,8 @@ public class PathProbe {
         String kind = p[5];
         boolean nat = p.length > 7 && p[6].equals("native");
         String list = p[p.length - 1];
-        int before = loaded.size();
         javaWorld(cell, cx1, cy1, cx2, cy2);
-        if (nat) nativeWorld(before);
+        if (nat) nativeWorld();
         zombie.ai.astar.Mover mover;
         zombie.iso.IsoMovingObject.setIDCount(0);
         if (kind.equals("player")) {

@@ -264,7 +264,8 @@ impl NativeQueue {
 
 /// libPZPathFind `AStar::search(ISearchNode&, IGoalNode&)`: Detour's node queue, the open and closed flags of the
 /// node, a closed node reopened when its new `total` is smaller, no closed set, and the heap key `total` =
-/// `(float)(floor((h + g) * 1000 + 0.5) / 1000)`, and `h` added once more to the `g` of a successor in the goal.
+/// `(float)(floor((h + g) * 1000 + 0.5) / 1000)`. `GoalNode::isChildOf` returns false in `libPZPathFind`, so `h` is
+/// not added a second time to `new_g`.
 /// `max_steps` negative is unlimited (the native `VGAStar` and `HLAStar` start with -1).
 pub fn search_native<G: AStarNodes>(
     g: &mut G,
@@ -298,11 +299,8 @@ pub fn search_native<G: AStarNodes>(
             }
             nodes.ensure(successor);
             let old_flags = nodes.flags[successor];
-            let mut new_g = g.g(current) + g.c(current, successor);
+            let new_g = g.g(current) + g.c(current, successor);
             let h = g.h(successor);
-            if g.in_goal(successor) {
-                new_g += g.h(successor);
-            }
             // arm64: `fmadd((h + g), 1000, 0.5)` fuses the multiply and the add into one rounding
             let f = ((h + new_g).mul_add(1000.0, 0.5).floor() / 1000.0) as f32;
             // `(!open || f < total) && (!closed || f < total)`
