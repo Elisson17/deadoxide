@@ -136,16 +136,40 @@ fn rotation_matrix(order: i32, rotation: Vec3) -> Mat4 {
     let eps = EPSILON;
     let mut is_id = [true; 3];
     let mut temp = [Mat4::default(); 3];
+    // The original x86-64 FBXConverter::GetRotationMatrix invokes sincosf
+    // on the single-precision radians, not double-precision sin/cos rounded
+    // back to float. The native libm results can differ by one ULP.
     if rotation.z.abs() > eps {
-        temp[2] = Mat4::rotation_z(deg_to_rad(rotation.z));
+        let (s, c) = deg_to_rad(rotation.z).sin_cos();
+        temp[2] = Mat4 {
+            a1: c,
+            b2: c,
+            a2: -s,
+            b1: s,
+            ..Mat4::default()
+        };
         is_id[2] = false;
     }
     if rotation.y.abs() > eps {
-        temp[1] = Mat4::rotation_y(deg_to_rad(rotation.y));
+        let (s, c) = deg_to_rad(rotation.y).sin_cos();
+        temp[1] = Mat4 {
+            a1: c,
+            c3: c,
+            c1: -s,
+            a3: s,
+            ..Mat4::default()
+        };
         is_id[1] = false;
     }
     if rotation.x.abs() > eps {
-        temp[0] = Mat4::rotation_x(deg_to_rad(rotation.x));
+        let (s, c) = deg_to_rad(rotation.x).sin_cos();
+        temp[0] = Mat4 {
+            b2: c,
+            c3: c,
+            b3: -s,
+            c2: s,
+            ..Mat4::default()
+        };
         is_id[0] = false;
     }
     // rotation order is inverted since the matrices are left-multiplied
