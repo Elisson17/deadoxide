@@ -125,3 +125,17 @@ actual break replacement hooks, general clothing damage, full melee
 families and special combat states remain incomplete. The historical
 48/104 engineering index is not a new coverage audit or a percentage of
 complete game parity.
+
+### Detachable semiautomatic firearms (2026-12-03)
+
+The stock original handgun and Single long-gun families listed in
+PLAYER_ROADMAP.md now share script-validated native ammunition, magazine,
+chamber, condition, animation contacts, effective range and direct
+same-level native actor targeting. The original Java v249 fixture and
+Rust comparison match 22 fresh/reopened frames across six weapons and
+five magazines. This is not full ranged combat: penetration/spread,
+world impacts, attachments, automatic fire, integral magazines, manual
+cycling, full audio/physics and exact RNG/order remain incomplete.
+Melee replacement hooks, clothing damage, special player/zombie combat
+states and lifecycle persistence remain open. No new engineering index
+or full-game completion percentage is asserted.

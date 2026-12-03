@@ -61,6 +61,9 @@ fn inventory_section(w: &World<'_>, player: &PlayerData, expanded:bool) -> Resul
         // classes can legitimately be outside its supported factory subset.
         let ring = is_key_ring_script(w.scripts.item(script));
         let key = matches!(w.script_class(script), Ok(ItemType::Key));
+        // Includes only the bounded stock melee and detachable-magazine
+        // semiautomatic classes. Exact codec validation below rejects opaque
+        // attachments, changed stat fields and non-stock fire modes.
         let stock_weapon=expanded&&is_native_stock_weapon(full)&&matches!(w.script_class(script),Ok(ItemType::Weapon));
         let ordinary = expanded && (matches!(w.script_class(script),Ok(ItemType::Normal|ItemType::Literature|ItemType::Food))
             || (full=="Base.BlowTorch" && matches!(w.script_class(script),Ok(ItemType::Drainable)))
@@ -842,6 +845,43 @@ mod tests {
         w.container_save(root, &mut b).expect("native inventory");
         PlayerData { sql_id:1, name:Some("Test Player".into()), x:100., y:200., z:0.,
             world_version:249, is_dead:false, data:b.bytes().to_vec() }
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 scripts"]
+    fn installed_detachable_semiauto_saved_player_inventory() {
+        use zomboid_engine::zombie::{characters::player_firearm,inventory::runtime::item::DETACHABLE_SEMIAUTO_TYPES};
+        let path=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let manager=ScriptManager::load(&path).unwrap();let scripts=Scripts::new(&manager);
+        let mut original=World::new(&scripts,SandboxOptions::default(),1.,17);let src=original.new_container("none",50);
+        let mut expected=Vec::new();
+        for (i,ty) in DETACHABLE_SEMIAUTO_TYPES.iter().enumerate(){
+            let gun=original.add_item_type(src,ty).unwrap().unwrap();
+            original.items[gun].id=9200+i as i32;
+            let state=original.items[gun].firearm.as_mut().unwrap();
+            state.contains_clip=true;state.round_chambered=true;state.jammed=i%2==0;
+            original.items[gun].current_ammo_count=2;
+            let magazine=player_firearm::state(&original,gun).unwrap().magazine_type;
+            let mag=original.add_item_type(src,&magazine).unwrap().unwrap();
+            original.items[mag].id=9300+i as i32;original.items[mag].current_ammo_count=3;
+            expected.push((original.items[gun].id,player_firearm::state(&original,gun).unwrap(),original.items[mag].id,magazine));
+        }
+        let player=row(&original,src);
+        let mut live=World::new(&scripts,SandboxOptions::default(),1.,99);let root=live.new_container("none",50);
+        assert_eq!(import_saved_player_inventory(&mut live,root,&player).unwrap(),12);
+        for (id,state,mag_id,mag_type) in &expected{
+            let gun=live.items.iter().position(|i|i.id==*id).unwrap();
+            assert_eq!(&player_firearm::state(&live,gun).unwrap(),state);assert_eq!(live.items[gun].current_ammo_count,2);
+            live.items[gun].current_ammo_count=1;
+            let mag=live.items.iter().find(|i|i.id==*mag_id).unwrap();assert_eq!(&mag.full_type,mag_type);assert_eq!(mag.current_ammo_count,3);
+        }
+        let rewritten=export_mutated_inventory_section(&live,root,&player).unwrap();
+        let mut reloaded=World::new(&scripts,SandboxOptions::default(),1.,99);let dst=reloaded.new_container("none",50);
+        assert_eq!(import_selected(&mut reloaded,dst,&player,&rewritten,true).unwrap(),12);
+        for (id,state,_,_) in expected{
+            let gun=reloaded.items.iter().position(|i|i.id==id).unwrap();
+            assert_eq!(player_firearm::state(&reloaded,gun).unwrap(),state);assert_eq!(reloaded.items[gun].current_ammo_count,1);
+        }
     }
 
     // Measured by the original 42.21 KeyInventoryProbe with Rand seed 17.

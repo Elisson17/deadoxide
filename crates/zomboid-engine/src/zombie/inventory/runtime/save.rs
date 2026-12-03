@@ -42,6 +42,9 @@ impl World<'_> {
         w: &mut ByteBufferWriter,
         id_value: i32,
     ) -> Result<(), String> {
+        if super::item::is_detachable_magazine(&self.items[id].full_type) {
+            crate::zombie::characters::player_firearm::magazine(self,id)?;
+        }
         self.save_base(id, w, id_value)?;
         match &self.items[id].kind {
             Kind::Food(_) => self.save_food(id, w),
@@ -620,11 +623,11 @@ impl World<'_> {
         };
         let Some(id)=created else{return if strict_keys{Err("unknown saved key registry ID".into())}else{Ok(None)};};
         let exact_frame=strict_keys||super::item::is_native_stock_weapon(&self.items[id].full_type)
-            ||self.items[id].full_type=="Base.9mmClip";
+            ||super::item::is_detachable_magazine(&self.items[id].full_type);
         match self.load_item_fields(id,&mut frame,world_version,depth,strict_keys){
             Ok(()) if !exact_frame||frame.remaining()==0=>Ok(Some(id)),
             Ok(())=>Err("saved key frame length mismatch".into()),
-            Err(e) if strict_keys||e.starts_with("not ported")=>Err(e),
+            Err(e) if exact_frame||e.starts_with("not ported")=>Err(e),
             Err(_)=>Ok(None),
         }
     }
@@ -639,6 +642,9 @@ impl World<'_> {
         strict_keys:bool,
     ) -> Result<(), String> {
         self.load_base(id, b, world_version)?;
+        if super::item::is_detachable_magazine(&self.items[id].full_type) {
+            crate::zombie::characters::player_firearm::magazine(self,id)?;
+        }
         match self.items[id].kind {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
@@ -668,7 +674,7 @@ impl World<'_> {
         }
     }
 
-    /// HandWeapon.save for the admitted stock melee weapons and attachment-free Pistol.
+    /// HandWeapon.save for admitted stock melee and attachment-free semiautomatic weapons.
     /// The three firearm booleans are stored in the original integer header.
     fn save_stock_hand_weapon(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
         use crate::zombie::inventory::item_picker_roll::{script_complex,script_float,script_int,script_str};
@@ -678,12 +684,14 @@ impl World<'_> {
             Some(list)=>(0..crate::java::split_char(list,';').len() as i32).contains(&it.model_index),
             None=>it.model_index==-1,
         };
+        let is_firearm=super::item::is_detachable_semiauto(&it.full_type);
+        let fire_mode=script_str(script,"fireMode");
         if !super::item::is_native_stock_weapon(&it.full_type)
-            ||(it.full_type!="Base.Pistol"&&it.current_ammo_count!=0)||!valid_model
-            ||script_str(script,"fireMode").is_some(){
+            ||(!is_firearm&&(it.current_ammo_count!=0||fire_mode.is_some()))||!valid_model
+            ||!matches!(fire_mode,None|Some("Single")){
             return Err(unported("modified or unsupported window tool weapon"));
         }
-        let firearm=if it.full_type=="Base.Pistol" {
+        let firearm=if is_firearm {
             Some(crate::zombie::characters::player_firearm::state(self,id)?)
         } else { None };
         let mut bits=BitHeaderWrite::alloc_write(HeaderSize::Integer,w);
@@ -703,6 +711,7 @@ impl World<'_> {
         }
         let angle=script_float(script,"minAngle");
         if angle!=0.5{bits.add_flags(512);w.put_float(angle);}
+        if let Some(mode)=fire_mode {bits.add_flags(2048);write_string(w,Some(mode));}
         let cyclic=script_float(script,"cyclicRateMultiplier");
         if cyclic>0.0{bits.add_flags(4096);w.put_float(cyclic);}
         let explosion=script_int(script,"explosionTimer");
@@ -1523,6 +1532,47 @@ mod combat_wear_fixture {
     use crate::zombie::sandbox_options::SandboxOptions;
     use crate::zombie::scripting::script_manager::ScriptManager;
     use crate::zombie::world::dictionary_data::DictionaryData;
+
+    #[test]
+    #[ignore = "requires PZ_ROOT and original SemiautoFrameFixtureProbe output"]
+    fn original_detachable_semiauto_item_frames() {
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let fixture=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-semiauto-frames/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(fixture.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let mut world=World::new(&scripts,SandboxOptions::default(),1.,7);
+        let guns=[("Pistol",15,false),("Pistol2",7,false),("Pistol3",8,false),("AssaultRifle2",20,true),("JS14_Rifle",20,true),("TrapperCarbine",7,true)];
+        let clips=[("9mmClip",15),("45Clip",7),("44Clip",8),("M14Clip",20),("JS14_Clip",20)];
+        for (ty,capacity,weapon,single,id_value) in guns.into_iter().enumerate().map(|(i,(ty,cap,single))|(ty,cap,true,single,9400+i as i32))
+            .chain(clips.into_iter().enumerate().map(|(i,(ty,cap))|(ty,cap,false,false,9500+i as i32))) {
+            let raw=std::fs::read(fixture.join(format!("semiauto_{ty}.bin"))).unwrap();
+            let canonical=std::fs::read(fixture.join(format!("semiauto_{ty}_resaved.bin"))).unwrap();
+            if weapon {
+                let bits=u32::from_be_bytes(raw[25..29].try_into().unwrap());
+                assert_eq!(bits&0x380000,0x380000,"{ty} native clip/chamber/jam flags");
+                assert_eq!(bits&2048!=0,single,"{ty} native Single flag");
+            }
+            let mut input=ByteBuffer::wrap(&raw);
+            let id=world.load_item_depth(&mut input,249,0,true).unwrap().unwrap();
+            assert_eq!(input.remaining(),0,"{ty} complete original frame");
+            let it=&world.items[id];assert_eq!(it.id,id_value);assert_eq!(it.max_ammo,capacity);
+            assert_eq!(it.current_ammo_count,if weapon{4}else{5});
+            if weapon {
+                assert_eq!(it.condition,6);
+                let gun=it.firearm.as_ref().unwrap();assert!(gun.contains_clip&&gun.round_chambered&&gun.jammed);
+            }else{assert!(it.firearm.is_none());}
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(id,&mut output).unwrap();
+            assert_eq!(output.bytes(),canonical,"{ty} Java load/save bytes");
+            let fresh=world.create_item(&format!("Base.{ty}")).unwrap().unwrap();
+            let item=&mut world.items[fresh];item.id=id_value;item.current_ammo_count=if weapon{4}else{5};
+            if weapon {
+                item.set_condition_no_sound(6);let gun=item.firearm.as_mut().unwrap();
+                gun.contains_clip=true;gun.round_chambered=true;gun.jammed=true;
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(fresh,&mut output).unwrap();
+            assert_eq!(output.bytes(),raw,"{ty} fresh Java bytes");
+        }
+    }
 
     #[test]
     #[ignore = "requires PZ_ROOT and original CombatWearFixtureProbe output"]

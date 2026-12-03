@@ -655,3 +655,71 @@ jaw stab and related combat/AI states. A declared OnBreak hook no longer
 rejects ordinary wear; an actual unsupported break transition is still
 rejected. Same-level conservative LOS is not a complete projectile/world
 collision port. No new global percentage or complete-combat claim.
+
+### Native detachable semiautomatic firearm families (2026-12-03)
+
+The attachment-free detachable-magazine slice now admits the following
+installed stock script families, with validated cross-script ammunition,
+magazine GunType, capacity, chamber and automatic-feed facts:
+
+| Weapon | Magazine | Loose round | Capacity | Animation family |
+| --- | --- | --- | ---: | --- |
+| Base.Pistol | Base.9mmClip | Base.Bullets9mm | 15 | handgun |
+| Base.Pistol2 | Base.45Clip | Base.Bullets45 | 7 | handgun |
+| Base.Pistol3 | Base.44Clip | Base.Bullets44 | 8 | handgun |
+| Base.AssaultRifle2 | Base.M14Clip | Base.308Bullets | 20 | firearm / Single / boltaction |
+| Base.JS14_Rifle | Base.JS14_Clip | Base.556Bullets | 20 | firearm / Single / boltaction |
+| Base.TrapperCarbine | Base.45Clip | Base.Bullets45 | 7 | firearm / Single / boltaction |
+
+Original animation contacts govern reload, rack, single shot and dry fire.
+Long guns require the actual both-hand equipment graph. The desktop
+chooses the appropriate root-inventory magazine and loose round, with
+first-in-list tie selection as in ItemContainer.getBestOf. Effective range
+includes the original Aiming perk range modifier; actual animated weapon
+muzzles and body colliders remain the basis of direct hits. Trait IDs for
+AllThumbs, ShortSighted and EagleEyed now use the original resource names.
+
+The original CombatManager condition-loss gate and non-maintenance
+damageCheck roll are connected to processed firearm hits. An actual
+condition-zero stock firearm remains in inventory and its hand references
+clear after the attack. Ordinary dry-click animations do not emit the
+AttackCollisionCheck event; a direct miss without processed contact does
+not request condition loss. Actual world-object hit wear remains dependent
+on world-impact support. The original scripts contain no OnBreak hook
+for these six guns; the separate melee decomposition hooks remain unported.
+
+Native v249 save admission validates supported magazine counts and
+serializes the original Single fire-mode bit for the long guns, rejecting
+unadmitted mutable weapon/attachment fields and malformed admitted frames.
+The installed original Java SemiautoFrameFixtureProbe generates fresh and
+reopened frames for all six guns and five magazines. The Rust differential
+matches all 22 frames byte for byte, retaining original IDs, clip,
+chamber, jam, count and condition. The installed native player inventory
+test also passes.
+
+The admitted firing path still uses one direct body-collider target at
+the same resident level with clear LOS/open doors. AssaultRifle2 and
+JS14_Rifle have original PiercingBullets flags, but multi-target
+penetration is NOT implemented. Automatic/select-fire AssaultRifle,
+revolvers, internal magazines, manual cycling, dispersion, world impacts,
+complete ranged RNG, attachments, ragdoll physics, audio, arbitrary nested
+inventory actions and the remaining special melee/player/zombie states
+are not complete. No new global percentage of original parity is claimed.
+
+Final test-profile validation: 245 engine and 51 client ordinary tests
+passed; the installed animation/family tests, six-family roundtrip and
+condition-roll test, Java frame differential and native player inventory
+test passed. Four desktop integration tests exercise all six families
+against installed map assets: reload/rack/three shots/dry fire, actual
+body-collider hits and subsequent actor ticks. The condition-zero attack
+exit fixture verifies clearing both hand references while retaining the
+original broken item ID and inventory container. The clothed native
+zombie hammer/stomp regression also passed. The condition-roll and
+attack-exit checks are separate fixtures, not a full Java combat RNG
+or end-to-end stochastic break differential.
+
+The optimized release build succeeded. Its installed-map melee trace
+passed standing hammer/crowbar strikes, repeated knockdown/death,
+hunting knife/meat cleaver/machete strikes, native clothed zombie
+and floor stomp. This is an executable headless regression, not a
+manual graphical playtest.

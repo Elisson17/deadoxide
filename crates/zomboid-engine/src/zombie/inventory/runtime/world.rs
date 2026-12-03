@@ -245,6 +245,12 @@ impl<'a> World<'a> {
             Some(self.clean_clothing_asset(script)?)
         } else { None };
         let mut item = LiveItem::instance(si, script, class)?;
+        if item.firearm.is_some() {
+            crate::zombie::characters::player_firearm::validate_family(self,&item)?;
+        }
+        if super::item::is_detachable_magazine(&item.full_type) {
+            crate::zombie::characters::player_firearm::validate_magazine(self,&item)?;
+        }
         match &mut item.kind {
             Kind::Key{key_id,padlock:true,..}=>*key_id=self.rand.next(10_000_000),
             Kind::KeyRing{container,..}|Kind::Bag{container,..}=>{

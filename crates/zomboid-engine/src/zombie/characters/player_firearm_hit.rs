@@ -4,25 +4,57 @@
 use crate::zombie::{scripting::item::{Item,Value},core::random::rand_abstract::RandAbstract};
 use crate::java::JavaRandom;
 
+/// Admitted original detachable-magazine, single-projectile animation families.
+/// Automatic fire, rack-after-shot, internal magazines and spread remain separate.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DetachableFirearmFamily { Handgun, RifleSingle }
+impl DetachableFirearmFamily {
+    pub fn from_item(item:&Item)->Result<Self,String>{
+        let string=|key:&str| match item.get(key){Some(Value::Str(Some(v)))=>v.as_str(),_=>""};
+        let flag=|key:&str|matches!(item.get(key),Some(Value::Bool(true)));
+        if !item.enabled || !flag("isAimedFirearm") || !flag("ranged")
+            || flag("rackAfterShoot") || flag("rangeFalloff") || string("magazineType").is_empty()
+            || !matches!(item.get("projectileCount"),Some(Value::I32(1))){
+            return Err("not ported: detachable firearm hit script".into());
+        }
+        match (item.full_name().as_str(),string("weaponReloadType"),string("fireMode"),flag("twoHandWeapon")){
+            ("Base.Pistol"|"Base.Pistol2"|"Base.Pistol3","handgun","",false)=>Ok(Self::Handgun),
+            ("Base.AssaultRifle2"|"Base.JS14_Rifle"|"Base.TrapperCarbine","boltaction","Single",true)=>Ok(Self::RifleSingle),
+            _=>Err("not ported: firearm family or fire mode".into()),
+        }
+    }
+    pub fn weapon(self)->&'static str{match self{Self::Handgun=>"handgun",Self::RifleSingle=>"firearm"}}
+    pub fn reload_type(self)->&'static str{match self{Self::Handgun=>"handgun",Self::RifleSingle=>"boltaction"}}
+    pub fn fire_mode(self)->&'static str{match self{Self::Handgun=>"",Self::RifleSingle=>"Single"}}
+}
+
 #[derive(Clone,Copy,Debug)]
-pub struct PistolShot {
+pub struct FirearmShot {
     pub min_damage:f32,pub max_damage:f32,pub max_range:f32,
     pub min_sight:f32,pub max_sight:f32,pub hit_chance:f32,pub aiming_hit:f32,
     pub critical:f32,pub aiming_critical:f32,pub aiming_time:f32,pub recoil:f32,
+    pub aiming_range:f32,pub family:DetachableFirearmFamily,
+    /// Script fact only; callers must not assume multi-target penetration is implemented.
+    pub piercing_bullets:bool,
 }
-impl PistolShot {
+/// Backward-compatible name for callers of the original pistol slice.
+pub type PistolShot=FirearmShot;
+impl FirearmShot {
     pub fn from_item(item:&Item)->Result<Self,String>{
-        if item.full_name()!="Base.Pistol"||!item.enabled||!matches!(item.get("isAimedFirearm"),Some(Value::Bool(true)))
-            ||!matches!(item.get("ranged"),Some(Value::Bool(true))){
-            return Err("not ported: firearm hit script".into());
-        }
+        let family=DetachableFirearmFamily::from_item(item)?;
         let f=|key:&str|match item.get(key){
             Some(Value::F32(v)) if v.is_finite()=>Ok(*v),
-            Some(Value::I32(v))=>Ok(*v as f32),_=>Err(format!("invalid pistol script {key}")),
+            Some(Value::I32(v))=>Ok(*v as f32),_=>Err(format!("invalid firearm script {key}")),
         };
         Ok(Self{min_damage:f("minDamage")?,max_damage:f("maxDamage")?,max_range:f("maxRange")?,
             min_sight:f("minSightRange")?,max_sight:f("maxSightRange")?,hit_chance:f("hitChance")?,aiming_hit:f("aimingPerkHitChanceModifier")?,
-            critical:f("criticalChance")?,aiming_critical:f("aimingPerkCritModifier")?,aiming_time:f("aimingTime")?,recoil:f("recoilDelay")?})
+            critical:f("criticalChance")?,aiming_critical:f("aimingPerkCritModifier")?,aiming_time:f("aimingTime")?,recoil:f("recoilDelay")?,
+            aiming_range:f("aimingPerkRangeModifier")?,family,
+            piercing_bullets:matches!(item.get("piercingBullets"),Some(Value::Bool(true)))})
+    }
+    /// HandWeapon.getMaxRange(owner), stock weapon with no attached stat modifiers.
+    pub fn effective_range(self,aiming:i32)->f32{
+        self.max_range+self.aiming_range*(aiming as f32/2.0)
     }
     pub fn recoil_delay(self,aiming:i32,strength:i32,secondary_other:bool)->f32{
         (self.recoil*(1.0-aiming as f32/40.0)*(1.0-(-10.0+strength as f32*2.0)/40.0)
@@ -149,6 +181,37 @@ pub fn targeted_reaction<R:JavaRandom>(part:u8,direction:ShotDirection,behind:bo
 mod tests{
     use super::*;
     use crate::java::Random;
+    #[test]
+    #[ignore="requires original game scripts (PZ_ROOT)"]
+    fn real_detachable_firearm_hit_facts(){
+        use crate::zombie::scripting::script_manager::ScriptManager;
+        let path=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let manager=ScriptManager::load(&path).unwrap();
+        let script=|name:&str|manager.items.iter().find(|i|i.full_name()==name).expect("installed firearm");
+        use DetachableFirearmFamily::*;
+        for (name,family,range,recoil) in [
+            ("Base.Pistol",Handgun,15.0,12.0),
+            ("Base.Pistol2",Handgun,12.0,15.0),
+            ("Base.Pistol3",Handgun,17.0,17.0),
+            ("Base.AssaultRifle2",RifleSingle,40.0,20.0),
+            ("Base.JS14_Rifle",RifleSingle,30.0,15.0),
+            ("Base.TrapperCarbine",RifleSingle,20.0,12.0),
+        ]{
+            let shot=FirearmShot::from_item(script(name)).unwrap_or_else(|e|panic!("{name}: {e}"));
+            assert_eq!(shot.family,family,"{name}");
+            assert_eq!(shot.max_range,range);
+            assert_eq!(shot.effective_range(10),range);
+            assert_eq!(shot.recoil_delay(0,5,false),recoil);
+            assert!(shot.min_damage<=shot.max_damage);
+        }
+        for name in ["Base.AssaultRifle","Base.Revolver","Base.Shotgun","Base.HuntingRifle","Base.Rifle_CapGun"]{
+            assert!(FirearmShot::from_item(script(name)).is_err(),"{name}");
+        }
+        let mut altered=script("Base.Pistol").clone();
+        altered.do_param("AimingPerkRangeModifier","0.75").unwrap();
+        assert_eq!(FirearmShot::from_item(&altered).unwrap().effective_range(6),17.25);
+    }
+
     #[test]
     fn targeted_body_location_and_reaction(){
         let mut rng=RandAbstract::new(Random::new(42));

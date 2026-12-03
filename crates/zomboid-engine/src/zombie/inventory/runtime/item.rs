@@ -134,7 +134,18 @@ pub fn is_window_tool(name: &str) -> bool {
 
 /// HandWeapon classes whose stock native subclass fields are implemented.
 pub fn is_native_stock_weapon(name: &str) -> bool {
-    is_window_tool(name) || name == "Base.Pistol"
+    is_window_tool(name) || is_detachable_semiauto(name)
+}
+
+/// Stock v249 detachable-magazine weapons with automatic chamber feed and
+/// no selectable automatic fire mode. Mechanical parameters come from scripts.
+pub const DETACHABLE_SEMIAUTO_TYPES: [&str;6] = ["Base.Pistol", "Base.Pistol2", "Base.Pistol3",
+    "Base.AssaultRifle2", "Base.JS14_Rifle", "Base.TrapperCarbine"];
+pub fn is_detachable_semiauto(name:&str)->bool {
+    DETACHABLE_SEMIAUTO_TYPES.contains(&name)
+}
+pub fn is_detachable_magazine(name:&str)->bool {
+    matches!(name,"Base.9mmClip"|"Base.45Clip"|"Base.44Clip"|"Base.M14Clip"|"Base.JS14_Clip")
 }
 
 /// The three original integer attributes of a fresh hammer's tool head.
@@ -617,15 +628,18 @@ impl LiveItem {
         it.can_be_activated = script_bool(item, "activatedItem");
         it.ammo_item = ammo_item;
         it.max_ammo = script_int(item, "maxAmmo");
-        if it.full_type == "Base.Pistol" {
+        if is_detachable_semiauto(&it.full_type) {
+            let magazine=script_str(item,"magazineType").filter(|s|is_detachable_magazine(s));
             if item_type != ItemType::Weapon || !script_bool(item, "ranged")
-                || it.ammo_item.as_deref() != Some("Base.Bullets9mm")
-                || script_str(item, "magazineType") != Some("Base.9mmClip")
-                || it.max_ammo != 15 || !script_bool(item, "haveChamber")
-                || script_bool(item, "rackAfterShoot") || script_bool(item, "manuallyRemoveSpentRounds") {
-                return Err(unported("unsupported Pistol script"));
+                || !script_bool(item,"isAimedFirearm") || it.ammo_item.is_none()
+                || magazine.is_none() || it.max_ammo<=0 || !script_bool(item, "haveChamber")
+                || script_bool(item, "rackAfterShoot") || script_bool(item, "manuallyRemoveSpentRounds")
+                || !matches!(script_str(item,"fireMode"),None|Some("Single"))
+                || !matches!(script_complex(item,"firemodepossibilities"),None|Some("Single"))
+                || script_int(item,"projectileCount")!=1 || item.has_components() {
+                return Err(unported(format!("unsupported detachable semiautomatic script ({})",it.full_type)));
             }
-            it.firearm = Some(FirearmData { magazine_type: "Base.9mmClip".into(),
+            it.firearm = Some(FirearmData { magazine_type: magazine.unwrap().into(),
                 have_chamber: true, contains_clip: false, round_chambered: false,
                 spent_round_chambered: false, jammed: false });
         }

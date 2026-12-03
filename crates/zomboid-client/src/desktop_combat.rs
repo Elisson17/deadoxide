@@ -498,15 +498,15 @@ impl DesktopPlayer {
         }
         Ok(())
     }
-    /// Direct body-collider pistol hit with the original non-ragdoll reaction branch.
-    pub(super) fn resolve_native_pistol_hit(&mut self,scene:&Scene,zombies:&mut[Zombie],id:usize,part:u8,
+    /// Direct body-collider firearm hit with the original non-ragdoll reaction branch.
+    pub(super) fn resolve_native_firearm_hit(&mut self,scene:&Scene,zombies:&mut[Zombie],id:usize,part:u8,
         shot:zomboid_engine::zombie::characters::player_firearm_hit::PistolShot,
-        script:&zomboid_engine::zombie::scripting::item::Item,aiming_delay:f32)->Result<(),String>{
+        script:&zomboid_engine::zombie::scripting::item::Item,aiming_delay:f32)->Result<bool,String>{
         use zomboid_engine::zombie::{characters::player_firearm_hit::{self as firearm_hit,ShotFacts},
             scripting::item::Value as ItemValue,iso::weather::climate_manager::FLOAT_WIND_INTENSITY};
         let st=scene.state.as_ref().ok_or("no native firearm scene")?;
-        let Some(actor)=self.combat.actors.get(id).and_then(Option::as_ref)else{return Ok(());};
-        if actor.is_dead()||self.combat.suspended.contains(&id){return Ok(());}
+        let Some(actor)=self.combat.actors.get(id).and_then(Option::as_ref)else{return Ok(false);};
+        if actor.is_dead()||self.combat.suspended.contains(&id){return Ok(false);}
         let p=&self.controller.player;
         let pos=self.collision.position();
         let target=&actor.character.moving;
@@ -530,7 +530,7 @@ impl DesktopPlayer {
             panic:moodle(MoodleType::Panic),stress:moodle(MoodleType::Stress),drunk:moodle(MoodleType::Drunk),
             tired:moodle(MoodleType::Tired),endurance:moodle(MoodleType::Endurance),
             arms_pain:p.body_damage.body_parts.iter().take(6).map(|b|b.get_pain(severity)).sum(),
-            marksman:p.has_trait("Marksman"),short_sighted:p.has_trait("Short Sighted"),visual_aid,eagle_eyed:p.has_trait("Eagle Eyed"),
+            marksman:p.has_trait("Marksman"),short_sighted:p.has_trait("ShortSighted"),visual_aid,eagle_eyed:p.has_trait("EagleEyed"),
             moodle_multiplier:double("FirearmMoodleMultiplier")?,weather_multiplier:double("FirearmWeatherMultiplier")?,
             trait_weather_modifier:if p.has_trait("Outdoorsman"){1.0}else{1.5},
             outside:scene.player_terrain((target.x.floor() as i32,target.y.floor() as i32,target.z.floor() as i32)).is_some_and(|t|t.outside),
@@ -540,7 +540,7 @@ impl DesktopPlayer {
         let chance=shot.chance(facts);
         let hit=self.rng.next(100)<=chance.hit;
         let mode=sandbox.get_int("FirearmUseDamageChance").ok_or("missing firearm damage mode")?;
-        if !hit&&mode==1{return Ok(());}
+        if !hit&&mode==1{return Ok(false);}
         let rolled=self.rng.next_float(shot.min_damage,shot.max_damage);
         let critical=self.rng.next(100)<chance.critical;
         let defense=Self::native_target_defense(actor,&st.world.scripts,sandbox,firearm_hit::blood_part(part,&mut self.rng)?,true)?;
@@ -561,8 +561,8 @@ impl DesktopPlayer {
         marker.combat_health=Some(actor.character.health);marker.combat_prone=actor.is_prone();
         marker.combat_dead=actor.is_dead();marker.combat_reacting=true;marker.pending_move=Some([0.0,0.0]);
         if hit{Self::award_native_hit_xp(&mut self.controller.player,self.assets.inventory_sandbox(),&weapon,split,1)?;}
-        log::info!("pistol hit zombie {id}: part={part} chance={} critical={critical} health {before:.3} -> {:.3}",chance.hit,actor.character.health);
-        Ok(())
+        log::info!("firearm hit zombie {id}: part={part} chance={} critical={critical} health {before:.3} -> {:.3}",chance.hit,actor.character.health);
+        Ok(true)
     }
     fn native_target_defense(actor:&IsoZombie,scripts:&zomboid_engine::zombie::scripting::script_manager::ScriptManager,
         sandbox:&zomboid_engine::zombie::sandbox_options::SandboxOptions,part:usize,ranged:bool)->Result<f32,String>{

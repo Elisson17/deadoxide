@@ -541,6 +541,7 @@ struct AnimState {
     melee_contacts:Vec<MeleeContact>,
     firearm_request:Option<FirearmRequest>,
     firearm_aim_angle:f32,
+    firearm_mode:&'static str,
     firearm_attack:Option<FirearmAttack>,
     firearm_contacts:Vec<FirearmContact>,
     firearm_action:Option<FirearmAction>,
@@ -618,7 +619,7 @@ impl Default for AnimState {
             stomp_request:None,stomp:None,stomp_contacts:Vec::new(),
             shove:None, shove_candidate:None, shove_contacts:Vec::new(), melee_delay:0.0,
             melee_request:None,melee_attack:None,melee_contacts:Vec::new(),
-            firearm_request:None,firearm_aim_angle:0.0,firearm_attack:None,firearm_contacts:Vec::new(),
+            firearm_request:None,firearm_aim_angle:0.0,firearm_mode:"",firearm_attack:None,firearm_contacts:Vec::new(),
             firearm_action:None,firearm_action_contacts:Vec::new(),
             equipment_weapon:"", ranged_weapon:false, equipment_gloves:WallClimbGloves::None, inventory_action:None,
             ai: AiState::Idle, state_run: false, state_sprint: false,
@@ -982,6 +983,9 @@ impl AnimState {
             // WeaponType.UNARMED.getType() is the empty string.
             "weapon" => (SlotValue::String(Some(self.equipment_weapon.into())), false),
             "rangedweapon" => (SlotValue::Bool(self.ranged_weapon),false),
+            "firemode" => (SlotValue::String(Some(self.firearm_mode.into())),false),
+            // Ordinary standing rack, not the separate RackAiming graph.
+            "rackaiming" => (SlotValue::Bool(false),false),
             "rangedweaponempty" => (SlotValue::Bool(self.firearm_attack.is_some_and(|a|a.request.empty)),false),
             "singleshootspeed" => (SlotValue::Float(self.firearm_attack.map_or(1.0,|a|a.request.single_shoot_speed)),false),
             "verticalaimangle" if self.ranged_weapon => (SlotValue::Float(self.firearm_aim_angle),true),
@@ -1238,13 +1242,15 @@ impl AnimatorOwner for Owner<'_> {
                 && layer_state_name.is_some_and(|s| s.eq_ignore_ascii_case("smashwindow")) => {
                 self.state.window.as_mut().ok_or("missing smash window params")?.operating=false;
             }
-            "attackcollisioncheck" | "attackanim" | "playclicksound" | "shotdone"
+            "attackcollisioncheck" | "attackanim" | "playclicksound" | "weaponemptycheck" | "shotdone"
                 if layer_state_name.is_some_and(|s|s.eq_ignore_ascii_case("ranged")) => {
                 if let Some(a)=self.state.firearm_attack.as_mut(){
                     let param=event.parameter_value.as_deref().unwrap_or("");
                     let kind=match name.to_ascii_lowercase().as_str(){
                         "attackcollisioncheck" if param.eq_ignore_ascii_case("Shot")&&!a.request.empty=>Some(FirearmContactKind::Shot),
-                        "playclicksound" if a.request.empty=>Some(FirearmContactKind::DryFire),
+                        // FirearmEmptySingle emits both playClickSound and
+                        // WeaponEmptyCheck; inventory receives one dry contact.
+                        "playclicksound"|"weaponemptycheck" if a.request.empty=>Some(FirearmContactKind::DryFire),
                         "attackanim"=>{a.anim=param.eq_ignore_ascii_case("true");None}
                         "shotdone"=>None,
                         _=>None,
@@ -1860,7 +1866,7 @@ impl PlayerController {
                 && self.state.inventory_action.is_none() && self.state.window.is_none()
                 && self.state.fence.is_none() && self.state.rope.is_none() && self.state.wall_climb.is_none()
                 && !self.player.sneaking && !self.player.is_falling()
-                && self.state.ranged_weapon && self.state.equipment_weapon=="handgun"
+                && self.state.ranged_weapon && matches!((self.state.equipment_weapon,self.state.firearm_mode),("handgun","")|("firearm","Single"))
             {
                 if !request.single_shoot_speed.is_finite()||request.single_shoot_speed<=0.0
                     ||!request.vertical_aim_angle.is_finite()||!request.recoil_var_y.is_finite(){
@@ -2889,6 +2895,9 @@ impl PlayerController {
     pub fn set_melee_request(&mut self,request:Option<MeleeRequest>){self.state.melee_request=request;}
     /// Supply a validated local ranged attack, consumed on the next input tick.
     pub fn set_firearm_aim_angle(&mut self,angle:f32){self.state.firearm_aim_angle=angle;}
+    /// Set from the currently admitted weapon's original FireMode.
+    /// Empty string for stock handgun, Single for a detachable rifle.
+    pub fn set_firearm_mode(&mut self,mode:&'static str){self.state.firearm_mode=mode;}
     pub fn set_firearm_request(&mut self,request:Option<FirearmRequest>){self.state.firearm_request=request;}
     pub fn take_firearm_contacts(&mut self)->Vec<FirearmContact>{std::mem::take(&mut self.state.firearm_contacts)}
     pub fn firearm_active(&self)->bool{self.state.firearm_attack.is_some()}
@@ -2904,8 +2913,10 @@ impl PlayerController {
         if matches!(request.kind,FirearmActionKind::LoadBullets|FirearmActionKind::UnloadBullets){
             return Err("loose rounds require request_magazine_action".into());
         }
-        if !self.state.ranged_weapon||self.state.equipment_weapon!="handgun"||request.reload_type!="handgun"{
-            return Err("firearm action outside admitted handgun reload graph".into());
+        if !self.state.ranged_weapon||!matches!(
+            (self.state.equipment_weapon,self.state.firearm_mode,request.reload_type),
+            ("handgun","","handgun")|("firearm","Single","boltaction")){
+            return Err("firearm action outside admitted detachable reload graph".into());
         }
         self.start_firearm_action(request,0)
     }
@@ -4187,6 +4198,17 @@ mod tests {
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
     fn real_player_asset_handgun_fire_and_reload() {
+        real_detachable_firearm_graph("handgun","","handgun","Bob_AttackHandgun","Bob_IdleAimHandgun","Bob_Reload_Handgun_Load","Bob_Reload_Handgun_Rack");
+    }
+
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_single_rifle_fire_and_reload() {
+        real_detachable_firearm_graph("firearm","Single","boltaction","Bob_AttackRifle","Bob_IdleAimRifle","Bob_Reload_Rifle_Load","Bob_Reload_Bolt_Rack");
+    }
+
+    fn real_detachable_firearm_graph(weapon:&'static str,mode:&'static str,reload_type:&'static str,
+        shot_clip:&str,empty_clip:&str,load_clip:&str,rack_clip:&str) {
         let root=std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
         let fs=ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
         let assets=PlayerLocomotionAssets::load(&fs).unwrap();
@@ -4195,7 +4217,8 @@ mod tests {
         for empty in [false,true] {
             let mut rand=RandAbstract::new(Random::new(42));
             let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
-            c.state.equipment_weapon="handgun";
+            c.state.equipment_weapon=weapon;
+            c.set_firearm_mode(mode);
             c.state.ranged_weapon=true;
             let mut contacts=Vec::new();
             let mut clips=std::collections::BTreeSet::new();
@@ -4210,23 +4233,24 @@ mod tests {
                 clips.extend(c.active_firearm_animations());
                 contacts.extend(c.take_firearm_contacts());
             }
-            assert!(clips.contains(if empty{"Bob_IdleAimHandgun"}else{"Bob_AttackHandgun"}),"{clips:?}");
+            assert!(clips.contains(if empty{empty_clip}else{shot_clip}),"{clips:?}");
             assert_eq!(contacts,vec![FirearmContact{item:7,native_id:123,kind:if empty{FirearmContactKind::DryFire}else{FirearmContactKind::Shot}}]);
             assert!(!c.firearm_active());
         }
         for (kind,clip,contact) in [
-            (FirearmActionKind::InsertMagazine,"Bob_Reload_Handgun_Load",FirearmActionContactKind::InsertMagazine),
-            (FirearmActionKind::EjectMagazine,"Bob_Reload_Handgun_Load",FirearmActionContactKind::EjectMagazine),
-            (FirearmActionKind::Rack,"Bob_Reload_Handgun_Rack",FirearmActionContactKind::Rack),
+            (FirearmActionKind::InsertMagazine,load_clip,FirearmActionContactKind::InsertMagazine),
+            (FirearmActionKind::EjectMagazine,load_clip,FirearmActionContactKind::EjectMagazine),
+            (FirearmActionKind::Rack,rack_clip,FirearmActionContactKind::Rack),
         ] {
             let mut rand=RandAbstract::new(Random::new(42));
             let mut c=PlayerController::new(test_player(&mut rand),&assets).unwrap();
-            c.state.equipment_weapon="handgun";
+            c.state.equipment_weapon=weapon;
+            c.set_firearm_mode(mode);
             c.state.ranged_weapon=true;
             let mut contacts=Vec::new();
             let mut clips=std::collections::BTreeSet::new();
             for tick in 0..300 {
-                if tick==20 {c.request_firearm_action(FirearmActionRequest{item:7,native_id:123,kind,reload_type:"handgun",reload_speed:1.0}).unwrap();}
+                if tick==20 {c.request_firearm_action(FirearmActionRequest{item:7,native_id:123,kind,reload_type,reload_speed:1.0}).unwrap();}
                 let d=c.begin_tick_with_rng_and_auto_drink(LocalPlayerInput::default(),&rates,time,&mut rand,|_|Ok(())).unwrap_or_else(|e|panic!("reload begin {kind:?} tick {tick}: {e}"));
                 let m=&c.player.base.moving;
                 let (x,y,z)=(m.x+d.x,m.y+d.y,m.z);
