@@ -6,6 +6,7 @@ use super::traits::character_traits::CharacterTraits;
 use super::player_equipment::PlayerEquipment;
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::game_time::GameTime;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::floating_point_correction;
@@ -21,6 +22,8 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 pub struct PlayerInventory {
     pub root: ContainerId,
     rand: RandAbstract<Random>,
+    // OutfitRNG is thread-local in Java; keep one sequence for this persistent arena.
+    outfit_rng: OutfitRng,
     items: Vec<LiveItem>,
     containers: Vec<Container>,
     process_items: Vec<ItemId>,
@@ -49,9 +52,10 @@ impl PlayerInventory {
             only_accept_category: None,
             age_factor: 1.0,
             cooking_factor: 1.0,
+            containing_item: None,
         };
         Self {
-            root: 0, rand, items: Vec::new(), containers: vec![inventory],
+            root: 0, rand, outfit_rng: OutfitRng::default(), items: Vec::new(), containers: vec![inventory],
             process_items: Vec::new(), process_items_remove: Vec::new(),
             equipment: PlayerEquipment::default(),
             carry_weight_cache: Ok(0.0),
@@ -157,6 +161,7 @@ impl PlayerInventory {
         let mut world = World {
             scripts,
             rand: std::mem::replace(&mut self.rand, RandAbstract::new(Random::new(0))),
+            outfit_rng: std::mem::take(&mut self.outfit_rng),
             game_time: game_time.clone(),
             sandbox: sandbox.clone(),
             poisonous_berry: None,
@@ -171,6 +176,7 @@ impl PlayerInventory {
         self.equipment.reconcile(&mut world, self.root);
         self.carry_weight_cache = self.equipment.carry_weight(&world, self.root);
         self.rand = world.rand;
+        self.outfit_rng = world.outfit_rng;
         self.items = world.items;
         self.containers = world.containers;
         self.process_items = world.process_items;

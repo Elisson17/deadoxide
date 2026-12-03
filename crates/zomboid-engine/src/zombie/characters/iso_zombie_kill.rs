@@ -10,7 +10,7 @@
 //!
 //! NOT PORTED (UNKNOWN, each an `Err`): a dead zombie that no hit killed (`die()` would `Kill(getAttackedBy())`), a
 //! zombie that wears or carries items (`DoZombieInventory` makes them: the harness zombie is naked), a corpse of a
-//! crawling, burning or reanimated zombie, a weapon of the long blade category (`isKilledBySlicingWeapon` reads the
+//! burning or reanimated zombie, a weapon of the long blade category (`isKilledBySlicingWeapon` reads the
 //! wielder's attacking weapon), the radial blood splash of bare hands (`weapon == player.bareHands`: the stand-in's
 //! own bare hands are not the item a scenario makes), the blood on the corpse's `HumanVisual` (`addBlood` is not
 //! ported, so the copy is the zombie's visual as it was), `deathTime` and the corpse's save.
@@ -24,7 +24,7 @@ use crate::zombie::iso::vector2::Vector2;
 
 /// The `IsoZombieGiblets` constructor: `velX += Rand.Next(4000) / 10000.0F - 0.2F` for both axes, then the sprite is
 /// hidden when `Rand.Next(3) != 0`. Only the draws matter (the object is never updated or read).
-fn make_giblets(world: &mut ZombieWorld) {
+pub(crate) fn make_giblets(world: &mut ZombieWorld) {
     let _ = world.rand.next(4000);
     let _ = world.rand.next(4000);
     let _ = world.rand.next(3);
@@ -237,9 +237,8 @@ impl IsoZombie {
     /// copies off the dead character. Nothing in it draws a random number (`pathToLocationF` of nearby zombies is for
     /// a corpse that was not a zombie).
     fn new_dead_body(&mut self, world: &mut ZombieWorld) -> Result<Corpse, String> {
-        if self.crawling {
-            return Err("IsoDeadBody: the corpse of a crawling zombie is not ported".into());
-        }
+        // `setFallOnFront(died.isFallOnFront())`; a crawling zombie that is not reanimating falls on its front
+        let fall_on_front = self.sp.fall_on_front || (self.crawling && !self.sp.reanimate);
         let m = &self.character.moving;
         let mut moving = IsoMovingObject::at(m.x, m.y, m.z);
         moving.offset_x = m.offset_x;
@@ -269,14 +268,14 @@ impl IsoZombie {
             attached_items: Vec::new(),
             death_time: 0.0,
             reanimate_time: 0.0,
-            fall_on_front: self.sp.fall_on_front,
+            fall_on_front,
             killed_by_fall: false,
             was_skeleton: false,
             angle: self.anim_angle_radians(),
             animal_rot_stage_at_death: 0,
             rotten_texture: None,
             skel_inv_icon: None,
-            crawling: false,
+            crawling: self.crawling,
             fake_dead: false,
             ragdoll_fall: false,
             died_bone_transforms: Vec::new(),

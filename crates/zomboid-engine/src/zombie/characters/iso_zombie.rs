@@ -95,6 +95,8 @@ pub struct ZombieWorld {
     /// `Some` for the single-player game (`GameServer.server` false): the player the zombie can target and the loaded
     /// chunks. `None` is the dedicated server's world, where the zombie has no variables and no target.
     pub sp: Option<super::iso_zombie_sp::SinglePlayerWorld>,
+    /// the body of the player of `sp`, which a bite damages; `None`: no bite can be made
+    pub player_combat: Option<Box<super::iso_player_combat::PlayerCombat>>,
 }
 
 /// What `ActionGroup.getActionGroup("zombie")`, `AnimationSet.GetAnimationSet("zombie")` and the skeleton's animation
@@ -103,6 +105,9 @@ pub struct ZombieWorld {
 pub struct ZombieAnimAssets {
     pub action_group: Rc<ActionGroup>,
     pub anim_set: Rc<AnimationSet>,
+    /// `ActionGroup.getActionGroup("zombie-crawler")` and `AnimationSet.GetAnimationSet("zombie-crawler", false)`
+    pub crawler_action_group: Rc<ActionGroup>,
+    pub crawler_anim_set: Rc<AnimationSet>,
     pub clips: Rc<AnimationClips>,
     /// `AdvancedAnimator.motionScale` and `rotationScale` (`media/AnimSets/Defaults.xml`)
     pub motion_scale: f32,
@@ -275,6 +280,19 @@ pub enum ZombieState {
     HitReaction,
     /// zombie.ai.states.ZombieTurnAlerted
     TurnAlerted,
+    /// zombie.ai.states.ZombieReanimateState
+    Reanimate,
+    /// zombie.ai.states.CrawlingZombieTurnState
+    CrawlingTurn,
+    Thump,
+    /// zombie.ai.states.ClimbOverFenceState
+    ClimbFence,
+    /// zombie.ai.states.ClimbThroughWindowState
+    ClimbWindow,
+    /// zombie.ai.states.BumpedState
+    Bumped,
+    /// zombie.ai.states.ZombieEatBodyState
+    EatBody,
 }
 
 impl ZombieState {
@@ -294,6 +312,13 @@ impl ZombieState {
             ZombieState::FloorHitReaction => "ZombieHitReactionState",
             ZombieState::HitReaction => "ZombieHitReactionState",
             ZombieState::TurnAlerted => "ZombieTurnAlerted",
+            ZombieState::Reanimate => "ZombieReanimateState",
+            ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
+            ZombieState::Thump => "ThumpState",
+            ZombieState::ClimbFence => "ClimbOverFenceState",
+            ZombieState::ClimbWindow => "ClimbThroughWindowState",
+            ZombieState::Bumped => "BumpedState",
+            ZombieState::EatBody => "ZombieEatBodyState",
         }
     }
 }
@@ -387,6 +412,10 @@ pub struct SpState {
     pub floor_hit_head:i32,
     pub stagger_back: bool,
     pub become_crawler: bool,
+    /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
+    pub reanimate: bool,
+    pub can_walk: bool,
+    pub crawler_states: bool,
     pub use_physic_hit_reaction: bool,
     pub fall_on_front: bool,
     pub last_hit_part: i32,
@@ -458,6 +487,16 @@ pub struct SpState {
     pub time_since_zombie_attack: i32,
     /// IsoGameCharacter `deferredMovementEnabled` (true until a state turns it off)
     pub deferred_movement_enabled: bool,
+    /// the thump target and the thump counters
+    pub thump: super::iso_zombie_thump::ThumpFields,
+    pub climb: super::iso_zombie_climb::ClimbFields,
+    pub bump: super::iso_zombie_climb::BumpFields,
+    /// AttackState's `SKIP_TEST_DEFENCE` parameter
+    pub attack_defence_tested: bool,
+    /// `voiceChoice` (-1 until the first sound that needs one)
+    pub voice_choice: i32,
+    /// `eatBodyTarget`, `eatSpeed`, `bodyToEat`
+    pub eat: std::cell::Cell<super::iso_zombie_eat::EatFields>,
 }
 
 impl Default for SpState {
@@ -491,6 +530,9 @@ impl Default for SpState {
             floor_hit_head:0,
             stagger_back: false,
             become_crawler: false,
+            reanimate: false,
+            can_walk: true,
+            crawler_states: false,
             use_physic_hit_reaction: false,
             fall_on_front: false,
             last_hit_part: 0,
@@ -539,6 +581,12 @@ impl Default for SpState {
             render_effects: Vec::new(),
             time_since_zombie_attack: 1_000_000,
             deferred_movement_enabled: true,
+            thump: Default::default(),
+            climb: Default::default(),
+            bump: Default::default(),
+            attack_defence_tested: false,
+            voice_choice: -1,
+            eat: Default::default(),
         }
     }
 }

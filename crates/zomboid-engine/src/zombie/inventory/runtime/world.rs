@@ -1,13 +1,20 @@
 //! What item and container operations read from the rest of the game, and the arenas that hold them.
 use std::collections::HashMap;
 
+use std::path::Path;
+
 use super::container::Container;
 use super::fluid::FluidContainer;
 use super::item::{ItemId, Kind, LiveItem, ToolHead};
 use crate::java::Random;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
-use crate::zombie::core::skinnedmodel::population::{clothing_item::ClothingItem, outfit_rng::OutfitRng};
+use crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem;
+use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::util::pz_xml_util::parse_xml;
+use super::visual::Visual;
+use crate::zombie::core::skinnedmodel::population::clothing_decals::ClothingDecals;
+use crate::zombie::core::skinnedmodel::population::outfit_manager::OutfitManager;
+use crate::zombie::file_guid_table::FileGuidTable;
 use crate::zombie::game_time::GameTime;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::item_picker_roll::{
@@ -88,10 +95,48 @@ pub struct Scripts<'a> {
     registry: HashMap<String, i16>,
     /// `WorldDictionary.getItemTypeFromID`
     registry_types: HashMap<i16, String>,
+    /// `Item.getClothingItemAsset()` of every item script (by index), as `OutfitManager.loadAllClothingItems` sets it:
+    /// the clothing item the script's `ClothingItem` names, `None` where it names none or the file guid table has no
+    /// such file. An asset whose file did not parse is there too, not ready (`ClothingItem::failed`).
+    clothing: Vec<Option<ClothingItem>>,
+    /// `ClothingDecals.instance` (`None`: the original's null)
+    pub decals: Option<ClothingDecals>,
 }
 
 impl<'a> Scripts<'a> {
+    /// The scripts of `manager` with the lookups of `ScriptManager`, the world dictionary's registry ids and the clothing
+    /// assets `OutfitManager.loadAllClothingItems` attaches to them (read from the game folder `root`).
+    pub fn new_with_clothing(manager: &'a ScriptManager, root: &Path) -> Result<Self, String> {
+        let table = FileGuidTable::load_game(root)?;
+        let mut outfits = OutfitManager::init(root)?
+            .ok_or_else(|| "media/clothing/clothing.xml is missing".to_string())?;
+        // OutfitManager.loadAllClothingItems: the `replacePrimaryHand` and `replaceSecondHand` replacements keep their own
+        // assets (not modelled: an alternate model name of an item is never set here)
+        let clothing = manager
+            .items
+            .iter()
+            .map(|item| {
+                let name = script_str(item, "clothingItem").filter(|n| {
+                    !crate::zombie::util::string_utils::is_null_or_whitespace(Some(n))
+                })?;
+                let guid = table
+                    .get_guid_from_file_path(&format!("media/clothing/clothingItems/{name}.xml"))?
+                    .to_string();
+                outfits.get_clothing_item(&guid, &table, root).cloned()
+            })
+            .collect();
+        let mut s = Self::without_clothing(manager);
+        s.clothing = clothing;
+        s.decals = ClothingDecals::init(root);
+        Ok(s)
+    }
+
+    /// Script dictionary without eager visual assets; the stock accessory factory resolves its own verified XML.
     pub fn new(manager: &'a ScriptManager) -> Self {
+        Self::without_clothing(manager)
+    }
+
+    fn without_clothing(manager: &'a ScriptManager) -> Self {
         let keys: Vec<&str> = manager
             .item_parse_order
             .iter()
@@ -111,16 +156,26 @@ impl<'a> Scripts<'a> {
                 .collect(),
             registry,
             registry_types,
+            clothing: Vec::new(),
+            decals: None,
         }
     }
 
     /// zombie.world.WorldDictionary.getItemRegistryID/getItemTypeFromID: use
     /// the loaded world's IDs rather than renumbering the scripts as a new world.
     pub fn from_dictionary(manager: &'a ScriptManager, dictionary: &crate::zombie::world::dictionary_data::DictionaryData) -> Self {
-        let mut scripts = Self::new(manager);
+        let mut scripts = Self::without_clothing(manager);
         scripts.registry = dictionary.item_types.clone();
         scripts.registry_types = dictionary.items.iter().map(|(&id, info)| (id, info.full_type.clone())).collect();
         scripts
+    }
+
+    /// `Item.getClothingItemAsset()` of the script at `index` when the asset is ready (`ClothingItem.isReady()`).
+    pub fn clothing_item(&self, index: usize) -> Option<&ClothingItem> {
+        self.clothing
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|c| !c.failed)
     }
 
     /// `WorldDictionary.getItemTypeFromID` (the full type), `None` for the original's null.
@@ -156,6 +211,8 @@ pub struct World<'a> {
     pub rand: RandAbstract<Random>,
     pub game_time: GameTime,
     pub sandbox: SandboxOptions,
+    /// `OutfitRNG` of the thread the items are made on
+    pub outfit_rng: OutfitRng,
     /// `Core.getInstance().getPoisonousBerry()`: the berry (a full type) of this world that carries poison (drawn by
     /// `Core.initPoisonousBerry` when a world is made, stored in the save's `GameTime`); `None` when none is set.
     pub poisonous_berry: Option<String>,
@@ -183,6 +240,13 @@ impl<'a> World<'a> {
             rand: RandAbstract::new(Random::new(seed)),
             game_time: GameTime::default(),
             sandbox,
+            // InventoryProbe.reset: the OutfitRNG of the thread starts from the seed 0 (a game's depends on what
+            // the thread dressed before: UNKNOWN)
+            outfit_rng: {
+                let mut r = OutfitRng::default();
+                r.set_seed(0);
+                r
+            },
             poisonous_berry: None,
             poisonous_mushroom: None,
             equipped_multiplier: equipped_multiplier as f32,
@@ -241,6 +305,19 @@ impl<'a> World<'a> {
         if script_str(script, "luaCreate").is_some() {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
+        if let Some(accept) = script_str(script, "acceptItemFunction")
+            .map(crate::java::trim)
+            .filter(|name| !name.is_empty())
+        {
+            // The installed KeyRing scripts use the original Lua callback;
+            // `ItemContainer.is_item_allowed` ports its exact Key/FitsKeyRing predicate.
+            // Unrelated Lua acceptance callbacks remain unsupported, not silently ignored.
+            if !super::item::is_key_ring_script(script)
+                || accept != "AcceptItemFunction.KeyRing"
+            {
+                return Err(unported(format!("AcceptItemFunction ({})", script.full_name())));
+            }
+        }
         let clothing_asset = if class == ItemType::Clothing {
             Some(self.clean_clothing_asset(script)?)
         } else { None };
@@ -251,12 +328,19 @@ impl<'a> World<'a> {
         if super::item::is_detachable_magazine(&item.full_type) {
             crate::zombie::characters::player_firearm::validate_magazine(self,&item)?;
         }
-        match &mut item.kind {
-            Kind::Key{key_id,padlock:true,..}=>*key_id=self.rand.next(10_000_000),
-            Kind::KeyRing{container,..}|Kind::Bag{container,..}=>{
-                *container=Some(self.new_container(&script.name,crate::zombie::inventory::item_picker_roll::script_weight_capacity(script).1));
+        if let Kind::Key{key_id,padlock:true,..} = &mut item.kind {
+            *key_id = self.rand.next(10_000_000);
+        }
+        if matches!(item.kind,Kind::KeyRing{..}|Kind::Bag{..}) {
+            let (_,capacity) = crate::zombie::inventory::item_picker_roll::script_weight_capacity(script);
+            let c = self.new_container(&script.name,capacity);
+            if let Some(cat) = script_str(script,"onlyAcceptCategory") {
+                self.set_only_accept_category(c,cat);
             }
-            _=>{}
+            match &mut item.kind {
+                Kind::KeyRing{container,..}|Kind::Bag{container,..} => *container=Some(c),
+                _=>{}
+            }
         }
         if let Kind::Clothing(data) = &mut item.kind {
             // Clothing constructor: these three Rand draws occur even though
@@ -294,8 +378,11 @@ impl<'a> World<'a> {
             item.fluid = Some(FluidContainer::from_script(fluid, &mut self.rand));
         }
         // InstanceItem: `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))`, then `item.synchWithVisual()`
+        let saved_seed = self.outfit_rng.get_seed();
         let outfit_seed = self.rand.next(i32::MAX);
+        self.outfit_rng.set_seed(i64::from(outfit_seed));
         self.synch_with_visual(&mut item, script)?;
+        self.outfit_rng.set_seed(saved_seed);
         if let Kind::Clothing(data) = &mut item.kind {
             // ItemVisual.pickUninitializedValues: hue, tint, base texture,
             // texture choice, decal in that order. The admitted assets
@@ -339,6 +426,9 @@ impl<'a> World<'a> {
         }
         let id = self.items.len();
         self.items.push(item);
+        if let Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..} = self.items[id].kind {
+            self.containers[c].containing_item = Some(id);
+        }
         // `if (item instanceof Drainable) item.setCurrentUses((int)(item.getMaxUses() * useDelta))`, useDelta 1
         if matches!(self.items[id].kind, Kind::Drainable(_)) {
             let uses = (self.items[id].max_uses() as f32 * 1.0f32) as i32;
@@ -390,10 +480,11 @@ impl<'a> World<'a> {
         Ok(id)
     }
 
-    /// InventoryItem.synchWithVisual for the classes modelled here (not a HandWeapon, Clothing or InventoryContainer): a
-    /// fresh item whose script lists `StaticModelsByIndex` or `WorldStaticModelsByIndex` picks its model index (the
-    /// larger of the two lists), and the icon of that index replaces its texture. The texture is not modelled; a script
-    /// whose `IconsForTexture` is too short for the index makes the original throw, which is an `Err` here.
+    /// InventoryItem.synchWithVisual for the classes modelled here (not a HandWeapon or Clothing): a fresh item whose
+    /// script lists `StaticModelsByIndex` or `WorldStaticModelsByIndex` picks its model index (the larger of the two
+    /// lists), and the icon of that index replaces its texture; a bag takes its colour from its visual. The texture is
+    /// not modelled; a script whose `IconsForTexture` is too short for the index makes the original throw, which is an
+    /// `Err` here.
     pub(super) fn synch_with_visual(
         &mut self,
         item: &mut LiveItem,
@@ -429,7 +520,64 @@ impl<'a> World<'a> {
                 }
             }
         }
+        // In Java both kinds are InventoryContainer. Even a key ring must
+        // take this branch when its script provides a ready ClothingItem.
+        if matches!(item.kind, Kind::Bag{..}|Kind::KeyRing{..}) && self.get_visual(item)? {
+            // `if (clothingItem.allowRandomTint && !this.customColor) setColor(new Color(visu.tint.r, g, b)) else
+            // setColor(new Color(colorRed, colorGreen, colorBlue))`; the icon texture of a texture choice is not modelled
+            let ci = self.scripts.clothing_item(item.script);
+            let random_tint = ci.is_some_and(|c| c.allow_random_tint);
+            if random_tint && !item.custom_color {
+                let Some(tint) = item.visual.as_ref().and_then(|v| v.tint) else {
+                    return Err("java.lang.NullPointerException: visu.tint".to_string());
+                };
+                item.col = [tint.r, tint.g, tint.b, 1.0];
+            } else {
+                item.col = [item.color_red, item.color_green, item.color_blue, 1.0];
+            }
+        }
         Ok(())
+    }
+
+    /// `SandboxOptions.instance.noBlackClothes.getValue()`
+    fn no_black_clothes(&self) -> bool {
+        matches!(
+            self.sandbox.get("NoBlackClothes"),
+            Some(crate::zombie::sandbox_options::Value::Boolean(true))
+        )
+    }
+
+    /// InventoryItem.getVisual: whether the item has a visual. With a clothing asset that is ready (the script's: the
+    /// alternate model name of an item is never set here) a missing visual is made and its uninitialized values picked
+    /// (`OutfitRNG`), and the visual takes the asset's name and the item's alternate model name; with none the item's
+    /// visual is dropped.
+    pub(super) fn get_visual(&mut self, item: &mut LiveItem) -> Result<bool, String> {
+        let scripts = self.scripts;
+        let Some(ci) = scripts.clothing_item(item.script) else {
+            item.visual = None;
+            return Ok(false);
+        };
+        let mut v = match item.visual.take() {
+            Some(v) => v,
+            None => {
+                let mut v = Visual {
+                    full_type: item.full_type.clone(),
+                    ..Visual::default()
+                };
+                let no_black = self.no_black_clothes();
+                v.pick_uninitialized_values(
+                    ci,
+                    &mut self.outfit_rng,
+                    scripts.decals.as_ref(),
+                    no_black,
+                )?;
+                v
+            }
+        };
+        v.clothing_item_name = ci.mame.clone().unwrap_or_default();
+        v.alternate_model_name = String::new();
+        item.visual = Some(v);
+        Ok(true)
     }
 
     /// InventoryItem.setCurrentUses and the DrainableComboItem override (which updates the weight).
@@ -586,10 +734,16 @@ impl<'a> World<'a> {
         self.actual_weight(id) + self.contents_weight(id)
     }
 
-    /// InventoryItem.getEquippedWeight
+    /// InventoryItem.getEquippedWeight and the InventoryContainer override: the bag's own weight is cut by the
+    /// multiplier, its contents by the weight reduction.
     pub fn equipped_weight(&self, id: ItemId) -> f32 {
-        if let Kind::KeyRing{weight_reduction,..}|Kind::Bag{weight_reduction,..}=self.items[id].kind {
-            return self.actual_weight(id)*self.equipped_multiplier + self.contents_weight(id)*(1.0-weight_reduction as f32/100.0);
+        if let Kind::KeyRing{weight_reduction:reduction,..}|Kind::Bag{weight_reduction:reduction,..}=self.items[id].kind {
+            let mut weight_reduction = 1.0f32;
+            if reduction > 0 {
+                weight_reduction = 1.0f32 - reduction as f32 / 100.0f32;
+            }
+            return self.actual_weight(id) * self.equipped_multiplier
+                + self.contents_weight(id) * weight_reduction;
         }
         (self.actual_weight(id) + self.contents_weight(id)) * self.equipped_multiplier
     }

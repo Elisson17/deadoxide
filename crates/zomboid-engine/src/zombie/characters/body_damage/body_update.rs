@@ -25,15 +25,12 @@ fn not_ported(what: &str) -> String {
     format!("not ported: {what}")
 }
 
-/// zombie.core.random.RandInterface.AdjustForFramerate on a dedicated server: `(int)(chance * 0.33333334F)`.
-fn adjust_for_framerate(chance: i32) -> i32 {
-    (chance as f32 * 0.33333334f32) as i32
-}
-
 impl PlayerBody {
     fn wound_stage(&mut self)->WoundTick<'_,Box<dyn crate::java::JavaRandom>> {
+        // The headless body oracle uses a dedicated server; the zombie-attack
+        // oracle uses single-player with the original 60 FPS lock.
         let facts=LiveWoundFacts{
-            multiplier:self.mult_f(),thirty_fps_multiplier:self.thirty_fps(),lock_fps:30.0,
+            multiplier:self.mult_f(),thirty_fps_multiplier:self.thirty_fps(),lock_fps:60.0,
             hours_survived:self.ch.hours_survived,mortality:self.world.sandbox_int("ZombieLore.Mortality"),
             injury_severity:self.injury_severity(),resilient:self.ch.has_trait("Resilient"),
             prone_to_illness:self.ch.has_trait("ProneToIllness"),asleep:self.ch.asleep,
@@ -41,13 +38,23 @@ impl PlayerBody {
             pain_effect:self.ch.pain_effect,ongoing_stiffness:self.ch.ongoing_stiffness,
             ..Default::default()
         };
-        WoundTick{body:&mut self.body,stats:&mut self.stats,moodles:&self.moodles,rand:&mut self.world.rand,
-            facts,server:true,clothing_known:!self.ch.has_worn_clothing,god_mode:self.ch.god_mode,
+        WoundTick{bleed_blood:Some(&mut self.ch.bleed_blood),body:&mut self.body,stats:&mut self.stats,moodles:&self.moodles,rand:&mut self.world.rand,
+            facts,server:self.world.server,clothing_known:!self.ch.has_worn_clothing,god_mode:self.ch.god_mode,
             character_health:self.ch.health,force_wake_up:self.ch.force_wake_up,pain_delta:self.ch.pain_delta,bleeding_level:self.ch.bleeding_level}
     }
 
     fn lvl(&self, t: MoodleType) -> i32 {
         self.moodles.moodles[t as usize].level
+    }
+
+    /// zombie.core.random.RandInterface.AdjustForFramerate: `(int)(chance * 0.33333334F)` on a dedicated server,
+    /// else `(int)(chance * (getLockFPS() / 30.0F))` with the lock at 60.
+    fn adjust_for_framerate(&self, chance: i32) -> i32 {
+        if self.world.server {
+            (chance as f32 * 0.33333334f32) as i32
+        } else {
+            (chance as f32 * (60.0f32 / 30.0f32)) as i32
+        }
     }
 
     fn mult_f(&self) -> f32 {
@@ -965,6 +972,7 @@ pub struct LiveWoundOutcome {
     pub dead:bool,pub force_wake_up:bool,pub reduce_infection_power:f32,pub pain_effect:f32,pub bleeding_level:i8,
 }
 struct WoundTick<'a,Rng:crate::java::JavaRandom> {
+    bleed_blood:Option<&'a mut Vec<i32>>,
     body:&'a mut super::body_damage::BodyDamage,
     stats:&'a mut super::super::stats::Stats,
     moodles:&'a super::super::moodles::moodles::Moodles,
@@ -1046,7 +1054,10 @@ impl<Rng:crate::java::JavaRandom> WoundTick<'_,Rng> {
         let dbl = |c: f64| (c * f64::from(m)) as f32;
         let server=self.server;
         let factor=self.facts.lock_fps/30.0;
-        let adjusted=|chance:i32|if server{adjust_for_framerate(chance)}else{(chance as f32*factor) as i32};
+        // Rand.AdjustForFramerate: the dedicated server uses 1/3,
+        // while the client scales by LockFPS / 30. Preserve the same
+        // probability with the staged RNG borrowed by WoundTick.
+        let adjusted=|chance:i32|if server{(chance as f32*0.33333334f32) as i32}else{(chance as f32*factor) as i32};
         if p!().deep_wound_time > 0.0 && !p!().stitched {
             let mut damage = 3.125f32 * ds * m;
             if p!().bandaged {
@@ -1069,7 +1080,8 @@ impl<Rng:crate::java::JavaRandom> WoundTick<'_,Rng> {
             // Rand.NextBool(Rand.AdjustForFramerate(1000)) then IsoGameCharacter.addBlood
             if self.rand.next_bool(adjusted(1000)) {
                 // IsoGameCharacter.addBlood(part, false, false, true): the blood of the `HumanVisual` and of the worn
-                // clothing (`OutfitRNG`, not `Rand`); nothing the body simulation reads
+                // clothing (`OutfitRNG`, not `Rand`); nothing the body simulation reads, so it is noted for the owner
+                if let Some(blood)=self.bleed_blood.as_deref_mut(){blood.push(self.body.body_parts[idx].index);}
             }
         }
         if p!().have_bullet {
@@ -1610,7 +1622,7 @@ impl super::body_damage::BodyDamage {
         facts:LiveWoundFacts)->Result<LiveWoundOutcome,String>{
         if self.body_parts.len()!=body_part_type::MAX||!facts.multiplier.is_finite()||facts.multiplier<=0.0
             ||!facts.lock_fps.is_finite()||facts.lock_fps<=0.0{return Err("invalid live wound tick inputs".into());}
-        let mut stage=WoundTick{body:self,stats,moodles,rand,facts,server:false,clothing_known:true,
+        let mut stage=WoundTick{bleed_blood:None,body:self,stats,moodles,rand,facts,server:false,clothing_known:true,
             god_mode:false,character_health:1.0,force_wake_up:false,pain_delta:0.0,bleeding_level:0};
         let last_pain=stage.stats.get(CharacterStat::Pain);
         stage.update_bleeding_level();
@@ -1654,6 +1666,38 @@ mod live_wound_tests {
         assert!(rand.rand.ints.is_empty()&&rand.rand.floats.is_empty());result
     }
     fn facts()->LiveWoundFacts {LiveWoundFacts{multiplier:1.0,current_square:false,..Default::default()}}
+    #[test]
+    fn body_damage_blood_roll_uses_world_framerate() {
+        use super::super::body_sim::BodyWorld;
+        use crate::zombie::{
+            game_time::GameTime,
+            iso::weather::climate_manager::ClimateManager,
+            sandbox_options::SandboxOptions,
+            zomboid_globals::ZomboidGlobals,
+        };
+
+        for (server, bound) in [(true, 333), (false, 2000)] {
+            let mut world = BodyWorld::new(
+                GameTime::default(),
+                SandboxOptions::new(),
+                ZomboidGlobals::default(),
+                ClimateManager::default(),
+                0,
+            );
+            world.server = server;
+            // BodyPart.DamageUpdate calls Rand.NextBool(AdjustForFramerate(1000))
+            // before recording the OutfitRNG-owned visual blood event.
+            world.rand.rand = Box::new(Scripted {
+                ints: VecDeque::from([(bound, 0)]),
+                floats: VecDeque::new(),
+            });
+            let mut player = PlayerBody::new(world);
+            player.body.body_parts[5].set_bleeding_time(5.0);
+            player.damage_update(5).unwrap();
+            assert_eq!(player.ch.bleed_blood, vec![5]);
+        }
+    }
+
     #[test]
     fn unbandaged_laceration_bleeds_and_damages_other_parts(){
         let mut b=BodyDamage::new(true);let mut stats=Stats::default();

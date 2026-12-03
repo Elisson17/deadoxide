@@ -325,13 +325,21 @@ impl World<'_> {
         f.can_be_frozen && f.freezing_time > 0.0f32
     }
 
-    /// InventoryItem.getOutermostContainer: the container unless it is the floor (a container here holds no container).
+    /// InventoryItem.getOutermostContainer: `None` for no container or the floor; else the container, followed out
+    /// through the bags it is the inside of (up to one that stands on the floor or in none).
     pub fn outermost_container(&self, id: ItemId) -> Option<usize> {
         let c = self.items[id].container?;
         if self.containers[c].type_name == "floor" {
             return None;
         }
-        Some(c)
+        let mut outer = c;
+        while let Some(bag) = self.containers[outer].containing_item {
+            match self.items[bag].container {
+                Some(oc) if self.containers[oc].type_name != "floor" => outer = oc,
+                _ => break,
+            }
+        }
+        Some(outer)
     }
 
     /// Food.updateFreezing

@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 568,
+    "classesTouched": 590,
     "classes": 3432,
-    "methodsCited": 2180,
+    "methodsCited": 2277,
     "methods": 46318,
-    "methodPercent": 4.71,
+    "methodPercent": 4.92,
     "oracleCases": [
       "actioncontext",
       "adjustedpose",
@@ -148,9 +148,15 @@
       "xui",
       "zombie",
       "zombieai",
+      "zombieattack",
+      "zombieattackx",
+      "zombieclimb",
+      "zombiecrawl",
+      "zombiecrawlmove",
       "zombiehit",
       "zombiekill",
       "zombiestep",
+      "zombiethump",
       "zoneoutlines",
       "zonetriangles"
     ],

@@ -131,22 +131,52 @@ impl DesktopPlayer {
         let anim_assets=ZombieAnimAssets{
             action_group:groups.get_action_group_rc(&fs,"zombie"),
             anim_set:sets.get_animation_set_rc(&fs,"zombie",false)?,
+            crawler_action_group:groups.get_action_group_rc(&fs,"zombie-crawler"),
+            crawler_anim_set:sets.get_animation_set_rc(&fs,"zombie-crawler",false)?,
             clips:self.assets.clips.clone(),motion_scale:self.assets.motion_scale,rotation_scale:self.assets.rotation_scale,
         };
         let pos=self.collision.position();
         let mut outfit_rng=OutfitRng::default();
         outfit_rng.set_seed(0x434f4d424154);
         let sandbox=self.assets.inventory_sandbox();
+        // The live world must use the installed fence registry rather than
+        // silently treating every original fence as non-bendable.
+        let bent_fences_file=root.join("media/lua/server/Items/BentFences.lua");
+        let bent_fences_source=std::fs::read_to_string(&bent_fences_file)
+            .map_err(|e|format!("{}: {e}",bent_fences_file.display()))?;
+        let bent_fence_tiles=Rc::new(bent_fences_source.split('"').skip(1).step_by(2)
+            .map(str::to_string).collect::<std::collections::HashSet<_>>());
+        let dropped_items=Rc::new(st.world.scripts.items.iter()
+            .filter(|item|zomboid_engine::zombie::characters::iso_zombie_thump::DOOR_DROPS.contains(&item.full_name().as_str()))
+            .map(|item|(item.full_name(),zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count(item)))
+            .collect());
+        let sandbox_bool=|name:&str|match sandbox.get(name){
+            Some(Value::Boolean(value))=>Ok(*value),
+            _=>Err(format!("missing original sandbox boolean {name}")),
+        };
         self.combat.world=Some(ZombieWorld{
+            // The live player controller owns body damage; do not create a
+            // competing headless PlayerCombat instance in the zombie world.
+            player_combat:None,
             rand:RandAbstract::new(Random::new(0x434f4d424154)),
             outfit_rng,lore:Lore::from_sandbox(sandbox)?,survivors,survivor_id_count:0,multiplier:1.6,raining:false,
             anim_assets:Some(anim_assets),
             sp:Some(SinglePlayerWorld{
-                player:PlayerStandIn{x:pos.x,y:pos.y,z:pos.z,width:0.24,health:1.0,critical_hit:false},
+                player:PlayerStandIn{x:pos.x,y:pos.y,z:pos.z,width:0.24,health:1.0,critical_hit:false,dead:Default::default()},
+                bodies:Vec::new(),could_see:false,sound_disabled:false,
+                damage_assets:Default::default(),
+                clothing_degradation:sandbox.get_int("ClothingDegradation").ok_or("missing ClothingDegradation")?,
                 loaded_chunks:st.chunks.iter().map(|c|(c.wx,c.wy)).collect(),
                 alias:Rc::new(st.world.alias.clone()),sprites:Rc::new(st.world.sprites.clone()),
                 zombie_object_id:1,game_sounds:Some(Rc::new(st.world.scripts.game_sounds.clone())),
                 blood_level:sandbox.get_int("BloodLevel").ok_or("missing BloodLevel")?,corpses:Vec::new(),
+                thump:Default::default(),
+                thump_no_chasing:sandbox_bool("ZombieLore.ThumpNoChasing")?,
+                trigger_house_alarm:sandbox_bool("ZombieLore.TriggerHouseAlarm")?,
+                zombies_fence_lunge:sandbox_bool("ZombieLore.ZombiesFenceLunge")?,
+                fence_thumpers_required:sandbox.get_int("ZombieLore.FenceThumpersRequired").ok_or("missing ZombieLore.FenceThumpersRequired")?,
+                bent_fence_tiles:Some(bent_fence_tiles),
+                crowd:Vec::new(),dropped_items:Some(dropped_items),
             }),
         });
         Ok(())
@@ -156,6 +186,7 @@ impl DesktopPlayer {
             let pos=self.collision.position();
             sp.player.x=pos.x;sp.player.y=pos.y;sp.player.z=pos.z;sp.player.critical_hit=critical;
             sp.player.health=if self.controller.player.is_dead(){0.0}else{self.controller.player.base.health};
+            sp.player.dead.set(self.controller.player.is_dead());
             if let Some(st)=scene.state.as_ref(){sp.loaded_chunks=st.chunks.iter().map(|c|(c.wx,c.wy)).collect();}
         }
     }

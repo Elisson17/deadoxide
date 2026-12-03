@@ -198,6 +198,19 @@ impl PathFindBehavior2 {
         if let Some(id)=self.live_request.take(){self.live_cancelled.push(id);}
     }
 
+    /// zombie.pathfind.PathFindBehavior2.pathToLocationF(float, float, float)
+    pub fn path_to_location_f(&mut self, chr: (f32, f32, f32), x: f32, y: f32, z: f32) {
+        self.is_cancel = false;
+        self.started_moving = false;
+        self.goal = Goal::Location;
+        self.set_data(chr, x, y, z);
+    }
+
+    /// `getTargetChar() != null`: the goal is a character
+    pub fn has_target_character(&self) -> bool {
+        self.goal == Goal::Character
+    }
+
     /// zombie.pathfind.PathFindBehavior2.update(): the part before a path is found. A not-yet-running request is queued
     /// at the polygonal map (`addRequest`, not modelled: it never completes headless) and the progress becomes
     /// `notyetfound`; a pending one keeps the behaviour `Working`. `Err` for the branches that need a found path.

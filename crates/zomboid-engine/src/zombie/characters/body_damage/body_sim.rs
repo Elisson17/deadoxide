@@ -173,6 +173,8 @@ pub struct BodyWorld {
     pub climate: ClimateManager,
     /// `IsoWorld.instance.isHydroPowerOn()`
     pub hydro_power_on: bool,
+    /// `GameServer.server` (true: the body oracle's world), which `Rand.AdjustForFramerate` reads
+    pub server: bool,
     pub rand: RandAbstract<Box<dyn JavaRandom>>,
 }
 
@@ -192,6 +194,7 @@ impl BodyWorld {
             globals,
             climate,
             hydro_power_on: false,
+            server: true,
             rand: RandAbstract::new(Box::new(Random::new(seed))),
         }
     }
@@ -220,6 +223,8 @@ impl BodyWorld {
 pub struct CharCtx {
     pub is_dead: bool,
     pub god_mode: bool,
+    /// the parts whose bleeding called `addBlood(part, false, false, true)` since the owner last took them
+    pub bleed_blood: Vec<i32>,
     /// `Nutrition.update`'s `firstAction` modifier (`getBodyDamage().getThermoregulator()`-less: set by the caller)
     pub first_action_calories_modifier: Option<f32>,
     pub in_swipe_or_climb_state: bool,

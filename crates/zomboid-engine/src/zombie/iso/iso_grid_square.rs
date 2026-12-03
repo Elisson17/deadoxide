@@ -1122,10 +1122,30 @@ impl IsoGridSquare {
             || self.y < other.y && (north(other) || south(self))
     }
 
-    /// zombie.iso.IsoGridSquare.hasBlockedWindow: a window on that edge that is neither open nor smashed.
-    /// Barricades are not modelled yet.
-    fn has_blocked_window(&self, north: bool) -> bool {
-        self.objects.iter().any(|o| matches!(&o.kind, ObjectKind::IsoWindow(w) if w.north == north && !w.smashed && !w.open))
+    /// zombie.iso.IsoGridSquare.hasBlockedWindow -> IsoWindow.isBlocked: a window on that edge that is neither open
+    /// nor smashed, or that has a barricade on either side.
+    fn has_blocked_window<G: GetSquare>(&self, north: bool, g: &G) -> bool {
+        self.objects.iter().any(|o| {
+            matches!(&o.kind, ObjectKind::IsoWindow(w) if w.north == north
+                && ((!w.smashed && !w.open) || self.has_barricade_at_edge(north, g)))
+        })
+    }
+
+    /// zombie.iso.objects.IsoWindow.isBarricaded for a window on this square's north or west edge
+    fn has_barricade_at_edge<G: GetSquare>(&self, north: bool, g: &G) -> bool {
+        let on = |sq: &IsoGridSquare, dir: IsoDirections| {
+            sq.objects
+                .iter()
+                .any(|o| matches!(&o.kind, ObjectKind::IsoBarricade(b) if b.direction == dir))
+        };
+        let (own, behind, x, y) = if north {
+            (IsoDirections::N, IsoDirections::S, self.x, self.y - 1)
+        } else {
+            (IsoDirections::W, IsoDirections::E, self.x - 1, self.y)
+        };
+        on(self, own)
+            || g.get_grid_square(x, y, self.z)
+                .is_some_and(|sq| on(sq, behind))
     }
     /// zombie.iso.IsoGridSquare.hasBlockedDoor: a closed door on that edge.
     pub fn has_blocked_door(&self, north: bool) -> bool {
@@ -1138,7 +1158,7 @@ impl IsoGridSquare {
     /// zombie.iso.IsoGridSquare.isBlockedTo: wall, closed window, closed door or the top of a staircase between the squares.
     pub fn is_blocked_to<G: GetSquare>(&self, other: &IsoGridSquare, g: &G) -> bool {
         self.is_wall_to(other, g)
-            || self.is_edge_element_to(other, g, &|s, n| s.has_blocked_window(n))
+            || self.is_edge_element_to(other, g, &|s, n| s.has_blocked_window(n, g))
             || self.is_edge_element_to(other, g, &|s, n| s.has_blocked_door(n))
             || (self.x > other.x && self.has_type(T::stairsTW))
             || (self.y > other.y && self.has_type(T::stairsTN))
@@ -1759,7 +1779,7 @@ impl IsoGridSquare {
 
     /// zombie.iso.IsoGridSquare.isWindowBlockedTo
     pub fn is_window_blocked_to<G: GetSquare>(&self, other: &IsoGridSquare, g: &G) -> bool {
-        self.is_edge_element_to(other, g, &|s, ns| s.has_blocked_window(ns))
+        self.is_edge_element_to(other, g, &|s, ns| s.has_blocked_window(ns, g))
     }
 
     /// zombie.iso.IsoGridSquare.getWindow (GridSquareEdge, GetSquare): the window on that edge of this square.

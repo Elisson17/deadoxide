@@ -318,20 +318,26 @@ mod tests {
         let mut groups = ActionGroups::default();
         let mut sets = AnimationSets::default();
         let anim_assets = ZombieAnimAssets {action_group:groups.get_action_group_rc(&fs,"zombie"),
-            anim_set:sets.get_animation_set_rc(&fs,"zombie",false)?, clips:clips.clone(), motion_scale, rotation_scale};
+            anim_set:sets.get_animation_set_rc(&fs,"zombie",false)?,
+            crawler_action_group:groups.get_action_group_rc(&fs,"zombie-crawler"),
+            crawler_anim_set:sets.get_animation_set_rc(&fs,"zombie-crawler",false)?,
+            clips:clips.clone(), motion_scale, rotation_scale};
         // Same ordinary outdoor start as the independent zombieai oracle.
         let scene = zomboid_scene::scene::load_streaming(&root,None,8280.5,11670.5,2,false).map_err(|e|e.to_string())?;
         let st = scene.state.as_ref().ok_or("missing native scene")?;
         let mut outfit_rng = OutfitRng::default();
         outfit_rng.set_seed(12345);
-        let mut world = ZombieWorld {rand:RandAbstract::new(Random::new(12345)), outfit_rng,
+        let mut world = ZombieWorld {player_combat:None,rand:RandAbstract::new(Random::new(12345)), outfit_rng,
             lore:Lore{speed:2,sprinter_percentage:33,strength:2,cognition:3,door_opening_percentage:33,
                 crawl_under_vehicle:5,memory:2,sight:2,hearing:2,active_only:1},
             survivors:SurvivorFactory{female_forenames:vec!["Test".into()],male_forenames:vec!["Test".into()],surnames:vec!["Fixture".into()]},
             survivor_id_count:0,multiplier:1.6,raining:false,anim_assets:Some(anim_assets),
-            sp:Some(SinglePlayerWorld{player:PlayerStandIn{x:8282.5,y:11670.5,z:0.,width:0.24,health:1.,critical_hit:false},
+            sp:Some(SinglePlayerWorld{player:PlayerStandIn{x:8282.5,y:11670.5,z:0.,width:0.24,health:1.,critical_hit:false,dead:Default::default()},
+                bodies:Vec::new(),could_see:false,sound_disabled:false,damage_assets:Default::default(),clothing_degradation:3,
                 loaded_chunks:st.chunks.iter().map(|c|(c.wx,c.wy)).collect(),alias:Rc::new(st.world.alias.clone()),sprites:Rc::new(st.world.sprites.clone()),
-                zombie_object_id:1,game_sounds:Some(Rc::new(st.world.scripts.game_sounds.clone())),blood_level:3,corpses:Vec::new()})};
+                zombie_object_id:1,game_sounds:Some(Rc::new(st.world.scripts.game_sounds.clone())),blood_level:3,corpses:Vec::new(),
+                thump:Default::default(),thump_no_chasing:false,trigger_house_alarm:false,zombies_fence_lunge:true,
+                fence_thumpers_required:3,bent_fence_tiles:Some(Rc::new(Default::default())),crowd:Vec::new(),dropped_items:None})};
         let mut marker = Zombie::new(8280.5,11670.5,0,0.);
         let mut actor = prepare_live_actor(&mut world,st,&marker,0)?;
         actor.enable_live_pathfinding();

@@ -1,10 +1,10 @@
 //! zombie.inventory.ItemContainer: a container with no parent object (the `parent` of the original is null: no character,
-//! dead body, stove or world object, no vehicle part and no containing item), which is what the scripts' own bags and the
-//! probes' boxes are. The operations are the original's, over the arenas of `World`.
+//! dead body, stove or world object and no vehicle part), which is what a bag's own container and the probes' boxes are.
+//! A bag's container has a containing item. The operations are the original's, over the arenas of `World`.
 use super::item::{ContainerId, ItemId, Kind};
 use super::world::World;
 use crate::java;
-use crate::zombie::inventory::item_picker_roll::floating_point_correction;
+use crate::zombie::inventory::item_picker_roll::{floating_point_correction, script_float};
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 /// zombie.inventory.ItemContainer: the fields its operations here read or change.
@@ -20,6 +20,8 @@ pub struct Container {
     pub only_accept_category: Option<String>,
     pub age_factor: f32,
     pub cooking_factor: f32,
+    /// `containingItem` (also the `inventoryContainer` of a bag's container): the bag this container is the inside of
+    pub containing_item: Option<ItemId>,
 }
 
 /// What a query of `ItemContainer` matches an item against.
@@ -68,6 +70,7 @@ impl World<'_> {
             only_accept_category: None,
             age_factor: 1.0,
             cooking_factor: 1.0,
+            containing_item: None,
         };
         let id = self.containers.len();
         c.capacity = capacity;
@@ -103,14 +106,54 @@ impl World<'_> {
         t == "base:fridge" || t == "fridge"
     }
 
-    /// ItemContainer.getCapacity: no vehicle seat, no vehicle part, no containing item: `min(capacity, 100)`.
+    /// ItemContainer.getCapacity: no vehicle seat, no vehicle part: `min(capacity, 50)` inside a bag, else
+    /// `min(capacity, 100)`.
     pub fn container_capacity(&self, c: ContainerId) -> i32 {
-        self.containers[c].capacity.min(100)
+        let cont = &self.containers[c];
+        if cont.containing_item.is_some() {
+            cont.capacity.min(50)
+        } else {
+            cont.capacity.min(100)
+        }
     }
 
     /// ItemContainer.getEffectiveCapacity(null)
     pub fn effective_capacity(&self, c: ContainerId) -> i32 {
         self.container_capacity(c)
+    }
+
+    /// InventoryContainer.getMaxItemSize: the script's `MaxItemSize`.
+    pub fn bag_max_item_size(&self, bag: ItemId) -> f32 {
+        script_float(self.scripts.item(self.items[bag].script), "maxItemSize")
+    }
+
+    /// InventoryContainer.getCapacity: the container's capacity, held to `50 - actualWeight` (the field, not the
+    /// getter).
+    pub fn bag_capacity(&self, bag: ItemId) -> i32 {
+        let Kind::Bag{container:Some(c),..} = &self.items[bag].kind else {
+            return 0;
+        };
+        let capacity = self.container_capacity(*c);
+        let limit = 50.0f32 - self.items[bag].actual_weight;
+        if capacity as f32 > limit {
+            limit as i32
+        } else {
+            capacity
+        }
+    }
+
+    /// InventoryContainer.getEffectiveCapacity(null): `container.getEffectiveCapacity(null)` held to `50 - actualWeight`.
+    pub fn bag_effective_capacity(&self, bag: ItemId) -> i32 {
+        let Kind::Bag{container:Some(c),..} = &self.items[bag].kind else {
+            return 0;
+        };
+        let capacity = self.effective_capacity(*c);
+        let limit = 50.0f32 - self.items[bag].actual_weight;
+        if capacity as f32 > limit {
+            limit as i32
+        } else {
+            capacity
+        }
     }
 
     /// ItemContainer.getTemperature with no parent object: the custom temperature, else 1 (a fridge or freezer without
@@ -214,21 +257,22 @@ impl World<'_> {
     }
 
     fn would_create_container_cycle(&self,c:ContainerId,item:ItemId)->bool{
-        let (Kind::KeyRing{container:Some(inner),..}|Kind::Bag{container:Some(inner),..})=self.items[item].kind else{return false;};
+        let inner=match self.items[item].kind {Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=>c,_=>return false};
         let mut seen=std::collections::HashSet::new();
         let mut pending=vec![inner];
         while let Some(i)=pending.pop(){
             if i==c||!seen.insert(i){return true;}
             let Some(container)=self.containers.get(i)else{return true;};
             for &id in &container.items{
-                if let Some(it)=self.items.get(id){if let Kind::KeyRing{container:Some(next),..}|Kind::Bag{container:Some(next),..}=it.kind{pending.push(next);}}
+                if let Some(it)=self.items.get(id){match it.kind{Kind::KeyRing{container:Some(next),..}|Kind::Bag{container:Some(next),..}=>pending.push(next),_=>{}}}
                 else{return true;}
             }
         }
         false
     }
 
-    /// ItemContainer.hasRoomFor(null, item): a container with no parent, no containing item and no world item.
+    /// ItemContainer.hasRoomFor(null, item): a container with no parent and no world item. The `containingItem` of a bag
+    /// has no equip parent here (no character wears it), so the plain branch runs.
     pub fn has_room_for_item(&self, c: ContainerId, item: ItemId) -> bool {
         if !self.is_item_allowed(c, item) {
             return false;
@@ -237,8 +281,16 @@ impl World<'_> {
     }
 
     /// ItemContainer.hasRoomFor(null, weightVal) = `hasRoomFor(null, weightVal, weightVal)` for a container with no
-    /// parent: `floatingPointCorrection(getCapacityWeight()) + weightVal <= getEffectiveCapacity(null)`.
+    /// parent: a bag whose script has a `MaxItemSize` refuses a heavier item, then
+    /// `floatingPointCorrection(getCapacityWeight()) + weightVal <= getEffectiveCapacity(null)` (the bag's own item is
+    /// in no vehicle part).
     pub fn has_room_for(&self, c: ContainerId, weight_val: f32) -> bool {
+        if let Some(bag) = self.containers[c].containing_item {
+            let max_item_size = self.bag_max_item_size(bag);
+            if max_item_size > 0.0 && weight_val > max_item_size {
+                return false;
+            }
+        }
         floating_point_correction(self.capacity_weight(c)) + weight_val
             <= self.effective_capacity(c) as f32
     }
@@ -327,10 +379,18 @@ impl World<'_> {
         Ok(())
     }
 
-    /// InventoryItem.OnBeforeRemoveFromContainer and the Food override (`updateAge()`).
+    /// InventoryItem.OnBeforeRemoveFromContainer, the Food override (`updateAge()`) and the InventoryContainer one (each
+    /// item inside gets the call).
     fn on_before_remove_from_container(&mut self, item: ItemId) -> Result<(), String> {
-        if matches!(self.items[item].kind, Kind::Food(_)) {
-            self.update_age(item, false)?;
+        match &self.items[item].kind {
+            Kind::Food(_) => self.update_age(item, false)?,
+            Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} => {
+                let inside = self.containers[*c].items.clone();
+                for i in inside {
+                    self.on_before_remove_from_container(i)?;
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -387,11 +447,13 @@ impl World<'_> {
         to_remove
     }
 
-    /// ItemContainer.RemoveOneOf(String, boolean insideInv): no item here is a bag, so `insideInv` finds nothing more.
+    /// ItemContainer.RemoveOneOf(String, boolean insideInv): the first item of that type (or one use of it), else (with
+    /// `insideInv`) the bag whose inside gave one up.
     pub fn remove_one_of(
         &mut self,
         c: ContainerId,
         string: &str,
+        inside_inv: bool,
     ) -> Result<Option<ItemId>, String> {
         for m in 0..self.containers[c].items.len() {
             let item = self.containers[c].items[m];
@@ -404,6 +466,18 @@ impl World<'_> {
                     self.containers[c].items.retain(|&i| i != item);
                 }
                 return Ok(Some(item));
+            }
+        }
+        if inside_inv {
+            for i in 0..self.containers[c].items.len() {
+                let item = self.containers[c].items[i];
+                let inner = match &self.items[item].kind {
+                    Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} => *c,
+                    _ => continue,
+                };
+                if self.remove_one_of(inner, string, inside_inv)?.is_some() {
+                    return Ok(Some(item));
+                }
             }
         }
         Ok(None)
@@ -500,24 +574,52 @@ impl World<'_> {
         Some(best)
     }
 
-    /// ItemContainer.findItem(String type, boolean doInv, boolean ignoreBroken) (`doInv` finds nothing more: no item here
-    /// is a bag).
+    /// ItemContainer.findItem(T itemToCompare, predicate, boolean doInv): the first item of the container that the
+    /// predicate accepts, else (with `doInv`) the first match inside the bags it holds, each searched in turn (a bag
+    /// that is held twice is searched once: `checkedBags.contains`).
+    pub fn find_item_with(
+        &self,
+        c: ContainerId,
+        accept: &dyn Fn(&World, ItemId) -> bool,
+        do_inv: bool,
+    ) -> Option<ItemId> {
+        let mut checked_bags: Vec<ItemId> = Vec::new();
+        for &i in &self.containers[c].items {
+            if accept(self, i) {
+                return Some(i);
+            }
+            if do_inv && matches!(self.items[i].kind, Kind::Bag{container:Some(_),..}|Kind::KeyRing{container:Some(_),..}) && !checked_bags.contains(&i) {
+                checked_bags.push(i);
+            }
+        }
+        for b in checked_bags {
+            if let Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} = &self.items[b].kind {
+                if let Some(found) = self.find_item_with(*c, accept, do_inv) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    /// ItemContainer.findItem(String type, boolean doInv, boolean ignoreBroken)
     pub fn find_item(
         &self,
         c: ContainerId,
         type_name: &str,
+        do_inv: bool,
         ignore_broken: bool,
     ) -> Option<ItemId> {
         if type_name.contains('/') {
             for variant in java::split_char(type_name, '/') {
-                if let Some(i) = self.find_item(c, java::trim(variant), ignore_broken) {
+                if let Some(i) = self.find_item(c, java::trim(variant), do_inv, ignore_broken) {
                     return Some(i);
                 }
             }
             None
         } else if type_name.contains("Type:") {
             if type_name.contains("Food") {
-                self.get_first(c, &Pred::Food)
+                self.find_item_with(c, &|w, i| matches!(w.items[i].kind, Kind::Food(_)), do_inv)
             } else {
                 // `Type:Weapon` and `Type:AlarmClock` match HandWeapon and AlarmClock items, which these containers
                 // do not hold in the scenarios (such an item is not modelled)
@@ -525,17 +627,24 @@ impl World<'_> {
             }
         } else {
             let t = java::trim(type_name);
-            self.containers[c]
-                .items
-                .iter()
-                .copied()
-                .find(|&i| self.compare_type(t, i) && (ignore_broken || !self.items[i].broken))
+            self.find_item_with(
+                c,
+                &|w, i| w.compare_type(t, i) && (ignore_broken || !w.items[i].broken),
+                do_inv,
+            )
         }
     }
 
     /// ItemContainer.contains(String type, boolean doInv, boolean ignoreBroken)
-    pub fn contains_type(&self, c: ContainerId, type_name: &str, ignore_broken: bool) -> bool {
-        self.find_item(c, type_name, ignore_broken).is_some()
+    pub fn contains_type(
+        &self,
+        c: ContainerId,
+        type_name: &str,
+        do_inv: bool,
+        ignore_broken: bool,
+    ) -> bool {
+        self.find_item(c, type_name, do_inv, ignore_broken)
+            .is_some()
     }
 
     /// ItemContainer.containsWithModule(String moduleType, boolean withDeltaLeft)

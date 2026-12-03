@@ -51,7 +51,7 @@ impl IsoZombie {
         if !self.is_dead() {
             self.sp.hit_reaction.clear();
         }
-        self.set_eat_body_target_null(world);
+        self.set_eat_body_target(&mut world.rand, None, false);
         self.sp.sit_against_wall = false;
         self.sp.shootable = true;
         Ok(())
@@ -139,6 +139,8 @@ mod tests {
         let assets = ZombieAnimAssets {
             action_group: groups.get_action_group_rc(&fs, "zombie"),
             anim_set: sets.get_animation_set_rc(&fs, "zombie", false)?,
+            crawler_action_group: groups.get_action_group_rc(&fs, "zombie-crawler"),
+            crawler_anim_set: sets.get_animation_set_rc(&fs, "zombie-crawler", false)?,
             clips: Rc::new(clips),
             motion_scale,
             rotation_scale,
@@ -155,6 +157,7 @@ mod tests {
         let mut outfit_rng = OutfitRng::default();
         outfit_rng.set_seed(12345);
         let mut world = ZombieWorld {
+            player_combat: None,
             rand: RandAbstract::new(Random::new(12345)),
             outfit_rng,
             lore: Lore {
@@ -186,7 +189,13 @@ mod tests {
                     width: 0.24,
                     health: 1.,
                     critical_hit: false,
+                    dead: Default::default(),
                 },
+                bodies: Vec::new(),
+                could_see: false,
+                sound_disabled: false,
+                damage_assets: Default::default(),
+                clothing_degradation: 3,
                 loaded_chunks: (1034..1037)
                     .flat_map(|x| (1457..1461).map(move |y| (x, y)))
                     .collect(),
@@ -196,6 +205,14 @@ mod tests {
                 game_sounds: Some(Rc::new(GameSounds::default())),
                 blood_level: 3,
                 corpses: Vec::new(),
+                thump: Default::default(),
+                thump_no_chasing: false,
+                trigger_house_alarm: false,
+                zombies_fence_lunge: true,
+                fence_thumpers_required: 3,
+                bent_fence_tiles: None,
+                crowd: Vec::new(),
+                dropped_items: None,
             }),
         };
         let mut actor = IsoZombie::new(&mut world)?;

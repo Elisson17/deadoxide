@@ -2,25 +2,24 @@
 //! `ZombieGetUpState`, and the animation events they and `IsoGameCharacter` handle (`FallOnFront`, `SetOnFloor`,
 //! `SetKnockedDown`, `IsAlmostUp`).
 //!
-//! NOT PORTED (UNKNOWN, each an `Err`): a dead or fake dead zombie (`die()`, the corpse), the conversion to a crawler
-//! (`setCrawler(true)`, `setReanimate`: stage 3), a reanimated-for-grapple zombie, and the previous AI states of
-//! `ZombieGetUpState` other than the ones a hit leads from. `isBeingSteppedOn` needs the bone positions of the lying
-//! zombie (`Model.boneToWorldCoords`, not ported): it is answered only while the player stand-in is too far away to
-//! stand on it.
+//! `ZombieOnGroundState.execute` also converts a zombie that is to become a crawler (`setCrawler(true)`,
+//! `setCanWalk(false)`, `setReanimate(true)`) once nobody stands on it.
+//!
+//! NOT PORTED (UNKNOWN, each an `Err`): a fake dead zombie, a reanimated-for-grapple zombie, and the previous AI states
+//! of `ZombieGetUpState` other than the ones a hit leads from.
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::SpRead;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 
-/// The farthest a point `DoCollisionBoneCheck` tests can be from the zombie's position: a bone of a lying skeleton
-/// (spine, calves, head: at most 1.3 from its root) plus the largest radius it tests (0.32) plus the wielder's reach
-/// along its forward direction (0.3). A player farther away cannot be standing on the zombie.
+/// The forward direction of the player stand-in (it faces west).
+const WIELDER_FORWARD: (f32, f32) = (-1.0, 0.0);
+
 /// The bone world positions `Model.boneToWorldCoords` gives: the headless animation player never poses its bones
 /// (`IsoGameCharacter.updateAnimPlayer` sets `updateBones = false`, so `AnimationPlayer.updateInternal` only does
 /// `updateAnimation_NonVisualOnly` and `modelTransforms` stay identity), so every bone's `m03/m13/m23` is 0 and
 /// `vectorToWorldCoords` leaves the character's own position.
-const WIELDER_FORWARD: (f32, f32) = (-1.0, 0.0);
-
+///
 /// zombie.ai.states.ZombieOnGroundState.isCharacterStandingOnOther(standing, prone): the spine (0.32), the left and right
 /// calf (0.18) and the head (0.28) are tested in turn by `DoCollisionBoneCheck`; with every bone at the prone zombie's
 /// own position they differ only in the length.
@@ -116,13 +115,6 @@ impl IsoZombie {
         Ok(is_character_standing_on_other(p, m.x, m.y))
     }
 
-    /// zombie.characters.IsoZombie.setEatBodyTarget(null, force): the overload without a speed evaluates
-    /// `Rand.Next(0.64F, 0.96F)` for its `eatSpeed` argument whatever the target is. The zombie has no eat body
-    /// target (a corpse to eat is not ported), so `target != this.eatBodyTarget` is false and nothing else changes.
-    pub(crate) fn set_eat_body_target_null(&mut self, world: &mut ZombieWorld) {
-        world.rand.next_float(0.64, 0.96);
-    }
-
     /// zombie.ai.states.ZombieFallDownState.enter
     pub(crate) fn fall_down_enter(&mut self, world: &mut ZombieWorld) {
         self.sp.block_turning = true;
@@ -131,7 +123,7 @@ impl IsoZombie {
         if !self.is_dead() {
             self.sp.hit_reaction = String::new();
         }
-        self.set_eat_body_target_null(world);
+        self.set_eat_body_target(&mut world.rand, None, false);
         // setSitAgainstWall(false): no state any ported code reads
     }
 
@@ -153,7 +145,7 @@ impl IsoZombie {
         self.sp.stagger_back = false;
         self.sp.knocked_down = false;
         self.sp.hit_reaction = String::new();
-        self.set_eat_body_target_null(world);
+        self.set_eat_body_target(&mut world.rand, None, false);
         // setSitAgainstWall(false)
         if !self.sp.become_crawler {
             // "Tutorial" game mode is not the mode: startReanimateTimer
@@ -175,10 +167,13 @@ impl IsoZombie {
         }
         if self.sp.become_crawler {
             // isBeingSteppedOn / isUnderVehicle, then setCrawler(true), setCanWalk(false), setReanimate(true)
+            // `!isBeingSteppedOn() && !isUnderVehicle()` (no vehicle exists)
             if !self.is_being_stepped_on(rd)? {
-                return Err(
-                    "ZombieOnGroundState.execute: the conversion to a crawler (setCrawler) is not ported".into(),
-                );
+                self.crawling = true;
+                self.sp.can_walk = false;
+                self.sp.reanimate = true;
+                // `!isInvulnerable()` (the zombie is not)
+                self.sp.become_crawler = false;
             }
             return Ok(());
         }

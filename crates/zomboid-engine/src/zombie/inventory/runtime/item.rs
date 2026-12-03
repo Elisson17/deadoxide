@@ -1,5 +1,6 @@
 //! zombie.inventory.InventoryItem and the item classes `Item.InstanceItem` makes of the scripts the port models:
-//! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food and Literature.
+//! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food, Literature and InventoryContainer (a bag).
+use super::visual::Visual;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem;
@@ -21,8 +22,9 @@ pub fn is_key_ring_script(item:&Item)->bool {
     item.name=="KeyRing" || ResourceLocation::of("base:keyring").is_ok_and(|tag|item.tags.contains(&tag))
 }
 
-/// Scoped original InventoryContainer scripts without custom acceptance,
-/// clothing visuals, components or transforming OnCreate behavior.
+/// Scoped original bags admitted by the fork's native player-save path.
+/// This is deliberately narrower than `ItemType::Container`: the general
+/// InventoryContainer factory must not use this save-specific allowlist.
 pub fn is_material_bag(full_type:&str)->bool {
     matches!(full_type,"Base.Plasticbag"|"Base.Garbagebag")
 }
@@ -241,8 +243,9 @@ pub enum Kind {
     /// Key's subclass fields (the base InventoryItem key_id is separate).
     Key { key_id:i32, number_of_key:i8, padlock:bool, digital_padlock:bool },
     /// Original InventoryContainer restricted to scripts marked keyring.
-    KeyRing { container:Option<ContainerId>, weight_reduction:i32 },
-    Bag { container:Option<ContainerId>, weight_reduction:i32 },
+    KeyRing { container:Option<ContainerId>, weight_reduction:i32, can_be_equipped:Option<String> },
+    /// Ordinary InventoryContainer; `canBeEquipped` is the script's original ItemBodyLocation.
+    Bag { container:Option<ContainerId>, weight_reduction:i32, can_be_equipped:Option<String> },
     /// Unequipped ordinary HandWeapon used as a window construction tool/material.
     WindowTool,
     /// Base.BrokenGlass Moveable, retaining its actual original world sprite variant.
@@ -366,6 +369,8 @@ pub struct LiveItem {
     pub world_y_rotation: f32,
     pub world_z_rotation: f32,
     pub world_scale: f32,
+    /// `visual` (an ItemVisual): made by `getVisual` for a bag or clothing item whose clothing asset is ready, or loaded
+    pub visual: Option<Visual>,
 }
 
 fn text(item: &Item, name: &str) -> Option<String> {
@@ -373,9 +378,10 @@ fn text(item: &Item, name: &str) -> Option<String> {
 }
 
 impl LiveItem {
-    /// zombie.scripting.objects.Item.InstanceItem for `item_type`s Normal, Drainable, Food and Literature: the class
-    /// constructor, the class branch's setters and the setters after it, in the original's order. Every other class
-    /// (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
+    /// zombie.scripting.objects.Item.InstanceItem for `item_type`s Normal, Drainable, Food, Literature and Container: the
+    /// class constructor, the class branch's setters and the setters after it, in the original's order. A bag's own
+    /// `ItemContainer` is made by the caller (`World::create_item`: it lives in the arena of the world). Every other
+    /// class (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
     pub fn instance(script: usize, item: &Item, item_type: ItemType) -> Result<LiveItem, String> {
         let ammo_item = match script_complex(item, "ammotype") {
             None => None,
@@ -389,7 +395,7 @@ impl LiveItem {
             item_type,
             ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature | ItemType::Key
         ) && !(item_type == ItemType::Clothing && is_clean_clothing(&item.full_name()))
-            && !(item_type == ItemType::Container && (is_key_ring_script(item)||is_material_bag(&item.full_name())))
+            && item_type != ItemType::Container
             && !(item_type == ItemType::Weapon && is_native_stock_weapon(&item.full_name()))
             && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
                 && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
@@ -405,8 +411,8 @@ impl LiveItem {
             item_type,
             kind: match item_type {
                 ItemType::Key => Kind::Key {key_id:-1,number_of_key:if script_bool(item,"padlock"){2}else{0},padlock:script_bool(item,"padlock"),digital_padlock:script_bool(item,"digitalPadlock")},
-                ItemType::Container if is_material_bag(&item.full_name()) => Kind::Bag {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100)},
-                ItemType::Container => Kind::KeyRing {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100)},
+                ItemType::Container if is_key_ring_script(item) => Kind::KeyRing {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100),can_be_equipped:script_complex(item,"canbeequipped").map(|v|crate::java::trim(v).to_string())},
+                ItemType::Container => Kind::Bag {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100),can_be_equipped:script_complex(item,"canbeequipped").map(|v|crate::java::trim(v).to_string())},
                 ItemType::Weapon => Kind::WindowTool,
                 ItemType::Moveable => Kind::BrokenGlass(0),
                 ItemType::Clothing => Kind::Clothing(Box::new(ClothingData::from_script(item)?)),
@@ -494,6 +500,7 @@ impl LiveItem {
             world_y_rotation: 0.0,
             world_z_rotation: -1.0,
             world_scale: 1.0,
+            visual: None,
         };
         match item_type {
             ItemType::Food => {
@@ -580,6 +587,28 @@ impl LiveItem {
                 });
                 it.set_replace_on_use(text(item, "replaceOnUse"));
             }
+            ItemType::Container => {
+                // `new InventoryContainer(...)`, then `setItemCapacity(capacity)`, `setCapacity(capacity)`,
+                // `setWeightReduction(weightReduction)` and `setCanBeEquipped(canBeEquipped)`; the ItemContainer
+                // (type = the script's name, `containingItem` this item) is `World::create_item`'s
+                let (_, capacity) = script_weight_capacity(item);
+                it.item_capacity = capacity as f32;
+                it.kind = if is_key_ring_script(item) {
+                    Kind::KeyRing {
+                        container: None,
+                        weight_reduction: script_int(item, "weightReduction").clamp(0, 100),
+                        can_be_equipped: script_complex(item, "canbeequipped")
+                            .map(|v| crate::java::trim(v).to_string()),
+                    }
+                } else {
+                    Kind::Bag {
+                        container: None,
+                        weight_reduction: script_int(item, "weightReduction").clamp(0, 100),
+                        can_be_equipped: script_complex(item, "canbeequipped")
+                            .map(|v| crate::java::trim(v).to_string()),
+                    }
+                };
+            }
             ItemType::Drainable => {
                 let replace = text(item, "replaceOnDeplete");
                 let full = module_dot_type(&module, replace.as_deref());
@@ -664,8 +693,11 @@ impl LiveItem {
         it.color_green = cg as f32 / 255.0f32;
         it.color_blue = cb as f32 / 255.0f32;
         it.remote_range = script_int(item, "remoteRange");
+        // Item.InstanceItem applies the general setItemCapacity(this.itemCapacity)
+        // *after* the InventoryContainer branch's setItemCapacity(capacity).
+        // Stock bags/keyrings therefore retain -1, while their actual bag
+        // capacity lives in the nested ItemContainer (and is saved there).
         it.item_capacity = script_int(item, "itemCapacity") as f32;
-        if matches!(it.kind,Kind::KeyRing{..}|Kind::Bag{..}) {it.item_capacity=script_weight_capacity(item).1 as f32;}
         it.max_capacity = script_int(item, "maxCapacity");
         // `item.copyModData(this.defaultModData)` (the parameters `DoParam` has no branch for: a number when the value
         // parses as a double, else the text), then `item.setTooltip(this.tooltip)`: `getModData().rawset("Tooltip", tooltip)`

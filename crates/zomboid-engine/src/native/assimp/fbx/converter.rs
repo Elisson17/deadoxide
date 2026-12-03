@@ -1115,7 +1115,10 @@ impl<'a> Conv<'a> {
         }
         if let Some(s) = props.opt_float("ShininessExponent", false)? {
             add_float(out, "$mat.shininess", s);
-            let r = 1.0f32 - s.sqrt() / 10.0f32;
+            // Native Assimp evaluates this FBX conversion in double precision before
+            // storing an ai_real. Rounding each intermediate to f32 changes the
+            // material's roughness by one ULP (BookHand.fbx: 0.8585786 vs 0.8585787).
+            let r = (1.0f64 - f64::from(s).sqrt() / 10.0f64) as f32;
             add_float(out, "$mat.roughnessFactor", r);
         }
         let mut opacity = 1.0f32;

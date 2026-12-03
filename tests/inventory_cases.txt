@@ -709,3 +709,232 @@ add crate j2 Base.BookAiming1
 add crate j3 Base.BookAiming2
 csave crate
 cload crate crate2
+
+# stage 6: bags (InventoryContainer): an item with a container of its own, a visual, and weights that count what is inside
+
+# a schoolbag: the made bag, its save, a roundtrip, the inside as a container of its own
+reset 61 tod=9,nights=0
+new a Base.Bag_Schoolbag
+fields a
+save a
+roundtrip a a2
+inner ia a
+q ia weight
+add ia f1 Base.Apple
+add ia f2 Base.Apple
+add ia b1 Base.Bandage
+add ia bat Base.Battery
+q ia weight
+q ia room f1
+q ia roomw 14.7
+q ia roomw 15
+show a
+save a
+roundtrip a a3
+inner ia3 a3
+items ia3
+csave ia
+cload ia ia2
+container box Box 50
+put box a
+add box a9 Base.Bag_Schoolbag
+csave box
+cload box box2
+pick p box2 0
+show p
+q box weight
+q box allcat Container
+q box firsttype Bag_Schoolbag
+q box has Bag_Schoolbag
+
+# weight reduction and capacity: the equipped weight cuts what is inside, the capacity is held to 50 and to 50 minus the weight
+reset 62
+new a Base.Bag_DuffelBag
+show a
+inner ia a
+add ia f Base.Apple
+set a wr 20
+show a
+set a wr 150
+show a
+set a wr -5
+show a
+set a cap 70
+show a
+set a cap 49
+show a
+set a cap 10
+show a
+set a wr 50
+show a
+save a
+roundtrip a a2
+
+# MaxItemSize: a tote takes nothing heavier than 2, whatever it has room for
+reset 63
+new t Base.Tote
+inner it t
+q it roomw 1.9
+q it roomw 2
+q it roomw 2.1
+add it f Base.Apple
+q it room f
+q it weight
+new h Base.Handbag
+inner ih h
+q ih roomw 2.5
+q ih roomw 3
+new c Base.Bag_Schoolbag
+inner ic c
+q ic roomw 3
+q ic roomw 14.9
+q ic roomw 15.1
+
+# bags inside bags: the weights add up, the save nests, the loaded inside is a bag again
+reset 64 tod=9,nights=0
+new a Base.Bag_Schoolbag
+new b Base.Bag_FannyPackFront
+inner ia a
+inner ib b
+add ib f1 Base.Apple
+add ib f2 Base.Banana
+put ia b
+show a
+show b
+q ia weight
+q ia allcat Container
+q ia has Bag_FannyPackFront
+q ia hasr Apple
+q ia hasr Banana
+q ia hasr Pizza
+q ia hasr Pizza/Banana
+q ia has Apple
+q ia find Apple
+q ia hasr Type:Food
+q ia has Type:Food
+csave ia
+cload ia ia2
+pick bb ia2 0
+inner ibb bb
+items ibb
+show bb
+removeone ia Apple
+removeone ia Apple
+removeone ia Pizza
+q ia weight
+roundtrip a a2
+inner ia_2 a2
+items ia_2
+pick b2 ia_2 0
+inner ib_2 b2
+items ib_2
+
+# CompressIdenticalItems: empty bags that look alike stack, a bag with something in it does not, nor one that looks different
+reset 65
+container box Box 50
+add box b1 Base.Bag_Schoolbag
+add box b2 Base.Bag_Schoolbag
+add box b3 Base.Bag_Schoolbag
+add box b4 Base.Bag_Schoolbag
+vset b1 choice 0
+vset b2 choice 0
+vset b3 choice 0
+vset b4 choice 0
+csave box
+inner i3 b3
+add i3 f Base.Apple
+csave box
+vset b4 hue 0.25
+csave box
+cload box box2
+items box2
+pick x box2 0
+show x
+q box2 weight
+
+# the visual: each field set, saved, loaded and saved again
+reset 66
+new a Base.Bag_Schoolbag
+vset a hue 0.5
+roundtrip a a1
+vset a tint 10,200,255
+roundtrip a a2
+vset a tint 255,128,1
+roundtrip a a2
+vset a tint null
+roundtrip a a3
+vset a base 1
+vset a choice 0
+vset a decal Foo
+vset a blood 3 100
+vset a dirt 0 -5
+vset a holes 17 127
+vset a basicPatches 1 1
+vset a denimPatches 2 2
+vset a leatherPatches 3 3
+roundtrip a a4
+vset a fullType Base.Bag_DuffelBag
+vset a alternateModelName RightHand
+vset a clothingItemName Nothing
+roundtrip a a5
+save a
+
+# a bag that picks a random tint: made, its colour, the tint lost (the load throws), a custom colour
+reset 67
+new t Base.Bag_DuffelBagTINT
+fields t
+roundtrip t t1
+vset t tint null
+roundtrip t t2
+field t customColor true
+field t col 0.5,0.25,0.75,1
+roundtrip t t3
+field t colorRed 0.25
+field t colorGreen 0.5
+field t colorBlue 0.75
+roundtrip t t4
+new t2 Base.Bag_DuffelBagTINT
+new t3 Base.Bag_DuffelBagTINT
+fields t3
+
+# a bag in a fridge: what is inside it is cooled through the bag, and aged when the bag is taken out
+reset 68 tod=9,nights=0
+container fr fridge 50
+new a Base.Bag_Schoolbag
+put fr a
+inner ia a
+add ia f1 Base.Apple
+add ia f2 Base.Banana
+set f1 lastaged 0
+set f2 lastaged 0
+clock nights=3
+ageupdate f1
+show f1
+tick f1 5 0.1
+show f1
+remove fr a
+show f2
+show a
+
+# a few more of the scripts
+reset 69 tod=9,nights=0
+new a Base.Bag_ALICEpack
+show a
+new b Base.Bag_BigHikingBag
+show b
+new c Base.Bag_FannyPackFront
+show c
+new d Base.Bag_AmmoBox
+show d
+new e Base.Purse
+show e
+new f Base.Briefcase
+show f
+new g Base.Bag_GolfBag
+show g
+new h Base.Bag_Gunny
+show h
+new i Base.Bag_ChestRig
+show i
+new j Base.Bag_ClothSatchel_Burlap
+show j
