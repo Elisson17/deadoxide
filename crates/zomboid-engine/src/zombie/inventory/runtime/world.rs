@@ -218,7 +218,8 @@ impl<'a> World<'a> {
                 script.full_name()
             )));
         }
-        let mut item = LiveItem::instance(si, script, class)?;
+        let world_age_hours = self.game_time.get_world_age_hours() as f32;
+        let mut item = LiveItem::instance(si, script, class, &mut self.rand, world_age_hours)?;
         // `new InventoryContainer(...)`: `container = new ItemContainer()` (id -1) whose type is the script's name, and
         // `setCapacity(capacity)` (the capacity is `ItemContainer.capacity`: no cap at 50 here, `getCapacity` has it)
         let bag_container = match &mut item.kind {
@@ -311,7 +312,13 @@ impl<'a> World<'a> {
                 }
             }
         }
-        if matches!(item.kind, Kind::Bag(_)) && self.get_visual(item)? {
+        if matches!(item.kind, Kind::Bag(_) | Kind::Clothing(_)) && self.get_visual(item)? {
+            if let Kind::Clothing(c) = &mut item.kind {
+                if c.blood_clothing_type.is_some() {
+                    c.calc_total_blood_level(item.visual.as_ref())?;
+                    c.calc_total_dirt_level(item.visual.as_ref())?;
+                }
+            }
             // `if (clothingItem.allowRandomTint && !this.customColor) setColor(new Color(visu.tint.r, g, b)) else
             // setColor(new Color(colorRed, colorGreen, colorBlue))`; the icon texture of a texture choice is not modelled
             let ci = self.scripts.clothing_item(item.script);
@@ -479,9 +486,15 @@ impl<'a> World<'a> {
         }
     }
 
-    /// InventoryItem.getWeight and the Food override.
+    /// InventoryItem.getWeight and the Food / Clothing overrides.
     pub fn weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
+        if matches!(it.kind, Kind::Clothing(_)) {
+            let aw = self.actual_weight(id);
+            if let Some(w) = it.clothing_weight(aw) {
+                return w;
+            }
+        }
         if matches!(it.kind, Kind::Food(_)) && it.replace_on_use.is_some() {
             return self.actual_weight(id);
         }
