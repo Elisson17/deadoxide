@@ -79,6 +79,18 @@ pub fn distance_to(from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> f32 {
     (dx * dx + dy * dy).sqrt() as f32
 }
 
+/// libPZPathFind (arm64 slice) distance of two points in the plane: the float sum `fmadd(dx, dx, dy * dy)` under a float
+/// square root, widened to double (the Java `IsoUtils.DistanceTo` squares in double).
+pub fn native_dist2(dx: f32, dy: f32) -> f64 {
+    f64::from(dx.mul_add(dx, dy * dy).sqrt())
+}
+
+/// libPZPathFind (arm64 slice) distance with the level scaled by 2.5: `fmadd(z, z, fmadd(dx, dx, dy * dy))`.
+pub fn native_dist3(dx: f32, dy: f32, dz: f32) -> f64 {
+    let z = dz * 2.5f32;
+    f64::from(z.mul_add(z, dx.mul_add(dx, dy * dy)).sqrt())
+}
+
 /// zombie.iso.IsoUtils.DistanceTo (x, y, z)
 pub fn distance_to_xyz(
     from_x: f32,
@@ -129,6 +141,12 @@ pub struct PmMover {
     pub can_thump: bool,
     pub can_climb_fences: bool,
     pub can_climb_tall_fences: bool,
+    /// libPZPathFind's mover (`native`): a zombie with a target (`hasTarget`), one that may bend fences (`canBend`, the
+    /// fence table enabled), a player that avoids farming plants.
+    pub native: bool,
+    pub has_target: bool,
+    pub can_bend: bool,
+    pub avoid_farming_plants: bool,
     pub min_level: i32,
     pub max_level: i32,
     pub allowed_chunk_levels: Vec<ChunkLevelKey>,
@@ -161,6 +179,21 @@ impl PmMover {
         self.allowed_level_transitions = r.allowed_level_transitions.clone();
     }
 
+    /// zombie.pathfind.nativeCode.PMMover.set (PathFindRequest): the request's flags of libPZPathFind's mover.
+    pub fn set_native_request(&mut self, r: &PathFindRequest) {
+        self.native = true;
+        self.has_target = matches!(
+            r.mover,
+            Mover::Zombie {
+                has_target: true,
+                ..
+            }
+        );
+        self.can_bend = matches!(r.mover, Mover::Zombie { .. }) && r.can_bend;
+        self.avoid_farming_plants = matches!(r.mover, Mover::Player { .. });
+        self.can_climb_tall_fences = matches!(r.mover, Mover::Player { .. }) && r.climb_tall_fences;
+    }
+
     /// zombie.pathfind.PMMover.set (PMMover): `canClimbFences` is not copied.
     pub fn set_mover(&mut self, o: &PmMover) {
         self.kind = o.kind;
@@ -169,6 +202,10 @@ impl PmMover {
         self.ignore_crawl_cost = o.ignore_crawl_cost;
         self.can_thump = o.can_thump;
         self.can_climb_tall_fences = o.can_climb_tall_fences;
+        self.native = o.native;
+        self.has_target = o.has_target;
+        self.can_bend = o.can_bend;
+        self.avoid_farming_plants = o.avoid_farming_plants;
         self.min_level = o.min_level;
         self.max_level = o.max_level;
         self.allowed_chunk_levels = o.allowed_chunk_levels.clone();
@@ -207,6 +244,10 @@ pub struct PathFindRequest {
     pub target_xyz: Vec<f32>,
     pub path: Path,
     pub cancel: bool,
+    /// `nativeCode.PathFindRequest.canBend` of a zombie (`BentFences.getInstance().isEnabled()`).
+    pub can_bend: bool,
+    /// `nativeCode.PathFindRequest.canClimbTallFences` of a player (`easyClimbing || climbingFailChance >= 1`).
+    pub climb_tall_fences: bool,
 }
 
 impl PathFindRequest {
@@ -253,6 +294,8 @@ impl PathFindRequest {
             target_xyz: Vec::new(),
             path: Path::default(),
             cancel: false,
+            can_bend: false,
+            climb_tall_fences: false,
         }
     }
 }

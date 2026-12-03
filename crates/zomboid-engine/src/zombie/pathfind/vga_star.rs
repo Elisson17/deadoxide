@@ -9,6 +9,76 @@ use super::path_map::{PathMap, Square};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::iso_directions::IsoDirections;
 
+/// `Square::hasSquareThumpable` of libPZPathFind: a thumpable square that is no window and no hoppable fence (nor next to
+/// the window or hoppable of its south or east neighbour).
+fn has_square_thumpable_native(m: &PathMap, sq: &Square) -> bool {
+    if sq.bits & 0x21800 != 0x20000 {
+        return false;
+    }
+    let s = m.get_square(sq.x, sq.y + 1, sq.z);
+    let e = m.get_square(sq.x + 1, sq.y, sq.z);
+    !(s.is_some_and(|n| n.has(0x1000))
+        || e.is_some_and(|n| n.has(0x800))
+        || sq.has(0x1000000 | 0x2000000)
+        || s.is_some_and(|n| n.has(0x1000000))
+        || e.is_some_and(|n| n.has(0x2000000)))
+}
+
+/// The bits `has(0xffffffff80000000)` tests in libPZPathFind: a tall hoppable west wall and, by the sign extension of the
+/// constant, a farming plant.
+pub const TALL_W_MASK: i64 = -0x8000_0000;
+
+/// The four edge tests of `VGAStar::canNotMoveBetween` (not an animal): the north and west edges of `square1`, the south
+/// and east edges of `square2`, with the fence bits of libPZPathFind's world.
+fn native_edge_collision(
+    m: &PathMap,
+    mover: &PmMover,
+    square1: &Square,
+    square2: &Square,
+    is_between: bool,
+) -> bool {
+    let path_ok = |sq: &Square, north: bool| {
+        if north {
+            (mover.can_bend || !sq.has(0x2000_0000))
+                && (mover.can_thump || !sq.has(0x10000))
+                && sq.is_can_path_n(m)
+                && (mover.has_target || !sq.has(0x800_0000))
+        } else {
+            (mover.can_bend || !sq.has(0x1000_0000))
+                && (mover.can_thump || !sq.has(0x8000))
+                && sq.is_can_path_w(m)
+                && (mover.has_target || !sq.has(0x400_0000))
+        }
+    };
+    // a player that climbs tall fences passes a tall hoppable edge that its path flags would block
+    let gate = |sq: &Square, north: bool| {
+        !mover.can_climb_tall_fences || !sq.has(if north { 0x4000_0000 } else { TALL_W_MASK })
+    };
+    let (test_w, test_e) = (square2.x < square1.x, square2.x > square1.x);
+    let (test_n, test_s) = (square2.y < square1.y, square2.y > square1.y);
+    let col_n = test_n
+        && square1.is_collide_n(m)
+        && ((!path_ok(square1, true) && gate(square1, true))
+            || is_between
+            || square1.x != square2.x);
+    let col_w = test_w
+        && square1.is_collide_w(m)
+        && ((!path_ok(square1, false) && gate(square1, false))
+            || is_between
+            || square1.y != square2.y);
+    let col_s = test_s
+        && square2.is_collide_n(m)
+        && ((!path_ok(square2, true) && gate(square2, true))
+            || is_between
+            || square1.x != square2.x);
+    let col_e = test_e
+        && square2.is_collide_w(m)
+        && ((!path_ok(square2, false) && gate(square2, false))
+            || is_between
+            || square1.y != square2.y);
+    col_n || col_w || col_s || col_e
+}
+
 /// zombie.pathfind.VGAStar.canNotMoveBetween (a player or a zombie; `isKnownBlocked` has no edges to know)
 pub fn can_not_move_between(
     m: &PathMap,
@@ -22,6 +92,10 @@ pub fn can_not_move_between(
     let test_n = square2.y < square1.y;
     let test_s = square2.y > square1.y;
     if !(!square2.is_non_thumpable_solid(m) && (mover.can_thump || !square2.is_really_solid(m))) {
+        return true;
+    }
+    // libPZPathFind: a mover that cannot thump is also stopped by a thumpable square
+    if mover.native && !mover.can_thump && has_square_thumpable_native(m, square2) {
         return true;
     }
     if square2.y < square1.y && square1.has(64) {
@@ -82,20 +156,30 @@ pub fn can_not_move_between(
         return true;
     }
     // isKnownBlocked: no known blocked edges
-    let mut can_path_n = square1.is_can_path_n(m) && (mover.can_thump || !square1.is_thump_n(m));
-    let mut can_path_w = square1.is_can_path_w(m) && (mover.can_thump || !square1.is_thump_w(m));
-    let col_n =
-        test_n && square1.is_collide_n(m) && (square1.x != square2.x || is_between || !can_path_n);
-    let col_w =
-        test_w && square1.is_collide_w(m) && (square1.y != square2.y || is_between || !can_path_w);
-    can_path_n = square2.is_can_path_n(m) && (mover.can_thump || !square2.is_thump_n(m));
-    can_path_w = square2.is_can_path_w(m) && (mover.can_thump || !square2.is_thump_w(m));
-    let col_s =
-        test_s && square2.has(131076) && (square1.x != square2.x || is_between || !can_path_n);
-    let col_e =
-        test_e && square2.has(131074) && (square1.y != square2.y || is_between || !can_path_w);
-    if col_n || col_w || col_s || col_e {
-        return true;
+    if mover.native {
+        if native_edge_collision(m, mover, square1, square2, is_between) {
+            return true;
+        }
+    } else {
+        let mut can_path_n =
+            square1.is_can_path_n(m) && (mover.can_thump || !square1.is_thump_n(m));
+        let mut can_path_w =
+            square1.is_can_path_w(m) && (mover.can_thump || !square1.is_thump_w(m));
+        let col_n = test_n
+            && square1.is_collide_n(m)
+            && (square1.x != square2.x || is_between || !can_path_n);
+        let col_w = test_w
+            && square1.is_collide_w(m)
+            && (square1.y != square2.y || is_between || !can_path_w);
+        can_path_n = square2.is_can_path_n(m) && (mover.can_thump || !square2.is_thump_n(m));
+        can_path_w = square2.is_can_path_w(m) && (mover.can_thump || !square2.is_thump_w(m));
+        let col_s =
+            test_s && square2.has(131076) && (square1.x != square2.x || is_between || !can_path_n);
+        let col_e =
+            test_e && square2.has(131074) && (square1.y != square2.y || is_between || !can_path_w);
+        if col_n || col_w || col_s || col_e {
+            return true;
+        }
     }
     let diag = square2.x != square1.x && square2.y != square1.y;
     if diag {
@@ -217,10 +301,13 @@ impl SearchNode {
                 let (x1, y1, z1) = (self.get_x(), self.get_y(), self.get_z());
                 let (x2, y2, z2) = (other.get_x(), other.get_y(), other.get_z());
                 if native {
-                    // libPZPathFind SearchNode::dist: the whole sum in float, `z * 2.5`, z squared first
+                    // libPZPathFind SearchNode::dist: the whole sum in float, `z * 2.5`. The arm64 slice (the one the
+                    // macOS JVM loads) contracts it to `fmadd(z, z, fmadd(x, x, y * y))`: one rounding per fused step
+                    // (the x86_64 slice computes `z^2 + (x^2 + y^2)` with separate roundings)
                     let (fx, fy) = (x1 - x2, y1 - y2);
                     let fz = (z1 - z2) * 2.5f32;
-                    return f64::from((fz * fz + fx * fx + fy * fy).sqrt());
+                    let sum = fz.mul_add(fz, fx.mul_add(fx, fy * fy));
+                    return f64::from(sum.sqrt());
                 }
                 let dx = f64::from(x1 - x2);
                 let dy = f64::from(y1 - y2);
@@ -300,6 +387,9 @@ impl<'a> VgaStar<'a> {
         goal: usize,
     ) -> Result<Option<Vec<usize>>, String> {
         self.mover.set_request(request);
+        if self.native {
+            self.mover.set_native_request(request);
+        }
         self.goal = goal;
         let found = if self.native {
             a_star::search_native(self, start, -1)?
@@ -432,21 +522,34 @@ impl AStarNodes for VgaStar<'_> {
         if other.square.as_ref().is_some_and(|s| s.has(131072)) {
             add = add.max(20.0);
         }
+        // libPZPathFind: a player avoids farming plants
+        if self.mover.native
+            && self.mover.avoid_farming_plants
+            && other.square.as_ref().is_some_and(|s| s.has(0x1_0000_0000))
+        {
+            add = add.max(20.0);
+        }
         // square1/square2: the node's square, or the square under its graph node (there are none)
         if let (Some(s1), Some(s2)) = (&this.square, &other.square) {
+            // libPZPathFind also charges the tall hoppable walls (and, by the sign extension of its mask, plants)
+            let (tall_w, tall_n) = if self.mover.native {
+                (super::vga_star::TALL_W_MASK, 0x4000_0000)
+            } else {
+                (0, 0)
+            };
             if s1.x == s2.x - 1 && s1.y == s2.y {
-                if s2.has(32768) {
+                if s2.has(32768) || s2.has(tall_w) {
                     add = add.max(20.0);
                 }
             } else if s1.x == s2.x + 1 && s1.y == s2.y {
-                if s1.has(32768) {
+                if s1.has(32768) || s1.has(tall_w) {
                     add = add.max(20.0);
                 }
             } else if s1.y == s2.y - 1 && s1.x == s2.x {
-                if s2.has(65536) {
+                if s2.has(65536) || s2.has(tall_n) {
                     add = add.max(20.0);
                 }
-            } else if s1.y == s2.y + 1 && s1.x == s2.x && s1.has(65536) {
+            } else if s1.y == s2.y + 1 && s1.x == s2.x && (s1.has(65536) || s1.has(tall_n)) {
                 add = add.max(20.0);
             }
             if crawling_zombie {
@@ -463,6 +566,24 @@ impl AStarNodes for VgaStar<'_> {
                         add = add.max(20.0);
                     }
                 } else if s1.y == s2.y + 1 && s1.x == s2.x && s1.has(4) && s1.has(16384) {
+                    add = add.max(20.0);
+                }
+            }
+        }
+        // libPZPathFind: a zombie pays for the target-path edges of the bendable fences (the north edge test reads
+        // `square1` for both directions)
+        if self.mover.native && self.mover.is_zombie() {
+            if let (Some(s1), Some(s2)) = (&this.square, &other.square) {
+                let hit = if s1.x == s2.x - 1 && s1.y == s2.y {
+                    s2.has(0x400_0000)
+                } else if s1.x == s2.x + 1 && s1.y == s2.y {
+                    s1.has(0x400_0000)
+                } else if s1.x == s2.x && (s1.y == s2.y - 1 || s1.y == s2.y + 1) {
+                    s1.has(0x800_0000)
+                } else {
+                    false
+                };
+                if hit {
                     add = add.max(20.0);
                 }
             }

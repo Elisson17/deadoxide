@@ -396,6 +396,21 @@ fn pathgraph_matches_original() {
 }
 
 #[test]
+fn pathfindnative_matches_original() {
+    // keep in step with the `pathfindnative` line of tools/oracle.sh
+    check(
+        "pathfindnative",
+        &[
+            "nbits:1033:1457:1038:1462",
+            "psearch:1033:1457:1038:1462:100:8:player:native",
+            "psearch:1033:1457:1038:1462:150:21:zombie:sq:native",
+            "psearch:1033:1457:1038:1462:150:22:player:sq:native",
+            "psearch:1033:1457:1038:1462:100:23:crawler:sq:native",
+        ],
+    );
+}
+
+#[test]
 fn pathsearch_matches_original() {
     // keep in step with the `pathsearch` line of tools/oracle.sh
     check(

@@ -8,40 +8,41 @@ use std::collections::HashMap;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use crate::zombie::iso::bent_fences::BentFences;
 use crate::zombie::iso::iso_chunk::IsoChunk;
 use crate::zombie::iso::iso_directions::IsoDirections;
-use crate::zombie::iso::iso_grid_square::IsoGridSquare;
+use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType as F;
 use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType as T;
 
-pub const BIT_SOLID: i32 = 1;
-pub const BIT_COLLIDE_W: i32 = 2;
-pub const BIT_COLLIDE_N: i32 = 4;
-pub const BIT_STAIR_TW: i32 = 8;
-pub const BIT_STAIR_MW: i32 = 16;
-pub const BIT_STAIR_BW: i32 = 32;
-pub const BIT_STAIR_TN: i32 = 64;
-pub const BIT_STAIR_MN: i32 = 128;
-pub const BIT_STAIR_BN: i32 = 256;
-pub const BIT_SOLID_FLOOR: i32 = 512;
-pub const BIT_SOLID_TRANS: i32 = 1024;
-pub const BIT_WINDOW_W: i32 = 2048;
-pub const BIT_WINDOW_N: i32 = 4096;
-pub const BIT_CAN_PATH_W: i32 = 8192;
-pub const BIT_CAN_PATH_N: i32 = 16384;
-pub const BIT_THUMP_W: i32 = 32768;
-pub const BIT_THUMP_N: i32 = 65536;
-pub const BIT_THUMPABLE: i32 = 131072;
-pub const BIT_DOOR_E: i32 = 262144;
-pub const BIT_DOOR_S: i32 = 524288;
-pub const BIT_WINDOW_W_UNBLOCKED: i32 = 1048576;
-pub const BIT_WINDOW_N_UNBLOCKED: i32 = 2097152;
-pub const BIT_DOOR_W_UNBLOCKED: i32 = 4194304;
-pub const BIT_DOOR_N_UNBLOCKED: i32 = 8388608;
+pub const BIT_SOLID: i64 = 1;
+pub const BIT_COLLIDE_W: i64 = 2;
+pub const BIT_COLLIDE_N: i64 = 4;
+pub const BIT_STAIR_TW: i64 = 8;
+pub const BIT_STAIR_MW: i64 = 16;
+pub const BIT_STAIR_BW: i64 = 32;
+pub const BIT_STAIR_TN: i64 = 64;
+pub const BIT_STAIR_MN: i64 = 128;
+pub const BIT_STAIR_BN: i64 = 256;
+pub const BIT_SOLID_FLOOR: i64 = 512;
+pub const BIT_SOLID_TRANS: i64 = 1024;
+pub const BIT_WINDOW_W: i64 = 2048;
+pub const BIT_WINDOW_N: i64 = 4096;
+pub const BIT_CAN_PATH_W: i64 = 8192;
+pub const BIT_CAN_PATH_N: i64 = 16384;
+pub const BIT_THUMP_W: i64 = 32768;
+pub const BIT_THUMP_N: i64 = 65536;
+pub const BIT_THUMPABLE: i64 = 131072;
+pub const BIT_DOOR_E: i64 = 262144;
+pub const BIT_DOOR_S: i64 = 524288;
+pub const BIT_WINDOW_W_UNBLOCKED: i64 = 1048576;
+pub const BIT_WINDOW_N_UNBLOCKED: i64 = 2097152;
+pub const BIT_DOOR_W_UNBLOCKED: i64 = 4194304;
+pub const BIT_DOOR_N_UNBLOCKED: i64 = 8388608;
 /// `PolygonalMap2.ALL_STAIR_BITS`
-pub const ALL_STAIR_BITS: i32 = 504;
+pub const ALL_STAIR_BITS: i64 = 504;
 
 /// zombie.pathfind.Square: `bits` as `SquareUpdateTask.getBits` made them, the cost, the sloped surface.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +50,7 @@ pub struct Square {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub bits: i32,
+    pub bits: i64,
     pub cost: i16,
     pub sloped_dir: Option<IsoDirections>,
     pub sloped_min: f32,
@@ -58,7 +59,7 @@ pub struct Square {
 
 impl Square {
     /// zombie.pathfind.Square.has
-    pub fn has(&self, bit: i32) -> bool {
+    pub fn has(&self, bit: i64) -> bool {
         self.bits & bit != 0
     }
 
@@ -402,7 +403,7 @@ impl Chunk {
 /// zombie.pathfind.ChunkUpdateTaskLevel
 #[derive(Clone, Debug)]
 pub struct UpdateLevel {
-    pub data: Vec<i32>,
+    pub data: Vec<i64>,
     pub cost: Vec<i16>,
     /// (x, y, direction, heightMin, heightMax)
     pub sloped: Vec<(i32, i32, IsoDirections, f32, f32)>,
@@ -424,7 +425,7 @@ pub struct SquareUpdateTask {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub bits: i32,
+    pub bits: i64,
     pub cost: i16,
     pub sloped: Option<(IsoDirections, f32, f32)>,
 }
@@ -517,8 +518,8 @@ fn has_square_thumpable(sq: &IsoGridSquare) -> bool {
 }
 
 /// zombie.pathfind.SquareUpdateTask.getBits
-pub fn get_bits(cx: &BitsContext, sq: &IsoGridSquare) -> i32 {
-    let mut bits = 0;
+pub fn get_bits(cx: &BitsContext, sq: &IsoGridSquare) -> i64 {
+    let mut bits: i64 = 0;
     if sq.has(F::solidfloor) {
         bits |= 512;
     }
@@ -623,6 +624,127 @@ pub fn get_bits(cx: &BitsContext, sq: &IsoGridSquare) -> i32 {
     bits
 }
 
+/// What `nativeCode.SquareUpdateTask.getBits` reads beyond the square: the loaded grid (`cell.getGridSquare`) and the
+/// fence table `media/lua/server/Items/BentFences.lua` filled (`BentFences.getInstance()`; enabled by the default
+/// sandbox, `ZombieLore.FenceThumpersRequired` 50).
+pub struct NativeBitsContext<'a> {
+    pub grid: &'a dyn GetSquare,
+    pub fences: &'a BentFences,
+    pub bend_enabled: bool,
+}
+
+/// zombie.iso.IsoWindow.isSheetRopeHere
+fn is_sheet_rope_here(sq: &IsoGridSquare) -> bool {
+    [
+        F::climbSheetTopW,
+        F::climbSheetTopN,
+        F::climbSheetTopE,
+        F::climbSheetTopS,
+        F::climbSheetW,
+        F::climbSheetN,
+        F::climbSheetE,
+        F::climbSheetS,
+    ]
+    .iter()
+    .any(|&f| sq.has(f))
+}
+
+/// zombie.iso.IsoGridSquare.HasSlopedRoof (both halves test the west roof types)
+fn has_sloped_roof(sq: &IsoGridSquare) -> bool {
+    sq.has_type(T::WestRoofB) || sq.has_type(T::WestRoofM) || sq.has_type(T::WestRoofT)
+}
+
+/// zombie.pathfind.nativeCode.SquareUpdateTask.canClimbOverWall: a server (no safe houses), so only the geometry.
+fn can_climb_over_wall(
+    cx: &BitsContext,
+    nx: &NativeBitsContext,
+    sq: &IsoGridSquare,
+    dir: IsoDirections,
+) -> bool {
+    let Some(adj) = nx
+        .grid
+        .get_grid_square(sq.x + dir.dx(), sq.y + dir.dy(), sq.z)
+    else {
+        return false;
+    };
+    if sq.have_roof || adj.have_roof {
+        return false;
+    }
+    if !sq.treat_as_solid_floor(cx.alias) || !adj.treat_as_solid_floor(cx.alias) {
+        return false;
+    }
+    if is_sheet_rope_here(sq) || is_sheet_rope_here(adj) {
+        return false;
+    }
+    // getBuilding() != null: the square's room
+    if sq.room.is_some() || adj.room.is_some() {
+        return false;
+    }
+    if sq.has(F::water) || adj.has(F::water) || sq.has(F::CantClimb) || adj.has(F::CantClimb) {
+        return false;
+    }
+    if sq.has(F::solid) || sq.has(F::solidtrans) || adj.has(F::solid) || adj.has(F::solidtrans) {
+        return false;
+    }
+    let above = nx.grid.get_grid_square(sq.x, sq.y, sq.z + 1);
+    if above.is_some_and(|a| has_sloped_roof(a) && !a.has(F::isEave)) {
+        return false;
+    }
+    let above2 = nx.grid.get_grid_square(adj.x, adj.y, adj.z + 1);
+    if above2.is_some_and(|a| has_sloped_roof(a) && !a.has(F::isEave)) {
+        return false;
+    }
+    !above.is_some_and(|a| a.has(F::collideN)) && !above2.is_some_and(|a| a.has(F::collideN))
+}
+
+/// zombie.pathfind.nativeCode.SquareUpdateTask.getBits: the bits of `get_bits` and the ones only libPZPathFind's world
+/// has (hoppable and climbable-over walls, bendable fences, the thumpable's solid-trans bit). A lit campfire and a
+/// farming plant are objects of the global object systems, which a loaded map does not have.
+pub fn get_bits_native(cx: &BitsContext, nx: &NativeBitsContext, sq: &IsoGridSquare) -> i64 {
+    let mut bits = get_bits(cx, sq);
+    if sq.has(F::HoppableN) {
+        bits |= 16_777_216;
+    } else if (sq.has(F::TallHoppableN) || sq.has(F::WallN) || sq.has(F::WallNTrans))
+        && can_climb_over_wall(cx, nx, sq, IsoDirections::N)
+        && can_climb_over_wall(cx, nx, sq, IsoDirections::S)
+    {
+        bits |= 1_073_741_824;
+    }
+    if sq.has(F::HoppableW) {
+        bits |= 33_554_432;
+    } else if (sq.has(F::TallHoppableW) || sq.has(F::WallW) || sq.has(F::WallWTrans))
+        && can_climb_over_wall(cx, nx, sq, IsoDirections::W)
+        && can_climb_over_wall(cx, nx, sq, IsoDirections::E)
+    {
+        bits |= 2_147_483_648;
+    }
+    if has_square_thumpable(sq) && !sq.has(F::solid) && !sq.has(F::solidtrans) {
+        bits |= 1024;
+    }
+    if nx.bend_enabled {
+        let unbent = |north: bool| {
+            sq.objects.iter().any(|o| {
+                nx.fences.is_unbent_object(cx.sm, nx.grid, sq, o)
+                    && o.sprite.is_some_and(|s| {
+                        let p = &cx.sm.sprite(s).properties;
+                        if north {
+                            p.has(F::WallN) || p.has(F::WallNTrans)
+                        } else {
+                            p.has(F::WallW) || p.has(F::WallWTrans)
+                        }
+                    })
+            })
+        };
+        if unbent(true) {
+            bits |= 16384 | 65536 | 536_870_912 | 134_217_728;
+        }
+        if unbent(false) {
+            bits |= 8192 | 32768 | 268_435_456 | 67_108_864;
+        }
+    }
+    bits
+}
+
 /// zombie.pathfind.SquareUpdateTask.getCost: 5 for a tree or a bush.
 pub fn get_cost(cx: &BitsContext, sq: &IsoGridSquare) -> i16 {
     let bush = sq.objects.iter().any(|o| {
@@ -639,10 +761,28 @@ pub fn get_cost(cx: &BitsContext, sq: &IsoGridSquare) -> i16 {
     }
 }
 
+/// The bits of a square as libPZPathFind's `updateChunk` stores them: it assembles the eight bytes of the chunk buffer as
+/// `(int64)(int32)bytes[0..4] | bytes[4] << 32 | bytes[5] << 40 | bytes[6] << 48 | bytes[7] << 56` (`movslq` of the low
+/// word, found in the disassembly), so a square with bit 31 (a tall hoppable west wall) gets the bits 32..63 set as well,
+/// among them the farming plant bit. (`updateSquare` stores the 64 bits as they are.)
+pub fn native_chunk_bits(bits: i64) -> i64 {
+    i64::from(bits as i32) | (bits & !0xFFFF_FFFF)
+}
+
 impl ChunkUpdateTask {
     /// zombie.pathfind.ChunkUpdateTask.init: the bits of every square of `chunk` (levels `minLevel + 32` ..
     /// `maxLevel + 32`).
     pub fn init(cx: &BitsContext, chunk: &IsoChunk) -> Self {
+        Self::init_with(cx, None, chunk)
+    }
+
+    /// `init` with the bits of `nativeCode.SquareUpdateTask` (as libPZPathFind's `updateChunk` stores them) when `native`
+    /// is given.
+    pub fn init_with(
+        cx: &BitsContext,
+        native: Option<&NativeBitsContext>,
+        chunk: &IsoChunk,
+    ) -> Self {
         let min_level = chunk.get_min_level() + 32;
         let max_level = chunk.get_max_level() + 32;
         let mut levels = Vec::new();
@@ -655,7 +795,10 @@ impl ChunkUpdateTask {
             for y in 0..8 {
                 for x in 0..8 {
                     if let Some(sq) = chunk.get_grid_square(x, y, z - 32) {
-                        lv.data[(x + y * 8) as usize] = get_bits(cx, sq);
+                        lv.data[(x + y * 8) as usize] = match native {
+                            Some(nx) => native_chunk_bits(get_bits_native(cx, nx, sq)),
+                            None => get_bits(cx, sq),
+                        };
                         lv.cost[(x + y * 8) as usize] = get_cost(cx, sq);
                         if let Some(dir) = sq.get_sloped_surface_direction(cx.alias) {
                             lv.sloped.push((

@@ -423,6 +423,13 @@ sel zombieattackx && server_case_x86 zombieattackx ZombieAiProbe \
   "zai:371:700:0.5:0.5:force:see=1" \
   "zai:372:700:-0.5:-0.5:force:see=1" \
   "zai:373:700:0:0.7:force:see=1:hurt=40"
+# the same requests answered by libPZPathFind (PathfindNative.useNativeCode = true, the game's default; the arm64 slice, FMA
+# float arithmetic): the chunk rectangle 1033..1038 x 1457..1462 (zombie, player, crawler movers) and the native square bits.
+# Multi-level requests of the region 1008..1015 x 1448..1455 differ in a tie of the last nodes (11 of 800): not in this case
+sel pathfindnative && server_case pathfindnative PathProbe \
+  "nbits:1033:1457:1038:1462" \
+  "psearch:1033:1457:1038:1462:100:8:player:native" "psearch:1033:1457:1038:1462:150:21:zombie:sq:native" \
+  "psearch:1033:1457:1038:1462:150:22:player:sq:native" "psearch:1033:1457:1038:1462:100:23:crawler:sq:native"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
 sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin

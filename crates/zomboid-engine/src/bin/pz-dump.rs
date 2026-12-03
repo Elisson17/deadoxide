@@ -130,7 +130,7 @@ fn main() {
         {
             zombieai(Path::new(&a[2]), &a[3..])
         }
-        Some("pathfind" | "pathgraph" | "pathsearch") if a.len() >= 4 => {
+        Some("pathfind" | "pathgraph" | "pathsearch" | "pathfindnative") if a.len() >= 4 => {
             path_dump::pathfind(Path::new(&a[2]), &a[3..])
         }
         Some("fmodbanks" | "fmodstrings" | "fmodevents" | "fmodsamples") if a.len() >= 5 => {

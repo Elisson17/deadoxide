@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use super::a_star::{self, AStarNodes};
-use super::path::{distance_to, distance_to_xyz, ChunkLevelKey, PmMover, DIRECTIONS};
+use super::path::{
+    distance_to, distance_to_xyz, native_dist2, native_dist3, ChunkLevelKey, PmMover, DIRECTIONS,
+};
 use super::path_map::{Chunk, PathMap, Square};
 use super::vga_star::can_move_between;
 use crate::zombie::core::math::pz_math;
@@ -904,12 +906,20 @@ impl<'a> HlAStar<'a> {
         let x2 = square1.x as f32 + 0.5;
         let y2 = square1.y as f32 + 0.5;
         let z2 = square1.z as f32;
-        let mut cost = f64::from(distance_to(self.node_x(node), self.node_y(node), x1, y1));
-        let dx = f64::from(x1 - x2);
-        let dy = f64::from(y1 - y2);
-        let dz = f64::from((z1 - z2) * 2.5f32);
-        cost += (dx * dx + dy * dy + dz * dz).sqrt();
-        cost += f64::from(distance_to(x2, y2, node2_x, node2_y));
+        let mut cost;
+        if self.native {
+            // libPZPathFind (arm64): the three distances are float fused sums under a float square root
+            cost = native_dist2(x1 - self.node_x(node), y1 - self.node_y(node));
+            cost += native_dist3(x1 - x2, y1 - y2, z1 - z2);
+            cost += native_dist2(node2_x - x2, node2_y - y2);
+        } else {
+            cost = f64::from(distance_to(self.node_x(node), self.node_y(node), x1, y1));
+            let dx = f64::from(x1 - x2);
+            let dy = f64::from(y1 - y2);
+            let dz = f64::from((z1 - z2) * 2.5f32);
+            cost += (dx * dx + dy * dy + dz * dz).sqrt();
+            cost += f64::from(distance_to(x2, y2, node2_x, node2_y));
+        }
         let crawling_zombie = self.mover.is_zombie() && self.mover.crawling;
         let avoid_windows = !self.mover.is_zombie() || self.mover.crawling;
         if avoid_windows {
@@ -950,6 +960,12 @@ impl<'a> HlAStar<'a> {
 
     /// zombie.pathfind.highLevel.HLAStar.calculateCost (node, square2)
     fn calculate_cost_square(&self, node: usize, square2: &Square) -> f64 {
+        if self.native {
+            return native_dist2(
+                square2.x as f32 + 0.5 - self.node_x(node),
+                square2.y as f32 + 0.5 - self.node_y(node),
+            );
+        }
         f64::from(distance_to(
             self.node_x(node),
             self.node_y(node),
@@ -1482,6 +1498,9 @@ impl AStarNodes for HlAStar<'_> {
             self.node_y(self.goal),
             self.node_z(self.goal),
         );
+        if self.native {
+            return native_dist3(x1 - x2, y1 - y2, z1 - z2);
+        }
         let dx = f64::from(x1 - x2);
         let dy = f64::from(y1 - y2);
         let dz = f64::from((z1 - z2) * 2.5f32);
@@ -1491,6 +1510,13 @@ impl AStarNodes for HlAStar<'_> {
     /// zombie.pathfind.highLevel.HLSearchNode.c
     fn c(&self, from: usize, to: usize) -> f64 {
         if self.nodes[to].in_unloaded_area {
+            if self.native {
+                return native_dist3(
+                    self.node_x(from) - self.node_x(to),
+                    self.node_y(from) - self.node_y(to),
+                    self.node_z(from) - self.node_z(to),
+                );
+            }
             return f64::from(distance_to_xyz(
                 self.node_x(from),
                 self.node_y(from),
