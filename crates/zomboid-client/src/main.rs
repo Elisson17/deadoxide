@@ -36,11 +36,14 @@ struct Camera {
 struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     cam_buf: wgpu::Buffer,
     inst_buf: wgpu::Buffer,
     player_buf: wgpu::Buffer,
+    chars: zomboid_render::CharacterRenderer,
+    ui: zomboid_ui::UiRenderer,
     level_ranges: Vec<u32>,
     clear: [f64; 3],
 }
@@ -197,31 +200,44 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let chars = zomboid_render::CharacterRenderer::new(&device, format);
+        let ui = zomboid_ui::UiRenderer::new(&device, format);
         Self {
             device,
             queue,
+            format,
             pipeline,
             bind,
             cam_buf,
             inst_buf,
             player_buf,
+            chars,
+            ui,
             level_ranges: scene.level_ranges.clone(),
             clear: scene.clear.map(|c| c as f64),
         }
     }
 
-    fn draw(&self, view: &wgpu::TextureView, size: (u32, u32), cam: Camera, markers: &[Instance]) {
+    fn draw(
+        &mut self,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        cam: Camera,
+        markers: &[Instance],
+        live_overlay: Option<(&zomboid_game::GameSnapshot, &zomboid_ui::UiState)>,
+    ) {
         let markers = &markers[..markers.len().min(2048)];
         if !markers.is_empty() {
             self.queue
                 .write_buffer(&self.player_buf, 0, bytemuck::cast_slice(markers));
         }
+        let cam_scale = [
+            2.0 * cam.zoom / size.0 as f32,
+            2.0 * cam.zoom / size.1 as f32,
+        ];
         let u = CamU {
             center: cam.center,
-            scale: [
-                2.0 * cam.zoom / size.0 as f32,
-                2.0 * cam.zoom / size.1 as f32,
-            ],
+            scale: cam_scale,
             light: [cam.ambient, 0.0, 0.0, 0.0],
         };
         self.queue
@@ -258,8 +274,91 @@ impl Gfx {
                 pass.set_vertex_buffer(0, self.player_buf.slice(..));
                 pass.draw(0..4, 0..markers.len() as u32);
             }
+            if let Some((snap, ui_state)) = live_overlay {
+                self.chars
+                    .draw(&self.queue, &mut pass, cam.center, cam_scale, snap);
+                self.ui
+                    .draw(&self.device, &self.queue, &mut pass, size, snap, ui_state);
+            }
         }
         self.queue.submit([enc.finish()]);
+    }
+
+    fn capture_png(
+        &mut self,
+        size: (u32, u32),
+        cam: Camera,
+        markers: &[Instance],
+        live_overlay: Option<(&zomboid_game::GameSnapshot, &zomboid_ui::UiState)>,
+        out: &str,
+    ) -> anyhow::Result<()> {
+        let extent = wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        };
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen-shot"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        self.draw(&view, size, cam, markers, live_overlay);
+        let bpr = (size.0 * 4).div_ceil(256) * 256;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("offscreen-readback"),
+            size: (bpr * size.1) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(size.1),
+                },
+            },
+            extent,
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        let data = slice.get_mapped_range()?;
+        let is_bgra = matches!(
+            self.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let mut rgba = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        for row in 0..size.1 {
+            let row_slice = &data[(row * bpr) as usize..(row * bpr + size.0 * 4) as usize];
+            if is_bgra {
+                for px in row_slice.chunks_exact(4) {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            } else {
+                rgba.extend_from_slice(row_slice);
+            }
+        }
+        let mut enc = png::Encoder::new(
+            std::io::BufWriter::new(std::fs::File::create(out)?),
+            size.0,
+            size.1,
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&rgba)?;
+        println!("screenshot -> {out}");
+        Ok(())
     }
 }
 
@@ -283,70 +382,16 @@ fn screenshot(
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
     extra: Vec<Instance>,
+    live_overlay: Option<(&zomboid_game::GameSnapshot, &zomboid_ui::UiState)>,
     out: &str,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_a, device, queue) = init_device(&instance, None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let gfx = Gfx::new(device, queue, format, scene);
-    let extent = wgpu::Extent3d {
-        width: size.0,
-        height: size.1,
-        depth_or_array_layers: 1,
-    };
-    let tex = gfx.device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = tex.create_view(&Default::default());
+    let mut gfx = Gfx::new(device, queue, format, scene);
     let mut mk: Vec<Instance> = extra;
     mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
-    gfx.draw(&view, size, cam, &mk);
-    let bpr = (size.0 * 4).div_ceil(256) * 256;
-    let buf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
-        label: None,
-        size: (bpr * size.1) as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut enc = gfx.device.create_command_encoder(&Default::default());
-    enc.copy_texture_to_buffer(
-        tex.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buf,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(bpr),
-                rows_per_image: Some(size.1),
-            },
-        },
-        extent,
-    );
-    gfx.queue.submit([enc.finish()]);
-    let slice = buf.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-    gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
-    let data = slice.get_mapped_range()?;
-    let mut rgba = Vec::with_capacity((size.0 * size.1 * 4) as usize);
-    for row in 0..size.1 {
-        rgba.extend_from_slice(&data[(row * bpr) as usize..(row * bpr + size.0 * 4) as usize]);
-    }
-    let mut enc = png::Encoder::new(
-        std::io::BufWriter::new(std::fs::File::create(out)?),
-        size.0,
-        size.1,
-    );
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()?.write_image_data(&rgba)?;
-    println!("screenshot -> {out}");
-    Ok(())
+    gfx.capture_png(size, cam, &mk, live_overlay, out)
 }
 
 struct Live {
@@ -361,6 +406,11 @@ struct App {
     live: Option<Live>,
     cam: Camera,
     world: World,
+    session: zomboid_game::GameSession,
+    ui_state: zomboid_ui::UiState,
+    audio: zomboid_audio::AudioEngine,
+    #[cfg(unix)]
+    ipc: Option<zomboid_game::ipc::unix::IpcServer>,
     lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
@@ -368,6 +418,31 @@ struct App {
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
     height: Option<f32>,
+}
+
+/// Aim the player in `session` toward the nearest living zombie (if any).
+fn aim_at_nearest_zombie(session: &mut zomboid_game::GameSession, col: &sim::Collision) {
+    let snap = session.snapshot();
+    let (px, py) = (snap.player.x, snap.player.y);
+    let nearest = snap
+        .zombies
+        .iter()
+        .filter(|z| z.state != zomboid_game::ZombieStateKind::Dead)
+        .min_by(|a, b| {
+            let da = (a.x - px).hypot(a.y - py);
+            let db = (b.x - px).hypot(b.y - py);
+            da.total_cmp(&db)
+        });
+    if let Some(z) = nearest {
+        session.apply_command(
+            zomboid_game::GameCommand::Aim {
+                x: z.x,
+                y: z.y,
+                aiming: true,
+            },
+            col,
+        );
+    }
 }
 
 impl ApplicationHandler for App {
@@ -440,6 +515,19 @@ impl ApplicationHandler for App {
                                     }
                                 }
                             }
+                            KeyCode::KeyI if !event.repeat => {
+                                self.ui_state.show_inventory = !self.ui_state.show_inventory;
+                            }
+                            KeyCode::KeyH if !event.repeat => {
+                                self.ui_state.show_health = !self.ui_state.show_health;
+                            }
+                            KeyCode::Space if !event.repeat => {
+                                aim_at_nearest_zombie(&mut self.session, &self.scene.collision);
+                                self.session.apply_command(
+                                    zomboid_game::GameCommand::Attack,
+                                    &self.scene.collision,
+                                );
+                            }
                             KeyCode::PageDown => {
                                 self.cam.max_level = self.cam.max_level.saturating_sub(1)
                             }
@@ -483,6 +571,8 @@ impl ApplicationHandler for App {
                 self.last = now;
                 // WASD = screen directions; world axes are rotated 45 degrees in the isometric view
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
+                let mut sprint = false;
+                let mut sneak = false;
                 for k in &self.keys {
                     match k {
                         KeyCode::KeyW | KeyCode::ArrowUp => {
@@ -501,15 +591,38 @@ impl ApplicationHandler for App {
                             sx += 1.0;
                             sy -= 1.0;
                         }
+                        KeyCode::ShiftLeft | KeyCode::ShiftRight => sprint = true,
+                        KeyCode::ControlLeft | KeyCode::KeyC => sneak = true,
                         _ => {}
                     }
                 }
-                // fixed-step simulation (30 Hz), render interpolation not implemented
+                let len = (sx * sx + sy * sy).sqrt();
+                let (move_dx, move_dy) = if len > 0.0 {
+                    (sx / len, sy / len)
+                } else {
+                    (0.0, 0.0)
+                };
+                self.session.apply_command(
+                    zomboid_game::GameCommand::SetMove {
+                        dx: move_dx,
+                        dy: move_dy,
+                        sprint,
+                        sneak,
+                    },
+                    &self.scene.collision,
+                );
+                for cmd in zomboid_ui::drain_commands(&mut self.ui_state) {
+                    self.session.apply_command(cmd, &self.scene.collision);
+                }
+
+                // fixed-step simulation (30 Hz world + 60 Hz GameSession)
                 self.acc += dt.min(0.25);
                 while self.acc >= 1.0 / TICK_HZ {
-                    // The player moves through the scene's ported collision and stairs (4 squares per second is a
-                    // placeholder speed); the world step then only advances the clock and the placeholder zombies.
-                    let len = (sx * sx + sy * sy).sqrt();
+                    // Advance GameSession by 2 ticks per 30 Hz world step (= 60 Hz).
+                    self.session.apply_command(
+                        zomboid_game::GameCommand::StepTicks { ticks: 2 },
+                        &self.scene.collision,
+                    );
                     if len > 0.0 {
                         let p = self.world.player;
                         let mut m = Mover {
@@ -533,6 +646,15 @@ impl ApplicationHandler for App {
                             y: m.y,
                             z: floor,
                         };
+                        self.session.player_x = m.x;
+                        self.session.player_y = m.y;
+                        self.session.player_z = floor;
+                    } else {
+                        self.world.player = Player {
+                            x: self.session.player_x,
+                            y: self.session.player_y,
+                            z: self.session.player_z,
+                        };
                     }
                     if let Err(error) = advance_world(
                         &mut self.world,
@@ -544,32 +666,76 @@ impl ApplicationHandler for App {
                     }
                     self.acc -= 1.0 / TICK_HZ;
                 }
-                {
-                    let c = iso(
-                        self.world.player.x,
-                        self.world.player.y,
-                        self.world.player.z,
-                    );
+
+                #[cfg(unix)]
+                if let Some(ipc) = &self.ipc {
+                    let scene = &mut self.scene;
+                    let session = &mut self.session;
+                    let ui_state = &self.ui_state;
+                    let cam = self.cam;
+                    let gfx = &mut l.gfx;
+                    let size = (l.config.width, l.config.height);
+                    ipc.poll(|req| match req {
+                        zomboid_game::ipc::IpcRequest::State => {
+                            zomboid_game::ipc::IpcResponse::Ok {
+                                state: Some(Box::new(session.snapshot())),
+                                message: None,
+                            }
+                        }
+                        zomboid_game::ipc::IpcRequest::Command { command } => {
+                            session.apply_command(command, &scene.collision);
+                            if session.interact_requested {
+                                session.interact_requested = false;
+                                if scene.toggle_door_near(
+                                    session.player_x,
+                                    session.player_y,
+                                    session.player_z,
+                                ) {
+                                    gfx.set_instances(scene);
+                                }
+                            }
+                            zomboid_game::ipc::IpcResponse::Ok {
+                                state: Some(Box::new(session.snapshot())),
+                                message: None,
+                            }
+                        }
+                        zomboid_game::ipc::IpcRequest::Shot { path } => {
+                            let snap = session.snapshot();
+                            match gfx.capture_png(size, cam, &[], Some((&snap, ui_state)), &path) {
+                                Ok(()) => zomboid_game::ipc::IpcResponse::Ok {
+                                    state: None,
+                                    message: Some(format!("saved {path}")),
+                                },
+                                Err(e) => zomboid_game::ipc::IpcResponse::Error {
+                                    message: format!("shot failed: {e}"),
+                                },
+                            }
+                        }
+                    });
+                }
+
+                let snap = self.session.snapshot();
+                self.audio.process_spatial(
+                    (snap.player.x, snap.player.y, snap.player.z),
+                    &self.session.drain_sound_events(),
+                );
+                if self.drag.is_none() {
+                    let c = iso(snap.player.x, snap.player.y, snap.player.z);
                     self.cam.center = [c[0], c[1] - CAM_OVER_FEET];
                 }
-                let mut markers: Vec<Instance> = self
-                    .world
-                    .zombies
-                    .iter()
-                    .map(|z| self.scene.marker("__zombie", z.x, z.y, self.world.player.z))
-                    .collect();
-                markers.push(self.scene.marker(
-                    "__player",
-                    self.world.player.x,
-                    self.world.player.y,
-                    self.world.player.z,
-                ));
+                self.cam.ambient = snap.climate.ambient_light.clamp(0.15, 1.0);
+
                 use wgpu::CurrentSurfaceTexture as T;
                 match l.surface.get_current_texture() {
                     T::Success(f) | T::Suboptimal(f) => {
                         let view = f.texture.create_view(&Default::default());
-                        l.gfx
-                            .draw(&view, (l.config.width, l.config.height), self.cam, &markers);
+                        l.gfx.draw(
+                            &view,
+                            (l.config.width, l.config.height),
+                            self.cam,
+                            &[],
+                            Some((&snap, &self.ui_state)),
+                        );
                         l.gfx.queue.present(f);
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
@@ -776,17 +942,37 @@ fn main() -> anyhow::Result<()> {
                     &scene.collision,
                 );
             }
+            if a.iter().any(|s| s == "--attack") {
+                aim_at_nearest_zombie(&mut session, &scene.collision);
+                session.apply_command(zomboid_game::GameCommand::Attack, &scene.collision);
+            }
             let snap = session.snapshot();
+            let ui_state = zomboid_ui::UiState {
+                show_inventory: a.iter().any(|s| s == "--ui-inv"),
+                show_health: a.iter().any(|s| s == "--ui-health"),
+                show_main_menu: false,
+            };
             let mut audio = zomboid_audio::AudioEngine::default();
-            audio.process_events(&session.drain_sound_events());
-            println!("live: {}", zomboid_ui::status_summary(&snap));
-            extra.extend(zomboid_render::entity_markers(&scene, &snap));
+            match audio.load_banks(&root) {
+                Ok(count) => println!("audio: indexed {count} FMOD events"),
+                Err(e) => eprintln!("audio: bank load failed: {e}"),
+            }
+            let resolved = audio.process_spatial(
+                (snap.player.x, snap.player.y, snap.player.z),
+                &session.drain_sound_events(),
+            );
+            println!(
+                "live: {} | spatial sounds: {}",
+                zomboid_ui::status_summary(&snap),
+                resolved.len()
+            );
             return screenshot(
                 &scene,
                 cam,
                 (f(5, 1280.0) as u32, f(6, 720.0) as u32),
                 None,
                 extra,
+                Some((&snap, &ui_state)),
                 a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
             );
         }
@@ -796,6 +982,7 @@ fn main() -> anyhow::Result<()> {
             (f(5, 1280.0) as u32, f(6, 720.0) as u32),
             pl,
             extra,
+            None,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
         );
     }
@@ -943,9 +1130,32 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    let mut session = zomboid_game::GameSession::new(player.x, player.y, player.z);
+    session.seed_zombies_around(&scene.collision);
+    let mut audio = zomboid_audio::AudioEngine::default();
+    match audio.load_banks(&root) {
+        Ok(count) => println!("audio: indexed {count} FMOD events"),
+        Err(e) => eprintln!("audio: bank load failed: {e}"),
+    }
+    #[cfg(unix)]
+    let ipc = if let Some(i) = a.iter().position(|s| s == "--ipc") {
+        let sock = a
+            .get(i + 1)
+            .ok_or_else(|| anyhow::anyhow!("--ipc requires a socket path"))?;
+        let server = zomboid_game::ipc::unix::IpcServer::bind(std::path::Path::new(sock))?;
+        println!("ipc: listening on {sock}");
+        Some(server)
+    } else {
+        None
+    };
+    let ui_state = zomboid_ui::UiState {
+        show_inventory: a.iter().any(|s| s == "--ui-inv"),
+        show_health: a.iter().any(|s| s == "--ui-health"),
+        show_main_menu: false,
+    };
     println!(
-        "world: seed 1, {} placeholder zombies, tick {} Hz",
-        world.zombies.len(),
+        "world: seed 1, {} live zombies, tick {} Hz",
+        session.snapshot().zombies.len(),
         TICK_HZ
     );
     let el = EventLoop::new()?;
@@ -955,6 +1165,11 @@ fn main() -> anyhow::Result<()> {
         live: None,
         cam,
         world,
+        session,
+        ui_state,
+        audio,
+        #[cfg(unix)]
+        ipc,
         lua,
         acc: 0.0,
         keys: Default::default(),
