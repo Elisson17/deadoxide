@@ -18,6 +18,10 @@ zomboid-content = { path = "../zomboid-content" }
 zomboid-engine = { path = "../zomboid-engine" }
 zomboid-scene = { path = "../zomboid-scene" }
 zomboid-lua = { path = "../zomboid-lua" }
+zomboid-game = { path = "../zomboid-game" }
+zomboid-render = { path = "../zomboid-render" }
+zomboid-ui = { path = "../zomboid-ui" }
+zomboid-audio = { path = "../zomboid-audio" }
 
 [dev-dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }

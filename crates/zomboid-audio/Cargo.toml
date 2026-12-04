@@ -1,0 +1,10 @@
+[package]
+name = "zomboid-audio"
+version = "0.1.0"
+edition = "2021"
+description = "FMOD bank / FSB5 decoder and 2D spatial audio mixer for zomboid-rs."
+
+[dependencies]
+anyhow = "1"
+zomboid-engine = { path = "../zomboid-engine" }
+zomboid-game = { path = "../zomboid-game" }

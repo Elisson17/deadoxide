@@ -760,6 +760,36 @@ fn main() -> anyhow::Result<()> {
             );
             println!("zone overlay '{}': {} dots", a[j + 1], extra.len());
         }
+        if a.iter().any(|s| s == "--live-zombies") {
+            let (px, py, pz) = pl.unwrap_or((gx, gy, 0));
+            let mut session = zomboid_game::GameSession::new(px, py, pz);
+            session.seed_zombies_around(&scene.collision);
+            let step_ticks: u32 = a
+                .iter()
+                .position(|s| s == "--step")
+                .and_then(|j| a.get(j + 1))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if step_ticks > 0 {
+                session.apply_command(
+                    zomboid_game::GameCommand::StepTicks { ticks: step_ticks },
+                    &scene.collision,
+                );
+            }
+            let snap = session.snapshot();
+            let mut audio = zomboid_audio::AudioEngine::default();
+            audio.process_events(&session.drain_sound_events());
+            println!("live: {}", zomboid_ui::status_summary(&snap));
+            extra.extend(zomboid_render::entity_markers(&scene, &snap));
+            return screenshot(
+                &scene,
+                cam,
+                (f(5, 1280.0) as u32, f(6, 720.0) as u32),
+                None,
+                extra,
+                a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
+            );
+        }
         return screenshot(
             &scene,
             cam,
