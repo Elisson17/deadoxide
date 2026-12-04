@@ -482,6 +482,8 @@ struct Live {
 
 struct App {
     game_root: std::path::PathBuf,
+    save_dir: Option<std::path::PathBuf>,
+    chunk_window: zomboid_game::ChunkWindow,
     scene: Scene,
     live: Option<Live>,
     cam: Camera,
@@ -646,6 +648,19 @@ impl ApplicationHandler for App {
                     );
                     for cmd in cmds {
                         self.session.apply_command(cmd, &self.scene.collision);
+                    }
+                    if matches!(action, zomboid_ui::UiHitAction::MenuSave) {
+                        let out_path = self
+                            .save_dir
+                            .as_deref()
+                            .map(|d| d.join("zomboid_rs_snapshot.json"))
+                            .unwrap_or_else(|| {
+                                std::path::PathBuf::from("zomboid_rs_snapshot.json")
+                            });
+                        match self.session.save_snapshot_json(&out_path) {
+                            Ok(()) => println!("save: wrote {}", out_path.display()),
+                            Err(e) => eprintln!("save failed: {e}"),
+                        }
                     }
                     if matches!(action, zomboid_ui::UiHitAction::MenuQuit) {
                         el.exit();
@@ -818,6 +833,22 @@ impl ApplicationHandler for App {
                 }
 
                 let snap = self.session.snapshot();
+                if let Some((x0, y0, x1, y1)) =
+                    self.chunk_window.update(snap.player.x, snap.player.y)
+                {
+                    if let Ok(new_scene) = load_region_from_save(
+                        &self.game_root,
+                        self.save_dir.as_deref(),
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                    ) {
+                        println!("stream: reloaded region ({x0},{y0})..({x1},{y1})");
+                        self.scene = new_scene;
+                        l.gfx.set_instances(&self.scene);
+                    }
+                }
                 self.audio.process_spatial(
                     (snap.player.x, snap.player.y, snap.player.z),
                     &self.session.drain_sound_events(),
@@ -1289,10 +1320,25 @@ fn main() -> anyhow::Result<()> {
         session.snapshot().zombies.len(),
         TICK_HZ
     );
+    let save_dir = a
+        .iter()
+        .position(|s| s == "--save")
+        .and_then(|j| a.get(j + 1))
+        .map(|p| {
+            let path = std::path::Path::new(p);
+            if path.is_dir() {
+                path.to_path_buf()
+            } else {
+                path.parent().unwrap_or(path).to_path_buf()
+            }
+        });
+    let chunk_window = zomboid_game::ChunkWindow::around_tile(player.x, player.y, 4);
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut App {
         game_root: root,
+        save_dir,
+        chunk_window,
         scene,
         live: None,
         cam,

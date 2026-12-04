@@ -1,8 +1,11 @@
 //! `zomboid-render`: 2D isometric world pass, 3D skinned character/zombie meshes, lighting & weather.
+pub mod anim_clips;
 pub mod asset_models;
 pub mod lighting;
 pub mod mesh_pass;
 pub mod skinning;
+
+pub use anim_clips::{load_x_anim_clip, BoneKeyframe, LoadedAnimClip, LoadedAnimSet};
 
 pub use asset_models::{
     find_body_texture, load_png_rgba, load_x_model, DecodedTexture, GameCharacterAssets,
