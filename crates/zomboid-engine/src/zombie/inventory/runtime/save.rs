@@ -59,6 +59,19 @@ impl World<'_> {
             }
             Kind::Clothing(_) => self.save_clothing(id, w),
             Kind::HandWeapon(_) => self.save_hand_weapon(id, w),
+            Kind::Key(k) => {
+                k.save(w);
+                Ok(())
+            }
+            Kind::AlarmClock(ac) => {
+                ac.save(w);
+                Ok(())
+            }
+            Kind::AlarmClockClothing(_, ac) => {
+                self.save_clothing(id, w)?;
+                ac.save(w);
+                Ok(())
+            }
             Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
         }
     }
@@ -158,7 +171,7 @@ impl World<'_> {
         }
         if it.key_id != -1 {
             bits.add_flags(256);
-            w.put_int(it.key_id);
+            w.put_int(it.get_key_id());
         }
         if it.remote_control_id != -1 || it.remote_range != 0 {
             bits.add_flags(1024);
@@ -611,6 +624,12 @@ impl World<'_> {
             Kind::Bag(_) => self.load_bag(id, b, world_version),
             Kind::Clothing(_) => self.load_clothing(id, b),
             Kind::HandWeapon(_) => self.load_hand_weapon(id, b, world_version),
+            Kind::Key(_) => self.load_key(id, b),
+            Kind::AlarmClock(_) => self.load_alarm_clock(id, b, world_version),
+            Kind::AlarmClockClothing(_, _) => {
+                self.load_clothing(id, b)?;
+                self.load_alarm_clock(id, b, world_version)
+            }
             Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
         }
     }
@@ -658,7 +677,7 @@ impl World<'_> {
 
     /// zombie.inventory.types.Clothing.save (after `super.save`).
     fn save_clothing(&self, id: ItemId, w: &mut ByteBufferWriter) -> Result<(), String> {
-        let Kind::Clothing(c) = &self.items[id].kind else {
+        let Some(c) = self.items[id].clothing_data() else {
             return Ok(());
         };
         let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
@@ -739,7 +758,7 @@ impl World<'_> {
                 }
                 patches = Some(list);
             }
-            if let Kind::Clothing(c) = &mut self.items[id].kind {
+            if let Some(c) = self.items[id].clothing_data_mut() {
                 if let Some(s) = sprite {
                     c.sprite_name = Some(s);
                 }
@@ -763,11 +782,32 @@ impl World<'_> {
         let script = self.scripts.item(self.items[id].script);
         let mut tmp = self.items[id].clone();
         self.synch_with_visual(&mut tmp, script)?;
-        if let Kind::Clothing(c) = &mut tmp.kind {
+        if let Some(c) = tmp.clothing_data_mut() {
             c.last_wetness_update = self.game_time.get_world_age_hours() as f32;
         }
         self.items[id] = tmp;
         Ok(())
+    }
+
+    /// zombie.inventory.types.Key.load (after `super.load`).
+    fn load_key(&mut self, id: ItemId, b: &mut ByteBuffer) -> Result<(), String> {
+        let Kind::Key(k) = &mut self.items[id].kind else {
+            return Ok(());
+        };
+        k.load(b, &mut self.rand)
+    }
+
+    /// zombie.inventory.types.AlarmClock.load / AlarmClockClothing.load (after `super.load`).
+    fn load_alarm_clock(
+        &mut self,
+        id: ItemId,
+        b: &mut ByteBuffer,
+        world_version: i32,
+    ) -> Result<(), String> {
+        let Some(ac) = self.items[id].alarm_data_mut() else {
+            return Ok(());
+        };
+        ac.load(b, world_version)
     }
 
     /// zombie.inventory.types.HandWeapon.save (after `super.save`).
@@ -1250,7 +1290,8 @@ impl World<'_> {
             }
         }
         if bits.has_flags(256)? {
-            self.items[id].key_id = b.get_int()?;
+            let key_id = b.get_int()?;
+            self.set_key_id(id, key_id);
         }
         if bits.has_flags(1024)? {
             self.items[id].remote_control_id = b.get_int()?;

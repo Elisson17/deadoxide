@@ -323,8 +323,8 @@ impl<'a> World<'a> {
                 }
             }
         }
-        if matches!(item.kind, Kind::Bag(_) | Kind::Clothing(_)) && self.get_visual(item)? {
-            if let Kind::Clothing(c) = &mut item.kind {
+        if (matches!(item.kind, Kind::Bag(_)) || item.is_clothing()) && self.get_visual(item)? {
+            if let Kind::Clothing(c) | Kind::AlarmClockClothing(c, _) = &mut item.kind {
                 if c.blood_clothing_type.is_some() {
                     c.calc_total_blood_level(item.visual.as_ref())?;
                     c.calc_total_dirt_level(item.visual.as_ref())?;
@@ -392,6 +392,14 @@ impl<'a> World<'a> {
         self.items[id].uses = uses;
         if matches!(self.items[id].kind, Kind::Drainable(_)) {
             self.update_weight(id);
+        }
+    }
+
+    /// zombie.inventory.InventoryItem.setKeyId and `Key.setKeyId`.
+    pub fn set_key_id(&mut self, id: ItemId, key_id: i32) {
+        match &mut self.items[id].kind {
+            Kind::Key(k) => k.set_key_id(key_id, &mut self.rand),
+            _ => self.items[id].key_id = key_id,
         }
     }
 
@@ -548,7 +556,7 @@ impl<'a> World<'a> {
         if matches!(it.kind, Kind::HandWeapon(_)) {
             return self.actual_weight(id);
         }
-        if matches!(it.kind, Kind::Clothing(_)) {
+        if it.is_clothing() {
             let aw = self.actual_weight(id);
             if let Some(w) = it.clothing_weight(aw) {
                 return w;

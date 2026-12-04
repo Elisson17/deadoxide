@@ -177,7 +177,7 @@ fn fields_text(it: &LiveItem) -> String {
         ),
     );
     put("itemCapacity", f(it.item_capacity));
-    put("keyId", it.key_id.to_string());
+    put("keyId", it.get_key_id().to_string());
     put("remoteControlId", it.remote_control_id.to_string());
     put("remoteRange", it.remote_range.to_string());
     put("colorRed", f(it.color_red));
@@ -683,6 +683,29 @@ impl<'a> Scenario<'a> {
                     c.patches.as_ref().map_or(0, Vec::len)
                 );
             }
+            Kind::AlarmClockClothing(c, ac) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={} alarm={}:{} set={} digital={} sound={} rad={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len),
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
+                );
+            }
             Kind::HandWeapon(hw) => {
                 let _ = write!(
                     b,
@@ -699,6 +722,28 @@ impl<'a> Scenario<'a> {
                     f(hw.min_sight_range),
                     f(hw.max_sight_range),
                     hw.fire_mode.as_deref().unwrap_or("null"),
+                );
+            }
+            Kind::Key(ky) => {
+                let _ = write!(
+                    b,
+                    " keyId={} numKey={} padlock={} digital={}",
+                    ky.key_id,
+                    ky.number_of_key,
+                    i32::from(ky.padlock),
+                    i32::from(ky.digital_padlock)
+                );
+            }
+            Kind::AlarmClock(ac) => {
+                let _ = write!(
+                    b,
+                    " alarm={}:{} set={} digital={} sound={} rad={}",
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
                 );
             }
             Kind::Combo | Kind::WeaponPart(_) => {}
@@ -1648,6 +1693,9 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::Clothing
             | ItemType::Weapon
             | ItemType::WeaponPart
+            | ItemType::Key
+            | ItemType::AlarmClock
+            | ItemType::AlarmClockClothing
     )
 }
 
