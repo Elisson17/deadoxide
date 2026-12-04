@@ -3,13 +3,19 @@
 //! Renders articulated 3D humanoids (head, torso, pelvis, arms, legs, melee weapon) — or an
 //! optional mesh imported via `zomboid_engine::native::assimp` with graceful fallback — using
 //! exact isometric projection matching `zomboid_scene::scene::iso` and painter-sorted triangles.
+use crate::asset_models::{GameCharacterAssets, SkinnedVertex};
 use crate::lighting::{normalize3, SceneUniform};
+use crate::skinning::{build_model_matrix, compute_bone_matrices, MAX_BONES};
 use std::f32::consts::FRAC_PI_2;
+use std::path::Path;
 use zomboid_engine::native::assimp;
 use zomboid_game::{GameSnapshot, PlayerSnapshot, ZombieSnapshot, ZombieStateKind};
 
 /// Maximum number of 3D vertices uploaded per frame (must be a multiple of 3).
 pub const MAX_VERTICES: usize = 65_535;
+
+/// Maximum number of textured skinned 3D characters drawn per frame.
+pub const MAX_SKINNED_INSTANCES: usize = 256;
 
 /// Isometric view direction pointing from the world toward the camera (orthogonal to the
 /// `(64, -64, 0)` and `(32, 32, -192)` projection axes).
@@ -960,13 +966,102 @@ fn triangle_normal(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> [f32; 3] {
     ])
 }
 
+/// Per-character GPU instance data matching `CharacterInstance` in `shader_3d.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CharacterInstanceGpu {
+    model: [f32; 16],
+    tint: [f32; 4],
+    params: [f32; 4], // x = hit_flash
+    bones: [[f32; 16]; MAX_BONES],
+}
+
+#[derive(Clone, Copy)]
+enum BodyKind {
+    Player,
+    ZombieMale,
+    ZombieFemale,
+}
+
+struct SkinnedDrawItem {
+    depth: f32,
+    kind: BodyKind,
+    instance: CharacterInstanceGpu,
+    bat_range: Option<std::ops::Range<u32>>,
+}
+
+fn emit_weapon_bat(
+    out: &mut Vec<SortedTri>,
+    origin: [f32; 3],
+    pose: &CharacterPose,
+    weapon_color: [f32; 4],
+) {
+    let root_z = (0.24 + pose.pelvis_offset_z).max(0.03);
+    let root = Transform {
+        origin: [origin[0], origin[1], origin[2] + root_z],
+        yaw: pose.yaw,
+        pitch: pose.body_pitch,
+        roll: pose.body_roll,
+    };
+    let right_shoulder = [0.0, -0.135, 0.165];
+    let hand_local = rotate_local([0.0, 0.0, -0.16], -pose.right_arm_pitch, pose.right_arm_yaw);
+    let hand_pivot = [
+        right_shoulder[0] + hand_local[0],
+        right_shoulder[1] + hand_local[1],
+        right_shoulder[2] + hand_local[2],
+    ];
+    let bat_pitch = -(pose.right_arm_pitch + 0.55 + pose.weapon_swing * 0.45);
+    let bat_yaw = pose.right_arm_yaw + pose.weapon_swing * 0.5;
+    let bat_offset = rotate_local([0.0, 0.0, -0.12], bat_pitch, bat_yaw);
+    emit_box(
+        out,
+        &root,
+        [
+            hand_pivot[0] + bat_offset[0],
+            hand_pivot[1] + bat_offset[1],
+            hand_pivot[2] + bat_offset[2],
+        ],
+        [0.026, 0.026, 0.14],
+        bat_pitch,
+        bat_yaw,
+        weapon_color,
+        pose.hit_flash,
+    );
+}
+
+fn zombie_skin_tint(id: u32, sprinter: bool, dead: bool) -> [f32; 4] {
+    let mut tint = if sprinter {
+        [1.08, 0.78, 0.74, 1.0]
+    } else {
+        let variants = [
+            [1.00, 0.96, 0.94, 1.0],
+            [0.92, 0.96, 1.02, 1.0],
+            [1.02, 1.00, 0.90, 1.0],
+            [0.94, 0.95, 0.94, 1.0],
+        ];
+        variants[(id as usize) % variants.len()]
+    };
+    if dead {
+        tint[0] *= 0.62;
+        tint[1] *= 0.62;
+        tint[2] *= 0.62;
+    }
+    tint
+}
+
 /// GPU 3D character & zombie render pass compatible with `zomboid-client`'s color-only RenderPass.
 pub struct CharacterRenderer {
     pipeline: wgpu::RenderPipeline,
+    skinned_pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
+    instance_bg: wgpu::BindGroup,
+    tex_bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     uniform_buf: wgpu::Buffer,
     vertex_buf: wgpu::Buffer,
+    instance_buf: wgpu::Buffer,
     imported_mesh: Option<ImportedMesh>,
+    assets: Option<GameCharacterAssets>,
 }
 
 impl CharacterRenderer {
@@ -997,6 +1092,13 @@ impl CharacterRenderer {
             mapped_at_creation: false,
         });
 
+        let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("zomboid-render.skinned_instances"),
+            size: (std::mem::size_of::<CharacterInstanceGpu>() * MAX_SKINNED_INSTANCES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("zomboid-render.bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -1018,6 +1120,62 @@ impl CharacterRenderer {
                 binding: 0,
                 resource: uniform_buf.as_entire_binding(),
             }],
+        });
+
+        let instance_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("zomboid-render.instance_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let instance_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("zomboid-render.instance_bg"),
+            layout: &instance_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: instance_buf.as_entire_binding(),
+            }],
+        });
+
+        let tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("zomboid-render.tex_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("zomboid-render.body_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
         });
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader_3d.wgsl"));
@@ -1059,13 +1217,85 @@ impl CharacterRenderer {
             cache: None,
         });
 
+        let skinned_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("zomboid-render.skinned_pipeline_layout"),
+            bind_group_layouts: &[Some(&bgl), Some(&instance_bgl), Some(&tex_bgl)],
+            immediate_size: 0,
+        });
+
+        let skinned_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("zomboid-render.character_3d_skinned"),
+            layout: Some(&skinned_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_skinned"),
+                compilation_options: Default::default(),
+                buffers: &[Some(SkinnedVertex::layout())],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_skinned"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                // Outward 3D CCW triangles project to CW in isometric NDC; back-face cull
+                // prevents back polygons from overdrawing front polygons without a depth buffer.
+                front_face: wgpu::FrontFace::Cw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
             pipeline,
+            skinned_pipeline,
             bind_group,
+            instance_bg,
+            tex_bgl,
+            sampler,
             uniform_buf,
             vertex_buf,
+            instance_buf,
             imported_mesh,
+            assets: None,
         }
+    }
+
+    /// Load real Project Zomboid 3D character/zombie models (`MaleBody.x`, optional `FemaleBody.x`)
+    /// and skin textures (`MaleBody01a.png`, `M_ZedBody01.png`, `F_ZedBody01.png`) from `game_root`
+    /// and upload them to GPU vertex/index buffers and textures.
+    ///
+    /// Returns the number of loaded model & texture assets on success.
+    pub fn load_game_assets(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        game_root: &Path,
+    ) -> anyhow::Result<usize> {
+        let (assets, count) = GameCharacterAssets::load_and_upload(
+            device,
+            queue,
+            &self.tex_bgl,
+            &self.sampler,
+            game_root,
+        )?;
+        self.assets = Some(assets);
+        Ok(count)
+    }
+
+    /// Returns `true` if real Project Zomboid 3D body models and textures are loaded on the GPU.
+    pub fn has_game_assets(&self) -> bool {
+        self.assets.is_some()
     }
 
     /// Upload character/zombie 3D geometry & lighting uniforms for `snap` and issue the draw call
@@ -1078,18 +1308,182 @@ impl CharacterRenderer {
         cam_scale: [f32; 2],
         snap: &GameSnapshot,
     ) {
+        let uniform = SceneUniform::from_snapshot(cam_center, cam_scale, snap);
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
+
+        if let Some(assets) = &self.assets {
+            self.draw_skinned(queue, pass, snap, assets);
+            return;
+        }
+
         let vertices = build_scene_vertices_with_mesh(snap, self.imported_mesh.as_ref());
         if vertices.is_empty() {
             return;
         }
-        let uniform = SceneUniform::from_snapshot(cam_center, cam_scale, snap);
-        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
         queue.write_buffer(&self.vertex_buf, 0, bytemuck::cast_slice(&vertices));
 
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
         pass.draw(0..vertices.len() as u32, 0..1);
+    }
+
+    fn draw_skinned(
+        &self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        snap: &GameSnapshot,
+        assets: &GameCharacterAssets,
+    ) {
+        let mut shadow_tris = Vec::with_capacity((1 + snap.zombies.len()) * 6);
+        let mut bat_tris = Vec::new();
+        let mut items = Vec::with_capacity((1 + snap.zombies.len()).min(MAX_SKINNED_INSTANCES));
+
+        // Player
+        let p = &snap.player;
+        let p_origin = [p.x, p.y, p.z as f32];
+        let p_pose = CharacterPose::from_player(p, snap.tick);
+        let p_pal = CharacterPalette::player(p.dead);
+        emit_shadow_disc(
+            &mut shadow_tris,
+            p_origin,
+            if p_pose.is_dead { 0.28 } else { 0.22 },
+        );
+
+        let player_tint = if p.dead {
+            [0.65, 0.65, 0.65, 1.0]
+        } else {
+            [1.0, 1.0, 1.0, 1.0]
+        };
+        let p_inst = CharacterInstanceGpu {
+            model: build_model_matrix(p_origin, &p_pose),
+            tint: player_tint,
+            params: [p_pose.hit_flash, 0.0, 0.0, 0.0],
+            bones: compute_bone_matrices(&assets.male_body.skeleton, &p_pose),
+        };
+        if p_pose.has_weapon {
+            emit_weapon_bat(&mut bat_tris, p_origin, &p_pose, p_pal.weapon);
+        }
+
+        // Zombies (capped to fit MAX_SKINNED_INSTANCES)
+        for z in snap
+            .zombies
+            .iter()
+            .take(MAX_SKINNED_INSTANCES.saturating_sub(1))
+        {
+            let z_origin = [z.x, z.y, z.z as f32];
+            let z_pose = CharacterPose::from_zombie(z, snap.tick);
+            emit_shadow_disc(
+                &mut shadow_tris,
+                z_origin,
+                if z_pose.is_dead { 0.28 } else { 0.22 },
+            );
+
+            let use_female = assets.female_body.is_some() && !z.id.is_multiple_of(2);
+            let (kind, skel) = if use_female {
+                (
+                    BodyKind::ZombieFemale,
+                    &assets
+                        .female_body
+                        .as_ref()
+                        .unwrap_or(&assets.male_body)
+                        .skeleton,
+                )
+            } else {
+                (BodyKind::ZombieMale, &assets.male_body.skeleton)
+            };
+            let z_inst = CharacterInstanceGpu {
+                model: build_model_matrix(z_origin, &z_pose),
+                tint: zombie_skin_tint(z.id, z.sprinter, z.state == ZombieStateKind::Dead),
+                params: [z_pose.hit_flash, 0.0, 0.0, 0.0],
+                bones: compute_bone_matrices(skel, &z_pose),
+            };
+            items.push(SkinnedDrawItem {
+                depth: iso_depth(z_origin[0], z_origin[1], z_origin[2]),
+                kind,
+                instance: z_inst,
+                bat_range: None,
+            });
+        }
+
+        // Pack auxiliary Vertex3D buffer: [shadow_verts..., bat_verts...].
+        shadow_tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+        bat_tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+
+        let mut aux_verts = Vec::with_capacity((shadow_tris.len() + bat_tris.len()) * 3);
+        let max_tris = MAX_VERTICES / 3;
+        let shadow_tri_count = shadow_tris.len().min(max_tris);
+        for tri in &shadow_tris[..shadow_tri_count] {
+            aux_verts.extend_from_slice(&tri.verts);
+        }
+        let shadow_vert_end = aux_verts.len() as u32;
+
+        let bat_start = shadow_vert_end;
+        let remaining_tris = max_tris.saturating_sub(shadow_tri_count);
+        for tri in &bat_tris[..bat_tris.len().min(remaining_tris)] {
+            aux_verts.extend_from_slice(&tri.verts);
+        }
+        let bat_end = aux_verts.len() as u32;
+        let player_bat_range = (bat_end > bat_start).then_some(bat_start..bat_end);
+
+        items.push(SkinnedDrawItem {
+            depth: iso_depth(p_origin[0], p_origin[1], p_origin[2]),
+            kind: BodyKind::Player,
+            instance: p_inst,
+            bat_range: player_bat_range,
+        });
+
+        // Sort characters back-to-front by isometric depth so nearer characters occlude farther ones.
+        items.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+
+        let gpu_instances: Vec<CharacterInstanceGpu> = items.iter().map(|it| it.instance).collect();
+        queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&gpu_instances));
+        if !aux_verts.is_empty() {
+            queue.write_buffer(&self.vertex_buf, 0, bytemuck::cast_slice(&aux_verts));
+        }
+
+        // 1. Draw all ground contact shadows first.
+        if shadow_vert_end > 0 {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+            pass.draw(0..shadow_vert_end, 0..1);
+        }
+
+        // 2. Draw each real textured 3D humanoid in painter order (with player's bat right after).
+        pass.set_pipeline(&self.skinned_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.instance_bg, &[]);
+
+        for (idx, item) in items.iter().enumerate() {
+            let (mesh, tex) = match item.kind {
+                BodyKind::Player => (&assets.male_body, &assets.player_tex),
+                BodyKind::ZombieMale => (&assets.male_body, &assets.zombie_male_tex),
+                BodyKind::ZombieFemale => (
+                    assets.female_body.as_ref().unwrap_or(&assets.male_body),
+                    assets
+                        .zombie_female_tex
+                        .as_ref()
+                        .unwrap_or(&assets.zombie_male_tex),
+                ),
+            };
+            pass.set_bind_group(2, &tex.bind_group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+            pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+            let i = idx as u32;
+            pass.draw_indexed(0..mesh.index_count, 0, i..(i + 1));
+
+            if let Some(bat_range) = &item.bat_range {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+                pass.draw(bat_range.clone(), 0..1);
+                // Restore skinned pipeline for any remaining characters in front of the player.
+                pass.set_pipeline(&self.skinned_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.instance_bg, &[]);
+            }
+        }
     }
 }
 
@@ -1278,5 +1672,35 @@ mod tests {
     fn assimp_loader_gracefully_falls_back_on_invalid_input() {
         assert!(load_assimp_mesh("missing.unknown", b"not a mesh").is_none());
         assert!(load_assimp_mesh("corrupt.glb", b"bad glb bytes").is_none());
+    }
+
+    #[test]
+    fn skinned_instance_layout_matches_wgsl_alignment() {
+        assert_eq!(std::mem::size_of::<CharacterInstanceGpu>(), 2144);
+        assert_eq!(std::mem::size_of::<CharacterInstanceGpu>() % 16, 0);
+    }
+
+    #[test]
+    fn orientation_and_weapon_bat_follow_facing_direction() {
+        let mut p_east = dummy_player();
+        p_east.facing_x = 1.0;
+        p_east.facing_y = 0.0;
+        let pose_east = CharacterPose::from_player(&p_east, 10);
+        assert!(pose_east.yaw.abs() < 1.0e-5);
+
+        let mut p_south = dummy_player();
+        p_south.facing_x = 0.0;
+        p_south.facing_y = 1.0;
+        let pose_south = CharacterPose::from_player(&p_south, 10);
+        assert!((pose_south.yaw - FRAC_PI_2).abs() < 1.0e-5);
+
+        let mut bat_tris = Vec::new();
+        emit_weapon_bat(
+            &mut bat_tris,
+            [10.0, 12.0, 0.0],
+            &pose_east,
+            [0.7, 0.5, 0.3, 1.0],
+        );
+        assert!(!bat_tris.is_empty());
     }
 }

@@ -8,6 +8,6 @@ description = "Live 1:1 game session, world simulation, snapshot/command contrac
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zomboid-content = { path = "../zomboid-content", default-features = false }
+zomboid-content = { path = "../zomboid-content" }
 zomboid-engine = { path = "../zomboid-engine" }
 zomboid-scene = { path = "../zomboid-scene" }

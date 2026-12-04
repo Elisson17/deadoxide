@@ -36,4 +36,6 @@ pub enum GameCommand {
     StepTicks { ticks: u32 },
     /// Spawn a zombie at `(x, y)` for testing / scenario setup.
     SpawnZombie { x: f32, y: f32, sprinter: bool },
+    /// Persist the current live session snapshot to a JSON file on disk.
+    SaveGame { path: String },
 }

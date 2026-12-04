@@ -3,10 +3,12 @@
 //! nearby loot containers.
 use crate::commands::GameCommand;
 use crate::snapshot::{
-    ClimateSnapshot, ContainerSnapshot, GameSnapshot, ItemSnapshot, MoodleSnapshot, PlayerSnapshot,
-    SoundEventSnapshot, TimeSnapshot, ZombieSnapshot, ZombieStateKind,
+    BodyPartSnapshot, ClimateSnapshot, ContainerSnapshot, GameSnapshot, ItemSnapshot,
+    MoodleSnapshot, PlayerSnapshot, SoundEventSnapshot, TimeSnapshot, ZombieSnapshot,
+    ZombieStateKind,
 };
 use zomboid_engine::zombie::characters::body_damage::body_damage::BodyDamage;
+use zomboid_engine::zombie::characters::body_damage::body_part_type;
 use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_scene::sim::Collision;
 
@@ -66,6 +68,7 @@ pub struct GameSession {
     next_zombie_id: u32,
     next_item_id: i32,
     pending_sounds: Vec<SoundEventSnapshot>,
+    climate: ClimateSnapshot,
     /// Set to `true` when `InteractNearest` is requested; the host scene toggles the nearest door.
     pub interact_requested: bool,
 }
@@ -77,6 +80,7 @@ impl GameSession {
             time_of_day: 9.0,
             ..Default::default()
         };
+        let climate = compute_climate(&game_time);
         let body_damage = BodyDamage::new(true);
         let mut session = Self {
             tick: 0,
@@ -109,6 +113,7 @@ impl GameSession {
             next_zombie_id: 1,
             next_item_id: 1000,
             pending_sounds: Vec::new(),
+            climate,
             interact_requested: false,
         };
         session.add_player_item("Base.BaseballBat", "Baseball Bat", "Weapon", 2.0, 15, true);
@@ -151,6 +156,109 @@ impl GameSession {
 
     pub fn add_container(&mut self, container: ContainerSnapshot) {
         self.containers.push(container);
+    }
+
+    /// Reconstruct a `GameSession` from a serialized `GameSnapshot`.
+    pub fn from_snapshot(snap: &GameSnapshot) -> Self {
+        let mut session = Self::new(snap.player.x, snap.player.y, snap.player.z);
+        session.tick = snap.tick;
+        session.speed = snap.speed;
+        session.game_time.day = snap.time.day;
+        session.game_time.month = snap.time.month;
+        session.game_time.year = snap.time.year;
+        session.game_time.time_of_day = snap.time.time_of_day;
+        session.game_time.nights_survived = snap.time.nights_survived;
+        session.game_time.set_minutes_stamp();
+        session.climate = snap.climate.clone();
+
+        session.facing_x = snap.player.facing_x;
+        session.facing_y = snap.player.facing_y;
+        session.sprinting = snap.player.sprinting;
+        session.sneaking = snap.player.sneaking;
+        session.aiming = snap.player.aiming;
+        session.attack_cooldown = snap.player.attack_cooldown;
+        session.body_damage.overall_body_health = snap.player.health;
+        session.endurance = snap.player.endurance;
+        session.fatigue = snap.player.fatigue;
+        session.hunger = snap.player.hunger;
+        session.thirst = snap.player.thirst;
+        session.panic = snap.player.panic;
+        session.stress = snap.player.stress;
+        session.body_temp_c = snap.player.body_temp_c;
+
+        let equipped_idx = snap.player.inventory.items.iter().position(|i| i.equipped);
+        session.replace_inventory(snap.player.inventory.items.clone(), equipped_idx);
+        session.containers = snap.containers.clone();
+        session.zombies = snap
+            .zombies
+            .iter()
+            .map(|z| LiveZombie {
+                id: z.id,
+                x: z.x,
+                y: z.y,
+                z: z.z,
+                facing_x: z.facing_x,
+                facing_y: z.facing_y,
+                health: z.health,
+                max_health: z.max_health,
+                state: z.state,
+                state_ticks: 0,
+                sprinter: z.sprinter,
+                hit_flash: z.hit_flash,
+                attack_cooldown: 0,
+            })
+            .collect();
+        session.next_zombie_id = snap.zombies.iter().map(|z| z.id).max().unwrap_or(0) + 1;
+        session.pending_sounds = snap.sound_events.clone();
+        session
+    }
+
+    pub(crate) fn alloc_item_id(&mut self) -> i32 {
+        let id = self.next_item_id;
+        self.next_item_id += 1;
+        id
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_stats(
+        &mut self,
+        endurance: f32,
+        fatigue: f32,
+        hunger: f32,
+        thirst: f32,
+        panic: f32,
+        stress: f32,
+        body_temp_c: f32,
+    ) {
+        self.endurance = endurance.clamp(0.0, 1.0);
+        self.fatigue = fatigue.clamp(0.0, 1.0);
+        self.hunger = hunger.clamp(0.0, 1.0);
+        self.thirst = thirst.clamp(0.0, 1.0);
+        self.panic = panic.clamp(0.0, 1.0);
+        self.stress = stress.clamp(0.0, 1.0);
+        self.body_temp_c = body_temp_c.clamp(20.0, 42.0);
+    }
+
+    pub(crate) fn replace_inventory(
+        &mut self,
+        items: Vec<ItemSnapshot>,
+        equipped_primary: Option<usize>,
+    ) {
+        let max_id = items
+            .iter()
+            .map(|i| i.id)
+            .max()
+            .unwrap_or(self.next_item_id);
+        if max_id >= self.next_item_id {
+            self.next_item_id = max_id + 1;
+        }
+        self.inventory = items;
+        self.equipped_primary = equipped_primary.filter(|&idx| idx < self.inventory.len());
+    }
+
+    /// Recompute `ClimateSnapshot` from the current `GameTime` calendar & clock.
+    pub fn refresh_climate(&mut self) {
+        self.climate = compute_climate(&self.game_time);
     }
 
     /// Spawn a live zombie at `(x, y)` on the player's level.
@@ -261,6 +369,24 @@ impl GameSession {
                             let heal = 25.0f32;
                             self.body_damage.overall_body_health =
                                 (self.body_damage.overall_body_health + heal).min(100.0);
+                            // Bandage the most severely bleeding or injured body part.
+                            if let Some(part) = self
+                                .body_damage
+                                .body_parts
+                                .iter_mut()
+                                .filter(|p| p.bleeding || p.health < 100.0)
+                                .min_by(|a, b| {
+                                    b.bleeding
+                                        .cmp(&a.bleeding)
+                                        .then_with(|| a.health.total_cmp(&b.health))
+                                })
+                            {
+                                part.bandaged = true;
+                                part.bleeding = false;
+                                part.is_bleeding_stemmed = true;
+                                part.bandage_life = 10.0;
+                                part.health = (part.health + heal).min(100.0);
+                            }
                             self.inventory.remove(slot);
                             self.fix_equipped_after_remove(slot);
                             self.emit_sound(
@@ -310,6 +436,9 @@ impl GameSession {
             }
             GameCommand::SpawnZombie { x, y, sprinter } => {
                 self.spawn_zombie(x, y, sprinter);
+            }
+            GameCommand::SaveGame { path } => {
+                let _ = self.save_snapshot_json(std::path::Path::new(&path));
             }
         }
     }
@@ -407,14 +536,38 @@ impl GameSession {
     /// Advance one fixed 60 Hz simulation tick.
     pub fn step_one(&mut self, col: &Collision) {
         self.tick += 1;
-        // Game clock: 1 in-game hour = 150s at 1x (default 1-hour day length = 2.5 min/hour)
-        let dt_hours = (1.0 / TICK_HZ) / 150.0;
+        // Game clock: respect `minutes_per_day` (default 60 min/day = 2.5 min/hour; 30 min/day = 75s/hour)
+        let mins_per_day = self.game_time.minutes_per_day.max(1.0);
+        let secs_per_game_hour = (mins_per_day * 60.0) / 24.0;
+        let dt_hours = (1.0 / TICK_HZ) / secs_per_game_hour;
         self.game_time.time_of_day += dt_hours;
         if self.game_time.time_of_day >= 24.0 {
             self.game_time.time_of_day -= 24.0;
             self.game_time.day += 1;
             self.game_time.nights_survived += 1;
+            let days_in_month = days_in_month(self.game_time.month);
+            if self.game_time.day >= days_in_month {
+                self.game_time.day = 0;
+                self.game_time.month += 1;
+                if self.game_time.month >= 12 {
+                    self.game_time.month = 0;
+                    self.game_time.year += 1;
+                }
+            }
         }
+        self.game_time.set_minutes_stamp();
+        self.climate = compute_climate(&self.game_time);
+
+        // Gentle player body thermoregulation toward 37°C with ambient influence.
+        let ambient_delta = if self.climate.temperature_c < 5.0 {
+            (self.climate.temperature_c - 5.0) * 0.04
+        } else if self.climate.temperature_c > 32.0 {
+            (self.climate.temperature_c - 32.0) * 0.05
+        } else {
+            0.0
+        };
+        let target_body_temp = (37.0 + ambient_delta).clamp(34.0, 39.5);
+        self.body_temp_c += (target_body_temp - self.body_temp_c) * 0.0005;
 
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
@@ -527,8 +680,68 @@ impl GameSession {
         if player_damage > 0.0 && alive {
             self.body_damage.overall_body_health =
                 (self.body_damage.overall_body_health - player_damage).max(0.0);
+            // Apply wound & bleeding state to a specific `BodyPart` from `zomboid-engine`.
+            const TARGET_PARTS: [usize; 8] = [
+                body_part_type::FORE_ARM_L,
+                body_part_type::FORE_ARM_R,
+                body_part_type::HAND_L,
+                body_part_type::HAND_R,
+                body_part_type::UPPER_ARM_L,
+                body_part_type::UPPER_ARM_R,
+                body_part_type::TORSO_UPPER,
+                body_part_type::NECK,
+            ];
+            let part_idx = TARGET_PARTS[(self.tick as usize) % TARGET_PARTS.len()];
+            if let Some(part) = self.body_damage.body_parts.get_mut(part_idx) {
+                let mod_dmg =
+                    player_damage * (0.6 + body_part_type::get_damage_modifyer(part.index));
+                part.health = (part.health - mod_dmg).max(0.0);
+                part.scratched = true;
+                part.bleeding = true;
+                part.is_bleeding_stemmed = false;
+                part.bleeding_time = (part.bleeding_time
+                    + 4.0 * body_part_type::get_bleeding_time_modifyer(part.index))
+                .min(20.0);
+                part.additional_pain =
+                    (part.additional_pain + self.body_damage.initial_scratch_pain).min(100.0);
+            }
             if let Some((bx, by)) = bite_sound {
                 self.emit_sound("event:/Zombie/Bite", bx, by, 1.0);
+            }
+        }
+
+        // Tick per-part bleeding, bandaging, and pain decay.
+        if alive {
+            let mut bleed_hp_loss = 0.0f32;
+            for part in &mut self.body_damage.body_parts {
+                if part.bleeding && !part.bandaged && !part.is_bleeding_stemmed {
+                    let neck_mult = if part.index as usize == body_part_type::NECK {
+                        3.0
+                    } else {
+                        1.0
+                    };
+                    let loss = 0.008 * neck_mult;
+                    part.health = (part.health - loss).max(0.0);
+                    bleed_hp_loss += loss * 0.5;
+                    part.bleeding_time = (part.bleeding_time - 0.0005).max(0.0);
+                    if part.bleeding_time <= 0.0 {
+                        part.bleeding = false;
+                    }
+                } else if part.bandaged {
+                    part.bleeding = false;
+                    part.bandage_life = (part.bandage_life - 0.0002).max(0.0);
+                    part.health = (part.health + 0.002).min(100.0);
+                    if part.bandage_life <= 0.0 {
+                        part.bandaged = false;
+                    }
+                }
+                if part.additional_pain > 0.0 {
+                    part.additional_pain = (part.additional_pain - 0.005).max(0.0);
+                }
+            }
+            if bleed_hp_loss > 0.0 {
+                self.body_damage.overall_body_health =
+                    (self.body_damage.overall_body_health - bleed_hp_loss).max(0.0);
             }
         }
 
@@ -544,46 +757,147 @@ impl GameSession {
         std::mem::take(&mut self.pending_sounds)
     }
 
-    /// Ambient light curve by time of day (day 1.0, night 0.25).
+    /// Current computed `ClimateSnapshot` for the session's `GameTime`.
+    pub fn climate_snapshot(&self) -> ClimateSnapshot {
+        self.climate.clone()
+    }
+
+    /// Ambient light curve by time of day & season (day 1.0, night 0.20).
     pub fn ambient_light(&self) -> f32 {
-        let h = self.game_time.time_of_day;
-        if (7.0..=19.0).contains(&h) {
-            1.0
-        } else if (5.0..7.0).contains(&h) {
-            0.25 + 0.75 * ((h - 5.0) / 2.0)
-        } else if (19.0..22.0).contains(&h) {
-            1.0 - 0.75 * ((h - 19.0) / 3.0)
-        } else {
-            0.25
-        }
+        compute_ambient_light(self.game_time.time_of_day, self.game_time.month)
+    }
+
+    /// Number of currently bleeding body parts from `BodyDamage`.
+    pub fn bleeding_parts(&self) -> i32 {
+        self.body_damage.get_num_parts_bleeding()
+    }
+
+    /// Aggregate pain score across all 17 `BodyPart`s (0..=100+).
+    pub fn total_pain(&self) -> f32 {
+        self.body_damage
+            .body_parts
+            .iter()
+            .map(|p| {
+                let wound_pain =
+                    (100.0 - p.health).max(0.0) * body_part_type::get_pain_modifyer(p.index);
+                wound_pain + p.additional_pain
+            })
+            .sum()
+    }
+
+    /// Serializable snapshot of all 17 `BodyDamage` body parts (health, bleeding, wounds, pain).
+    pub fn body_parts_snapshot(&self) -> Vec<BodyPartSnapshot> {
+        self.body_damage
+            .body_parts
+            .iter()
+            .map(|p| {
+                let idx = body_part_type::from_index(p.index);
+                let name = body_part_type::BODY_PART_TYPES[idx].0.to_string();
+                let pain = (100.0 - p.health).max(0.0) * body_part_type::get_pain_modifyer(p.index)
+                    + p.additional_pain;
+                BodyPartSnapshot {
+                    index: p.index,
+                    name,
+                    health: p.health,
+                    bleeding: p.bleeding,
+                    bandaged: p.bandaged,
+                    scratched: p.scratched,
+                    bitten: p.bitten,
+                    deep_wounded: p.deep_wounded,
+                    pain,
+                }
+            })
+            .collect()
     }
 
     /// Build a read-only `GameSnapshot` for `zomboid-render`, `zomboid-ui`, `zomboid-audio`, and `zomboid-ctl`.
     pub fn snapshot(&self) -> GameSnapshot {
         let mut moodles = Vec::new();
-        if self.hunger > 0.25 {
+        // PZ-authentic moodle thresholds:
+        // Hungry: Peckish > 0.15, Hungry > 0.25, Very Hungry > 0.45, Starving > 0.70
+        if let Some(level) = threshold_level(self.hunger, [0.15, 0.25, 0.45, 0.70]) {
             moodles.push(MoodleSnapshot {
                 id: "Hungry".into(),
-                level: ((self.hunger * 4.0).ceil() as i32).clamp(1, 4),
+                level,
             });
         }
-        if self.thirst > 0.25 {
+        // Thirst: Slightly Thirsty > 0.12, Thirsty > 0.25, Parched > 0.70, Dying of Thirst > 0.84
+        if let Some(level) = threshold_level(self.thirst, [0.12, 0.25, 0.70, 0.84]) {
             moodles.push(MoodleSnapshot {
                 id: "Thirst".into(),
-                level: ((self.thirst * 4.0).ceil() as i32).clamp(1, 4),
+                level,
             });
         }
-        if self.endurance < 0.75 {
+        // Endurance (inverted): Moderate < 0.75, High < 0.50, Excessive < 0.25, Exhausted < 0.10
+        if let Some(level) = threshold_level(1.0 - self.endurance, [0.25, 0.50, 0.75, 0.90]) {
             moodles.push(MoodleSnapshot {
                 id: "Endurance".into(),
-                level: (((1.0 - self.endurance) * 4.0).ceil() as i32).clamp(1, 4),
+                level,
             });
         }
-        if self.panic > 0.2 {
+        // Tired: Drowsy > 0.60, Tired > 0.70, Very Tired > 0.80, Ridiculously Tired > 0.90
+        if let Some(level) = threshold_level(self.fatigue, [0.60, 0.70, 0.80, 0.90]) {
+            moodles.push(MoodleSnapshot {
+                id: "Tired".into(),
+                level,
+            });
+        }
+        // Panic: Slight > 0.06, Panic > 0.30, Strong > 0.65, Extreme > 0.80
+        if let Some(level) = threshold_level(self.panic, [0.06, 0.30, 0.65, 0.80]) {
             moodles.push(MoodleSnapshot {
                 id: "Panic".into(),
-                level: ((self.panic * 4.0).ceil() as i32).clamp(1, 4),
+                level,
             });
+        }
+        // Stress: Anxious > 0.25, Agitated > 0.50, Stressed > 0.75, Nervous Wreck > 0.90
+        if let Some(level) = threshold_level(self.stress, [0.25, 0.50, 0.75, 0.90]) {
+            moodles.push(MoodleSnapshot {
+                id: "Stress".into(),
+                level,
+            });
+        }
+        // Bleeding from real `BodyDamage` parts (+1 severity if neck is bleeding)
+        let bleeding_count = self.body_damage.get_num_parts_bleeding();
+        if bleeding_count > 0 {
+            let level =
+                (bleeding_count + i32::from(self.body_damage.is_neck_bleeding())).clamp(1, 4);
+            moodles.push(MoodleSnapshot {
+                id: "Bleeding".into(),
+                level,
+            });
+        }
+        // Injured from `BodyDamage::overall_body_health`
+        if let Some(level) = threshold_level(
+            100.0 - self.body_damage.overall_body_health,
+            [20.0, 40.0, 60.0, 75.0],
+        ) {
+            moodles.push(MoodleSnapshot {
+                id: "Injured".into(),
+                level,
+            });
+        }
+        // Pain from `BodyDamage` parts
+        if let Some(level) = threshold_level(self.total_pain(), [10.0, 20.0, 50.0, 75.0]) {
+            moodles.push(MoodleSnapshot {
+                id: "Pain".into(),
+                level,
+            });
+        }
+        // Temperature moodles
+        if self.body_temp_c < 36.0 {
+            if let Some(level) = threshold_level(37.0 - self.body_temp_c, [1.0, 1.5, 2.2, 3.0]) {
+                moodles.push(MoodleSnapshot {
+                    id: "Hypothermia".into(),
+                    level,
+                });
+            }
+        } else if self.body_temp_c > 38.0 {
+            if let Some(level) = threshold_level(self.body_temp_c - 37.0, [1.0, 1.5, 2.0, 2.5]) {
+                moodles.push(MoodleSnapshot {
+                    id: "Hyperthermia".into(),
+                    level,
+                });
+            }
         }
         let inv_weight: f32 = self.inventory.iter().map(|i| i.weight).sum();
         let equipped_primary = self
@@ -603,13 +917,7 @@ impl GameSession {
                 world_age_hours: self.game_time.get_world_age_hours(),
                 nights_survived: self.game_time.nights_survived,
             },
-            climate: ClimateSnapshot {
-                ambient_light: self.ambient_light(),
-                temperature_c: 21.0,
-                rain_intensity: 0.0,
-                fog_intensity: 0.0,
-                wind_intensity: 0.1,
-            },
+            climate: self.climate.clone(),
             player: PlayerSnapshot {
                 x: self.player_x,
                 y: self.player_y,
@@ -664,5 +972,105 @@ impl GameSession {
             containers: self.containers.clone(),
             sound_events: self.pending_sounds.clone(),
         }
+    }
+}
+
+fn days_in_month(month_zero_based: i32) -> i32 {
+    match month_zero_based.rem_euclid(12) {
+        0 | 2 | 4 | 6 | 7 | 9 | 11 => 31,
+        1 => 28,
+        _ => 30,
+    }
+}
+
+fn threshold_level(value: f32, thresholds: [f32; 4]) -> Option<i32> {
+    if value > thresholds[3] {
+        Some(4)
+    } else if value > thresholds[2] {
+        Some(3)
+    } else if value > thresholds[1] {
+        Some(2)
+    } else if value > thresholds[0] {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// PZ-authentic seasonal ambient light curve (0.20 night floor .. 1.0 full day).
+pub(crate) fn compute_ambient_light(time_of_day: f32, month_zero_based: i32) -> f32 {
+    const NIGHT_FLOOR: f32 = 0.20;
+    let h = time_of_day.rem_euclid(24.0);
+    let month_f = month_zero_based.rem_euclid(12) as f32;
+    // +1.0 in July (month 6), -1.0 in January (month 0)
+    let season = ((month_f - 6.0) * std::f32::consts::PI / 6.0).cos();
+    let dawn_start = 6.5 - 1.0 * season;
+    let dawn_end = dawn_start + 2.0;
+    let dusk_start = 18.5 + 1.0 * season;
+    let dusk_end = dusk_start + 2.5;
+
+    let daylight = if h < dawn_start || h >= dusk_end {
+        0.0
+    } else if h < dawn_end {
+        smoothstep(dawn_start, dawn_end, h)
+    } else if h <= dusk_start {
+        1.0
+    } else {
+        1.0 - smoothstep(dusk_start, dusk_end, h)
+    };
+    NIGHT_FLOOR + (1.0 - NIGHT_FLOOR) * daylight
+}
+
+/// Compute authentic Knox County, KY `ClimateSnapshot` from `GameTime` (month, day, time_of_day).
+pub(crate) fn compute_climate(gt: &GameTime) -> ClimateSnapshot {
+    // Monthly mean temperatures (°C) for Knox County, Kentucky (0=Jan .. 11=Dec)
+    const MONTHLY_MEAN_C: [f32; 12] = [
+        2.0, 4.5, 10.0, 15.5, 20.5, 25.0, 27.0, 26.5, 22.5, 16.0, 9.5, 3.5,
+    ];
+    let m0 = gt.month.rem_euclid(12) as usize;
+    let m1 = (m0 + 1) % 12;
+    let day_frac = (gt.day as f32 / days_in_month(gt.month) as f32).clamp(0.0, 1.0);
+    let seasonal_mean = MONTHLY_MEAN_C[m0] * (1.0 - day_frac) + MONTHLY_MEAN_C[m1] * day_frac;
+
+    // Diurnal temperature wave: coldest ~03:00 (-5.5°C), warmest ~15:00 (+5.5°C)
+    let h = gt.time_of_day.rem_euclid(24.0);
+    let diurnal = 5.5 * ((h - 9.0) * std::f32::consts::PI / 12.0).sin();
+
+    // Slow deterministic multi-day airmass wave driven by world age
+    let age_h = gt.get_world_age_hours() as f32;
+    let airmass_delta = 2.0 * (age_h * 0.035).sin();
+    let temperature_c = seasonal_mean + diurnal + airmass_delta;
+
+    // Deterministic weather bands (wind, morning fog, occasional rain)
+    let wind_intensity = (0.15 + 0.25 * (0.5 + 0.5 * (age_h * 0.11 + 0.7).sin())).clamp(0.0, 1.0);
+    let dawn_fog = if (4.0..=8.5).contains(&h) {
+        let peak = 1.0 - ((h - 6.0).abs() / 2.5).min(1.0);
+        let fog_day = (0.5 + 0.5 * (gt.day as f32 * 1.7 + gt.month as f32).sin()).max(0.0);
+        if fog_day > 0.65 {
+            peak * (fog_day - 0.65) * 2.0
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let rain_wave = (age_h * 0.07 + 1.3).sin() * (age_h * 0.023).cos();
+    let rain_intensity = if rain_wave > 0.62 {
+        ((rain_wave - 0.62) / 0.38).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    ClimateSnapshot {
+        ambient_light: compute_ambient_light(h, gt.month),
+        temperature_c,
+        rain_intensity,
+        fog_intensity: dawn_fog.clamp(0.0, 1.0),
+        wind_intensity,
     }
 }

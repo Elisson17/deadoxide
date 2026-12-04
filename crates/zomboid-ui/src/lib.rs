@@ -1,10 +1,16 @@
 //! `zomboid-ui`: 1:1 Project Zomboid HUD, moodles, inventory, health panel, context menu, and
 //! `wgpu` 2D overlay renderer.
+pub mod assets;
+pub mod bmfont;
 pub mod font;
 pub mod hud;
+pub mod input;
 pub mod renderer;
 
-pub use hud::{build_hud, HudDrawList, UiQuad};
+pub use assets::{SpriteUv, UiAssets};
+pub use bmfont::{BmFont, BmGlyph};
+pub use hud::{build_hud, build_hud_with_assets, HudDrawList, UiQuad, UiRect};
+pub use input::{handle_click, handle_click_with_action, hit_test, UiHitAction};
 pub use renderer::UiRenderer;
 
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -44,6 +50,7 @@ pub fn drain_commands(_state: &mut UiState) -> Vec<GameCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use zomboid_game::{
         ClimateSnapshot, ContainerSnapshot, ItemSnapshot, MoodleSnapshot, PlayerSnapshot,
         TimeSnapshot,
@@ -249,5 +256,200 @@ mod tests {
 
         let mut state = UiState::default();
         assert!(drain_commands(&mut state).is_empty());
+    }
+
+    #[test]
+    fn bmfont_parses_angelcode_text_format() {
+        let sample_fnt = r#"
+info face="Noto Sans SemiBold" size=29 bold=0 italic=0 charset="" unicode=1
+common lineHeight=29 base=22 scaleW=512 scaleH=512 pages=1 packed=0
+page id=0 file="zomboidMedium_0.png"
+chars count=2
+char id=65 x=10 y=20 width=14 height=16 xoffset=1 yoffset=6 xadvance=15 page=0 chnl=15
+char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 chnl=15
+"#;
+        let font = BmFont::parse_fnt(sample_fnt).expect("parse sample fnt");
+        assert_eq!(font.name, "Noto Sans SemiBold");
+        assert_eq!(font.line_height, 29);
+        assert_eq!(font.base, 22);
+        assert_eq!(font.page_file, "zomboidMedium_0.png");
+        let ga = font.glyph('A').expect("glyph A");
+        assert_eq!(ga.x, 10);
+        assert_eq!(ga.y, 20);
+        assert_eq!(ga.width, 14);
+        assert_eq!(ga.xadvance, 15);
+        assert!(font.measure_text("AB", 1.5) > 0.0);
+    }
+
+    #[test]
+    fn real_pz_assets_and_bmfont_load_when_media_present() {
+        let game_root = Path::new("/Users/lakomoor/ported/ProjectZomboid");
+        if !game_root.join("media/ui").is_dir() {
+            return;
+        }
+
+        let assets = UiAssets::load_from_game_root(game_root).expect("load real PZ UI assets");
+        assert!(
+            assets.loaded_sprite_count() >= 30,
+            "expected >=30 real PZ UI sprites, got {}",
+            assets.loaded_sprite_count()
+        );
+        for d in 0..=9 {
+            assert!(assets.clock_digit(d).is_some(), "missing clock digit {d}");
+        }
+        assert!(assets.clock_colon().is_some(), "missing clock colon");
+        assert!(assets.moodle_icon("Panic").is_some());
+        assert!(assets.moodle_icon("Hungry").is_some());
+        assert!(assets.moodle_icon("Thirst").is_some());
+        assert!(assets.moodle_icon("Endurance").is_some());
+        assert!(assets.moodle_bg_solid().is_some());
+        assert!(assets.moodle_bg_outline().is_some());
+        assert!(assets.sprite("rail_heart_on").is_some());
+        assert!(assets.sprite("rail_inv_on").is_some());
+
+        let bm = assets.bmfont.as_ref().expect("expected real PZ BMFont");
+        assert!(bm.glyphs.len() > 100);
+        assert!(bm.glyph('A').is_some());
+
+        // Verify HUD renders real sprites + BMFont glyphs when assets are provided.
+        let snap = sample_snapshot();
+        let state = UiState {
+            show_inventory: true,
+            show_health: true,
+            show_main_menu: false,
+        };
+        let dl = build_hud_with_assets((1280, 720), &snap, &state, Some(&assets));
+        assert!(
+            dl.sprite_quad_count() >= 15,
+            "expected real sprite quads for watch/moodles/rail, got {}",
+            dl.sprite_quad_count()
+        );
+        assert!(
+            dl.bmfont_glyph_quad_count() > 50,
+            "expected BMFont glyph quads, got {}",
+            dl.bmfont_glyph_quad_count()
+        );
+    }
+
+    #[test]
+    fn clickable_ui_hit_testing_and_commands() {
+        let mut snap = sample_snapshot();
+        snap.player.inventory.items.push(ItemSnapshot {
+            id: 3,
+            full_type: "Base.Apple".into(),
+            name: "Apple".into(),
+            category: "Food".into(),
+            weight: 0.2,
+            condition: 1,
+            condition_max: 1,
+            count: 1,
+            equipped: false,
+        });
+        snap.containers.push(ContainerSnapshot {
+            id: "crate_1".into(),
+            label: "Wooden Crate".into(),
+            x: 11,
+            y: 10,
+            z: 0,
+            capacity: 50.0,
+            weight: 1.5,
+            items: vec![ItemSnapshot {
+                id: 99,
+                full_type: "Base.WaterBottleFull".into(),
+                name: "Water Bottle".into(),
+                category: "Food".into(),
+                weight: 0.8,
+                condition: 1,
+                condition_max: 1,
+                count: 1,
+                equipped: false,
+            }],
+        });
+
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+
+        // 1. Left-rail HP & INV toggles
+        let (hx, hy) = hud::health_button_rect().center();
+        assert!(handle_click(vp, &snap, &mut state, hx, hy, false).is_empty());
+        assert!(state.show_health);
+        let (ix, iy) = hud::inventory_button_rect().center();
+        assert!(handle_click(vp, &snap, &mut state, ix, iy, false).is_empty());
+        assert!(state.show_inventory);
+
+        // 2. Watch speed strip cycles SetSpeed (snap.speed == 2 -> 3)
+        let (sx, sy) = hud::watch_speed_rect(vp.0 as f32).center();
+        let cmds = handle_click(vp, &snap, &mut state, sx, sy, false);
+        assert_eq!(cmds.len(), 1);
+        assert!(matches!(cmds[0], GameCommand::SetSpeed { speed: 3 }));
+
+        // 3. Inventory row 0 (Weapon, equipped): left click equips slot 0, right click unequips
+        let (r0x, r0y) = hud::inventory_item_rect(0).center();
+        let cmds = handle_click(vp, &snap, &mut state, r0x, r0y, false);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::EquipPrimary { slot: Some(0) }]
+        ));
+        let cmds = handle_click(vp, &snap, &mut state, r0x, r0y, true);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::EquipPrimary { slot: None }]
+        ));
+
+        // 4. Inventory row 1 (Medical) & row 2 (Food) emit UseItem
+        let (r1x, r1y) = hud::inventory_item_rect(1).center();
+        let cmds = handle_click(vp, &snap, &mut state, r1x, r1y, false);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::UseItem { slot: 1 }]
+        ));
+        let (r2x, r2y) = hud::inventory_item_rect(2).center();
+        let cmds = handle_click(vp, &snap, &mut state, r2x, r2y, false);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::UseItem { slot: 2 }]
+        ));
+
+        // 5. Nearby Loot container row 0 emits TransferItem to "player"
+        let (lx, ly) = hud::loot_item_rect(0).center();
+        let cmds = handle_click(vp, &snap, &mut state, lx, ly, false);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::TransferItem {
+                from_container,
+                to_container,
+                item_index: 0,
+            }] if from_container == "crate_1" && to_container == "player"
+        ));
+
+        // 6. Pause menu overlay intercepts clicks and supports Resume / Save / Quit
+        state.show_main_menu = true;
+        snap.paused = true;
+        let dl_menu = build_hud(vp, &snap, &state);
+        assert!(dl_menu.texts.iter().any(|t| t == "PAUSED"));
+        assert!(dl_menu.texts.iter().any(|t| t == "RESUME"));
+        assert!(dl_menu.texts.iter().any(|t| t == "SAVE"));
+        assert!(dl_menu.texts.iter().any(|t| t == "QUIT"));
+
+        // Clicking behind modal (on HP button) is blocked while menu is open
+        assert_eq!(hit_test(vp, &snap, &state, hx, hy), UiHitAction::None);
+
+        let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
+        let (sav_x, sav_y) = menu.save.center();
+        assert_eq!(
+            hit_test(vp, &snap, &state, sav_x, sav_y),
+            UiHitAction::MenuSave
+        );
+        let (q_x, q_y) = menu.quit.center();
+        assert_eq!(hit_test(vp, &snap, &state, q_x, q_y), UiHitAction::MenuQuit);
+
+        let (res_x, res_y) = menu.resume.center();
+        let (act, cmds) = handle_click_with_action(vp, &snap, &mut state, res_x, res_y, false);
+        assert_eq!(act, UiHitAction::MenuResume);
+        assert!(!state.show_main_menu);
+        assert!(matches!(
+            cmds.as_slice(),
+            [GameCommand::SetSpeed { speed: 1 }]
+        ));
     }
 }

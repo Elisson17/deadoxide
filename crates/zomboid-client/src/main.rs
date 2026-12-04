@@ -218,6 +218,24 @@ impl Gfx {
         }
     }
 
+    /// Load original Project Zomboid 3D character models/textures and UI textures/BMFont from `game_root`.
+    fn load_game_assets(&mut self, game_root: &std::path::Path) {
+        match self
+            .chars
+            .load_game_assets(&self.device, &self.queue, game_root)
+        {
+            Ok(n) => println!("render: loaded {n} 3D model/texture assets"),
+            Err(e) => eprintln!("render: fallback to procedural meshes ({e})"),
+        }
+        match self
+            .ui
+            .load_game_assets(&self.device, &self.queue, game_root)
+        {
+            Ok(n) => println!("ui: loaded {n} original PZ UI/BMFont assets"),
+            Err(e) => eprintln!("ui: fallback to embedded 5x7 font ({e})"),
+        }
+    }
+
     fn draw(
         &mut self,
         view: &wgpu::TextureView,
@@ -376,6 +394,7 @@ fn init_device(
 }
 
 /// Offscreen render + readback to PNG (same draw path as the window).
+#[allow(clippy::too_many_arguments)]
 fn screenshot(
     scene: &Scene,
     cam: Camera,
@@ -383,12 +402,16 @@ fn screenshot(
     player: Option<(f32, f32, i32)>,
     extra: Vec<Instance>,
     live_overlay: Option<(&zomboid_game::GameSnapshot, &zomboid_ui::UiState)>,
+    game_root: &std::path::Path,
     out: &str,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let (_a, device, queue) = init_device(&instance, None)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx = Gfx::new(device, queue, format, scene);
+    if live_overlay.is_some() {
+        gfx.load_game_assets(game_root);
+    }
     let mut mk: Vec<Instance> = extra;
     mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
     gfx.capture_png(size, cam, &mk, live_overlay, out)
@@ -402,6 +425,7 @@ struct Live {
 }
 
 struct App {
+    game_root: std::path::PathBuf,
     scene: Scene,
     live: Option<Live>,
     cam: Camera,
@@ -414,6 +438,7 @@ struct App {
     lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
+    cursor_pos: (f32, f32),
     drag: Option<(f64, f64)>,
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
@@ -478,7 +503,8 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gfx = Gfx::new(device, queue, format, &self.scene);
+        let mut gfx = Gfx::new(device, queue, format, &self.scene);
+        gfx.load_game_assets(&self.game_root);
         self.live = Some(Live {
             window,
             surface,
@@ -503,7 +529,9 @@ impl ApplicationHandler for App {
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
-                            KeyCode::Escape => el.exit(),
+                            KeyCode::Escape if !event.repeat => {
+                                self.ui_state.show_main_menu = !self.ui_state.show_main_menu;
+                            }
                             KeyCode::PageUp => {
                                 self.cam.max_level = (self.cam.max_level + 1).min(top)
                             }
@@ -545,18 +573,37 @@ impl ApplicationHandler for App {
                 };
                 self.cam.zoom = (self.cam.zoom * 1.1f32.powf(y)).clamp(0.05, 4.0);
             }
-            WindowEvent::MouseInput {
-                button: MouseButton::Left,
-                state,
-                ..
-            } => {
-                self.drag = if state == ElementState::Pressed {
-                    Some((f64::NAN, 0.0))
-                } else {
-                    None
-                };
+            WindowEvent::MouseInput { button, state, .. }
+                if matches!(button, MouseButton::Left | MouseButton::Right) =>
+            {
+                if state == ElementState::Pressed {
+                    let right = button == MouseButton::Right;
+                    let viewport = (l.config.width, l.config.height);
+                    let snap = self.session.snapshot();
+                    let (action, cmds) = zomboid_ui::handle_click_with_action(
+                        viewport,
+                        &snap,
+                        &mut self.ui_state,
+                        self.cursor_pos.0,
+                        self.cursor_pos.1,
+                        right,
+                    );
+                    for cmd in cmds {
+                        self.session.apply_command(cmd, &self.scene.collision);
+                    }
+                    if matches!(action, zomboid_ui::UiHitAction::MenuQuit) {
+                        el.exit();
+                        return;
+                    }
+                    if matches!(action, zomboid_ui::UiHitAction::None) && !right {
+                        self.drag = Some((f64::NAN, 0.0));
+                    }
+                } else if button == MouseButton::Left {
+                    self.drag = None;
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_pos = (position.x as f32, position.y as f32);
                 if let Some(d) = &mut self.drag {
                     if !d.0.is_nan() {
                         self.cam.center[0] -= (position.x - d.0) as f32 / self.cam.zoom;
@@ -928,7 +975,20 @@ fn main() -> anyhow::Result<()> {
         }
         if a.iter().any(|s| s == "--live-zombies") {
             let (px, py, pz) = pl.unwrap_or((gx, gy, 0));
-            let mut session = zomboid_game::GameSession::new(px, py, pz);
+            let mut session = a
+                .iter()
+                .position(|s| s == "--save")
+                .and_then(|j| a.get(j + 1))
+                .and_then(|p| {
+                    let path = std::path::Path::new(p);
+                    let dir = if path.is_dir() {
+                        path
+                    } else {
+                        path.parent().unwrap_or(path)
+                    };
+                    zomboid_game::GameSession::from_save(dir, &root).ok()
+                })
+                .unwrap_or_else(|| zomboid_game::GameSession::new(px, py, pz));
             session.seed_zombies_around(&scene.collision);
             let step_ticks: u32 = a
                 .iter()
@@ -950,7 +1010,7 @@ fn main() -> anyhow::Result<()> {
             let ui_state = zomboid_ui::UiState {
                 show_inventory: a.iter().any(|s| s == "--ui-inv"),
                 show_health: a.iter().any(|s| s == "--ui-health"),
-                show_main_menu: false,
+                show_main_menu: a.iter().any(|s| s == "--ui-menu"),
             };
             let mut audio = zomboid_audio::AudioEngine::default();
             match audio.load_banks(&root) {
@@ -973,6 +1033,7 @@ fn main() -> anyhow::Result<()> {
                 None,
                 extra,
                 Some((&snap, &ui_state)),
+                &root,
                 a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
             );
         }
@@ -983,6 +1044,7 @@ fn main() -> anyhow::Result<()> {
             pl,
             extra,
             None,
+            &root,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
         );
     }
@@ -1130,7 +1192,20 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    let mut session = zomboid_game::GameSession::new(player.x, player.y, player.z);
+    let mut session = a
+        .iter()
+        .position(|s| s == "--save")
+        .and_then(|j| a.get(j + 1))
+        .and_then(|p| {
+            let path = std::path::Path::new(p);
+            let dir = if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            };
+            zomboid_game::GameSession::from_save(dir, &root).ok()
+        })
+        .unwrap_or_else(|| zomboid_game::GameSession::new(player.x, player.y, player.z));
     session.seed_zombies_around(&scene.collision);
     let mut audio = zomboid_audio::AudioEngine::default();
     match audio.load_banks(&root) {
@@ -1161,6 +1236,7 @@ fn main() -> anyhow::Result<()> {
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut App {
+        game_root: root,
         scene,
         live: None,
         cam,
@@ -1173,6 +1249,7 @@ fn main() -> anyhow::Result<()> {
         lua,
         acc: 0.0,
         keys: Default::default(),
+        cursor_pos: (0.0, 0.0),
         drag: None,
         last: std::time::Instant::now(),
         height: None,

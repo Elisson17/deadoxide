@@ -7,6 +7,7 @@ description = "wgpu 2D isometric + 3D skinned character/zombie renderer for zomb
 [dependencies]
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
 wgpu = "30"
 zomboid-engine = { path = "../zomboid-engine" }
 zomboid-game = { path = "../zomboid-game" }

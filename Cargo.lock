@@ -7854,6 +7854,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "png 0.17.16",
  "wgpu",
  "zomboid-engine",
  "zomboid-game",
@@ -7878,6 +7879,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "png 0.17.16",
  "wgpu",
  "zomboid-game",
 ]

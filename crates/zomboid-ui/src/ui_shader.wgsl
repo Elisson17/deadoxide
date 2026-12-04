@@ -6,6 +6,8 @@ struct UiUniform {
 @group(0) @binding(0) var<uniform> ui: UiUniform;
 @group(0) @binding(1) var font_atlas: texture_2d<f32>;
 @group(0) @binding(2) var font_samp: sampler;
+@group(0) @binding(3) var ui_atlas: texture_2d<f32>;
+@group(0) @binding(4) var ui_samp: sampler;
 
 struct VOut {
     @builtin(position) pos: vec4<f32>,
@@ -51,16 +53,37 @@ fn rounded_box_sdf(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
 @fragment
 fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     // Sample unconditionally so textureSample stays in uniform control flow.
-    let glyph_alpha = textureSample(font_atlas, font_samp, i.uv).a;
+    let font_alpha = textureSample(font_atlas, font_samp, i.uv).a;
+    let ui_texel = textureSample(ui_atlas, ui_samp, i.uv);
 
-    if (i.params.x > 0.5) {
-        let a = i.color.a * glyph_alpha;
+    // Mode 3: BMFont glyph from ui_atlas (alpha mask tinted by i.color).
+    if (i.params.x > 2.5) {
+        let a = i.color.a * ui_texel.a;
         if (a < 0.01) {
             discard;
         }
         return vec4<f32>(i.color.rgb, a);
     }
 
+    // Mode 2: RGBA UI sprite from ui_atlas modulated by i.color.
+    if (i.params.x > 1.5) {
+        let out_col = ui_texel * i.color;
+        if (out_col.a < 0.01) {
+            discard;
+        }
+        return out_col;
+    }
+
+    // Mode 1: Embedded 5x7 bitmap font glyph from font_atlas.
+    if (i.params.x > 0.5) {
+        let a = i.color.a * font_alpha;
+        if (a < 0.01) {
+            discard;
+        }
+        return vec4<f32>(i.color.rgb, a);
+    }
+
+    // Mode 0: Solid / rounded rectangle or hollow border ring.
     let radius = i.params.y;
     let border = i.params.z;
     var alpha = i.color.a;

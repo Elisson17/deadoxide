@@ -129,3 +129,16 @@ pub struct SoundEventSnapshot {
     pub z: i32,
     pub volume: f32,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BodyPartSnapshot {
+    pub index: i32,
+    pub name: String,
+    pub health: f32,
+    pub bleeding: bool,
+    pub bandaged: bool,
+    pub scratched: bool,
+    pub bitten: bool,
+    pub deep_wounded: bool,
+    pub pain: f32,
+}
