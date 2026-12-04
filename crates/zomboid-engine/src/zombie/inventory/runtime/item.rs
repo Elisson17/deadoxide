@@ -1,6 +1,7 @@
 //! zombie.inventory.InventoryItem and the item classes `Item.InstanceItem` makes of the scripts the port models:
 //! ComboItem (`ItemType.NORMAL`), DrainableComboItem, Food, Literature and InventoryContainer (a bag).
 use super::clothing::{parse_blood_location, ClothingData};
+use super::hand_weapon::{HandWeaponData, WeaponPartData};
 use super::visual::Visual;
 use crate::java::Random;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
@@ -145,6 +146,10 @@ pub enum Kind {
     Bag(BagData),
     /// zombie.inventory.types.Clothing
     Clothing(Box<ClothingData>),
+    /// zombie.inventory.types.HandWeapon
+    HandWeapon(Box<HandWeaponData>),
+    /// zombie.inventory.types.WeaponPart
+    WeaponPart(WeaponPartData),
 }
 
 /// zombie.inventory.InventoryItem (and its subclass fields in `kind`).
@@ -271,6 +276,8 @@ impl LiveItem {
                 | ItemType::Literature
                 | ItemType::Container
                 | ItemType::Clothing
+                | ItemType::Weapon
+                | ItemType::WeaponPart
         ) {
             return Err(unported(format!("item class {item_type:?}")));
         }
@@ -539,6 +546,52 @@ impl LiveItem {
                 it.is_cookable = script_bool(item, "isCookable");
                 it.minutes_to_cook = script_int(item, "minutesToCook") as f32;
             }
+            ItemType::Weapon => {
+                // `Item.InstanceItem` for `ItemType.WEAPON`: `new HandWeapon(...)` then the weapon setters
+                let cyclic = script_float(item, "cyclicRateMultiplier");
+                let weapon_sprites_by_index =
+                    script_complex(item, "weaponspritesbyindex").map(|v| {
+                        crate::java::split_char(v, ';')
+                            .into_iter()
+                            .map(|s| crate::java::trim(s).to_string())
+                            .collect::<Vec<_>>()
+                    });
+                it.kind = Kind::HandWeapon(Box::new(HandWeaponData {
+                    max_range: script_float(item, "maxRange"),
+                    min_range_ranged: 0.0,
+                    clip_size: script_int(item, "clipSize"),
+                    min_damage: script_float(item, "minDamage"),
+                    max_damage: script_float(item, "maxDamage"),
+                    recoil_delay: script_int(item, "recoilDelay"),
+                    aiming_time: script_int(item, "aimingTime"),
+                    reload_time: script_int(item, "reloadTime"),
+                    hit_chance: script_int(item, "hitChance"),
+                    min_angle: script_float(item, "minAngle"),
+                    max_angle: 1.0,
+                    fire_mode: text(item, "fireMode"),
+                    cyclic_rate_multiplier: if cyclic > 0.0 { cyclic } else { 0.0 },
+                    explosion_timer: script_int(item, "explosionTimer"),
+                    blood_level: 0.0,
+                    contains_clip: false,
+                    round_chambered: false,
+                    is_jammed: false,
+                    weapon_sprite: text(item, "weaponSprite"),
+                    min_sight_range: script_float(item, "minSightRange"),
+                    max_sight_range: script_float(item, "maxSightRange"),
+                    have_chamber: script_bool(item, "haveChamber"),
+                    magazine_type: text(item, "magazineType"),
+                    ranged: script_bool(item, "ranged"),
+                    weapon_sprites_by_index,
+                    attachments: Vec::new(),
+                }));
+            }
+            ItemType::WeaponPart => {
+                it.kind = Kind::WeaponPart(WeaponPartData {
+                    part_type: text(item, "partType"),
+                    weight_modifier: script_float(item, "weightModifier"),
+                    use_delta: script_float(item, "useDelta"),
+                });
+            }
             _ => {}
         }
         // the setters after the class branch
@@ -655,6 +708,8 @@ impl LiveItem {
             Kind::Literature(_) => "Literature",
             Kind::Bag(_) => "Container",
             Kind::Clothing(_) => "Clothing",
+            Kind::HandWeapon(_) => "Weapon",
+            Kind::WeaponPart(_) => "WeaponPart",
             _ => "Item",
         }
     }
@@ -668,6 +723,8 @@ impl LiveItem {
             Kind::Literature(_) => "Literature",
             Kind::Bag(_) => "InventoryContainer",
             Kind::Clothing(_) => "Clothing",
+            Kind::HandWeapon(_) => "HandWeapon",
+            Kind::WeaponPart(_) => "WeaponPart",
         }
     }
 
@@ -682,18 +739,20 @@ impl LiveItem {
         t
     }
 
-    /// InventoryItem.getMaxUses and the DrainableComboItem override: `(int)Math.floor(1.0F / useDelta)`.
+    /// InventoryItem.getMaxUses and the DrainableComboItem / WeaponPart overrides: `(int)Math.floor(1.0F / useDelta)`.
     pub fn max_uses(&self) -> i32 {
         match &self.kind {
             Kind::Drainable(d) => f64::from(1.0f32 / d.use_delta).floor() as i32,
+            Kind::WeaponPart(wp) => f64::from(1.0f32 / wp.use_delta).floor() as i32,
             _ => 1,
         }
     }
 
-    /// InventoryItem.getCurrentUsesFloat and the DrainableComboItem override.
+    /// InventoryItem.getCurrentUsesFloat and the DrainableComboItem / WeaponPart overrides.
     pub fn current_uses_float(&self) -> f32 {
         match &self.kind {
             Kind::Drainable(d) => self.uses as f32 * d.use_delta,
+            Kind::WeaponPart(wp) => self.uses as f32 * wp.use_delta,
             _ => self.uses as f32 / self.max_uses() as f32,
         }
     }

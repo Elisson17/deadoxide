@@ -81,7 +81,7 @@ public class InventoryProbe {
     }
 
     static boolean modelled(ItemType t) {
-        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER || t == ItemType.CLOTHING;
+        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER || t == ItemType.CLOTHING || t == ItemType.WEAPON || t == ItemType.WEAPON_PART;
     }
 
     // why the script is not created in this report, or null
@@ -212,6 +212,12 @@ public class InventoryProbe {
             b.append(" wet=").append(f(cl.getWetness())).append(" ins=").append(f(cl.getInsulation())).append(" wind=").append(f(cl.getWindresistance()));
             b.append(" water=").append(f(cl.getWaterResistance())).append(" bite=").append(f(cl.getBiteDefense())).append(" scratch=").append(f(cl.getScratchDefense()));
             b.append(" bullet=").append(f(cl.getBulletDefense())).append(" patches=").append(cl.getPatchesNumber());
+        } else if (it instanceof zombie.inventory.types.HandWeapon hw) {
+            b.append(" range=").append(f(hw.getMaxRange())).append(" minDmg=").append(f(hw.getMinDamage())).append(" maxDmg=").append(f(hw.getMaxDamage()));
+            b.append(" clipSize=").append(hw.getClipSize()).append(" blood=").append(f(hw.getBloodLevel()));
+            b.append(" clip=").append(hw.isContainsClip() ? 1 : 0).append(" chamber=").append(hw.isRoundChambered() ? 1 : 0).append(" jam=").append(hw.isJammed() ? 1 : 0);
+            b.append(" sprite=").append(hw.getWeaponSprite()).append(" sight=").append(f(hw.getMinSightRange())).append('/').append(f(hw.getMaxSightRange()));
+            b.append(" fireMode=").append(hw.getFireMode());
         }
         return b.toString();
     }

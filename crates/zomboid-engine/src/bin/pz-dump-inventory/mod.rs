@@ -683,7 +683,25 @@ impl<'a> Scenario<'a> {
                     c.patches.as_ref().map_or(0, Vec::len)
                 );
             }
-            Kind::Combo => {}
+            Kind::HandWeapon(hw) => {
+                let _ = write!(
+                    b,
+                    " range={} minDmg={} maxDmg={} clipSize={} blood={} clip={} chamber={} jam={} sprite={} sight={}/{} fireMode={}",
+                    f(hw.max_range),
+                    f(hw.min_damage),
+                    f(hw.max_damage),
+                    hw.clip_size,
+                    f(hw.blood_level),
+                    i32::from(hw.contains_clip),
+                    i32::from(hw.round_chambered),
+                    i32::from(hw.is_jammed),
+                    hw.weapon_sprite(it.model_index).unwrap_or("null"),
+                    f(hw.min_sight_range),
+                    f(hw.max_sight_range),
+                    hw.fire_mode.as_deref().unwrap_or("null"),
+                );
+            }
+            Kind::Combo | Kind::WeaponPart(_) => {}
         }
         b
     }
@@ -1628,6 +1646,8 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::Literature
             | ItemType::Container
             | ItemType::Clothing
+            | ItemType::Weapon
+            | ItemType::WeaponPart
     )
 }
 

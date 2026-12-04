@@ -10,6 +10,7 @@
 pub mod clothing;
 pub mod container;
 pub mod food;
+pub mod hand_weapon;
 pub mod item;
 pub mod save;
 pub mod update;

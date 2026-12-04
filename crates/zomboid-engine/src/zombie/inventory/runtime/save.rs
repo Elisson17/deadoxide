@@ -58,7 +58,8 @@ impl World<'_> {
                 self.container_save(b.container, w).map(|_| ())
             }
             Kind::Clothing(_) => self.save_clothing(id, w),
-            Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::HandWeapon(_) => self.save_hand_weapon(id, w),
+            Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
         }
     }
 
@@ -609,7 +610,8 @@ impl World<'_> {
             Kind::Literature(_) => self.load_literature(id, b, world_version),
             Kind::Bag(_) => self.load_bag(id, b, world_version),
             Kind::Clothing(_) => self.load_clothing(id, b),
-            Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::HandWeapon(_) => self.load_hand_weapon(id, b, world_version),
+            Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
         }
     }
 
@@ -765,6 +767,336 @@ impl World<'_> {
             c.last_wetness_update = self.game_time.get_world_age_hours() as f32;
         }
         self.items[id] = tmp;
+        Ok(())
+    }
+
+    /// zombie.inventory.types.HandWeapon.save (after `super.save`).
+    fn save_hand_weapon(&self, id: ItemId, w: &mut ByteBufferWriter) -> Result<(), String> {
+        let it = &self.items[id];
+        let Kind::HandWeapon(hw) = &it.kind else {
+            return Ok(());
+        };
+        let script = self.scripts.item(it.script);
+        let script_sprite =
+            crate::zombie::inventory::item_picker_roll::script_str(script, "weaponSprite");
+        let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Integer, w);
+        if hw.max_range != 1.0f32 {
+            bits.add_flags(1);
+            w.put_float(hw.max_range);
+        }
+        if hw.min_range_ranged != 0.0f32 {
+            bits.add_flags(2);
+            w.put_float(hw.min_range_ranged);
+        }
+        if hw.clip_size != 0 {
+            bits.add_flags(4);
+            w.put_int(hw.clip_size);
+        }
+        if hw.min_damage != 0.4f32 {
+            bits.add_flags(8);
+            w.put_float(hw.min_damage);
+        }
+        if hw.max_damage != 1.5f32 {
+            bits.add_flags(16);
+            w.put_float(hw.max_damage);
+        }
+        if hw.recoil_delay != 0 {
+            bits.add_flags(32);
+            w.put_int(hw.recoil_delay);
+        }
+        if hw.aiming_time != 0 {
+            bits.add_flags(64);
+            w.put_int(hw.aiming_time);
+        }
+        if hw.reload_time != 0 {
+            bits.add_flags(128);
+            w.put_int(hw.reload_time);
+        }
+        if hw.hit_chance != 0 {
+            bits.add_flags(256);
+            w.put_int(hw.hit_chance);
+        }
+        if hw.min_angle != 0.5f32 {
+            bits.add_flags(512);
+            w.put_float(hw.min_angle);
+        }
+        if !hw.attachments.is_empty() {
+            bits.add_flags(1024);
+            w.put(hw.attachments.len() as i8);
+            for &part_id in &hw.attachments {
+                self.save_item(part_id, w)?;
+            }
+        }
+        if let Some(fm) = hw.fire_mode.as_deref() {
+            bits.add_flags(2048);
+            write_string(w, Some(fm));
+        }
+        if hw.cyclic_rate_multiplier > 0.0f32 {
+            bits.add_flags(4096);
+            w.put_float(hw.cyclic_rate_multiplier);
+        }
+        if hw.explosion_timer != 0 {
+            bits.add_flags(65536);
+            w.put_int(hw.explosion_timer);
+        }
+        if hw.max_angle != 1.0f32 {
+            bits.add_flags(131072);
+            w.put_float(hw.max_angle);
+        }
+        if hw.blood_level != 0.0f32 {
+            bits.add_flags(262144);
+            w.put_float(hw.blood_level);
+        }
+        if hw.contains_clip {
+            bits.add_flags(524288);
+        }
+        if hw.round_chambered {
+            bits.add_flags(1048576);
+        }
+        if hw.is_jammed {
+            bits.add_flags(2097152);
+        }
+        if hw.weapon_sprite.as_deref() != script_sprite {
+            bits.add_flags(4194304);
+            write_string(w, hw.weapon_sprite.as_deref());
+        }
+        if hw.min_sight_range != 2.0f32 {
+            bits.add_flags(8388608);
+            w.put_float(hw.min_sight_range);
+        }
+        if hw.max_sight_range != 6.0f32 {
+            bits.add_flags(16777216);
+            w.put_float(hw.max_sight_range);
+        }
+        bits.write(w)
+    }
+
+    /// zombie.inventory.types.HandWeapon.load (after `super.load`).
+    fn load_hand_weapon(
+        &mut self,
+        id: ItemId,
+        b: &mut ByteBuffer,
+        world_version: i32,
+    ) -> Result<(), String> {
+        let script_sprite = crate::zombie::inventory::item_picker_roll::script_str(
+            self.scripts.item(self.items[id].script),
+            "weaponSprite",
+        )
+        .map(str::to_string);
+        if let Kind::HandWeapon(hw) = &mut self.items[id].kind {
+            hw.attachments.clear();
+            hw.max_range = 1.0;
+            hw.min_range_ranged = 0.0;
+            hw.clip_size = 0;
+            hw.min_damage = 0.4;
+            hw.max_damage = 1.5;
+            hw.recoil_delay = 0;
+            hw.aiming_time = 0;
+            hw.reload_time = 0;
+            hw.hit_chance = 0;
+            hw.min_angle = 0.5;
+            hw.explosion_timer = 0;
+            hw.max_angle = 1.0;
+            hw.blood_level = 0.0;
+            hw.contains_clip = false;
+            hw.round_chambered = false;
+            hw.is_jammed = false;
+            hw.weapon_sprite = script_sprite;
+        }
+        let bits = BitHeaderRead::alloc_read(HeaderSize::Integer, b)?;
+        if !bits.equals(0) {
+            let max_range = if bits.has_flags(1)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let min_range_ranged = if bits.has_flags(2)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let clip_size = if bits.has_flags(4)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let min_damage = if bits.has_flags(8)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let max_damage = if bits.has_flags(16)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let recoil_delay = if bits.has_flags(32)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let aiming_time = if bits.has_flags(64)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let reload_time = if bits.has_flags(128)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let hit_chance = if bits.has_flags(256)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let min_angle = if bits.has_flags(512)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            if bits.has_flags(1024)? {
+                let count = b.get()?;
+                for _ in 0..count {
+                    let reg_id = b.get_short()?;
+                    let _ = b.get()?;
+                    let Some(full_type) = self.scripts.registry_type(reg_id).map(str::to_string)
+                    else {
+                        return Err(unported(format!(
+                            "HandWeapon attachment registryId {reg_id}"
+                        )));
+                    };
+                    let Some(part_id) = self.create_item(&full_type)? else {
+                        return Err(unported(format!(
+                            "HandWeapon attachment missing script {full_type}"
+                        )));
+                    };
+                    self.load_item_fields(part_id, b, world_version)?;
+                    if matches!(self.items[part_id].kind, Kind::WeaponPart(_)) {
+                        self.attach_weapon_part(id, part_id);
+                    }
+                }
+            }
+            let fire_mode = if bits.has_flags(2048)? {
+                Some(read_string(b)?)
+            } else {
+                None
+            };
+            let cyclic_rate = if bits.has_flags(4096)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let explosion_timer = if bits.has_flags(65536)? {
+                Some(b.get_int()?)
+            } else {
+                None
+            };
+            let max_angle = if bits.has_flags(131072)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let blood_level = if bits.has_flags(262144)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let contains_clip = bits.has_flags(524288)?;
+            let round_chambered = bits.has_flags(1048576)?;
+            let is_jammed = bits.has_flags(2097152)?;
+            let weapon_sprite = if bits.has_flags(4194304)? {
+                Some(read_string(b)?)
+            } else {
+                None
+            };
+            let min_sight_range = if bits.has_flags(8388608)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            let max_sight_range = if bits.has_flags(16777216)? {
+                Some(b.get_float()?)
+            } else {
+                None
+            };
+            if bits.has_flags(33554432)? {
+                let count = b.get()?;
+                for _ in 0..count {
+                    let reg_id = b.get_short()?;
+                    if let Some(full_type) = self.scripts.registry_type(reg_id).map(str::to_string)
+                    {
+                        if let Some(part_id) = self.create_item(&full_type)? {
+                            if matches!(self.items[part_id].kind, Kind::WeaponPart(_)) {
+                                self.attach_weapon_part(id, part_id);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Kind::HandWeapon(hw) = &mut self.items[id].kind {
+                if let Some(v) = max_range {
+                    hw.max_range = v;
+                }
+                if let Some(v) = min_range_ranged {
+                    hw.min_range_ranged = v;
+                }
+                if let Some(v) = clip_size {
+                    hw.clip_size = v;
+                }
+                if let Some(v) = min_damage {
+                    hw.min_damage = v;
+                }
+                if let Some(v) = max_damage {
+                    hw.max_damage = v;
+                }
+                if let Some(v) = recoil_delay {
+                    hw.recoil_delay = v;
+                }
+                if let Some(v) = aiming_time {
+                    hw.aiming_time = v;
+                }
+                if let Some(v) = reload_time {
+                    hw.reload_time = v;
+                }
+                if let Some(v) = hit_chance {
+                    hw.hit_chance = v;
+                }
+                if let Some(v) = min_angle {
+                    hw.min_angle = v;
+                }
+                if let Some(v) = fire_mode {
+                    hw.fire_mode = Some(v);
+                }
+                if let Some(v) = cyclic_rate {
+                    hw.cyclic_rate_multiplier = v;
+                }
+                if let Some(v) = explosion_timer {
+                    hw.explosion_timer = v;
+                }
+                if let Some(v) = max_angle {
+                    hw.max_angle = v;
+                }
+                if let Some(v) = blood_level {
+                    hw.set_blood_level(v);
+                }
+                hw.contains_clip = contains_clip
+                    && !crate::zombie::util::string_utils::is_null_or_whitespace(
+                        hw.magazine_type.as_deref(),
+                    );
+                hw.round_chambered = round_chambered;
+                hw.is_jammed = is_jammed;
+                if let Some(v) = weapon_sprite {
+                    hw.weapon_sprite = Some(v);
+                }
+                if let Some(v) = min_sight_range {
+                    hw.min_sight_range = v;
+                }
+                if let Some(v) = max_sight_range {
+                    hw.max_sight_range = v;
+                }
+            }
+        }
         Ok(())
     }
 

@@ -267,7 +267,10 @@ impl<'a> World<'a> {
             self.containers[c].containing_item = Some(id);
         }
         // `if (item instanceof Drainable) item.setCurrentUses((int)(item.getMaxUses() * useDelta))`, useDelta 1
-        if matches!(self.items[id].kind, Kind::Drainable(_)) {
+        if matches!(
+            self.items[id].kind,
+            Kind::Drainable(_) | Kind::WeaponPart(_)
+        ) {
             let uses = (self.items[id].max_uses() as f32 * 1.0f32) as i32;
             self.set_current_uses(id, uses);
         }
@@ -284,22 +287,30 @@ impl<'a> World<'a> {
         item: &mut LiveItem,
         script: &Item,
     ) -> Result<(), String> {
-        let list = |key: &str| -> Option<usize> {
-            let v = script_complex(script, key)?;
-            let n = crate::java::split_char(v, ';').len();
-            (n > 0).then_some(n)
+        let weapon_sprites = match &item.kind {
+            Kind::HandWeapon(w) => w.weapon_sprites_by_index.as_ref().map(Vec::len),
+            _ => None,
         };
-        let (a, b) = (
-            list("staticmodelsbyindex"),
-            list("worldstaticmodelsbyindex"),
-        );
-        if (a.is_some() || b.is_some()) && item.model_index == -1 {
-            let max_index = match (a, b) {
-                (Some(a), Some(b)) => a.max(b),
-                (Some(a), None) => a,
-                (None, b) => b.unwrap_or(0),
-            };
+        if let Some(max_index) = weapon_sprites.filter(|_| item.model_index == -1) {
             item.model_index = self.rand.next(max_index as i32);
+        } else {
+            let list = |key: &str| -> Option<usize> {
+                let v = script_complex(script, key)?;
+                let n = crate::java::split_char(v, ';').len();
+                (n > 0).then_some(n)
+            };
+            let (a, b) = (
+                list("staticmodelsbyindex"),
+                list("worldstaticmodelsbyindex"),
+            );
+            if (a.is_some() || b.is_some()) && item.model_index == -1 {
+                let max_index = match (a, b) {
+                    (Some(a), Some(b)) => a.max(b),
+                    (Some(a), None) => a,
+                    (None, b) => b.unwrap_or(0),
+                };
+                item.model_index = self.rand.next(max_index as i32);
+            }
         }
         if item.model_index != -1 {
             if let Some(icons) = script_complex(script, "iconsfortexture") {
@@ -425,9 +436,54 @@ impl<'a> World<'a> {
         }
     }
 
-    /// InventoryItem.getActualWeightUnmodded, getActualWeight and the Food override.
+    /// zombie.inventory.types.HandWeapon.attachWeaponPart(null, part, false)
+    pub fn attach_weapon_part(&mut self, weapon_id: ItemId, part_id: ItemId) {
+        let part_type = match &self.items[part_id].kind {
+            Kind::WeaponPart(wp) => wp.part_type.clone(),
+            _ => return,
+        };
+        let Some(pt) = part_type.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let existing: Vec<ItemId> = match &self.items[weapon_id].kind {
+            Kind::HandWeapon(hw) => hw.attachments.clone(),
+            _ => return,
+        };
+        let mut next: Vec<ItemId> = existing
+            .into_iter()
+            .filter(|&pid| match &self.items[pid].kind {
+                Kind::WeaponPart(wp) => wp.part_type.as_deref() != Some(pt.as_str()),
+                _ => true,
+            })
+            .collect();
+        next.push(part_id);
+        if let Kind::HandWeapon(hw) = &mut self.items[weapon_id].kind {
+            hw.attachments = next;
+        }
+    }
+
+    /// InventoryItem.getActualWeightUnmodded, getActualWeight and the Food / HandWeapon overrides.
     pub fn actual_weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
+        if let Kind::HandWeapon(hw) = &it.kind {
+            let mut weight = script_actual_weight(self.scripts.item(it.script));
+            if !hw.attachments.is_empty() {
+                let keys: Vec<&str> = hw
+                    .attachments
+                    .iter()
+                    .map(|&pid| match &self.items[pid].kind {
+                        Kind::WeaponPart(wp) => wp.part_type.as_deref().unwrap_or(""),
+                        _ => "",
+                    })
+                    .collect();
+                for i in crate::java::hash_map_order(&keys) {
+                    if let Kind::WeaponPart(wp) = &self.items[hw.attachments[i]].kind {
+                        weight += wp.weight_modifier;
+                    }
+                }
+            }
+            return weight;
+        }
         let unmodded = || {
             if it.name == it.full_type {
                 0.0f32
@@ -486,9 +542,12 @@ impl<'a> World<'a> {
         }
     }
 
-    /// InventoryItem.getWeight and the Food / Clothing overrides.
+    /// InventoryItem.getWeight and the Food / Clothing / HandWeapon overrides.
     pub fn weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
+        if matches!(it.kind, Kind::HandWeapon(_)) {
+            return self.actual_weight(id);
+        }
         if matches!(it.kind, Kind::Clothing(_)) {
             let aw = self.actual_weight(id);
             if let Some(w) = it.clothing_weight(aw) {
@@ -502,18 +561,40 @@ impl<'a> World<'a> {
     }
 
     /// InventoryItem.getContentsWeight for an item without a fluid container: the rounds it holds; the
-    /// InventoryContainer override: what its container holds.
+    /// InventoryContainer and HandWeapon overrides.
     pub fn contents_weight(&self, id: ItemId) -> f32 {
         let it = &self.items[id];
         if let Kind::Bag(b) = &it.kind {
             return self.container_contents_weight(b.container);
         }
-        if let Some(key) = &it.ammo_item {
-            if let Some(si) = self.scripts.find_item(key) {
-                return script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
+        let mut extra = 0.0f32;
+        if let Kind::HandWeapon(w) = &it.kind {
+            if w.have_chamber && w.round_chambered {
+                if let Some(key) = &it.ammo_item {
+                    if let Some(si) = self.scripts.find_item(key) {
+                        extra += script_actual_weight(self.scripts.item(si));
+                    }
+                }
+            }
+            if w.contains_clip
+                && !crate::zombie::util::string_utils::is_null_or_whitespace(
+                    w.magazine_type.as_deref(),
+                )
+            {
+                if let Some(mag) = w.magazine_type.as_deref() {
+                    if let Some(si) = self.scripts.find_item(mag) {
+                        extra += script_actual_weight(self.scripts.item(si));
+                    }
+                }
             }
         }
-        0.0
+        if let Some(key) = &it.ammo_item {
+            if let Some(si) = self.scripts.find_item(key) {
+                return extra
+                    + script_actual_weight(self.scripts.item(si)) * it.current_ammo_count as f32;
+            }
+        }
+        extra
     }
 
     /// InventoryItem.getUnequippedWeight

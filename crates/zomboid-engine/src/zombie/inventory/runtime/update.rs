@@ -52,6 +52,8 @@ impl World<'_> {
             Kind::Drainable(_) => self.drainable_update(id),
             Kind::Combo | Kind::Bag(_) => self.base_update(id),
             Kind::Clothing(_) => Err(unported("Clothing.update")),
+            Kind::HandWeapon(_) => Err(unported("HandWeapon.update")),
+            Kind::WeaponPart(_) => Err(unported("WeaponPart.update")),
         }
     }
 
