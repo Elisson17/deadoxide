@@ -4,11 +4,11 @@
   "overall": 25.6,
   "note": "Overall and area percentages are subjective weighted estimates, not measured game parity. Facts list the limited measured cases. Full compatibility is unknown.",
   "engine": {
-    "classesTouched": 520,
+    "classesTouched": 521,
     "classes": 3432,
-    "methodsCited": 2121,
+    "methodsCited": 2128,
     "methods": 46318,
-    "methodPercent": 4.58,
+    "methodPercent": 4.59,
     "oracleCases": [
       "actioncontext",
       "animalzones",
@@ -117,7 +117,7 @@
       "score": 0.8125,
       "how": "share of the game's format families we read (list below); coverage inside each family is also incomplete",
       "facts": [
-        "direct port from decompiled Java: 2121 of 46318 method names (4.58%) in 520 of 3432 classes; byte-identical to the original in 96 oracle cases (actioncontext, animalzones, animclips, animscene, animsets, basements, body, chunkobjects, chunksave, climate, clothingitems, collide, doortoggle, entitysprites, erosion, erosionini, fbxanims, fbxanimscene, fbxmodels, fbxmodelscene, fbxscene, fdlibm, fmodbanks, fmodevents, fmodsamples, fmodstrings, fonts, gametime, glbanims, glbanimscene, glbmodels, glbmodelscene, glbscene, gos, invbytes, inventory, isoregion, items, javachars, loot, los, losdoors, lotheaders, lotpack, luaboot, luaclient, luacompile, luagame, luaload, luaos, luaserver, luastring, luavm, mapmeta, mapver, mapzone, metagrid, moddata, mods, outfitrandom, outfits, pathfind, pathfindnative, pathgraph, pathsearch, radio, recipes, sandbox, savemeta, scriptparser, sounds, specialcollide, stairs, tiledefs, translator, txtmodels, vehicles, visited, worlddictionary, xmodels, xmodelscene, xscene, xui, zombie, zombieai, zombieattack, zombieattackx, zombieclimb, zombiecrawl, zombiecrawlmove, zombiehit, zombiekill, zombiestep, zombiethump, zoneoutlines, zonetriangles)",
+        "direct port from decompiled Java: 2128 of 46318 method names (4.59%) in 521 of 3432 classes; byte-identical to the original in 96 oracle cases (actioncontext, animalzones, animclips, animscene, animsets, basements, body, chunkobjects, chunksave, climate, clothingitems, collide, doortoggle, entitysprites, erosion, erosionini, fbxanims, fbxanimscene, fbxmodels, fbxmodelscene, fbxscene, fdlibm, fmodbanks, fmodevents, fmodsamples, fmodstrings, fonts, gametime, glbanims, glbanimscene, glbmodels, glbmodelscene, glbscene, gos, invbytes, inventory, isoregion, items, javachars, loot, los, losdoors, lotheaders, lotpack, luaboot, luaclient, luacompile, luagame, luaload, luaos, luaserver, luastring, luavm, mapmeta, mapver, mapzone, metagrid, moddata, mods, outfitrandom, outfits, pathfind, pathfindnative, pathgraph, pathsearch, radio, recipes, sandbox, savemeta, scriptparser, sounds, specialcollide, stairs, tiledefs, translator, txtmodels, vehicles, visited, worlddictionary, xmodels, xmodelscene, xscene, xui, zombie, zombieai, zombieattack, zombieattackx, zombieclimb, zombiecrawl, zombiecrawlmove, zombiehit, zombiekill, zombiestep, zombiethump, zoneoutlines, zonetriangles)",
         "format families read: 13 of 16",
         "cell header parsed: 120687 of 123391 bytes",
         "tile names resolved: 25981 of 26063",
@@ -160,8 +160,8 @@
       "name": "Gameplay and zombies",
       "weight": 25,
       "measured": false,
-      "score": 0.049015039186613006,
-      "how": "share of the method names of the gameplay packages (iso, characters, inventory, vehicles, entity, ai, pathfind, erosion, radio, popman and the like) that a Rust doc comment cites: 1157 of 23605. An upper bound, because a cited method is not proof of parity (the evidence is the oracle cases in docs/COMPATIBILITY.md).",
+      "score": 0.049311586528277905,
+      "how": "share of the method names of the gameplay packages (iso, characters, inventory, vehicles, entity, ai, pathfind, erosion, radio, popman and the like) that a Rust doc comment cites: 1164 of 23605. An upper bound, because a cited method is not proof of parity (the evidence is the oracle cases in docs/COMPATIBILITY.md).",
       "facts": [
         "ported by direct port and compared with the original: zombie construction and the idle tick, ActionContext and the animator, the player's body and needs (BodyDamage, Thermoregulator, Moodles), loot generation, erosion, radio",
         "not yet: zombie targeting and attack (E62 in progress), pathfinding beyond the first steps, the player's actions and inventory, vehicles in motion, world cell loading",
