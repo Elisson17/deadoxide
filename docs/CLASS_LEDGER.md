@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 519 of 3432 classes touched, 2117 of 46318 method names cited (4.6%), 965313 decompiled lines.**
+**Total: 520 of 3432 classes touched, 2121 of 46318 method names cited (4.6%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -15,7 +15,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
 | zombie.scripting | 205 | 37 | 2713 | 177 (6.5%) | 52509 |
 | zombie.entity | 156 | 10 | 2517 | 14 (0.6%) | 36294 |
-| zombie.inventory | 40 | 17 | 2100 | 26 (1.2%) | 28391 |
+| zombie.inventory | 40 | 18 | 2100 | 30 (1.4%) | 28391 |
 | zombie.vehicles | 42 | 13 | 1411 | 14 (1.0%) | 28275 |
 | zombie | 60 | 14 | 1192 | 113 (9.5%) | 22185 |
 | zombie.randomizedWorld | 149 | 1 | 783 | 0 (0.0%) | 19518 |
@@ -368,13 +368,14 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.inventory.types.ComboItem | 0 / 1 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.inventory.types.DrainableComboItem | 0 / 49 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.inventory.types.Food | 2 / 182 | crates/zomboid-engine/src/zombie/inventory/runtime/food.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/food.rs |
-| zombie.inventory.types.HandWeapon | 1 / 299 | crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/inventory/types/hand_weapon.rs |
+| zombie.inventory.types.HandWeapon | 5 / 299 | crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/inventory/types/hand_weapon.rs |
 | zombie.inventory.types.InventoryContainer | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.Key | 1 / 14 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.Literature | 2 / 47 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/literature.rs |
 | zombie.inventory.types.MapItem | 2 / 15 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 | zombie.inventory.types.Moveable | 1 / 32 | crates/zomboid-engine/src/zombie/inventory/types/moveable.rs |
 | zombie.inventory.types.Radio | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
+| zombie.inventory.types.WeaponPart | 0 / 51 | crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs |
 | zombie.iso.Alarm | 1 / 6 | crates/zomboid-engine/src/zombie/iso/meta_tracker.rs |
 | zombie.iso.BentFences | 8 / 35 | crates/zomboid-engine/src/zombie/iso/bent_fences.rs |
 | zombie.iso.BrokenFences | 4 / 21 | crates/zomboid-engine/src/zombie/iso/broken_fences.rs |
