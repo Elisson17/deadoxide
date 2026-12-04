@@ -7,8 +7,9 @@ It reads the files of your **own** copy of the game (Steam build 25485521, versi
 
 **Progress, comparison with the original and mod catalog:** https://deadoxide-rust.github.io/deadoxide/
 
-Roughly 20% is ported (a weighted estimate; some areas are author estimates, and the site and `tools/gen_progress.mjs` show how each number is computed).
-It is not playable yet: no zombies, inventory, sound or networking. What exists: readers for the game's formats, running the game's Lua, and a picture of the world.
+The latest published-in-tree weighted progress estimate is **34.7%** (2026-12-03). This is a subjective, area-weighted engineering estimate, **not** a percentage of faithfully reproduced Java methods or complete gameplay. The site, `docs/GLOBAL_COVERAGE.md`, and `tools/gen_progress.mjs` document the methodology.
+
+The Rust desktop client has a **limited playable prototype**, not a feature-complete replacement: streamed world rendering, animated player/zombies, a partial native combat and firearm loop, inventory interactions and Lua UI slices. Original behavior is still missing or intentionally rejected in many places, including full zombie population/corpses, complete wound/clothing effects, audio, mod interoperability, networking and much of the original user interface. The current limits are tracked in `docs/GLOBAL_COVERAGE.md`.
 
 ## Run
 

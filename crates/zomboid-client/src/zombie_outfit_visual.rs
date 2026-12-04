@@ -7,9 +7,18 @@ use crate::character_renderer::{load_body_texture, equipment_visual::{asset_path
 use zomboid_engine::zombie::core::skinnedmodel::{
     model::skinning_data::SkinningData,
     population::clothing_item::{ClothingItem,MASKS_FOLDER_DEFAULT},
-    visual::item_visual::ItemVisual,
+    visual::{item_visual::ItemVisual,human_visual::HumanVisual},
 };
 use zomboid_engine::zombie::util::pz_xml_util::parse_xml;
+
+/// CharacterSmartTexture.MaskFiles, indexed by BloodBodyPartType (0..MAX).
+const DAMAGE_MASKS:[&str;18]=[
+    "BloodMaskHandL","BloodMaskHandR","BloodMaskLArmL","BloodMaskLArmR",
+    "BloodMaskUArmL","BloodMaskUArmR","BloodMaskChest","BloodMaskStomach",
+    "BloodMaskHead","BloodMaskNeck","BloodMaskGroin","BloodMaskULegL",
+    "BloodMaskULegR","BloodMaskLLegL","BloodMaskLLegR","BloodMaskFootL",
+    "BloodMaskFootR","BloodMaskBack",
+];
 
 /// CharacterMask.Part values. Torso and Pelvis are subdivided.
 const PARTS:[(usize,&str);14]=[
@@ -106,6 +115,114 @@ fn blend(dst:&mut Rgba,src:&Rgba,mask:Option<&Rgba>){
             let i=(y as usize*size.0 as usize+x as usize)*4;
             for n in 0..3{dst.pixels[i+n]=byte(p[n]*a+f32::from(dst.pixels[i+n])/255.0*(1.0-a));}
             dst.pixels[i+3]=byte(a+f32::from(dst.pixels[i+3])/255.0*(1.0-a));
+        }
+    }
+}
+
+/// SmartTexture overlayMask.frag / dirtMask.frag, with the actual blend
+/// factors GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA and, for alpha,
+/// GL_DST_ALPHA, GL_ONE_MINUS_SRC_ALPHA. Both shaders output premultiplied
+/// RGB, but the RGB blending uses the destination color as its source factor.
+fn stain(dst:&mut Rgba,overlay:&Rgba,mask:&Rgba,intensity:f32,blood:bool){
+    let intensity=intensity.clamp(0.0,1.0);
+    if intensity<=0.0{return;}
+    let size=dst.size;
+    for y in 0..size.1{
+        for x in 0..size.0{
+            let diffuse=overlay.sample(x,y,size);
+            let m=mask.mask_alpha(x,y,size);
+            let a=1.0-(1.0-diffuse[3]).powi(3);
+            let ma=1.0-(1.0-m).powi(3);
+            let fa=a*ma;
+            // In the installed shader intensity2 is clamped to [0,0.6].
+            let fa=(fa-(1.0-intensity)).clamp(0.0,1.0)/intensity;
+            if fa<=0.0 {continue;}
+            let i=(y as usize*size.0 as usize+x as usize)*4;
+            let dst_a=f32::from(dst.pixels[i+3])/255.0;
+            for n in 0..3{
+                let src=if blood&&n==0{0.5}else{diffuse[n]};
+                let old=f32::from(dst.pixels[i+n])/255.0;
+                dst.pixels[i+n]=byte(src*fa*old+old*(1.0-fa));
+            }
+            dst.pixels[i+3]=byte(fa*dst_a+dst_a*(1.0-fa));
+        }
+    }
+}
+
+/// addHole.frag: cutoffMin=0.20, cutoffMax=0.55. Retain the
+/// original RGB and attenuate alpha with the authored hole UV mask.
+fn add_hole(dst:&mut Rgba,mask:&Rgba){
+    let size=dst.size;
+    for y in 0..size.1{
+        for x in 0..size.0{
+            let a=mask.mask_alpha(x,y,size);
+            let hole=1.0-((a-0.20)/0.35).clamp(0.0,1.0);
+            let i=(y as usize*size.0 as usize+x as usize)*4+3;
+            dst.pixels[i]=byte(f32::from(dst.pixels[i])/255.0*hole);
+        }
+    }
+}
+
+/// removeHole.frag, transparent skin region restored from the full body
+/// texture. samplePaddedMaskAlpha uses the maximum of the center and the eight
+/// neighbours at UV distance 1/64. The near-zero cutoff is a binary mask.
+fn restore_hole(dst:&mut Rgba,skin:&Rgba,mask:&Rgba){
+    let size=dst.size;
+    for y in 0..size.1{
+        for x in 0..size.0{
+            let uv_x=(x as f32+0.5)/size.0 as f32;
+            let uv_y=(y as f32+0.5)/size.1 as f32;
+            let mut alpha=0.0f32;
+            for dy in -1..=1{
+                for dx in -1..=1{
+                    let fx=((uv_x+dx as f32/64.0).clamp(0.0,1.0)*mask.size.0 as f32)
+                        .floor().min((mask.size.0-1) as f32) as usize;
+                    let fy=((uv_y+dy as f32/64.0).clamp(0.0,1.0)*mask.size.1 as f32)
+                        .floor().min((mask.size.1-1) as f32) as usize;
+                    alpha=alpha.max(f32::from(mask.pixels[(fy*mask.size.0 as usize+fx)*4+3])/255.0);
+                }
+            }
+            if alpha<=0.0{continue;}
+            let s=skin.sample(x,y,size);
+            let i=(y as usize*size.0 as usize+x as usize)*4;
+            let a=s[3];
+            for n in 0..3{
+                dst.pixels[i+n]=byte(s[n]*a+f32::from(dst.pixels[i+n])/255.0*(1.0-a));
+            }
+            dst.pixels[i+3]=byte(a+f32::from(dst.pixels[i+3])/255.0*(1.0-a));
+        }
+    }
+}
+
+/// CharacterMask.isBloodBodyPartVisible: a covered part can still be visible
+/// through another associated CharacterMask leaf (notably the upper legs).
+fn damage_part_visible(mask:BodyMask,index:usize)->bool{
+    let parts:&[usize]=match index{
+        0=>&[4],1=>&[6],2|4=>&[3],3|5=>&[5],
+        6=>&[12],7=>&[13],8|9=>&[0],10=>&[15],
+        11=>&[7,14],12=>&[9,14],13=>&[7],14=>&[9],
+        15=>&[8],16=>&[10],17=>&[12,13],_=>&[],
+    };
+    parts.iter().any(|&part|mask.0[part])
+}
+
+/// ModelInstanceTextureCreator.init tracks holes outside-in. A garment mask
+/// with an intact corresponding part suppresses the opening from outer layers.
+fn update_body_holes(holes:&mut [bool;18],visible:BodyMask,garment:&ClothingItem,item:&ItemVisual){
+    for (i,hole) in holes.iter_mut().enumerate(){
+        if item.holes.as_ref().is_some_and(|bytes|bytes[i]!=0) && damage_part_visible(visible,i){*hole=true;}
+    }
+    // CharacterMask.Part.getBloodBodyPartTypes maps each explicit mask to
+    // its body parts; the Java mask-reset loop uses these exact indices.
+    for &part in &garment.masks{
+        let mapped:&[usize]=match part{
+            0=>&[8],1=>&[6,7],2=>&[10,11,12],3=>&[4,2],4=>&[0],
+            5=>&[5,3],6=>&[1],7=>&[11,13],8=>&[15],9=>&[12,14],
+            10=>&[16],12=>&[6],13=>&[7],14=>&[11,12],15=>&[10],
+            _=>&[],
+        };
+        for &i in mapped{
+            if !item.holes.as_ref().is_some_and(|bytes|bytes[i]!=0){holes[i]=false;}
         }
     }
 }
@@ -216,6 +333,33 @@ impl ZombieOutfitVisualLoader{
         self.geometry.insert(key,geometry.clone());
         Ok(geometry)
     }
+    /// CharacterSmartTexture / ItemSmartTexture: apply dirt then blood in
+    /// BloodBodyPartType order, and resolve each matching original UV mask.
+    fn stains(&mut self,texture:&mut Rgba,blood:&[i8;18],dirt:&[i8;18])->Result<(),String>{
+        let has_blood=blood.iter().any(|&v|v!=0);
+        let has_dirt=dirt.iter().any(|&v|v!=0);
+        if !has_blood&&!has_dirt{return Ok(());}
+        let blood_overlay=if has_blood{Some(self.texture("media/textures/BloodTextures/BloodOverlay.png")?)}else{None};
+        let dirt_overlay=if has_dirt{Some(self.texture("media/textures/BloodTextures/GrimeOverlay.png")?)}else{None};
+        for (i,name) in DAMAGE_MASKS.iter().enumerate(){
+            let d=f32::from(dirt[i] as u8)/255.0;
+            let b=f32::from(blood[i] as u8)/255.0;
+            if d<=0.0&&b<=0.0{continue;}
+            let mask=self.texture(&format!("media/textures/BloodTextures/{name}.png"))?;
+            if d>0.0 {if let Some(overlay)=dirt_overlay.as_ref(){stain(texture,overlay,&mask,d,false);}}
+            if b>0.0 {if let Some(overlay)=blood_overlay.as_ref(){stain(texture,overlay,&mask,b,true);}}
+        }
+        Ok(())
+    }
+    /// ItemSmartTexture.addHole, in the original part iteration order.
+    fn holes(&mut self,texture:&mut Rgba,holes:&[bool;18])->Result<(),String>{
+        for (i,name) in DAMAGE_MASKS.iter().enumerate(){
+            if !holes[i]{continue;}
+            let mask=self.texture(&format!("media/textures/HoleTextures/{name}.png"))?;
+            add_hole(texture,&mask);
+        }
+        Ok(())
+    }
     fn visible_masks(&mut self,mask:BodyMask,folder:&str)->Result<Vec<Rc<Rgba>>,String>{
         if mask.is_all(){return Ok(Vec::new());}
         PARTS.iter().filter(|&&(i,_)|mask.0[i]).map(|&(_,name)|self.texture(&format!("{folder}/{name}.png"))).collect()
@@ -246,6 +390,12 @@ impl ZombieOutfitVisualLoader{
             // Missing optional prints must not remove the underlying garment.
             if let Err(e)=self.decal(decal,&mut texture){log::warn!("zombie clothing decal {decal}: {e}");}
         }
+        self.stains(&mut texture,&item.blood.unwrap_or([0;18]),&item.dirt.unwrap_or([0;18]))?;
+        let patches=item.basic_patches.iter().chain(item.denim_patches.iter()).chain(item.leather_patches.iter())
+            .any(|parts|parts.iter().any(|&v|v!=0));
+        if patches{return Err("unsupported clothing repair patches".into());}
+        let holes=item.holes.unwrap_or([0;18]).map(|v|v!=0);
+        self.holes(&mut texture,&holes)?;
         let geometry=name.map(|n|self.garment_geometry(clothing,n,female,skin)).transpose()?;
         let mut folder=clothing.masks_folder.as_deref().unwrap_or(MASKS_FOLDER_DEFAULT);
         if folder.eq_ignore_ascii_case(MASKS_FOLDER_DEFAULT){folder=underlay;}
@@ -256,32 +406,55 @@ impl ZombieOutfitVisualLoader{
         self.visible_masks(mask,folder)?;
         Ok(Layer{texture,mask,folder:folder.to_owned(),geometry})
     }
-    /// ModelInstanceTextureCreator.init/render: walk outer to inner to
-    /// accumulate visibility, then composite inner to outer. Uses the actual
-    /// skin UV texture and actual gendered garment meshes, with no RNG draws.
-    /// Source skinning must be the shared Human animation skeleton.
-    pub fn load(&mut self,female:bool,skin_name:&str,items:&[ItemVisual],skinning:&SkinningData)->Result<ZombieOutfitVisual,String>{
+    /// ModelInstanceTextureCreator.init/render: resolve outside-in visibility,
+    /// then composite the resulting layers from the skin to the outside.
+    fn compose(&mut self,female:bool,skin_name:&str,items:&[ItemVisual],skinning:&SkinningData,
+        human:Option<&HumanVisual>)->Result<ZombieOutfitVisual,String>{
+        // ModelInstanceTextureCreator.createFullCharacterTexture composites
+        // all character stains before applying the clothing visibility mask.
         let (pixels,w,h)=load_body_texture(&self.root,skin_name)?;
-        let skin=Rgba{pixels,size:(w,h)};
+        let mut skin=Rgba{pixels,size:(w,h)};
+        if let Some(h)=human{self.stains(&mut skin,&h.blood,&h.dirt)?;}
+        // ModelInstanceTextureCreator.init supplies body visuals as layers
+        // closest to the skin, before the ordinary worn garments. Keeping
+        // this inside the skin compositor prevents wounds crossing clothes.
+        if let Some(human)=human{
+            for item in human.body_visuals.iter().rev(){
+                let clothing=self.clothing(&item.clothing_item_name)?;
+                if model_name(&clothing,female).is_some(){return Err(format!("unsupported model-backed body visual {}",item.clothing_item_name));}
+                if clothing.allow_random_hue||clothing.allow_random_tint{
+                    return Err(format!("unsupported body damage color choice {}",item.clothing_item_name));
+                }
+                let texture=selected(&clothing.base_textures,item.base_texture)?;
+                let mut source=(*self.texture(&format!("media/textures/{texture}.png"))?).clone();
+                self.stains(&mut source,&item.blood.unwrap_or([0;18]),&item.dirt.unwrap_or([0;18]))?;
+                self.holes(&mut source,&item.holes.unwrap_or([0;18]).map(|v|v!=0))?;
+                blend(&mut skin,&source,None);
+            }
+        }
         let mut mask=BodyMask::all();
         let mut underlay=MASKS_FOLDER_DEFAULT.to_owned();
         let mut layers=Vec::new();
         let mut omitted=Vec::new();
+        let mut body_holes=[false;18];
         for item in items.iter().rev(){
             let result=(||{
                 let c=self.clothing(&item.clothing_item_name)?;
                 let layer=self.make_layer(&c,item,female,skinning,mask,&underlay)?;
                 let mut next_mask=mask;
+                let mut next_holes=body_holes;
+                update_body_holes(&mut next_holes,mask,&c,item);
                 for &part in &c.masks{next_mask.hide(part);}
                 let next_folder=c.underlay_masks_folder.as_deref().filter(|f|!f.eq_ignore_ascii_case(MASKS_FOLDER_DEFAULT))
                     .unwrap_or(&underlay).to_owned();
                 self.visible_masks(next_mask,&next_folder)?;
-                Ok::<_,String>((layer,next_mask,next_folder))
+                Ok::<_,String>((layer,next_mask,next_folder,next_holes))
             })();
             match result{
-                Ok((layer,next_mask,next_folder))=>{
+                Ok((layer,next_mask,next_folder,next_holes))=>{
                     mask=next_mask;
                     underlay=next_folder;
+                    body_holes=next_holes;
                     layers.push(layer);
                 }
                 Err(e)=>omitted.push(format!("{} ({}): {e}",item.full_type,item.clothing_item_name)),
@@ -293,6 +466,13 @@ impl ZombieOutfitVisualLoader{
         }
         let mut body=Rgba::clear(size);
         self.apply_layer(&mut body,&skin,mask,&underlay)?;
+        // ModelInstanceTextureCreator.applyCharacterTexture: the exposed
+        // original skin fills transparent worn-item openings.
+        for (i,&hole) in body_holes.iter().enumerate(){
+            if !hole{continue;}
+            let hole_tex=self.texture(&format!("media/textures/HoleTextures/{}.png",DAMAGE_MASKS[i]))?;
+            restore_hole(&mut body,&skin,&hole_tex);
+        }
         let mut equipment=Vec::new();
         for layer in layers.into_iter().rev(){
             if let Some(mesh)=layer.geometry{
@@ -307,6 +487,22 @@ impl ZombieOutfitVisualLoader{
             }
         }
         Ok(ZombieOutfitVisual{rgba:body.pixels,size:body.size,equipment,omitted})
+    }
+
+    /// ModelInstanceTextureCreator.init/render: retained clean API used by
+    /// callers without an attached HumanVisual.
+    pub fn load(&mut self,female:bool,skin_name:&str,items:&[ItemVisual],skinning:&SkinningData)->Result<ZombieOutfitVisual,String>{
+        self.compose(female,skin_name,items,skinning,None)
+    }
+
+    /// Native character visual entry point. The ordinary clothing compositor
+    /// still owns BodyLocationGroup masking. These extra body visuals are
+    /// original damage skin overlays, not another worn item hiding clothing.
+    /// Unsupported overlay features stay explicit rather than inventing a
+    /// replacement visual or consuming extra gameplay RNG.
+    pub fn load_with_human(&mut self,female:bool,human:&HumanVisual,items:&[ItemVisual],skinning:&SkinningData)->Result<ZombieOutfitVisual,String>{
+        let skin_name=human.skin_texture_name.as_deref().ok_or("native human skin texture unavailable")?;
+        self.compose(female,skin_name,items,skinning,Some(human))
     }
 }
 
@@ -336,6 +532,78 @@ mod tests{
         assert_eq!(at(20,30),[0,255,0,255]);
         assert_eq!(at(29,37),[0,255,0,255]);
         assert_eq!(at(30,37),[0,0,0,0]);
+    }
+    #[test]
+    fn original_shader_overlay_alpha_and_rgb_blend_factors(){
+        let overlay=Rgba{pixels:vec![204,102,51,255,204,102,51,255],size:(2,1)};
+        let mask=Rgba{pixels:vec![0,0,0,255,0,0,0,0],size:(2,1)};
+        let original=[200,100,50,255,200,100,50,255];
+        let mut blood=Rgba{pixels:original.into(),size:(2,1)};
+        stain(&mut blood,&overlay,&mask,1.0,true);
+        // GL_DST_COLOR times premultiplied overlay, with bloodDark=0.5.
+        assert_eq!(blood.pixels,[100,40,10,255,200,100,50,255]);
+        let mut dirt=Rgba{pixels:original.into(),size:(2,1)};
+        stain(&mut dirt,&overlay,&mask,1.0,false);
+        assert_eq!(dirt.pixels,[160,40,10,255,200,100,50,255]);
+        let mut zero=Rgba{pixels:original.into(),size:(2,1)};
+        stain(&mut zero,&overlay,&mask,0.0,true);
+        assert_eq!(zero.pixels,original);
+    }
+
+    #[test]
+    fn authored_hole_cutoff_and_restoration_from_body(){
+        let mask=Rgba{pixels:vec![0,0,0,0,0,0,0,64,0,0,0,255],size:(3,1)};
+        let mut cloth=Rgba{pixels:[40,80,120,255].repeat(3),size:(3,1)};
+        add_hole(&mut cloth,&mask);
+        assert_eq!([cloth.pixels[3],cloth.pixels[7],cloth.pixels[11]],[255,218,0]);
+        let skin=Rgba{pixels:[210,175,140,255].repeat(3),size:(3,1)};
+        restore_hole(&mut cloth,&skin,&mask);
+        assert_eq!(&cloth.pixels[8..12],[210,175,140,255]);
+    }
+
+    #[test]
+    fn original_body_hole_mask_keeps_blood_part_visibility(){
+        let mut coverage=BodyMask::all();
+        coverage.hide(7);
+        assert!(damage_part_visible(coverage,11)); // pelvis still shows thigh
+        coverage.hide(14);
+        assert!(!damage_part_visible(coverage,11));
+        let garment=ClothingItem::default();
+        let mut holes=[false;18];
+        let mut bytes=[0;18];
+        bytes[11]=-1;
+        let item=ItemVisual{holes:Some(bytes),..Default::default()};
+        update_body_holes(&mut holes,BodyMask::all(),&garment,&item);
+        assert!(holes[11]);
+    }
+
+    #[test]
+    fn body_damage_is_covered_by_opaque_shirt(){
+        // ModelInstanceTextureCreator renders body visuals before wearing
+        // the opaque shirt, so the red wound cannot tint the shirt pixels.
+        let mut skin=Rgba{pixels:vec![180,140,100,255],size:(1,1)};
+        let wound=Rgba{pixels:vec![200,0,0,255],size:(1,1)};
+        let shirt=Rgba{pixels:vec![30,80,150,255],size:(1,1)};
+        blend(&mut skin,&wound,None);
+        assert_eq!(skin.pixels,[200,0,0,255]);
+        let mut result=Rgba::clear((1,1));
+        blend(&mut result,&skin,None);
+        blend(&mut result,&shirt,None);
+        assert_eq!(result.pixels,[30,80,150,255]);
+    }
+
+    #[test]
+    #[ignore="requires original game assets (PZ_ROOT)"]
+    fn original_blood_and_hole_masks_are_present(){
+        let root=PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        for name in DAMAGE_MASKS {
+            for folder in ["BloodTextures","HoleTextures"]{
+                let path=asset_path(&root,&format!("media/textures/{folder}/{name}.png")).unwrap();
+                let (rgba,w,h)=zomboid_content::atlas::decode_png(&std::fs::read(path).unwrap()).unwrap();
+                assert_eq!((w,h),(256,256));
+                assert_eq!(rgba.len(),(w*h*4) as usize);
+            }
+        }
     }
     #[test]
     #[ignore="requires original game assets (PZ_ROOT)"]
@@ -371,5 +639,41 @@ mod tests{
             assert_eq!(printed.equipment.len(),1);
             assert_ne!(printed.rgba,rendered.rgba);
         }
+    }
+
+    #[test]
+    #[ignore="requires installed Project Zomboid 42.21 body, clothing and animation assets (PZ_ROOT)"]
+    fn original_body_damage_texture_respects_clothing_visibility() -> Result<(),String> {
+        use zomboid_engine::zombie::{core::skinnedmodel::animation::animation_clips::AnimationClips,
+            zomboid_file_system::ZomboidFileSystem};
+        let root=PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let fs=ZomboidFileSystem::init(&root)?;
+        let (clips,_)=AnimationClips::load_with_keyframes(&fs,"Human")?;
+        let skinning=clips.skinning_data().ok_or("missing original Human skeleton")?;
+        let mut loader=ZombieOutfitVisualLoader::new(&root)?;
+        let mut human=HumanVisual{skin_texture_name:Some("M_ZedBody01_level1".into()),..Default::default()};
+        let naked=loader.load_with_human(false,&human,&[],skinning)?;
+        human.body_visuals.push(ItemVisual{
+            full_type:"Base.ZedDmg_CHEST_Slash".into(),clothing_item_name:"ZedDmg_CHEST_Slash".into(),
+            base_texture:0,..Default::default()
+        });
+        let damaged=loader.load_with_human(false,&human,&[],skinning)?;
+        let difference=|a:&[u8],b:&[u8]|a.chunks_exact(4).zip(b.chunks_exact(4))
+            .filter(|(p,q)|p!=q).count();
+        let bare_difference=difference(&naked.rgba,&damaged.rgba);
+        if bare_difference==0{return Err("original body-damage UV did not change exposed skin".into());}
+        let tshirt=ItemVisual{full_type:"Base.Tshirt_DefaultTEXTURE_TINT".into(),
+            clothing_item_name:"Tshirt_DefaultTEXTURE_TINT".into(),base_texture:0,
+            texture_choice:0,tint:Some([128,192,255]),hue:0.0,..Default::default()};
+        human.body_visuals.clear();
+        let covered=loader.load_with_human(false,&human,&[tshirt.clone()],skinning)?;
+        human.body_visuals.push(ItemVisual{full_type:"Base.ZedDmg_CHEST_Slash".into(),
+            clothing_item_name:"ZedDmg_CHEST_Slash".into(),base_texture:0,..Default::default()});
+        let covered_damaged=loader.load_with_human(false,&human,&[tshirt],skinning)?;
+        let covered_difference=difference(&covered.rgba,&covered_damaged.rgba);
+        if covered_difference>=bare_difference{
+            return Err(format!("original opaque shirt did not cover skin wound: naked {bare_difference}, clothed {covered_difference}"));
+        }
+        Ok(())
     }
 }

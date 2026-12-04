@@ -2,13 +2,13 @@
 //! movement and hit-reaction state as melee targets. Diagnostic traces
 //! retain lazy construction; the live population is still provisional.
 use super::DesktopPlayer;
-use std::rc::Rc;
+use std::{rc::Rc,collections::HashMap,path::Path};
 use zomboid_engine::{java::Random,zombie::{
     characters::{
         action::action_group::ActionGroups,
         iso_zombie::{IsoZombie,Lore,ZombieWorld,ZombieAnimAssets,ZombieState},
         iso_zombie_sp::{SinglePlayerWorld,PlayerStandIn},
-        iso_zombie_hit::{HitModifiers,HitWielder,HitWeapon,FloorHit},
+        iso_zombie_hit::{HitModifiers,HitWielder,HitWeapon,FloorHit,DamageAsset},
         survivor_factory::SurvivorFactory,
         player_combat::{self,MeleeWeapon,MeleeCritFacts,ShoveOwner,ShoveTarget,ShoveDamageInput},
         player_controller::{MeleeRequest,MeleeContact,PlayerHitReaction,PlayerHitReactionContactKind,PlayerFrameTime},
@@ -18,12 +18,38 @@ use zomboid_engine::{java::Random,zombie::{
         stats::CharacterStat,
     },
     core::{random::rand_abstract::RandAbstract,translator::Translator,
-        skinnedmodel::{advancedanimation::animation_set::AnimationSets,population::outfit_rng::OutfitRng}},
+        skinnedmodel::{advancedanimation::animation_set::AnimationSets,population::{outfit_rng::OutfitRng,clothing_item::ClothingItem}}},
     scripting::objects::moodle_type::MoodleType,
     sandbox_options::Value,
     zomboid_file_system::ZomboidFileSystem,
 }};
 use zomboid_scene::{scene::{Scene,Mover},sim::Zombie};
+use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+
+/// DamageModelDefinitions.lua's five distinct ordinary Slash textures (six
+/// authored rows, with BELLY_Skin shared by both critical torso locations); the original
+/// ClothingItem XML supplies all randomization inputs. The animation-side
+/// OnHitZombie port rejects unported Lua variants rather than substituting a
+/// fake texture or consuming a different number of OutfitRNG draws.
+fn original_zombie_damage_assets(root:&Path)->Result<Rc<HashMap<String,DamageAsset>>,String>{
+    const TEXTURES:[&str;5]=[
+        "ZedDmg_BELLY_Slash","ZedDmg_BELLY_Skin","ZedDmg_CHEST_Slash",
+        "ZedDmg_HEAD_Slash","ZedDmg_HEAD_Skin",
+    ];
+    let mut assets=HashMap::new();
+    for name in TEXTURES{
+        let path=root.join(format!("media/clothing/clothingItems/{name}.xml"));
+        let xml=zomboid_engine::zombie::util::pz_xml_util::parse_xml(&path)?;
+        let item=ClothingItem::from_xml(&xml)?;
+        if item.failed{return Err(format!("damage texture asset failed: {name}"));}
+        assets.insert(name.to_owned(),DamageAsset{
+            name:name.to_owned(),base_textures:item.base_textures.len(),texture_choices:item.texture_choices.len(),
+            allow_random_hue:item.allow_random_hue,allow_random_tint:item.allow_random_tint,
+            decal_group:item.decal_group.as_deref().is_some_and(|d|!d.is_empty()),
+        });
+    }
+    Ok(Rc::new(assets))
+}
 
 #[derive(Default)]
 pub(super) struct DesktopCombat {
@@ -39,6 +65,11 @@ pub(super) struct DesktopCombat {
     hearing:std::collections::HashMap<usize,zomboid_engine::zombie::characters::iso_zombie::iso_zombie_sound::HearingState>,
     hearing_math:Option<Random>,
     outfits:Option<zomboid_engine::zombie::core::skinnedmodel::population::zombie_outfits::ZombieOutfits>,
+    /// WorldStreamer must publish this exact native mutation before the next
+    /// AI tick can inspect the same door/window object again.
+    thump_batch:Option<LiveThumpBatch>,
+    thump_inflight:Option<LiveThumpBatch>,
+    thump_waiting:bool,
 }
 
 impl DesktopPlayer {
@@ -150,6 +181,7 @@ impl DesktopPlayer {
             .filter(|item|zomboid_engine::zombie::characters::iso_zombie_thump::DOOR_DROPS.contains(&item.full_name().as_str()))
             .map(|item|(item.full_name(),zomboid_engine::zombie::characters::iso_zombie_hit::item_model_index_count(item)))
             .collect());
+        let damage_assets=original_zombie_damage_assets(root)?;
         let sandbox_bool=|name:&str|match sandbox.get(name){
             Some(Value::Boolean(value))=>Ok(*value),
             _=>Err(format!("missing original sandbox boolean {name}")),
@@ -164,7 +196,7 @@ impl DesktopPlayer {
             sp:Some(SinglePlayerWorld{
                 player:PlayerStandIn{x:pos.x,y:pos.y,z:pos.z,width:0.24,health:1.0,critical_hit:false,dead:Default::default()},
                 bodies:Vec::new(),could_see:false,sound_disabled:false,
-                damage_assets:Default::default(),
+                damage_assets,
                 clothing_degradation:sandbox.get_int("ClothingDegradation").ok_or("missing ClothingDegradation")?,
                 loaded_chunks:st.chunks.iter().map(|c|(c.wx,c.wy)).collect(),
                 alias:Rc::new(st.world.alias.clone()),sprites:Rc::new(st.world.sprites.clone()),
@@ -187,7 +219,15 @@ impl DesktopPlayer {
             sp.player.x=pos.x;sp.player.y=pos.y;sp.player.z=pos.z;sp.player.critical_hit=critical;
             sp.player.health=if self.controller.player.is_dead(){0.0}else{self.controller.player.base.health};
             sp.player.dead.set(self.controller.player.is_dead());
-            if let Some(st)=scene.state.as_ref(){sp.loaded_chunks=st.chunks.iter().map(|c|(c.wx,c.wy)).collect();}
+            if let Some(st)=scene.state.as_ref(){
+                sp.loaded_chunks=st.chunks.iter().map(|c|(c.wx,c.wy)).collect();
+                // Streaming appends sprite handles; a stale copied registry
+                // cannot safely interpret a newly resident object's sprite.
+                if sp.sprites.named_map.len()!=st.world.sprites.named_map.len()
+                    || sp.sprites.int_map.len()!=st.world.sprites.int_map.len(){
+                    sp.sprites=Rc::new(st.world.sprites.clone());
+                }
+            }
         }
     }
     /// The existing provisional spawn list is not the original population manager.
@@ -209,6 +249,7 @@ impl DesktopPlayer {
         self.combat.outfits=Some(outfits);
         let no_black=matches!(self.assets.inventory_sandbox().get("NoBlackClothes"),Some(Value::Boolean(true)));
         self.combat.live=true;
+        world.sp.as_ref().ok_or("missing live zombie scene")?.thump.borrow_mut().enable_live_scene_bridge();
         self.combat.actors.resize_with(zombies.len(),||None);
         for (id,z) in zombies.iter_mut().enumerate(){
             z.native_owned=true;
@@ -241,6 +282,28 @@ impl DesktopPlayer {
     pub(crate) fn live_zombie_actors(&self)->impl Iterator<Item=(usize,&IsoZombie)>{
         self.combat.actors.iter().enumerate().filter(move |_|self.combat.live)
             .filter_map(|(i,a)|a.as_ref().map(|a|(i,a)))
+    }
+
+    /// An engine-authoritative thump batch must be applied on the actual
+    /// resident scene, never on the render-only marker or a second AI world.
+    /// Taking the batch does not release its publication barrier.
+    pub(crate) fn take_zombie_thump_batch(&mut self)->Option<LiveThumpBatch>{
+        let batch=self.combat.thump_batch.take()?;
+        self.combat.thump_inflight=Some(batch.clone());
+        Some(batch)
+    }
+
+    /// Only call after the exact native scene mutation was committed, or
+    /// after its FIFO stream snapshot was accepted by the foreground scene.
+    pub(crate) fn acknowledge_zombie_thump(&mut self)->Result<(),String>{
+        if !self.combat.thump_waiting {return Err("unexpected zombie thump publication acknowledgement".into());}
+        if self.combat.thump_batch.is_some(){return Err("zombie thump batch not submitted".into());}
+        let batch=self.combat.thump_inflight.take().ok_or("no inflight native thump batch")?;
+        // Removing wooden barricades shifts neighboring ordinal handles.
+        // The actor keeps the same original object reference after rebase.
+        for actor in self.combat.actors.iter_mut().flatten(){actor.rebase_live_thump_target(&batch);}
+        self.combat.thump_waiting=false;
+        Ok(())
     }
 
     pub(crate) fn zombie_renderers(&self,root:&std::path::Path)->Result<crate::desktop_zombies::ZombieRenderers,String>{
@@ -792,10 +855,20 @@ impl DesktopPlayer {
 
     pub(super) fn tick_combat_reactions(&mut self,scene:&Scene,zombies:&mut[Zombie],clock:Option<&zomboid_scene::sim::GameClock>)->Result<(),String>{
         self.sync_combat_world(scene,false);
+        if self.combat.thump_waiting {return Ok(());}
         let time=Self::frame_time(&self.assets,clock)?;
         let Some(world)=self.combat.world.as_mut()else{return Ok(());};
         let st=scene.state.as_ref().ok_or("no native combat scene")?;
         world.multiplier=time.multiplier;
+        if self.combat.live{
+            if let Some(sp)=world.sp.as_mut(){
+                // IsoMovingObject.getSurroundingThumpers counts this zombie as
+                // well as the other resident actors, rather than an empty list.
+                sp.crowd=zombies.iter().filter(|z|z.native_owned&&!z.combat_dead
+                    &&scene.current_square(z.x,z.y,z.z as f32).is_some())
+                    .map(|z|(z.x,z.y)).collect();
+            }
+        }
         let p=&self.controller.player;
         let no_black=matches!(self.assets.inventory_sandbox().get("NoBlackClothes"),Some(Value::Boolean(true)));
         let days=(Self::inventory_clock(clock).get_world_age_hours()/24.0).max(0.0) as i32;
@@ -925,6 +998,15 @@ impl DesktopPlayer {
                     self.combat.suspended.insert(id);
                     if let Some(z)=zombies.get_mut(id){z.native_pushable=false;}
                 }
+            }
+        }
+        if self.combat.live {
+            let thump=self.combat.world.as_ref().and_then(|w|w.sp.as_ref())
+                .ok_or("missing native live thump world")?.thump.clone();
+            let batch=thump.borrow_mut().take_live_mutations(st,&st.world.sprites,&st.world.alias)?;
+            if !batch.is_empty(){
+                self.combat.thump_waiting=true;
+                self.combat.thump_batch=Some(batch);
             }
         }
         Ok(())

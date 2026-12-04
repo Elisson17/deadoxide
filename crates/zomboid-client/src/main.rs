@@ -835,13 +835,14 @@ struct StreamPublication{
     pending:VecDeque<Completion>,
     door_results:Vec<(scene::DoorTarget,Result<bool,String>)>,
     door_metal_results:Vec<scene::metal_barricade::MetalBarricadeMutation<scene::metal_barricade::DoorMetalTarget>>,
+    thump_results:Vec<Result<(),String>>,
     window_results:Vec<(scene::WindowTarget,WindowMutation,Result<(),String>)>,
     color_cursor:usize,
     page_stage_started:bool,
     budget_ms:f64,
 }
 impl StreamPublication{
-    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),door_metal_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
+    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),door_metal_results:Vec::new(),thump_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
     fn advance(&mut self,worker:&mut AsyncWorldStreamer,scene:&mut Scene,gfx:&mut Gfx,
         profile:&mut frame_profile::Frame)->Result<(bool,bool),String>{
         let started=std::time::Instant::now();
@@ -862,6 +863,13 @@ impl StreamPublication{
                 }
                 Completion::DoorMetalResult{..}=>{
                     if let Some(Completion::DoorMetalResult{mutation})=self.pending.pop_front(){self.door_metal_results.push(mutation);}
+                    break;
+                }
+                Completion::ThumpResult{..}=>{
+                    // The worker sends this only after its matching Prepared.
+                    // Our FIFO publication loop must accept that snapshot,
+                    // including collision and depth, before releasing AI.
+                    if let Some(Completion::ThumpResult{result})=self.pending.pop_front(){self.thump_results.push(result);}
                     break;
                 }
                 Completion::Failed(e)=>return Err(e.clone()),
@@ -1622,6 +1630,22 @@ impl ApplicationHandler for App {
                             }
                             if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){l.world_attack.accepted();}
                             if !self.player_failed {
+                                if let Some(batch)=player.take_zombie_thump_batch(){
+                                    let result=if let Some(worker)=self.async_stream.as_mut(){
+                                        worker.apply_zombie_thump_batch(batch)
+                                    }else{
+                                        self.scene.apply_zombie_thump_batch(&batch)
+                                            .and_then(|()|player.acknowledge_zombie_thump())
+                                            .map(|()|l.gfx.set_instances(&self.scene))
+                                    };
+                                    if let Err(e)=result{
+                                        log::error!("native zombie thump publication rejected: {e}");
+                                        l.window.set_title(&format!("Deadoxide | zombie world paused: {e}"));
+                                        self.player_failed=true;
+                                    }
+                                }
+                            }
+                            if !self.player_failed {
                                 match player.complete_door_metal_event(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut()){
                                     Ok(true)=>{
                                         if self.async_stream.is_none(){l.gfx.set_instances(&self.scene);}
@@ -1784,6 +1808,16 @@ impl ApplicationHandler for App {
                     if let Some(player)=self.real_player.as_mut(){
                         if let Err(e)=player.acknowledge_door_metal(&self.scene,mutation){log::error!("door metal publication: {e}");self.player_failed=true;}
                         else{l.window.set_title("Deadoxide | Metal barricade action completed");}
+                    }
+                }
+                for result in self.stream_publication.thump_results.drain(..){
+                    let result=result.and_then(|()|self.real_player.as_mut()
+                        .ok_or("missing native player during zombie world publication".to_owned())?
+                        .acknowledge_zombie_thump());
+                    if let Err(e)=result{
+                        log::error!("native zombie world publication failed: {e}");
+                        l.window.set_title(&format!("Deadoxide | zombie world paused: {e}"));
+                        self.player_failed=true;
                     }
                 }
                 for (target,mutation,result) in self.stream_publication.window_results.drain(..){

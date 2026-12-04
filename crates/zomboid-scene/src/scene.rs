@@ -50,6 +50,7 @@ mod context_path;
 mod native_export;
 mod native_transaction;
 mod construction_zones;
+mod zombie_thump;
 pub use native_transaction::NativePlayerUpdate;
 pub use native_export::NativeInteractionExport;
 pub use fbo_render_info::{FboDepthUsage, FboRenderChunk, FboRenderSprite, FboSpriteIdentity, StaticRenderFlags, StaticRenderInfo, StaticRenderInfoCache, StaticRenderLayer};

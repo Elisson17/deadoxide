@@ -51,7 +51,7 @@ fn wait_door(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:DoorTarget)-
         for completion in worker.poll(){match completion{
             Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
             Completion::DoorResult{target,result}=>{ensure!(target==wanted,"unexpected door acknowledgement");return Ok(result);}
-            Completion::WindowResult{..}|Completion::DoorMetalResult{..}=>return Err(anyhow!("unexpected window/metal acknowledgement")),
+            Completion::WindowResult{..}|Completion::DoorMetalResult{..}|Completion::ThumpResult{..}=>return Err(anyhow!("unexpected window/metal/thump acknowledgement")),
             Completion::Failed(e)=>return Err(anyhow!(e)),
         }}
         ensure!(Instant::now()<deadline,"door acknowledgement timeout");
@@ -205,7 +205,7 @@ fn wait_window(worker:&mut AsyncWorldStreamer,scene:&mut Scene,wanted:WindowTarg
         for completion in worker.poll(){match completion{
             Completion::Prepared(s)=>{scene.accept_stream_snapshot(s)?;}
             Completion::WindowResult{target,mutation:m,result}=>{ensure!(target==wanted&&m==mutation,"unexpected window acknowledgement");return Ok(result);}
-            Completion::DoorResult{..}|Completion::DoorMetalResult{..}=>return Err(anyhow!("unexpected door acknowledgement")),
+            Completion::DoorResult{..}|Completion::DoorMetalResult{..}|Completion::ThumpResult{..}=>return Err(anyhow!("unexpected door/thump acknowledgement")),
             Completion::Failed(e)=>return Err(anyhow!(e)),
         }}
         ensure!(Instant::now()<deadline,"window acknowledgement timeout");

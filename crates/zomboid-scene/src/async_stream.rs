@@ -11,6 +11,7 @@
 
 use crate::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
 use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
+use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
@@ -33,6 +34,7 @@ enum Command {
     LockMutation { mutation:crate::scene::locks::LockMutation, reply:Sender<Result<(),String>> },
     DoorMetalMutation { mutation:MetalBarricadeMutation<DoorMetalTarget>, reply:Sender<Result<(),String>> },
     MetalMutation { mutation:crate::scene::metal_barricade::MetalBarricadeMutation, reply:Sender<Result<(),String>> },
+    ZombieThump { batch: LiveThumpBatch, reply: Sender<Result<(),String>> },
 }
 
 pub enum Completion {
@@ -41,6 +43,9 @@ pub enum Completion {
     DoorResult { target: DoorTarget, result: Result<bool,String> },
     WindowResult { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation, result: Result<(),String> },
     DoorMetalResult { mutation:MetalBarricadeMutation<DoorMetalTarget> },
+    /// The corresponding authoritative Prepared snapshot precedes this in FIFO.
+    /// This event does not itself mean the renderer has accepted that snapshot.
+    ThumpResult { result: Result<(),String> },
     Failed(String),
 }
 
@@ -178,6 +183,31 @@ impl AsyncWorldStreamer {
         }
     }
 
+    /// Queue native IsoZombie thump effects on the worker-owned scene. A successful
+    /// return acknowledges mutation and enqueue of the authoritative snapshot,
+    /// not foreground `accept_stream_snapshot` or GPU/FBO publication. The
+    /// foreground must consume `Prepared` then `ThumpResult` in FIFO order.
+    /// While awaiting worker acknowledgement, drain the bounded publication
+    /// channel into `pending` to avoid deadlock when earlier snapshots fill it.
+    pub fn apply_zombie_thump_batch(&mut self,batch:LiveThumpBatch)->Result<(),String>{
+        if batch.is_empty(){return Ok(());}
+        let (reply,rx)=mpsc::channel();
+        self.sender.send(Command::ZombieThump{batch,reply})
+            .map_err(|e|format!("zombie thump worker stopped: {e}"))?;
+        loop{
+            match rx.try_recv(){
+                Ok(result)=>return result,
+                Err(TryRecvError::Disconnected)=>return Err("zombie thump worker disconnected".into()),
+                Err(TryRecvError::Empty)=>{}
+            }
+            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
+                Ok(c)=>self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout)=>{},
+                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            }
+        }
+    }
+
     pub fn apply_metal_mutation(&mut self,mutation:crate::scene::metal_barricade::MetalBarricadeMutation)->Result<(),String>{
         let (reply,rx)=mpsc::channel();
         self.sender.send(Command::MetalMutation{mutation,reply}).map_err(|e|e.to_string())?;
@@ -277,6 +307,32 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
                   previous: &mut (f32, f32),
                   priority: &mut Option<(i32, i32)>) -> bool {
     match command {
+        Command::ZombieThump{batch,reply}=>{
+            let result=scene.apply_zombie_thump_batch_unrebuilt(&batch);
+            if result.is_ok(){
+                // Publish before acknowledging. Any prior prepared snapshots
+                // stay ahead of this mutation, preserving authoritative order.
+                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
+                    Ok(snapshot)=>snapshot,
+                    Err(e)=>{
+                        let message=format!("zombie thump snapshot failed after mutation: {e}");
+                        let _=tx.send(Completion::Failed(message.clone()));
+                        let _=reply.send(Err(message));
+                        return false;
+                    }
+                };
+                if tx.send(Completion::Prepared(snapshot)).is_err(){
+                    let _=reply.send(Err("zombie thump snapshot channel disconnected".into()));
+                    return false;
+                }
+            }
+            if tx.send(Completion::ThumpResult{result:result.clone()}).is_err(){
+                let _=reply.send(Err("zombie thump result channel disconnected".into()));
+                return false;
+            }
+            let _=reply.send(result);
+            true
+        }
         Command::DoorMetalMutation{mutation,reply}=>{
             let result=scene.apply_metal_barricade_unrebuilt(mutation);
             if result.is_ok(){

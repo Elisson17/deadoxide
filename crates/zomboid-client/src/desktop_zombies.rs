@@ -4,7 +4,7 @@
 use std::{collections::HashMap, path::{Path, PathBuf}, rc::Rc};
 use crate::character_renderer::{CharacterRenderer, CharacterView};
 use crate::zombie_outfit_visual::ZombieOutfitVisualLoader;
-use zomboid_engine::zombie::core::skinnedmodel::{population::zombie_outfits::ZombieOutfits,visual::item_visual::ItemVisual};
+use zomboid_engine::zombie::core::skinnedmodel::{population::zombie_outfits::ZombieOutfits,visual::{item_visual::ItemVisual,human_visual::HumanVisual}};
 use zomboid_engine::{native::assimp, zombie::{
     characters::iso_zombie::{IsoZombie, ZombieState, ZombieWorld},
     core::skinnedmodel::{
@@ -53,7 +53,8 @@ pub fn dress_live_actor(actor:&mut IsoZombie,world:&mut ZombieWorld,st:&SceneSta
 /// zombie.core.skinnedmodel.visual.HumanVisual.pickRandomZombieRotStage /
 /// getSkinTexture; population template lists four variants per stage/sex.
 /// Body appearance is initialized once using OutfitRNG, independently of the
-/// combat Rand. Clothing/hair and blood overlays are outside this slice.
+/// combat Rand. Hair meshes are outside this slice; native blood and damage
+/// visuals are supplied separately to the original-asset outfit compositor.
 fn initialize_body_skin(actor: &mut IsoZombie, world: &mut ZombieWorld, world_age_days: i32) {
     let v = &mut actor.character.human_visual;
     if v.skin_texture_name.is_some() { return; }
@@ -238,7 +239,17 @@ pub struct ZombieRenderers {
     clips: Rc<AnimationClips>,
     female: Option<(ImportedSkinnedMesh, SkinningData)>,
     outfit_loader: ZombieOutfitVisualLoader,
-    actors: HashMap<usize, (String, bool, Vec<ItemVisual>, CharacterRenderer)>,
+    actors: HashMap<usize, (HumanVisual, bool, Vec<ItemVisual>, CharacterRenderer)>,
+}
+
+/// The original actor owns both ordinary worn garments and damage visuals.
+/// Body damage is not worn clothing and must not be inserted into the
+/// BodyLocationGroup mask traversal, which would conceal unrelated garments.
+fn native_render_visuals(actor:&IsoZombie)->Result<(HumanVisual,Vec<ItemVisual>),String>{
+    let human=actor.character.human_visual.clone();
+    let items=actor.sp.live_outfit.as_ref().ok_or("missing live zombie outfit")?
+        .garments.iter().map(|g|g.visual.clone()).collect();
+    Ok((human,items))
 }
 
 impl ZombieRenderers {
@@ -266,24 +277,27 @@ impl ZombieRenderers {
     pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView, format: wgpu::TextureFormat, depth: &wgpu::TextureView,
         actor: &IsoZombie, id: usize, mut view: CharacterView, depth_center: [f32;2]) -> Result<(), String> {
-        if actor.sp.died_body { return Ok(()); }
+        // The original corpse leaves the live animated population. Do not
+        // retain its old GPU equipment and skin allocation indefinitely.
+        // Corpse meshes are a separate (still unsupported) render pipeline.
+        if actor.sp.died_body { self.actors.remove(&id); return Ok(()); }
         let Some(pose) = actor.live_visual_pose() else { return Ok(()); };
         let angle = actor.live_visual_angle().ok_or("missing native zombie angle")?;
         let female = actor.character.female;
-        let name = actor.character.human_visual.skin_texture_name.as_deref().ok_or("native zombie appearance not initialized")?;
+        let (human,items)=native_render_visuals(actor)?;
+        if human.skin_texture_name.is_none(){return Err("native zombie appearance not initialized".into());}
         if female && self.female.is_none() {self.female = Some(Self::load_female(&self.root)?);}
         let source = self.clips.skinning_data().ok_or("missing native zombie skinning")?;
         let (mesh, skin) = if female {
             let (mesh, skin) = self.female.as_ref().ok_or("missing female body assets")?;
             (mesh, skin)
         } else { (self.clips.skinned_mesh().ok_or("missing native male body")?, source) };
-        let items=actor.sp.live_outfit.as_ref().ok_or("missing live zombie outfit")?.garments.iter().map(|g|g.visual.clone()).collect::<Vec<_>>();
-        if self.actors.get(&id).is_none_or(|(old, sex, old_items, _)| old != name || *sex != female || *old_items!=items) {
-            let visual=self.outfit_loader.load(female,name,&items,source)?;
+        if self.actors.get(&id).is_none_or(|(old, sex, old_items, _)| old != &human || *sex != female || *old_items!=items) {
+            let visual=self.outfit_loader.load_with_human(female,&human,&items,source)?;
             for omitted in &visual.omitted {log::warn!("zombie {id} outfit: {omitted}");}
             let mut renderer=CharacterRenderer::new(device,queue,format,mesh,&visual.rgba,visual.size)?;
             renderer.set_equipment(device,queue,format,&visual.equipment)?;
-            self.actors.insert(id,(name.to_owned(),female,items,renderer));
+            self.actors.insert(id,(human,female,items,renderer));
         }
         let palette = pose.skin_transforms(source, skin)?;
         let p = &actor.character.moving;
