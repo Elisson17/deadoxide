@@ -29,7 +29,17 @@ fn project_iso_ndc(world_pos: vec3<f32>) -> vec4<f32> {
         (world_pos.x + world_pos.y) * 32.0 - world_pos.z * 192.0,
     );
     let ndc = (iso_px - scene.cam_center) * scene.cam_scale * vec2<f32>(1.0, -1.0);
-    return vec4<f32>(ndc, 0.0, 1.0);
+    // Isometric depth matching zomboid-client/src/shader.wgsl:
+    // larger (x + y) is closer to the camera (smaller NDC depth).
+    let base_level = floor(world_pos.z + 0.02);
+    let feet_y = (world_pos.x + world_pos.y) * 32.0 - base_level * 192.0;
+    let local_z = clamp(world_pos.z - base_level, 0.0, 1.0);
+    let depth = clamp(
+        0.5 - (feet_y - scene.cam_center.y) * 0.0001 - local_z * 0.00001,
+        0.01,
+        0.98,
+    );
+    return vec4<f32>(ndc, depth, 1.0);
 }
 
 fn shade_lit(normal_in: vec3<f32>, base_rgb: vec3<f32>, flash: f32) -> vec3<f32> {

@@ -189,7 +189,13 @@ impl Gfx {
                 topology: wgpu::PrimitiveTopology::TriangleStrip,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: zomboid_render::DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -200,7 +206,11 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let chars = zomboid_render::CharacterRenderer::new(&device, format);
+        let chars = zomboid_render::CharacterRenderer::new_with_depth(
+            &device,
+            format,
+            Some(zomboid_render::DEPTH_FORMAT),
+        );
         let ui = zomboid_ui::UiRenderer::new(&device, format);
         Self {
             device,
@@ -260,10 +270,25 @@ impl Gfx {
         };
         self.queue
             .write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&u));
+        let depth_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("iso_depth"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: zomboid_render::DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let depth_view = depth_tex.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
+                label: Some("world_and_3d_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -278,7 +303,14 @@ impl Gfx {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -292,12 +324,36 @@ impl Gfx {
                 pass.set_vertex_buffer(0, self.player_buf.slice(..));
                 pass.draw(0..4, 0..markers.len() as u32);
             }
-            if let Some((snap, ui_state)) = live_overlay {
+            if let Some((snap, _)) = live_overlay {
                 self.chars
                     .draw(&self.queue, &mut pass, cam.center, cam_scale, snap);
-                self.ui
-                    .draw(&self.device, &self.queue, &mut pass, size, snap, ui_state);
             }
+        }
+        if let Some((snap, ui_state)) = live_overlay {
+            let mut ui_pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ui_overlay_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.ui.draw(
+                &self.device,
+                &self.queue,
+                &mut ui_pass,
+                size,
+                snap,
+                ui_state,
+            );
         }
         self.queue.submit([enc.finish()]);
     }

@@ -4,6 +4,7 @@ pub mod ipc;
 pub mod save_io;
 pub mod session;
 pub mod snapshot;
+pub mod world_stream;
 
 pub use commands::GameCommand;
 pub use session::{GameSession, TICK_HZ};
@@ -12,6 +13,7 @@ pub use snapshot::{
     MoodleSnapshot, PlayerSnapshot, SoundEventSnapshot, TimeSnapshot, ZombieSnapshot,
     ZombieStateKind,
 };
+pub use world_stream::{ChunkWindow, CHUNK_TILES};
 
 #[cfg(test)]
 mod tests {

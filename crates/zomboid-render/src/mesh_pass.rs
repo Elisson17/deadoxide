@@ -1064,11 +1064,23 @@ pub struct CharacterRenderer {
     assets: Option<GameCharacterAssets>,
 }
 
+/// Shared depth buffer format for isometric 2D/3D Z-sorting.
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
 impl CharacterRenderer {
-    /// Create a new 3D character/zombie renderer targeting `format` (painter-sorted triangles,
-    /// no depth attachment required so it draws directly inside the 2D isometric render pass).
+    /// Create a new 3D character/zombie renderer targeting `format`.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        Self::with_imported_mesh(device, format, None)
+        Self::with_imported_mesh_and_depth(device, format, None, None)
+    }
+
+    /// Create a new 3D character/zombie renderer with a shared `Depth32Float` buffer so 3D
+    /// characters and zombies occlude cleanly behind southern walls and trees.
+    pub fn new_with_depth(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        Self::with_imported_mesh_and_depth(device, format, None, depth_format)
     }
 
     /// Create a renderer with an optional Assimp-imported mesh override (falls back to procedural
@@ -1077,6 +1089,15 @@ impl CharacterRenderer {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         imported_mesh: Option<ImportedMesh>,
+    ) -> Self {
+        Self::with_imported_mesh_and_depth(device, format, imported_mesh, None)
+    }
+
+    fn with_imported_mesh_and_depth(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        imported_mesh: Option<ImportedMesh>,
+        depth_format: Option<wgpu::TextureFormat>,
     ) -> Self {
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("zomboid-render.scene_uniform"),
@@ -1211,7 +1232,13 @@ impl CharacterRenderer {
                 cull_mode: None,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: depth_format.map(|df| wgpu::DepthStencilState {
+                format: df,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -1250,7 +1277,13 @@ impl CharacterRenderer {
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: depth_format.map(|df| wgpu::DepthStencilState {
+                format: df,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,

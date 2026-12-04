@@ -12,7 +12,7 @@ pub use lighting::{lighting_from_climate, shade_color, LightingParams, SceneUnif
 pub use mesh_pass::{
     build_scene_vertices, build_scene_vertices_with_mesh, iso_depth, load_assimp_mesh, project_iso,
     CharacterPalette, CharacterPose, CharacterRenderer, ImportedMesh, MeshTriangle, Vertex3D,
-    MAX_VERTICES,
+    DEPTH_FORMAT, MAX_VERTICES,
 };
 pub use skinning::{
     build_model_matrix, classify_bone_name, compute_bone_matrices, BoneInfo, BoneRegion, Skeleton,
