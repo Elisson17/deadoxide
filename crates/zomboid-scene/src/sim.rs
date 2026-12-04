@@ -558,6 +558,9 @@ pub struct Zombie {
     /// The desktop IsoZombie owns this actor; the diagnostic harness must not move it.
     pub native_owned:bool,
     pub native_pushable:bool,
+    /// An evicted native population slot is not a dead body or a live actor.
+    /// Keep its index stable until outstanding combat/path references expire.
+    pub population_inactive:bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -570,7 +573,7 @@ pub struct ShoveContact {
 
 impl Zombie {
     pub fn new(x:f32,y:f32,z:i32,heading:f32)->Self {
-        Self {x,y,z,heading,pending_move:None,stagger_delay:0.0,last_shove:None,combat_health:None,combat_prone:false,combat_dead:false,combat_reacting:false,native_owned:false,native_pushable:true}
+        Self {x,y,z,heading,pending_move:None,stagger_delay:0.0,last_shove:None,combat_health:None,combat_prone:false,combat_dead:false,combat_reacting:false,native_owned:false,native_pushable:true,population_inactive:false}
     }
 
     /// zombie.ai.states.StaggerBackState.getMaxStaggerTime / enter. Only the

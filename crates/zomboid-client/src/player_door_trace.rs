@@ -470,8 +470,6 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
             w.add_item(r,i)?;Ok(i)
         }).map_err(anyhow::Error::msg)?
     };
-    let snapshot=actor.inventory_snapshot(&scene,None).map_err(anyhow::Error::msg)?;
-    let mut ui=LuaInventory::new(root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
     let lock_target=|scene:&Scene|scene.lock_targets(approach).into_iter().find(|t|t.square==p&&t.object_index==1).ok_or_else(||anyhow!("crate not reachable"));
     let labels=|ui:&mut LuaInventory|->Result<Vec<(String,[f32;2])>>{
         Ok(ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?.into_iter().filter_map(|c|match c {
@@ -508,7 +506,7 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
     };
     // Exercise the new contextual walk on the actual lock fixture.
     // Choose a reachable distant floor, not a synthetic teleport in the action.
-    {
+    let mut ui={
         let start=((-3i32)..=3).flat_map(|dx|((-3i32)..=3).map(move |dy|(approach.0+dx,approach.1+dy,0)))
             .filter(|s|s.0.abs_diff(approach.0)+s.1.abs_diff(approach.1)>=3)
             .find(|&s|scene.context_path(s,approach).is_ok()).ok_or_else(||anyhow!("no distant lock fixture approach"))?;
@@ -537,9 +535,10 @@ pub fn run_code_lock(root:&Path, fixture:&Path, output:&Path)->Result<()> {
         ensure!(lock_target(&scene)?.code==0&&distant.controller.player.inventory.items()[item].container.is_some());
         // Continue the actual installation with this same actor, rather than
         // substituting a newly spawned adjacent player for the timed action.
-        actor=distant;ui=distant_ui;
+        actor=distant;
         println!("DISTANT LOCK TRACE OK (Lua selection, cancellation, collision approach, delayed original code dialog)");
-    }
+        distant_ui
+    };
     // 000 is not a valid installation. The original dialog closes without
     // queuing an action. Cancel and sub-tile movement also leave state intact.
     open(&mut ui,&actor,&scene,"Use Combination Padlock")?;

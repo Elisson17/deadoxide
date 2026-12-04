@@ -209,7 +209,7 @@ pub fn hash_map_order_from(
         ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
     };
     let mut order = unique;
-    order.sort_by_key(|i| bucket(*i)); // stable: insertion order within a bucket
+    order.sort_by_cached_key(|i| bucket(*i)); // stable: insertion order within a bucket
     order
 }
 

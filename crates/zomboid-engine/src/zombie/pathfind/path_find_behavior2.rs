@@ -142,6 +142,24 @@ impl PathFindBehavior2 {
         }
     }
 
+    /// Main-thread half of PolygonalMap2.addRequest for the resident PMThread.
+    /// The host allocates globally unique IDs only when its bounded queue has room.
+    pub fn begin_live_request(&mut self,id:u64,mover:Mover)->Option<PathFindRequest>{
+        if !self.live_enabled || self.finder_progress!=PathFindProgress::NotYetFound || self.live_request.is_some(){return None;}
+        self.live_request=Some(id);
+        Some(PathFindRequest::init(id,mover,self.start_x,self.start_y,self.start_z,self.target_x,self.target_y,self.target_z))
+    }
+
+    pub fn live_request_id(&self)->Option<u64>{self.live_request}
+
+    pub fn wants_live_request(&self)->bool{
+        self.live_enabled && self.finder_progress==PathFindProgress::NotYetFound && self.live_request.is_none()
+    }
+
+    /// Retire cancelled IDs after the host has reconciled the current ID for
+    /// every actor. The synchronous oracle still drains them through its map.
+    pub fn clear_live_cancellations(&mut self){self.live_cancelled.clear();}
+
     /// Accept only the still-current request, never an earlier target's path.
     /// The bounded follower admits ordinary same-level, non-crawl path nodes.
     pub fn accept_live_result(&mut self, result:&PathFindRequest)->bool {

@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone,Debug)]
 struct SavedEntry {
+    // Identity is required by the original geometry differential tests;
+    // runtime obstruction queries only consume position and polygons.
+    #[cfg(test)]
     id:i32,
     current:(i32,i32,i32),
     polygons:SavedVehiclePolygons,
@@ -49,7 +52,7 @@ impl VehicleObstruction {
                 // VehiclesDB2 loadChunk uses DB x/y for the current square
                 // (at level zero), while polygon coordinates use saved moving x/y/z.
                 let current=(wx*8+(row.x-(wx*8) as f32) as i32,wy*8+(row.y-(wy*8) as f32) as i32,0);
-                Ok(SavedEntry{id:row.id,current,polygons})
+                Ok(SavedEntry{#[cfg(test)] id:row.id,current,polygons})
                 })();
                 match entry{
                     Ok(e)=>entries.push(e),

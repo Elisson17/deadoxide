@@ -252,6 +252,11 @@ impl ZombieOutfits {
             world_age_days: 0.0,
         })
     }
+    /// PersistentOutfits.getOutfitNames: exactly the table used for descriptor IDs.
+    pub fn population_outfit_names(&self) -> &[String] {
+        &self.persistent.outfit_names
+    }
+
     pub fn set_world_age_days(&mut self, days: f32) {
         self.world_age_days = days;
     }

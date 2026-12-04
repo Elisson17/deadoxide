@@ -124,7 +124,7 @@ impl IsoZombie {
             self.sp.hit_reaction = String::new();
         }
         self.set_eat_body_target(&mut world.rand, None, false);
-        // setSitAgainstWall(false): no state any ported code reads
+        self.sp.sit_against_wall = false;
     }
 
     /// zombie.ai.states.ZombieFallDownState.exit
@@ -146,7 +146,7 @@ impl IsoZombie {
         self.sp.knocked_down = false;
         self.sp.hit_reaction = String::new();
         self.set_eat_body_target(&mut world.rand, None, false);
-        // setSitAgainstWall(false)
+        self.sp.sit_against_wall = false;
         if !self.sp.become_crawler {
             // "Tutorial" game mode is not the mode: startReanimateTimer
             start_reanimate_timer(self, &mut world.rand);
@@ -195,7 +195,7 @@ impl IsoZombie {
     pub(crate) fn get_up_enter(&mut self) -> Result<(), String> {
         let previous = self.sp.previous_state;
         match previous {
-            Some(ZombieState::OnGround) | Some(ZombieState::FallDown) | None => {}
+            Some(ZombieState::OnGround | ZombieState::FallDown | ZombieState::Sitting) | None => {}
             Some(other) => {
                 return Err(format!(
                     "ZombieGetUpState: getting up from {} is not ported",
@@ -213,7 +213,7 @@ impl IsoZombie {
         // setCollidable(true)
         self.sp.plain.clear_variable("SprinterTripped");
         self.sp.plain.clear_variable("ShouldStandUp");
-        // `isNullOrEmpty(getHitReaction())`: setSitAgainstWall(false)
+        if self.sp.hit_reaction.is_empty(){self.sp.sit_against_wall = false;}
         self.sp.knocked_down = false;
         self.allow_repath_delay = 0.0;
         // PREV_STATE PathFind / WalkToward: refused on entry

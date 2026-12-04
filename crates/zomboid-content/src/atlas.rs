@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc,Mutex,Condvar};
 
 /// Decoded RGBA page residency, not compressed file size or atlas storage.
 pub const DEFAULT_PAGE_CACHE_BUDGET: usize = 128 * 1024 * 1024;
@@ -109,16 +109,87 @@ impl PageCache {
             return Ok(entry.page.clone());
         }
         self.stats.misses += 1;
+        let page = Arc::new(decode_file_page(key)?);
+        self.stats.decoded_bytes += page.rgba.len() as u64;
+        self.insert(key.clone(), page.clone());
+        Ok(page)
+    }
+}
+
+fn decode_file_page(key:&PageKey)->Result<DecodedPage,String>{
         let (path, start, end) = key;
         let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         file.seek(SeekFrom::Start(*start as u64)).map_err(|e| format!("{}: {e}", path.display()))?;
         let len = end.checked_sub(*start).ok_or("invalid PNG page range")?;
         let mut png = vec![0; len];
         file.read_exact(&mut png).map_err(|e| format!("{}: {e}", path.display()))?;
-        let page = Arc::new(DecodedPage::decode(&png)?);
-        self.stats.decoded_bytes += page.rgba.len() as u64;
-        self.insert(key.clone(), page.clone());
+        DecodedPage::decode(&png)
+}
+
+/// One explicitly shared cache per live asset session. Only immutable,
+/// straight RGBA pixels are shared: GPU mipmaps never mutate this storage.
+/// A per-key reservation avoids duplicate concurrent PNG decoding without
+/// serializing reads of different pages. No process-global asset cache.
+#[derive(Clone)]
+pub struct SharedDecodedPages {
+    state: Arc<(Mutex<SharedPageState>,Condvar)>,
+}
+struct SharedPageState {
+    cache: PageCache,
+    decoding: HashSet<PageKey>,
+}
+struct DecodeReservation<'a>{
+    owner:&'a SharedDecodedPages,
+    key:PageKey,
+}
+impl Drop for DecodeReservation<'_>{
+    fn drop(&mut self){
+        let (lock,ready)=&*self.owner.state;
+        let mut state=lock.lock().unwrap_or_else(|e|e.into_inner());
+        state.decoding.remove(&self.key);
+        ready.notify_all();
+    }
+}
+impl SharedDecodedPages {
+    pub fn new(budget:usize)->Self{
+        Self{state:Arc::new((Mutex::new(SharedPageState{cache:PageCache::new(budget),decoding:HashSet::new()}),Condvar::new()))}
+    }
+    fn get_or_decode_with(&self,key:&PageKey,decode:impl FnOnce()->Result<DecodedPage,String>)->Result<Arc<DecodedPage>,String>{
+        let (lock,ready)=&*self.state;
+        let mut state=lock.lock().map_err(|_|"shared page cache poisoned")?;
+        loop{
+            state.cache.clock+=1;
+            let clock=state.cache.clock;
+            if let Some(entry)=state.cache.entries.get_mut(key){
+                entry.touched=clock;
+                let page=entry.page.clone();
+                state.cache.stats.hits+=1;
+                return Ok(page);
+            }
+            if state.decoding.insert(key.clone()){
+                state.cache.stats.misses+=1;
+                break;
+            }
+            state=ready.wait(state).map_err(|_|"shared page cache poisoned")?;
+        }
+        drop(state);
+        let _reservation=DecodeReservation{owner:self,key:key.clone()};
+        let page=Arc::new(decode()?);
+        {
+            let mut state=lock.lock().map_err(|_|"shared page cache poisoned")?;
+            state.cache.stats.decoded_bytes+=page.rgba.len() as u64;
+            state.cache.insert(key.clone(),page.clone());
+        }
         Ok(page)
+    }
+    fn get_or_decode(&self,key:&PageKey)->Result<Arc<DecodedPage>,String>{
+        self.get_or_decode_with(key,||decode_file_page(key))
+    }
+    pub fn stats(&self)->PageCacheStats{
+        self.state.0.lock().unwrap_or_else(|e|e.into_inner()).cache.stats
+    }
+    fn set_budget(&self,budget:usize){
+        self.state.0.lock().unwrap_or_else(|e|e.into_inner()).cache.set_budget(budget);
     }
 }
 
@@ -263,17 +334,22 @@ pub struct SourcePage {
 pub struct PackPageCatalog {
     sprites: HashMap<String, PackSprite>,
     pages: HashMap<PageId, PackPageInfo>,
+    shared: Option<SharedDecodedPages>,
 }
 
 impl PackPageCatalog {
     pub fn open(root: &Path) -> Result<Self,String> {
+        Self::open_with_cache(root,None)
+    }
+
+    pub fn open_with_cache(root:&Path,shared:Option<SharedDecodedPages>)->Result<Self,String>{
         let dir = root.join("media/texturepacks");
         let mut files = std::fs::read_dir(&dir).map_err(|e|format!("{}: {e}",dir.display()))?
             .filter_map(|e|e.ok().map(|e|e.path()))
             .filter(|p|p.extension().and_then(|e|e.to_str())==Some("pack"))
             .collect::<Vec<_>>();
         files.sort_by_key(|p|pack_order(&p.file_name().unwrap_or_default().to_string_lossy()));
-        let mut out = Self {sprites:HashMap::new(),pages:HashMap::new()};
+        let mut out = Self {sprites:HashMap::new(),pages:HashMap::new(),shared};
         for path in files {
             let bytes=std::fs::read(&path).map_err(|e|format!("{}: {e}",path.display()))?;
             out.index_pack(&path,&bytes)?;
@@ -312,11 +388,14 @@ impl PackPageCatalog {
     /// determines file range and verifies the decoded extent.
     pub fn decode(&self,id:&PageId)->Result<SourcePage,String>{
         let info=self.page(id).ok_or("unknown source texture page")?;
-        let mut file=std::fs::File::open(id.pack.as_ref()).map_err(|e|format!("{}: {e}",id.pack.display()))?;
-        file.seek(SeekFrom::Start(id.start as u64)).map_err(|e|e.to_string())?;
-        let mut png=vec![0;id.end.checked_sub(id.start).ok_or("invalid source page range")?];
-        file.read_exact(&mut png).map_err(|e|e.to_string())?;
-        let (rgba,width,height)=decode_png(&png)?;
+        let key=(id.pack.as_ref().clone(),id.start,id.end);
+        let DecodedPage{rgba,width,height}=if let Some(cache)=&self.shared{
+            let page=cache.get_or_decode(&key)?;
+            match Arc::try_unwrap(page){
+                Ok(page)=>page,
+                Err(page)=>DecodedPage{rgba:page.rgba.clone(),width:page.width,height:page.height},
+            }
+        }else{decode_file_page(&key)?};
         if (width,height)!=(info.width,info.height)||rgba.len()!=rgba_bytes(width,height)? {
             return Err(format!("source page extent changed: {}",info.name));
         }
@@ -331,7 +410,7 @@ pub fn build_atlas_from(
     atlas_width: u32,
     max_height: u32,
 ) -> Result<Atlas, String> {
-    build_atlas_indexed(packs, wanted, atlas_width, max_height, None).map(|(atlas, _)| atlas)
+    build_atlas_indexed(packs, wanted, atlas_width, max_height, None,None).map(|(atlas, _)| atlas)
 }
 
 /// Build the initial atlas and index every available pack in the same pass.
@@ -344,8 +423,15 @@ pub fn build_atlas_and_catalog_from(
     max_height: u32,
     pack_dir: &Path,
 ) -> Result<(Atlas, TextureCatalog), String> {
-    let (atlas, catalog) = build_atlas_indexed(
-        packs, wanted, atlas_width, max_height, Some(pack_dir))?;
+    build_atlas_and_catalog_from_shared(packs,wanted,atlas_width,max_height,pack_dir,None)
+}
+
+pub fn build_atlas_and_catalog_from_shared(
+    packs:&mut dyn Iterator<Item=Result<(String,Vec<u8>),String>>,
+    wanted:&HashSet<String>,atlas_width:u32,max_height:u32,pack_dir:&Path,
+    shared:Option<SharedDecodedPages>,
+)->Result<(Atlas,TextureCatalog),String>{
+    let (atlas,catalog)=build_atlas_indexed(packs,wanted,atlas_width,max_height,Some(pack_dir),shared)?;
     Ok((atlas, catalog.ok_or_else(|| "streaming texture index unavailable".to_owned())?))
 }
 
@@ -355,6 +441,7 @@ fn build_atlas_indexed(
     atlas_width: u32,
     max_height: u32,
     pack_dir: Option<&Path>,
+    shared: Option<SharedDecodedPages>,
 ) -> Result<(Atlas, Option<TextureCatalog>), String> {
     let mut catalogue = HashMap::new();
     let mut found = HashSet::new();
@@ -382,12 +469,15 @@ fn build_atlas_indexed(
             if hits.is_empty() {
                 continue;
             }
-            let page = Arc::new(DecodedPage::decode(&b[pg.png.clone()])?);
+            let page = if let (Some(cache),Some(dir))=(&shared,pack_dir){
+                cache.get_or_decode_with(&(dir.join(&name),pg.png.start,pg.png.end),
+                    ||DecodedPage::decode(&b[pg.png.clone()]))?
+            }else{Arc::new(DecodedPage::decode(&b[pg.png.clone()])?)};
             for e in hits {
                 let pixels = page.crop(&e)?;
                 sel.push((e.name.clone(), pixels, e));
             }
-            if let Some(dir) = pack_dir {
+            if let Some(dir) = pack_dir.filter(|_|shared.is_none()) {
                 cache.insert((dir.join(&name), pg.png.start, pg.png.end), page);
             }
         }
@@ -484,7 +574,7 @@ fn build_atlas_indexed(
         sprites,
         append_cursor: (x, y, row_h, layer),
     };
-    Ok((atlas, pack_dir.map(|_| TextureCatalog { entries: catalogue, cache })))
+    Ok((atlas, pack_dir.map(|_| TextureCatalog { entries: catalogue, cache,shared })))
 }
 
 /// One new region of a streamed atlas. The Java TexturePack system resolves
@@ -517,6 +607,7 @@ pub struct StreamAlpha {
 }
 
 impl StreamAlpha {
+    pub fn allocated_bytes(&self)->usize{self.layers.iter().map(|v|v.capacity()*8).sum()}
     pub fn hit(&self, atlas: &Atlas, layer: u32, x: u32, y: u32) -> bool {
         if layer >= atlas.layers || x >= atlas.width || y >= atlas.height {
             return false;
@@ -658,6 +749,7 @@ struct CatalogEntry {
 pub struct TextureCatalog {
     entries: HashMap<String, CatalogEntry>,
     cache: PageCache,
+    shared: Option<SharedDecodedPages>,
 }
 
 impl TextureCatalog {
@@ -681,18 +773,20 @@ impl TextureCatalog {
                 }
             }
         }
-        Ok(Self { entries, cache: PageCache::new(DEFAULT_PAGE_CACHE_BUDGET) })
+        Ok(Self { entries, cache: PageCache::new(DEFAULT_PAGE_CACHE_BUDGET),shared:None })
     }
 
     /// Set the resident decoded RGBA budget (zero disables caching).
     /// A single oversized page is decoded transiently and not retained.
     pub fn set_page_cache_budget(&mut self, bytes: usize) {
-        self.cache.set_budget(bytes);
+        if let Some(shared)=&self.shared{shared.set_budget(bytes);}else{self.cache.set_budget(bytes);}
     }
 
     pub fn page_cache_stats(&self) -> PageCacheStats {
-        self.cache.stats
+        self.shared.as_ref().map_or(self.cache.stats,SharedDecodedPages::stats)
     }
+
+    pub fn shared_cache(&self)->Option<SharedDecodedPages>{self.shared.clone()}
 
     /// The directory is complete and immutable: an absent name is already
     /// a cached negative lookup, with no disk access or extra growing set.
@@ -748,7 +842,8 @@ impl TextureCatalog {
                 row_h = row_h.max(h + 1);
         }
         for (key, sprites) in pages {
-            let page = self.cache.get_or_decode(&key)?;
+            let page = if let Some(cache)=&self.shared{cache.get_or_decode(&key)?}
+                else{self.cache.get_or_decode(&key)?};
             for (sprite, tile) in sprites {
                 delta.patches.push(AtlasPatch {
                     layer: sprite.layer, x: sprite.ax, y: sprite.ay,
@@ -835,6 +930,41 @@ mod streaming_atlas_tests {
         (PathBuf::from(name), 0, 1)
     }
 
+    #[test]
+    fn shared_cache_coalesces_concurrent_decodes_and_releases_failed_keys() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = SharedDecodedPages::new(64);
+        let count = AtomicUsize::new(0);
+        let barrier = std::sync::Barrier::new(2);
+        let a = key("a");
+        std::thread::scope(|scope| {
+            let load = || {
+                barrier.wait();
+                cache.get_or_decode_with(&a, || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    Ok(DecodedPage { rgba: vec![42; 64], width: 4, height: 4 })
+                }).unwrap()
+            };
+            let first = scope.spawn(load);
+            let second = scope.spawn(load);
+            assert!(Arc::ptr_eq(&first.join().unwrap(), &second.join().unwrap()));
+        });
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        assert_eq!(cache.stats().hits, 1);
+        assert_eq!(cache.stats().misses, 1);
+        let b = key("b");
+        assert!(cache.get_or_decode_with(&b, || Err("bad PNG".into())).is_err());
+        let decoded = cache.get_or_decode_with(&b, || Ok(DecodedPage {
+            rgba: vec![7; 64], width: 4, height: 4,
+        })).unwrap();
+        assert_eq!(decoded.rgba[0], 7);
+        assert_eq!(cache.stats().resident_bytes, 64);
+        assert_eq!(cache.stats().evictions, 1);
+        cache.set_budget(0);
+        assert_eq!(cache.stats().resident_bytes, 0);
+    }
+
     fn tile(name: &str, x: i32, y: i32, w: i32, h: i32) -> SubTexture {
         SubTexture { name: name.into(), x, y, w, h, off_x: 0, off_y: 0, orig_w: w, orig_h: h }
     }
@@ -869,7 +999,7 @@ mod streaming_atlas_tests {
 
     #[test]
     fn append_batches_by_global_height_and_reuses_decoded_pages() -> Result<(), String> {
-        let mut catalog = TextureCatalog { entries: HashMap::new(), cache: PageCache::new(128) };
+        let mut catalog = TextureCatalog { entries: HashMap::new(), cache: PageCache::new(128),shared:None };
         for (name, path, w, h) in [
             ("short", "a", 2, 1), ("tall", "b", 2, 4),
             ("tall2", "a", 2, 4), ("later", "b", 1, 2),

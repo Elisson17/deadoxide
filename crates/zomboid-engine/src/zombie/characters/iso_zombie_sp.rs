@@ -63,13 +63,98 @@ pub struct PlayerStandIn {
     pub dead: Rc<std::cell::Cell<bool>>,
 }
 
+/// Preserve the source order in the snapshot, plus O(1) membership.
+#[derive(Clone,Debug,Default)]
+pub struct LoadedChunks {
+    ordered:Rc<[(i32,i32)]>,
+    membership:Rc<std::collections::HashSet<(i32,i32)>>,
+}
+impl FromIterator<(i32,i32)> for LoadedChunks {
+    fn from_iter<T:IntoIterator<Item=(i32,i32)>>(iter:T)->Self{
+        let ordered:Rc<[(i32,i32)]>=iter.into_iter().collect();
+        let membership=Rc::new(ordered.iter().copied().collect());
+        Self{ordered,membership}
+    }
+}
+impl LoadedChunks{
+    pub fn iter(&self)->impl Iterator<Item=&(i32,i32)>{self.ordered.iter()}
+    pub fn contains(&self,p:&(i32,i32))->bool{self.membership.contains(p)}
+}
+/// Tick snapshot for exact local crowd counts. For small crowds the linear
+/// scan is cheaper; large crowds are indexed once, with the original distance
+/// predicate still applied to every candidate (including the actor itself).
+#[derive(Clone,Debug,Default)]
+pub struct CrowdPositions{
+    positions:Rc<[(f32,f32)]>,
+    buckets:Option<Rc<std::collections::HashMap<(i32,i32),Vec<usize>>>>,
+}
+impl FromIterator<(f32,f32)> for CrowdPositions{
+    fn from_iter<T:IntoIterator<Item=(f32,f32)>>(iter:T)->Self{
+        let positions:Rc<[(f32,f32)]>=iter.into_iter().collect();
+        let buckets=(positions.len()>=64).then(||{
+            let mut b=std::collections::HashMap::<_,Vec<usize>>::new();
+            for (i,&(x,y)) in positions.iter().enumerate(){
+                if x.is_finite()&&y.is_finite(){b.entry((x.floor() as i32,y.floor() as i32)).or_default().push(i);}
+            }
+            Rc::new(b)
+        });
+        Self{positions,buckets}
+    }
+}
+impl From<Vec<(f32,f32)>> for CrowdPositions{
+    fn from(value:Vec<(f32,f32)>)->Self{value.into_iter().collect()}
+}
+impl CrowdPositions{
+    pub fn count_near(&self,x:f32,y:f32)->i32{
+        let near=|(px,py):(f32,f32)|{
+            let (dx,dy)=(f64::from(px-x),f64::from(py-y));
+            ((dx*dx+dy*dy).sqrt() as f32)<1.5
+        };
+        if !x.is_finite()||!y.is_finite(){return 0;}
+        if let Some(b)=&self.buckets{
+            let (cx,cy)=(x.floor() as i32,y.floor() as i32);
+            let mut count=0;
+            for bx in cx.saturating_sub(2)..=cx.saturating_add(2){
+                for by in cy.saturating_sub(2)..=cy.saturating_add(2){
+                    if let Some(ids)=b.get(&(bx,by)){
+                        count+=ids.iter().filter(|&&i|near(self.positions[i])).count();
+                    }
+                }
+            }
+            count as i32
+        }else{self.positions.iter().copied().filter(|&p|near(p)).count() as i32}
+    }
+}
+#[cfg(test)]
+mod snapshot_perf_tests{
+    use super::*;
+    #[test]
+    fn chunk_membership_and_order_share_snapshots(){
+        let chunks:LoadedChunks=[(7,1),(-1,4),(2,3)].into_iter().collect();
+        let copy=chunks.clone();
+        assert!(Rc::ptr_eq(&chunks.ordered,&copy.ordered));
+        assert!(Rc::ptr_eq(&chunks.membership,&copy.membership));
+        assert_eq!(copy.iter().copied().collect::<Vec<_>>(),vec![(7,1),(-1,4),(2,3)]);
+        assert!(copy.contains(&(-1,4)));assert!(!copy.contains(&(0,4)));
+    }
+    #[test]
+    fn indexed_crowd_matches_exact_native_distance(){
+        let points:Vec<_>=(-12..12).flat_map(|x|(-12..12).map(move|y|(x as f32*0.31,y as f32*0.27))).chain([(0.,0.),(1.5,0.),(f32::NAN,0.)]).collect();
+        let crowd:CrowdPositions=points.iter().copied().collect();
+        let linear=CrowdPositions{positions:points.into(),buckets:None};
+        assert!(crowd.buckets.is_some());
+        assert!(Rc::ptr_eq(&crowd.positions,&crowd.clone().positions));
+        for x in -15..15{for y in -15..15{let (x,y)=(x as f32*0.19,y as f32*0.21);assert_eq!(crowd.count_near(x,y),linear.count_near(x,y));}}
+    }
+}
+
 /// The single-player world a zombie lives in: the one player, the chunks of its `IsoChunkMap` (chunk coordinates,
 /// `x / 8`, `y / 8`) and the tile property aliases the squares' floor and slope tests need.
 #[derive(Clone, Debug)]
 pub struct SinglePlayerWorld {
     pub player: PlayerStandIn,
     /// the corpses a zombie may eat
-    pub bodies: Vec<super::iso_zombie_eat::EatableBody>,
+    pub bodies: Rc<[super::iso_zombie_eat::EatableBody]>,
     /// whether the player could see the squares (`isCouldSee`): the lighting a headless run never computes, so false
     /// unless a scenario forces it
     pub could_see: bool,
@@ -79,7 +164,7 @@ pub struct SinglePlayerWorld {
     pub damage_assets: Rc<std::collections::HashMap<String, super::iso_zombie_hit::DamageAsset>>,
     /// `SandboxOptions.instance.clothingDegradation.getValue()` (1..4): the intensity draws of `addBlood`
     pub clothing_degradation: i32,
-    pub loaded_chunks: Vec<(i32, i32)>,
+    pub loaded_chunks: LoadedChunks,
     pub alias: Rc<TilePropertyAliasMap>,
     /// the loaded tile sprites (`IsoObject.isBush` reads the sprite's tileset name and properties)
     pub sprites: Rc<IsoSpriteManager>,
@@ -91,7 +176,7 @@ pub struct SinglePlayerWorld {
     /// `SandboxOptions.instance.bloodLevel.getValue()` (1..5, default 3): the blood and giblets of a kill
     pub blood_level: i32,
     /// The corpses `IsoDeadBody(died)` made, in order (the original puts them on the square's static moving objects)
-    pub corpses: Vec<super::iso_zombie_kill::Corpse>,
+    pub corpses: Rc<Vec<super::iso_zombie_kill::Corpse>>,
     /// the thumped doors and windows, and the changes the squares are to take after the tick
     pub thump: super::iso_zombie_thump::SharedThumpWorld,
     /// `SandboxOptions.instance.lore.thumpNoChasing` and `triggerHouseAlarm`
@@ -103,7 +188,7 @@ pub struct SinglePlayerWorld {
     /// every tile name `media/lua/server/Items/BentFences.lua` names (`None`: not read, every fence counts as bendable)
     pub bent_fence_tiles: Option<Rc<std::collections::HashSet<String>>>,
     /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
-    pub crowd: Vec<(f32, f32)>,
+    pub crowd: CrowdPositions,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
@@ -1433,6 +1518,8 @@ impl IsoZombie {
             Some(ZombieState::ClimbWindow) => self.climb_window_execute(world, rd),
             // BumpedState.execute only blocks a player's movement
             Some(ZombieState::Bumped) => Ok(()),
+            // ZombieSittingState.execute only repositions network clients.
+            Some(ZombieState::Sitting) => Ok(()),
         }
     }
 
@@ -1473,6 +1560,12 @@ impl IsoZombie {
             ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
             ZombieState::Bumped => self.bumped_enter(),
             ZombieState::EatBody => self.eat_body_enter(world),
+            ZombieState::Sitting => {
+                self.sp.sit_against_wall = true;
+                self.on_floor = true;
+                self.sp.knocked_down = false;
+                Ok(())
+            }
             ZombieState::Reanimate => {
                 // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
                 self.sp_clear_variable("ReanimateAnim")
@@ -1489,7 +1582,7 @@ impl IsoZombie {
                 self.eat_body_exit();
                 Ok(())
             }
-            ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
+            ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget | ZombieState::Sitting => Ok(()),
             ZombieState::TurnAlerted => self.turn_alerted_exit(rd),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
             ZombieState::Thump => {
@@ -1576,6 +1669,10 @@ impl IsoZombie {
         if let Err(e) = self.moving_postupdate(world, rd) {
             self.anim = Some(anim);
             return Err(e);
+        }
+        if self.sp.population_virtualization_pending {
+            self.anim = Some(anim);
+            return Ok(());
         }
         // the events the movement reported (a collision starting a climb), now that the action context is at hand
         for e in std::mem::take(&mut self.sp.climb.pending_events) {
@@ -1711,7 +1808,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.pathToLocation(int, int, int): the behaviour's goal is the square, then `pathToAux`.
-    pub(crate) fn path_to_location(
+    pub fn path_to_location(
         &mut self,
         x: i32,
         y: i32,
@@ -1935,6 +2032,7 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                 (_, "isalmostup") => {
                     self.z.on_floor = false;
                     self.z.sp.knocked_down = false;
+                    self.z.sp.sit_against_wall = false;
                 }
                 _ => {
                     return Err(format!(

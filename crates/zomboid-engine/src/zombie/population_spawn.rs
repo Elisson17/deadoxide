@@ -241,16 +241,35 @@ pub fn spawn_room<R: JavaRandom, T>(
     f: RoomSpawnFacts,
     rand: &mut RandAbstract<R>,
     square: impl Fn([i32; 3]) -> Option<SpawnSquare>,
-    mut create: impl FnMut(&mut RandAbstract<R>, [i32; 3], IsoDirections) -> Result<Option<T>, String>,
+    create: impl FnMut(&mut RandAbstract<R>, [i32; 3], IsoDirections) -> Result<Option<T>, String>,
 ) -> Result<Vec<RoomSpawned<T>>, String> {
+    let mut result = Vec::new();
+    spawn_room_into(room, count, chunk, f, rand, square, create, &mut result)?;
+    Ok(result)
+}
+
+/// VirtualZombieManager.addZombiesToMap/addIndoorZombiesToChunk: append each
+/// successfully constructed actor before advancing to the next choice. The
+/// live host retains these actors even if a later constructor reports an
+/// unsupported operation; no additional RNG draws are made after that error.
+pub fn spawn_room_into<R: JavaRandom, T>(
+    room: &RoomDef,
+    count: i32,
+    chunk: Option<[i32; 2]>,
+    f: RoomSpawnFacts,
+    rand: &mut RandAbstract<R>,
+    square: impl Fn([i32; 3]) -> Option<SpawnSquare>,
+    mut create: impl FnMut(&mut RandAbstract<R>, [i32; 3], IsoDirections) -> Result<Option<T>, String>,
+    result: &mut Vec<RoomSpawned<T>>,
+) -> Result<(), String> {
     if f.zombies_disabled || f.client || count <= 0 || chunk.is_none() && f.tutorial {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut count = chunk.map_or(count, |c| {
         (count as f32 * chunk_area_fraction(room, c)).ceil() as i32
     });
     if count <= 0 {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut choices = Vec::new();
     let mut best = Vec::new();
@@ -278,7 +297,6 @@ pub fn spawn_room<R: JavaRandom, T>(
     // The full-building branch adds each unseen square twice, after count cap.
     choices.extend_from_slice(&best);
     choices.extend_from_slice(&best);
-    let mut result = Vec::new();
     for _ in 0..count {
         if choices.is_empty() {
             break;
@@ -309,7 +327,7 @@ pub fn spawn_room<R: JavaRandom, T>(
             direction,
         });
     }
-    Ok(result)
+    Ok(())
 }
 
 /// Exact Java JNI add-zombie record, NOT the native on-disk zpop format.
@@ -578,6 +596,40 @@ mod tests {
         assert_eq!(result[0].actor, 9);
         assert_eq!(result[1].square, [0, 0, 0]);
         assert_eq!(result[1].position, [0.3, 0.4, 0.0]);
+        assert!(rand.rand.0.is_empty());
+    }
+    #[test]
+    fn live_room_keeps_first_actor_if_second_constructor_fails() {
+        let r = room(2, 1);
+        let mut rand = rng(&[(8, 0), (2, 0), (6, 0), (6, 0), (8, 1), (1, 0)]);
+        let mut out = Vec::new();
+        let result = spawn_room_into(
+            &r,
+            2,
+            None,
+            facts(),
+            &mut rand,
+            |[x, y, _]| {
+                (y == 0 && (0..2).contains(&x)).then_some(SpawnSquare {
+                    free: true,
+                    seen: true,
+                    water: false,
+                    adjacent: [None; 4],
+                })
+            },
+            |_, p, _| {
+                if p[0] == 0 {
+                    Ok(Some(17))
+                } else {
+                    Err("constructor not implemented".into())
+                }
+            },
+            &mut out,
+        );
+        assert_eq!(result.unwrap_err(), "constructor not implemented");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].actor, 17);
+        assert_eq!(out[0].square, [0, 0, 0]);
         assert!(rand.rand.0.is_empty());
     }
     #[test]

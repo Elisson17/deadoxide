@@ -28,12 +28,8 @@ pub enum InventoryColumn { Player, Other }
 
 #[derive(Clone, Debug)]
 pub struct InventoryRow {
-    pub handle: ItemId,
-    pub id: i32,
-    pub full_type: String,
     pub name: String,
     pub favorite: bool,
-    pub condition: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -268,10 +264,6 @@ impl DesktopInventory {
         let mut roots = self.accessible_handles();
         roots.push(player.inventory.root);
         self.reachable_handles(player, roots)
-    }
-
-    pub fn external_handle(&self) -> Option<ContainerId> {
-        self.visible.get(self.other_index).map(|v| v.handle)
     }
 
     /// Read-only projection for Java/Lua-facing InventoryItem and ItemContainer
@@ -685,8 +677,7 @@ impl DesktopInventory {
             player.inventory.containers().get(c).into_iter().flat_map(|c| &c.items)
                 .filter_map(|&handle| {
                     let it = player.inventory.items().get(handle)?;
-                    Some(InventoryRow { handle, id: it.id, full_type: it.full_type.clone(),
-                        name: it.name.clone(), favorite: it.favorite, condition: it.condition })
+                    Some(InventoryRow { name: it.name.clone(), favorite: it.favorite })
                 }).collect::<Vec<_>>()
         };
         let other = self.visible.get(self.other_index);

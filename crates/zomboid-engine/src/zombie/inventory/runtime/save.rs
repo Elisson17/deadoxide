@@ -16,7 +16,6 @@ use crate::java_nio::{
 };
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::immutable_color::ImmutableColor;
-use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::inventory::item_picker_roll::unported;
 
 impl World<'_> {

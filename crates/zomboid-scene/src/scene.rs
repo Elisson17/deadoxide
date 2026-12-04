@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 use std::path::Path;
-use zomboid_content::atlas::{build_atlas_from, build_atlas_and_catalog_from, pack_order, Atlas, AtlasDelta, AtlasPatch, StreamAlpha, TextureCatalog};
+use zomboid_content::atlas::{build_atlas_from, build_atlas_and_catalog_from_shared, SharedDecodedPages, pack_order, Atlas, AtlasDelta, AtlasPatch, StreamAlpha, TextureCatalog};
 #[cfg(test)]
 use zomboid_content::tiledefs::TileDefs;
 use zomboid_engine::java;
@@ -46,6 +46,7 @@ mod vehicle_obstruction;
 pub mod locks;
 pub mod metal_barricade;
 pub mod population;
+pub mod population_geometry;
 mod context_path;
 mod native_export;
 mod native_transaction;
@@ -438,6 +439,21 @@ pub fn load_streaming(
     root: &Path, save: Option<&Path>, player_x: f32, player_y: f32,
     radius: i32, persist_worldgen: bool,
 ) -> Result<Scene> {
+    load_streaming_with_cache(root,save,player_x,player_y,radius,persist_worldgen,None)
+}
+
+pub fn load_streaming_with_cache(
+    root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,persist_worldgen:bool,
+    shared:Option<SharedDecodedPages>,
+)->Result<Scene>{
+    load_streaming_with_metadata(root,save,player_x,player_y,radius,persist_worldgen,shared,None)
+}
+
+pub fn load_streaming_with_metadata(
+    root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,persist_worldgen:bool,
+    shared:Option<SharedDecodedPages>,
+    metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+)->Result<Scene>{
     if cfg!(target_arch = "wasm32") {
         return Err(anyhow!("native streaming requires disk-backed WorldGen (not wasm32)"));
     }
@@ -446,7 +462,7 @@ pub fn load_streaming(
     }
     let window = ChunkWindow::for_player(player_x, player_y, radius).map_err(|e| anyhow!(e))?;
     let (x0, y0, x1, y1) = window.cells();
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window))
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata)
 }
 
 /// Like `load_region`, but as the game opens a save: chunks that the save's `map/<wx>/<wy>.bin` holds are read from it
@@ -462,7 +478,7 @@ pub fn load_region_from_save(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None,None,None)
 }
 
 /// Generate, save and load a region from an existing native save directory.
@@ -478,7 +494,7 @@ pub fn load_region_from_save_persist(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None)
+    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None,None,None)
 }
 
 fn load_region_from_save_internal(
@@ -490,6 +506,8 @@ fn load_region_from_save_internal(
     y1: i32,
     persist_worldgen: bool,
     stream_window: Option<ChunkWindow>,
+    shared:Option<SharedDecodedPages>,
+    metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
 ) -> Result<Scene> {
     let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
     if persist_worldgen && save.is_none() {
@@ -532,6 +550,13 @@ fn load_region_from_save_internal(
         &mut rand,
     )
     .map_err(|e| anyhow!(e))?;
+    if let Some(metadata) = &metadata {
+        world.share_metadata(metadata);
+        let stats = metadata.stats();
+        log::info!("shared world metadata: headers={} header_payload_bytes={} tile_definition_payload_bytes={} header_mismatches={} tile_definition_mismatches={}",
+            stats.shared_header_count, stats.shared_header_bytes, stats.shared_tile_definitions_bytes,
+            stats.header_mismatches, stats.tile_definition_mismatches);
+    }
     if let Some(bytes)=saved_basements{
         use zomboid_engine::zombie::{basements::Basements,iso::iso_meta_grid::IsoMetaGrid};
         let media=root.join("media");
@@ -635,7 +660,7 @@ fn load_region_from_save_internal(
                         None => {
                             generated_chunks.insert((wx, wy));
                             let mut errors = Vec::new();
-                            let ch = match worldgen.as_mut() {
+                            let mut ch = match worldgen.as_mut() {
                                 Some(runtime) => runtime.load_brand_new(
                                     wx, wy, &mut ctx,
                                     WorldGenCell { world_x: 0, world_y: 0 },
@@ -652,6 +677,7 @@ fn load_region_from_save_internal(
                             for e in errors {
                                 log::warn!("chunk {wx},{wy}: {e}");
                             }
+                            ch.population_new = true;
                             ch
                         }
                     };
@@ -768,8 +794,8 @@ fn load_region_from_save_internal(
             .map_err(|e| e.to_string())
     });
     let (mut atlas, texture_catalog) = if stream_window.is_some() {
-        let (atlas, catalogue) = build_atlas_and_catalog_from(
-            &mut packs, &wanted, 8192, 8192, &pack_dir).map_err(|e| anyhow!(e))?;
+        let (atlas, catalogue) = build_atlas_and_catalog_from_shared(
+            &mut packs, &wanted, 8192, 8192, &pack_dir,shared).map_err(|e| anyhow!(e))?;
         (atlas, Some(catalogue))
     } else {
         (build_atlas_from(&mut packs, &wanted, 8192, 8192).map_err(|e| anyhow!(e))?, None)
@@ -923,17 +949,10 @@ impl WorldStreamState {
 
     fn park(&mut self, chunk: IsoChunk) {
         let key = (chunk.wx, chunk.wy);
-        // A persisted, unmodified chunk can be loaded from disk, not kept twice in RAM.
-        let disk_path = self.save.as_ref().map(|s| s.dir.join("map")
-            .join(key.0.to_string()).join(format!("{}.bin", key.1)));
-        // A key can be unloaded and reloaded repeatedly. Keep the eviction queue
-        // bounded too, not just the chunk storage, by removing stale occurrences.
+        // Keep recently detached chunks, including clean disk-backed ones,
+        // within the bounded cache: foreground interactions can still target
+        // the previous published snapshot while the streamer is ahead.
         self.parking_order.retain(|old| *old != key);
-        if disk_path.as_ref().is_some_and(|p| p.is_file())
-            && !self.dirty.contains(&key) && !self.pending_save.contains(&key) {
-            self.parked.remove(&key);
-            return;
-        }
         self.parked.insert(key, chunk);
         self.parking_order.push_back(key);
         // Bounded clean cache: changed chunks remain pinned to avoid losing unsaved edits.
@@ -1786,6 +1805,7 @@ impl Scene {
                     if let Some(mut cached) = stream.parked.remove(&(*wx, *wy)) {
                         stream.parking_order.retain(|old| *old != (*wx, *wy));
                         cached.set_loaded();
+                        cached.population_new = false;
                         if let Some(runtime) = state.worldgen.as_mut() {
                             runtime.register_saved_chunk(&cached);
                         }
@@ -1822,7 +1842,7 @@ impl Scene {
                     } else {
                         generated.insert((*wx, *wy));
                         let mut errors = Vec::new();
-                        let generated_chunk = match state.worldgen.as_mut() {
+                        let mut generated_chunk = match state.worldgen.as_mut() {
                             Some(runtime) => runtime.load_brand_new(
                                 *wx, *wy, &mut ctx,
                                 WorldGenCell { world_x: 0, world_y: 0 },
@@ -1831,6 +1851,7 @@ impl Scene {
                             None => return Err(anyhow!("streaming requires the native WorldGen runtime")),
                         };
                         for e in errors { log::warn!("stream chunk {wx},{wy}: {e}"); }
+                        generated_chunk.population_new = true;
                         generated_chunk
                     };
                     chunk.set_loaded();
@@ -4456,6 +4477,17 @@ impl Scene {
 
     /// True when this world-space chunk has completed load/attachment and is
     /// available to collision. A queued chunk is NOT yet safe to walk into.
+    /// Foreground residency only; the stream worker owns its independent mutable world.
+    pub fn memory_counts(&self)->(usize,usize,usize,usize,usize){
+        let alpha=self.stream_alpha.as_ref().map_or(0,StreamAlpha::allocated_bytes);
+        let Some(s)=&self.state else{return (0,0,0,0,alpha)};
+        let (parked,dirty,pending)=s.stream.as_ref().map_or((0,0,0),|w|(w.parked.len(),w.dirty.len(),w.pending_save.len()));
+        (s.chunks.len(),parked,dirty,pending,alpha)
+    }
+    pub fn shared_decoded_pages(&self)->Option<SharedDecodedPages>{
+        self.state.as_ref()?.stream.as_ref()?.texture_catalog.as_ref()?.shared_cache()
+    }
+
     pub fn stream_chunk_resident(&self, wx: i32, wy: i32) -> bool {
         self.state.as_ref().is_some_and(|st| st.chunk_index.contains_key(&(wx, wy)))
     }

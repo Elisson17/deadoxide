@@ -49,6 +49,9 @@ impl Rgba {
     }
     // TextureCombiner explicitly sets nearest filtering on mask textures.
     fn mask_alpha(&self,x:u32,y:u32,size:(u32,u32))->f32 {
+        if self.size == size {
+            return f32::from(self.pixels[(y as usize*size.0 as usize+x as usize)*4+3])/255.0;
+        }
         let sx=((u64::from(x)*2+1)*u64::from(self.size.0)/(2*u64::from(size.0))) as usize;
         let sy=((u64::from(y)*2+1)*u64::from(self.size.1)/(2*u64::from(size.1))) as usize;
         f32::from(self.pixels[(sy*self.size.0 as usize+sx)*4+3])/255.0
@@ -105,6 +108,15 @@ fn colorize(image:&mut Rgba,tint:[i32;3],hue:f32){
 /// original bodyMask shader emits diffuse alpha times mask alpha.
 fn blend(dst:&mut Rgba,src:&Rgba,mask:Option<&Rgba>){
     let size=dst.size;
+    if src.size == size && mask.is_none_or(|m| m.size == size) {
+        for (i,(d,p)) in dst.pixels.chunks_exact_mut(4).zip(src.pixels.chunks_exact(4)).enumerate() {
+            let a=(f32::from(p[3])/255.0)*mask.map_or(1.0,|m|f32::from(m.pixels[i*4+3])/255.0);
+            if a<=0.0 {continue;}
+            for n in 0..3 {d[n]=byte((f32::from(p[n])/255.0)*a+f32::from(d[n])/255.0*(1.0-a));}
+            d[3]=byte(a+f32::from(d[3])/255.0*(1.0-a));
+        }
+        return;
+    }
     for y in 0..size.1{
         for x in 0..size.0{
             let mask_alpha=mask.map_or(1.0,|m|m.mask_alpha(x,y,size));
@@ -129,8 +141,9 @@ fn stain(dst:&mut Rgba,overlay:&Rgba,mask:&Rgba,intensity:f32,blood:bool){
     let size=dst.size;
     for y in 0..size.1{
         for x in 0..size.0{
-            let diffuse=overlay.sample(x,y,size);
             let m=mask.mask_alpha(x,y,size);
+            if m==0.0 && intensity.is_finite(){continue;}
+            let diffuse=overlay.sample(x,y,size);
             let a=1.0-(1.0-diffuse[3]).powi(3);
             let ma=1.0-(1.0-m).powi(3);
             let fa=a*ma;
@@ -280,13 +293,17 @@ pub struct ZombieOutfitVisualLoader{
     female:Option<EquipmentAssetLoader>,
     clothing:HashMap<String,ClothingItem>,
     decals:HashMap<String,(String,[u32;4])>,
-    textures:HashMap<String,Rc<Rgba>>,
-    geometry:HashMap<(bool,String,Option<String>),EquipmentVisual>,
+    textures:crate::byte_cache::ByteCache<String,Rc<Rgba>>,
+    body_textures:crate::byte_cache::ByteCache<String,Rc<Rgba>>,
+    geometry:crate::byte_cache::ByteCache<(bool,String,Option<String>),EquipmentVisual>,
 }
 impl ZombieOutfitVisualLoader{
     pub fn new(root:&Path)->Result<Self,String>{
         Ok(Self{root:root.to_owned(),male:EquipmentAssetLoader::new(root,false)?,female:None,
-            clothing:HashMap::new(),decals:HashMap::new(),textures:HashMap::new(),geometry:HashMap::new()})
+            clothing:HashMap::new(),decals:HashMap::new(),textures:crate::byte_cache::ByteCache::new(128*1024*1024,4096),body_textures:crate::byte_cache::ByteCache::new(32*1024*1024,256),geometry:crate::byte_cache::ByteCache::new(64*1024*1024,1024)})
+    }
+    pub(crate) fn cache_stats(&self)->[crate::byte_cache::CacheStats;3]{
+        [self.textures.stats(),self.body_textures.stats(),self.geometry.stats()]
     }
     fn texture(&mut self,name:&str)->Result<Rc<Rgba>,String>{
         let key=name.to_ascii_lowercase();
@@ -296,7 +313,8 @@ impl ZombieOutfitVisualLoader{
         let (pixels,w,h)=zomboid_content::atlas::decode_png(&bytes)?;
         if w==0||h==0{return Err(format!("empty clothing texture {name}"));}
         let img=Rc::new(Rgba{pixels,size:(w,h)});
-        self.textures.insert(key,Rc::clone(&img));
+        let bytes=key.capacity()+img.pixels.capacity();
+        self.textures.insert(key,Rc::clone(&img),bytes);
         Ok(img)
     }
     fn clothing(&mut self,name:&str)->Result<ClothingItem,String>{
@@ -330,7 +348,8 @@ impl ZombieOutfitVisualLoader{
         if female&&self.female.is_none(){self.female=Some(EquipmentAssetLoader::new(&self.root,true)?);}
         let loader=if female{self.female.as_ref().ok_or("missing female clothing loader")?}else{&self.male};
         let geometry=loader.load_worn_geometry(clothing,name,skin)?;
-        self.geometry.insert(key,geometry.clone());
+        let bytes=key.1.capacity()+key.2.as_ref().map_or(0,String::capacity)+geometry.cache_bytes();
+        self.geometry.insert(key,geometry.clone(),bytes);
         Ok(geometry)
     }
     /// CharacterSmartTexture / ItemSmartTexture: apply dirt then blood in
@@ -412,8 +431,13 @@ impl ZombieOutfitVisualLoader{
         human:Option<&HumanVisual>)->Result<ZombieOutfitVisual,String>{
         // ModelInstanceTextureCreator.createFullCharacterTexture composites
         // all character stains before applying the clothing visibility mask.
-        let (pixels,w,h)=load_body_texture(&self.root,skin_name)?;
-        let mut skin=Rgba{pixels,size:(w,h)};
+        let base=if let Some(base)=self.body_textures.get(&skin_name.to_owned()){Rc::clone(base)}else{
+            let (pixels,w,h)=load_body_texture(&self.root,skin_name)?;
+            let base=Rc::new(Rgba{pixels,size:(w,h)});
+            self.body_textures.insert(skin_name.to_owned(),Rc::clone(&base),skin_name.len()+base.pixels.capacity());
+            base
+        };
+        let mut skin=(*base).clone();
         if let Some(h)=human{self.stains(&mut skin,&h.blood,&h.dirt)?;}
         // ModelInstanceTextureCreator.init supplies body visuals as layers
         // closest to the skin, before the ordinary worn garments. Keeping
@@ -509,6 +533,67 @@ impl ZombieOutfitVisualLoader{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn optimized_blend_and_stain_match_reference_bytes(){
+        fn texture(size:(u32,u32),salt:usize)->Rgba{
+            let pixels=(0..(size.0*size.1*4) as usize).map(|i|
+                if i%13==0{0}else{((i*73+salt*37)%256) as u8}).collect();
+            Rgba{pixels,size}
+        }
+        fn mask_reference(m:&Rgba,x:u32,y:u32,size:(u32,u32))->f32{
+            let sx=((u64::from(x)*2+1)*u64::from(m.size.0)/(2*u64::from(size.0))) as usize;
+            let sy=((u64::from(y)*2+1)*u64::from(m.size.1)/(2*u64::from(size.1))) as usize;
+            f32::from(m.pixels[(sy*m.size.0 as usize+sx)*4+3])/255.
+        }
+        let size=(17,11);
+        for src_size in [size,(8,19)]{
+            for mask_size in [size,(7,5)]{
+                let source=texture(src_size,2);
+                let mask=texture(mask_size,3);
+                for mask in [None,Some(&mask)]{
+                    let mut reference=texture(size,1);
+                    let mut optimized=reference.clone();
+                    for y in 0..size.1{for x in 0..size.0{
+                        let ma=mask.map_or(1.,|m|mask_reference(m,x,y,size));
+                        if ma<=0.{continue;}
+                        let p=source.sample(x,y,size);
+                        let a=p[3]*ma;
+                        if a<=0.{continue;}
+                        let i=(y as usize*size.0 as usize+x as usize)*4;
+                        for n in 0..3{reference.pixels[i+n]=byte(p[n]*a+f32::from(reference.pixels[i+n])/255.*(1.-a));}
+                        reference.pixels[i+3]=byte(a+f32::from(reference.pixels[i+3])/255.*(1.-a));
+                    }}
+                    blend(&mut optimized,&source,mask);
+                    assert_eq!(optimized.pixels,reference.pixels);
+                }
+                for intensity in [0.01,0.2,0.6,1.]{
+                    for blood in [false,true]{
+                        let mut reference=texture(size,1);
+                        let mut optimized=reference.clone();
+                        for y in 0..size.1{for x in 0..size.0{
+                            let diffuse=source.sample(x,y,size);
+                            let m=mask_reference(&mask,x,y,size);
+                            let a=1.-(1.-diffuse[3]).powi(3);
+                            let ma=1.-(1.-m).powi(3);
+                            let fa=(a*ma-(1.-intensity)).clamp(0.,1.)/intensity;
+                            if fa<=0.{continue;}
+                            let i=(y as usize*size.0 as usize+x as usize)*4;
+                            let dst_a=f32::from(reference.pixels[i+3])/255.;
+                            for n in 0..3{
+                                let src=if blood&&n==0{0.5}else{diffuse[n]};
+                                let old=f32::from(reference.pixels[i+n])/255.;
+                                reference.pixels[i+n]=byte(src*fa*old+old*(1.-fa));
+                            }
+                            reference.pixels[i+3]=byte(fa*dst_a+dst_a*(1.-fa));
+                        }}
+                        stain(&mut optimized,&source,&mask,intensity,blood);
+                        assert_eq!(optimized.pixels,reference.pixels);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn body_mask_subdivisions_and_texture_compositing(){
         let mut mask=BodyMask::all();

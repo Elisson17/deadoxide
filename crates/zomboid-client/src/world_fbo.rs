@@ -160,6 +160,7 @@ fn local_bounds_fit(bounds:Bounds,rect:[f32;4])->bool{
     bounds.min[0]>=rect[0] && bounds.min[1]>=rect[1] &&
     bounds.max[0]<=rect[0]+rect[2] && bounds.max[1]<=rect[1]+rect[3]
 }
+#[cfg(test)]
 fn rect_bounds(rect:[f32;4])->Bounds{
     let mut b=Bounds::empty(); b.add(rect); b
 }
@@ -196,6 +197,16 @@ fn page_runs(tiles:&[SourceTile])->Vec<PageRun>{
 fn geometry_changed(old:&[FboTile],new:&[FboTile],old_runs:&[PageRun],new_runs:&[PageRun])->bool{
     bytemuck::cast_slice::<FboTile,u8>(old)!=bytemuck::cast_slice::<FboTile,u8>(new) || old_runs!=new_runs
 }
+/// Find the smallest contiguous write preserving unchanged prefix/suffix.
+/// A changed instance count may move the suffix to a different GPU offset.
+fn changed_tile_range(old:&[FboTile],new:&[FboTile])->std::ops::Range<usize>{
+    let same=|a:&FboTile,b:&FboTile|bytemuck::bytes_of(a)==bytemuck::bytes_of(b);
+    let start=old.iter().zip(new).take_while(|(a,b)|same(a,b)).count();
+    let end=if old.len()==new.len(){
+        new.len()-old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a,b)|same(a,b)).count()
+    }else{new.len()};
+    start..end
+}
 impl Geometry {
     fn new(device:&wgpu::Device,source:Vec<SourceTile>)->Self{
         let runs=page_runs(&source);
@@ -205,27 +216,23 @@ impl Geometry {
             label:Some("FBO chunk source instances"),contents:bytes,
             usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,
         });
-        let bounds=Self::bounds(&tiles);
-        let fit_bounds=Self::fit_bounds(&tiles);
-        let first_fit_bounds=Self::first_fit_bounds(&tiles);
+        let (bounds,fit_bounds,first_fit_bounds)=Self::all_bounds(&tiles);
         Self{buf,count:tiles.len() as u32,tiles,bounds,fit_bounds,first_fit_bounds,runs}
-    }
-    fn bounds(tiles:&[FboTile])->Bounds{
-        let mut b=Bounds::empty();
-        for t in tiles{t.add_bounds(&mut b);}
-        b
     }
     // Seam/roof duplicate overhang is INTENTIONALLY clipped by the
     // original chunk FBO. Only an unsupported base sprite overhang
     // triggers the conservative direct fallback.
-    fn fit_bounds(tiles:&[FboTile])->Bounds{
-        let mut b=Bounds::empty();
-        for t in tiles.iter().filter(|t|!t.is_extra()){t.add_bounds(&mut b);}
-        b
-    }
-    fn first_fit_bounds(tiles:&[FboTile])->Bounds{
-        let end=tiles.partition_point(|t|t.draw_square[2]==tiles[0].draw_square[2]);
-        Self::fit_bounds(&tiles[..end])
+    fn all_bounds(tiles:&[FboTile])->(Bounds,Bounds,Bounds){
+        let (mut all,mut fit,mut first)=(Bounds::empty(),Bounds::empty(),Bounds::empty());
+        let first_z=tiles.first().map(|t|t.draw_square[2]);
+        for t in tiles{
+            t.add_bounds(&mut all);
+            if !t.is_extra(){
+                t.add_bounds(&mut fit);
+                if Some(t.draw_square[2])==first_z{t.add_bounds(&mut first);}
+            }
+        }
+        (all,fit,first)
     }
     fn update(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,source:Vec<SourceTile>)->bool{
         let runs=page_runs(&source);
@@ -235,11 +242,12 @@ impl Geometry {
         if bytes.len() as u64>self.buf.size(){
             *self=Self::new(device,source);
         }else{
-            queue.write_buffer(&self.buf,0,bytes);
+            let range=changed_tile_range(&self.tiles,&tiles);
+            if !range.is_empty(){
+                queue.write_buffer(&self.buf,(range.start*std::mem::size_of::<FboTile>()) as u64,bytemuck::cast_slice(&tiles[range]));
+            }
             self.count=tiles.len() as u32;
-            self.bounds=Self::bounds(&tiles);
-            self.fit_bounds=Self::fit_bounds(&tiles);
-            self.first_fit_bounds=Self::first_fit_bounds(&tiles);
+            (self.bounds,self.fit_bounds,self.first_fit_bounds)=Self::all_bounds(&tiles);
             self.tiles=tiles;
             self.runs=runs;
         }
@@ -465,6 +473,7 @@ impl FboCache {
         let (groups,dynamic)=source_batches(tiles,dirty);
         remove_stale(&mut self.groups,&groups,dirty,|(x,y,_)|(x,y));
         remove_stale(&mut self.dynamic,&dynamic,dirty,dynamic_chunk);
+        let mut changed_groups=HashSet::new();
         for (key,tiles) in groups{
             let changed_map=tiles.iter().any(|t|t.page.is_none() && changed_depth.contains(&(
                 t.tile.tile.layer.round() as u32,(t.tile.tile.uv[0]*atlas_size.0 as f32).round() as u32,
@@ -472,10 +481,10 @@ impl FboCache {
             let changed=if let Some(g)=self.groups.get_mut(&key){
                 g.update(device,queue,tiles)
             }else{self.groups.insert(key,Geometry::new(device,tiles));true};
-            if changed || changed_map || invalidate_all{
-                for (rk,page) in &mut self.pages{if rk.0==key{page.dirty=true;}}
-            }
+            if changed || changed_map || invalidate_all{changed_groups.insert(key);}
         }
+        // Visit cached rasters once, rather than once for every changed group.
+        for (rk,page) in &mut self.pages{if changed_groups.contains(&rk.0){page.dirty=true;}}
         let dead=self.pages.keys().filter(|k|!self.groups.contains_key(&k.0)).copied().collect::<Vec<_>>();
         for key in dead{self.retire(key);}
         for (key,tiles) in dynamic{
@@ -728,6 +737,20 @@ mod tests{
             info:StaticRenderInfo{layer,alpha:1.,depth_flags:0,parent_depth:None,
                 parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:joins},
             page:None,parent:None,seams:Vec::new()}
+    }
+    #[test] fn partial_instance_writes_reconstruct_full_geometry(){
+        let make=|x|FboTile::new(Tile{rect:[x,0.,8.,8.],uv:[0.,0.,0.25,0.25],layer:0.,
+            square:[0.,0.,0.],mode:0},1.,ParentDepth::default(),0.);
+        let old=[make(0.),make(1.),make(2.),make(3.)];
+        for (new,expected) in [(vec![old[0],make(9.),old[2],old[3]],1..2),
+            (vec![old[0],old[2],old[3]],1..3),(vec![old[0],old[1]],2..2),
+            (old.to_vec(),4..4),(vec![old[0],old[1],old[2],old[3],make(4.)],4..5)]{
+            let range=changed_tile_range(&old,&new);
+            assert_eq!(range,expected);
+            let mut gpu=old.to_vec();gpu.resize(new.len(),make(-1.));
+            gpu[range.clone()].copy_from_slice(&new[range]);
+            assert_eq!(bytemuck::cast_slice::<_,u8>(&gpu),bytemuck::cast_slice::<_,u8>(&new));
+        }
     }
     fn same_batch<K:Ord+std::fmt::Debug>(a:&SourceBatch<K>,b:&SourceBatch<K>){
         assert_eq!(a.keys().collect::<Vec<_>>(),b.keys().collect::<Vec<_>>());

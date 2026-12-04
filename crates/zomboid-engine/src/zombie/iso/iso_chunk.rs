@@ -23,6 +23,9 @@ pub struct IsoChunk {
     pub erosion: erosion_data::Chunk,
     /// zombie.iso.IsoChunk.loaded: set by `ServerMap.ServerCell.RecalcAll2` once the cell's squares are in place.
     pub loaded: bool,
+    /// IsoChunk.isNewChunk / addZombies: true for brand-new map generation,
+    /// independent of whether worldgen has initialized save metadata.
+    pub population_new: bool,
 }
 
 impl IsoChunk {

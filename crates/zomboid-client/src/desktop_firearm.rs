@@ -90,7 +90,7 @@ impl DesktopPlayer {
         let mut closest:Option<(usize,BallisticHit)>=None;
         for (id,actor) in self.live_zombie_actors(){
             let Some(z)=zombies.get(id)else{continue;};
-            if !z.native_owned||actor.is_dead()||!actor.sp.shootable||self.combat.suspended.contains(&id)||z.z!=pos.z.floor() as i32
+            if z.population_inactive||!z.native_owned||actor.is_dead()||actor.sp.population_virtualization_pending||!actor.sp.shootable||self.combat.suspended.contains(&id)||z.z!=pos.z.floor() as i32
                 ||(z.x-pos.x).hypot(z.y-pos.y)>range{continue;}
             if !scene.ordinary_firearm_path(from,(z.x.floor() as i32,z.y.floor() as i32),z.z){continue;}
             let (Some(pose),Some(angle))=(actor.live_visual_pose(),actor.live_visual_angle())else{continue;};

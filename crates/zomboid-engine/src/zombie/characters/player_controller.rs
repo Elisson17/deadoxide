@@ -2107,8 +2107,14 @@ impl PlayerController {
                 Some(crate::zombie::sandbox_options::Value::Double(v))=>*v,
                 _=>return Err("missing MuscleStrainFactor".into()),
             };
-            self.climb_correction=Some(self.state.wall_climb.as_mut().ok_or("missing wall climb params")?
-                .execute(&mut self.player,time.multiplier,time.thirty_fps_multiplier,factor)?);
+            let wall=self.state.wall_climb.as_mut().ok_or("missing wall climb params")?;
+            let correction=wall.execute(&mut self.player,time.multiplier,time.thirty_fps_multiplier,factor)?;
+            // The original ClimbOverWallState.execute calls setX/setY only
+            // before the ClimbFenceStarted animation event. After that, the
+            // success/fail animation's root may carry the player beyond the
+            // adjacent landing square. It is ordinary movement, not a new
+            // alignment correction constrained to the wall's two squares.
+            if !wall.started { self.climb_correction=Some(correction); }
         }
         if active_climb {
             self.climb_correction = Some(self.state.fence.ok_or("missing active fence params")?
@@ -3789,6 +3795,11 @@ mod tests {
             for tick in 0..400 {
                 let root=c.begin_tick_with_rng_and_auto_drink(LocalPlayerInput::default(),&rates,time,&mut rand,|_|Ok(()))
                     .unwrap_or_else(|e|panic!("wall={wall} sprint={sprint} fall={want_fall} tick {tick}: {e}"));
+                if wall && c.state.ai==AiState::ClimbWall {
+                    let started=c.state.wall_climb.as_ref().expect("active wall climb").started;
+                    assert_eq!(c.climb_movement_correction().is_some(),!started,
+                        "only the pre-ClimbFenceStarted alignment may override root motion");
+                }
                 let p=&c.player.base.moving;
                 let (mut x,mut y)=c.climb_movement_correction().map_or((p.x+root.x,p.y+root.y),|(_,n)|(n[0],n[1]));
                 // Failed wall attempts have no collision exception.

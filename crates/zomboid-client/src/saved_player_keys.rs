@@ -1,9 +1,13 @@
 //! Scoped restore of the saved local player's key inventory.
-use std::{collections::HashSet, path::Path};
+use std::collections::HashSet;
+#[cfg(test)]
+use std::path::Path;
+#[cfg(test)]
+use zomboid_engine::zombie::characters::iso_player::player_db;
 use zomboid_engine::{
     java_nio::{read_string, ByteBuffer, ByteBufferWriter},
     zombie::{
-        characters::{iso_player::{player_db, PlayerData}, survivor_desc::SurvivorDesc},
+        characters::{iso_player::PlayerData, survivor_desc::SurvivorDesc},
         core::{random::rand_abstract::RandAbstract, skinnedmodel::visual::human_visual::HumanVisual},
         inventory::{inventory_item::ItemType, runtime::{ContainerId, World, item::{Kind, is_key_ring_script,is_material_bag,is_native_stock_weapon}}},
         iso::iso_moving_object::IsoMovingObject,
@@ -11,6 +15,7 @@ use zomboid_engine::{
 };
 
 /// PlayerDB.SQLPlayerStore.load: select the same explicit local player row as the caller.
+#[cfg(test)]
 pub fn load_saved_player_keys(w: &mut World<'_>, root: ContainerId, db: &Path, sql_id: i32) -> Result<usize, String> {
     let row = player_db::load_local_players(db)?.into_iter().find(|p| p.sql_id == sql_id)
         .ok_or_else(|| format!("missing saved local player {sql_id}"))?;
@@ -440,6 +445,7 @@ pub fn export_player_with_welding_xp(w:&World<'_>,root:ContainerId,origin:&Playe
 /// Native rewrite with remapped original equipment references. Unparsed or
 /// removed referenced items reject the operation. Other character fields
 /// remain byte-identical; only explicitly supplied live stats are updated.
+#[cfg(test)]
 pub fn export_mutated_player_record(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:[f32;3])->Result<PlayerData,String>{
     export_mutated_player_record_with_stats(w,root,origin,position,None)
 }
@@ -554,6 +560,7 @@ fn export_player_impl(w:&World<'_>,root:ContainerId,origin:&PlayerData,position:
     result.data=data;result.x=position[0];result.y=position[1];result.z=position[2];Ok(result)
 }
 
+#[cfg(test)]
 pub fn load_saved_player_inventory(w:&mut World<'_>,root:ContainerId,db:&Path,sql_id:i32)->Result<usize,String>{
     let row=player_db::load_local_players(db)?.into_iter().find(|p|p.sql_id==sql_id).ok_or_else(||format!("missing saved local player {sql_id}"))?;
     import_saved_player_inventory(w,root,&row)

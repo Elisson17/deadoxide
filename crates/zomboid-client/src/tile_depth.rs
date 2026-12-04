@@ -8,6 +8,7 @@ use std::{
     sync::{Arc,mpsc},
 };
 use zomboid_content::atlas::{decode_png, Sprite};
+use crate::byte_cache::ByteCache;
 
 const TILE_W: usize = 128;
 const TILE_H: usize = 256;
@@ -81,8 +82,10 @@ pub struct DepthAtlas {
     assignments: HashMap<String, String>,
     sheets: HashMap<String, Option<Sheet>>,
     sheet_order: VecDeque<String>,
-    tiles: HashMap<(String, usize), Option<Arc<[u8]>>>,
-    crops: HashMap<(String, CropKey), Option<Arc<[u8]>>>,
+    sheet_bytes:usize,
+    sheet_evictions:u64,
+    tiles: ByteCache<(String, usize), Option<Arc<[u8]>>>,
+    crops: ByteCache<(String, CropKey), Option<Arc<[u8]>>>,
 }
 
 /// Packing-independent request identity. A repack/growth changes atlas UVs,
@@ -115,12 +118,15 @@ pub struct DepthWorker {
     receive:mpsc::Receiver<(DepthKey,DepthResult)>,
     pending:HashSet<DepthKey>,
     ready:HashMap<DepthKey,DepthResult>,
+    cache_stats:Arc<std::sync::Mutex<[crate::byte_cache::CacheStats;3]>>,
 }
 impl DepthWorker {
     pub fn new(root:&Path)->Result<Self,String>{
         let mut loader=DepthAtlas::new(root)?;
         let (send,jobs)=mpsc::channel::<Vec<DepthRequest>>();
         let (results,receive)=mpsc::channel();
+        let cache_stats=Arc::new(std::sync::Mutex::new(loader.cache_stats()));
+        let worker_stats=cache_stats.clone();
         std::thread::Builder::new().name("tile-depth-decode".into()).spawn(move||{
             while let Ok(mut batch)=jobs.recv(){
                 // Tiles of the same source sheet consecutively, avoiding
@@ -131,9 +137,10 @@ impl DepthWorker {
                         .and_then(|p|if p.is_some(){Ok(p)}else{loader.preset_shared(&r.sprite,r.key.preset)});
                     if results.send((r.key,result)).is_err(){return;}
                 }
+                if let Ok(mut stats)=worker_stats.lock(){*stats=loader.cache_stats();}
             }
         }).map_err(|e|format!("depth worker spawn: {e}"))?;
-        Ok(Self{send,receive,pending:HashSet::new(),ready:HashMap::new()})
+        Ok(Self{send,receive,pending:HashSet::new(),ready:HashMap::new(),cache_stats})
     }
     fn collect(&mut self,key:DepthKey,result:DepthResult){
         self.pending.remove(&key);
@@ -173,6 +180,14 @@ impl DepthWorker {
         }
         Ok(())
     }
+    pub(crate) fn cache_stats(&self)->[crate::byte_cache::CacheStats;3]{self.cache_stats.lock().map(|s|*s).unwrap_or_default()}
+    pub(crate) fn ready_bytes(&self)->usize{self.ready.values().filter_map(|r|r.as_ref().ok().and_then(|p|p.as_ref())).map(|p|p.len()).sum()}
+    // Preserve all current-scene rectangles (repack may need them) and
+    // outstanding results. Old, unreferenced rectangles are reloadable.
+    pub(crate) fn retain_resident(&mut self,requests:&[DepthRequest]){
+        let keys:HashSet<_>=requests.iter().map(|r|&r.key).collect();
+        self.ready.retain(|k,_|keys.contains(k)||self.pending.contains(k));
+    }
     pub fn get(&self,request:&DepthRequest)->Result<DepthPixels,String>{
         self.ready.get(&request.key).ok_or("unprepared depth rectangle")?.clone()
     }
@@ -192,9 +207,14 @@ impl DepthAtlas {
             assignments,
             sheets: HashMap::new(),
             sheet_order: VecDeque::new(),
-            tiles: HashMap::new(),
-            crops: HashMap::new(),
+            sheet_bytes:0,sheet_evictions:0,
+            tiles: ByteCache::new(64*1024*1024,16384),
+            crops: ByteCache::new(64*1024*1024,32768),
         })
+    }
+
+    pub(crate) fn cache_stats(&self)->[crate::byte_cache::CacheStats;3]{
+        [crate::byte_cache::CacheStats{bytes:self.sheet_bytes,budget:96*1024*1024,entries:self.sheets.len(),evictions:self.sheet_evictions,..Default::default()},self.tiles.stats(),self.crops.stats()]
     }
 
     /// Original sprite-specific map or assigned map, without a guessed fallback.
@@ -224,7 +244,8 @@ impl DepthAtlas {
             .map(|t| crop(&t, key.1))
             .transpose()?
             .map(Arc::<[u8]>::from);
-        self.crops.insert(key, result.clone());
+        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
+        self.crops.insert(key, result.clone(),bytes);
         Ok(result)
     }
 
@@ -267,7 +288,8 @@ impl DepthAtlas {
             .map(|t| crop(&t, key.1))
             .transpose()?
             .map(Arc::<[u8]>::from);
-        self.crops.insert(key, result.clone());
+        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
+        self.crops.insert(key, result.clone(),bytes);
         Ok(result)
     }
 
@@ -307,6 +329,10 @@ impl DepthAtlas {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             };
+            if let Some(s)=sheet.as_ref(){self.sheet_bytes+=s.pixels.capacity();}
+            else if self.sheets.len()>=4096 {
+                if let Some(key)=self.sheets.iter().find(|(_,v)|v.is_none()).map(|(k,_)|k.clone()){self.sheets.remove(&key);}
+            }
             self.sheets.insert(name.to_owned(), sheet);
         }
         // Keep only three decoded RGBA sheets resident. Missing-sheet entries
@@ -314,11 +340,7 @@ impl DepthAtlas {
         if self.sheets.get(name).is_some_and(Option::is_some) {
             self.sheet_order.retain(|s| s != name);
             self.sheet_order.push_back(name.to_owned());
-            while self.sheet_order.len() > 3 {
-                if let Some(old) = self.sheet_order.pop_front() {
-                    self.sheets.remove(&old);
-                }
-            }
+
         }
         let result = self
             .sheets
@@ -326,7 +348,12 @@ impl DepthAtlas {
             .and_then(Option::as_ref)
             .and_then(|s| extract(s, name, index))
             .map(Arc::<[u8]>::from);
-        self.tiles.insert(key, result.clone());
+        while self.sheet_order.len()>3||self.sheet_bytes>96*1024*1024{
+            let Some(old)=self.sheet_order.pop_front()else{break;};
+            if let Some(Some(sheet))=self.sheets.remove(&old){self.sheet_bytes-=sheet.pixels.capacity();self.sheet_evictions+=1;}
+        }
+        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
+        self.tiles.insert(key, result.clone(),bytes);
         Ok(result)
     }
 }

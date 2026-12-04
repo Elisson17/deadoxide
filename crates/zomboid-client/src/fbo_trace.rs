@@ -89,7 +89,7 @@ pub fn run(root:&std::path::Path,scene:&mut Scene,player:Player,mut cam:Camera)-
     cam.zoom=1.;
     cam.max_level=(z-scene.min_level).max(0) as usize;
     let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (adapter,device,queue)=init_device(&instance,None)?;
+    let (adapter,device,queue)=init_device(&instance,None,false)?;
     println!("FBO TRACE GPU {} door {:?} opaque={was_opaque}",adapter.get_info().name,target.square);
     let mut gfx=Gfx::new(device,queue,wgpu::TextureFormat::Rgba8Unorm,scene,true,root,true)
         .map_err(anyhow::Error::msg)?;

@@ -115,13 +115,16 @@ fn pad_source(mut source:SourcePage)->Result<SourcePage,String>{
     let (width,height)=hardware_extent(source.width,source.height)?;
     if (width,height)==(source.width,source.height){return Ok(source);}
     let bytes=(width as usize).checked_mul(height as usize).and_then(|n|n.checked_mul(4)).ok_or("source page padding overflow")?;
-    let mut rgba=vec![0;bytes];
     let old_stride=source.width as usize*4;
     let new_stride=width as usize*4;
-    for (y,row) in source.rgba.chunks_exact(old_stride).enumerate(){
-        rgba[y*new_stride..y*new_stride+old_stride].copy_from_slice(row);
+    // Expand in place, moving rows backwards so unread source rows cannot
+    // be overwritten. Avoid a second full-size padded page allocation.
+    source.rgba.resize(bytes,0);
+    for y in (0..source.height as usize).rev(){
+        source.rgba.copy_within(y*old_stride..(y+1)*old_stride,y*new_stride);
+        source.rgba[y*new_stride+old_stride..(y+1)*new_stride].fill(0);
     }
-    source.width=width;source.height=height;source.rgba=rgba;
+    source.width=width;source.height=height;
     Ok(source)
 }
 
@@ -135,6 +138,27 @@ fn original_color_mips(base:SourcePage)->Vec<SourcePage>{
         let (width,height)=((p.width/2).max(1),(p.height/2).max(1));
         let discard=levels.len()<=2;
         let mut rgba=vec![0;width as usize*height as usize*4];
+        if p.width>=2 && p.height>=2 {
+            let stride=p.width as usize*4;
+            for (rows,dst) in p.rgba.chunks_exact(stride*2).zip(rgba.chunks_exact_mut(width as usize*4)){
+                let (top,bottom)=rows.split_at(stride);
+                for ((a,b),out) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).zip(dst.chunks_exact_mut(4)){
+                    let samples=[&a[..4],&a[4..],&b[..4],&b[4..]];
+                    if discard {
+                        let mut count=0u32;
+                        let mut sum=[0u32;4];
+                        for s in samples {
+                            if s[3]==0{continue;}
+                            count+=1;
+                            for c in 0..4{sum[c]+=u32::from(s[c]);}
+                        }
+                        if count>0{for c in 0..4{out[c]=(sum[c]/count) as u8;}}
+                    }else{
+                        for c in 0..4{out[c]=((u32::from(a[c])+u32::from(a[c+4])+u32::from(b[c])+u32::from(b[c+4]))/4) as u8;}
+                    }
+                }
+            }
+        }else{
         for y in 0..height{for x in 0..width{
             let mut sum=[0u32;4];let mut count=0;
             for sy in 2*y..(2*y+2).min(p.height){for sx in 2*x..(2*x+2).min(p.width){
@@ -148,10 +172,14 @@ fn original_color_mips(base:SourcePage)->Vec<SourcePage>{
                 for c in 0..4{rgba[at+c]=(sum[c]/count) as u8;}
             }
         }}
+        }
         levels.push(SourcePage{width,height,rgba});
     }
     for p in &mut levels{for px in p.rgba.chunks_exact_mut(4){
-        let a=u16::from(px[3]);for c in &mut px[..3]{*c=(u16::from(*c)*a/255) as u8;}
+        let a=u16::from(px[3]);
+        if a==255{continue;}
+        if a==0{px[..3].fill(0);continue;}
+        for c in &mut px[..3]{*c=(u16::from(*c)*a/255) as u8;}
     }}
     levels
 }
@@ -208,33 +236,49 @@ pub struct GpuPages {
     stage:Option<Stage>,
     epoch:u64,clock:u64,
     stats:PageResidencyStats,
+    depth_cache:Arc<std::sync::Mutex<[crate::byte_cache::CacheStats;3]>>,
 }
 impl GpuPages {
+    #[cfg(test)]
     pub fn new(root:&Path,budget:usize)->Result<Self,String>{
-        let catalog=Arc::new(PackPageCatalog::open(root)?);
+        Self::new_with_cache(root,budget,None)
+    }
+    pub fn new_with_cache(root:&Path,budget:usize,shared:Option<zomboid_content::atlas::SharedDecodedPages>)->Result<Self,String>{
+        let catalog=Arc::new(PackPageCatalog::open_with_cache(root,shared)?);
         let worker_catalog=catalog.clone();
         let mut depth=DepthAtlas::new(root)?;
+        let depth_cache=Arc::new(std::sync::Mutex::new(depth.cache_stats()));
+        let worker_stats=depth_cache.clone();
         let (send,jobs)=mpsc::sync_channel::<Job>(IN_FLIGHT);
         let (results,receive)=mpsc::sync_channel::<Done>(IN_FLIGHT);
         std::thread::Builder::new().name("source-page-decode".into()).spawn(move||{
             while let Ok(job)=jobs.recv(){
                 let result=decode_job(&worker_catalog,&mut depth,&job);
+                if let Ok(mut stats)=worker_stats.lock(){*stats=depth.cache_stats();}
                 if results.send(Done{epoch:job.epoch,page:job.page,existing:job.existing,color_source:job.color_source,result}).is_err(){return;}
             }
         }).map_err(|e|format!("source page worker: {e}"))?;
         Ok(Self{catalog,send,receive,inflight:HashSet::new(),residents:HashMap::new(),
             active:HashMap::new(),stage:None,epoch:0,clock:0,
-            stats:PageResidencyStats{budget_bytes:budget,..Default::default()}})
+            depth_cache,stats:PageResidencyStats{budget_bytes:budget,..Default::default()}})
     }
-    pub fn catalog(&self)->&PackPageCatalog{&self.catalog}
+    #[cfg(test)]
+    fn catalog(&self)->&PackPageCatalog{&self.catalog}
     pub fn sprite(&self,name:&str)->Option<&PackSprite>{self.catalog.resolve(name)}
     pub fn handle(&self,id:&PageId)->Option<PageHandle>{self.active.get(id).cloned()}
     pub fn active_handles(&self)->impl Iterator<Item=&PageHandle>{self.active.values()}
-    pub fn staged_handle(&self,id:&PageId)->Option<PageHandle>{self.stage.as_ref()?.handles.get(id).cloned()}
+    #[cfg(test)]
+    fn staged_handle(&self,id:&PageId)->Option<PageHandle>{self.stage.as_ref()?.handles.get(id).cloned()}
     pub fn views(&self,handle:&PageHandle)->Option<&PageViews>{self.residents.get(handle).map(|r|&r.views)}
     pub fn is_pinned(&self,handle:&PageHandle)->bool{
         self.active.get(&handle.id)==Some(handle)
             ||self.stage.as_ref().is_some_and(|s|s.handles.get(&handle.id)==Some(handle))
+    }
+    pub(crate) fn depth_cache_stats(&self)->[crate::byte_cache::CacheStats;3]{self.depth_cache.lock().map(|s|*s).unwrap_or_default()}
+    pub(crate) fn assigned_cpu_bytes(&self)->usize{
+        // Multiple resident pages may refer to the same immutable R8 Arc.
+        let mut seen=HashSet::new();
+        self.residents.values().flat_map(|r|r.views.assigned.values()).filter(|p|seen.insert(p.as_ptr())).map(|p|p.len()).sum()
     }
     pub fn stats(&self)->PageResidencyStats{
         let mut out=self.stats;
@@ -362,7 +406,7 @@ impl GpuPages {
             let (width,height)=hardware_extent(info.width,info.height)?;
             let bytes=page_bytes(width,height)?;
             self.make_room(bytes)?;
-            let generation=NEXT_GENERATION.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1))
+            let generation=NEXT_GENERATION.try_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1))
                 .map_err(|_|"GPU page generation exhausted")?;
             let handle=PageHandle{id:done.page.clone(),generation};
             let extent=wgpu::Extent3d{width,height,depth_or_array_layers:1};
@@ -449,6 +493,36 @@ impl GpuPages {
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn optimized_mipmaps_match_scalar_reference(){
+        for (width,height) in [(1,1),(1,9),(9,1),(3,5),(8,4),(32,16),(17,21)]{
+            let rgba=(0..width*height*4).map(|i|if i%7==0{0}else{(i*73%256) as u8}).collect::<Vec<_>>();
+            let actual=original_color_mips(SourcePage{width,height,rgba:rgba.clone()});
+            let mut expected=vec![SourcePage{width,height,rgba}];
+            while expected.last().is_some_and(|p|p.width>1||p.height>1){
+                let p=expected.last().unwrap();
+                let (w,h)=((p.width/2).max(1),(p.height/2).max(1));
+                let mut rgba=vec![0;(w*h*4) as usize];
+                for y in 0..h{for x in 0..w{
+                    let mut sum=[0u32;4];let mut count=0;
+                    for sy in 2*y..(2*y+2).min(p.height){for sx in 2*x..(2*x+2).min(p.width){
+                        let i=((sy*p.width+sx)*4) as usize;
+                        if expected.len()<=2&&p.rgba[i+3]==0{continue;}
+                        count+=1;
+                        for c in 0..4{sum[c]+=u32::from(p.rgba[i+c]);}
+                    }}
+                    if count>0{for c in 0..4{rgba[((y*w+x)*4) as usize+c]=(sum[c]/count) as u8;}}
+                }}
+                expected.push(SourcePage{width:w,height:h,rgba});
+            }
+            for p in &mut expected{for px in p.rgba.chunks_exact_mut(4){
+                let alpha=u16::from(px[3]);for c in &mut px[..3]{*c=(u16::from(*c)*alpha/255) as u8;}
+            }}
+            assert_eq!(actual.len(),expected.len());
+            for (a,b) in actual.iter().zip(expected){assert_eq!((a.width,a.height),(b.width,b.height));assert_eq!(a.rgba,b.rgba);}
+        }
+    }
+
     #[test]
     fn eviction_preserves_pinned_generations_and_byte_budget(){
         let pinned=HashSet::from([2]);

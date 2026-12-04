@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::java::{self, JavaHashMap};
+use crate::java;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::iso_object::IsoObject;
 use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
@@ -55,11 +55,11 @@ impl AttachmentsHandler {
     pub fn load_attachments(&mut self, sprites: &IsoSpriteManager, alias: &TilePropertyAliasMap) -> Result<(), String> {
         let mut in_order: Vec<_> = sprites.named_map.iter().collect();
         in_order.sort_by_key(|(_, sprite)| sprite.0);
-        let mut names = JavaHashMap::default();
-        for (name, sprite) in in_order {
-            names.put(name.clone(), *sprite);
-        }
-        for (_, sprite) in names.iter() {
+        // named_map already has unique keys. Preserve the same Java bucket
+        // capacity and insertion order without quadratic String searches.
+        let keys: Vec<&str> = in_order.iter().map(|(name, _)| name.as_str()).collect();
+        for i in java::hash_map_order(&keys) {
+            let (_, sprite) = in_order[i];
             let props = &sprites.sprite(*sprite).properties;
             if !props.has(IsoFlagType::IsFloorAttached) { continue; }
             let Some(material) = props.get(alias, "FloorMaterial") else { continue; };

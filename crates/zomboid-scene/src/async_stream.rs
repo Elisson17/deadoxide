@@ -10,13 +10,15 @@
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
 use crate::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
-use crate::scene::{load_streaming, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
+use crate::scene::{load_streaming_with_metadata, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use std::collections::VecDeque;
+use zomboid_content::atlas::SharedDecodedPages;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
+use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
 
 
 enum Command {
@@ -76,6 +78,20 @@ impl AsyncWorldStreamer {
         root: PathBuf, save: Option<PathBuf>, player: (f32, f32),
         radius: i32, persist_worldgen: bool,
     ) -> Result<Self, String> {
+        Self::spawn_with_cache(root,save,player,radius,persist_worldgen,None)
+    }
+
+    pub fn spawn_with_cache(
+        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
+        shared:Option<SharedDecodedPages>,
+    )->Result<Self,String>{
+        Self::spawn_with_metadata(root,save,player,radius,persist_worldgen,shared,None)
+    }
+
+    pub fn spawn_with_metadata(
+        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
+        shared:Option<SharedDecodedPages>,metadata:Option<SharedWorldMetadata>,
+    )->Result<Self,String>{
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
         let (sender, request_rx) = mpsc::channel();
         // Keep FIFO authoritative results, but stop the worker at publish
@@ -83,7 +99,7 @@ impl AsyncWorldStreamer {
         let (completion_tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
         thread::Builder::new().name("World Streamer".to_owned())
             .spawn(move || run_worker(root, save, player, radius, persist_worldgen,
-                request_rx, completion_tx))
+                request_rx, completion_tx,shared,metadata))
             .map_err(|e| format!("starting World Streamer: {e}"))?;
         Ok(Self { sender, receiver, last_requested: window,
             last_position: player, last_urgent: None,
@@ -189,6 +205,15 @@ impl AsyncWorldStreamer {
     /// foreground must consume `Prepared` then `ThumpResult` in FIFO order.
     /// While awaiting worker acknowledgement, drain the bounded publication
     /// channel into `pending` to avoid deadlock when earlier snapshots fill it.
+    /// Desktop submission is nonblocking. Completion is acknowledged only
+    /// after the authoritative snapshot reaches the foreground.
+    pub fn queue_zombie_thump_batch(&mut self,batch:LiveThumpBatch)->Result<(),String>{
+        if batch.is_empty(){return Ok(());}
+        let (reply,_rx)=mpsc::channel();
+        self.sender.send(Command::ZombieThump{batch,reply})
+            .map_err(|e|format!("zombie thump worker stopped: {e}"))
+    }
+
     pub fn apply_zombie_thump_batch(&mut self,batch:LiveThumpBatch)->Result<(),String>{
         if batch.is_empty(){return Ok(());}
         let (reply,rx)=mpsc::channel();
@@ -439,12 +464,14 @@ fn run_worker(
     root: PathBuf, save: Option<PathBuf>, player: (f32, f32),
     radius: i32, persist_worldgen: bool,
     requests: Receiver<Command>, completions: SyncSender<Completion>,
+    shared:Option<SharedDecodedPages>,
+    metadata:Option<SharedWorldMetadata>,
 ) {
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
-    let mut scene = match load_streaming(&root, save.as_deref(), player.0, player.1,
-        radius, persist_worldgen) {
+    let mut scene = match load_streaming_with_metadata(&root, save.as_deref(), player.0, player.1,
+        radius, persist_worldgen,shared,metadata) {
         Ok(scene) => scene,
         Err(e) => {
             let _ = completions.send(Completion::Failed(format!("World Streamer initialization: {e}")));

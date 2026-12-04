@@ -1553,15 +1553,7 @@ impl IsoZombie {
             return 1;
         }
         let m = &self.character.moving;
-        rd.world
-            .crowd
-            .iter()
-            .filter(|(x, y)| {
-                // IsoUtils.DistanceTo
-                let (dx, dy) = (f64::from(x - m.x), f64::from(y - m.y));
-                ((dx * dx + dy * dy).sqrt() as f32) < 1.5
-            })
-            .count() as i32
+        rd.world.crowd.count_near(m.x,m.y)
     }
 
     /// `ThumpState.lungeThroughDoor`: a player by the square on the door's other side would become the target (not

@@ -105,7 +105,7 @@ impl PlayerCollision {
             let inside = |p: [f32;2]| p.iter().all(|v| v.is_finite()) &&
                 (start.0.min(end.0)..=start.0.max(end.0)).contains(&(p[0].floor() as i32)) &&
                 (start.1.min(end.1)..=start.1.max(end.1)).contains(&(p[1].floor() as i32));
-            if !inside(current) { return Err("climb correction outside validated span".into()); }
+            if !inside(current) { return Err(format!("climb correction outside validated span: current={current:?}, next={next:?}, span={start:?}->{end:?}, resolved={:?}",m.current)); }
             if !next.iter().all(|v| v.is_finite()) { return Err("non-finite climb target".into()); }
             m.x = current[0]; m.y = current[1];
             m.nx = next[0]; m.ny = next[1];

@@ -11557,7 +11557,7 @@ fn zombie_ai_scenario(
             critical_hit: false,
             dead: Default::default(),
         },
-        bodies: bodies.clone(),
+        bodies: bodies.clone().into(),
         could_see: see,
         sound_disabled: false,
         damage_assets: damage_assets.clone(),
@@ -11572,11 +11572,11 @@ fn zombie_ai_scenario(
         blood_level: sandbox
             .get_int("BloodLevel")
             .ok_or("zombieai: the sandbox has no BloodLevel")?,
-        corpses: Vec::new(),
+        corpses:Default::default(),
         thump: Default::default(),
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
-        crowd,
+        crowd: crowd.into(),
         zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
         fence_thumpers_required: sandbox
             .get_int("ZombieLore.FenceThumpersRequired")

@@ -293,6 +293,8 @@ pub enum ZombieState {
     Bumped,
     /// zombie.ai.states.ZombieEatBodyState
     EatBody,
+    /// zombie.ai.states.ZombieSittingState
+    Sitting,
 }
 
 impl ZombieState {
@@ -319,6 +321,7 @@ impl ZombieState {
             ZombieState::ClimbWindow => "ClimbThroughWindowState",
             ZombieState::Bumped => "BumpedState",
             ZombieState::EatBody => "ZombieEatBodyState",
+            ZombieState::Sitting => "ZombieSittingState",
         }
     }
 }
@@ -373,6 +376,11 @@ pub struct IsoZombie {
 pub struct SpState {
     /// `GameServer.server` was false when the zombie was built (its variable callbacks exist)
     pub enabled: bool,
+    /// A real population-managed actor may request virtualization at the
+    /// original IsoMovingObject.postupdate boundary. The desktop host owns
+    /// the native persistent ID and acknowledges by removing the actor.
+    pub population_managed: bool,
+    pub population_virtualization_pending: bool,
     /// `target` is the player stand-in
     pub target: bool,
     /// `vectorToTarget`
@@ -503,6 +511,8 @@ impl Default for SpState {
     fn default() -> Self {
         SpState {
             enabled: false,
+            population_managed: false,
+            population_virtualization_pending: false,
             target: false,
             vector_to_target: Vector2::default(),
             plain: AnimationVariableSource::default(),

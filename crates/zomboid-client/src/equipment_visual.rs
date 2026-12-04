@@ -61,7 +61,7 @@ pub(super) struct RigidBinding {
 #[derive(Clone,Debug)]
 pub(super) enum EquipmentBinding {
     Rigid(RigidBinding),
-    Skinned(Box<SkinningData>),
+    Skinned(std::sync::Arc<SkinningData>),
 }
 
 impl RigidBinding {
@@ -76,8 +76,8 @@ impl RigidBinding {
 /// CPU assets; uploaded only when the caller changes the effective loadout.
 #[derive(Clone)]
 pub struct EquipmentVisual {
-    pub(super) vertices: VertexArray,
-    pub(super) elements: Vec<i32>,
+    pub(super) vertices: std::sync::Arc<VertexArray>,
+    pub(super) elements: std::sync::Arc<[i32]>,
     pub(super) rgba: Vec<u8>,
     pub(super) size:(u32,u32),
     pub(super) binding:EquipmentBinding,
@@ -283,7 +283,7 @@ impl EquipmentAssetLoader {
         if let Some(a)=self_attachment{local=compose(&local,&a.matrix);}
         if let Some(m)=mesh.transform{local=compose(&local,&m);}
         local=compose(&local,&scaling(model.scale));
-        Ok(EquipmentVisual{vertices:mesh.vertices_unskinned,elements:mesh.elements,rgba,size:(w,h),binding:EquipmentBinding::Rigid(RigidBinding{bone,local})})
+        Ok(EquipmentVisual{vertices:mesh.vertices_unskinned.into(),elements:mesh.elements.into(),rgba,size:(w,h),binding:EquipmentBinding::Rigid(RigidBinding{bone,local})})
     }
 
     /// Original OutfitManager clothing XML, without changing OutfitRNG.
@@ -364,13 +364,29 @@ impl EquipmentAssetLoader {
             let skin=SkinningData::new(sk.clips,sk.bind_pose,sk.inv_bind_pose,&sk.skin_offset_matrices,sk.skeleton_hierarchy,sk.bone_indices)?;
             // The original basicEffect.vert uses the skin palette directly,
             // unlike basicEffect_static.vert's per-instance mesh transform.
-            (mesh.vertices,mesh.elements,EquipmentBinding::Skinned(Box::new(skin)))
+            (mesh.vertices,mesh.elements,EquipmentBinding::Skinned(std::sync::Arc::new(skin)))
         };
-        Ok(EquipmentVisual{vertices,elements,rgba:Vec::new(),size:(0,0),binding})
+        Ok(EquipmentVisual{vertices:vertices.into(),elements:elements.into(),rgba:Vec::new(),size:(0,0),binding})
     }
 }
 
 impl EquipmentVisual {
+    /// Logical immutable payload; shared active references may outlive cache eviction.
+    pub(crate) fn cache_bytes(&self)->usize{
+        let mut n=self.vertices.buffer.capacity()+self.elements.len()*std::mem::size_of::<i32>()+self.rgba.capacity();
+        if let EquipmentBinding::Skinned(skin)=&self.binding{
+            n+=(skin.bind_pose.capacity()+skin.inverse_bind_pose.capacity()+skin.bone_offset.capacity())*std::mem::size_of::<Matrix4f>();
+            n+=skin.skeleton_hierarchy.capacity()*std::mem::size_of::<i32>();
+            n+=skin.bone_indices.iter().map(|(key,_)|key.len()+std::mem::size_of::<(String,i32)>()).sum::<usize>();
+            for (name,clip) in skin.animation_clips.iter(){
+                n+=name.len()+clip.name.capacity()+std::mem::size_of_val(clip);
+                n+=clip.get_keyframes().iter().map(|k|std::mem::size_of_val(k)+k.bone_name.as_ref().map_or(0,String::capacity)).sum::<usize>();
+                n+=(0..60).map(|i|clip.bone_frame_count(i)*std::mem::size_of::<usize>()).sum::<usize>()+60*std::mem::size_of::<Vec<usize>>();
+            }
+        }
+        n
+    }
+
     pub(crate) fn with_texture(mut self,rgba:Vec<u8>,size:(u32,u32))->Self{
         self.rgba=rgba;
         self.size=size;

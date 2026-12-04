@@ -488,7 +488,7 @@ impl WorldDepth {
     }
     /// Original pack pages are optional for the FBO path. The legacy atlas
     /// remains a diagnostic path, not a second GPU world texture dependency.
-    pub fn set_gpu_pages_enabled(&mut self,root:&Path,enabled:bool)->Result<(),String>{
+    pub fn set_gpu_pages_enabled(&mut self,root:&Path,enabled:bool,shared:Option<zomboid_content::atlas::SharedDecodedPages>)->Result<(),String>{
         if enabled && !self.fbo_enabled{return Err("GPU source pages require chunk FBO mode".into());}
         self.page_binds.clear();
         self.parent_slots.clear();
@@ -506,12 +506,22 @@ impl WorldDepth {
             };
             let budget=mib.checked_mul(1024*1024).filter(|&n|n>0)
                 .ok_or("DEADOXIDE_GPU_PAGE_MIB is zero or overflows bytes")?;
-            Some(GpuPages::new(root,budget)?)
+            Some(GpuPages::new_with_cache(root,budget,shared)?)
         }else{None};
         self.fbo=None;
         Ok(())
     }
     pub fn uses_gpu_pages(&self)->bool{self.gpu_pages.is_some()}
+    pub(crate) fn depth_cache_stats(&self)->[crate::byte_cache::CacheStats;6]{
+        let a=self.loader.cache_stats();
+        let b=self.gpu_pages.as_ref().map_or_else(Default::default,GpuPages::depth_cache_stats);
+        [a[0],a[1],a[2],b[0],b[1],b[2]]
+    }
+    pub(crate) fn depth_ready_bytes(&self)->usize{self.loader.ready_bytes()}
+    pub(crate) fn assigned_depth_bytes(&self)->usize{self.gpu_pages.as_ref().map_or(0,GpuPages::assigned_cpu_bytes)}
+    pub(crate) fn parent_depth_bytes(&self)->u64{
+        let s=self.parent_maps.size();u64::from(s.width)*u64::from(s.height)*u64::from(s.depth_or_array_layers)
+    }
     pub fn page_stats(&self)->PageResidencyStats{
         self.gpu_pages.as_ref().map_or_else(PageResidencyStats::default,GpuPages::stats)
     }
@@ -547,12 +557,6 @@ impl WorldDepth {
         snapshot:&StreamSnapshot,scene:&Scene)->Result<bool,String>{
         let Some(pages)=self.gpu_pages.as_mut()else{return Ok(true);};
         let names=scene.prospective_sprite_depths(snapshot)?;
-        let requests=Self::page_requests(pages,&names)?;
-        pages.prepare(device,queue,&requests)
-    }
-    pub fn prepare_gpu_scene(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,scene:&Scene)->Result<bool,String>{
-        let Some(pages)=self.gpu_pages.as_mut()else{return Ok(true);};
-        let names=Self::scene_sprite_depths(scene)?;
         let requests=Self::page_requests(pages,&names)?;
         pages.prepare(device,queue,&requests)
     }
@@ -687,19 +691,23 @@ impl WorldDepth {
                 self.page_binds.insert(handle.clone(),bind);
             }
         }
-        let mut old_remap=std::mem::take(&mut self.page_remap);
-        let mut remap=HashMap::with_capacity(names.len());
         let mut changed_placements=HashSet::new();
         let mut reused=0usize;
+        // Keep the map allocation and unchanged entries across publications.
+        // The usage index contains exactly the live placements, including
+        // aliases resolved by the same atlas lookup above.
+        self.page_remap.retain(|key,_|{
+            let keep=first.contains_key(key);
+            if !keep{changed_placements.insert(*key);}
+            keep
+        });
         for (name,kind) in names{
             let sprite=*atlas.sprites.get(&name).ok_or("missing scene sprite")?;
             let key=sprite_key(&sprite);
             let own_slot=self.parent_slots.get(&name).copied();
-            let previous=old_remap.remove(&key);
-            if let Some(mut old)=previous.filter(|old|old.name==name && old.kind==kind
+            if let Some(old)=self.page_remap.get_mut(&key).filter(|old|old.name==name && old.kind==kind
                 && old.sprite==sprite && active_generations.contains(&old.handle.generation)){
                 if old.own_slot!=own_slot{changed_placements.insert(key);old.own_slot=own_slot;}
-                remap.insert(key,old);
                 reused+=1;
                 continue;
             }
@@ -712,16 +720,17 @@ impl WorldDepth {
             }else{false};
             let uv=s.uv(views.width,views.height)?;
             let assigned=views.has_assigned_depth(&name);
-            remap.insert(key,PageSpriteBinding{handle,uv,has,assigned,sprite,own_slot,name,kind});
+            self.page_remap.insert(key,PageSpriteBinding{handle,uv,has,assigned,sprite,own_slot,name,kind});
             changed_placements.insert(key);
         }
-        changed_placements.extend(old_remap.into_keys());
-        for chunk in &chunks{
-            if dirty.contains(&chunk.key){continue;}
-            let usage=&self.chunk_usage[&chunk.key];
-            if chunk.depth_usage.iter().any(|u|changed_placements.contains(&u.placement))
-                || usage.parents.iter().any(|(_,name,_)|changed_parents.contains(name)){
-                dirty.insert(chunk.key);
+        if !changed_placements.is_empty()||!changed_parents.is_empty(){
+            for chunk in &chunks{
+                if dirty.contains(&chunk.key){continue;}
+                let usage=&self.chunk_usage[&chunk.key];
+                if (!changed_placements.is_empty()&&chunk.depth_usage.iter().any(|u|changed_placements.contains(&u.placement)))
+                    || (!changed_parents.is_empty()&&usage.parents.iter().any(|(_,name,_)|changed_parents.contains(name))){
+                    dirty.insert(chunk.key);
+                }
             }
         }
         // Only joined roof sprites are duplicated across chunk boundaries.
@@ -730,7 +739,6 @@ impl WorldDepth {
         let roof_dirty:Vec<_>=self.chunk_usage.iter().filter_map(|(&key,usage)|
             usage.roofs.iter().any(|k|dirty.contains(k)).then_some(key)).collect();
         dirty.extend(roof_dirty);
-        self.page_remap=remap;
         let remap=&self.page_remap;
         let mut dependencies=HashSet::new();
         for chunk in &chunks{
@@ -824,12 +832,6 @@ impl WorldDepth {
         Ok(requests_for(scene.instances.iter().zip(scene.depth_kind.iter().copied()),
             scene.atlas.sprites.iter(),scene.atlas.width,scene.atlas.height))
     }
-    /// Nonblocking gate for local edits and other non-stream scene changes.
-    pub fn prepare_scene(&mut self,scene:&Scene)->Result<bool,String>{
-        if self.uses_gpu_pages(){return Ok(true);}
-        self.loader.prepare(&Self::scene_requests(scene)?)
-    }
-
     /// Align depth texels with the color atlas. Reuse existing rectangles and
     /// GPU bands across streaming changes; repacks re-upload relocated sprites.
     pub fn sync(
@@ -896,9 +898,11 @@ impl WorldDepth {
         let mut uploads = Vec::new();
         let mut known_next=Vec::new();
         let mut missing = 0usize;
+        let mut resident_requests=Vec::new();
         for (name, sprite) in names {
             let k = sprite_key(sprite);
             let kind = kinds[&k];
+            if let Some(p)=preset(kind){resident_requests.push(DepthRequest::new(name,*sprite,p));}
             let has = if let Some((old, old_kind, has)) = self
                 .known
                 .get(name)
@@ -953,6 +957,7 @@ impl WorldDepth {
         }))?;
         self.known.retain(|name,(sprite,_,_)|preserve_maps && atlas.sprites.get(name)==Some(sprite));
         self.known.extend(known_next);
+        self.loader.retain_resident(&resident_requests);
         if recreate_maps || self.bound_color.as_ref()!=Some(color) || self.bind.is_none(){
         // Render bundles retain the exact old atlas bind group. Never replay
         // it after growth/repack replaced either texture.

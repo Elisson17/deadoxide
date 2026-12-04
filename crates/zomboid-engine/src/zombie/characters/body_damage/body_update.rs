@@ -47,16 +47,6 @@ impl PlayerBody {
         self.moodles.moodles[t as usize].level
     }
 
-    /// zombie.core.random.RandInterface.AdjustForFramerate: `(int)(chance * 0.33333334F)` on a dedicated server,
-    /// else `(int)(chance * (getLockFPS() / 30.0F))` with the lock at 60.
-    fn adjust_for_framerate(&self, chance: i32) -> i32 {
-        if self.world.server {
-            (chance as f32 * 0.33333334f32) as i32
-        } else {
-            (chance as f32 * (60.0f32 / 30.0f32)) as i32
-        }
-    }
-
     fn mult_f(&self) -> f32 {
         self.world.game_time.get_multiplier()
     }

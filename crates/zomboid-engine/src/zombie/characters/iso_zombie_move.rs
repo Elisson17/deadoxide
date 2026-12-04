@@ -139,8 +139,8 @@ impl IsoZombie {
 
     /// IsoZombie.shouldSlideHeadAwayFromWalls
     fn should_slide_head_away_from_walls(&self) -> bool {
-        let idle_or_staggering = self.current_state == Some(ZombieState::Idle);
-        if (!self.on_floor && !self.sp.knocked_down) && !idle_or_staggering {
+        let idle_or_staggering = matches!(self.current_state, Some(ZombieState::Idle | ZombieState::StaggerBack));
+        if ((!self.on_floor && !self.sp.knocked_down) || self.sp.sit_against_wall) && !idle_or_staggering {
             return false;
         }
         // !isCrawling() || path2 == null && !isMoving(): then not climbing a fence or a window
@@ -560,6 +560,13 @@ impl IsoZombie {
             }else{Self::is_in_loaded_area(pz_math::fastfloor(self.sp.next_x),pz_math::fastfloor(self.sp.next_y))})
             && path_or_walk
         {
+            if self.sp.population_managed {
+                // Java calls virtualizeZombie at the current real position
+                // BEFORE realizing nextX/nextY. The host transfers that
+                // position, path and native ID, then removes this actor.
+                self.sp.population_virtualization_pending = true;
+                return Ok(());
+            }
             return Err(
                 "IsoMovingObject.postupdate: ZombiePopulationManager.virtualizeZombie (not ported)"
                     .into(),

@@ -30,14 +30,36 @@ pub fn run(root:&Path,scene:&Scene,clock:Option<&GameClock>)->Result<()>{
     p.update_context_key(scene,false,true).map_err(anyhow::Error::msg)?;
     let success=p.controller.tall_wall_success().ok_or_else(||anyhow!("context did not initiate tall wall"))?;
     let mut clips=std::collections::BTreeSet::new();
+    let mut reached_end=false;
     for tick in 0..600{
         p.tick(scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow!("wall tick {tick}: {e}"))?;
         clips.extend(p.controller.active_root_animations());
-        ensure!(matches!(p.collision.square(),Some(s) if s==start||s==end),"wall left admitted span");
+        reached_end|=p.collision.square()==Some(end);
+        // The authored successful root motion can continue beyond the
+        // destination square. Only collision *exemption* must stay within the
+        // start/end span; movement beyond it uses ordinary scene collision.
+        ensure!(reached_end || p.collision.square()==Some(start),
+            "wall skipped destination tick={tick} pos={:?} square={:?}",p.position(),p.collision.square());
+        if let Some(ignore)=p.controller.collision_ignore_span(){
+            ensure!(ignore==(start,end),"wall collision exemption escaped span: {ignore:?}");
+        }
         if !p.controller.fence_climb_pending_or_active(){break;}
     }
     ensure!(clips.contains("Bob_ClimbFence_Start")&&clips.contains(if success{"Bob_ClimbFence_Success"}else{"Bob_ClimbFence_Fail"}),"wall outcome animation missing {clips:?}");
-    ensure!(!p.controller.fence_climb_pending_or_active()&&p.collision.square()==Some(if success{end}else{start}),"wall outcome mismatch");
+    ensure!(!p.controller.fence_climb_pending_or_active()&&p.controller.collision_ignore_span().is_none()
+        && if success {reached_end&&p.collision.square().is_some()}else{p.collision.square()==Some(start)},
+        "wall outcome mismatch: success={success}, reached_end={reached_end}, final={:?}",p.position());
+    ensure!(!p.controller.player.ignore_movement,"wall finished but movement remained disabled");
+    let recovered=p.position();
+    for tick in 0..15 {
+        p.tick(scene,if success{keys_for(dir)}else{[false;4]},false,false,clock,|_,_|{})
+            .map_err(|e|anyhow!("wall recovery tick {tick}: {e}"))?;
+    }
+    if success {
+        let after=p.position();
+        ensure!((after.x-recovered.x).abs()+(after.y-recovered.y).abs()>0.02,
+            "wall recovered idle but movement remained stuck: {recovered:?} -> {after:?}");
+    }
     println!("WALL TRACE OK success={success} {:?} {clips:?}",p.position());
 
     let (pos,dir,(start,end))=scene.find_low_fence_fixture().ok_or_else(||anyhow!("no supported resident low fence"))?;

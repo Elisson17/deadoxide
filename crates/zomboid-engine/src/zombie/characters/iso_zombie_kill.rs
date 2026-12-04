@@ -228,7 +228,7 @@ impl IsoZombie {
             .sp
             .as_mut()
             .ok_or("IsoGameCharacter.becomeCorpse: the world has no single-player part")?;
-        sp.corpses.push(corpse);
+        std::rc::Rc::make_mut(&mut sp.corpses).push(corpse);
         self.sp.died_body = true;
         Ok(())
     }

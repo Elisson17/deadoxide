@@ -29,6 +29,9 @@ mod gpu_pages;
 mod fbo_trace;
 mod texture_upload;
 mod frame_profile;
+mod gpu_profile;
+mod resource_profile;
+mod byte_cache;
 mod visual_interpolation;
 use std::collections::{BTreeMap,VecDeque};
 use scene::*;
@@ -105,6 +108,7 @@ fn desktop_aim_vector(cam: Camera, viewport: (u32, u32), cursor: [f64; 2], p: Mo
 }
 
 struct Gfx {
+    gpu_profiler:Option<gpu_profile::GpuProfiler>,
     format:wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -475,10 +479,11 @@ impl Gfx {
         let world_depth = if layered {
             let mut depth=world_depth::WorldDepth::new(&device,format,root)?;
             depth.set_fbo_cache_enabled(fbo);
-            depth.set_gpu_pages_enabled(root,page_mode)?;
+            depth.set_gpu_pages_enabled(root,page_mode,scene.shared_decoded_pages())?;
             Some(depth)
         } else { None };
         let mut gfx = Self {
+            gpu_profiler:None,
             format,
             device,
             queue,
@@ -585,8 +590,10 @@ impl Gfx {
         let max_z = self.min_level.saturating_add(cam.max_level as i32);
         let center=[p.x,p.y];
         let mut enc = self.device.create_command_encoder(&Default::default());
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,0);}
         let depth=self.world_depth.as_mut().ok_or("missing world depth renderer")?
             .draw(&self.device,&self.queue,&mut enc,target,size,cam,center,max_z,self.clear)?;
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,1);}
         if z <= max_z {
             player.sync_equipment_visuals(scene,renderer,&self.device,&self.queue,self.format)?;
             let skin=player.skinning();
@@ -598,7 +605,9 @@ impl Gfx {
                     square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth),pose,skin)?;
         }
         if let Some(renderers)=zombie_renderers {
+            renderers.prepare(&self.device,&self.queue,self.format,player,renderer,false)?;
             for (id,actor) in player.live_zombie_actors(){
+                if actor.sp.population_virtualization_pending{continue;}
                 let m=&actor.character.moving;
                 if m.z.floor() as i32>max_z||scene.current_square(m.x,m.y,m.z).is_none(){continue;}
                 let c=iso(m.x,m.y,m.z.floor() as i32);
@@ -610,6 +619,7 @@ impl Gfx {
                         zoom:cam.zoom,viewport:size,ambient:cam.ambient,square_depth:None},center)?;
             }
         }
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,2);}
         // FBORenderCell.performRenderTiles: translucent floors/objects
         // follow the player and other opaque moving models.
         self.world_depth.as_mut().ok_or("missing world depth renderer")?
@@ -630,7 +640,9 @@ impl Gfx {
                 self.draw_tiles(&mut enc,target,size,cam,&mapped,0..0,false);
             }else{self.draw_tiles(&mut enc, target, size, cam, markers, 0..0, false);}
         }
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,3);gpu.resolve(&mut enc);}
         self.queue.submit([enc.finish()]);
+        if let Some(gpu)=&mut self.gpu_profiler{gpu.submitted();}
         Ok(())
     }
 
@@ -639,13 +651,14 @@ impl Gfx {
 fn init_device(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'static>>,
+    profile_gpu:bool,
 ) -> anyhow::Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: surface,
         ..Default::default()
     }))?;
     let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{required_features:if profile_gpu{gpu_profile::features(&adapter)}else{wgpu::Features::empty()},..Default::default()}))?;
     Ok((adapter, device, queue))
 }
 
@@ -663,7 +676,7 @@ fn screenshot(
     fbo:bool,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (_a, device, queue) = init_device(&instance, None)?;
+    let (_a, device, queue) = init_device(&instance, None,false)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx = Gfx::new(device, queue, format, scene, real_player.is_some(), root,fbo).map_err(anyhow::Error::msg)?;
     let extent = wgpu::Extent3d {
@@ -686,6 +699,9 @@ fn screenshot(
     if let Some(p) = real_player {
         let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
         let mut zombie_renderers=if p.live_zombie_actors().next().is_some(){Some(p.zombie_renderers(root).map_err(anyhow::Error::msg)?)}else{None};
+        if let Some(z)=zombie_renderers.as_mut(){
+            z.prepare(&gfx.device,&gfx.queue,format,p,&renderer,true).map_err(anyhow::Error::msg)?;
+        }
         gfx.draw_player_sample(&view,size,cam,scene,&mk,p,&mut renderer,None,zombie_renderers.as_mut()).map_err(anyhow::Error::msg)?;
         if p.inventory_ui.open {
             if diagnostic_inventory {
@@ -951,7 +967,7 @@ fn stream_benchmark(root:&std::path::Path,scene:&mut Scene,worker:&mut AsyncWorl
     spawn:Player,mut cam:Camera,frames:u32,budget:f64,path:&std::path::Path,bundles:bool,fbo:bool)->anyhow::Result<()>{
     anyhow::ensure!(frames>=60,"stream benchmark requires at least 60 frames");
     let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (adapter,device,queue)=init_device(&instance,None)?;
+    let (adapter,device,queue)=init_device(&instance,None,false)?;
     println!("STREAM BENCHMARK GPU {}",adapter.get_info().name);
     let format=wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx=Gfx::new(device,queue,format,scene,true,root,fbo).map_err(anyhow::Error::msg)?;
@@ -1017,6 +1033,8 @@ fn stream_benchmark(root:&std::path::Path,scene:&mut Scene,worker:&mut AsyncWorl
         anyhow::ensure!(cache.hits>0&&cache.builds>0,"benchmark did not reuse FBO rasters");
         anyhow::ensure!(pages.pinned_pages>0&&pages.resident_bytes<=pages.budget_bytes,"invalid benchmark source-page residency");
         println!("STREAM FBO {cache:?}");
+        println!("STREAM FBO RESIDENCY bytes={} resident_pages={} pooled_pages={}",
+            cache.resident_bytes,cache.resident_pages,cache.pooled_pages);
         println!("STREAM GPU PAGES {pages:?}");
     }
     println!("STREAM BENCHMARK OK {total_commits} commits, {} frames -> {}",frames+60,path.display());
@@ -1044,10 +1062,54 @@ struct App {
     height: Option<f32>,
     stream_publication:StreamPublication,
     profiler:Option<frame_profile::Profiler>,
+    gpu_profile_path:Option<std::path::PathBuf>,
+    resource_profiler:Option<resource_profile::ResourceProfiler>,
+    world_metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    profile_frame_id:u64,
     interpolate_visuals:bool,
     previous_visual:Option<visual_interpolation::VisualSample>,
     depth_bundles:bool,
     fbo:bool,
+    no_vsync:bool,
+    profile_frames:Option<u64>,
+    submitted_frames:u64,
+}
+
+/// Prefer truly unsynchronized presentation; never silently fall back to FIFO.
+fn select_present_mode(modes:&[wgpu::PresentMode],no_vsync:bool)->Result<wgpu::PresentMode,String>{
+    use wgpu::PresentMode::*;
+    if !no_vsync{return Ok(Fifo);}
+    [Immediate,Mailbox].into_iter().find(|m|modes.contains(m))
+        .ok_or_else(||format!("--no-vsync unsupported by surface: {modes:?}"))
+}
+
+/// Vulkan Mailbox can hold a front buffer while the next image is acquired.
+/// A higher latency budget is a diagnostic option, not a proven fix for
+/// compositor/driver stalls. Keep the known-good default without the flag.
+fn desired_surface_latency(mode:wgpu::PresentMode,mailbox_extra_image:bool)->u32{
+    if mailbox_extra_image&&mode==wgpu::PresentMode::Mailbox {3}else{2}
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::{desired_surface_latency,select_present_mode};
+    use wgpu::PresentMode::*;
+
+    #[test]
+    fn explicit_uncapped_mode_never_silently_uses_fifo() {
+        assert_eq!(select_present_mode(&[Fifo, Mailbox, Immediate], false).unwrap(), Fifo);
+        assert_eq!(select_present_mode(&[Fifo, Mailbox, Immediate], true).unwrap(), Immediate);
+        assert_eq!(select_present_mode(&[Fifo, Mailbox], true).unwrap(), Mailbox);
+        assert!(select_present_mode(&[Fifo], true).is_err());
+    }
+
+    #[test]
+    fn mailbox_latency_extra_image_is_opt_in() {
+        assert_eq!(desired_surface_latency(Mailbox,false),2);
+        assert_eq!(desired_surface_latency(Mailbox,true),3);
+        assert_eq!(desired_surface_latency(Fifo,true),2);
+        assert_eq!(desired_surface_latency(Immediate,true),2);
+    }
 }
 
 impl ApplicationHandler for App {
@@ -1061,7 +1123,7 @@ impl ApplicationHandler for App {
         let window = Arc::new(el.create_window(attrs).unwrap());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone()).unwrap();
-        let (adapter, device, queue) = init_device(&instance, Some(&surface)).expect("gpu");
+        let (adapter, device, queue) = init_device(&instance, Some(&surface),self.gpu_profile_path.is_some()).expect("gpu");
         let caps = surface.get_capabilities(&adapter);
         // non-sRGB so atlas bytes pass through unchanged (matches the CPU reference)
         let format = caps
@@ -1071,15 +1133,21 @@ impl ApplicationHandler for App {
             .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
         let sz = window.inner_size();
+        let present_mode=match select_present_mode(&caps.present_modes,self.no_vsync){
+            Ok(mode)=>mode,
+            Err(e)=>{log::error!("{e}");el.exit();return;}
+        };
+        println!("presentation: {present_mode:?} (adapter: {})",adapter.get_info().name);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: sz.width.max(1),
             height: sz.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: desired_surface_latency(present_mode,
+                std::env::args().any(|arg|arg=="--mailbox-extra-image")),
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
@@ -1087,8 +1155,9 @@ impl ApplicationHandler for App {
             Ok(g) => g,
             Err(e) => { log::error!("world renderer initialization: {e}"); el.exit(); return; }
         };
+        if self.async_stream.is_some(){self.scene.enable_gpu_atlas_deltas();}
         if let Some(depth)=&mut gfx.world_depth{depth.set_render_bundle_cache_enabled(self.depth_bundles);}
-        let character_renderer = match self.real_player.as_ref()
+        let mut character_renderer = match self.real_player.as_ref()
             .map(|p| p.renderer(&gfx.device, &gfx.queue, format)).transpose() {
                 Ok(renderer) => renderer,
                 Err(e) => { log::error!("Human renderer initialization: {e}"); el.exit(); return; }
@@ -1123,11 +1192,50 @@ impl ApplicationHandler for App {
                 Err(e) => log::error!("inventory preload: {e}"),
             }
         }
-        let zombie_renderers=match self.real_player.as_ref().filter(|p|p.live_zombie_actors().next().is_some())
+        let mut zombie_renderers=match self.real_player.as_ref().filter(|p|p.population_enabled()||p.live_zombie_actors().next().is_some())
             .map(|p|p.zombie_renderers(&self.root)).transpose(){
             Ok(r)=>r,
             Err(e)=>{log::error!("native zombie renderer: {e}");el.exit();return;}
         };
+        if let (Some(z),Some(p),Some(renderer))=(&mut zombie_renderers,&self.real_player,&character_renderer){
+            let started=std::time::Instant::now();
+            if let Err(e)=z.prepare(&gfx.device,&gfx.queue,format,p,renderer,true){
+                log::error!("native zombie visual preload: {e}");el.exit();return;
+            }
+            println!("zombie visuals: {} original outfits preloaded in {:.2}s",z.uploaded,started.elapsed().as_secs_f64());
+        }
+        // Execute the real initial world/model render path before starting
+        // the simulation clock. Pipeline creation alone does not warm lazy
+        // driver compilation, render targets or FBO composition.
+        let warmup=std::time::Instant::now();
+        let target=gfx.device.create_texture(&wgpu::TextureDescriptor{
+            label:Some("startup render warmup"),size:wgpu::Extent3d{width:config.width,height:config.height,depth_or_array_layers:1},
+            mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
+            usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+        });
+        let view=target.create_view(&Default::default());
+        let size=(config.width,config.height);
+        let mut markers:Vec<_>=self.world.zombies.iter().filter(|z|!z.combat_dead&&!z.native_owned)
+            .map(|z|self.scene.marker("__zombie",z.x,z.y,z.z)).collect();
+        if self.real_player.is_none(){markers.push(self.scene.marker("__player",self.world.player.x,self.world.player.y,self.world.player.z));}
+        for _ in 0..2{
+            if let (Some(p),Some(renderer))=(&self.real_player,&mut character_renderer){
+                if let Err(e)=gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,None,zombie_renderers.as_mut()){
+                    log::error!("startup render warmup: {e}");el.exit();return;
+                }
+            }else{gfx.draw(&view,size,self.cam,&markers);}
+            if let Err(e)=gfx.device.poll(wgpu::PollType::wait_indefinitely()){
+                log::error!("startup GPU warmup: {e}");el.exit();return;
+            }
+        }
+        println!("graphics: initial render pipelines and targets warmed in {:.2}s",warmup.elapsed().as_secs_f64());
+        if let Some(path)=&self.gpu_profile_path{
+            match gpu_profile::GpuProfiler::new(&gfx.device,&gfx.queue,path){
+                Ok(Some(p))=>{gfx.gpu_profiler=Some(p);println!("GPU timestamp profile -> {}",path.display());}
+                Ok(None)=>log::warn!("GPU timestamp queries unsupported by selected adapter"),
+                Err(e)=>{log::error!("GPU profile: {e}");el.exit();return;}
+            }
+        }
         self.live = Some(Live {
             window,
             surface,
@@ -1486,6 +1594,7 @@ impl ApplicationHandler for App {
                 let now = std::time::Instant::now();
                 let dt = (now - self.last).as_secs_f32();
                 self.last = now;
+                self.profile_frame_id+=1;
                 let mut profile=frame_profile::Frame{interval:f64::from(dt)*1000.0,..Default::default()};
                 // WASD = screen directions; world axes are rotated 45 degrees in the isometric view
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
@@ -1520,6 +1629,16 @@ impl ApplicationHandler for App {
                     let len = (sx * sx + sy * sy).sqrt();
                     if let Some(player) = self.real_player.as_mut() {
                         if !self.player_failed {
+                            let population_start=std::time::Instant::now();
+                            if let Err(e)=player.update_population(&mut self.scene,&mut self.world.zombies,self.world.clock.as_ref()){
+                                log::error!("native zombie population failed: {e}");
+                                el.exit();
+                                return;
+                            }
+                            profile.population+=frame_profile::ms(population_start);
+                            let (ipc,requests)=player.take_population_ipc_timing();
+                            profile.population_ipc+=ipc;
+                            profile.population_requests+=requests;
                             if self.interpolate_visuals{
                                 self.previous_visual=visual_interpolation::VisualSample::capture(player);
                             }
@@ -1616,6 +1735,8 @@ impl ApplicationHandler for App {
                             player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
                             let was_attacking=player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active();
                             let attack=l.world_attack.sample(aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()));
+                            player.set_sim_profiling(self.profiler.is_some());
+                            let player_tick_start=std::time::Instant::now();
                             if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, attack, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
                                 if let Some(w) = worker {
                                     if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
@@ -1628,11 +1749,16 @@ impl ApplicationHandler for App {
                                 l.window.set_title(&format!("Deadoxide | player paused: {e}"));
                                 self.player_failed = true;
                             }
+                            if self.profiler.is_some(){
+                                profile.player_combat_ms+=frame_profile::ms(player_tick_start);
+                                profile.simulation.accumulate(player.sim_profile());
+                                profile.path=player.path_profile();
+                            }
                             if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){l.world_attack.accepted();}
                             if !self.player_failed {
                                 if let Some(batch)=player.take_zombie_thump_batch(){
                                     let result=if let Some(worker)=self.async_stream.as_mut(){
-                                        worker.apply_zombie_thump_batch(batch)
+                                        worker.queue_zombie_thump_batch(batch)
                                     }else{
                                         self.scene.apply_zombie_thump_batch(&batch)
                                             .and_then(|()|player.acknowledge_zombie_thump())
@@ -1760,6 +1886,7 @@ impl ApplicationHandler for App {
                             z: floor,
                         };
                     }
+                    let world_lua_start=std::time::Instant::now();
                     if let Err(error) = advance_world(
                         &mut self.world,
                         &self.scene.collision,
@@ -1768,6 +1895,7 @@ impl ApplicationHandler for App {
                     ) {
                         log::error!("Lua event dispatch failed: {error}");
                     }
+                    if self.profiler.is_some(){profile.world_lua_ms+=frame_profile::ms(world_lua_start);}
                     self.acc -= 1.0 / TICK_HZ;
                 }
                 profile.sim=frame_profile::ms(now);
@@ -1897,6 +2025,7 @@ impl ApplicationHandler for App {
                         let view = f.texture.create_view(&Default::default());
                         let size = (l.config.width,l.config.height);
                         if let (Some(p), Some(renderer)) = (&self.real_player, &mut l.character_renderer) {
+                            if let Some(gpu)=&mut l.gfx.gpu_profiler{gpu.begin(&l.gfx.device,self.profile_frame_id);}
                             if let Err(e) = l.gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,visual_sample.as_ref(),l.zombie_renderers.as_mut()) {
                                 log::error!("Human render: {e}");
                                 el.exit();
@@ -1906,6 +2035,12 @@ impl ApplicationHandler for App {
                             l.gfx.draw(&view,size,self.cam,&markers);
                         }
                         profile.draw=frame_profile::ms(draw_start);
+                        if let Some(z)=&l.zombie_renderers{
+                            profile.zombie_prepare=z.prepare_ms;
+                            profile.zombie_uploads=z.uploaded;
+                            profile.zombie_rendered=z.rendered;
+                            profile.zombie_pending=z.pending_visuals();
+                        }
                         let ui_start=std::time::Instant::now();
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
                             if p.inventory_ui.open {
@@ -1938,16 +2073,26 @@ impl ApplicationHandler for App {
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
                     _ => {}
                 }
+                if let Some(r)=&mut self.resource_profiler{
+                    if r.due(){
+                        if let Err(e)=r.record(self.profile_frame_id,&self.scene,l,self.real_player.as_ref(),self.world.zombies.len(),self.stream_publication.pending.len(),self.world_metadata.as_ref()){
+                            log::error!("resource profiler: {e}");self.resource_profiler=None;
+                        }
+                    }
+                }
                 let frame_ms = now.elapsed().as_secs_f64() * 1000.0;
                 profile.cpu=frame_ms;
                 profile.x=self.world.player.x;
                 profile.y=self.world.player.y;
                 if let Some(profiler)=&mut self.profiler{
+                    if profile.submitted{self.submitted_frames+=1;}
                     if let Err(e)=profiler.record(profile){
                         log::error!("frame profiler: {e}");
                         self.profiler=None;
+                        if self.profile_frames.is_some(){el.exit();return;}
                     }
                 }
+                if self.profile_frames.is_some_and(|limit|self.submitted_frames>=limit){el.exit();return;}
                 if frame_ms > 33.0 {
                     log::warn!("World Streamer frame {:.1}ms (render upload {:.1}ms, player {:.2},{:.2})",
                         frame_ms, gpu_update_ms, self.world.player.x, self.world.player.y);
@@ -2096,16 +2241,20 @@ fn main() -> anyhow::Result<()> {
     // the isolated Rust loading context while the foreground's initial region
     // is being prepared, instead of making the first walk wait for another
     // entire synchronous world initialization after the window appears.
+    // Share a bounded raw-PNG page cache between initial scene, streamer and
+    // GPU page decoder. The cache belongs only to this immutable asset session.
+    let decoded_pages=streaming.then(||zomboid_content::atlas::SharedDecodedPages::new(256*1024*1024));
+    let world_metadata=streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default);
     let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
         && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--controls-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
-        Some(AsyncWorldStreamer::spawn(
+        Some(AsyncWorldStreamer::spawn_with_metadata(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
-            persist_worldgen,
+            persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
         ).map_err(anyhow::Error::msg)?)
     } else { None };
     let mut scene = if streaming {
-        scene::load_streaming(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
-            stream_radius, persist_worldgen)?
+        scene::load_streaming_with_metadata(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
+            stream_radius, persist_worldgen,decoded_pages.clone(),world_metadata.clone())?
     } else if persist_worldgen {
         scene::load_region_from_save_persist(&root, save_dir.as_deref()
             .ok_or_else(|| anyhow::anyhow!("missing --save directory"))?, x0, y0, x1, y1)?
@@ -2267,10 +2416,18 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(save_dir.is_none()&&!persist_worldgen,"FBO trace needs a fresh nonpersistent world");
         return fbo_trace::run(&root,&mut scene,player,cam);
     }
-    // The sandbox-style no-zombie option only changes the simulation's initial
-    // population. The existing empty-zombie update/contact paths work unchanged.
+    // Ordinary PZ population comes from native PZPopMan's streamed outdoor
+    // population (plus the Java VirtualZombieManager indoor admission). The
+    // scene simulator's fixed 40-in-radius-20 spawn is an invented test harness,
+    // not an approximation of PZPopMan. Never silently enable it in gameplay.
+    // Explicit opt-in keeps the existing melee/zombie debugging scenario usable.
+    // Normal outdoor population is initialized through PZPopMan below.
     let no_zombies = a.iter().any(|s| s == "--no-zombies");
-    let mut world = World::new(1, player, &scene.collision, if no_zombies { 0 } else { 40 }, 20);
+    let diagnostic_zombies = a.iter().any(|s| s == "--diagnostic-zombies");
+    anyhow::ensure!(!(no_zombies && diagnostic_zombies),
+        "--no-zombies cannot be combined with --diagnostic-zombies");
+    let mut world = World::new(1, player, &scene.collision,
+        if diagnostic_zombies { 40 } else { 0 }, 20);
     if let (Some(time), Some(day)) = (&saved_time, &saved_day) {
         world.clock = sim::GameClock::from_save(time, day);
         if world.clock.is_some() {
@@ -3248,17 +3405,15 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    println!(
-        "world: seed 1, {} placeholder zombies, tick {} Hz",
-        world.zombies.len(),
-        TICK_HZ
-    );
+    if diagnostic_zombies {
+        println!("world: diagnostic seed 1, {} synthetic spawn positions, tick {} Hz",world.zombies.len(),TICK_HZ);
+    } else { println!("world: tick {} Hz",TICK_HZ); }
     // When persisting new chunks, finish the foreground's initial save writes
     // before starting the second loader. Two writers must never race on map/*.bin.
     if streaming && persist_worldgen && !a.iter().any(|s| s == "--no-async-stream") {
-        async_stream = Some(AsyncWorldStreamer::spawn(
+        async_stream = Some(AsyncWorldStreamer::spawn_with_metadata(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
-            persist_worldgen,
+            persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
         ).map_err(anyhow::Error::msg)?);
     }
     let stream_budget_ms=a.iter().position(|s|s=="--stream-budget-ms")
@@ -3275,6 +3430,36 @@ fn main() -> anyhow::Result<()> {
             .transpose()?.unwrap_or("target/stream-benchmark.csv");
         let worker=async_stream.as_mut().ok_or_else(||anyhow::anyhow!("benchmark requires async streaming"))?;
         return stream_benchmark(&root,&mut scene,worker,world.player,cam,frames,stream_budget_ms,std::path::Path::new(path),depth_bundles,fbo);
+    }
+    // The worker's first full snapshot owns the authoritative initial atlas
+    // placements. Accept it before allocating GPU resources or constructing
+    // native actors, rather than uploading the foreground atlas and replacing
+    // it again on the first interactive redraw. No movement/mutation has been
+    // submitted to the worker yet; the initial response must be exactly one
+    // full snapshot. Keep the existing FIFO path for all subsequent updates.
+    if let Some(worker)=async_stream.as_mut(){
+        let started=std::time::Instant::now();
+        loop{
+            let mut completions=worker.poll();
+            if !completions.is_empty(){
+                anyhow::ensure!(completions.len()==1,"unexpected initial World Streamer responses");
+                match completions.pop().unwrap(){
+                    Completion::Prepared(snapshot)=>{
+                        anyhow::ensure!(snapshot.atlas.is_some(),"initial World Streamer snapshot has no full atlas");
+                        scene.accept_stream_snapshot(snapshot)?;
+                        scene.gpu_atlas_full=false;
+                        scene.gpu_atlas_patches.clear();
+                        break;
+                    }
+                    Completion::Failed(e)=>anyhow::bail!("initial World Streamer: {e}"),
+                    _=>anyhow::bail!("unexpected initial World Streamer mutation"),
+                }
+            }
+            anyhow::ensure!(started.elapsed().as_secs()<60,"initial World Streamer snapshot timed out");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        cam.max_level=((world.player.z-scene.min_level).max(0) as usize).min(scene.level_ranges.len().saturating_sub(2));
+        println!("World Streamer: initial authoritative snapshot accepted in {:.2}s",started.elapsed().as_secs_f64());
     }
     let water_demo=a.iter().any(|s|s=="--water-demo");
     anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
@@ -3325,7 +3510,13 @@ fn main() -> anyhow::Result<()> {
             world.clock=Some(player.fresh_world_clock().map_err(anyhow::Error::msg)?);
         }
         player.init_live_zombies(&scene,&mut world.zombies,world.clock.as_ref(),save_dir.as_deref()).map_err(anyhow::Error::msg)?;
-        println!("zombies: native actors from provisional diagnostic population ({} admitted; population persistence/outfits not ported)",world.zombies.iter().filter(|z|z.native_owned).count());
+        if diagnostic_zombies {
+            println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
+        } else if !no_zombies && save_dir.is_none() {
+            player.start_population(&mut scene,&mut world.zombies,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        } else if !no_zombies {
+            eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
+        }
 
         println!("combat: native reaction assets preloaded in {:.2}s",started.elapsed().as_secs_f64());
         if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
@@ -3335,6 +3526,28 @@ fn main() -> anyhow::Result<()> {
         Some(player)
     };
     let el = EventLoop::new()?;
+    let profile_frames=a.iter().position(|s|s=="--profile-frames")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--profile-frames requires a positive count"))?.parse::<u64>().map_err(anyhow::Error::from))
+        .transpose()?;
+    if let Some(n)=profile_frames{
+        anyhow::ensure!(n>0&&a.iter().any(|s|s=="--profile")&&native_export.is_none()&&save_dir.is_none()&&!persist_worldgen,
+            "--profile-frames requires --profile, a positive count and a fresh non-persistent world without native export");
+    }
+    // A sidecar must not truncate another profiler's open output.
+    let mut profile_outputs=std::collections::HashSet::new();
+    for (flag,default) in [("--profile-output",a.iter().any(|s|s=="--profile").then_some("target/frame-profile.csv")),
+        ("--gpu-profile-output",None),("--memory-profile-output",None)]{
+        let value=a.iter().position(|s|s==flag).map(|i|a.get(i+1).map(String::as_str)
+            .ok_or_else(||anyhow::anyhow!("{flag} requires a path"))).transpose()?.or(default);
+        if let Some(value)=value{
+            let path=std::path::Path::new(value);
+            let key=if path.exists(){path.canonicalize()?}else{
+                let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+                parent.canonicalize()?.join(path.file_name().ok_or_else(||anyhow::anyhow!("{flag} requires a filename"))?)
+            };
+            anyhow::ensure!(profile_outputs.insert(key),"CPU, GPU and memory profile outputs must be distinct");
+        }
+    }
     let profiler=if a.iter().any(|s|s=="--profile"){
         let path=a.iter().position(|s|s=="--profile-output")
             .map(|i|a.get(i+1).map(String::as_str).ok_or_else(||anyhow::anyhow!("--profile-output requires a path")))
@@ -3342,6 +3555,12 @@ fn main() -> anyhow::Result<()> {
         println!("frame profiler -> {path}");
         Some(frame_profile::Profiler::new(std::path::Path::new(path))?)
     }else{None};
+    let gpu_profile_path=a.iter().position(|s|s=="--gpu-profile-output")
+        .map(|i|a.get(i+1).map(std::path::PathBuf::from).ok_or_else(||anyhow::anyhow!("--gpu-profile-output requires a path"))).transpose()?;
+    anyhow::ensure!(gpu_profile_path.is_none()||(profiler.is_some()&&real_player.is_some()),"--gpu-profile-output requires --profile and the native player");
+    let resource_profiler=a.iter().position(|s|s=="--memory-profile-output")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--memory-profile-output requires a path"))
+            .and_then(|p|Ok(resource_profile::ResourceProfiler::new(std::path::Path::new(p))?))).transpose()?;
     el.set_control_flow(ControlFlow::Poll);
     let mut app=App {
         root,
@@ -3363,12 +3582,20 @@ fn main() -> anyhow::Result<()> {
         height: None,
         stream_publication:StreamPublication::new(stream_budget_ms),
         profiler,
+        gpu_profile_path,
+        resource_profiler,
+        world_metadata,
+        profile_frame_id:0,
         interpolate_visuals:!a.iter().any(|s|s=="--no-interpolation"),
         previous_visual:None,
         depth_bundles,
         fbo,
+        no_vsync:a.iter().any(|s|s=="--no-vsync"),
+        profile_frames,
+        submitted_frames:0,
     };
     el.run_app(&mut app)?;
+    if let Some(l)=&mut app.live{if let Some(gpu)=&mut l.gfx.gpu_profiler{gpu.shutdown(&l.gfx.device);}}
     Ok(())
 }
 

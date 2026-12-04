@@ -528,8 +528,6 @@ impl DesktopPlayer {
     /// Core.optionAutoDrink defaults to true; tests can explicitly disable it.
     pub fn set_auto_drink(&mut self, enabled: bool) { self.auto_drink = enabled; }
 
-    pub fn auto_drink_enabled(&self) -> bool { self.auto_drink }
-
     pub fn select_inventory_column(&mut self, other: bool) {
         self.inventory_ui.select_column(if other { InventoryColumn::Other } else { InventoryColumn::Player });
     }
@@ -672,7 +670,11 @@ impl DesktopPlayer {
         aim:Option<zomboid_engine::zombie::iso::vector2::Vector2>,melee:bool,attack:bool,clock:Option<&GameClock>,
         zombies:&mut [Zombie],prioritize:impl FnOnce((i32,i32),(f32,f32)),
     )->Result<(),String>{
+        let profiling=self.combat.profiling;
+        let timer=||profiling.then(std::time::Instant::now);
+        let elapsed=|t:Option<std::time::Instant>|t.map_or(0.,crate::frame_profile::ms);
         self.tick_combat_reactions(scene,zombies,clock)?;
+        let preparation_start=timer();
         self.collision_tick+=1;
         if let (Some(action),Some(target))=(self.pending_metal,self.window_target){
             use zomboid_scene::scene::metal_barricade::MetalBarricadeAction as A;
@@ -739,7 +741,7 @@ impl DesktopPlayer {
             if self.controller.rope_pending_or_active() || self.controller.fence_climb_pending_or_active() || self.controller.window_action_pending_or_active(){
                 scene.rope_transition_span(target,target.exit)?;
                 rates.rope_here=self.collision.square().is_some_and(|sq|sq.0==target.top.0&&sq.1==target.top.1&&sq.2>=target.bottom.2&&sq.2<=target.top.2);
-                rates.rope_zombie_penalty=zombies.iter().filter(|z|Some((z.x.floor() as i32,z.y.floor() as i32,z.z))==self.collision.square()).count() as f32*7.0;
+                rates.rope_zombie_penalty=zombies.iter().filter(|z|!z.population_inactive&&Some((z.x.floor() as i32,z.y.floor() as i32,z.z))==self.collision.square()).count() as f32*7.0;
             }else{self.rope_target=None;}
         }
         if self.collision.square().is_some_and(|sq| scene.has_floor_glass(sq)) {
@@ -770,6 +772,8 @@ impl DesktopPlayer {
         let auto_drink = self.auto_drink;
         let p = self.collision.position();
         let recent_bump=self.last_bump_tick.is_some_and(|t|(self.collision_tick-t)*1000 < 1500*TICK_HZ as u64);
+        self.combat.sim_profile.player_preparation_ms=elapsed(preparation_start);
+        let controller_start=timer();
         let (root,bumps)=self.controller.begin_tick_with_contacts(input,&rates,time,&mut self.rng,|player|{
             if auto_drink { inventory_ui.auto_drink(scene,player,sandbox,&inventory_clock,multiplier)?; }
             Ok(())
@@ -786,6 +790,8 @@ impl DesktopPlayer {
             }).collect();
             Ok((zomboid_engine::zombie::iso::vector2::Vector2::new(separated.delta[0],separated.delta[1]),contacts))
         })?;
+        self.combat.sim_profile.player_controller_ms+=elapsed(controller_start);
+        let collision_start=timer();
         self.finish_live_wounds();
         self.apply_native_separation(scene,zombies);
         if !bumps.is_empty(){
@@ -814,6 +820,8 @@ impl DesktopPlayer {
             self.controller.request_auto_vault(start,end)?
         }else{false};
         self.controller.apply_wall_contact(contact)?;
+        self.combat.sim_profile.player_collision_ms=elapsed(collision_start);
+        let finishing_start=timer();
         let in_room = self
             .collision
             .square()
@@ -822,6 +830,8 @@ impl DesktopPlayer {
             .in_room;
         self.controller
             .finish_tick(time, in_room, &mut self.rng)?;
+        self.combat.sim_profile.player_controller_ms+=elapsed(finishing_start);
+        let attacks_start=timer();
         self.finish_zombie_reaction_contacts(zombies);
         for contact in self.controller.take_melee_contacts(){self.resolve_melee_contact(scene,zombies,contact)?;}
         for contact in self.controller.take_firearm_contacts(){self.resolve_firearm_contact(scene,zombies,clock,contact)?;}
@@ -830,6 +840,7 @@ impl DesktopPlayer {
         for critical in self.controller.take_shove_contacts(){
             self.resolve_standing_shove(scene,zombies,critical)?;
         }
+        self.combat.sim_profile.player_attacks_ms=elapsed(attacks_start);
         if !was_rope&&self.controller.rope_active(){
             // Original rope enter aligns immediately, after the mover stage.
             self.collision.resolve_rope(scene,self.rope_target.ok_or("missing resident rope target")?,&self.controller.player)?;
@@ -1439,8 +1450,6 @@ impl DesktopPlayer {
 
     pub fn take_context_feedback(&mut self)->Option<&'static str>{self.context_feedback.take()}
 
-    pub fn window_mutation_pending(&self) -> bool { self.window_waiting.is_some() }
-
 
     /// Shift+Interact follows the original curtain-only window context branch.
     pub fn update_curtain_context_key(&mut self,scene:&Scene,down:bool,allow:bool)->Result<Option<WindowTarget>,String>{
@@ -1544,7 +1553,7 @@ impl DesktopPlayer {
                     // Harness zombies have no AttackState, so only the
                     // original ordinary same-square penalty is admitted.
                     let penalty=zombies.iter().filter(|z|
-                        (z.x.floor() as i32,z.y.floor() as i32,z.z)==start).count() as f32*7.0;
+                        !z.population_inactive&&(z.x.floor() as i32,z.y.floor() as i32,z.z)==start).count() as f32*7.0;
                     return match controller.request_tall_wall_climb(start,end,penalty,&mut self.rng){
                         Ok(())=>true,
                         Err(e)=>{result=Err(e);false}

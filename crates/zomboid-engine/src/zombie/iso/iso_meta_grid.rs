@@ -1,5 +1,7 @@
 //! zombie.iso.IsoMetaGrid: the world's meta data. So far: map folders, cell headers, rooms and buildings.
 use std::path::Path;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use super::building_def::BuildingDef;
 use super::building_id;
@@ -95,6 +97,38 @@ pub struct IsoMetaGrid {
 }
 
 impl IsoMetaGrid {
+    /// LotHeader has no runtime room/building handles. Its mutation during
+    /// CreateStep1/2 is complete before this call; the independent map index
+    /// may still temporarily remove/reinsert a header during chunk loading.
+    /// Require exact equality, including intensity, tile order and adjacency,
+    /// before sharing its allocation. Never share cells, room/building defs
+    /// or zone state.
+    pub(crate) fn share_static_headers(
+        &mut self,
+        cache: &mut HashMap<(usize, i32, i32), Weak<LotHeader>>,
+    ) -> (usize, usize, usize) {
+        let (mut count, mut bytes, mut mismatches) = (0, 0, 0);
+        for map in &mut self.map_files {
+            for header in map.info_headers.values_mut() {
+                let key = (map.priority, header.cell_x, header.cell_y);
+                if let Some(existing) = cache.get(&key).and_then(Weak::upgrade) {
+                    if existing.as_ref() == header.as_ref() {
+                        if !Arc::ptr_eq(&existing, header) {
+                            count += 1;
+                            bytes += header.allocated_payload_bytes();
+                            *header = existing;
+                        }
+                    } else {
+                        mismatches += 1;
+                    }
+                } else {
+                    cache.insert(key, Arc::downgrade(header));
+                }
+            }
+        }
+        (count, bytes, mismatches)
+    }
+
     pub fn room(&self, r: RoomRef) -> &RoomDef {
         &self.room_defs[r.0 as usize]
     }
@@ -303,7 +337,7 @@ impl IsoMetaGrid {
         let name = format!("{cell_x}_{cell_y}.lotheader");
         self.map_files
             .iter()
-            .find_map(|m| m.info_headers.get(&name))
+            .find_map(|m| m.info_headers.get(&name).map(Arc::as_ref))
     }
 
     /// zombie.iso.IsoMetaGrid.isValidChunk: procedural cells are valid even without a lotheader.
@@ -374,7 +408,7 @@ impl IsoMetaGrid {
         }
         let r = self.load_cell_inner(
             priority,
-            &mut info,
+            Arc::make_mut(&mut info),
             cell_idx,
             data,
             w_x,
@@ -678,7 +712,7 @@ impl IsoMetaGrid {
                         .info_headers
                         .get_mut(&format!("{cell_x}_{cell_y}.lotheader"))
                     {
-                        h.adjacent_cells = adj;
+                        Arc::make_mut(h).adjacent_cells = adj;
                     }
                 }
             }

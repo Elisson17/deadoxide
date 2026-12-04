@@ -9,24 +9,39 @@ use zomboid_engine::zombie::characters::iso_zombie_thump::{LiveThumpBatch, Squar
 struct ThumpSquares<'a> {
     chunks: &'a mut [IsoChunk],
     index: &'a HashMap<(i32,i32),usize>,
+    parked: Option<&'a mut HashMap<(i32,i32),IsoChunk>>,
+    affected_parked: std::collections::HashSet<(i32,i32)>,
 }
 
 impl GetSquare for ThumpSquares<'_> {
     fn get_grid_square(&self,x:i32,y:i32,z:i32)->Option<&IsoGridSquare> {
-        let i=*self.index.get(&(x.div_euclid(8),y.div_euclid(8)))?;
-        self.chunks.get(i)?.get_grid_square(x.rem_euclid(8),y.rem_euclid(8),z)
+        let key=(x.div_euclid(8),y.div_euclid(8));
+        let chunk=if let Some(&i)=self.index.get(&key){self.chunks.get(i)?}
+            else if self.affected_parked.contains(&key){self.parked.as_ref()?.get(&key)?}
+            else{return None;};
+        chunk.get_grid_square(x.rem_euclid(8),y.rem_euclid(8),z)
     }
 }
 impl SquaresMut for ThumpSquares<'_> {
     fn get_grid_square_mut(&mut self,x:i32,y:i32,z:i32)->Option<&mut IsoGridSquare> {
-        let i=*self.index.get(&(x.div_euclid(8),y.div_euclid(8)))?;
-        self.chunks.get_mut(i)?.get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z)
+        let key=(x.div_euclid(8),y.div_euclid(8));
+        let chunk=if let Some(&i)=self.index.get(&key){self.chunks.get_mut(i)?}
+            else if self.affected_parked.contains(&key){self.parked.as_mut()?.get_mut(&key)?}
+            else{return None;};
+        chunk.get_grid_square_mut(x.rem_euclid(8),y.rem_euclid(8),z)
     }
 }
 
 impl SceneState {
     fn apply_thump_batch(&mut self,batch:&LiveThumpBatch)->Result<(),String> {
-        let mut squares=ThumpSquares { chunks:&mut self.chunks,index:&self.chunk_index };
+        // The worker may already have unloaded a chunk still visible in the
+        // foreground's last accepted snapshot. Apply to the exact parked
+        // object, with the same identity/health preflight as a resident one.
+        // Never reload a different object from disk or accept stale ordinals.
+        let affected_parked=batch.affected_squares().map(|(x,y,_)|(x.div_euclid(8),y.div_euclid(8)))
+            .filter(|key|!self.chunk_index.contains_key(key)).collect();
+        let mut squares=ThumpSquares { chunks:&mut self.chunks,index:&self.chunk_index,
+            parked:self.stream.as_mut().map(|s|&mut s.parked),affected_parked };
         batch.apply(&mut squares,&self.world.sprites,&self.world.alias)
     }
 }
@@ -91,6 +106,25 @@ mod tests {
         let batch=LiveThumpBatch {changes:vec![LiveThumpChange{
             target:ThumpTarget{x:owner.0,y:owner.1,z:owner.2,index:target.object_index},before,after
         }],glass,identities};
+        // Reproduce the streamer-ahead race with the exact same authored
+        // window, before applying the ordinary resident path below.
+        let key=(owner.0.div_euclid(8),owner.1.div_euclid(8));
+        let mut ahead=load_streaming(&root,None,8280.5,11696.5,3,false).map_err(|e|e.to_string())?;
+        // A teleport releases the outgoing window in a single budgeted step.
+        ahead.stream_around_budget_unrebuilt(owner.0 as f32+96.5,owner.1 as f32+96.5,1).map_err(|e|e.to_string())?;
+        assert!(!ahead.stream_chunk_resident(key.0,key.1));
+        let parked=ahead.state.as_ref().unwrap().stream.as_ref().unwrap();
+        assert!(parked.parked.contains_key(&key));
+        ahead.apply_zombie_thump_batch_unrebuilt(&batch)?;
+        let parked=ahead.state.as_ref().unwrap().stream.as_ref().unwrap();
+        assert!(parked.dirty.contains(&key));
+        let sq=parked.parked[&key].get_grid_square(owner.0.rem_euclid(8),owner.1.rem_euclid(8),owner.2).unwrap();
+        let ObjectKind::IsoWindow(w)=&sq.objects[target.object_index].kind else{return Err("parked window identity lost".into());};
+        assert!(w.smashed&&w.health==0);
+        assert!(ahead.apply_zombie_thump_batch_unrebuilt(&batch).is_err());
+        // Reload from the authoritative parked state, not the original file.
+        ahead.stream_around(owner.0 as f32+0.5,owner.1 as f32+0.5).map_err(|e|e.to_string())?;
+        assert!(ahead.observe_window(target)?.smashed);
         let revision=main.fbo_chunk_revision(owner.0.div_euclid(8),owner.1.div_euclid(8));
         worker.apply_zombie_thump_batch_unrebuilt(&batch)?;
         assert!(!main.observe_window(target)?.smashed);
@@ -159,8 +193,8 @@ mod tests {
         let batch=LiveThumpBatch{changes:vec![LiveThumpChange{
             target:ThumpTarget{x:owner.0,y:owner.1,z:owner.2,index:target.object_index},before,after,
         }],glass,identities};
-        worker.apply_zombie_thump_batch(batch.clone())?;
-        // A worker ACK is deliberately NOT a foreground world mutation.
+        worker.queue_zombie_thump_batch(batch.clone())?;
+        // Enqueuing the asynchronous impact must not speculatively mutate the foreground.
         assert!(!main.observe_window(target)?.smashed);
         let mut published=false;
         let mut acknowledged=false;
