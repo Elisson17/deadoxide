@@ -83,13 +83,16 @@ pub fn load_x_model(path: &Path) -> Result<LoadedModelData> {
         bail!("model {} contains no vertices", path.display());
     }
     let raw_height = (raw_max_y - raw_min_y).max(1.0e-4);
-    let scale = CHARACTER_HEIGHT_LEVELS / raw_height;
+    // In PZ isometric projection, 1 Z-level = 192 px while 1 X/Y tile = 64 px (ratio 3.0).
+    // Scale X/Y proportionally so humanoid shoulders/torso/limbs match true 1:1 PZ screen proportions.
+    let scale_z = CHARACTER_HEIGHT_LEVELS / raw_height;
+    let scale_xy = scale_z * 2.65;
 
     // Assimp `x_file_importer` converts DirectX .x to RH and `MAKE_LEFT_HANDED` restores +Z
     // forward, +Y up, +X left. Mapping (ax, ay, az) -> (az, ax, ay) is a proper rotation (det=+1)
     // into our character-local space (+X forward, +Y left, +Z up).
     let to_local_pos = |ax: f32, ay: f32, az: f32| -> [f32; 3] {
-        [az * scale, ax * scale, (ay - raw_min_y) * scale]
+        [az * scale_xy, ax * scale_xy, (ay - raw_min_y) * scale_z]
     };
     let to_local_dir = |nx: f32, ny: f32, nz: f32| -> [f32; 3] { normalize3([nz, nx, ny]) };
 
@@ -307,6 +310,53 @@ pub fn load_png_rgba(path: &Path) -> Result<DecodedTexture> {
     })
 }
 
+/// Alpha-composite original PZ UV clothing overlay textures (e.g. trousers, shirt, shoes)
+/// onto a base body skin texture, matching `ModelInstanceTextureCreator`'s layered body atlas.
+pub fn composite_clothing_layers(
+    base: &mut DecodedTexture,
+    game_root: &Path,
+    layer_rel_paths: &[&str],
+) -> usize {
+    let mut applied = 0;
+    let bw = base.width as usize;
+    let bh = base.height as usize;
+    if bw == 0 || bh == 0 {
+        return 0;
+    }
+    for rel in layer_rel_paths {
+        let path = game_root.join(rel);
+        let Ok(layer) = load_png_rgba(&path) else {
+            continue;
+        };
+        let lw = layer.width as usize;
+        let lh = layer.height as usize;
+        if lw == 0 || lh == 0 {
+            continue;
+        }
+        for y in 0..bh {
+            let sy = (y * lh) / bh;
+            for x in 0..bw {
+                let sx = (x * lw) / bw;
+                let si = (sy * lw + sx) * 4;
+                let sa = layer.rgba[si + 3] as f32 / 255.0;
+                if sa <= 0.004 {
+                    continue;
+                }
+                let di = (y * bw + x) * 4;
+                let inv = 1.0 - sa;
+                base.rgba[di] = (layer.rgba[si] as f32 * sa + base.rgba[di] as f32 * inv) as u8;
+                base.rgba[di + 1] =
+                    (layer.rgba[si + 1] as f32 * sa + base.rgba[di + 1] as f32 * inv) as u8;
+                base.rgba[di + 2] =
+                    (layer.rgba[si + 2] as f32 * sa + base.rgba[di + 2] as f32 * inv) as u8;
+                base.rgba[di + 3] = 255;
+            }
+        }
+        applied += 1;
+    }
+    applied
+}
+
 /// Locate a character or zombie body PNG texture under `<game_root>/media/textures/Body/`
 /// (or `<game_root>/media/textures/`), trying `preferred` filenames first and then falling back
 /// to the first `.png` whose filename contains `pattern_substr` (case-insensitive).
@@ -514,8 +564,17 @@ impl GameCharacterAssets {
             &["MaleBody01a.png", "MaleBody01.png", "MaleBody02a.png"],
             "malebody",
         ) {
-            let decoded = load_png_rgba(&p)?;
+            let mut decoded = load_png_rgba(&p)?;
             loaded_count += 1;
+            loaded_count += composite_clothing_layers(
+                &mut decoded,
+                game_root,
+                &[
+                    "media/textures/Clothes/Trousers_Mesh/TrousersMesh_Denim.png",
+                    "media/textures/Clothes/Shirt_Tshirt_Textures/Shirt_LumberjackBlue.png",
+                    "media/textures/Clothes/Shoes_Socks_Textres/BlackShoes.png",
+                ],
+            );
             GpuBodyTexture::from_decoded(
                 device,
                 queue,
@@ -542,8 +601,17 @@ impl GameCharacterAssets {
             &["M_ZedBody01.png", "M_ZedBody02.png", "F_ZedBody01.png"],
             "zedbody",
         ) {
-            let decoded = load_png_rgba(&p)?;
+            let mut decoded = load_png_rgba(&p)?;
             loaded_count += 1;
+            loaded_count += composite_clothing_layers(
+                &mut decoded,
+                game_root,
+                &[
+                    "media/textures/Clothes/Trousers_Mesh/TrousersMesh_Black.png",
+                    "media/textures/Clothes/Shirt_Tshirt_Textures/TShirt_ArmyGreen.png",
+                    "media/textures/Clothes/Shoes_Socks_Textres/ArmyBoots.png",
+                ],
+            );
             GpuBodyTexture::from_decoded(
                 device,
                 queue,
@@ -571,8 +639,17 @@ impl GameCharacterAssets {
             "f_zedbody",
         ) {
             match load_png_rgba(&p) {
-                Ok(decoded) => {
+                Ok(mut decoded) => {
                     loaded_count += 1;
+                    loaded_count += composite_clothing_layers(
+                        &mut decoded,
+                        game_root,
+                        &[
+                            "media/textures/Clothes/Trousers_Mesh/TrousersMesh_DenimLight.png",
+                            "media/textures/Clothes/Shirt_Tshirt_Textures/Shirt_LumberjackRed.png",
+                            "media/textures/Clothes/Shoes_Socks_Textres/BrownShoes.png",
+                        ],
+                    );
                     Some(GpuBodyTexture::from_decoded(
                         device,
                         queue,
