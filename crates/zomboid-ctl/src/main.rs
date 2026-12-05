@@ -502,6 +502,55 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        _ => bail!("usage: zomboid-ctl check <game-root>"),
+        #[cfg(unix)]
+        "live-state" => {
+            let resp = zomboid_game::ipc::unix::send_request(
+                &root,
+                &zomboid_game::ipc::IpcRequest::State,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        #[cfg(unix)]
+        "live-cmd" => {
+            let json = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("usage: zomboid-ctl live-cmd <sock> <json>"))?;
+            let command: zomboid_game::GameCommand = serde_json::from_str(&json)?;
+            let resp = zomboid_game::ipc::unix::send_request(
+                &root,
+                &zomboid_game::ipc::IpcRequest::Command { command },
+            )?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        #[cfg(unix)]
+        "live-step" => {
+            let ticks: u32 = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("usage: zomboid-ctl live-step <sock> <ticks>"))?
+                .parse()?;
+            let resp = zomboid_game::ipc::unix::send_request(
+                &root,
+                &zomboid_game::ipc::IpcRequest::Command {
+                    command: zomboid_game::GameCommand::StepTicks { ticks },
+                },
+            )?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        #[cfg(unix)]
+        "live-shot" => {
+            let path = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("usage: zomboid-ctl live-shot <sock> <out.png>"))?;
+            let resp = zomboid_game::ipc::unix::send_request(
+                &root,
+                &zomboid_game::ipc::IpcRequest::Shot { path },
+            )?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        _ => bail!("usage: zomboid-ctl <check|live-state|live-cmd|live-step|live-shot> ..."),
     }
 }

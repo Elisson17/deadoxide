@@ -674,6 +674,36 @@ impl DesktopPlayer {
         let timer=||profiling.then(std::time::Instant::now);
         let elapsed=|t:Option<std::time::Instant>|t.map_or(0.,crate::frame_profile::ms);
         self.tick_combat_reactions(scene,zombies,clock)?;
+        let time = Self::frame_time(&self.assets, clock)?;
+        // AttackState.execute runs during the native zombie update above.
+        // Apply every queued sprinter attack before IsoPlayer.updateInternal2
+        // consumes slowFactor and decrements slowTimer in the player tick.
+        let player = &mut self.controller.player;
+        for actor in self.combat.actors.iter_mut().flatten() {
+            for _ in 0..actor.take_live_attack_slow_updates() {
+                zomboid_engine::zombie::ai::states::attack_state::apply_sprinter_attack_slow(
+                    &mut player.slow_factor, &mut player.slow_timer, time.multiplier,
+                );
+            }
+        }
+        // IsoPlayer.TestZombieSpotPlayer updates closestZombie using
+        // IsoMovingObject.DistTo (Manhattan distance), before updateInternal2
+        // decides whether a nearby attack's slowFactor survives. That field
+        // is reset at the end of each player movement tick. Only actors that
+        // already have the player as a native target are admitted here; the
+        // broader player-visibility scan requires the unported LightingJNI.
+        // A crawler/on-floor zombie must not keep the slowdown active.
+        let player_pos=self.collision.position();
+        for (id,actor) in self.combat.actors.iter().enumerate() {
+            let Some(actor)=actor.as_ref() else {continue};
+            if self.combat.suspended.contains(&id)
+                || actor.sp.population_virtualization_pending
+                || !actor.sp.target || actor.on_floor
+                || scene.current_square(actor.character.moving.x,actor.character.moving.y,actor.character.moving.z).is_none(){continue;}
+            let m=&actor.character.moving;
+            let dist=(m.x-player_pos.x).abs()+(m.y-player_pos.y).abs();
+            if dist<player.closest_zombie {player.closest_zombie=dist;}
+        }
         let preparation_start=timer();
         self.collision_tick+=1;
         if let (Some(action),Some(target))=(self.pending_metal,self.window_target){
@@ -763,7 +793,6 @@ impl DesktopPlayer {
             ..Default::default()
         };
         self.previous_run = run;
-        let time = Self::frame_time(&self.assets, clock)?;
         self.prepare_live_wounds(time);
         let inventory_ui = &self.inventory_ui;
         let sandbox = self.assets.inventory_sandbox();

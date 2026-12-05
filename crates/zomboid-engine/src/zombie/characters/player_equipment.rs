@@ -507,6 +507,15 @@ fn reject_special_equipment(world: &World<'_>, id: ItemId, item: &LiveItem) -> R
 pub fn validate_hand_item(world: &World<'_>, root: ContainerId, id: ItemId) -> Result<(), String> {
     let item = owned_item(world, root, id)?;
     supported_item(world, id)?;
+    // The new E67 HandWeapon oracle class is not yet wired into the native
+    // player controller, combat or hand-save lifecycle. Only the existing
+    // stock WindowTool representation has those validated integrations.
+    if item.item_type == ItemType::Weapon
+        && (!matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::WindowTool)
+            || !crate::zombie::inventory::runtime::item::is_native_stock_weapon(&item.full_type))
+    {
+        return Err("not ported: general HandWeapon player equipment".into());
+    }
     if !matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Clothing | ItemType::Weapon)
         && !(item.full_type=="Base.BlowTorch" && item.item_type==ItemType::Drainable
             && matches!(item.kind,crate::zombie::inventory::runtime::item::Kind::Drainable(_))) {
@@ -519,7 +528,10 @@ pub fn validate_hand_item(world: &World<'_>, root: ContainerId, id: ItemId) -> R
 /// Runtime factory must have made a real Clothing item, not a ComboItem.
 pub fn wearable_location(world: &World<'_>, id: ItemId) -> Result<ResourceLocation, String> {
     let item = world.items.get(id).ok_or("unknown wearable handle")?;
-    if item.item_type != ItemType::Clothing || !item.is_clothing() {
+    if item.item_type != ItemType::Clothing
+        || item.clothing().is_none()
+        || !crate::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type)
+    {
         return Err("not ported: non-clothing wearable".into());
     }
     let script = world.scripts.item(item.script);

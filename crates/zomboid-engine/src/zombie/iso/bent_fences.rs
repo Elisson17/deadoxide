@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::iso_directions::{IsoDirections, VALUES};
+use super::iso_grid_square::{GetSquare, IsoGridSquare};
+use super::sprite::iso_sprite_manager::IsoSpriteManager;
 use super::tile_overlays::npe;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{cast_table, TableRef, Throwable, R};
@@ -25,7 +27,7 @@ pub struct Entry {
 }
 
 /// zombie.iso.BentFences (one instance: BentFences.getInstance()).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BentFences {
     pub entries: Vec<Rc<Entry>>,
     /// HashSets/HashMap in the original: their order is not observable through the class.
@@ -126,5 +128,151 @@ impl BentFences {
             }
         }
         Ok(())
+    }
+}
+
+impl Entry {
+    /// zombie.iso.BentFences.Entry.isNorth
+    fn is_north(&self) -> bool {
+        self.dir == IsoDirections::N || self.dir == IsoDirections::S
+    }
+
+    /// zombie.iso.BentFences.getBendStage: the first stage whose tiles hold the sprite, -1 for none.
+    fn bend_stage(&self, name: &str) -> i32 {
+        for i in 0..self.stages.len() as i32 {
+            if self
+                .stages
+                .get(&i)
+                .is_some_and(|t| t.iter().any(|n| n == name))
+            {
+                return i;
+            }
+        }
+        -1
+    }
+}
+
+/// The sprite name of an object (`obj.sprite.name`).
+fn sprite_name<'a>(
+    sm: &'a IsoSpriteManager,
+    obj: &super::iso_object::IsoObject,
+) -> Option<&'a str> {
+    obj.sprite.and_then(|s| sm.sprite(s).name.as_deref())
+}
+
+impl BentFences {
+    /// zombie.iso.BentFences.getObjectForEntry: the square has an object with the sprite of `tiles[index]`.
+    fn has_object_for_entry(
+        sm: &IsoSpriteManager,
+        square: &IsoGridSquare,
+        tiles: &[String],
+        index: usize,
+    ) -> bool {
+        square
+            .objects
+            .iter()
+            .any(|o| sprite_name(sm, o) == Some(tiles[index].as_str()))
+    }
+
+    /// zombie.iso.BentFences.isValidSpan: every tile of the fence span has a square, and an object with its sprite.
+    fn is_valid_span<G: GetSquare + ?Sized>(
+        sm: &IsoSpriteManager,
+        g: &G,
+        sq: &IsoGridSquare,
+        tiles: &[String],
+        entry: &Entry,
+        index: usize,
+    ) -> bool {
+        for i in 0..tiles.len() {
+            let d = i as i32 - index as i32;
+            let (x, y) = if entry.is_north() {
+                (sq.x + d, sq.y)
+            } else {
+                (sq.x, sq.y + d)
+            };
+            let Some(square) = g.get_grid_square(x, y, sq.z) else {
+                return false;
+            };
+            if index != i && !Self::has_object_for_entry(sm, square, tiles, i) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// zombie.iso.BentFences.getTileIndex(tiles, obj, entry) (forceFirst false).
+    fn tile_index<G: GetSquare + ?Sized>(
+        sm: &IsoSpriteManager,
+        g: &G,
+        sq: &IsoGridSquare,
+        name: &str,
+        tiles: &[String],
+        entry: &Entry,
+    ) -> i32 {
+        let (mut index, mut last_index) = (-1i32, -1i32);
+        let center = tiles.len() / 2;
+        for (i, t) in tiles.iter().enumerate() {
+            if t == name && Self::is_valid_span(sm, g, sq, tiles, entry, i) {
+                if i == center {
+                    return i as i32;
+                }
+                last_index = index;
+                index = i as i32;
+            }
+        }
+        if entry.bend_stage(name) == 0 {
+            if last_index == -1 {
+                index
+            } else {
+                last_index
+            }
+        } else {
+            index
+        }
+    }
+
+    /// zombie.iso.BentFences.getEntryForObject(obj): of the entries listing the sprite, the valid one with the
+    /// longest span (the first of equals).
+    fn entry_for_object<G: GetSquare + ?Sized>(
+        &self,
+        sm: &IsoSpriteManager,
+        g: &G,
+        sq: &IsoGridSquare,
+        obj: &super::iso_object::IsoObject,
+    ) -> Option<Rc<Entry>> {
+        let name = sprite_name(sm, obj)?;
+        let mut matched: Option<Rc<Entry>> = None;
+        for entry in self.fence_map.get(name)? {
+            let stage = entry.bend_stage(name);
+            if stage == -1 {
+                continue;
+            }
+            let Some(tiles) = entry.stages.get(&stage) else {
+                continue;
+            };
+            if Self::tile_index(sm, g, sq, name, tiles, entry) != -1
+                && matched.as_ref().is_none_or(|m| m.length < entry.length)
+            {
+                matched = Some(entry.clone());
+            }
+        }
+        matched
+    }
+
+    /// zombie.iso.BentFences.isUnbentObject(obj): a fence object that has bend stages left.
+    pub fn is_unbent_object<G: GetSquare + ?Sized>(
+        &self,
+        sm: &IsoSpriteManager,
+        g: &G,
+        sq: &IsoGridSquare,
+        obj: &super::iso_object::IsoObject,
+    ) -> bool {
+        let Some(entry) = self.entry_for_object(sm, g, sq, obj) else {
+            return false;
+        };
+        let Some(name) = sprite_name(sm, obj) else {
+            return false;
+        };
+        entry.bend_stage(name) < entry.stages.len() as i32 - 1
     }
 }

@@ -224,7 +224,7 @@ impl DesktopPlayer {
                 zombies_fence_lunge:sandbox_bool("ZombieLore.ZombiesFenceLunge")?,
                 fence_thumpers_required:sandbox.get_int("ZombieLore.FenceThumpersRequired").ok_or("missing ZombieLore.FenceThumpersRequired")?,
                 bent_fence_tiles:Some(bent_fence_tiles),
-                crowd:Default::default(),dropped_items:Some(dropped_items),
+                crowd:Default::default(),attackers:Vec::new(),dropped_items:Some(dropped_items),
             }),
         });
         Ok(())

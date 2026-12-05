@@ -189,6 +189,8 @@ pub struct SinglePlayerWorld {
     pub bent_fence_tiles: Option<Rc<std::collections::HashSet<String>>>,
     /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
     pub crowd: CrowdPositions,
+    /// Extra attacking zombies for the headless combat probe.
+    pub attackers: Vec<(f32, f32)>,
     /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
     /// loaded and a door cannot break)
     pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
@@ -912,6 +914,8 @@ impl IsoZombie {
         let value = match ty {
             "Boolean" if text != "?" => SlotValue::Bool(text == "true"),
             "Float" => SlotValue::Float(java::parse_float(text).unwrap_or(0.0)),
+            // `hitHeadType`: the field `hitHeadWhileOnFloor`, set only by the player's melee targeting (never here)
+            "Int" if text != "?" => SlotValue::Int(text.parse().unwrap_or(0)),
             "String" if NULL_STRINGS.contains(&name) => SlotValue::String(None),
             "String" => SlotValue::String(Some(text.to_string())),
             _ => {
@@ -1404,6 +1408,8 @@ impl IsoZombie {
             if self.time_since_seen_flesh>240.0 && self.time_since_respond_to_sound>5.0 {
                 respond_to_sound(self,world,rd.squares)?;
             }
+        } else if self.sp.world_sound_made && self.time_since_seen_flesh > 240.0 && self.time_since_respond_to_sound > 5.0 {
+            return Err("IsoZombie.RespondToSound: a zombie that answers the world sound of a hit is not ported".into());
         }
         // RespondToSound may reset the timer. Increment it afterwards, not
         // before the callback, even in the tick a sound starts a new path.
@@ -1573,7 +1579,12 @@ impl IsoZombie {
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState, world: &mut ZombieWorld, rd:&SpRead) -> Result<(), String> {
+    fn state_exit(
+        &mut self,
+        state: ZombieState,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         match state {
             ZombieState::ClimbFence => self.climb_fence_exit(),
             ZombieState::ClimbWindow => self.climb_window_exit(),
@@ -1627,7 +1638,7 @@ impl IsoZombie {
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p, world,rd)?;
+            self.state_exit(p, world, rd)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;

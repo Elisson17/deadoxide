@@ -419,6 +419,8 @@ pub struct SpState {
     pub shootable:bool,
     pub floor_hit_head:i32,
     pub stagger_back: bool,
+    /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
+    pub world_sound_made: bool,
     pub become_crawler: bool,
     /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
     pub reanimate: bool,
@@ -459,6 +461,8 @@ pub struct SpState {
     pub attack_did_damage: bool,
     /// Opt-in live local player contact bridge; oracle stand-ins retain their explicit unsupported branch.
     pub live_player_attack_contacts: bool,
+    /// Sprinter attack ticks awaiting the live player owner.
+    pub live_attack_slow_updates: u32,
     /// Actual local player's forward vector for the live stepped-on test.
     /// None preserves the headless scenario's original stand-in.
     pub live_player_forward: Option<[f32;2]>,
@@ -539,6 +543,7 @@ impl Default for SpState {
             shootable:true,
             floor_hit_head:0,
             stagger_back: false,
+            world_sound_made: false,
             become_crawler: false,
             reanimate: false,
             can_walk: true,
@@ -566,6 +571,7 @@ impl Default for SpState {
             attack_outcome: String::new(),
             attack_did_damage: false,
             live_player_attack_contacts: false,
+            live_attack_slow_updates: 0,
             live_player_forward: None,
             live_outfit: None,
             player_attack_contacts: Vec::new(),

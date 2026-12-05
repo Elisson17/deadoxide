@@ -464,9 +464,12 @@ impl IsoZombie {
         // `player.isDoShove() && !wielder.isAimAtFloor()`: the stand-in does not shove
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
-        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade"){0.0}else{weapon.push_back_mod*modifiers.wielder.shoving_mod*if weapon.is_of_category("axe")&&modifiers.wielder.weapon_level>=6{2.0}else{1.0}};
-        // wielder.addWorldSoundUnlessInvisible(5, 1, false): a world sound nobody answers within a scenario (the
-        // zombie reacts to sounds only after `timeSinceSeenFlesh > 240`, which a hit resets)
+        // HandWeapon.getStaggerBackTimeMod: preserve Java multiplication order and the live wielder's perks.
+        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade") { 0.0 } else {
+            weapon.push_back_mod * if weapon.is_of_category("axe") && modifiers.wielder.weapon_level >= 6 { 2.0 } else { 1.0 } * modifiers.wielder.shoving_mod
+        };
+        // Record the hit sound for the headless oracle; the live sound manager owns actual sound dispatch.
+        self.sp.world_sound_made = true;
         self.calculate_hit_direction(weapon, rd);
         // setAttackedBy(wielder): the stand-in
         let damage = if modifiers.remote {
@@ -695,16 +698,20 @@ impl IsoZombie {
                 true,
             );
         }
-        // `target instanceof IsoZombie && getEatBodyTarget() != null`: a zombie that is hit while it eats is not ported
-        // (the hit scenarios have no corpse)
+        // `target instanceof IsoZombie && getEatBodyTarget() != null`: the reaction is ON_KNEES or EATING (it replaces any
+        // other, `hitReaction != NONE`: no stagger back); `getEatBodyTarget()` is the zombie's own field, not the
+        // variable that reads and updates it
         if self.sp.eat.get().target.is_some() {
-            return Err(
-                "CombatManager.processHit: a hit on a zombie that eats is not ported".into(),
-            );
+            let on_knees = {
+                let ctx = self.anim.as_ref().map(|a| &a.action_context);
+                self.sp_variable_boolean(ctx, "onknees", rd)
+            };
+            self.sp.hit_reaction = if on_knees { "OnKnees" } else { "Eating" }.to_string();
+            // getBodyPart(default): the spine, no draw; createCombatData: `usePhysicHitReaction()` is false
+            return Ok(());
         }
         // `hitReaction == FLOOR`: no
         // hitReaction == NONE: setStaggerBack(true), setHitReaction("")
-        let _ = rd;
         self.sp.stagger_back = true;
         self.sp.hit_reaction = String::new();
         // createCombatData: `usePhysicHitReaction()` is false

@@ -55,6 +55,42 @@ impl World<'_> {
             Kind::Food(_) => self.food_update(id),
             Kind::Drainable(_) => self.drainable_update(id),
             Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::Bag{..} | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
+            Kind::AlarmClock(_) | Kind::AlarmClockClothing(_, _) => {
+                self.alarm_update(id);
+                Ok(())
+            }
+            Kind::GeneralClothing(_) => Err(unported("Clothing.update")),
+            Kind::HandWeapon(_) => Err(unported("HandWeapon.update")),
+            Kind::WeaponPart(_) => Err(unported("WeaponPart.update")),
+        }
+    }
+
+    /// zombie.inventory.types.AlarmClock.update / AlarmClockClothing.update (single-player, no grid square).
+    fn alarm_update(&mut self, id: ItemId) {
+        let minutes = self.game_time.get_minutes();
+        let hour = self.game_time.get_hour();
+        let world_age_hours = self.game_time.get_world_age_hours();
+        let Some(ac) = self.items[id].alarm_data_mut() else {
+            return;
+        };
+        if ac.alarm_set {
+            if !ac.is_ringing()
+                && ac.force_dont_ring != minutes
+                && ac.alarm_hour == hour
+                && ac.alarm_minutes == minutes
+            {
+                ac.ring_since = world_age_hours;
+            }
+            if ac.is_ringing() {
+                ac.ring_since = ac.ring_since.min(world_age_hours);
+                // getAlarmSquare() is null without grid/world items -> stopRinging()
+                ac.ring_sound = -1;
+                ac.ring_since = -1.0;
+                ac.force_dont_ring = minutes / 10 * 10;
+            }
+            if ac.force_dont_ring != minutes {
+                ac.force_dont_ring = -1;
+            }
         }
     }
 

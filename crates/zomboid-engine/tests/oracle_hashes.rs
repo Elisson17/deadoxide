@@ -545,6 +545,21 @@ fn pathgraph_matches_original() {
 }
 
 #[test]
+fn pathfindnative_matches_original() {
+    // keep in step with the `pathfindnative` line of tools/oracle.sh
+    check(
+        "pathfindnative",
+        &[
+            "nbits:1033:1457:1038:1462",
+            "psearch:1033:1457:1038:1462:100:8:player:native",
+            "psearch:1033:1457:1038:1462:150:21:zombie:sq:native",
+            "psearch:1033:1457:1038:1462:150:22:player:sq:native",
+            "psearch:1033:1457:1038:1462:100:23:crawler:sq:native",
+        ],
+    );
+}
+
+#[test]
 fn pathsearch_matches_original() {
     // keep in step with the `pathsearch` line of tools/oracle.sh
     check(
@@ -671,6 +686,20 @@ fn zombieattack_matches_original() {
             "zai:368:900:3.0:0:none:see=1:corpse=8277.5,11670.5",
             "zai:369:900:-3.0:0:none:see=1:corpse=8282.8,11670.5",
             "zai:370:900:3.0:0:none:see=1:corpse=8280.5,11668.5",
+            "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:366:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:367:470:3.0:0:hit200@Base.Axe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:368:520:3.0:0:hit250@Base.HuntingKnife@1.0@ce:see=1:corpse=8280.5,11671.1,2",
+            "zai:369:480:3.0:0:hit200,205@Base.LeadPipe@1.0@e:see=1:corpse=8280.5,11671.1",
+            "zai:370:400:3.0:0:hit120@Base.BaseballBat@1.0@e:see=1:corpse=8277.5,11670.5",
+            "zai:360:600:0.6:0:force:see=1:speed=1",
+            "zai:361:900:-0.6:0:force:see=1:speed=1",
+            "zai:362:900:0:0.6:force:see=1:speed=1",
+            "zai:360:600:0.6:0:force:see=1:hurt=40:speed=1",
+            "zai:365:540:3.0:0:hit300@Base.BaseballBat@1.0@e:see=1:corpse=8280.5,11671.1:speed=1",
+            "zai:374:600:0.6:0:force:see=1:attackers=2,8281.6,11670.5",
+            "zai:375:600:0.6:0:force:see=1:strength=1:attackers=1,8281.6,11670.5",
+            "zai:376:540:3.0:0:hit300@Base.BaseballBat@100.0@e:corpse=8280.5,11671.1",
         ],
     );
 }

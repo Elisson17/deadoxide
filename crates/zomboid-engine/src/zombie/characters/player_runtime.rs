@@ -1690,6 +1690,38 @@ mod tests {
     }
 
     #[test]
+    fn sprinter_attack_slow_is_consumed_by_player_movement() {
+        use crate::zombie::ai::states::attack_state::apply_sprinter_attack_slow;
+        let mut rand = RandAbstract::new(Random::new(1));
+        let mut p = spawn(&mut rand, Some(SurvivorDesc::default()));
+        let input = LocalPlayerInput {
+            move_vector: LocalPlayerInput::keyboard_move_vector(true, false, false, false, false, true),
+            animation_ready: true,
+            ..Default::default()
+        };
+        // Two sprinter attacks in one world tick, before the player's movement.
+        apply_sprinter_attack_slow(&mut p.slow_factor, &mut p.slow_timer, 1.6);
+        apply_sprinter_attack_slow(&mut p.slow_factor, &mut p.slow_timer, 1.6);
+        let rates = MovementRateInputs::default();
+        // IsoPlayer.TestZombieSpotPlayer observed an upright attacker within
+        // 1.2 Manhattan tiles before this updateInternal2 invocation.
+        p.closest_zombie=0.8;
+        // The same GameTime multiplier feeds AttackState and the player's
+        // currentSpeed/slowFactor update; these cannot represent two clocks.
+        p.update_movement_input(input, &rates, 1.6, 1.6, 1.0 / 30.0).unwrap();
+        assert!((p.current_speed - 0.47).abs() < 1e-6);
+        assert!((p.player_move_dir.get_length() - 0.47).abs() < 1e-6);
+        assert!((p.slow_factor - 0.044).abs() < 1e-6);
+        assert!((p.slow_timer - (33.2 - 1.0 / 30.0)).abs() < 1e-5);
+        // updateInternal2 resets the nearest-distance field every frame;
+        // the next visibility pass must populate it again.
+        p.closest_zombie=0.8;
+        p.update_movement_input(input, &rates, 1.6, 1.6, 1.0 / 30.0).unwrap();
+        assert!((p.current_speed - 0.478).abs() < 1e-6);
+        assert!((p.slow_factor - 0.028).abs() < 1e-6);
+    }
+
+    #[test]
     fn sprint_requires_previous_movement_then_falls_back_at_endurance_level_two() {
         let mut rand = RandAbstract::new(Random::new(2));
         let mut p = spawn(&mut rand, Some(SurvivorDesc::default()));

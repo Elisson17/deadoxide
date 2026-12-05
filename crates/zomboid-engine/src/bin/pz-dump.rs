@@ -197,7 +197,7 @@ fn main() {
         {
             zombieai(Path::new(&a[2]), &a[3..])
         }
-        Some("pathfind" | "pathgraph" | "pathsearch") if a.len() >= 4 => {
+        Some("pathfind" | "pathgraph" | "pathsearch" | "pathfindnative") if a.len() >= 4 => {
             path_dump::pathfind(Path::new(&a[2]), &a[3..])
         }
         Some("fmodbanks" | "fmodstrings" | "fmodevents" | "fmodsamples") if a.len() >= 5 => {
@@ -10855,17 +10855,19 @@ fn player_state_line(
         None => i32::from(e.listed == Some(EatTarget::Player)),
     };
     let mut line = format!(
-        "eat={} speed={} bodyToEat={} eating={eating} voice={} dead={} react={} blood=",
+        "eat={} speed={} bodyToEat={} eating={eating} voice={} dead={} dragDown={} react={} blood=",
         name(e.target),
         hx(e.speed),
         name(e.body_to_eat.map(EatTarget::Body)),
         z.sp.voice_choice,
         u8::from(c.is_dead()),
+        u8::from(c.death_drag_down),
         c.hit_reaction
     );
     for b in c.blood {
         let _ = write!(line, " {b}");
     }
+    let _ = write!(line, " slow={},{}", hx(c.slow_factor), hx(c.slow_timer));
     line.push_str(" zblood");
     for b in z.character.human_visual.blood {
         let _ = write!(line, " {}", b as u8);
@@ -11404,7 +11406,9 @@ fn zombie_ai_scenario(
     let mut thump = None;
     // `strength=<n>`: ZombieLore.Strength; `crowd=<n>,<x>,<y>`: n zombies standing at (x, y) in the cell's zombie list
     let mut strength = None;
+    let mut speed = None;
     let mut crowd = Vec::new();
+    let mut attackers = Vec::new();
     // `walk=<tick>,<x>,<y>`: before that tick the zombie goes to a sound on square (x, y) in a straight walk: the path
     // finder's turn the line to it would ask for is forced off, the same way on both sides
     let mut walk = None;
@@ -11470,9 +11474,11 @@ fn zombie_ai_scenario(
                 barricade = Some((int(0)?, int(1)?, health));
             }
             "strength" => strength = Some(int(0)?),
+            "speed" => speed = Some(int(0)?),
             // read by `zombie_block`: the scenario's own chunks
             "chunks" => {}
             "crowd" => crowd = vec![(float(1)?, float(2)?); int(0)? as usize],
+            "attackers" => attackers = vec![(float(1)?, float(2)?); int(0)? as usize],
             _ => return Err(format!("{spec}: unknown field {field}")),
         }
     }
@@ -11491,7 +11497,9 @@ fn zombie_ai_scenario(
     } else {
         Vec::new()
     };
-    let force = p[5] == "force" || !hit_ticks.is_empty();
+    // flag `e` of the hit: the zombie is not forced to target the player
+    let force = p[5] == "force"
+        || (!hit_ticks.is_empty() && !hit_spec.get(3).is_some_and(|f| f.contains('e')));
     let hit_weapon_name = hit_spec.get(1).copied().unwrap_or("Base.BaseballBat");
     let hit_split: f32 = match hit_spec.get(2) {
         Some(t) => zomboid_engine::java::parse_float(t).ok_or_else(|| format!("{spec}: split"))?,
@@ -11509,7 +11517,19 @@ fn zombie_ai_scenario(
             .ok_or_else(|| format!("{spec}: no item {hit_weapon_name}"))?;
         Some(HitWeapon::from_item(item)?)
     };
-    let overrides = strength.map(|s| format!("Strength={s}"));
+    let overrides = match (strength, speed) {
+        (None, None) => None,
+        (s, v) => Some(
+            [
+                s.map(|s| format!("Strength={s}")),
+                v.map(|v| format!("Speed={v}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(","),
+        ),
+    };
     let sandbox = zombie_sandbox(overrides.as_deref())?;
     let lore = Lore::from_sandbox(&sandbox)?;
     let dropped_items = scripts.map(|m| {
@@ -11577,6 +11597,7 @@ fn zombie_ai_scenario(
         thump_no_chasing: bool_option("ZombieLore.ThumpNoChasing")?,
         trigger_house_alarm: bool_option("ZombieLore.TriggerHouseAlarm")?,
         crowd: crowd.into(),
+        attackers,
         zombies_fence_lunge: bool_option("ZombieLore.ZombiesFenceLunge")?,
         fence_thumpers_required: sandbox
             .get_int("ZombieLore.FenceThumpersRequired")

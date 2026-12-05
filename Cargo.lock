@@ -7762,6 +7762,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zomboid-audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "zomboid-engine",
+ "zomboid-game",
+]
+
+[[package]]
 name = "zomboid-client"
 version = "0.1.0"
 dependencies = [
@@ -7798,7 +7807,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "png 0.17.16",
+ "serde_json",
  "zomboid-content",
+ "zomboid-game",
 ]
 
 [[package]]
@@ -7813,6 +7824,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zomboid-game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "zomboid-content",
+ "zomboid-engine",
+ "zomboid-scene",
+]
+
+[[package]]
 name = "zomboid-lua"
 version = "0.1.0"
 dependencies = [
@@ -7820,6 +7843,19 @@ dependencies = [
  "mlua",
  "serde_json",
  "zomboid-content",
+]
+
+[[package]]
+name = "zomboid-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "png 0.17.16",
+ "wgpu",
+ "zomboid-engine",
+ "zomboid-game",
+ "zomboid-scene",
 ]
 
 [[package]]
@@ -7833,6 +7869,17 @@ dependencies = [
  "log",
  "zomboid-content",
  "zomboid-engine",
+]
+
+[[package]]
+name = "zomboid-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "png 0.17.16",
+ "wgpu",
+ "zomboid-game",
 ]
 
 [[package]]

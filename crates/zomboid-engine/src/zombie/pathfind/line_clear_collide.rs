@@ -148,7 +148,8 @@ fn test_collision_vertical(
 }
 
 /// zombie.pathfind.LineClearCollide.isNotClear: `isNotClearOld`; `true` = the segment from (from_x, from_y) to
-/// (to_x, to_y) on level `z` (the cache's z, +32) is blocked. `flags` bit 4 makes any square with a cost block it.
+/// (to_x, to_y) on level `z` (the cache's z, +32) is blocked. `flags` bit 4 makes any square with a cost block it, and
+/// bit 32 (libPZPathFind only) any square with a farming plant.
 #[allow(clippy::too_many_arguments)]
 pub fn is_not_clear(
     m: &PathMap,
@@ -167,18 +168,44 @@ pub fn is_not_clear(
     let rd = radius_diagonal();
     let perp_x = to_y - from_y;
     let perp_y = -(to_x - from_x);
-    let mut perp = Vector2::new(perp_x, perp_y);
-    perp.normalize();
-    let x0 = from_x + perp.x * rd;
-    let y0 = from_y + perp.y * rd;
-    let x1 = to_x + perp.x * rd;
-    let y1 = to_y + perp.y * rd;
-    perp = Vector2::new(-perp_x, -perp_y);
-    perp.normalize();
-    let x2 = from_x + perp.x * rd;
-    let y2 = from_y + perp.y * rd;
-    let x3 = to_x + perp.x * rd;
-    let y3 = to_y + perp.y * rd;
+    let (x0, y0, x1, y1, x2, y2, x3, y3);
+    if mover.native {
+        // libPZPathFind (arm64 slice): `Vector2::normalize` inlined as `len = sqrt(fmadd(px, px, py * py))`, a vector
+        // shorter than 0.001 becomes zero and any other is divided by `len` (no "already unit length" shortcut), and
+        // each corner is one fused `fmadd(n, RADIUS_DIAGONAL, base)`
+        let len = perp_x.mul_add(perp_x, perp_y * perp_y).sqrt();
+        let (nx, ny) = if len < 0.001 {
+            (0.0, 0.0)
+        } else {
+            (perp_x / len, perp_y / len)
+        };
+        x0 = nx.mul_add(rd, from_x);
+        y0 = ny.mul_add(rd, from_y);
+        x1 = nx.mul_add(rd, to_x);
+        y1 = ny.mul_add(rd, to_y);
+        let (mx, my) = if len < 0.001 {
+            (0.0, 0.0)
+        } else {
+            (-perp_x / len, -perp_y / len)
+        };
+        x2 = mx.mul_add(rd, from_x);
+        y2 = my.mul_add(rd, from_y);
+        x3 = mx.mul_add(rd, to_x);
+        y3 = my.mul_add(rd, to_y);
+    } else {
+        let mut perp = Vector2::new(perp_x, perp_y);
+        perp.normalize();
+        x0 = from_x + perp.x * rd;
+        y0 = from_y + perp.y * rd;
+        x1 = to_x + perp.x * rd;
+        y1 = to_y + perp.y * rd;
+        perp = Vector2::new(-perp_x, -perp_y);
+        perp.normalize();
+        x2 = from_x + perp.x * rd;
+        y2 = from_y + perp.y * rd;
+        x3 = to_x + perp.x * rd;
+        y3 = to_y + perp.y * rd;
+    }
     let mut pts: Vec<(i32, i32)> = Vec::new();
     pts.push((pz_math::fastfloor(from_x), pz_math::fastfloor(from_y)));
     if pz_math::fastfloor(from_x) != pz_math::fastfloor(to_x)
@@ -206,6 +233,10 @@ pub fn is_not_clear(
     for &(px, py) in &pts {
         let square = m.get_square(px, py, z);
         if check_cost && square.is_some_and(|s| s.cost > 0) {
+            return true;
+        }
+        // libPZPathFind, flag 32 (avoid farming plants): a square with the farming plant bit blocks the segment
+        if flags & 32 != 0 && square.is_some_and(|s| s.has(0x1_0000_0000)) {
             return true;
         }
         let (pxf, pyf) = (px as f32, py as f32);

@@ -55,8 +55,14 @@ pub struct PlayerCombat {
     pub look_angle: f32,
     /// `hitReaction`
     pub hit_reaction: String,
+    /// `IsoGameCharacter.bDeathDragDown`
+    pub death_drag_down: bool,
     /// `HumanVisual.blood`, one byte for each `BloodBodyPartType`
     pub blood: [u8; BLOOD_PARTS],
+    /// `IsoGameCharacter.slowFactor` and `slowTimer`: a sprinter's bite slows its target (the player's own update that
+    /// lets them run down is not ported: the stand-in is never updated)
+    pub slow_factor: f32,
+    pub slow_timer: f32,
 }
 
 impl PlayerCombat {
@@ -67,7 +73,10 @@ impl PlayerCombat {
             forward: Vector2::new(-1.0, 0.0),
             look_angle: -std::f32::consts::PI,
             hit_reaction: String::new(),
+            death_drag_down: false,
             blood: [0; BLOOD_PARTS],
+            slow_factor: 0.0,
+            slow_timer: 0.0,
         }
     }
 
@@ -406,11 +415,14 @@ impl PlayerCombat {
                 && self.body.world.sandbox_bool("ZombieLore.ZombiesDragDown")
                 && !self.body.ch.sitting
             {
-                return Err(
-                    "BodyDamage.AddRandomDamageFromZombie: a drag down death is not ported".into(),
-                );
+                bite_chance = 0;
+                laceration_chance = 0;
+                base_chance = 0;
+                self.hit_reaction = "EndDeath".to_string();
+                self.death_drag_down = true;
+            } else {
+                self.hit_reaction = hit_reaction.to_string();
             }
-            self.hit_reaction = hit_reaction.to_string();
         }
         let vulnerability = self.body.world.sandbox_int("RearVulnerability");
         if is_behind {
@@ -593,8 +605,15 @@ impl IsoZombie {
     }
 
     /// zombie.characters.IsoGameCharacter.getSurroundingAttackingZombies(includeCrawlers) of the player at `(x, y, z)`:
-    /// this zombie is the only one that can target it (the crowd and the corpses' zombies have no target).
-    pub(crate) fn surrounding_attacking(&self, x: f32, y: f32, z: f32, crawlers: bool) -> i32 {
+    /// this zombie plus any extra attacking zombies in `attackers` (the crowd and the corpses' zombies have no target).
+    pub(crate) fn surrounding_attacking(
+        &self,
+        attackers: &[(f32, f32)],
+        x: f32,
+        y: f32,
+        z: f32,
+        crawlers: bool,
+    ) -> i32 {
         let (px, py, pz) = (
             pz_math::fastfloor(x),
             pz_math::fastfloor(y),
@@ -610,11 +629,23 @@ impl IsoZombie {
             self.current_state,
             Some(ZombieState::Attack) | Some(ZombieState::Lunge)
         );
-        i32::from(
+        let mut count = i32::from(
             near && self.sp.target
                 && dx * dx + dy * dy < 0.80999994
                 && (!self.crawling || crawlers)
                 && attacking,
-        )
+        );
+        for &(ax, ay) in attackers {
+            let (asx, asy) = (pz_math::fastfloor(ax), pz_math::fastfloor(ay));
+            let (adx, ady) = (x - ax, y - ay);
+            if (asx - px).abs() <= 1
+                && (asy - py).abs() <= 1
+                && pz == 0
+                && adx * adx + ady * ady < 0.80999994
+            {
+                count += 1;
+            }
+        }
+        count
     }
 }

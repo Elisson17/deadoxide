@@ -244,7 +244,9 @@ pub(super) fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w
         return Ok(item);
     }
     if !(matches!(item.item_type, ItemType::Normal | ItemType::Literature | ItemType::Key)
-        || (item.item_type == ItemType::Clothing && item.is_clothing())
+        || (item.item_type == ItemType::Clothing
+            && item.clothing().is_some()
+            && crate::zombie::inventory::runtime::item::is_clean_clothing(&item.full_type))
         || (item.full_type=="Base.BlowTorch" && item.item_type==ItemType::Drainable
             && matches!(item.kind,crate::zombie::inventory::runtime::item::Kind::Drainable(_)))
         || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::KeyRing{container:Some(_),..}|crate::zombie::inventory::runtime::item::Kind::Bag{container:Some(_),..})
@@ -266,6 +268,12 @@ pub fn add_clothing_item_type(world: &mut World<'_>, container: ContainerId, ful
     if world.scripts.is_obsolete(script) { return Ok(None); }
     if world.script_class(script)? != ItemType::Clothing {
         return Err(unsupported("non-clothing wearable factory"));
+    }
+    // E67's general Clothing runtime is valid for the oracle harness, but
+    // the live player's worn state currently admits only the independently
+    // checked clean accessories. Reject before the factory consumes RNG.
+    if !crate::zombie::inventory::runtime::item::is_clean_clothing(full_type) {
+        return Err(unsupported("general clothing player admission"));
     }
     world.add_item_type(container, full_type)
 }

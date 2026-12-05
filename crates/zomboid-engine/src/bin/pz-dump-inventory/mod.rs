@@ -177,7 +177,7 @@ fn fields_text(it: &LiveItem) -> String {
         ),
     );
     put("itemCapacity", f(it.item_capacity));
-    put("keyId", match it.kind {Kind::Key{key_id,..}=>key_id,_=>it.key_id}.to_string());
+    put("keyId", it.get_key_id().to_string());
     put("remoteControlId", it.remote_control_id.to_string());
     put("remoteRange", it.remote_range.to_string());
     put("colorRed", f(it.color_red));
@@ -278,7 +278,9 @@ fn fields_text(it: &LiveItem) -> String {
         }
         _ => {}
     }
-    if it.visual.is_some() || matches!(it.kind, Kind::Bag{..}) {
+    if let Some(v)=it.visual() {
+        let _=write!(b," V={}",visual_text(&Visual::from_loaded(v)));
+    } else if it.visual.is_some() || matches!(it.kind, Kind::Bag{..}|Kind::KeyRing{..}) {
         let _ = write!(
             b,
             " V={}",
@@ -666,7 +668,92 @@ impl<'a> Scenario<'a> {
                     f(w.bag_max_item_size(id))
                 );
             }
-            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::Bag{container:None,..} | Kind::WindowTool | Kind::BrokenGlass(_) | Kind::Clothing(_) => {}
+            Kind::Clothing(c) => {
+                let _=write!(b," sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches=0",
+                    c.sprite_name.as_deref().unwrap_or("null"),f(c.dirtiness),f(c.blood_level),f(c.wetness),f(c.insulation),f(c.wind_resistance),f(c.water_resistance),f(c.bite_defense),f(c.scratch_defense),f(c.bullet_defense));
+            }
+            Kind::GeneralClothing(c) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len)
+                );
+            }
+            Kind::AlarmClockClothing(c, ac) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={} alarm={}:{} set={} digital={} sound={} rad={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len),
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
+                );
+            }
+            Kind::HandWeapon(_) | Kind::WindowTool => {
+                let hw=it.hand_weapon_data(w.scripts.item(it.script)).expect("weapon class");
+                let _ = write!(
+                    b,
+                    " range={} minDmg={} maxDmg={} clipSize={} blood={} clip={} chamber={} jam={} sprite={} sight={}/{} fireMode={}",
+                    f(hw.max_range),
+                    f(hw.min_damage),
+                    f(hw.max_damage),
+                    hw.clip_size,
+                    f(hw.blood_level),
+                    i32::from(hw.contains_clip),
+                    i32::from(hw.round_chambered),
+                    i32::from(hw.is_jammed),
+                    hw.weapon_sprite(it.model_index).unwrap_or("null"),
+                    f(hw.min_sight_range),
+                    f(hw.max_sight_range),
+                    hw.fire_mode.as_deref().unwrap_or("null"),
+                );
+            }
+            Kind::Key{key_id,number_of_key,padlock,digital_padlock} => {
+                let _ = write!(
+                    b,
+                    " keyId={} numKey={} padlock={} digital={}",
+                    key_id,
+                    number_of_key,
+                    i32::from(*padlock),
+                    i32::from(*digital_padlock)
+                );
+            }
+            Kind::AlarmClock(ac) => {
+                let _ = write!(
+                    b,
+                    " alarm={}:{} set={} digital={} sound={} rad={}",
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
+                );
+            }
+            Kind::Combo | Kind::WeaponPart(_) | Kind::KeyRing{..} | Kind::Bag{container:None,..} | Kind::BrokenGlass(_) => {}
         }
         b
     }
@@ -1609,6 +1696,12 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::Food
             | ItemType::Literature
             | ItemType::Container
+            | ItemType::Clothing
+            | ItemType::Weapon
+            | ItemType::WeaponPart
+            | ItemType::Key
+            | ItemType::AlarmClock
+            | ItemType::AlarmClockClothing
     )
 }
 

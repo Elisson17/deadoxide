@@ -75,6 +75,20 @@ pub struct DesktopInventory {
     pending_transfer: Option<(ItemId, ContainerId, ContainerId)>,
 }
 
+/// E67 can construct more Java inventory classes than the desktop player can
+/// equip or simulate. Never infer player support from Java's class alone.
+pub(crate) fn validate_desktop_item_class(item:&LiveItem)->Result<(),String>{
+    use zomboid_engine::zombie::inventory::runtime::item::{Kind,is_clean_clothing,is_native_stock_weapon};
+    match (&item.kind,item.item_type) {
+        (Kind::Clothing(_),ItemType::Clothing) if is_clean_clothing(&item.full_type)=>Ok(()),
+        (Kind::WindowTool,ItemType::Weapon) if is_native_stock_weapon(&item.full_type)=>Ok(()),
+        (Kind::GeneralClothing(_)|Kind::AlarmClockClothing(_, _)|Kind::HandWeapon(_)|Kind::WeaponPart(_)|Kind::AlarmClock(_),_)
+        | (_,ItemType::Clothing|ItemType::Weapon|ItemType::WeaponPart|ItemType::AlarmClock|ItemType::AlarmClockClothing)=>
+            Err(format!("not ported: desktop player inventory class ({})",item.full_type)),
+        _=>Ok(()),
+    }
+}
+
 impl DesktopInventory {
     /// A saved world must supply its own dictionary. Without a save, only an
     /// explicitly requested demo can create fixture items.
@@ -291,6 +305,11 @@ impl DesktopInventory {
         let scripts=self.scripts(scene)?;
         let root=player.inventory.root;
         player.inventory.with_equipment_world(&scripts,sandbox,clock,multiplier,|w,e|{
+            // Unequip remains available for recovery; no new generic E67
+            // equipment can enter the player through a stale Lua action.
+            if !matches!(action,A::Unequip) {
+                validate_desktop_item_class(w.items.get(item).ok_or("unknown equipment item")?)?;
+            }
             match action{
                 A::Primary|A::Secondary|A::Both=>{
                     e.equip_action(w,root,group,item,match action{A::Primary=>HandEquip::Primary,A::Secondary=>HandEquip::Secondary,_=>HandEquip::Both})?;
@@ -315,6 +334,9 @@ impl DesktopInventory {
         let scripts=&scene.state.as_ref().ok_or("missing engine world")?.world.scripts.items;
         let inv=&player.inventory;
         let e=inv.equipment();
+        for id in e.primary().into_iter().chain(e.secondary()).chain(e.worn().iter().map(|entry|entry.item)) {
+            validate_desktop_item_class(inv.items().get(id).ok_or("unknown equipped item")?)?;
+        }
         Ok((e.movement_modifiers_for_items(scripts,inv.items(),&player.traits)?,
             e.weapon_type_for_items(scripts,inv.items())?))
     }
@@ -476,6 +498,7 @@ impl DesktopInventory {
                 for &id in &c.items {
                     let it = w.items.get(id).ok_or("missing live inventory item")?;
                     let script = w.scripts.item(it.script);
+                    let desktop_class_supported=validate_desktop_item_class(it).is_ok();
                     let string = |key| match script.get(key) { Some(Value::Str(s)) => s.clone(), _ => None };
                     items.push(InventoryItem {
                         handle: id, id: it.id, full_type: it.full_type.clone(), name: it.name.clone(),
@@ -491,13 +514,13 @@ impl DesktopInventory {
                         base_weight: w.weight(id), condition: it.condition,
                         condition_max: it.condition_max, favorite: it.favorite,
                         literature: it.item_type == ItemType::Literature,
-                        window_tool: matches!(it.kind,Kind::WindowTool),
+                        window_tool: desktop_class_supported && matches!(it.kind,Kind::WindowTool),
                         key_id: if let Kind::Key { key_id, .. } = it.kind { Some(key_id) } else { None },
                         key_ring: if let Kind::KeyRing { container, .. }|Kind::Bag { container, .. } = it.kind { container } else { None },
                         key_is_padlock: matches!(it.kind, Kind::Key { padlock: true, .. }),
                         key_is_digital_padlock: matches!(it.kind, Kind::Key { digital_padlock: true, .. }),
-                        hand_equip_eligible: zomboid_engine::zombie::characters::player_equipment::validate_hand_item(w,root,id).is_ok(),
-                        wear_location: zomboid_engine::zombie::characters::player_equipment::wearable_location(w,id).ok().map(|loc|loc.to_string()),
+                        hand_equip_eligible: desktop_class_supported && zomboid_engine::zombie::characters::player_equipment::validate_hand_item(w,root,id).is_ok(),
+                        wear_location: if desktop_class_supported {zomboid_engine::zombie::characters::player_equipment::wearable_location(w,id).ok().map(|loc|loc.to_string())}else{None},
                         clothing_wetness:it.clothing().map(|c|c.wetness),
                         clothing_world_render:it.clothing().is_some_and(|c|string("worldStaticModel").is_some_and(|n|!n.is_empty())|| (c.asset.attach_bone.as_deref().is_some_and(|n|n.eq_ignore_ascii_case("Bip01_Head"))&&c.body_location.to_string()=="base:eyes")),
                         tool_head: it.tool_head.as_ref().map(|h| (h.condition,h.max,h.times_repaired)),
@@ -585,6 +608,7 @@ impl DesktopInventory {
     /// name, row index from another frame, or user-supplied coordinates.
     pub fn select_transfer_handle(&mut self, player: &LocalPlayer, item: ItemId, destination: ContainerId) -> Result<(), String> {
         self.pending_transfer = None;
+        validate_desktop_item_class(player.inventory.items().get(item).ok_or("unknown transfer item")?)?;
         let source = player.inventory.items().get(item).and_then(|it| it.container)
             .ok_or("inventory item no longer has a source")?;
         let reachable = self.transfer_handles(player);
@@ -632,6 +656,7 @@ impl DesktopInventory {
             let root = player.inventory.root;
             let traits = &player.traits;
             let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
+                validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
                 e.transfer_item(w, root, src, dest, item, traits)
             })?;
             self.clamp_selection(player);
@@ -659,6 +684,7 @@ impl DesktopInventory {
         let traits = &player.traits;
         let item = selected.unwrap();
         let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
+            validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
             e.transfer_item(w, root, src, dest, item, traits)
         })?;
         self.status = match outcome {
@@ -908,6 +934,31 @@ mod tests {
         manager.item_parse_order.push(item.full_name());
         manager.items.push(item);
         manager
+    }
+
+    #[test]
+    fn e67_generic_items_are_not_desktop_equipment() {
+        use zomboid_engine::zombie::inventory::runtime::item::Kind;
+        // Direct InstanceItem fixtures exercise the actual merged runtime
+        // variants without needing a game installation or a GPU.
+        let clothing=Item::new("Base","GenericShirt");
+        let generic=LiveItem::instance(0,&clothing,ItemType::Clothing).unwrap();
+        assert!(matches!(generic.kind,Kind::GeneralClothing(_)));
+        assert!(generic.is_clothing());
+        assert!(validate_desktop_item_class(&generic).is_err());
+        let rifle=Item::new("Base","GenericRifle");
+        let generic=LiveItem::instance(0,&rifle,ItemType::Weapon).unwrap();
+        assert!(matches!(generic.kind,Kind::HandWeapon(_)));
+        assert!(validate_desktop_item_class(&generic).is_err());
+        let hammer=Item::new("Base","Hammer");
+        let stock=LiveItem::instance(0,&hammer,ItemType::Weapon).unwrap();
+        assert!(matches!(stock.kind,Kind::WindowTool));
+        assert!(validate_desktop_item_class(&stock).is_ok());
+        let mut eyewear=Item::new("Base","Glasses_Aviators");
+        eyewear.unported.push(("bodylocation".into(),"base:eyes".into()));
+        let stock=LiveItem::instance(0,&eyewear,ItemType::Clothing).unwrap();
+        assert!(matches!(stock.kind,Kind::Clothing(_)));
+        assert!(validate_desktop_item_class(&stock).is_ok());
     }
 
     #[test]

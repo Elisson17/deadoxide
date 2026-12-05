@@ -148,19 +148,18 @@ public class PathProbe {
             PolygonalMap2.instance.init(IsoWorld.instance.getMetaGrid());
             pmInit = true;
         }
-        int before = loaded.size();
         ignore = true;
         loadChunks(cell, cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
         ignore = false;
-        for (int i = before; i < loaded.size(); i++) PolygonalMap2.instance.addChunkToWorld(loaded.get(i));
+        for (; javaAdded < loaded.size(); javaAdded++) PolygonalMap2.instance.addChunkToWorld(loaded.get(javaAdded));
         waitPm();
     }
 
-    // native mode (PathfindNative.useNativeCode = true, libPZPathFind): the chunks loaded since `from` are added to the native
+    // native mode (PathfindNative.useNativeCode = true, libPZPathFind): any chunks not yet added are added to the native
     // world and its thread is waited for, as PathExplore did (the Java world above only enumerates the walkable squares)
-    static void nativeWorld(int from) throws Exception {
+    static void nativeWorld() throws Exception {
         zombie.pathfind.nativeCode.PathfindNative.useNativeCode = true;
-        for (int i = from; i < loaded.size(); i++) zombie.pathfind.nativeCode.PathfindNative.instance.addChunkToWorld(loaded.get(i));
+        for (; nativeAdded < loaded.size(); nativeAdded++) zombie.pathfind.nativeCode.PathfindNative.instance.addChunkToWorld(loaded.get(nativeAdded));
         Object th = zombie.pathfind.nativeCode.PathfindNativeThread.instance;
         long t0 = System.currentTimeMillis();
         while (!((java.util.Collection<?>) g(th, "chunkTaskQueue")).isEmpty() && System.currentTimeMillis() - t0 < 120000) Thread.sleep(50);
@@ -169,6 +168,8 @@ public class PathProbe {
 
     static boolean pmInit = false;
     static boolean ignore = false;
+    static int javaAdded = 0;
+    static int nativeAdded = 0;
 
     // wait for the PolyPathThread to drain its queues and finish the rebuild after the last task
     static void waitPm() throws Exception {
@@ -251,6 +252,39 @@ public class PathProbe {
         out.println("END " + spec);
     }
 
+    // `nbits:<cx1>:<cy1>:<cx2>:<cy2>`: every square whose libPZPathFind bits (nativeCode.SquareUpdateTask.getBits) differ from the
+    // Java world's (SquareUpdateTask.getBits), with both values and the native cost
+    static void nbits(PrintStream out, String spec, IsoCell cell) throws Exception {
+        String[] p = spec.split(":");
+        int cx1 = Integer.parseInt(p[1]), cy1 = Integer.parseInt(p[2]), cx2 = Integer.parseInt(p[3]), cy2 = Integer.parseInt(p[4]);
+        ignore = true;
+        loadChunks(cell, cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
+        ignore = false;
+        out.println("SCENARIO " + spec);
+        Class<?> nat = Class.forName("zombie.pathfind.nativeCode.SquareUpdateTask");
+        Class<?> jav = Class.forName("zombie.pathfind.SquareUpdateTask");
+        Method nb = nat.getDeclaredMethod("getBits", zombie.iso.IsoGridSquare.class);
+        Method nc = nat.getDeclaredMethod("getCost", zombie.iso.IsoGridSquare.class);
+        Method jb = jav.getDeclaredMethod("getBits", zombie.iso.IsoGridSquare.class);
+        nb.setAccessible(true);
+        nc.setAccessible(true);
+        jb.setAccessible(true);
+        out.println("bent=" + zombie.iso.BentFences.getInstance().isEnabled());
+        for (IsoChunk ch : loaded) {
+            if (ch.wx < cx1 || ch.wx > cx2 || ch.wy < cy1 || ch.wy > cy2) continue;
+            for (int z = ch.getMinLevel(); z <= ch.getMaxLevel(); z++) {
+                for (int i = 0; i < 64; i++) {
+                    zombie.iso.IsoGridSquare sq = ch.getGridSquare(i % 8, i / 8, z);
+                    if (sq == null) continue;
+                    long n = (Long) nb.invoke(null, sq);
+                    int j = (Integer) jb.invoke(null, sq);
+                    if (n != (long) j) out.println("N " + sq.x + "," + sq.y + "," + sq.z + " native=" + n + " java=" + j);
+                }
+            }
+        }
+        out.println("END " + spec);
+    }
+
     static String pathStr(zombie.pathfind.Path path) throws Exception {
         @SuppressWarnings("unchecked")
         ArrayList<zombie.pathfind.PathNode> nodes = (ArrayList<zombie.pathfind.PathNode>) g(path, "nodes");
@@ -268,9 +302,8 @@ public class PathProbe {
         String kind = p[7];
         boolean onSquares = p.length > 8 && p[8].equals("sq");
         boolean nat = p.length > 8 && p[p.length - 1].equals("native");
-        int before = loaded.size();
         javaWorld(cell, cx1, cy1, cx2, cy2);
-        if (nat) nativeWorld(before);
+        if (nat) nativeWorld();
         ArrayList<int[]> walk = new ArrayList<>();
         if (onSquares) {
             for (int wy = cy1; wy <= cy2; wy++) {
@@ -295,6 +328,8 @@ public class PathProbe {
         zombie.iso.IsoMovingObject.setIDCount(0);
         if (kind.equals("player")) {
             mover = new zombie.characters.IsoPlayer(cell, new zombie.characters.SurvivorDesc(), cx1 * 8 + 1, cy1 * 8 + 1, 0);
+            zombie.characters.IsoPlayer pl = (zombie.characters.IsoPlayer) mover;
+            System.err.println("PLAYER easyClimbing=" + zombie.SandboxOptions.instance.easyClimbing.getValue() + " failChance=" + pl.getClimbingFailChanceFloat());
         } else {
             zombie.characters.IsoZombie z = new zombie.characters.IsoZombie(cell);
             if (kind.equals("crawler")) z.crawling = true;
@@ -362,9 +397,8 @@ public class PathProbe {
         String kind = p[5];
         boolean nat = p.length > 7 && p[6].equals("native");
         String list = p[p.length - 1];
-        int before = loaded.size();
         javaWorld(cell, cx1, cy1, cx2, cy2);
-        if (nat) nativeWorld(before);
+        if (nat) nativeWorld();
         zombie.ai.astar.Mover mover;
         zombie.iso.IsoMovingObject.setIDCount(0);
         if (kind.equals("player")) {
@@ -417,6 +451,7 @@ public class PathProbe {
                 else if (a[i].startsWith("pgraph:")) pgraph(out, a[i], cell);
                 else if (a[i].startsWith("psearch:")) psearch(out, a[i], cell);
                 else if (a[i].startsWith("preq:")) preq(out, a[i], cell);
+                else if (a[i].startsWith("nbits:")) nbits(out, a[i], cell);
                 else throw new IllegalArgumentException("unknown scenario " + a[i]);
             }
         });

@@ -371,6 +371,7 @@ mod tests {
                 fence_thumpers_required: 3,
                 bent_fence_tiles: None,
                 crowd:Default::default(),
+                attackers:Vec::new(),
                 dropped_items: None,
             }),
         };

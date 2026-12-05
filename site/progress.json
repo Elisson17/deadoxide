@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 590,
+    "classesTouched": 600,
     "classes": 3432,
-    "methodsCited": 2277,
+    "methodsCited": 2314,
     "methods": 46318,
-    "methodPercent": 4.92,
+    "methodPercent": 5,
     "oracleCases": [
       "actioncontext",
       "adjustedpose",
@@ -87,6 +87,7 @@
       "outfitrandom",
       "outfits",
       "pathfind",
+      "pathfindnative",
       "pathgraph",
       "pathsearch",
       "playeraim",
