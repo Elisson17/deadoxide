@@ -1,6 +1,7 @@
 //! zombie.ai.states.WalkTowardState
 use crate::zombie::characters::iso_zombie::{IsoZombie, ZombieWorld};
 use crate::zombie::characters::iso_zombie_sp::SpRead;
+use crate::zombie::iso::iso_grid_square::GetSquare;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::vector2::Vector2;
 
@@ -12,12 +13,54 @@ fn distance_to(from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> f32 {
 }
 
 impl IsoZombie {
+    pub fn enable_live_pathfinding(&mut self){self.path.live_enabled=true;}
+
+    /// On admitted spottedNew success, record last seen tile regardless of
+    /// repath delay. Host owns the source's allowRepathDelay / Rand.Next(5)
+    /// spotting gate and calls request_live_player_path only when admitted.
+    pub fn record_live_path_observation(&mut self,player:[f32;3]){
+        self.path.live_last_seen=Some(player.map(pz_math::fastfloor));
+    }
+
+    pub fn request_live_player_path(&mut self,world:&ZombieWorld,squares:&dyn GetSquare,player:[f32;3])->Result<(),String>{
+        if !self.path.live_enabled{return Err("live pathfinding not enabled".into());}
+        let sp=world.sp.as_ref().ok_or("live player path requires single-player world")?;
+        let rd=SpRead::new(squares,sp);
+        self.record_live_path_observation(player);
+        let m=&self.character.moving;
+        if !player.iter().all(|v|v.is_finite()) || pz_math::fastfloor(m.z)!=pz_math::fastfloor(player[2])
+            || !sp.has_chunk_for_square(pz_math::fastfloor(player[0]),pz_math::fastfloor(player[1])){
+            return Err("live player path requires resident same-level target".into());
+        }
+        self.path.path_to_character((m.x,m.y,m.z),player);
+        self.path_to_aux(player[0],player[1],player[2],&rd)?;
+        rd.check()
+    }
+
+    pub(crate) fn path_to_last_seen_live(&mut self,rd:&SpRead)->Result<bool,String>{
+        let Some([x,y,z])=self.path.live_last_seen else{return Ok(false);};
+        let (tx,ty,tz)=(x as f32+0.5,y as f32+0.5,z as f32);
+        if self.path.is_target_location(tx,ty,tz){return Ok(false);}
+        let m=&self.character.moving;
+        self.path.path_to_location((m.x,m.y,m.z),x,y,z);
+        self.path_to_aux(tx,ty,tz,rd)?;
+        Ok(true)
+    }
+
     /// zombie.ai.states.WalkTowardState.enter: the state's params (`IGNORE_OFFSET` false the first time; one that is
     /// true compares against the wall clock, `Err`: set after a collision), `TICK_COUNT` 0, `walkingOnTheSpot.reset(x, y)`. (`isUseless()` is
     /// false for a zombie of this port; `getNetworkCharacterAI().extraUpdate()` is the network sync, UNKNOWN.)
     pub(crate) fn walk_toward_enter(&mut self) -> Result<(), String> {
         match self.sp.walk_toward_ignore_offset {
             None => self.sp.walk_toward_ignore_offset = Some(false),
+            Some(true) if self.path.live_enabled => {
+                // Java compares IGNORE_TIME against 3000 ms at enter.
+                // The runtime's fixed 30 Hz simulation clock supplies this
+                // elapsed interval, not a process-global wall clock.
+                if self.path.live_ticks.saturating_sub(self.path.live_ignore_offset_since)>90 {
+                    self.sp.walk_toward_ignore_offset=Some(false);
+                }
+            },
             Some(true) => {
                 return Err(
                     "WalkTowardState.enter: IGNORE_OFFSET is true and its age is the wall clock (not ported)"
@@ -48,12 +91,10 @@ impl IsoZombie {
                 let m = &self.character.moving;
                 let p = &rd.world.player;
                 self.path
-                    .path_to_character((m.x, m.y, m.z), (p.x, p.y, p.z));
+                    .path_to_character((m.x, m.y, m.z), [p.x, p.y, p.z]);
             } else if self.sp.last_target_seen_x != -1 {
-                return Err(
-                    "WalkTowardState.execute: pathing to the last seen location is not ported"
-                        .into(),
-                );
+                if !self.path.live_enabled{return Err("WalkTowardState.execute: pathing to the last seen location is not ported".into());}
+                self.path_to_last_seen_live(rd)?;
             }
         }
         let (mx, my, mz) = (
@@ -82,6 +123,7 @@ impl IsoZombie {
         if collided && self.sp.walk_toward_ignore_offset == Some(false) {
             // IGNORE_TIME is `System.currentTimeMillis()`: only a later `enter` reads it
             self.sp.walk_toward_ignore_offset = Some(true);
+            if self.path.live_enabled { self.path.live_ignore_offset_since=self.path.live_ticks; }
             collided = !self.walk_toward_is_path_clear(rd)?;
         }
         if collided {

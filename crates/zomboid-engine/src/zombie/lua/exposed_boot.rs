@@ -532,12 +532,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.Core", "getScreenWidth") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, CORE_WIDTH)
+            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_WIDTH, |v| v[0] as i32))
         },
         ("zombie.core.Core", "getScreenHeight") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, CORE_HEIGHT)
+            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_HEIGHT, |v| v[1] as i32))
         },
         ("zombie.gameStates.TermsOfServiceState", "fromLua0") => |_, _, cf, n| {
             want_args(n, true, 1)?;

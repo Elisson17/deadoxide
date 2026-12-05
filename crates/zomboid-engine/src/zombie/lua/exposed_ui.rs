@@ -8,12 +8,12 @@ use super::exposed_client::static_args;
 use super::exposed_methods::{
     npe, ret, ret_bool, ret_int, ret_str, string_arg, this, type_error, ud, want_args,
 };
-use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
+use super::exposer::{Fail, Imp, JavaStatics, Ret, class_named};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
-use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
+use crate::zombie::ui::ui_element::{self as ue, UIElement, UIElementObject, ui_element};
 use crate::zombie::ui::ui_transition::UITransition;
 
 /// zombie.ui.UITransition as a Lua value.
@@ -258,6 +258,11 @@ pub fn ui_manager(s: &Rc<JavaStatics>) -> &RefCell<crate::zombie::ui::ui_manager
 
 /// UIElement's and UIManager's static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if class == "zombie.ui.UIManager" {
+        if let Some(method) = super::ui_runtime::static_method(name) {
+            return Some(method);
+        }
+    }
     Some(match (class, name) {
         // UIElement() and UIElement(KahluaTable) (a MultiLuaJavaInvoker: the table one for one argument).
         ("zombie.ui.UIElement", "new") => |_, _, cf, n| {
@@ -268,7 +273,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 _ => {
                     return Err(Fail::Lua(Throwable::runtime(
                         "not ported: UIElement.new with these arguments",
-                    )))
+                    )));
                 }
             };
             ret(
@@ -316,6 +321,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     if class != "zombie.ui.UIElement" {
         return None;
+    }
+    if let Some(method) = super::ui_runtime::instance_method(name) {
+        return Some(method);
     }
     Some(match name {
         // ---- children ----

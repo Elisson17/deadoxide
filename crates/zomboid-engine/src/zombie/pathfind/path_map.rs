@@ -401,7 +401,7 @@ impl Chunk {
 }
 
 /// zombie.pathfind.ChunkUpdateTaskLevel
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UpdateLevel {
     pub data: Vec<i64>,
     pub cost: Vec<i16>,
@@ -410,7 +410,7 @@ pub struct UpdateLevel {
 }
 
 /// zombie.pathfind.ChunkUpdateTask: the bits of every square of a chunk, taken on the main thread.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChunkUpdateTask {
     pub wx: i32,
     pub wy: i32,
@@ -770,6 +770,39 @@ pub fn native_chunk_bits(bits: i64) -> i64 {
 }
 
 impl ChunkUpdateTask {
+    /// Compare the exact payload of ChunkUpdateTask.init without allocating
+    /// temporary levels for an unchanged resident chunk.
+    pub fn matches_chunk(&self, cx: &BitsContext, chunk: &IsoChunk) -> bool {
+        if (self.wx, self.wy, self.min_level, self.max_level)
+            != (chunk.wx, chunk.wy, chunk.get_min_level() + 32, chunk.get_max_level() + 32)
+        {
+            return false;
+        }
+        for z in self.min_level..=self.max_level {
+            let Some(level) = self.levels.get((z - self.min_level) as usize) else { return false; };
+            let mut slopes = level.sloped.iter();
+            for y in 0..8 {
+                for x in 0..8 {
+                    let i = (x + y * 8) as usize;
+                    let square = chunk.get_grid_square(x, y, z - 32);
+                    let (bits, cost) = square.map_or((0, 0), |sq| (get_bits(cx, sq), get_cost(cx, sq)));
+                    if level.data.get(i) != Some(&bits) || level.cost.get(i) != Some(&cost) {
+                        return false;
+                    }
+                    if let Some(sq) = square {
+                        if let Some(dir) = sq.get_sloped_surface_direction(cx.alias) {
+                            let slope = (x, y, dir, sq.get_sloped_surface_height_min(cx.alias),
+                                sq.get_sloped_surface_height_max(cx.alias));
+                            if slopes.next() != Some(&slope) { return false; }
+                        }
+                    }
+                }
+            }
+            if slopes.next().is_some() { return false; }
+        }
+        true
+    }
+
     /// zombie.pathfind.ChunkUpdateTask.init: the bits of every square of `chunk` (levels `minLevel + 32` ..
     /// `maxLevel + 32`).
     pub fn init(cx: &BitsContext, chunk: &IsoChunk) -> Self {
@@ -821,6 +854,40 @@ impl ChunkUpdateTask {
             max_level,
             levels,
         }
+    }
+}
+
+#[cfg(test)]
+mod topology_tests {
+    use super::*;
+
+    #[test]
+    fn exact_chunk_payload_ignores_visual_metadata_but_detects_bits_cost_and_levels() {
+        let sm = IsoSpriteManager::new();
+        let alias = TilePropertyAliasMap::default();
+        let cx = BitsContext { sm: &sm, alias: &alias };
+        let mut chunk = IsoChunk::new(0, 0);
+        let mut sq = IsoGridSquare::new(1, 2, 0);
+        sq.properties.set(F::solidfloor);
+        chunk.set_square(1, 2, 0, Some(sq));
+        let initial = ChunkUpdateTask::init(&cx, &chunk);
+        assert!(initial.matches_chunk(&cx, &chunk));
+        let sq = chunk.get_grid_square_mut(1, 2, 0).expect("fixture square");
+        sq.room_id = 42;
+        sq.have_roof = true;
+        assert!(initial.matches_chunk(&cx, &chunk));
+        assert_eq!(initial, ChunkUpdateTask::init(&cx, &chunk));
+        chunk.get_grid_square_mut(1, 2, 0).expect("fixture square").has_tree = true;
+        assert!(!initial.matches_chunk(&cx, &chunk));
+        let tree = ChunkUpdateTask::init(&cx, &chunk);
+        assert_eq!(tree.levels[0].cost[17], 5);
+        assert!(tree.matches_chunk(&cx, &chunk));
+        chunk.get_grid_square_mut(1, 2, 0).expect("fixture square").properties.set(F::collideW);
+        assert!(!tree.matches_chunk(&cx, &chunk));
+        let wall = ChunkUpdateTask::init(&cx, &chunk);
+        assert_eq!(wall.levels[0].data[17], BIT_SOLID_FLOOR | BIT_COLLIDE_W);
+        chunk.set_square(1, 2, 1, Some(IsoGridSquare::new(1, 2, 1)));
+        assert!(!wall.matches_chunk(&cx, &chunk));
     }
 }
 

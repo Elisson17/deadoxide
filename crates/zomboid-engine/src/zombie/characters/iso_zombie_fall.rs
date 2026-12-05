@@ -56,6 +56,27 @@ fn do_collision_bone_check(
 }
 
 impl IsoZombie {
+    /// The supported branches of IsoZombie.isProne (fake-dead and eat-body
+    /// states are not admitted yet). KnockedDown by itself is not prone.
+    pub fn is_prone(&self)->bool {
+        self.on_floor||self.crawling||self.current_state==Some(ZombieState::OnGround)||self.sp.sit_against_wall
+    }
+
+    /// Model.boneToWorldCoords / CombatManager.getPointAlongBoneXAxis.
+    /// Sample the already completed live animation, not a second pose update.
+    pub fn live_bone_world(&self,name:&str,offset_x:f32)->Option<[f32;3]> {
+        let player=self.sp.anim_player.as_ref()?;
+        let m=player.standard_bone_transform(name)?;
+        let x=-(m.m03+m.m00*offset_x);
+        let y=m.m13+m.m10*offset_x;
+        let z=m.m23+m.m20*offset_x;
+        let (sin,cos)=f64::from(player.get_rendered_angle()).sin_cos();
+        let rx=(f64::from(x)*cos-f64::from(z)*sin) as f32;
+        let rz=(f64::from(x)*sin+f64::from(z)*cos) as f32;
+        let p=&self.character.moving;
+        Some([p.x+rx*1.5,p.y+rz*1.5,p.z+y*0.61237234])
+    }
+
     /// IsoGameCharacter.isBeingSteppedOn for the single-player zombie: `false` unless it lies on the floor; then each
     /// character of the 3x3 squares around it that is not on the floor (the player stand-in, when its square is one of
     /// them) is tested by `ZombieOnGroundState.isCharacterStandingOnOther`.
@@ -77,6 +98,20 @@ impl IsoZombie {
         if !in_reach {
             return Ok(false);
         }
+        if let Some(forward)=self.sp.live_player_forward {
+            // ZombieOnGroundState.isCharacterStandingOnOther uses these
+            // four actual bones and the standing character's current facing.
+            for (name,radius) in [("Bip01_Spine",0.32f32),("Bip01_L_Calf",0.18),("Bip01_R_Calf",0.18),("Bip01_Head",0.28)] {
+                let Some(b)=self.live_bone_world(name,0.0) else {continue;};
+                for step in 1..=10 {
+                    let delta=step as f32/10.0;
+                    let dx=b[0]-(p.x+forward[0]*0.3*delta);
+                    let dy=b[1]-(p.y+forward[1]*0.3*delta);
+                    if dx*dx+dy*dy<radius*radius {return Ok(true);}
+                }
+            }
+            return Ok(false);
+        }
         Ok(is_character_standing_on_other(p, m.x, m.y))
     }
 
@@ -89,7 +124,7 @@ impl IsoZombie {
             self.sp.hit_reaction = String::new();
         }
         self.set_eat_body_target(&mut world.rand, None, false);
-        // setSitAgainstWall(false): no state any ported code reads
+        self.sp.sit_against_wall = false;
     }
 
     /// zombie.ai.states.ZombieFallDownState.exit
@@ -111,7 +146,7 @@ impl IsoZombie {
         self.sp.knocked_down = false;
         self.sp.hit_reaction = String::new();
         self.set_eat_body_target(&mut world.rand, None, false);
-        // setSitAgainstWall(false)
+        self.sp.sit_against_wall = false;
         if !self.sp.become_crawler {
             // "Tutorial" game mode is not the mode: startReanimateTimer
             start_reanimate_timer(self, &mut world.rand);
@@ -160,10 +195,7 @@ impl IsoZombie {
     pub(crate) fn get_up_enter(&mut self) -> Result<(), String> {
         let previous = self.sp.previous_state;
         match previous {
-            Some(ZombieState::OnGround)
-            | Some(ZombieState::FallDown)
-            | Some(ZombieState::EatBody)
-            | None => {}
+            Some(ZombieState::OnGround | ZombieState::FallDown | ZombieState::Sitting | ZombieState::EatBody) | None => {}
             Some(other) => {
                 return Err(format!(
                     "ZombieGetUpState: getting up from {} is not ported",
@@ -181,7 +213,7 @@ impl IsoZombie {
         // setCollidable(true)
         self.sp.plain.clear_variable("SprinterTripped");
         self.sp.plain.clear_variable("ShouldStandUp");
-        // `isNullOrEmpty(getHitReaction())`: setSitAgainstWall(false)
+        if self.sp.hit_reaction.is_empty(){self.sp.sit_against_wall = false;}
         self.sp.knocked_down = false;
         self.allow_repath_delay = 0.0;
         // PREV_STATE PathFind / WalkToward: refused on entry

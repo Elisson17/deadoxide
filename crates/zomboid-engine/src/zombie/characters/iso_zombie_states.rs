@@ -180,10 +180,13 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "AttackState" => Ok(ZombieState::Attack),
         "ZombieFaceTargetState" => Ok(ZombieState::FaceTarget),
         "WalkTowardState" => Ok(ZombieState::WalkToward),
+        "ZombieTurnAlerted" => Ok(ZombieState::TurnAlerted),
         "StaggerBackState" => Ok(ZombieState::StaggerBack),
         "ZombieFallDownState" => Ok(ZombieState::FallDown),
         "ZombieOnGroundState" => Ok(ZombieState::OnGround),
         "ZombieGetUpState" => Ok(ZombieState::GetUp),
+        "ZombieHitReactionState" if lower=="hitreaction-onfloor" => Ok(ZombieState::FloorHitReaction),
+        "ZombieHitReactionState" if matches!(lower.as_str(),"hitreaction"|"hitreaction-hit"|"hitreaction-gettingup"|"hitreaction-whilesitting"|"hitreaction-knockeddown") => Ok(ZombieState::HitReaction),
         "ZombieReanimateState" => Ok(ZombieState::Reanimate),
         "CrawlingZombieTurnState" => Ok(ZombieState::CrawlingTurn),
         "ThumpState" => Ok(ZombieState::Thump),
@@ -191,7 +194,7 @@ pub fn ai_state_for(root: &str, crawler: bool) -> Result<ZombieState, String> {
         "ClimbThroughWindowState" => Ok(ZombieState::ClimbWindow),
         "BumpedState" => Ok(ZombieState::Bumped),
         "ZombieEatBodyState" => Ok(ZombieState::EatBody),
-        "ZombieHitReactionState" => Ok(ZombieState::HitReaction),
+        "ZombieSittingState" => Ok(ZombieState::Sitting),
         other => Err(format!(
             "IsoZombie.actionStateChanged: the AI state {other} of action state '{root}' is not ported"
         )),

@@ -10,6 +10,7 @@
 pub mod alarm_clock;
 pub mod clothing;
 pub mod container;
+pub mod fluid;
 pub mod food;
 pub mod hand_weapon;
 pub mod item;
@@ -20,5 +21,6 @@ pub mod visual;
 pub mod world;
 
 pub use container::{Container, Pred};
+pub use fluid::{FluidConsume, FluidContainer, FluidType};
 pub use item::{ContainerId, ItemId, LiveItem};
 pub use world::{Scripts, World};

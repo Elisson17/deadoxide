@@ -5,6 +5,11 @@
 //! 5,976-line class (states, targeting, hearing, attacks, outfits ...) is not ported yet.
 use std::rc::Rc;
 
+#[path = "iso_zombie_spot.rs"]
+pub mod iso_zombie_spot;
+#[path = "iso_zombie_sound.rs"]
+pub mod iso_zombie_sound;
+
 use super::action::action_context::ActionContext;
 use super::action::action_group::ActionGroup;
 use super::iso_game_character::IsoGameCharacterBase;
@@ -270,6 +275,11 @@ pub enum ZombieState {
     OnGround,
     /// zombie.ai.states.ZombieGetUpState
     GetUp,
+    FloorHitReaction,
+    /// zombie.ai.states.ZombieHitReactionState, standing reaction
+    HitReaction,
+    /// zombie.ai.states.ZombieTurnAlerted
+    TurnAlerted,
     /// zombie.ai.states.ZombieReanimateState
     Reanimate,
     /// zombie.ai.states.CrawlingZombieTurnState
@@ -283,8 +293,8 @@ pub enum ZombieState {
     Bumped,
     /// zombie.ai.states.ZombieEatBodyState
     EatBody,
-    /// zombie.ai.states.ZombieHitReactionState
-    HitReaction,
+    /// zombie.ai.states.ZombieSittingState
+    Sitting,
 }
 
 impl ZombieState {
@@ -298,10 +308,12 @@ impl ZombieState {
             ZombieState::FaceTarget => "ZombieFaceTargetState",
             ZombieState::WalkToward => "WalkTowardState",
             ZombieState::StaggerBack => "StaggerBackState",
-            ZombieState::HitReaction => "ZombieHitReactionState",
             ZombieState::FallDown => "ZombieFallDownState",
             ZombieState::OnGround => "ZombieOnGroundState",
             ZombieState::GetUp => "ZombieGetUpState",
+            ZombieState::FloorHitReaction => "ZombieHitReactionState",
+            ZombieState::HitReaction => "ZombieHitReactionState",
+            ZombieState::TurnAlerted => "ZombieTurnAlerted",
             ZombieState::Reanimate => "ZombieReanimateState",
             ZombieState::CrawlingTurn => "CrawlingZombieTurnState",
             ZombieState::Thump => "ThumpState",
@@ -309,6 +321,7 @@ impl ZombieState {
             ZombieState::ClimbWindow => "ClimbThroughWindowState",
             ZombieState::Bumped => "BumpedState",
             ZombieState::EatBody => "ZombieEatBodyState",
+            ZombieState::Sitting => "ZombieSittingState",
         }
     }
 }
@@ -363,6 +376,11 @@ pub struct IsoZombie {
 pub struct SpState {
     /// `GameServer.server` was false when the zombie was built (its variable callbacks exist)
     pub enabled: bool,
+    /// A real population-managed actor may request virtualization at the
+    /// original IsoMovingObject.postupdate boundary. The desktop host owns
+    /// the native persistent ID and acknowledges by removing the actor.
+    pub population_managed: bool,
+    pub population_virtualization_pending: bool,
     /// `target` is the player stand-in
     pub target: bool,
     /// `vectorToTarget`
@@ -393,14 +411,16 @@ pub struct SpState {
     pub stagger_time_mod: f32,
     pub hit_dir: Vector2,
     pub hit_reaction: String,
+    pub hit_reaction_timer:f32,
+    pub hit_reaction_turn_to_player:bool,
+    pub collide_while_hit:bool,
+    pub hit_from_behind:bool,
+    pub sit_against_wall:bool,
+    pub shootable:bool,
+    pub floor_hit_head:i32,
     pub stagger_back: bool,
-    /// `ZombieHitReactionState.TURN_TO_PLAYER` and `HIT_REACTION_TIMER` (the state's parameters)
-    pub turn_to_player: bool,
-    pub hit_reaction_timer: f32,
     /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
     pub world_sound_made: bool,
-    /// `IsoZombie.collideWhileHit`
-    pub collide_while_hit: bool,
     pub become_crawler: bool,
     /// `reanimate` (`bReanimate`), `canWalk`, and whether `initializeStates` last registered the crawler's AI states
     pub reanimate: bool,
@@ -422,6 +442,10 @@ pub struct SpState {
     /// `canSeeTarget`
     pub can_see_target: bool,
     pub alerted: bool,
+    /// ZombieTurnAlerted.TARGET_ANGLE, populated by setTurnAlertedValues.
+    pub turn_alerted_target_angle: f32,
+    /// IsoZombie.lastHeardSound (null before the first admitted response).
+    pub last_heard_sound: Option<[i32;3]>,
     pub lunge_timer: f32,
     pub target_seen_time: f32,
     /// `StateMachine.previousState`
@@ -435,6 +459,17 @@ pub struct SpState {
     /// `attackOutcome`, `attackDidDamage`
     pub attack_outcome: String,
     pub attack_did_damage: bool,
+    /// Opt-in live local player contact bridge; oracle stand-ins retain their explicit unsupported branch.
+    pub live_player_attack_contacts: bool,
+    /// Sprinter attack ticks awaiting the live player owner.
+    pub live_attack_slow_updates: u32,
+    /// Actual local player's forward vector for the live stepped-on test.
+    /// None preserves the headless scenario's original stand-in.
+    pub live_player_forward: Option<[f32;2]>,
+    pub live_outfit: Option<crate::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie>,
+    pub player_attack_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
+    pub player_defense_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
+    pub skip_test_defence: bool,
     /// the AI states' TICK_COUNT params
     pub path_find_tick_count: i64,
     pub lunge_tick_count: i64,
@@ -480,6 +515,8 @@ impl Default for SpState {
     fn default() -> Self {
         SpState {
             enabled: false,
+            population_managed: false,
+            population_virtualization_pending: false,
             target: false,
             vector_to_target: Vector2::default(),
             plain: AnimationVariableSource::default(),
@@ -498,11 +535,15 @@ impl Default for SpState {
             stagger_time_mod: 0.0,
             hit_dir: Vector2::default(),
             hit_reaction: String::new(),
+            hit_reaction_timer:0.0,
+            hit_reaction_turn_to_player:false,
+            collide_while_hit:true,
+            hit_from_behind:false,
+            sit_against_wall:false,
+            shootable:true,
+            floor_hit_head:0,
             stagger_back: false,
-            turn_to_player: false,
-            hit_reaction_timer: 0.0,
             world_sound_made: false,
-            collide_while_hit: true,
             become_crawler: false,
             reanimate: false,
             can_walk: true,
@@ -519,6 +560,8 @@ impl Default for SpState {
             get_up_prev_state: None,
             can_see_target: false,
             alerted: false,
+            turn_alerted_target_angle:0.0,
+            last_heard_sound:None,
             lunge_timer: 0.0,
             target_seen_time: 0.0,
             previous_state: None,
@@ -527,6 +570,13 @@ impl Default for SpState {
             last_target_seen_x: -1,
             attack_outcome: String::new(),
             attack_did_damage: false,
+            live_player_attack_contacts: false,
+            live_attack_slow_updates: 0,
+            live_player_forward: None,
+            live_outfit: None,
+            player_attack_contacts: Vec::new(),
+            player_defense_contacts: Vec::new(),
+            skip_test_defence: false,
             path_find_tick_count: 0,
             lunge_tick_count: 0,
             walk_toward_ignore_offset: None,
@@ -891,6 +941,12 @@ impl IsoZombie {
     /// zombie.characters.IsoZombie.preupdate -> IsoGameCharacter.preupdate: `updateAnimationTimeDelta()`. (Network
     /// bookkeeping and the debug variables are not modelled.)
     pub fn preupdate(&mut self, world: &ZombieWorld) -> Result<(), String> {
+        self.preupdate_with_alpha(world, 0.0)
+    }
+
+    /// zombie.characters.IsoGameCharacter.updateAnimationTimeDelta: visible
+    /// zombies do not take the invisible-animation FrameDelay path.
+    pub(crate) fn preupdate_with_alpha(&mut self, world: &ZombieWorld, max_alpha: f32) -> Result<(), String> {
         let anim = self
             .anim
             .as_mut()
@@ -903,7 +959,6 @@ impl IsoZombie {
         self.sp.next_y = self.character.moving.y;
         anim.animation_time_scale = 1.0;
         anim.animation_updating_this_frame = true;
-        let max_alpha = 0.0f32;
         if max_alpha < 0.03 {
             anim.animation_updating_this_frame = anim.animation_invisible_frame_delay.update(
                 world.time_delta(),

@@ -1,5 +1,6 @@
 //! zombie.iso.IsoWorld: so far the tile-definition loading part of `init`.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::java;
 use crate::zombie::core::math::pz_math;
@@ -133,7 +134,7 @@ fn tileset(
 }
 
 /// The tile-definition state of `IsoWorld` (`PropertyValueMap`, `tileImages`) and the lookups built after loading.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq)]
 pub struct TileDefinitions {
     /// zombie.iso.IsoWorld.PropertyValueMap: every value seen for each property, in first-seen order.
     pub property_value_map: BTreeMap<String, Vec<String>>,
@@ -147,6 +148,25 @@ pub struct TileDefinitions {
 }
 
 impl TileDefinitions {
+    /// Count payload allocations without assuming a platform-specific hash
+    /// table or allocator layout. Map node/control overhead is excluded.
+    fn allocated_payload_bytes(&self) -> usize {
+        use std::mem::size_of;
+        size_of::<Self>()
+            + self.property_value_map.iter().map(|(k, values)| {
+                size_of::<(String, Vec<String>)>() + k.capacity()
+                    + values.capacity() * size_of::<String>()
+                    + values.iter().map(String::capacity).sum::<usize>()
+            }).sum::<usize>()
+            + self.seen.iter().map(|(k, v)| {
+                size_of::<(String, String)>() + k.capacity() + v.capacity()
+            }).sum::<usize>()
+            + self.tile_images.capacity() * size_of::<Option<String>>()
+            + self.tile_images.iter().flatten().map(String::capacity).sum::<usize>()
+            + (self.glass_removed_window_sprite_map.len() + self.smashed_window_sprite_map.len())
+                * size_of::<(SpriteRef, SpriteRef)>()
+    }
+
     /// zombie.iso.IsoWorld.LoadTileDefinitionsPropertyStrings: first pass, collects the value strings of every property.
     /// `Err` is the exception the original logs and swallows; what was read before it stays.
     pub fn load_tile_definitions_property_strings(
@@ -904,14 +924,69 @@ fn set_open_door_properties(
 pub struct IsoWorld {
     pub sprites: IsoSpriteManager,
     pub alias: TilePropertyAliasMap,
-    pub tile_definitions: TileDefinitions,
+    pub tile_definitions: Arc<TileDefinitions>,
     pub meta_grid: crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
     pub scripts: crate::zombie::scripting::script_manager::ScriptManager,
     /// Problems the original would log and continue past.
     pub log: Vec<String>,
 }
 
+/// Session-scoped interning of immutable loaded metadata. Weak entries ensure
+/// that this index never extends the lifetime of a world's asset payload.
+/// Exact comparisons permit independent parsing, error handling and RNG draws.
+#[derive(Clone, Default)]
+pub struct SharedWorldMetadata(Arc<Mutex<SharedWorldMetadataInner>>);
+
+#[derive(Default)]
+struct SharedWorldMetadataInner {
+    headers: HashMap<(usize, i32, i32), Weak<super::lot_header::LotHeader>>,
+    tile_definitions: Weak<TileDefinitions>,
+    stats: SharedWorldMetadataStats,
+}
+
+/// Cumulative duplicate payload bytes avoided by interning within a session.
+/// This is allocation accounting, not a process RSS measurement; excludes
+/// cache/index and allocator overhead, as well as temporary parse allocations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SharedWorldMetadataStats {
+    pub shared_header_count: usize,
+    pub shared_header_bytes: usize,
+    pub shared_tile_definitions_bytes: usize,
+    pub header_mismatches: usize,
+    pub tile_definition_mismatches: usize,
+}
+
+impl SharedWorldMetadata {
+    pub fn stats(&self) -> SharedWorldMetadataStats {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).stats
+    }
+}
+
 impl IsoWorld {
+    /// Share only finalized static data between independently initialized
+    /// worlds. Sprites can be added/changed during generation, ScriptManager
+    /// owns non-Send translator state, and metagrid rooms/buildings/zones
+    /// are mutable. All those remain local to the originating world.
+    pub fn share_metadata(&mut self, shared: &SharedWorldMetadata) {
+        let mut cache = shared.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (count, bytes, mismatches) = self.meta_grid.share_static_headers(&mut cache.headers);
+        cache.stats.shared_header_count += count;
+        cache.stats.shared_header_bytes += bytes;
+        cache.stats.header_mismatches += mismatches;
+        if let Some(existing) = cache.tile_definitions.upgrade() {
+            if existing.as_ref() == self.tile_definitions.as_ref() {
+                if !Arc::ptr_eq(&existing, &self.tile_definitions) {
+                    cache.stats.shared_tile_definitions_bytes += self.tile_definitions.allocated_payload_bytes();
+                    self.tile_definitions = existing;
+                }
+            } else {
+                cache.stats.tile_definition_mismatches += 1;
+            }
+        } else {
+            cache.tile_definitions = Arc::downgrade(&self.tile_definitions);
+        }
+    }
+
     /// zombie.iso.IsoWorld.init, the ported part: the tile-definition sequence, then `IsoMetaGrid.Create` and the procedural basements for
     /// `game_map` (`Core.gameMap`). `has_texture` answers whether a texture of that name exists (always false on a
     /// dedicated server). `rand` is `Rand`.
@@ -922,6 +997,20 @@ impl IsoWorld {
         alarm: &crate::zombie::iso::iso_meta_grid::AlarmSettings,
         // `WorldGenParams.getSeed()`; `None` skips the procedural basements (used by probes of the bare grid).
         world_seed: Option<i64>,
+        rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
+    ) -> Result<Self, String> {
+        Self::init_with_worldgen_bounds(root, game_map, has_texture, alarm, world_seed,
+            (-250, -250, 250, 250), rand)
+    }
+
+    /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams.
+    pub fn init_with_worldgen_bounds<R: crate::java::JavaRandom>(
+        root: &std::path::Path,
+        game_map: &str,
+        has_texture: &dyn Fn(&str) -> bool,
+        alarm: &crate::zombie::iso::iso_meta_grid::AlarmSettings,
+        world_seed: Option<i64>,
+        world_gen_bounds: (i32, i32, i32, i32),
         rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
     ) -> Result<Self, String> {
         use crate::zombie::iso::iso_meta_grid::IsoMetaGrid;
@@ -976,7 +1065,7 @@ impl IsoWorld {
 
         let mut meta_grid = IsoMetaGrid::default();
         let dirs = IsoMetaGrid::lot_directories(&media, game_map);
-        meta_grid.create_step1(&media, &dirs, (-250, -250, 250, 250))?;
+        meta_grid.create_step1(&media, &dirs, world_gen_bounds)?;
         log.extend(meta_grid.load_all_cells(&mut |n| rand.next(n), &mut |_, _| Vec::new()));
         // Two closures over one generator: draws happen strictly one after another.
         let cell = std::cell::RefCell::new(rand);
@@ -996,10 +1085,95 @@ impl IsoWorld {
         Ok(IsoWorld {
             sprites,
             alias,
-            tile_definitions,
+            tile_definitions: Arc::new(tile_definitions),
             meta_grid,
             scripts,
             log,
         })
+    }
+}
+
+#[cfg(test)]
+mod shared_metadata_tests {
+    use super::*;
+    use crate::zombie::iso::{
+        iso_meta_grid::IsoMetaGrid, lot_header::LotHeader, map_files::MapFiles,
+        room_def::RoomDef,
+    };
+    use std::path::Path;
+
+    fn world(intensity: u8, tile: &str) -> IsoWorld {
+        let mut grid = IsoMetaGrid::default();
+        let mut map = MapFiles::new("fixture", Path::new("fixture"), 0);
+        let mut header = LotHeader::new(0, 0);
+        header.tiles_used.push(tile.to_owned());
+        header.set_zombie_intensity(1, intensity);
+        map.info_headers.insert("0_0.lotheader".into(), Arc::new(header));
+        grid.map_files.push(map);
+        grid.room_defs.push(RoomDef::new(0, "livingroom".into()));
+        let mut definitions = TileDefinitions::default();
+        definitions.tile_images.push(Some(tile.to_owned()));
+        IsoWorld {
+            sprites: IsoSpriteManager::new(),
+            alias: TilePropertyAliasMap::default(),
+            tile_definitions: Arc::new(definitions),
+            meta_grid: grid,
+            scripts: Default::default(),
+            log: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn identical_metadata_shares_allocations_but_runtime_state_remains_local() {
+        let cache = SharedWorldMetadata::default();
+        let mut a = world(7, "tile_0");
+        let mut b = world(7, "tile_0");
+        a.share_metadata(&cache);
+        assert_eq!(cache.stats(), SharedWorldMetadataStats::default());
+        b.share_metadata(&cache);
+        let key = "0_0.lotheader";
+        let ha = &a.meta_grid.map_files[0].info_headers[key];
+        let hb = &b.meta_grid.map_files[0].info_headers[key];
+        assert!(Arc::ptr_eq(ha, hb));
+        assert!(Arc::ptr_eq(&a.tile_definitions, &b.tile_definitions));
+        let stats = cache.stats();
+        assert_eq!(stats.shared_header_count, 1);
+        assert!(stats.shared_header_bytes >= 1024);
+        assert!(stats.shared_tile_definitions_bytes > 0);
+        assert_eq!(stats.header_mismatches, 0);
+        assert_eq!(stats.tile_definition_mismatches, 0);
+        // A later call must not count the same allocation twice.
+        b.share_metadata(&cache);
+        assert_eq!(cache.stats(), stats);
+        // Room state and mutable header-index operations remain independent.
+        a.meta_grid.room_defs[0].lights_active = true;
+        b.meta_grid.room_defs[0].lights_active = false;
+        assert_ne!(a.meta_grid.room_defs[0].lights_active, b.meta_grid.room_defs[0].lights_active);
+        let mut local = b.meta_grid.map_files[0].info_headers.remove(key).expect("header");
+        assert!(b.meta_grid.get_header(0, 0).is_none());
+        assert_eq!(a.meta_grid.get_header(0, 0).expect("other world header").get_zombie_intensity(1), 7);
+        // Explicit pre-load mutation uses COW, so no shared asset is changed.
+        Arc::make_mut(&mut local).set_zombie_intensity(1, 9);
+        b.meta_grid.map_files[0].info_headers.insert(key.into(), local);
+        assert_eq!(a.meta_grid.get_header(0, 0).expect("other header").get_zombie_intensity(1), 7);
+        assert_eq!(b.meta_grid.get_header(0, 0).expect("local header").get_zombie_intensity(1), 9);
+    }
+
+    #[test]
+    fn differing_payloads_are_not_interned_and_cache_does_not_own_world_data() {
+        let cache = SharedWorldMetadata::default();
+        let mut a = world(7, "tile_0");
+        let mut b = world(8, "tile_1");
+        a.share_metadata(&cache);
+        b.share_metadata(&cache);
+        assert!(!Arc::ptr_eq(&a.tile_definitions, &b.tile_definitions));
+        assert!(!Arc::ptr_eq(&a.meta_grid.map_files[0].info_headers["0_0.lotheader"],
+            &b.meta_grid.map_files[0].info_headers["0_0.lotheader"]));
+        assert_eq!(cache.stats().header_mismatches, 1);
+        assert_eq!(cache.stats().tile_definition_mismatches, 1);
+        let header = Arc::downgrade(&a.meta_grid.map_files[0].info_headers["0_0.lotheader"]);
+        let defs = Arc::downgrade(&a.tile_definitions);
+        drop(a);
+        assert!(header.upgrade().is_none() && defs.upgrade().is_none());
     }
 }

@@ -4,13 +4,27 @@
 # oracle output is kept in tests/golden/engine/<case>.sha256 so `cargo test` can check the port without Java.
 #   sh tools/oracle.sh            all cases
 #   sh tools/oracle.sh tiledefs   one case
+#   PZ_ROOT=/path/to/game sh tools/oracle.sh tiledefs   separate game directory
 cd "$(dirname "$0")/.." || exit 2
-export PATH="$HOME/.cargo/bin:$PATH"
-ROOT=$(cd .. && pwd)
+if [ -x "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" ]; then
+  export PATH="$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:$PATH"
+else
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+ROOT=$(cd "${PZ_ROOT:-..}" && pwd) || exit 2
 HERE=$(pwd)
 mkdir -p target/oracle target/original-probe tests/golden/engine
 cargo build -q --release -p zomboid-engine || exit 1
 fail=0
+# JDK 26+ recognizes this option; JDK 25 rejects it. Preserve the opt-in
+# where available without preventing the older runtime from starting probes.
+java_with_final_field_mutation() {
+  if java --enable-final-field-mutation=ALL-UNNAMED -version >/dev/null 2>&1; then
+    java --enable-final-field-mutation=ALL-UNNAMED "$@"
+  else
+    java "$@"
+  fi
+}
 # case <name> <ProbeClass> [probe args...]   (pz-dump gets: <name> <root> [args...])
 run_case() {
   name=$1; probe=$2; shift 2
@@ -29,6 +43,9 @@ run_case() {
 }
 # jre_case <name> <ProbeClass> [probe args...]: like run_case, on the game's own bundled JRE (the JDK library
 # behaviour the game really has: UTF-8 decoding, Double.parseDouble), the probe compiled for it.
+if [ -z "${PZ_JRE:-}" ] && [ -x "$ROOT/jre64/bin/java" ]; then
+  PZ_JRE="$ROOT/jre64/bin/java"
+fi
 PZ_JRE=${PZ_JRE:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-$( [ "$(uname -m)" = arm64 ] && echo aarch64 || echo x86_64 )/Contents/Home/bin/java"}
 jre_case() {
   name=$1; probe=$2; shift 2
@@ -48,14 +65,22 @@ jre_case() {
 }
 # server_case <name> <ProbeClass> [args...]: the probe runs INSIDE the fully booted original (ServerHarness.java): a
 # headless dedicated server from the pinned jar, natives for this OS from $PZ_NATIVES, fresh scratch cache dir, fixed seed.
-PZ_NATIVES=${PZ_NATIVES:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/Java"}
+# Prefer the native libraries beside the player's game jar (Linux/GOG installs),
+# while preserving the macOS bundle fallback and explicit environment overrides.
+if [ -z "${PZ_NATIVES:-}" ]; then
+  if [ -d "$ROOT/natives" ]; then
+    PZ_NATIVES="$ROOT/natives"
+  else
+    PZ_NATIVES="$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/Java"
+  fi
+fi
 server_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
-    || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe)"; fail=1; return; }
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+    || { echo "FAIL $name (server probe): Java stack trace and recent logs:"; tail -n 40 "target/oracle/$name.java.err"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
@@ -68,6 +93,9 @@ server_case() {
 # server_case_x86 <name> <ProbeClass> [args...]: like server_case, on the game's bundled x86_64 JRE with the x86_64 slice
 # of its natives (under Rosetta on an arm64 Mac). The port follows the x86-64 build of `libjassimp`: on arm64 some
 # rotation keys of the animation clips are one ulp off, which a turning zombie passes on to its look angle.
+if [ -z "${PZ_JRE_X86:-}" ] && [ "$(uname -m)" = x86_64 ] && [ -x "$ROOT/jre64/bin/java" ]; then
+  PZ_JRE_X86="$ROOT/jre64/bin/java"
+fi
 PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
 server_case_x86() {
   name=$1; probe=$2; shift 2
@@ -95,7 +123,7 @@ game_case() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -112,14 +140,13 @@ game_measure() {
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
     || { tail -5 target/oracle/$name.err; echo "FAIL $name (game probe)"; fail=1; return; }
   echo "MEASURED $name: target/oracle/$name.txt ($(wc -l <target/oracle/$name.txt | tr -d ' ') lines)"
 }
 # ai_case <name> <ProbeClass> [args...]: the probe calls the game's NATIVE assimp (libjassimp through jassimp.Jassimp). The
 # x86-64 slice of the library is the reference (the arm64 slice contracts multiply-add and differs in the last bit of
 # some rotation keys): on an arm64 Mac the x86-64 JRE of the game bundle runs the probe under Rosetta (PZ_JRE_X86).
-PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
 ai_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
@@ -446,6 +473,59 @@ sel javachars && jre_case javachars JavaCharsProbe
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe
+# zombie.iso.weather.SimplexNoise 3D + zombie.iso.worldgen.WorldGenSimplexGenerator: seeds, offsets and selector
+sel wgsimplex && run_case wgsimplex WorldGenSimplexProbe
+# zombie.iso.worldgen.WorldGenReader + biomes: the registry the game's own Lua defines (loadBiomes' parent
+# merge, the selections, priorities) and BiomeRegistry's picks over the stage-1 simplex, both Lua states
+# loaded by LoadDirBase of shared and server
+sel wgbiomes && game_case wgbiomes WorldGenBiomesProbe
+# zombie.iso.worldgen.utils + enums + utils.triangulation: the coordinate records, Direction, CacheMap,
+# AreaSquareVar and the Delaunay triangulation, pure computation (no game state)
+sel wgutils && run_case wgutils WgUtilsProbe
+# zombie.iso.worldgen.WorldGenReader's remaining loaders: loadStaticModules (with the inline loadBiome and
+# loadPrefab), loadVeinsConfig, loadRoadConfig, loadAnimalsPath, loadBiomeMapConfig, and the zombie_voronoi
+# entries, over the same Lua state as wgbiomes
+sel wgconfigs && game_case wgconfigs WgConfigsProbe
+# zombie.iso.worldgen.zombie: ZombieVoronoi.getVoronois over the game's zombie_voronoi Lua,
+# evaluateCellNoise/evaluateCellCutoff, the cell cache, and HashUtil.hash2D
+sel wgvoronoi && game_case wgvoronoi WgVoronoiProbe
+# zombie.iso.worldgen.veins: Veins.get over the game's worldgen.veins config with WorldGenParams seeds, the
+# getRandom chain, OreVein's draws and isValid
+sel wgveins && game_case wgveins WgVeinsProbe
+# zombie.iso.worldgen.roads: RoadGenerator over the game's worldgen.roads config inside the booted server,
+# the real meta grid bounds, with sorted output (the Delaunay edge set and the HashSet orders behind it are
+# identity-hash based and not reproducible between JVM runs)
+sel wgroads && server_case wgroads WgRoadsProbe
+# Direct WorldGenTile oracle: seeded feature selection and private getBiomeTile with
+# synthetic biomes, pending 16x16 groups, error branches, and post-call RNG states.
+sel wgtiles && game_case wgtiles WgTilesProbe
+# WorldGenChunk constructor/public queries against the original dedicated server's state.
+# Generated square object streams and blending are deliberately outside this oracle's scope.
+sel wgchunk && server_case wgchunk WgChunkProbe
+# BiomeMap automatic PNG loading: active-map order, band extraction, missing-entry caching,
+# cache eviction, and refusal to fall through when the first existing PNG is corrupt.
+sel wgbiomemap && server_case wgbiomemap WgBiomeMapProbe
+# WorldGenChunk.genMapChunk: a 2x2 prepopulated chunk cache, real tile definitions and Lua
+# biome entries, and a generated PNG indexed via the original game file system.
+sel wgmapchunk && server_case wgmapchunk WgMapChunkProbe
+# Blending.applyBlending: a loaded 3x3 server-map fixture; exact tree, floor and handshake stream.
+sel wgblending && server_case wgblending WgBlendingProbe
+# AttachmentsHandler: real sprite catalog, full/partial and missing-neighbour paths, floor overlays.
+sel wgattachments && server_case wgattachments WgAttachmentsProbe
+# WorldGenChunk.applyPrefab via generateChunks with a controlled 2x2 static-module schematic.
+sel wgprefabs && server_case wgprefabs WgPrefabsProbe
+# Real lotpack-backed LoadBrandNew (2x2 per request) + 3x3 loaded chunk update.
+sel wgfullworld && server_case wgfullworld WgFullWorldProbe
+# Native world v249 chunk bytes + IsoChunk.LoadFromDiskOrBuffer round trip.
+sel wgsavereload && server_case wgsavereload WgSaveReloadProbe
+# IsoChunkMap resident-window scheduling: one-step scroll, reverse, teleport, negative coords.
+sel wgstreamwindow && server_case wgstreamwindow WgStreamWindowProbe
+sel wgchunkbounds && run_case wgchunkbounds WgChunkBoundsProbe
+# WorldGen zone Rocks, polygon and boundary semantics, including negative coordinates.
+sel wgspecialzones && server_case wgspecialzones WgSpecialZonesProbe
+# WorldGenChunk.generateChunks: a controlled empty 2x2 cache (one pre-existing object) on the
+# booted original server, compared against the port using the same Lua tables and tile definitions.
+sel wggenerate && server_case wggenerate WgGenerateProbe
 sel luaload && game_case luaload LuaLoadEnvProbe shared
 sel luaserver && game_case luaserver LuaLoadEnvProbe shared server
 sel luaclient && game_case luaclient LuaLoadEnvProbe shared client
@@ -464,7 +544,7 @@ sel stairs && server_case stairs StairsProbe 126 181
 mover_case() {
   args="8118.5 11615.5 0 -0.1 45 8077.5 11612.5 -0.1 0 45"
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverProbe.java 2>target/oracle/mover.javac || { echo "FAIL mover (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_walk -- "$ROOT" 31 45 $args >target/oracle/mover.rust.txt 2>target/oracle/mover.rust.err || { echo "FAIL mover (rust)"; fail=1; return; }
   if cmp -s target/oracle/mover.java.txt target/oracle/mover.rust.txt; then
     cp target/oracle/mover.java.txt tests/golden/mover_stairs.txt
@@ -478,7 +558,7 @@ sel mover && mover_case
 movercollide_case() {
   cell=$1; rc=$2; shift 2
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverCollideProbe.java 2>target/oracle/mc.javac || { echo "FAIL movercollide (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -Djava.awt.headless=true --enable-final-field-mutation=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_collide -- "$ROOT" $rc "$@" >target/oracle/mc.rust.txt 2>target/oracle/mc.rust.err || { echo "FAIL movercollide (rust)"; fail=1; return; }
   if cmp -s target/oracle/mc.java.txt target/oracle/mc.rust.txt; then
     cp target/oracle/mc.java.txt "tests/golden/mover_collide_$(echo $rc | tr ' ' '_').txt"
@@ -542,6 +622,28 @@ sel xmodels && ai_case xmodels ProcessedSceneProbe Normal,StaticMesh,Normal:last
 sel animclips && ai_case animclips ProcessedSceneProbe AnimationOnly,AnimationOnly:fbx,AnimationOnly:skin=media/models_X/Skinned/Cow_Skeleton.x anim x media/anims_X
 # zombie.characters.BodyDamage and the stat updates of IsoGameCharacter on a headless IsoPlayer in the booted server
 sel body && server_case body BodyProbe "$HERE/tests/body_cases.txt"
+sel playermove && server_case playermove PlayerMoveProbe
+sel playeraim && server_case playeraim PlayerAimProbe
+sel playercontext && server_case playercontext PlayerContextProbe
+sel playerwindow && server_case playerwindow PlayerWindowProbe
+sel playerwindowlock && server_case playerwindowlock PlayerWindowLockProbe
+sel playerwindowinjury && server_case playerwindowinjury PlayerWindowInjuryProbe
+sel playercollisioninjury && server_case playercollisioninjury PlayerCollisionInjuryProbe
+sel playerclimb && server_case playerclimb PlayerClimbProbe
+sel playercombat && server_case playercombat PlayerCombatProbe
+sel playerfootinjury && server_case playerfootinjury PlayerFootInjuryProbe
+sel playersneak && server_case playersneak PlayerSneakProbe
+sel playerendurance && server_case playerendurance PlayerEnduranceProbe
+sel playerdrink && server_case playerdrink PlayerDrinkProbe
+sel playerconsumption && server_case playerconsumption PlayerConsumptionProbe
+sel playerneeds && server_case playerneeds PlayerNeedsProbe
+sel playerinventory && server_case playerinventory PlayerInventoryProbe
+sel playerinit && server_case playerinit PlayerInitProbe
+sel bonepose && run_case bonepose BonePoseProbe
+sel maskedpose && ai_case maskedpose MaskedPoseProbe
+sel adjustedpose && ai_case adjustedpose AdjustedPoseProbe
+sel skinning && run_case skinning SkinningProbe
+sel humanpose && ai_case humanpose HumanPoseProbe
 # zombie.inventory item classes and containers (E67): InventoryItemFactory.CreateItem and what the item and container classes report, in the booted server
 sel inventory && server_case inventory InventoryProbe "$HERE/tests/inventory_cases.txt"
 # the same item and container code over the bytes the real game wrote (E67): every container and item that the port's chunk, vehicle

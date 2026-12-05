@@ -96,15 +96,9 @@ impl IsoZombie {
     ) -> Result<(), String> {
         // `isCloseKilled()` is false; `isKilledBySlicingWeapon()` reads `killer.getAttackingWeapon()` for the
         // `LONG_BLADE` category
-        if weapon.is_of_category("longblade") {
-            return Err(
-                "IsoGameCharacter.isKilledBySlicingWeapon: a long blade weapon is not ported"
-                    .into(),
-            );
-        }
         play_sound_impl(
             rd.world.game_sounds.as_ref(),
-            Some("HeadSmash"),
+            Some(if weapon.is_of_category("longblade") {"HeadSlice"} else {"HeadSmash"}),
             &mut world.rand,
         )
     }
@@ -234,7 +228,7 @@ impl IsoZombie {
             .sp
             .as_mut()
             .ok_or("IsoGameCharacter.becomeCorpse: the world has no single-player part")?;
-        sp.corpses.push(corpse);
+        std::rc::Rc::make_mut(&mut sp.corpses).push(corpse);
         self.sp.died_body = true;
         Ok(())
     }

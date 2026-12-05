@@ -1,13 +1,22 @@
 //! Checks the port against the ORIGINAL game's output without needing Java: `tools/oracle.sh` stores the sha256 of
 //! each Java probe's output once it is byte-identical to `pz-dump`; here the Rust side is recomputed over the
-//! player's install and must still hash to the same value. Needs the game in the workspace's parent folder.
+//! player's install and must still hash to the same value. Set PZ_ROOT for a separate game install.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
 fn game_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = std::env::var_os("PZ_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    if std::env::var_os("PZ_ROOT").is_some() {
+        assert!(
+            root.join("media/newtiledefinitions.tiles").is_file(),
+            "invalid PZ_ROOT: {}",
+            root.display()
+        );
+    }
     root.join("media/newtiledefinitions.tiles")
         .exists()
         .then_some(root)
@@ -48,6 +57,121 @@ fn check_as(golden: &str, case: &str, args: &[&str]) {
 #[test]
 fn tiledefs_match_original() {
     check("tiledefs", &[]);
+}
+
+#[test]
+fn playermove_matches_original() {
+    check("playermove", &[]);
+}
+
+#[test]
+fn playeraim_matches_original() {
+    check("playeraim", &[]);
+}
+
+#[test]
+fn playercontext_matches_original() {
+    check("playercontext", &[]);
+}
+
+#[test]
+fn playerwindow_matches_original() {
+    check("playerwindow", &[]);
+}
+
+#[test]
+fn playerwindowlock_matches_original() {
+    check("playerwindowlock", &[]);
+}
+
+#[test]
+fn playerwindowinjury_matches_original() {
+    check("playerwindowinjury", &[]);
+}
+
+#[test]
+fn playercollisioninjury_matches_original() {
+    check("playercollisioninjury", &[]);
+}
+
+#[test]
+fn playerlanding_matches_original() {
+    check("playerlanding", &[]);
+}
+
+#[test]
+fn playerclimb_matches_original() {
+    check("playerclimb", &[]);
+}
+
+#[test]
+fn playercombat_matches_original() {
+    check("playercombat", &[]);
+}
+
+#[test]
+fn playerfootinjury_matches_original() {
+    check("playerfootinjury", &[]);
+}
+
+#[test]
+fn playersneak_matches_original() {
+    check("playersneak", &[]);
+}
+
+#[test]
+fn playerendurance_matches_original() {
+    check("playerendurance", &[]);
+}
+
+#[test]
+fn playerdrink_matches_original() {
+    check("playerdrink", &[]);
+}
+
+#[test]
+fn playerconsumption_matches_original() {
+    check("playerconsumption", &[]);
+}
+
+#[test]
+fn playerneeds_matches_original() {
+    check("playerneeds", &[]);
+}
+
+#[test]
+fn playerinventory_matches_original() {
+    check("playerinventory", &[]);
+}
+
+#[test]
+fn playerinit_matches_original() {
+    check("playerinit", &[]);
+}
+
+#[test]
+fn adjustedpose_matches_original() {
+    check("adjustedpose", &[]);
+}
+
+#[test]
+fn maskedpose_matches_original() {
+    check("maskedpose", &[]);
+}
+
+#[test]
+fn bonepose_matches_original() {
+    check("bonepose", &[]);
+}
+
+#[test]
+fn humanpose_matches_original() {
+    check("humanpose", &[]);
+}
+
+#[test]
+fn skinning_matches_original() {
+    check("skinning", &[]);
 }
 
 #[test]
@@ -139,6 +263,31 @@ fn profile_save() -> Option<String> {
         .join("map")
         .exists()
         .then(|| save.to_string())
+}
+
+#[test]
+fn wgbiomemap_matches_original() {
+    check("wgbiomemap", &[]);
+}
+
+#[test]
+fn wgmapchunk_matches_original() {
+    check("wgmapchunk", &[]);
+}
+
+#[test]
+fn wgblending_matches_original() {
+    check("wgblending", &[]);
+}
+
+#[test]
+fn wgattachments_matches_original() {
+    check("wgattachments", &[]);
+}
+
+#[test]
+fn wgprefabs_matches_original() {
+    check("wgprefabs", &[]);
 }
 
 #[test]
@@ -1145,6 +1294,22 @@ fn fdlibm_matches_original() {
 }
 
 #[test]
+fn wgsimplex_matches_original() {
+    check("wgsimplex", &[]);
+}
+
+#[test]
+fn wgbiomes_matches_original() {
+    // the biome registry the game's own Lua defines (shared + server), both biome tables with every field,
+    // the six selections, the priorities, and BiomeRegistry's picks over the stage-1 simplex; a fresh
+    // scratch cache dir, as loot's
+    let scratch = std::env::temp_dir().join("pz-oracle-hashes-wgbiomes");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("wgbiomes", &[scratch.to_str().expect("utf-8 path")]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn luaos_matches_original() {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/lua_os_cases.txt");
     check("luaos", &[cases.to_str().expect("utf-8 path")]);
@@ -1208,4 +1373,58 @@ fn loot_matches_original() {
     args.extend(scenarios.split_whitespace());
     check("loot", &args);
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// New world-generation oracles become regression gates only after their first successful
+/// byte-for-byte comparison against the original Java. Missing goldens mean UNKNOWN, not PASS.
+fn check_worldgen_when_measured(case: &str, args: &[&str]) {
+    let hash = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../tests/golden/engine/{case}.sha256"));
+    if !hash.exists() {
+        eprintln!("SKIPPED {case}: no measured Java/Rust oracle hash yet; run sh tools/oracle.sh {case}");
+        return;
+    }
+    check(case, args);
+}
+
+#[test]
+fn world_gen_tile_matches_original_when_measured() {
+    check_worldgen_when_measured("wgtiles", &["-"]);
+}
+
+#[test]
+fn world_gen_chunk_queries_match_original_when_measured() {
+    check_worldgen_when_measured("wgchunk", &[]);
+}
+
+#[test]
+fn world_gen_generated_chunks_match_original_when_measured() {
+    // Uses real tile definitions and the same 2x2 fixture as WgGenerateProbe.java.
+    // This is activated only after both sides compare byte-for-byte in tools/oracle.sh.
+    check_worldgen_when_measured("wggenerate", &[]);
+}
+
+#[test]
+fn wgsavereload_matches_original_when_measured() {
+    check_worldgen_when_measured("wgsavereload", &[]);
+}
+
+#[test]
+fn wgfullworld_matches_original_when_measured() {
+    check_worldgen_when_measured("wgfullworld", &[]);
+}
+
+#[test]
+fn wgstreamwindow_matches_original_when_measured() {
+    check_worldgen_when_measured("wgstreamwindow", &[]);
+}
+
+#[test]
+fn wgchunkbounds_matches_original() {
+    check("wgchunkbounds", &[]);
+}
+
+#[test]
+fn wgspecialzones_matches_original_when_measured() {
+    check_worldgen_when_measured("wgspecialzones", &[]);
 }

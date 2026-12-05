@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 /// zombie.core.TilePropertyAliasMap.TileProperty
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct TileProperty {
     pub property_name: String,
     pub possible_values: Vec<String>,
@@ -10,7 +10,7 @@ pub struct TileProperty {
 
 /// zombie.core.TilePropertyAliasMap: interns property names and their value strings as small integers.
 /// The original is a process-wide singleton; here it is a value passed to `PropertyContainer`.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct TilePropertyAliasMap {
     pub property_to_id: HashMap<String, usize>,
     pub properties: Vec<TileProperty>,

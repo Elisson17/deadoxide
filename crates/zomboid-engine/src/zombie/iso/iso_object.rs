@@ -1,24 +1,135 @@
 use super::chunk_save::ObjectSave;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType;
 use super::sprite_details::iso_object_type::IsoObjectType;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
-use crate::zombie::iso::iso_directions::IsoDirections;
 
 /// zombie.iso.objects.IsoDoor: the fields set when the map loader creates a door.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IsoDoor {
     pub open: bool,
     pub north: bool,
     pub locked: bool,
     pub locked_by_key: bool,
+    pub key_id: i32,
     pub closed_sprite: Option<SpriteRef>,
     pub open_sprite: Option<SpriteRef>,
 }
 
+impl Default for IsoDoor {
+    fn default() -> Self {
+        Self { open: false, north: false, locked: false, locked_by_key: false,
+            key_id: -1, closed_sprite: None, open_sprite: None }
+    }
+}
+
+/// zombie.iso.objects.IsoThumpable: persisted class state (world version 249).
+#[derive(Clone, Debug, PartialEq)]
+pub struct IsoThumpable {
+    pub open: bool,
+    pub locked: bool,
+    pub north: bool,
+    pub max_health: i32,
+    pub health: i32,
+    pub closed_sprite: Option<SpriteRef>,
+    pub open_sprite: Option<SpriteRef>,
+    pub thump_dmg: i32,
+    pub is_door: bool,
+    pub is_door_frame: bool,
+    pub is_corner: bool,
+    pub is_stairs: bool,
+    pub is_container: bool,
+    pub is_floor: bool,
+    pub can_barricade: bool,
+    pub can_pass_through: bool,
+    pub dismantable: bool,
+    pub can_be_plastered: bool,
+    pub paintable: bool,
+    pub cross_speed: f32,
+    pub table: Option<KahluaTable>,
+    pub mod_data: Option<KahluaTable>,
+    pub block_all_the_square: bool,
+    pub is_thumpable: bool,
+    pub is_hoppable: bool,
+    pub light_source_life: i32,
+    pub light_source_radius: i32,
+    pub light_source_x_offset: i32,
+    pub light_source_y_offset: i32,
+    pub light_source_fuel_id: Option<i16>,
+    pub life_delta: f32,
+    pub life_left: f32,
+    pub key_id: i32,
+    pub locked_by_key: bool,
+    pub locked_by_padlock: bool,
+    pub can_be_lock_by_padlock: bool,
+    pub locked_by_code: i32,
+    pub thump_sound: String,
+    pub last_update_hours: f32,
+    pub have_fuel: bool,
+    pub light_source_on: bool,
+    pub build_materials: Option<KahluaTable>,
+}
+
+impl IsoThumpable {
+    /// IsoThumpable.isLockedToCharacter: container admission, not ToggleDoorActual.
+    pub fn is_locked_to_character(&self, keys:&[i32])->bool {
+        self.locked_by_code>0 || (self.locked_by_padlock && (self.key_id == -1 || !keys.contains(&self.key_id)))
+    }
+}
+
+impl Default for IsoThumpable {
+    fn default() -> Self {
+        Self {
+            open: false,
+            locked: false,
+            north: false,
+            max_health: 500,
+            health: 500,
+            closed_sprite: None,
+            open_sprite: None,
+            thump_dmg: 8,
+            is_door: false,
+            is_door_frame: false,
+            is_corner: false,
+            is_stairs: false,
+            is_container: false,
+            is_floor: false,
+            can_barricade: false,
+            can_pass_through: false,
+            dismantable: false,
+            can_be_plastered: false,
+            paintable: false,
+            cross_speed: 1.0,
+            table: None,
+            mod_data: None,
+            block_all_the_square: false,
+            is_thumpable: true,
+            is_hoppable: false,
+            light_source_life: -1,
+            light_source_radius: -1,
+            light_source_x_offset: 0,
+            light_source_y_offset: 0,
+            light_source_fuel_id: None,
+            life_delta: 0.0,
+            life_left: -1.0,
+            key_id: -1,
+            locked_by_key: false,
+            locked_by_padlock: false,
+            can_be_lock_by_padlock: false,
+            locked_by_code: 0,
+            thump_sound: "ZombieThumpGeneric".into(),
+            last_update_hours: -1.0,
+            have_fuel: false,
+            light_source_on: false,
+            build_materials: None,
+        }
+    }
+}
+
 /// zombie.iso.objects.IsoWindow: the fields set when the map loader creates a window. `smashed` is the original's
 /// `destroyed` (`isSmashed()`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IsoWindow {
     pub north: bool,
     pub open: bool,
@@ -26,10 +137,51 @@ pub struct IsoWindow {
     pub perma_locked: bool,
     pub smashed: bool,
     pub glass_removed: bool,
+    pub health: i32,
+    pub max_health: i32,
     pub closed_sprite: Option<SpriteRef>,
     pub open_sprite: Option<SpriteRef>,
     pub smashed_sprite: Option<SpriteRef>,
     pub glass_removed_sprite: Option<SpriteRef>,
+}
+
+impl Default for IsoWindow {
+    fn default() -> Self {
+        Self { north:false, open:false, locked:false, perma_locked:false, smashed:false,
+            glass_removed:false, health:50, max_health:50, closed_sprite:None, open_sprite:None,
+            smashed_sprite:None, glass_removed_sprite:None }
+    }
+}
+
+/// Native IsoBarricade: independent plank, sheet-metal and bar health.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IsoBarricade {
+    pub direction: super::iso_directions::IsoDirections,
+    pub plank_health: [i32;4],
+    pub metal_health: i32,
+    pub metal_bar_health: i32,
+}
+
+impl IsoBarricade {
+    pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
+    pub fn is_wooden(&self)->bool { self.metal_health<=0 && self.metal_bar_health<=0 }
+    pub fn blocks_vision(&self)->bool { self.metal_health>0 || self.num_planks()>2 }
+    /// IsoBarricade.chooseSprite, including the original metal damage threshold.
+    pub fn sprite_name(&self)->Option<String> {
+        use super::iso_directions::IsoDirections as D;
+        let dir=self.direction;
+        if !dir.is_cardinal(){return None;}
+        if self.metal_health>0 {
+            let base=match dir{D::W=>24,D::N=>25,D::E=>28,D::S=>29,_=>unreachable!()};
+            Some(format!("constructedobjects_01_{}",base+if self.metal_health<=2500{2}else{0}))
+        } else if self.metal_bar_health>0 {
+            Some(format!("constructedobjects_01_{}",match dir{D::W=>55,D::N=>53,D::E=>52,D::S=>54,_=>unreachable!()}))
+        } else if self.num_planks()>0 {
+            let base=match dir{D::W=>8,D::N=>9,D::E=>0,D::S=>1,_=>unreachable!()};
+            Some(format!("carpentry_01_{}",base+(self.num_planks()-1)*2))
+        }else{None}
+    }
+
 }
 
 /// zombie.iso.objects.IsoCurtain
@@ -65,11 +217,13 @@ impl Default for IsoTree {
 pub enum ObjectKind {
     IsoObject,
     IsoDoor(IsoDoor),
+    IsoThumpable(Box<IsoThumpable>),
     IsoWindow(IsoWindow),
     IsoWindowFrame {
         north: bool,
     },
     IsoCurtain(IsoCurtain),
+    IsoBarricade(IsoBarricade),
     IsoLightSwitch,
     IsoFireplace,
     IsoCombinationWasherDryer,
@@ -89,15 +243,6 @@ pub enum ObjectKind {
     /// zombie.iso.objects.IsoWorldInventoryObject: an item lying on the floor (state in `IsoObject::save`).
     IsoWorldInventoryObject,
     IsoBrokenGlass,
-    /// zombie.iso.objects.IsoBarricade of planks (metal sheets and bars are not modelled)
-    IsoBarricade(IsoBarricade),
-}
-
-/// zombie.iso.objects.IsoBarricade: the side of its square it stands on and the health of its four planks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IsoBarricade {
-    pub dir: IsoDirections,
-    pub plank_health: [i32; 4],
 }
 
 impl ObjectKind {
@@ -106,9 +251,11 @@ impl ObjectKind {
         match self {
             ObjectKind::IsoObject => "IsoObject",
             ObjectKind::IsoDoor(_) => "IsoDoor",
+            ObjectKind::IsoThumpable(_) => "IsoThumpable",
             ObjectKind::IsoWindow(_) => "IsoWindow",
             ObjectKind::IsoWindowFrame { .. } => "IsoWindowFrame",
             ObjectKind::IsoCurtain(_) => "IsoCurtain",
+            ObjectKind::IsoBarricade(_) => "IsoBarricade",
             ObjectKind::IsoLightSwitch => "IsoLightSwitch",
             ObjectKind::IsoFireplace => "IsoFireplace",
             ObjectKind::IsoCombinationWasherDryer => "IsoCombinationWasherDryer",
@@ -123,7 +270,6 @@ impl ObjectKind {
             ObjectKind::IsoTree(_) => "IsoTree",
             ObjectKind::IsoWorldInventoryObject => "IsoWorldInventoryObject",
             ObjectKind::IsoBrokenGlass => "IsoBrokenGlass",
-            ObjectKind::IsoBarricade(_) => "IsoBarricade",
         }
     }
 }

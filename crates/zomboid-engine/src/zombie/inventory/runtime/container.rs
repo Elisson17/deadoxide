@@ -130,10 +130,10 @@ impl World<'_> {
     /// InventoryContainer.getCapacity: the container's capacity, held to `50 - actualWeight` (the field, not the
     /// getter).
     pub fn bag_capacity(&self, bag: ItemId) -> i32 {
-        let Kind::Bag(b) = &self.items[bag].kind else {
+        let Kind::Bag{container:Some(c),..} = &self.items[bag].kind else {
             return 0;
         };
-        let capacity = self.container_capacity(b.container);
+        let capacity = self.container_capacity(*c);
         let limit = 50.0f32 - self.items[bag].actual_weight;
         if capacity as f32 > limit {
             limit as i32
@@ -144,10 +144,10 @@ impl World<'_> {
 
     /// InventoryContainer.getEffectiveCapacity(null): `container.getEffectiveCapacity(null)` held to `50 - actualWeight`.
     pub fn bag_effective_capacity(&self, bag: ItemId) -> i32 {
-        let Kind::Bag(b) = &self.items[bag].kind else {
+        let Kind::Bag{container:Some(c),..} = &self.items[bag].kind else {
             return 0;
         };
-        let capacity = self.effective_capacity(b.container);
+        let capacity = self.effective_capacity(*c);
         let limit = 50.0f32 - self.items[bag].actual_weight;
         if capacity as f32 > limit {
             limit as i32
@@ -234,7 +234,12 @@ impl World<'_> {
     /// ItemContainer.isItemAllowed for a container with no parent object: the OnlyAcceptCategory; the accept function
     /// of a bag (Lua) is not modelled, and these containers have none.
     pub fn is_item_allowed(&self, c: ContainerId, item: ItemId) -> bool {
+        if self.would_create_container_cycle(c,item){return false;}
         let it = &self.items[item];
+        // AcceptItemFunction.KeyRing: category Key or FitsKeyRing tag.
+        if self.items.iter().any(|owner|matches!(owner.kind,Kind::KeyRing{container:Some(inner),..} if inner==c)) {
+            if self.category(item)!="Key" && !self.has_tag(item,"base:fitskeyring"){return false;}
+        }
         // `item.getType().contains("Corpse") && parent instanceof IsoDeadBody` needs a parent
         if let Some(cat) = &self.containers[c].only_accept_category {
             if !java::equals_ignore_case(cat, self.category(item)) {
@@ -249,6 +254,21 @@ impl World<'_> {
             return false;
         }
         true
+    }
+
+    fn would_create_container_cycle(&self,c:ContainerId,item:ItemId)->bool{
+        let inner=match self.items[item].kind {Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=>c,_=>return false};
+        let mut seen=std::collections::HashSet::new();
+        let mut pending=vec![inner];
+        while let Some(i)=pending.pop(){
+            if i==c||!seen.insert(i){return true;}
+            let Some(container)=self.containers.get(i)else{return true;};
+            for &id in &container.items{
+                if let Some(it)=self.items.get(id){match it.kind{Kind::KeyRing{container:Some(next),..}|Kind::Bag{container:Some(next),..}=>pending.push(next),_=>{}}}
+                else{return true;}
+            }
+        }
+        false
     }
 
     /// ItemContainer.hasRoomFor(null, item): a container with no parent and no world item. The `containingItem` of a bag
@@ -335,6 +355,7 @@ impl World<'_> {
 
     /// ItemContainer.AddItem(InventoryItem): an item whose id the container already holds gives that item back.
     pub fn add_item(&mut self, c: ContainerId, item: ItemId) -> Result<ItemId, String> {
+        if self.would_create_container_cycle(c,item){return Err("cyclic inventory containment".into());}
         let id = self.items[item].id;
         if self.contains_id(c, id) {
             // DebugType.General.error("Error, container already has id")
@@ -363,8 +384,8 @@ impl World<'_> {
     fn on_before_remove_from_container(&mut self, item: ItemId) -> Result<(), String> {
         match &self.items[item].kind {
             Kind::Food(_) => self.update_age(item, false)?,
-            Kind::Bag(b) => {
-                let inside = self.containers[b.container].items.clone();
+            Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} => {
+                let inside = self.containers[*c].items.clone();
                 for i in inside {
                     self.on_before_remove_from_container(i)?;
                 }
@@ -451,7 +472,7 @@ impl World<'_> {
             for i in 0..self.containers[c].items.len() {
                 let item = self.containers[c].items[i];
                 let inner = match &self.items[item].kind {
-                    Kind::Bag(bag) => bag.container,
+                    Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} => *c,
                     _ => continue,
                 };
                 if self.remove_one_of(inner, string, inside_inv)?.is_some() {
@@ -567,13 +588,13 @@ impl World<'_> {
             if accept(self, i) {
                 return Some(i);
             }
-            if do_inv && matches!(self.items[i].kind, Kind::Bag(_)) && !checked_bags.contains(&i) {
+            if do_inv && matches!(self.items[i].kind, Kind::Bag{container:Some(_),..}|Kind::KeyRing{container:Some(_),..}) && !checked_bags.contains(&i) {
                 checked_bags.push(i);
             }
         }
         for b in checked_bags {
-            if let Kind::Bag(bag) = &self.items[b].kind {
-                if let Some(found) = self.find_item_with(bag.container, accept, do_inv) {
+            if let Kind::Bag{container:Some(c),..}|Kind::KeyRing{container:Some(c),..} = &self.items[b].kind {
+                if let Some(found) = self.find_item_with(*c, accept, do_inv) {
                     return Some(found);
                 }
             }

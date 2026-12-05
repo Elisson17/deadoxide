@@ -548,6 +548,7 @@ struct PlayParams<'a> {
     use_deferred_rotation: bool,
     deferred_rotation_scale: f32,
     matching_grappled_anim_node: &'a str,
+    bone_weights: &'a [super::anim_bone_weight::AnimBoneWeight],
 }
 
 impl AdvancedAnimator {
@@ -629,6 +630,11 @@ impl AdvancedAnimator {
 
     pub fn track(&self, id: u32) -> Option<&AnimationTrack> {
         self.tracks.iter().find(|t| t.id == id)
+    }
+
+    /// Mutate the exact live track identified by an animation event.
+    pub fn track_mut(&mut self, id: u32) -> Option<&mut AnimationTrack> {
+        self.tracks.iter_mut().find(|t| t.id == id)
     }
 
     /// `AnimationPlayer.getMultiTrack().getTracks()`
@@ -729,10 +735,6 @@ impl AdvancedAnimator {
 
     fn ti(&self, id: u32) -> Option<usize> {
         self.tracks.iter().position(|t| t.id == id)
-    }
-
-    fn track_mut(&mut self, id: u32) -> Option<&mut AnimationTrack> {
-        self.tracks.iter_mut().find(|t| t.id == id)
     }
 
     /// AnimationSet.GetState: the set's state, else a new empty `AnimState`.
@@ -1125,7 +1127,18 @@ impl AdvancedAnimator {
     /// the topmost track first, until the weights add up to 1. Fills the player's `deferredMovement`,
     /// `deferredAngleDelta` and `deferredRotationWeight`.
     pub fn calculate_deferred_movement(&self, player: &mut AnimationPlayer) -> Result<(), String> {
-        let entries = self.live_track_entries(0.001, true);
+        self.calculate_deferred_movement_with_normalization(player, true)
+    }
+
+    /// zombie.core.skinnedmodel.animation.AnimationPlayer.calculateDeferredMovementAccumInternal.
+    /// A visual player uses the same first-frame weight normalization as its bone evaluation;
+    /// existing nonvisual callers keep the original always-first-frame behavior.
+    pub fn calculate_deferred_movement_with_normalization(
+        &self,
+        player: &mut AnimationPlayer,
+        normalize: bool,
+    ) -> Result<(), String> {
+        let entries = self.live_track_entries(0.001, normalize);
         player.deferred_angle_delta = 0.0;
         player.deferred_rotation_weight = 0.0;
         let mut accum = player.deferred_movement_accum;
@@ -1573,8 +1586,15 @@ impl AdvancedAnimator {
         track.name = clip.name.clone();
         track.is_playing = true;
         track.is_primary = p.is_primary;
-        // (the bone masks of a sub layer: not ported, `bone_mask_unported`)
-        track.bone_mask_unported = self.layers[self.li(layer)?].is_sub_layer();
+        // AnimationPlayer.play: a sublayer gets the source node's mask; a root track has none.
+        track.layer_depth = self.get_depth(layer);
+        if self.layers[self.li(layer)?].is_sub_layer() {
+            if let Some(skin) = self.clips.skinning_data() {
+                track.init_bone_weights(skin, p.bone_weights)?;
+            } else {
+                track.bone_mask_unported = true;
+            }
+        }
         track.set_speed_delta(p.speed_scale);
         track.sync_tracking_enabled = p.sync_tracking_enabled;
         track.track_time_to_variable = p.track_time_to_variable;
@@ -1622,6 +1642,7 @@ impl AdvancedAnimator {
                 use_deferred_rotation: src.use_defered_rotation,
                 deferred_rotation_scale: src.deferred_rotation_scale,
                 matching_grappled_anim_node: &src.matching_grappled_anim_node,
+                bone_weights: &src.sub_state_bone_weights,
             },
         )?;
         if let Some(id) = track {
@@ -2521,6 +2542,7 @@ impl AdvancedAnimator {
                 use_deferred_rotation: use_rotation,
                 deferred_rotation_scale: rotation_scale,
                 matching_grappled_anim_node: "",
+                bone_weights: &old_src.sub_state_bone_weights,
             },
         )
     }

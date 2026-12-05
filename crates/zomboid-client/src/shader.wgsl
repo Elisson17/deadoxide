@@ -14,14 +14,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(0) rect: vec4<f32>, @locati
     let corner = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u));
     let world = rect.xy + corner * rect.zw;
     let ndc = (world - cam.center) * cam.scale * vec2<f32>(1.0, -1.0);
-    // Isometric depth matching zomboid-render/src/shader_3d.wgsl:
-    // floor tiles (height <= 66 px) stay at 0.995 under all characters;
-    // walls, trees, and furniture use their isometric base Y so anything in front occludes characters.
-    let base_y = rect.y + rect.w;
-    let is_floor = rect.w <= 66.0;
-    let depth = select(clamp(0.5 - (base_y - cam.center.y) * 0.0001, 0.01, 0.98), 0.995, is_floor);
     var o: VOut;
-    o.pos = vec4<f32>(ndc, depth, 1.0);
+    o.pos = vec4<f32>(ndc, 0.0, 1.0);
     o.uv = mix(uv.xy, uv.zw, corner);
     o.layer = i32(layer + 0.5);
     return o;

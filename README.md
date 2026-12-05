@@ -7,8 +7,9 @@ It reads the files of your **own** copy of the game (Steam build 25485521, versi
 
 **Progress, comparison with the original and mod catalog:** https://deadoxide-rust.github.io/deadoxide/
 
-Roughly 20% is ported (a weighted estimate; some areas are author estimates, and the site and `tools/gen_progress.mjs` show how each number is computed).
-It is not playable yet: no zombies, inventory, sound or networking. What exists: readers for the game's formats, running the game's Lua, and a picture of the world.
+The latest published-in-tree weighted progress estimate is **34.7%** (2026-12-03). This is a subjective, area-weighted engineering estimate, **not** a percentage of faithfully reproduced Java methods or complete gameplay. The site, `docs/GLOBAL_COVERAGE.md`, and `tools/gen_progress.mjs` document the methodology.
+
+The Rust desktop client has a **limited playable prototype**, not a feature-complete replacement: streamed world rendering, animated player/zombies, a partial native combat and firearm loop, inventory interactions and Lua UI slices. Original behavior is still missing or intentionally rejected in many places, including full zombie population/corpses, complete wound/clothing effects, audio, mod interoperability, networking and much of the original user interface. The current limits are tracked in `docs/GLOBAL_COVERAGE.md`.
 
 ## Run
 
@@ -19,6 +20,15 @@ cargo run --release -p deadoxide-launcher           # launcher: play, mods, prog
 ```
 
 The Lua harness defaults to English; set `ZOMBOID_LANG=RU` to load Russian translations over English fallback (other languages are supported experimentally). This does not yet change the client UI language.
+
+For a checkout outside the game installation, set `PZ_ROOT` to the absolute directory containing `projectzomboid.jar` and `media/`. The launcher, decompiler, shell oracle and engine oracle hash tests accept this variable. On Linux, the shell oracle also detects the bundled `jre64/bin/java` and `natives/` directory. Pass `"$PZ_ROOT"` as the root argument when running the client directly.
+
+```sh
+export PZ_ROOT="/path/to/Project Zomboid/game/projectzomboid"
+sh tools/decompile.sh
+sh tools/oracle.sh tiledefs
+cargo run --release -p zomboid-client -- "$PZ_ROOT" 32_45
+```
 
 Client without the launcher: `play.cmd`. The client can read a saved player position with `cargo run --release -p zomboid-client -- .. --save <save-folder>`; add `--shot screenshots/save.png` for an offscreen image. The player row is opened read-only through SQLite, including committed WAL data; SQLite may use transient sidecars. This reads the player position, floor and the supported save-time prefix; saved time advances in an experimental normal-speed clock when the sandbox day length is available; clock events are dispatched to explicitly loaded Lua handlers, but weather is not connected, and the rest of the saved world is not restored. To inspect time separately, use `cargo run --release -p zomboid-ctl -- save-time <save-folder>`. For a deterministic clock trace through the actual world step, use `cargo run --release -p zomboid-client -- .. --save <save-folder> --headless-ticks 100`; add `--trace-clock-events` to list the emitted signals. An experimental `--lua-script <path>` loads one script into the client event environment; most original game APIs and automatic script loading are not yet available. If a save contains `fishingData.bin`, the client exposes the partial `FishSchoolManager.getInstance():getTrashAbundance(x, y)` API using its saved trash seed; `--fishing-data <path>` selects a file explicitly. The partial API also supports `addChum` with the saved World clock; fish abundance works only where no nearby natural fish point requires saved zone state; unsupported queries return an error. Fish schools and the remaining fishing API are not yet implemented. For controlled experiments, `--rng-seed 12345678` attaches a seeded original-style RNG to daily fishing updates; the full shared game RNG stream is not connected. Checks: `sh tools/check.sh`; on Windows with PowerShell 7 and the Windows SDK, use `pwsh -NoProfile -File tools/check.ps1` (add `-Quick` to skip Lua log parity). The Windows script uses a local fxc wrapper for the GPUI shader include issue and leaves the installed dependency untouched.
 

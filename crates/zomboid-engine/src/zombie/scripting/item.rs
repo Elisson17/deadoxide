@@ -87,6 +87,14 @@ pub struct FluidScript {
     pub initial_fluids: usize,
     /// `FluidScript.percentage` of each initial fluid, in order (normalised to sum 1 unless the pick is random).
     pub initial_percentages: Vec<f32>,
+    /// Fluid type names in the same order as initial_percentages.
+    pub initial_types: Vec<String>,
+    pub has_custom_color: bool,
+    pub input_locked: bool,
+    pub can_empty: bool,
+    pub hidden_amount: bool,
+    pub container_name: Option<String>,
+    pub custom_drink_sound: Option<String>,
     /// A `whitelist` or `blacklist` block is present.
     pub has_filter: bool,
 }
@@ -102,6 +110,13 @@ impl FluidScript {
             initial_fluids_is_random: false,
             initial_fluids: 0,
             initial_percentages: Vec::new(),
+            initial_types: Vec::new(),
+            has_custom_color: false,
+            input_locked: false,
+            can_empty: true,
+            hidden_amount: false,
+            container_name: None,
+            custom_drink_sound: None,
             has_filter: false,
         }
     }
@@ -133,6 +148,16 @@ impl FluidScript {
                             f.initial_amount_set = true;
                         } else if java::equals_ignore_case(k, "PickRandomFluid") {
                             f.initial_fluids_is_random = java::equals_ignore_case(val, "true");
+                        } else if java::equals_ignore_case(k, "InputLocked") {
+                            f.input_locked = java::equals_ignore_case(val, "true");
+                        } else if java::equals_ignore_case(k, "Opened") {
+                            f.can_empty = java::equals_ignore_case(val, "true");
+                        } else if java::equals_ignore_case(k, "HiddenAmount") {
+                            f.hidden_amount = java::equals_ignore_case(val, "true");
+                        } else if java::equals_ignore_case(k, "ContainerName") {
+                            f.container_name = Some(val.chars().filter(|c| !c.is_whitespace()).collect());
+                        } else if java::equals_ignore_case(k, "CustomDrinkSound") {
+                            f.custom_drink_sound = Some(val.to_owned());
                         }
                     }
                 }
@@ -145,6 +170,8 @@ impl FluidScript {
                                 f.initial_fluids += 1;
                                 // readFluid: `Type:percentage[:r:g:b]`
                                 let parts = java::split_char(java::trim(value.get_value()), ':');
+                                f.initial_types.push(parts.first().copied().unwrap_or("").to_owned());
+                                f.has_custom_color |= parts.len() == 5;
                                 f.initial_percentages.push(if parts.len() > 1 {
                                     float(parts[1])?
                                 } else {
@@ -161,14 +188,20 @@ impl FluidScript {
                                 f.initial_fluids += 1;
                                 // readFluidAsBlock: the last `percentage` value
                                 let mut pct = 1.0f32;
+                                let mut fluid_type = "";
                                 for v in &fb.values {
                                     if java::equals_ignore_case(
                                         java::trim(v.get_key()),
                                         "percentage",
                                     ) {
                                         pct = float(java::trim(v.get_value()))?;
+                                    } else if java::equals_ignore_case(java::trim(v.get_key()), "type") {
+                                        fluid_type = java::trim(v.get_value());
+                                    } else if ["r", "g", "b"].iter().any(|k| java::equals_ignore_case(java::trim(v.get_key()), k)) {
+                                        f.has_custom_color = true;
                                     }
                                 }
+                                f.initial_types.push(fluid_type.to_owned());
                                 f.initial_percentages.push(pct);
                             }
                         }
@@ -307,6 +340,12 @@ impl Item {
                 .unported
                 .iter()
                 .any(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
+    }
+
+    /// Attribute parameters are implicit Attributes component members.
+    pub fn attribute_params(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.unported.iter().filter(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// `module.name`, the original's `moduleDotType`.

@@ -13,9 +13,7 @@
 //! (`IsoWallBloodSplat` objects: their random draws are reproduced, the objects are not kept).
 use super::iso_zombie::{IsoZombie, ZombieState, ZombieWorld};
 use super::iso_zombie_sp::{SpRead, Sq};
-use crate::java::Random;
 use crate::zombie::core::math::pz_math;
-use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::IsoGridSquare;
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
@@ -93,6 +91,14 @@ pub struct HitWeapon {
 impl HitWeapon {
     /// Item.InstanceItem (weapon branch) for the hit chain's fields. `Err` for what the port does not model.
     pub fn from_item(item: &Item) -> Result<HitWeapon, String> {
+        Self::from_item_mode(item,false)
+    }
+    /// Restricted live firearm path; the melee oracle keeps rejecting ranged scripts.
+    pub fn from_live_pistol(item:&Item)->Result<Self,String>{
+        super::player_firearm_hit::PistolShot::from_item(item)?;
+        Self::from_item_mode(item,true)
+    }
+    fn from_item_mode(item: &Item, allow_pistol:bool) -> Result<HitWeapon, String> {
         let f = |name: &str| match item.get(name) {
             Some(Value::F32(v)) => Ok(*v),
             _ => Err(format!("Item field {name} is not a float")),
@@ -122,7 +128,7 @@ impl HitWeapon {
         let explosive =
             matches!(item.get("displayCategory"), Some(Value::Str(Some(s))) if s == "Explosives");
         let ranged = b("ranged")?;
-        if ranged || explosive {
+        if (ranged&&!allow_pistol) || explosive {
             return Err(format!(
                 "{}: a ranged or explosive weapon's hit (ballistics) is not ported",
                 item.full_name()
@@ -420,6 +426,20 @@ impl IsoZombie {
         Ok(damage)
     }
 
+    /// Live wielder attributes, using the same native hit pipeline as hit_sp.
+    /// Named hit reactions and clothing defence remain outside this entry point.
+    pub fn hit_live_sp(
+        &mut self, world: &mut ZombieWorld,
+        squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
+        weapon: &HitWeapon, damage_split: f32, modifiers: HitModifiers,
+    )->Result<f32,String>{
+        let spw=world.sp.clone().ok_or("live hit: no single-player world")?;
+        let rd=SpRead::new(squares,&spw);
+        let damage=self.hit(world,&rd,weapon,damage_split,modifiers)?;
+        rd.check()?;
+        Ok(damage)
+    }
+
     /// IsoGameCharacter.isDead: `health <= 0`
     pub fn is_dead(&self) -> bool {
         self.character.health <= 0.0
@@ -444,9 +464,11 @@ impl IsoZombie {
         // `player.isDoShove() && !wielder.isAimAtFloor()`: the stand-in does not shove
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
-        self.sp.stagger_time_mod = weapon.stagger_back_time_mod();
-        // wielder.addWorldSoundUnlessInvisible(5, 1, false): the zombie reacts to it only after `timeSinceSeenFlesh >
-        // 240` (which a hit resets): `update_sp` refuses that (`RespondToSound` is not ported)
+        // HandWeapon.getStaggerBackTimeMod: preserve Java multiplication order and the live wielder's perks.
+        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade") { 0.0 } else {
+            weapon.push_back_mod * if weapon.is_of_category("axe") && modifiers.wielder.weapon_level >= 6 { 2.0 } else { 1.0 } * modifiers.wielder.shoving_mod
+        };
+        // Record the hit sound for the headless oracle; the live sound manager owns actual sound dispatch.
         self.sp.world_sound_made = true;
         self.calculate_hit_direction(weapon, rd);
         // setAttackedBy(wielder): the stand-in
@@ -490,13 +512,14 @@ impl IsoZombie {
         if modifiers.ignore_damage {
             dmg_test = damage / 2.7f32;
         }
-        let mut f = dmg_test * WIELDER_SHOVING_MOD;
+        let mut f = dmg_test * modifiers.wielder.shoving_mod;
         if f > 1.0 {
             f = 1.0;
         }
         self.sp.hit_force = f;
-        // STRONG / WEAK traits: the stand-in has none
-        let mut del = WIELDER_ENDURANCE;
+        if !weapon.ranged && modifiers.wielder.strong {self.sp.hit_force*=1.4;}
+        if !weapon.ranged && modifiers.wielder.weak {self.sp.hit_force*=0.6;}
+        let mut del = modifiers.wielder.endurance;
         del *= WIELDER_KNOCKBACK_ATTACK_MOD;
         if del < 0.5 {
             del *= 1.3f32;
@@ -509,8 +532,8 @@ impl IsoZombie {
         if !modifiers.ignore_damage {
             self.sp.hit_force *= 2.0f32;
         }
-        // `!isoPlayer.isDoShove() && !bIgnoreDamage`
-        if !modifiers.ignore_damage {
+        // Floor shoves do not receive the standing behind-target damage bonus.
+        if !modifiers.ignore_damage && (modifiers.floor_stomp.is_none()||modifiers.floor_weapon_attack) {
             let m = &self.character.moving;
             let mut o_pos = Vector2::new(m.x, m.y);
             o_pos.x -= p.x;
@@ -525,15 +548,19 @@ impl IsoZombie {
         // CombatManager.applyPlayerReceivedDamageModifier: the zombie is no IsoPlayer
         damage *= NON_PLAYER_RECEIVED_DAMAGE_MULTIPLIER;
         // CombatManager.applyWeaponLevelDamageModifier
-        let weapon_level = WIELDER_WEAPON_LEVEL.clamp(0, 10);
+        let weapon_level = modifiers.wielder.weapon_level.clamp(0, 10);
         damage *= BASE_WEAPON_DAMAGE_MULTIPLIER
             + weapon_level as f32 * WEAPON_LEVEL_DAMAGE_MULTIPLIER_INCREMENT;
-        // `isAimAtFloor()` is false for the stand-in
+        // IsoGameCharacter.processHitDamage: armed prone attacks have a
+        // distinct multiplier, in addition to the ordinary critical roll.
+        if modifiers.floor_weapon_attack&&!modifiers.ignore_damage&&!weapon.ranged{
+            damage*=f32::max(5.0,weapon.critical_damage_multiplier);
+        }
         if p.critical_hit && !modifiers.ignore_damage {
             damage *= f32::max(2.0f32, weapon.critical_damage_multiplier);
         }
         // CombatManager.applyOneHandedDamagePenalty: `isItemInBothHands(weapon)` is false (empty hands)
-        let using_two_handed_incorrectly = weapon.two_hand_weapon;
+        let using_two_handed_incorrectly = weapon.two_hand_weapon && !modifiers.wielder.both_hands;
         damage
             * if using_two_handed_incorrectly {
                 DAMAGE_PENALTY_ONE_HANDED_TWO_HANDED_WEAPON_MULTIPLIER
@@ -580,22 +607,46 @@ impl IsoZombie {
             .as_mut()
             .ok_or("IsoZombie.hitConsequences: no animator")?;
         anim.action_context.report_event("wasHit");
+        let mut reaction_critical=rd.world.player.critical_hit;
         if !modifiers.remote {
-            self.process_hit(world, weapon, rd)?;
+            if let Some(part)=modifiers.ranged_part {
+                use super::player_firearm_hit::{shot_direction,targeted_reaction};
+                if self.sp.anim_player.is_some()&&self.current_state.is_some(){
+                    let _=world.rand.next_float(0.0,100.0);
+                }
+                // Physics ragdolls are not implemented: use the original named animation branch.
+                self.sp.use_physic_hit_reaction=false;
+                let f=self.character.forward_direction;
+                let direction=shot_direction([modifiers.wielder.forward.0,modifiers.wielder.forward.1],[f.x,f.y],&mut world.rand);
+                reaction_critical=world.rand.next(100)<modifiers.ranged_critical_chance;
+                let mut toward=Vector2::new(self.character.moving.x-rd.world.player.x,self.character.moving.y-rd.world.player.y);
+                toward.normalize();
+                self.sp.hit_from_behind=toward.x*f.x+toward.y*f.y>0.5;
+                self.sp.stagger_back=false;
+                self.sp.hit_reaction=targeted_reaction(part,direction,self.sp.hit_from_behind,&mut world.rand)?.into();
+            }else{
+                self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
+            }
+            if let Some(location)=modifiers.floor_stomp {
+                self.sp.stagger_back=false;
+                self.sp.hit_reaction="Floor".into();
+                self.sp.floor_hit_head=match location{FloorHit::Head(n)=>n,_=>0};
+            }
         }
         // setTarget(wielder): `GameClient.client` is false
         self.sp.target = true;
         // `!GameServer.server && !GameClient.client`: setKnockedDown(crit || onFloor || alwaysKnockedDown), the zombie is never always knocked down
-        self.sp.knocked_down = rd.world.player.critical_hit || self.on_floor;
+        self.sp.knocked_down = reaction_critical || self.on_floor;
         // checkClimbOverFenceHit / checkClimbThroughWindowHit: the zombie is in neither state
-        if self.should_become_crawler(world, rd) {
+        // Standing shove is not a crawler-conversion attack.
+        if !modifiers.ignore_damage && self.should_become_crawler(world, rd,modifiers.floor_stomp) {
             self.sp.become_crawler = true;
         }
         Ok(())
     }
 
     /// IsoZombie.shouldBecomeCrawler(attacker): the player stand-in, neither shoving nor aiming at the floor.
-    fn should_become_crawler(&mut self, world: &mut ZombieWorld, _rd: &SpRead) -> bool {
+    fn should_become_crawler(&mut self, world: &mut ZombieWorld, _rd: &SpRead, floor:Option<FloorHit>) -> bool {
         if self.sp.become_crawler {
             return true;
         }
@@ -607,7 +658,7 @@ impl IsoZombie {
             return false;
         }
         // isCloseKilled() is false; `!player.isAimAtFloor() && player.isDoShove()` is false
-        world.rand.next_bool(30)
+        world.rand.next_bool(match floor{Some(FloorHit::Legs)=>7,Some(_)=>15,None=>30})
     }
 
     /// zombie.CombatManager.processHit(weapon, wielder, target) for a melee weapon: the draws of
@@ -617,6 +668,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         weapon: &HitWeapon,
         rd: &SpRead,
+        player_fwd:(f32,f32),
     ) -> Result<(), String> {
         // HitReaction.fromString(wielder.getVariableString("ZombieHitReaction")): unset -> NONE
         // setUsePhysicHitReaction: `canRagdoll()` (the zombie has a state and its animation player), then
@@ -630,7 +682,7 @@ impl IsoZombie {
             self.sp.use_physic_hit_reaction = false;
         }
         // calculateShotDirection(wielder, target)
-        self.calculate_shot_direction(world);
+        self.calculate_shot_direction(world,player_fwd);
         // applyBlood with HitReaction.NONE: the default branch
         // (a blunt weapon and any weapon that is not unarmed draw the same random body part)
         // (`addBlood(part, false, !blunt, true)`: a blunt weapon splashes, any other bites)
@@ -668,8 +720,7 @@ impl IsoZombie {
 
     /// CombatManager.calculateShotDirection(wielder, target): the angle between the wielder's and the zombie's
     /// forward directions decides which draw is made.
-    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld) {
-        let player_fwd = WIELDER_FORWARD;
+    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld,player_fwd:(f32,f32)) {
         let zombie_fwd = (
             f64::from(self.character.forward_direction.x),
             f64::from(self.character.forward_direction.y),
@@ -844,73 +895,6 @@ impl IsoZombie {
         }
     }
 
-    /// zombie.ai.states.ZombieHitReactionState.enter: `isSitAgainstWall()` is false for every zombie of this port.
-    pub(crate) fn hit_reaction_enter(&mut self) -> Result<(), String> {
-        self.sp.collide_while_hit = true;
-        self.sp.turn_to_player = false;
-        self.sp.hit_reaction_timer = 0.0;
-        self.sp_clear_variable("onknees")
-    }
-
-    /// zombie.ai.states.ZombieHitReactionState.execute: the timer, then the turn (`TURN_TO_PLAYER` is set only by the
-    /// `ZombieTurnToPlayer` event, which is `Err` in `hit_reaction_anim_event`) or `setTargetToAngle()`.
-    pub(crate) fn hit_reaction_execute(&mut self, world: &ZombieWorld) {
-        self.sp.hit_reaction_timer += world.multiplier;
-        if let Some(p) = self.sp.anim_player.as_mut() {
-            p.target_angle = p.angle;
-        }
-    }
-
-    /// zombie.ai.states.ZombieHitReactionState.exit: `setEatBodyTarget(null, false)` draws the eat speed.
-    pub(crate) fn hit_reaction_exit(&mut self, rand: &mut RandAbstract<Random>) {
-        self.sp.collide_while_hit = true;
-        // `target != null`: `allowRepathDelay = 0`, `setTarget(target)` (the same target: nothing)
-        if self.sp.target {
-            self.allow_repath_delay = 0.0;
-        }
-        self.sp.stagger_back = false;
-        if !self.is_dead() {
-            self.sp.hit_reaction = String::new();
-        }
-        self.set_eat_body_target(rand, None, false);
-    }
-
-    /// zombie.ai.states.ZombieHitReactionState.animEvent. The events of the hit reactions of a zombie that eats
-    /// (`KnockDown`, `FallOnFront`, `SetState`, `PlaySound`) are ported; the others are `Err`.
-    pub(crate) fn hit_reaction_anim_event(
-        &mut self,
-        event: &crate::zombie::core::skinnedmodel::advancedanimation::anim_event::AnimEvent,
-    ) -> Result<(), String> {
-        let Some(name) = event.event_name.as_deref() else {
-            return Ok(());
-        };
-        let is = |n: &str| crate::java::equals_ignore_case(name, n);
-        let flag = event
-            .parameter_value
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-        if is("DoDeath") && flag && !self.is_dead() {
-            return Err("ZombieHitReactionState.animEvent: DoDeath (a death) is not ported".into());
-        }
-        if is("PlayDeathSound") || is("SplatBlood") || is("ZombieTurnToPlayer") {
-            return Err(format!(
-                "ZombieHitReactionState.animEvent: {name} is not ported"
-            ));
-        }
-        if is("Collide") && self.speed_type == 1 {
-            self.sp.collide_while_hit = false;
-        }
-        if is("CancelKnockDown") && flag {
-            self.sp.knocked_down = false;
-        }
-        if is("KnockDown") {
-            self.on_floor = true;
-            self.sp.knocked_down = true;
-        }
-        // SetState: `parameterZombieState` (an FMOD parameter), `ActiveAnimFinishing`: nothing
-        Ok(())
-    }
-
     /// zombie.ai.states.StaggerBackState.exit: `setStaggerBack(false)`, `setShootable(true)`,
     /// `setDeferredMovementEnabled(true)`.
     pub(crate) fn stagger_back_exit(&mut self) {
@@ -924,18 +908,44 @@ const BODY_PART_HEAD: i32 = 8;
 
 /// The flags and factors `IsoZombie.Hit` is called with (`bIgnoreDamage`, `modDelta`, `bRemote`).
 #[derive(Clone, Copy, Debug)]
+pub struct HitWielder {
+    pub shoving_mod:f32,
+    pub endurance:f32,
+    pub strong:bool,
+    pub weak:bool,
+    pub weapon_level:i32,
+    pub both_hands:bool,
+    pub forward:(f32,f32),
+}
+impl Default for HitWielder{
+    fn default()->Self{Self{shoving_mod:WIELDER_SHOVING_MOD,endurance:WIELDER_ENDURANCE,
+        strong:false,weak:false,weapon_level:WIELDER_WEAPON_LEVEL,both_hands:false,forward:WIELDER_FORWARD}}
+}
+#[derive(Clone, Copy, Debug)]
+pub enum FloorHit {Head(i32),Body,Legs}
+#[derive(Clone, Copy, Debug)]
 pub struct HitModifiers {
+    pub floor_stomp:Option<FloorHit>,
+    pub floor_weapon_attack:bool,
+    pub ranged_part:Option<u8>,
+    pub ranged_critical_chance:i32,
     pub ignore_damage: bool,
     pub mod_delta: f32,
     pub remote: bool,
+    pub wielder:HitWielder,
 }
 
 impl Default for HitModifiers {
     fn default() -> Self {
         HitModifiers {
+            floor_stomp:None,
+            floor_weapon_attack:false,
+            ranged_part:None,
+            ranged_critical_chance:0,
             ignore_damage: false,
             mod_delta: 1.0,
             remote: false,
+            wielder:HitWielder::default(),
         }
     }
 }

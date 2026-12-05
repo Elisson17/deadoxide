@@ -7785,14 +7785,10 @@ dependencies = [
  "tempfile",
  "wgpu",
  "winit",
- "zomboid-audio",
  "zomboid-content",
  "zomboid-engine",
- "zomboid-game",
  "zomboid-lua",
- "zomboid-render",
  "zomboid-scene",
- "zomboid-ui",
 ]
 
 [[package]]
@@ -7820,6 +7816,7 @@ dependencies = [
 name = "zomboid-engine"
 version = "0.1.0"
 dependencies = [
+ "png 0.17.16",
  "roxmltree 0.21.2",
  "rusqlite",
  "sha2",
@@ -7868,6 +7865,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "chrono",
+ "libc",
  "log",
  "zomboid-content",
  "zomboid-engine",

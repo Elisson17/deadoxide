@@ -1,0 +1,583 @@
+# Streaming and rendering performance
+
+The desktop renderer still draws original sprites and depth maps. It does
+not replace them with approximate meshes or reduce the simulation tick rate.
+
+## Run and diagnose
+
+```sh
+cargo build -p zomboid-client
+PZ_ROOT="$HOME/GOG Games/Project Zomboid/game/projectzomboid"
+RUST_LOG=warn,zomboid_scene=debug,zomboid_client=debug \
+  target/debug/zomboid-client "$PZ_ROOT" 32_45 \
+  --player 8284.5 11658.5 --stream-radius 6 --no-zombies \
+  --equipment-demo --profile --profile-output target/frame-profile.csv
+```
+
+`--profile` records frame intervals, CPU phases, simulation ticks, commits,
+upload sizes, draw submission, surface acquisition, presentation, UI and
+position. Intervals include pacing; CPU phases are wall-clock measurements,
+not GPU timestamps. Close the window normally to flush the CSV and print
+nearest-rank percentiles (excluding the first interval).
+
+```sh
+target/debug/zomboid-client "$PZ_ROOT" 32_45 \
+  --player 8284.5 11658.5 --stream-radius 6 --no-zombies \
+  --stream-benchmark 720 --profile-output target/stream-benchmark.csv
+```
+
+This benchmark uses the actual async stream publication scheduler and GPU
+world renderer at 1280x720, an automated camera route in the reported problem
+area, 60 Hz pacing and a final 60 stationary frames. GPU completion is
+explicitly waited for; it excludes player input, simulation, animation,
+window presentation and UI. It is not an interactive FPS benchmark.
+
+## Implemented
+
+- TextureCatalog decoded-page LRU (128 MiB per catalog), indexed source pages,
+  decode reuse, global packing and bounded adjacent patch coalescing.
+- Depth preparation on a dedicated worker. FIFO snapshots cannot become
+  visible before color uploads and their actual depth data are ready.
+- Color staging batches capped at 2 MiB aligned bytes / 128 rectangles
+  (one larger indivisible rectangle is permitted). R8 depth transfers are
+  batched too. The default 4 ms publication budget is soft: an atomic commit
+  or GPU operation can exceed it.
+- GPU texture growth copies the previous array on the GPU. In async desktop
+  mode only the initial RGBA prefix remains on the CPU, while subsequent
+  layers retain compact alpha-hit masks (one bit per pixel). Full CPU
+  storage remains available on worker/offline/synchronous paths. The async
+  consumer deliberately refuses synchronous streaming with partial CPU
+  storage and stops on failed publication instead of drawing stale data.
+- Bounded completion backlog; worker and foreground preserve FIFO and
+  mutation order. Removed chunks are moved rather than cloned.
+- Incremental presentation bands, reused GPU buffers and a bounded
+  32 MiB/32-buffer recycle pool. Conservative viewport culling uses actual
+  sprite rectangles, including overhangs.
+- Visual interpolation at render frequency from the two last 30 Hz poses.
+  Parent transforms and equipment are rebuilt from the same interpolated
+  pose. Simulation, collisions and event timing remain authoritative.
+- Optional per-band render-command bundles (`--depth-bundles`), disabled
+  by default. This is not a framebuffer image cache.
+- Default layered rendering uses original texture-pack page residency and
+  a GPU chunk framebuffer cache, rather than the repacked GPU color atlas.
+  `--direct-depth` selects the previous renderer for diagnostics.
+- Source-page identity is the pack and PNG range, independent of physical
+  GPU residence. Color uses the original hardware dimensions, source UVs,
+  premultiplied RGBA8 and the ImageData mip chain. R8 depth is aligned to
+  the source rectangles. A bounded asynchronous decode queue prepares the
+  complete prospective working set before FIFO publication. Generations,
+  active/staged pins, and LRU eviction prevent stale page references.
+- Each admitted 8x8 chunk/two-level group is rasterized into its own
+  premultiplied color and local-depth textures. Geometry and depth changes
+  dirty the affected cache groups; unchanged frames reuse the actual
+  framebuffer pixels. World items and translucent objects remain separate
+  passes. Zoom-dependent rasters, color mipmaps, Depth16 local attachments,
+  and a recycle pool are backed by real GPU resources.
+- The original dry floor and ordinary W/N wall seam masks, preset maps
+  and roof join metadata produce extra local raster draws. Parent depth
+  maps use stable slots in a separately bounded R8 atlas. Classification
+  caches square-local owner metadata by chunk revision; roof links are
+  translated to the current global instance indices on each publication.
+  Neighbor changes invalidate dependencies, while unaffected metadata
+  survives streaming. Removed chunk metadata is pruned.
+
+`--stream-budget-ms N` sets a positive soft publication budget.
+`--no-interpolation` disables presentation interpolation for diagnostics.
+`--no-async-stream` retains the synchronous diagnostic path.
+
+## Original architecture and remaining differences
+
+Original Java references include Texture, TextureIDAssetManager,
+TexturePackDevice, TileDepthTextures.loadDepthTextureImages,
+RenderThread.flushInvokeQueue, FBORenderChunk, FBORenderLevels,
+FBORenderChunkManager and FBORenderCell.performRenderTiles.
+
+GPU page residency is bounded by `DEADOXIDE_GPU_PAGE_MIB` (default 1536
+MiB), accounting for all color mip levels and the aligned R8 depth level.
+The active and prospective sets must fit together; otherwise publication
+reports a budget error rather than evicting live references. The FBO cache
+has a separate 256 MiB budget, including transient raster space. The packed
+parent-depth cache is separately bounded. These are Rust-side budget policy
+choices, not measured limits from the Java renderer. Driver overhead and
+CPU-side caches are not included in these GPU byte counts.
+
+The CPU atlas remains for placement and picking compatibility; its packed
+color image is not uploaded in the default page path. Depth crop/result
+caches and CPU presentation data can still grow. Initial upload and atomic
+snapshot publication can exceed the soft frame budget. Geometry extending
+beyond admitted chunk bounds uses the explicit direct fallback instead of
+being clipped. The current world presentation does not implement all Java
+dynamic cutaway, lighting, water, wind, and model-dependent render branches.
+NW split-wall and water shoreline seams, vegetation flattening and some
+generic sprite offsets/scaling likewise remain outside the admitted static
+path. The legacy diagnostic atlas does not implement supplemental inherited
+depth and seam draws. Source pack selection follows the original 2x mount
+precedence, with unmounted packs retained only as a compatibility fallback.
+This is not a claim of complete pixel parity with the original game.
+
+To verify actual cache reuse, mutation and zoom on installed map assets:
+
+```sh
+target/debug/zomboid-client "$PZ_ROOT" 32_45 \
+  --player 8284.5 11658.5 --stream-radius 6 --no-zombies --fbo-trace
+```
+
+The trace reads GPU pixels back, checks stable frame identity, and checks
+opaque and translucent door mutations separately. It also renders a
+high-resolution zoom variant. The ignored GPU tests in `gpu_pages` check
+source-page uploads, mip readback, incremental R8 upload and generation-safe
+eviction, including sharing a color texture across conflicting depth generations.
+
+## Measured result (RX 7600, debug profile with optimization)
+
+The initial interactive log contained a 267 ms frame and a 251.1 ms
+render-upload peak. The first automated route after async preparation and
+batching completed 103 commits in 780 frames; P99 interval was 17.0 ms,
+maximum 59.2 ms. Instrumentation then isolated the remaining atlas expansion:
+48.22 ms to expand the foreground RGBA backing from one layer to two.
+
+After retaining only alpha bits for the new foreground layers, the expansion
+on the same automated route took 0.26 ms. The route again completed 103
+commits in 780 frames. Interval P50/P95/P99 were 16.74/16.77/16.98 ms,
+maximum 17.50 ms; CPU phase total maximum 10.86 ms, combined color and
+depth/instance update maximum 6.15 ms, and zero intervals above 33 ms.
+Results are in `target/stream-benchmark-alpha.csv` and
+`target/stream-benchmark-alpha.log`. The earlier interactive observation
+is not a controlled baseline for the automated route.
+
+With original source pages, local FBO depth and packed inherited-depth
+slots enabled, the same 780-frame route completed 101 publications, with
+21,319 cache hits, 76 persistent raster builds, 36 transient rasters and
+46 cached raster evictions. No group required the direct fallback. The
+final source-page working set contained 172 resident / 151 pinned pages,
+approximately 1,089 MiB, and the FBO pool accounted for 227 MiB. At a
+deliberately tighter 1,050 MiB source-page budget the route still completed
+with seven source-page evictions and 165 resident / 151 pinned pages.
+The default-budget run measured intervals P50/P95/P99 of
+16.74/40.75/50.76 ms (including first-frame startup outliers). This version
+therefore reduces repeated raster work but regresses streaming-frame
+latency relative to the earlier direct renderer: classification and
+geometry preparation remain CPU work on snapshot publication. Logs:
+`target/stream-benchmark-fbo-packed.*` and
+`target/stream-benchmark-fbo-pressure.*`. These measurements preceded the
+subsequent seam rendering and per-chunk metadata cache work.
+
+The consolidated build (seams, original pack precedence and chunk
+metadata revisions) completed the route again with 101 publications,
+21,414 cache hits, 76 persistent builds, 36 transient rasters and zero
+direct fallbacks. It reused 1,172,963 square classifications and recomputed
+107,126, with median classification time 4.69 ms. P50/P95/P99 frame
+intervals were 16.74/33.13/46.16 ms; the cold first raster was responsible
+for the maximum interval of 292.93 ms. The 1,150 MiB source-page budget
+contained 172 resident / 151 pinned pages at the end (no evictions on
+this run). The previous tighter-budget eviction run and explicit GPU
+eviction/readback tests validate the eviction path separately. The final
+route still has publication-latency regressions versus the earlier direct
+renderer; the FBO is not an unconditional speedup. See
+`target/stream-benchmark-fbo-consolidated.*` and
+`target/fbo-trace-consolidated.log`.
+
+### Shared depth regression and zoom-out cap (2026-11-30)
+
+The character render pass now stores shared world depth rather than
+leaving its contents undefined before the FBO translucent pass. Private
+character depth can still be discarded. The real-asset RX 7600 FBO trace
+at (8284.5, 11658.5) compares the world-only image to the image with the
+3D player: 331 changed pixels inside the model region and zero outside.
+Opening an ordinary window changed 2371 pixels; the door mutation and
+zoom checks also passed (`FBO TRACE OK`, `target/window-fbo-fixed.log`).
+The corrected image is `target/fbo-world-with-player.png`.
+
+Desktop scroll zoom now caps zoom-out at reciprocal scale 0.5 (200%
+original world-pixel zoom), rather than 0.05 (2000%). The installed Java
+`MultiTextureFBO2` configured with `Core.initOptionsINI`'s default 2x zoom
+levels returned maximum 2.0, including after 100 zoom-out requests. The
+Rust scroll-limit test passed. Continuous scrolling, the existing zoom-in
+limit and explicit diagnostic screenshot zoom are unchanged. Optional
+original 225%/250% settings and exact stepped zoom behavior are not
+implemented by this change. No new interactive FPS measurement is claimed.
+
+### Incremental FBO geometry and source remapping (2026-11-30)
+
+The interactive release profile `target/performance-novo.csv` recorded 7,726
+frames, 93 stream publications, P50/P95/P99 of 16.67/16.96/28.21 ms,
+and a median 21.48 ms in depth/instance synchronization on publication
+frames after startup. This is CPU synchronization time, not a GPU timestamp.
+
+The FBO now retains immutable chunk-local sprite metadata and placement
+summaries keyed by scene revision. Roof joins identify square+sprite ordinal,
+not moving global indices. Stream publication merges prospective depth usage
+without sorting the entire sprite stream. A per-placement index preserves
+first-occurrence depth fallback in global painter order. Geometry sync replaces
+only dirty chunks, including removal of absent opaque and dynamic groups.
+Dependencies include changed source page generations, recycled parent-depth
+slots, and cross-chunk roof joins. Exact geometry comparisons still decide
+whether cached rasters are dirty. Source UV/depth remaps are reused only while
+name, kind, placement, and active residency generation match; parent texture
+bindings are created once per page. This does not change render quality,
+stream radius, simulation rate or the configured FBO/page budgets.
+
+A controlled release baseline at 1280x720, 200% zoom-out, radius 6 and
+1,150 MiB source-page budget (`target/stream-benchmark-release-before-incremental.*`)
+completed 780 frames / 103 commits, with P50/P95/P99 of 16.74/27.19/31.34 ms.
+Median publication depth/instance sync was 21.70 ms. The first incremental
+version (`target/stream-benchmark-release-incremental.*`) completed the same
+780 frames / 103 commits and identical FBO builds/hits and source uploads.
+Its P50/P95/P99 were 16.74/16.81/21.05 ms, median publication sync 8.66 ms.
+It rebuilt 6.82% of resident sprite geometry across steady-state publications;
+median 1,554 of 24,511 sprites and 10 dirty chunks. Median geometry batching
+fell from 7.14 to 0.52 ms. Seven release FBO-trace PNGs were byte-identical to
+the saved pre-change release trace, including the player, doors, windows
+and high-resolution zoom. The comparison establishes port-to-port regression
+coverage, not original Java pixel parity. Cold startup and interactive FPS
+require separate measurement.
+
+The final incremental version (`target/stream-benchmark-release-incremental-final.*`)
+completed 780 frames / 103 publications with the same 21,414 FBO hits,
+76 builds, 46 raster evictions, 36 transient rasters, zero direct fallbacks,
+and identical source-page upload counts. P50/P95/P99 were
+16.74/16.76/16.96 ms; median publication depth/instance sync fell to
+6.50 ms (70.1% lower than the controlled release baseline). Median geometry
+batching was 0.45 ms; remapping 1.49 ms. Excluding the first three frames,
+maximum interval was 19.97 ms (baseline 34.69 ms). The cold maximum was
+140.49 ms; this is not a zero-hitch startup claim. A tighter 1,050 MiB budget
+completed all 103 publications with seven source-page evictions, no direct
+fallback, and P99 18.12 ms (`target/stream-benchmark-release-incremental-pressure.*`).
+The final release `--fbo-trace` again produced seven byte-identical PNGs
+compared with the original Rust release baseline. Scene tests: 66 passed,
+10 ignored; client tests: 47 passed, 5 ignored. Final release build and
+`git diff --check` passed. Interactive player simulation and zoom changes
+are excluded from this controlled offscreen benchmark and must be reprofiled
+in a normal desktop run.
+
+### Streamed collision correctness follow-up (2026-11-30)
+
+Incremental publication previously omitted the aggregate square property pass
+performed by initial loading. Affected resident chunks now recalculate properties
+after WorldGen postprocessing and before publishing their collision matrices.
+This is confined to the existing affected-chunk set, not an additional per-frame
+world scan or global rendering rebuild. The original-asset regression now blocks
+movement against streamed authored fences, solid furniture and walls; the two
+existing batching/presentation equivalence tests also pass. The cost of the
+additional property pass has not yet been profiled interactively.
+
+### Character preparation and native population profiling (2026-12-03)
+
+The interactive release capture (`perf.data`, 14,182 samples) showed the
+main client, World Streamer and source-page decoder accounting for 66.50%,
+22.68% and 7.66% of sampled CPU cycles. Java/JIT/javac together accounted
+for 2.99%; this does not measure off-CPU IPC waits. The companion
+`target/frame-profile-baseline.csv` preserves the user's original capture:
+2,549 intervals after excluding the first, P50/P95/P99/P99.9
+16.676/19.536/44.156/240.970 ms, worst interval 1,533.897 ms. Draw wall
+time P99 was 23.866 ms, with a 1,507.225 ms maximum. Neither draw wall
+time nor surface acquisition is a GPU timestamp.
+
+- Character meshes decode immutable vertex attributes and bone indices once,
+  reuse deformation buffers, and share the render pipeline with equipment.
+  CPU skinning retains the original engine arithmetic and validates all
+  bone indices, including those associated with zero weights.
+- The original zombie body meshes are prepared at startup. A bounded visual
+  worker composes authentic outfits and damage textures outside the frame;
+  at most one completed outfit is uploaded per interactive redraw. Initial
+  resident appearances are prepared before the first frame. A new actor
+  may await its first complete model, and existing actors retain the last
+  ready appearance during recomposition, following the readiness policy in
+  Java `ModelSlotRenderData.checkReady/canRender/getModelData`. Descriptor
+  identity and exact current visual inputs reject results for recycled slots.
+- Same-size image blending and mask sampling avoid redundant coordinate
+  work, transparent stain masks skip sampling, and original body PNGs are
+  cached. Mipmap generation retains the previous integer averaging and
+  transparent-pixel exclusion behavior.
+- The streaming desktop shares a session-local 256 MiB decoded-RGBA LRU
+  between the foreground atlas, World Streamer and source-page worker.
+  Per-key reservations coalesce concurrent decoding of retained pages;
+  unrelated pages can decode concurrently. The budget covers cache-owned
+  pixels, not transient decoded data, GPU storage or all process memory.
+  Pack files must remain unchanged during a session. Java bucket ordering
+  of attachment names is retained without quadratic insertion.
+- Native thump publication no longer synchronously waits for the streamer.
+  The existing FIFO publication barrier remains authoritative. Impacts
+  earned against a foreground snapshot can be applied to the exact parked
+  chunk if the worker has already unloaded it. Object identity and before
+  state must still match; no stale target is silently accepted. Recently
+  detached clean disk-backed chunks also use the bounded parked cache.
+- PZPopMan continues to use the installed native library through the
+  Java/JNI host. New CSV columns `population_ms`, `population_ipc_ms` and
+  `population_requests` report per-frame wall time and request count.
+  IPC time is included in population time, which is included in simulation
+  time. `zombie_prepare_ms` measures foreground scheduling/upload work
+  within draw, not CPU composition on the worker; `zombie_uploads`,
+  `zombie_rendered` and `zombie_pending` count uploads, draws and the
+  single outstanding visual job.
+
+Validation: 29 content, 253 engine, 76 scene and 60 client unit tests passed.
+Reference comparisons cover prepared skinning, blend/stain and mipmaps
+byte-for-byte. Additional installed-asset regressions passed for parked
+window thump damage, FIFO publication, original outfits/body damage and
+native population unload/reload (33 of 33 original native identities).
+The headless GPU page upload/readback/eviction regression also passed.
+These are correctness checks, not an interactive frametime comparison.
+
+The debug-symbol release build passed. A sequential 420-frame offscreen
+terrain comparison on the RX 7600 used the original capture's executable
+and the new release (`target/performance-terrain-{baseline,after}.*`). Both
+completed 61 publications, 138 color and 1,416 depth uploads, with zero
+direct fallbacks and identical GPU residency bytes. Initial cell load was
+6.71 s versus 5.52 s; P99 frame interval was 17.007 versus 16.937 ms.
+P95 increased from 16.757 to 16.895 ms and the cold maximum increased
+from 125.236 to 127.957 ms. Neither run had an interval over 33.33 ms
+after the first three frames. This single-run result shows comparable
+terrain performance, not a proven interactive speedup or improved worst
+frame. Character preparation and native IPC require the desktop capture.
+
+Reprofile the same desktop route without overwriting the baseline:
+
+```sh
+PZ_ROOT="$HOME/GOG Games/Project Zomboid/game/projectzomboid"
+target/release/zomboid-client "$PZ_ROOT" 32_45 \
+  --profile --profile-output target/frame-profile-after.csv
+```
+
+### GPU skinning, initial frame warmup and reduced streaming transfers
+
+The subsequent interactive capture recorded 4,304 intervals: P50/P95/P99/
+P99.9 = 16.677/17.380/19.301/32.511 ms, maximum 154.004 ms. Only the
+first two intervals after the initial redraw exceeded 50 ms. Maximum
+depth/instance update was 16.508 ms. Native population IPC averaged 0.055 ms.
+
+- Immutable mesh attributes and four bone indices/weights now live in a
+  static vertex buffer. The vertex shader evaluates the original weighted
+  transforms using a storage-buffer palette (48 bytes per required bone).
+  Rigid equipment uses its model transform. Animation and gameplay remain
+  CPU-authoritative. GPU floating-point contraction can differ from the
+  scalar reference; this is not a bit-exact Java pixel-parity guarantee.
+- Dirty FBO groups reuse the existing geometry buffer and upload only the
+  changed contiguous range. Stable sprite remaps retain their allocation;
+  dirty raster marking is performed in one pass. The original painter order,
+  depth fallback, generation checks and dependency invalidation remain.
+- The first authoritative World Streamer snapshot is accepted before GPU
+  allocation and native actor creation. Two real offscreen draws warm the
+  initial pipelines and targets before the simulation clock starts. This
+  shifts cold driver work into startup, not a promise of faster total loading.
+- Source page padding expands in place, opaque and transparent alpha cases
+  avoid unnecessary multiplication, and texture staging writes directly to
+  mapped GPU buffers instead of a separate padded CPU allocation. Existing
+  decoded-cache and GPU residency budgets remain unchanged.
+
+The default present mode remains FIFO. `--no-vsync` explicitly prefers
+Immediate, then Mailbox if supported, and rejects a FIFO-only surface. The
+selected mode and adapter are logged. Mailbox can still be compositor paced;
+submitted frames per second are not necessarily displayed frames per second.
+For a bounded desktop diagnostic, `--profile-frames N` closes after N
+submitted frames (fresh nonpersistent world only). Normal interactive use:
+
+```sh
+target/release/zomboid-client "$PZ_ROOT" 32_45 \
+  --no-vsync --profile --profile-output target/frame-profile-round2-uncapped.csv
+```
+
+Use a separate output path without `--no-vsync` for the paced comparison.
+
+Validation on the RX 7600: the release build passed, as did the two ignored
+GPU source-page readback/eviction tests. A 1280x720 real-player screenshot
+at the same position, camera and 1.5 zoom was byte-identical to the saved
+round-one executable (`target/perf-round2-player-{old,new}.png`). This is
+one visual regression, not a full animation/equipment pixel oracle.
+
+Sequential offscreen terrain runs completed 420 frames and 61 publications
+each, with identical FBO/cache counts, residency and upload byte counts.
+Excluding the initial three frames, maximum interval fell from 19.570 to
+16.926 ms. Across publication frames, depth/instance P50/P95/max fell from
+4.136/6.200/7.637 to 3.574/5.329/6.917 ms; color upload P95/max fell from
+3.178/4.229 to 2.382/2.829 ms. The cold offscreen maximum increased from
+129.45 to 150.49 ms; this benchmark does not use desktop warmup.
+Logs: `target/perf-round2-terrain-{old,new}.{csv,log}`.
+
+Two stationary desktop captures of 600 frames used native populations of
+27 (FIFO) and 33 (Mailbox) records, with 12 and 16 rendered zombies at peak.
+Warmup took 0.14/0.15 s; neither first interactive frame published a new
+initial region. FIFO submitted 60.07 FPS, interval P99/max 23.50/32.41 ms.
+Mailbox submitted 534.22 FPS, P99/max 4.75/13.37 ms. The latter only covered
+1.121 s of measured gameplay and 33 simulation ticks, and the populations
+were different. Neither is a matched long-running gameplay or horde test.
+Logs: `target/perf-round2-{fifo,uncapped}.log` and corresponding
+`target/frame-profile-round2-{fifo,uncapped}.csv`.
+
+## Round 3: simulation, GPU timestamps and memory
+
+The original round-2 gameplay capture had 1,826 simulation ticks (mean
+1.960 ms, p99 5.708 ms, max 22.320 ms). The worst 23.314 ms interval followed
+a 22.320 ms simulation frame. That identifies the phase, not the individual
+function that caused the spike.
+
+- Resident navigation now has an exclusive PolygonalMap2 worker, original
+  20 Hz cadence and two searches per update, aggro priority, a 256-request
+  bound, unique request IDs, cancellation and direct routing to actor slots.
+  Scene/FBO revisions are only conservative candidate-change signals;
+  exact collision bits, costs, level bounds and slopes determine whether
+  the navigation topology changes. A cosmetic publication does not
+  invalidate paths. Already running searches can finish but stale answers
+  are rejected. Async result delivery follows worker scheduling.
+- Single-player snapshots share immutable collections; chunk membership
+  is indexed without changing iteration order. Crowd queries use an exact
+  native distance predicate with spatial candidates for 64+ positions.
+  LOS and shelter caches are local to each tick; LOS direction is retained.
+  Population residency sets are reused; unchanged resident actors no longer
+  need full native-record export each tick.
+- Identical prepared vertex/index data share GPU buffers via a weak,
+  collision-checked registry. Each instance retains its own uniforms,
+  bone palette and texture. Equipment's immutable CPU data share Arc
+  allocations. Static lot headers and tile definitions are interned by
+  exact equality between foreground and streamer, while mutable world
+  state stays independent. This does not remove duplicate startup parsing.
+- Disposable caches: outfit textures 128 MiB, body textures 32 MiB,
+  equipment geometry 64 MiB; per depth decoder: sheets 96 MiB (max 3),
+  tiles 64 MiB, crops 64 MiB. Entry limits also bound negative lookups.
+  Budgets are accounted payload plus estimated entry/key bytes, not
+  total allocator consumption; active external references can survive
+  eviction. Dirty/pending-save chunks are not discarded to meet a budget.
+
+### Recording
+
+```sh
+PZ_ROOT="$HOME/GOG Games/Project Zomboid/game/projectzomboid"
+python3 tools/profile_memory.py --output target/memory-round3-gameplay.csv -- \
+  target/release/zomboid-client "$PZ_ROOT" 32_45 --no-vsync --profile \
+  --profile-output target/frame-profile-round3-gameplay.csv \
+  --gpu-profile-output target/gpu-profile-round3-gameplay.csv \
+  --memory-profile-output target/resources-round3-gameplay.csv
+```
+
+Choose new filenames for each run. The OS sampler refuses to overwrite its
+CSV. It reads process-tree RSS/PSS/private/swap and DRM fdinfo (deduplicated
+by device/client ID), plus global GPU usage as a separate field, once per
+second. Missing driver or proc fields are empty, not zero. These metrics are
+not a heap allocation trace; shared GPU allocations can still complicate
+cross-client sums.
+
+The resource CSV samples logical bytes/counts once a second: foreground
+chunk residency, atlas capacities, decoded pages, GPU pages/FBO, depth
+resources, mesh sharing, instance resources and each cache's budget and
+eviction counters. Shared metadata counters are cumulative avoided
+duplicate payload, not RSS. Cache and active-reference fields may overlap;
+do not sum them as total process memory. Foreground chunk counts exclude
+the worker's independently owned parked chunks.
+
+CPU CSV adds phase timings and path counters. Analyze simulation only
+on rows with ticks > 0. Path topology scan is nested in path service,
+zombie update includes animation/hearing/AI, and player/combat includes
+those subphases; worker timing is not foreground CPU time. Path counts
+are cumulative counters or queue gauges, not per-frame deltas.
+
+GPU CSV is keyed by the same redraw frame ID. A bounded ring of eight
+query/readback slots resolves actual GPU timestamps asynchronously;
+unsupported features, failed maps and full slots have explicit statuses.
+The span covers the main render encoder (world, character, translucent/
+marker regions); separate uploads, separate FBO work and UI submissions
+are not measured. It is not total GPU busy time, and overlapping pipeline
+work must not be interpreted as exclusive stage duration. The renderer
+does not wait for query readback each frame; it drains on shutdown.
+`gpu_wait_ms` in the CPU CSV is not a GPU timestamp.
+
+No viewport-based simulation animation skipping has been introduced:
+original maxAlpha depends on lighting/visibility/fading, not a camera
+rectangle. The existing engine invisible-animation delay cannot be fed
+a fabricated zero alpha without risking root motion and event changes.
+
+### Round 3 validation (RX 7600 / RADV)
+
+Release build succeeded; previous binary retained as
+`target/zomboid-client-round2`. Engine 258, scene 76, client 67 regular
+tests passed, plus four explicit asset/GPU tests (native pursuit and wound,
+hearing footsteps, shared mesh with independent mutable resources, original
+GPU page upload and eviction). Scene tests require PZ_ROOT for the water
+fixture. Ignored tests were not all run. The fixed player screenshot
+matches round 2 byte-for-byte (SHA-256
+e7e6f3602ea237e6c219c7829ae1599db68b7e8e08577a332a92cebb634d1d99).
+
+The new 1,800-submission FIFO run produced 1,800 valid timestamp samples
+with no ring-full losses, frame IDs exactly matching CPU submissions.
+Main encoder mean/p99/max: 0.293/0.496/1.505 ms. World mean 0.132 ms,
+characters 0.124 ms, translucent/markers 0.037 ms.
+
+The prior stationary baseline admitted 19 native actors; new run admitted
+34 and reached 62 stream commits due to displacement during gameplay,
+versus zero commits before. These are **not equivalent workloads**.
+CPU simulation per tick mean/p99/max changed from 1.206/3.772/8.816 ms
+to 1.921/4.330/16.626 ms. Foreground path service mean/p99/max was
+0.033/0.521/0.632 ms; max measured worker time 10.057 ms. The 16.626 ms
+simulation spike was outside the timed zombie-update/path/perception
+subphases of player/combat. Another 14.647 ms tick included 14.088 ms
+zombie update. The largest frame interval (66.259 ms) followed CPU draw
+50.817 ms, acquire 13.194 ms and a main GPU encoder span of 0.935 ms.
+This does not identify the exact CPU/driver/scheduler cause. The
+per-tick LOS and full-position shelter cache recorded zero hits in
+this run; no speedup from those caches is demonstrated.
+
+Peak client PSS was 2719.15 MiB versus 2589.15 MiB in the previous
+different workload; child PSS 131.70 MiB, DRM resident VRAM 1310.38 MiB
+(previous 1310.14 MiB). No overall memory reduction or long-session
+leak conclusion follows. The final resource sample measured 4065
+shared lot headers, 59,020,653 header bytes and 50,000 tile definition
+bytes avoided (56.33 MiB total), zero mismatches. Geometry buffers
+521,500 bytes instead of 2,541,772 logical bytes without sharing
+(79.48% fewer geometry bytes, not total VRAM). Sampled disposable cache
+budgets were respected.
+
+Controlled terrain benchmark: both builds rendered 420 frames with
+61 commits, identical FBO/source-page residency and upload counts.
+Publication depth P95 5.432 -> 4.912 ms; color upload P95 2.048 ->
+2.040 ms; post-warmup maximum interval 41.699 -> 39.864 ms. Single run,
+not a statistical performance guarantee.
+
+Raw output:
+`target/frame-profile-round3-stationary.csv`,
+`target/gpu-profile-round3-stationary.csv`,
+`target/resources-round3-stationary.csv`,
+`target/memory-audit-round3-stationary.csv`,
+`target/perf-round3-terrain-{old,new}.csv`.
+Long interactive traversal/horde scaling and separate GPU upload/UI
+timestamps remain unvalidated; full original visibility alpha and
+allocation tracing are not implemented.
+
+### Round 4: follow-up to interactive CPU-only capture
+
+The user's interactive round-3 CPU-only run recorded 33,614 intervals,
+856.06 submitted FPS, P95/P99 1.69/3.68 ms, and maximum interval
+36.00 ms. That worst interval followed `acquire_ms=33.535`, not a
+simulation tick. Separate 24.487 ms and 29.616 ms intervals had a large
+`sim_player_combat_ms` span; the previous profiler did not attribute its
+internal cost beyond `sim_zombie_update_ms` and perception/path service.
+
+Eight opt-in disjoint CPU stage timings now accompany each frame CSV:
+`sim_combat_setup_ms`, `sim_combat_actor_admission_ms`,
+`sim_combat_marker_sync_ms`, `sim_combat_thump_ms`,
+`sim_player_preparation_ms`, `sim_player_controller_ms`,
+`sim_player_collision_ms`, `sim_player_attacks_ms`. These refine, not
+replace, `sim_player_combat_ms` and `sim_zombie_update_ms`; the latter
+measures the native actor tick and is part of the former. The CSV retains
+its previous columns before these eight additions. On a 480-frame
+stationary run with 33 admitted native actors, the largest player/combat
+tick measured 11.515 ms, of which 11.080 ms was native zombie update;
+controller was 0.093 ms. This is a startup sample, not the original
+moving/combat hitch, which remains unresolved.
+
+The default Mailbox swapchain latency remains 2. For controlled A/B,
+`--mailbox-extra-image` opts into a latency budget of 3 in Mailbox only,
+without changing FIFO or Immediate. This follows documented wgpu 30
+Vulkan Mailbox latency behavior but is **not** a confirmed stall fix:
+the short (240-frame, 29-actor) opt-in run encountered an 84.331 ms
+surface acquisition during initial warmup; a separate 480-frame
+default-latency run with 33 actors had a 4.024 ms maximum acquisition.
+These workloads and initializations differ; do not infer a definitive
+improvement or regression from them. Both completed successfully on the
+RX 7600, and 68 regular client tests passed (37 ignored). The source
+profiles are `target/frame-profile-round4-mailbox-240.csv` and
+`target/frame-profile-round4-default-480.csv`.
+
+For a genuine comparison, repeat the **same gameplay route** and use
+separate CSV paths for each option. Neither unbounded frame submission
+nor a wgpu timestamp for the main encoder proves visible-refresh FPS;
+long CPU blocking inside `get_current_texture` may be caused by
+driver/compositor scheduling rather than GPU shader work.

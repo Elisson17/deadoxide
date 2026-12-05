@@ -223,4 +223,38 @@ pub mod player_db {
         }
         Ok(out)
     }
+    /// PlayerDB.SQLPlayerStore.update, scoped to a privately staged database.
+    /// Compare the entire selected row before changing anything. The caller
+    /// must own the copy; this is not an in-place save editing API.
+    pub fn update_staged_player(db:&std::path::Path,expected:&PlayerData,next:&PlayerData)->Result<(),String>{
+        use rusqlite::{Connection,OpenFlags,TransactionBehavior,params};
+        if expected.sql_id<1 || expected.sql_id!=next.sql_id || expected.world_version!=249
+            || next.world_version!=249 || expected.is_dead || next.is_dead || expected.name!=next.name
+            || ![next.x,next.y,next.z].into_iter().all(f32::is_finite) || next.data.len()<26{
+            return Err("unsupported native player update".into());
+        }
+        if next.data.get(..2)!=Some(&[1,1]) || [next.x,next.y,next.z].iter().enumerate().any(|(i,v)|next.data.get(10+i*4..14+i*4)!=Some(v.to_be_bytes().as_slice())){
+            return Err("native player BLOB and database coordinates disagree".into());
+        }
+        let mut conn=Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e|e.to_string())?;
+        let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+        let actual=tx.query_row("SELECT data,worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?",[expected.sql_id],|r|Ok(PlayerData{
+            sql_id:expected.sql_id,data:r.get(0)?,world_version:r.get(1)?,x:r.get(2)?,y:r.get(3)?,z:r.get(4)?,
+            is_dead:r.get::<_,Option<i64>>(5)?.unwrap_or(0)!=0,name:r.get(6)?
+        })).map_err(|e|e.to_string())?;
+        if actual!=*expected{return Err("original player row changed since restore".into());}
+        let wx=crate::zombie::core::math::pz_math::fastfloor(next.x/8.);
+        let wy=crate::zombie::core::math::pz_math::fastfloor(next.y/8.);
+        let n=tx.execute("UPDATE localPlayers SET wx=?,wy=?,x=?,y=?,z=?,worldversion=?,data=?,isDead=?,name=? WHERE id=?",
+            params![wx,wy,next.x,next.y,next.z,next.world_version,next.data,next.is_dead,next.name,next.sql_id]).map_err(|e|e.to_string())?;
+        if n!=1{return Err("player update did not affect exactly one row".into());}
+        tx.commit().map_err(|e|e.to_string())?;
+        let result:String=conn.query_row("PRAGMA quick_check",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+        if result!="ok"{return Err(format!("staged player database check: {result}"));}
+        drop(conn);
+        let rows=load_local_players(db)?;
+        if rows.iter().find(|p|p.sql_id==next.sql_id)!=Some(next){return Err("staged player readback mismatch".into());}
+        Ok(())
+    }
+
 }

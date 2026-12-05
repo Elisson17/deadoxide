@@ -5,6 +5,8 @@ use super::body_part::{BodyPart, BodySandbox};
 use super::body_part_type;
 pub use super::thermoregulator::{ThermalNode, Thermoregulator};
 use crate::java;
+use crate::java::JavaRandom;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::java_nio::{read_string, ByteBuffer};
 
 /// zombie.characters.BodyDamage.BodyDamage, the saved fields.
@@ -70,6 +72,108 @@ pub struct BodyDamage {
 }
 
 impl BodyDamage {
+    /// zombie.characters.BodyDamage.BodyDamage.setScratchedWindow: single-player/server path.
+    pub fn set_scratched_window<R: JavaRandom>(&mut self, rand: &mut RandAbstract<R>,
+        fast_healer: bool, slow_healer: bool, injury_severity: i32) -> Result<usize, String> {
+        let index = rand.next_range(body_part_type::HAND_L as i32, body_part_type::FORE_ARM_R as i32 + 1) as usize;
+        let part = self.body_parts.get_mut(index).ok_or("missing glass injury body part")?;
+        part.reduce_health(10.0);
+        part.set_scratched_window(rand, fast_healer, slow_healer, injury_severity);
+        Ok(index)
+    }
+
+    /// IsoPlayer.updateFootInjuries: select a foot even when already injured.
+    /// An existing deep wound with a shard consumes only the selection draw.
+    pub fn generate_foot_glass_injury<R: JavaRandom>(&mut self, rand:&mut RandAbstract<R>,
+        fast:bool, slow:bool, severity:i32) -> Result<Option<usize>,String> {
+        // BodyPartType.Foot_L.ordinal() .. Foot_R.ordinal()+1.
+        let index=rand.next_range(15,17) as usize;
+        let part=self.body_parts.get_mut(index).ok_or("missing foot body part")?;
+        if !part.deep_wounded || !part.have_glass {
+            part.generate_deep_shard_wound(rand,fast,slow,severity);
+            Ok(Some(index))
+        } else { Ok(None) }
+    }
+
+    /// The independent rough-floor branch of IsoPlayer.updateFootInjuries.
+    pub fn generate_foot_terrain_injury<R: JavaRandom>(&mut self, rand:&mut RandAbstract<R>,
+        fast:bool, slow:bool, severity:i32) -> Result<usize,String> {
+        let index=rand.next_range(15,17) as usize;
+        let part=self.body_parts.get_mut(index).ok_or("missing foot body part")?;
+        if part.scratch_time>30.0 {
+            if !part.cut {
+                part.set_foot_cut(rand,fast,slow,severity);
+                part.set_cut_time(rand.next_float(1.0,3.0));
+            } else {
+                part.set_cut_time(part.cut_time+rand.next_float(1.0,3.0));
+            }
+        } else {
+            if !part.scratched {
+                part.set_foot_scratch(rand,fast,slow,severity);
+                part.set_scratch_time(rand.next_float(1.0,3.0));
+            } else {
+                part.set_scratch_time(part.scratch_time+rand.next_float(1.0,3.0));
+            }
+            if part.scratch_time>20.0 && part.bleeding_time==0.0 {
+                part.set_bleeding_time(rand.next_float(3.0,10.0));
+            }
+        }
+        Ok(index)
+    }
+
+    /// ISMoveableSpriteProps.pickUpMoveableInternal's IsoBrokenGlass branch.
+    /// Lua ZombRand and BodyPart.setScratched use independent original RNGs.
+    /// Called only after the original moveable item has been created.
+    pub fn apply_floor_glass_pickup_injury<R: JavaRandom,L: JavaRandom>(&mut self,
+        gloves:bool, fast:bool, slow:bool, severity:i32,
+        rand:&mut RandAbstract<R>,lua_rand:&mut RandAbstract<L>)->Result<Option<usize>,String>{
+        if gloves || lua_rand.next(3)!=0 {return Ok(None);}
+        let index=lua_rand.next_range(body_part_type::HAND_L as i32,body_part_type::HAND_R as i32+1) as usize;
+        let part=self.body_parts.get_mut(index).ok_or("missing hand body part")?;
+        // setScratched(true,true) is identical to the terrain scratch
+        // setter, without the later foot-specific timer overwrite.
+        part.set_foot_scratch(rand,fast,slow,severity);
+        if lua_rand.next(5)==0 {part.have_glass=true;}
+        Ok(Some(index))
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.calculateOverallHealth: the
+    /// local glass-injury slice has no sleeping pill overdose.
+    pub fn refresh_local_injury_health(&mut self) {
+        let mut damage=0.0f32;
+        for (index,part) in self.body_parts.iter().enumerate() {
+            damage+=(100.0-part.health)*body_part_type::get_damage_modifyer(index as i32);
+        }
+        self.overall_body_health=100.0-damage.min(100.0);
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.Update: the no-painkiller
+    /// branch of pain accumulation, before DamageUpdate.
+    pub fn refresh_local_injury_pain(&mut self, stats:&mut Stats, injury_severity:i32, multiplier:f32) {
+        let mut pain=0.0f32;
+        for (index,part) in self.body_parts.iter().enumerate() {
+            pain+=part.get_pain(injury_severity)*body_part_type::get_pain_modifyer(index as i32);
+        }
+        pain-=self.pain_reduction;
+        let previous=stats.get(CharacterStat::Pain);
+        if pain>previous {
+            stats.add(CharacterStat::Pain,(pain-previous)/500.0);
+        } else {
+            stats.set(CharacterStat::Pain,pain);
+        }
+        self.pain_reduction=(self.pain_reduction-0.005*multiplier).max(0.0);
+    }
+    /// BodyDamage.Update: food timer countdown and its healing contribution.
+    /// Full body healing remains in BodySim; the standing healthy live player
+    /// advances the same timer without a second body simulation.
+    pub fn advance_food_timer(&mut self, multiplier: f32) -> f32 {
+        if self.health_from_food_timer > 0.0 {
+            let health = self.health_from_food * multiplier;
+            self.health_from_food_timer -= 1.0 * multiplier;
+            health
+        } else { 0.0 }
+    }
+
     /// `new BodyDamage(parent)` of a character: 17 new parts at full health, every field at its initialiser, a
     /// thermoregulator for a player.
     pub fn new(is_player: bool) -> Self {
@@ -158,6 +262,99 @@ impl BodyDamage {
     /// zombie.characters.BodyDamage.BodyDamage.getNumPartsBitten
     pub fn get_num_parts_bitten(&self) -> i32 {
         self.body_parts.iter().filter(|p| p.bitten).count() as i32
+    }
+}
+
+#[cfg(test)]
+mod window_injury_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct Scripted {
+        ints: VecDeque<(i32,i32)>,
+        floats: VecDeque<f32>,
+    }
+    impl JavaRandom for Scripted {
+        fn next_int_bound(&mut self,bound:i32)->i32 {
+            let (expected,value)=self.ints.pop_front().expect("unexpected integer draw");
+            assert_eq!(bound,expected);
+            value
+        }
+        fn next_float(&mut self)->f32 {
+            self.floats.pop_front().expect("unexpected float draw")
+        }
+    }
+
+    #[test]
+    fn glass_scratch_draws_and_damage() {
+        let mut body=BodyDamage::new(true);
+        let mut rand=RandAbstract::new(Scripted {
+            ints: [(4,2),(7,1)].into(),
+            floats: [0.5,0.25].into(),
+        });
+        assert_eq!(body.set_scratched_window(&mut rand,false,false,2).unwrap(),2);
+        let part=&body.body_parts[2];
+        assert_eq!(part.health,90.0);
+        assert!(part.scratched&&part.bleeding&&!part.have_glass&&!part.deep_wounded);
+        assert_eq!(part.scratch_time,16.0);
+        assert!((part.bleeding_time-1.8).abs()<0.00001);
+        assert_eq!(rand.id(),4);
+        assert!(rand.rand.ints.is_empty()&&rand.rand.floats.is_empty());
+        assert_eq!(body.body_parts.iter().filter(|p|p.health<100.0).count(),1);
+    }
+
+    #[test]
+    fn glass_deep_shard_generates_bleeding_twice() {
+        let mut body=BodyDamage::new(true);
+        let mut rand=RandAbstract::new(Scripted {
+            ints: [(4,0),(7,0)].into(),
+            floats: [0.5,0.25,0.75,0.5,0.25].into(),
+        });
+        assert_eq!(body.set_scratched_window(&mut rand,false,false,2).unwrap(),0);
+        let part=&body.body_parts[0];
+        assert_eq!(part.health,90.0);
+        assert!(part.have_glass&&part.deep_wounded&&part.bleeding&&!part.scratched);
+        assert_eq!(part.deep_wound_time,17.5);
+        assert!((part.bleeding_time-4.225).abs()<0.00001);
+        assert_eq!(rand.id(),7);
+        assert!(rand.rand.ints.is_empty()&&rand.rand.floats.is_empty());
+    }
+
+    #[test]
+    fn floor_glass_shard_once_and_existing_shard_selection_only() {
+        let mut body=BodyDamage::new(true);
+        let mut rand=RandAbstract::new(Scripted {
+            ints: [(2,1),(2,1)].into(),
+            floats: [0.5,0.5,0.5].into(),
+        });
+        assert_eq!(body.generate_foot_glass_injury(&mut rand,false,false,2).unwrap(),Some(16));
+        let part=&body.body_parts[16];
+        assert_eq!(part.health,100.0);
+        assert_eq!(part.deep_wound_time,17.5);
+        assert!(part.deep_wounded&&part.have_glass&&part.bleeding&&!part.scratched);
+        assert_eq!(rand.id(),4);
+        let before=body.clone();
+        assert_eq!(body.generate_foot_glass_injury(&mut rand,false,false,2).unwrap(),None);
+        assert_eq!(rand.id(),5);
+        assert_eq!(body,before);
+        assert!(rand.rand.ints.is_empty()&&rand.rand.floats.is_empty());
+    }
+
+    #[test]
+    fn floor_glass_pickup_uses_independent_rng_and_glove_presence() {
+        let mut body=BodyDamage::new(true);
+        let mut rand=RandAbstract::new(Scripted {ints: [].into(),floats:[0.5].into()});
+        let mut lua=RandAbstract::new(Scripted {ints:[(3,0),(2,1),(5,0),(3,2)].into(),floats:[].into()});
+        assert_eq!(body.apply_floor_glass_pickup_injury(true,false,false,2,&mut rand,&mut lua).unwrap(),None);
+        assert_eq!((rand.id(),lua.id()),(0,0));
+        assert_eq!(body.apply_floor_glass_pickup_injury(false,false,false,2,&mut rand,&mut lua).unwrap(),Some(1));
+        assert_eq!((rand.id(),lua.id()),(1,3));
+        let part=&body.body_parts[1];
+        assert_eq!(part.health,100.0);
+        assert_eq!(part.scratch_time,11.0);
+        assert!(part.scratched&&part.have_glass&&!part.deep_wounded&&!part.bleeding&&!part.is_infected);
+        assert_eq!(body.apply_floor_glass_pickup_injury(false,false,false,2,&mut rand,&mut lua).unwrap(),None);
+        assert_eq!((rand.id(),lua.id()),(1,4));
     }
 }
 

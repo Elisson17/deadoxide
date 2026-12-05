@@ -17,7 +17,6 @@ use crate::java_nio::{
 };
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::immutable_color::ImmutableColor;
-use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::inventory::item_picker_roll::unported;
 
 impl World<'_> {
@@ -47,22 +46,23 @@ impl World<'_> {
         w: &mut ByteBufferWriter,
         id_value: i32,
     ) -> Result<(), String> {
+        if super::item::is_detachable_magazine(&self.items[id].full_type) {
+            crate::zombie::characters::player_firearm::magazine(self,id)?;
+        }
         self.save_base(id, w, id_value)?;
         match &self.items[id].kind {
             Kind::Food(_) => self.save_food(id, w),
             Kind::Literature(_) => self.save_literature(id, w),
-            Kind::Bag(b) => {
-                // InventoryContainer.save: the container's id, the weight reduction, `container.save(output)`
-                w.put_int(self.containers[b.container].id);
-                w.put_int(b.weight_reduction);
-                self.container_save(b.container, w).map(|_| ())
+            Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::Key{key_id,number_of_key,..}=>{w.put_int(*key_id);w.put(*number_of_key);Ok(())}
+            Kind::KeyRing{container:Some(c),weight_reduction,..}|Kind::Bag{container:Some(c),weight_reduction,..}=>{
+                w.put_int(self.containers[*c].id);w.put_int(*weight_reduction);self.container_save(*c,w).map(|_|())
             }
-            Kind::Clothing(_) => self.save_clothing(id, w),
+            Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
+            Kind::WindowTool => self.save_stock_hand_weapon(id,w),
+            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::Clothing(data) => Self::save_clean_clothing(data,w),
             Kind::HandWeapon(_) => self.save_hand_weapon(id, w),
-            Kind::Key(k) => {
-                k.save(w);
-                Ok(())
-            }
             Kind::AlarmClock(ac) => {
                 ac.save(w);
                 Ok(())
@@ -72,7 +72,8 @@ impl World<'_> {
                 ac.save(w);
                 Ok(())
             }
-            Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
+            Kind::GeneralClothing(_) => self.save_clothing(id,w),
+            Kind::WeaponPart(_) => Ok(()),
         }
     }
 
@@ -105,6 +106,9 @@ impl World<'_> {
     /// zombie.inventory.InventoryItem.save
     fn save_base(&self, id: ItemId, w: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
         let it = &self.items[id];
+        if it.fluid.is_some() {
+            return Err(unported("InventoryItem.save entity components"));
+        }
         w.put_short(it.registry_id);
         w.put(-1);
         w.put_int(id_value);
@@ -118,9 +122,17 @@ impl World<'_> {
             header.add_flags(4);
             w.put(it.condition as i8);
         }
-        if let Some(v) = &it.visual {
+        if let Kind::Clothing(data)=&it.kind{
+            Self::validate_native_clothing_visual(data,&it.full_type)?;
+            if it.custom_color && it.col!=[1.0;4]{return Err(unported("custom clothing color"));}
             header.add_flags(8);
-            v.save(w);
+            data.visual.save(w)?;
+        }
+        if !matches!(it.kind,Kind::Clothing(_)) {
+            if let Some(v) = &it.visual {
+                header.add_flags(8);
+                v.save(w);
+            }
         }
         if it.custom_color
             && (it.col[0] != 1.0 || it.col[1] != 1.0 || it.col[2] != 1.0 || it.col[3] != 1.0)
@@ -236,6 +248,38 @@ impl World<'_> {
         // `requiresEntitySave()` (the item has components), `animalTracks` and a `texture` that differs from the
         // script's icon (flag 268435456): none exists for the classes modelled here (the booted server makes its items
         // without a texture; the loader refuses a save that carries one)
+        if let Some(origin)=&it.key_origin {
+            if !matches!(it.kind,Kind::Key{..}) || !matches!(it.full_type.as_str(),"Base.Key1"|"Base.CarKey") {
+                return Err(unported("key Attributes component owner"));
+            }
+            if origin.len()>3 || origin.iter().enumerate().any(|(i,(id,_))|!(5..=7).contains(id)||origin[..i].iter().any(|(prev,_)|prev==id)){
+                return Err(unported("key Attributes component members"));
+            }
+            bits.add_flags(67108864);
+            w.put(1+if it.key_script_info.is_some(){1}else{0}); // GameEntity component count
+            w.put_int(if origin.is_empty(){3}else{5+5*origin.len() as i32});
+            w.put_short(1); // ComponentType.Attributes
+            if origin.is_empty(){w.put(0);}else{
+                w.put(8); // AttributeContainer sparse byte IDs
+                w.put_short(origin.len() as i16);
+                for &(id,value) in origin {w.put(id as i8);w.put_int(value);}
+            }
+            if let Some(script)=&it.key_script_info {
+                if script!=&it.full_type{return Err(unported("key original script mismatch"));}
+                w.put_int(6+script.len() as i32);
+                w.put_short(9); // ComponentType.Script
+                w.put(1); // originalIsItem
+                w.put(1); // has originalScript
+                write_string(w,Some(script));
+            }
+        }else if !it.weapon_attribute_order.is_empty(){
+            bits.add_flags(67108864);
+            self.save_weapon_attributes(id,w)?;
+        }else if it.weapon_script_info || it.tool_head.is_some() || it.sharpness.is_some(){
+            return Err(unported("weapon Attributes component missing members"));
+        }else if it.key_script_info.is_some(){
+            return Err(unported("key Script component without Attributes"));
+        }
         if it.model_index > -1 {
             bits.add_flags(536870912);
             w.put_int(it.model_index);
@@ -475,13 +519,12 @@ impl World<'_> {
     /// zombie.inventory.CompressIdenticalItems.areItemsIdentical for items without attributes or component: a bag
     /// that holds anything is not identical to another, else the same `byteData` and the same bytes saved with the id 0.
     fn items_identical(&self, a: ItemId, b: ItemId, bytes_a: &[u8]) -> Result<bool, String> {
-        // a bag holding anything (or compared with one that does) is never identical
-        if let (Kind::Bag(ba), Kind::Bag(bb)) = (&self.items[a].kind, &self.items[b].kind) {
-            if !self.containers[ba.container].items.is_empty()
-                || !self.containers[bb.container].items.is_empty()
-            {
-                return Ok(false);
-            }
+        if matches!(self.items[a].kind,Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..} if !self.containers[c].items.is_empty())
+            || matches!(self.items[b].kind,Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..} if !self.containers[c].items.is_empty()) {return Ok(false);}
+        match (&self.items[a].key_origin,&self.items[b].key_origin){
+            (Some(a),Some(b)) if a.len()==b.len() && a.iter().all(|v|b.contains(v))=>{},
+            (None,None)=>{},
+            _=>return Ok(false),
         }
         if self.items[a].byte_data != self.items[b].byte_data {
             return Ok(false);
@@ -575,39 +618,39 @@ impl World<'_> {
         b: &mut ByteBuffer,
         world_version: i32,
     ) -> Result<Option<ItemId>, String> {
-        let data_len = b.get_int()?;
-        if data_len <= 0 {
-            return Err(format!(
-                "java.io.IOException: InventoryItem.loadItem() invalid item data length: {data_len}"
-            ));
-        }
-        let position = b.position();
-        let end = position + data_len as usize;
-        let registry_id = b.get_short()?;
-        let _save_type = b.get()?;
-        let created = match self.scripts.registry_type(registry_id).map(str::to_string) {
-            Some(full_type) => self.create_item(&full_type)?,
-            None => None,
+        self.load_item_depth(b,world_version,0,false)
+    }
+
+    fn load_item_depth(&mut self,b:&mut ByteBuffer,world_version:i32,depth:usize,strict_keys:bool)->Result<Option<ItemId>,String>{
+        if depth>32{return Err(unported("inventory nesting exceeds supported depth"));}
+        let data_len=b.get_int()?;
+        if data_len<3||data_len as usize>b.remaining(){return Err("invalid item data length".into());}
+        // Item frames are bounded even when the Java recovery path skips a
+        // malformed item. Nested containers cannot consume another frame.
+        let mut frame=ByteBuffer::wrap(b.get_bytes(data_len as usize)?);
+        let registry_id=frame.get_short()?;
+        let save_type=frame.get()?;
+        if strict_keys && world_version == 249 && save_type != -1 { return Err("unexpected native inventory save type".into()); }
+        let created=match self.scripts.registry_type(registry_id).map(str::to_string){
+            Some(full_type)=>{
+                if let Some(si)=self.scripts.find_item(&full_type){
+                    let script=self.scripts.item(si);
+                    if script.has_components() && !super::item::is_native_stock_weapon(&full_type)
+                        && super::world::key_origin_attributes(script)?.is_none(){return Err(unported("InventoryItem.load entity components"));}
+                }
+                self.create_item(&full_type)?
+            }
+            None=>None,
         };
-        let mut item = created;
-        if let Some(id) = created {
-            match self.load_item_fields(id, b, world_version) {
-                Ok(()) => {}
-                Err(e) if e.starts_with("not ported") => return Err(e),
-                // ExceptionLogger.logException(e); item = null
-                Err(_) => item = None,
-            }
+        let Some(id)=created else{return if strict_keys{Err("unknown saved key registry ID".into())}else{Ok(None)};};
+        let exact_frame=strict_keys||super::item::is_native_stock_weapon(&self.items[id].full_type)
+            ||super::item::is_detachable_magazine(&self.items[id].full_type);
+        match self.load_item_fields(id,&mut frame,world_version,depth,strict_keys){
+            Ok(()) if !exact_frame||frame.remaining()==0=>Ok(Some(id)),
+            Ok(())=>Err("saved key frame length mismatch".into()),
+            Err(e) if exact_frame||e.starts_with("not ported")=>Err(e),
+            Err(_)=>Ok(None),
         }
-        if item.is_some() {
-            if b.position() != end {
-                b.set_position(end)?;
-            }
-        } else if b.position() >= end {
-            b.set_position(end)?;
-        } else {
-            b.get_bytes(end - b.position())?;
-        }
-        Ok(item)
     }
 
     /// The item's `load` (ByteBuffer, int): `InventoryItem.load` and then the class's own part.
@@ -616,22 +659,258 @@ impl World<'_> {
         id: ItemId,
         b: &mut ByteBuffer,
         world_version: i32,
+        depth: usize,
+        strict_keys:bool,
     ) -> Result<(), String> {
         self.load_base(id, b, world_version)?;
+        if super::item::is_detachable_magazine(&self.items[id].full_type) {
+            crate::zombie::characters::player_firearm::magazine(self,id)?;
+        }
         match self.items[id].kind {
             Kind::Food(_) => self.load_food(id, b, world_version),
             Kind::Literature(_) => self.load_literature(id, b, world_version),
-            Kind::Bag(_) => self.load_bag(id, b, world_version),
-            Kind::Clothing(_) => self.load_clothing(id, b),
+            Kind::Combo | Kind::Drainable(_) => Ok(()),
+            Kind::Key{..}=>{
+                let mut key=b.get_int()?;
+                if key == -1 {
+                    if strict_keys{return Err("saved key has unassigned subclass identity; original load RNG order unavailable".into());}
+                    key=self.rand.next(10_000_000);
+                }
+                let number=b.get()?;
+                if let Kind::Key{key_id,number_of_key,..}=&mut self.items[id].kind{*key_id=key;*number_of_key=number;}
+                Ok(())
+            }
+            Kind::KeyRing{container:Some(c),..}|Kind::Bag{container:Some(c),..}=>{
+                self.containers[c].id=b.get_int()?;
+                let reduction=b.get_int()?.clamp(0,100);
+                if let Kind::KeyRing{weight_reduction,..}|Kind::Bag{weight_reduction,..}=&mut self.items[id].kind{*weight_reduction=reduction;}
+                self.containers[c].items.clear();
+                self.containers[c].containing_item=Some(id);
+                self.containers[c].capacity=crate::zombie::inventory::item_picker_roll::script_weight_capacity(self.scripts.item(self.items[id].script)).1;
+                let saved=self.container_load_depth(c,b,world_version,depth+1,strict_keys)?;
+                if saved.iter().any(Option::is_none){return Err(unported("inventory container contains unsupported saved items"));}
+                let script=self.scripts.item(self.items[id].script);
+                let mut tmp=self.items[id].clone();
+                self.synch_with_visual(&mut tmp,script)?;
+                self.items[id]=tmp;
+                Ok(())
+            }
+            Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
+            Kind::WindowTool => self.load_stock_hand_weapon(id,b,world_version),
+            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),
             Kind::HandWeapon(_) => self.load_hand_weapon(id, b, world_version),
-            Kind::Key(_) => self.load_key(id, b),
             Kind::AlarmClock(_) => self.load_alarm_clock(id, b, world_version),
             Kind::AlarmClockClothing(_, _) => {
                 self.load_clothing(id, b)?;
                 self.load_alarm_clock(id, b, world_version)
             }
-            Kind::Combo | Kind::Drainable(_) | Kind::WeaponPart(_) => Ok(()),
+            Kind::GeneralClothing(_) => self.load_clothing(id,b),
+            Kind::WeaponPart(_) => Ok(()),
         }
+    }
+
+    /// HandWeapon.save for admitted stock melee and attachment-free semiautomatic weapons.
+    /// The three firearm booleans are stored in the original integer header.
+    fn save_stock_hand_weapon(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
+        use crate::zombie::inventory::item_picker_roll::{script_complex,script_float,script_int,script_str};
+        let it=&self.items[id];
+        let script=self.scripts.item(it.script);
+        let valid_model=match script_complex(script,"weaponspritesbyindex") {
+            Some(list)=>(0..crate::java::split_char(list,';').len() as i32).contains(&it.model_index),
+            None=>it.model_index==-1,
+        };
+        let is_firearm=super::item::is_detachable_semiauto(&it.full_type);
+        let fire_mode=script_str(script,"fireMode");
+        if !super::item::is_native_stock_weapon(&it.full_type)
+            ||(!is_firearm&&(it.current_ammo_count!=0||fire_mode.is_some()))||!valid_model
+            ||!matches!(fire_mode,None|Some("Single")){
+            return Err(unported("modified or unsupported window tool weapon"));
+        }
+        let firearm=if is_firearm {
+            Some(crate::zombie::characters::player_firearm::state(self,id)?)
+        } else { None };
+        let mut bits=BitHeaderWrite::alloc_write(HeaderSize::Integer,w);
+        for (flag,key,default) in [(1,"maxRange",1.0)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        let clip=script_int(script,"clipSize");
+        if clip!=0{bits.add_flags(4);w.put_int(clip);}
+        for (flag,key,default) in [(8,"minDamage",0.4),(16,"maxDamage",1.5)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        for (flag,key) in [(32,"recoilDelay"),(64,"aimingTime"),(128,"reloadTime"),(256,"hitChance")]{
+            let value=script_int(script,key);
+            if value!=0{bits.add_flags(flag);w.put_int(value);}
+        }
+        let angle=script_float(script,"minAngle");
+        if angle!=0.5{bits.add_flags(512);w.put_float(angle);}
+        if let Some(mode)=fire_mode {bits.add_flags(2048);write_string(w,Some(mode));}
+        let cyclic=script_float(script,"cyclicRateMultiplier");
+        if cyclic>0.0{bits.add_flags(4096);w.put_float(cyclic);}
+        let explosion=script_int(script,"explosionTimer");
+        if explosion!=0{bits.add_flags(65536);w.put_int(explosion);}
+        if let Some(gun)=firearm {
+            if gun.contains_clip {bits.add_flags(524288);}
+            if gun.round_chambered {bits.add_flags(1048576);}
+            if gun.jammed {bits.add_flags(2097152);}
+            // The original does not serialize spentRoundChambered.
+        }
+        for (flag,key,default) in [(8388608,"minSightRange",2.0),(16777216,"maxSightRange",6.0)]{
+            let value=script_float(script,key);
+            if value!=default{bits.add_flags(flag);w.put_float(value);}
+        }
+        bits.write(w)
+    }
+    /// HandWeapon.load: admit exact stock, attachment-free fields and native firearm flags.
+    fn load_stock_hand_weapon(&mut self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
+        if version!=249{return Err(unported("HandWeapon world version"));}
+        if let Some(gun)=&mut self.items[id].firearm {
+            let start=b.position();
+            let bits=BitHeaderRead::alloc_read(HeaderSize::Integer,b)?;
+            gun.contains_clip=bits.has_flags(524288)?;
+            gun.round_chambered=bits.has_flags(1048576)?;
+            gun.jammed=bits.has_flags(2097152)?;
+            gun.spent_round_chambered=false;
+            b.set_position(start)?;
+        }
+        let mut expected=ByteBufferWriter::new();
+        self.save_stock_hand_weapon(id,&mut expected)?;
+        if b.get_bytes(expected.bytes().len())?!=expected.bytes(){
+            return Err(unported("modified stock HandWeapon fields"));
+        }
+        Ok(())
+    }
+
+    /// AttributeContainer.save and GameEntity.saveEntity, for original weapon
+    /// attributes only. The sparse IDs preserve their serialized insertion order.
+    fn save_weapon_attributes(&self,id:ItemId,w:&mut ByteBufferWriter)->Result<(),String>{
+        let it=&self.items[id];
+        let order=&it.weapon_attribute_order;
+        let blade=matches!(it.full_type.as_str(),"Base.HuntingKnife"|"Base.Machete"|"Base.MeatCleaver");
+        if blade {
+            if order.as_slice()!=[0] || it.tool_head.is_some()
+                || !it.sharpness.is_some_and(|s|s.is_finite()&&(0.0..=1.0).contains(&s)) {
+                return Err(unported("blade Attributes state"));
+            }
+        }else if it.full_type=="Base.Hammer" {
+            let h=it.tool_head.as_ref().ok_or_else(||unported("Hammer missing HeadCondition"))?;
+            if !(2..=3).contains(&order.len()) || !order.contains(&1) || !order.contains(&4)
+                || order.iter().enumerate().any(|(i,a)|!matches!(*a,1|2|4)||order[..i].contains(a))
+                || it.sharpness.is_some() || !(0..=1000).contains(&h.max)
+                || !(0..=h.max).contains(&h.condition) || !(0..=1000).contains(&h.times_repaired)
+                || (!order.contains(&2)&&h.max!=it.condition_max) {
+                return Err(unported("Hammer Attributes state"));
+            }
+        }else{return Err(unported("weapon Attributes owner"));}
+        w.put(if it.weapon_script_info{2}else{1});
+        w.put_int(5+5*order.len() as i32);
+        w.put_short(1);w.put(8);w.put_short(order.len() as i16);
+        for &attr in order {
+            w.put(attr as i8);
+            match attr {
+                0=>w.put_float(it.sharpness.ok_or("missing Sharpness")?),
+                1|2|4=>{
+                    let h=it.tool_head.as_ref().ok_or("missing HeadCondition")?;
+                    w.put_int(match attr{1=>h.condition,2=>h.max,_=>h.times_repaired});
+                }
+                _=>return Err(unported("weapon Attributes member")),
+            }
+        }
+        if it.weapon_script_info {
+            w.put_int(6+it.full_type.len() as i32);w.put_short(9);w.put(1);w.put(1);
+            write_string(w,Some(&it.full_type));
+        }
+        Ok(())
+    }
+
+    /// GameEntity.loadEntity: reject unknown components and malformed lengths.
+    fn load_weapon_attributes(&mut self,id:ItemId,b:&mut ByteBuffer)->Result<(),String>{
+        let count=b.get()?;
+        if !(1..=2).contains(&count){return Err(unported("weapon entity component count"));}
+        let len=b.get_int()?;
+        if len<5||len as usize>b.remaining(){return Err("invalid weapon component length".into());}
+        let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+        if block.get_short()?!=1 || block.get()?!=8{return Err(unported("weapon Attributes storage"));}
+        let n=block.get_short()?;
+        if !(1..=3).contains(&n){return Err(unported("weapon Attributes count"));}
+        let it=&mut self.items[id];
+        let mut order=Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            let attr=block.get()? as u8;
+            if order.contains(&attr){return Err(unported("duplicate weapon attribute"));}
+            order.push(attr);
+            match attr {
+                0 if it.sharpness.is_some()=>it.sharpness=Some(block.get_float()?),
+                1|2|4 if it.tool_head.is_some()=>{
+                    let h=it.tool_head.as_mut().ok_or("missing HeadCondition")?;
+                    let value=block.get_int()?;
+                    match attr{1=>h.condition=value,2=>h.max=value,_=>h.times_repaired=value};
+                }
+                _=>return Err(unported("weapon Attributes member")),
+            }
+        }
+        if block.remaining()!=0{return Err("weapon component length mismatch".into());}
+        it.weapon_attribute_order=order;
+        it.weapon_script_info=count==2;
+        if count==2 {
+            let len=b.get_int()?;
+            if len<6||len as usize>b.remaining(){return Err("invalid weapon script component length".into());}
+            let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+            if block.get_short()?!=9||block.get()?!=1||block.get()?!=1{return Err(unported("weapon Script component flags"));}
+            if read_string(&mut block)?!=it.full_type||block.remaining()!=0{return Err(unported("weapon Script component original"));}
+        }
+        // Enforce the exact supported member set before a decoded item can escape.
+        self.save_weapon_attributes(id,&mut ByteBufferWriter::new())
+    }
+
+    /// Original Clothing.save/load with the static clean accessory
+    /// admission used by the existing model/equipment factory. Reject
+    /// dirty, wet, patched, custom-colored and unresolved visual states.
+    fn validate_native_clothing_visual(data:&super::item::ClothingData,full:&str)->Result<(),String>{
+        let v=&data.visual;
+        let valid_index=|i:i32,n:usize| if n==0{i==-1}else{(0..n as i32).contains(&i)};
+        if !super::item::is_clean_clothing(full)||v.full_type!=full
+            ||data.asset.mame.as_deref()!=Some(v.clothing_item_name.as_str())
+            ||!v.alternate_model_name.is_empty()||v.tint.is_some_and(|t|t!=[255;3])
+            ||!(v.hue==0.0||v.hue==f32::INFINITY)
+            ||v.decal.as_deref().is_some_and(|d|!d.trim().is_empty())
+            ||!valid_index(v.base_texture,data.asset.base_textures.len())
+            ||!valid_index(v.texture_choice,data.asset.texture_choices.len())
+            ||[v.blood,v.dirt,v.holes,v.basic_patches,v.denim_patches,v.leather_patches].iter().flatten().any(|a|a.iter().any(|&x|x!=0)){
+            return Err(unported("unsupported native clothing visual"));
+        }
+        Ok(())
+    }
+    fn save_clean_clothing(data:&super::item::ClothingData,w:&mut ByteBufferWriter)->Result<(),String>{
+        if data.dirtiness!=0.||data.blood_level!=0.||data.wetness!=0.||!data.last_wetness_update.is_finite(){
+            return Err(unported("dirty/wet native clothing"));
+        }
+        let mut flags=BitHeaderWrite::alloc_write(HeaderSize::Byte,w);
+        if let Some(name)=&data.sprite_name{flags.add_flags(1);write_string(w,Some(name));}
+        if data.last_wetness_update!=0.0{flags.add_flags(16);w.put_float(data.last_wetness_update);}
+        flags.write(w)?;
+        Ok(())
+    }
+    fn load_clean_clothing(&mut self,id:ItemId,b:&mut ByteBuffer,version:i32)->Result<(),String>{
+        if version!=249{return Err(unported("clothing world version"));}
+        let flags=BitHeaderRead::alloc_read(HeaderSize::Byte,b)?;
+        let Kind::Clothing(data)=&mut self.items[id].kind else{return Err("missing Clothing runtime".into());};
+        let sprite=if flags.has_flags(1)?{Some(read_string(b)?)}else{None};
+        // The supported original accessory scripts have no mutable sprite
+        // replacement. Keep exact original serialized state only.
+        if sprite!=data.sprite_name||flags.has_flags(2)?||flags.has_flags(4)?||flags.has_flags(8)?||flags.has_flags(32)?{
+            return Err(unported("unsupported saved Clothing subtype state"));
+        }
+        let wet=if flags.has_flags(16)?{b.get_float()?}else{0.0};
+        if !wet.is_finite()||wet<0.0{return Err("invalid clothing wetness timestamp".into());}
+        // Java updates lastWetnessUpdate on load; these admitted static,
+        // never-wet accessories have no wetness simulation. Preserve the
+        // original timestamp until that lifecycle is implemented.
+        data.last_wetness_update=wet;
+        Ok(())
     }
 
     /// `if (this.getVisual() != null) this.getVisual().setTint(new ImmutableColor(this.colorRed, this.colorGreen,
@@ -648,32 +927,6 @@ impl World<'_> {
         Ok(())
     }
 
-    /// zombie.inventory.types.InventoryContainer.load (after `super.load`): the container's id, the weight reduction, the
-    /// container's own load (its items replace the ones it had), then `synchWithVisual` again.
-    fn load_bag(
-        &mut self,
-        id: ItemId,
-        b: &mut ByteBuffer,
-        world_version: i32,
-    ) -> Result<(), String> {
-        let con = b.get_int()?;
-        let weight_reduction = b.get_int()?.clamp(0, 100);
-        let Kind::Bag(bag) = &mut self.items[id].kind else {
-            return Ok(());
-        };
-        bag.weight_reduction = weight_reduction;
-        let (c, capacity) = (bag.container, bag.capacity);
-        self.containers[c].items.clear();
-        self.containers[c].containing_item = Some(id);
-        self.containers[c].capacity = capacity;
-        self.containers[c].id = con;
-        self.container_load(c, b, world_version)?;
-        let script = self.scripts.item(self.items[id].script);
-        let mut tmp = self.items[id].clone();
-        self.synch_with_visual(&mut tmp, script)?;
-        self.items[id] = tmp;
-        Ok(())
-    }
 
     /// zombie.inventory.types.Clothing.save (after `super.save`).
     fn save_clothing(&self, id: ItemId, w: &mut ByteBufferWriter) -> Result<(), String> {
@@ -787,14 +1040,6 @@ impl World<'_> {
         }
         self.items[id] = tmp;
         Ok(())
-    }
-
-    /// zombie.inventory.types.Key.load (after `super.load`).
-    fn load_key(&mut self, id: ItemId, b: &mut ByteBuffer) -> Result<(), String> {
-        let Kind::Key(k) = &mut self.items[id].kind else {
-            return Ok(());
-        };
-        k.load(b, &mut self.rand)
     }
 
     /// zombie.inventory.types.AlarmClock.load / AlarmClockClothing.load (after `super.load`).
@@ -1011,7 +1256,7 @@ impl World<'_> {
                             "HandWeapon attachment missing script {full_type}"
                         )));
                     };
-                    self.load_item_fields(part_id, b, world_version)?;
+                    self.load_item_fields(part_id, b, world_version, 0, false)?;
                     if matches!(self.items[part_id].kind, Kind::WeaponPart(_)) {
                         self.attach_weapon_part(id, part_id);
                     }
@@ -1183,6 +1428,7 @@ impl World<'_> {
             it.world_scale = 1.0;
             it.is_initialised = false;
         }
+        if matches!(self.items[id].kind,Kind::Clothing(_))&&!header.has_flags(8)?{return Err(unported("saved clothing without initialized visual"));}
         if !header.equals(0) {
             if world_version >= 220 {
                 if header.has_flags(1)? {
@@ -1205,9 +1451,22 @@ impl World<'_> {
                 it.broken = it.condition <= 0;
             }
             if header.has_flags(8)? {
-                self.items[id].visual = Some(Visual::from_loaded(&ItemVisual::load(b)?));
+                let at=b.position();
+                let visual=crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual::load(b)?;
+                let mut check=ByteBufferWriter::new();visual.save(&mut check)?;
+                if b.array().get(at..b.position())!=Some(check.bytes()){return Err(unported("noncanonical item visual"));}
+                let it=&mut self.items[id];
+                if let Kind::Clothing(data)=&mut it.kind {
+                    data.visual=visual;
+                    Self::validate_native_clothing_visual(data,&it.full_type)?;
+                } else {
+                    it.visual=Some(Visual::from_loaded(&visual));
+                }
+            } else if matches!(self.items[id].kind,Kind::Clothing(_)){
+                return Err(unported("saved clothing without initialized visual"));
             }
             if header.has_flags(16)? {
+                if matches!(self.items[id].kind,Kind::Clothing(_)){return Err(unported("custom saved clothing color"));}
                 let mut c = [0.0f32; 4];
                 for v in &mut c {
                     // new Color(r, g, b, a) clamps to [0, 1]; the unpacked bytes already are
@@ -1290,8 +1549,12 @@ impl World<'_> {
             }
         }
         if bits.has_flags(256)? {
-            let key_id = b.get_int()?;
-            self.set_key_id(id, key_id);
+            let value=b.get_int()?;
+            let is_key=matches!(self.items[id].kind,Kind::Key{..});
+            if is_key {
+                let value=if value == -1 {self.rand.next(10_000_000)}else{value};
+                if let Kind::Key{key_id,..}=&mut self.items[id].kind{*key_id=value;}
+            }else{self.items[id].key_id=value;}
         }
         if bits.has_flags(1024)? {
             self.items[id].remote_control_id = b.get_int()?;
@@ -1346,8 +1609,52 @@ impl World<'_> {
             self.items[id].world_scale = b.get_float()?;
         }
         self.items[id].is_initialised = bits.has_flags(33554432)?;
-        if bits.has_flags(67108864)? {
-            return Err(unported("InventoryItem.load entity components"));
+        if bits.has_flags(67108864)? && (self.items[id].tool_head.is_some() || self.items[id].sharpness.is_some()) {
+            self.load_weapon_attributes(id,b)?;
+        }else if bits.has_flags(67108864)? {
+            if self.items[id].key_origin.is_none(){return Err(unported("InventoryItem.load entity components"));}
+            let count=b.get()?;
+            if count==0 {self.items[id].key_origin=None;self.items[id].key_script_info=None;}
+            else {
+                if !(1..=2).contains(&count){return Err(unported("key entity component count"));}
+                let len=b.get_int()?;
+                if len<3||len as usize>b.remaining(){return Err("invalid key component length".into());}
+                let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+                if block.get_short()!=Ok(1){return Err(unported("key entity component type"));}
+                let mode=block.get()?;
+                let mut values=Vec::new();
+                match mode {
+                    0=>{},
+                    8|16=>{
+                        let count=block.get_short()?;
+                        if !(0..=3).contains(&count){return Err(unported("key Attributes count"));}
+                        for _ in 0..count {
+                            let attr=if mode==8{i16::from(block.get()?)}else{block.get_short()?};
+                            if !(5..=7).contains(&attr)||values.iter().any(|(prev,_)|*prev==attr as u8){return Err(unported("key Attributes member"));}
+                            values.push((attr as u8,block.get_int()?));
+                        }
+                    },
+                    1=>{
+                        if block.get()?!=1{return Err(unported("key Attributes bit storage"));}
+                        let mask=block.get_long()?;
+                        if mask & !0xe0 != 0{return Err(unported("key Attributes bit mask"));}
+                        for attr in 5..=7 {if mask & (1i64<<attr)!=0{values.push((attr,block.get_int()?));}}
+                    },
+                    _=>return Err(unported("key Attributes mode")),
+                }
+                if block.remaining()!=0{return Err("key component length mismatch".into());}
+                self.items[id].key_origin=Some(values);
+                self.items[id].key_script_info=None;
+                if count==2{
+                    let len=b.get_int()?;
+                    if len<6||len as usize>b.remaining(){return Err("invalid key script component length".into());}
+                    let mut block=ByteBuffer::wrap(b.get_bytes(len as usize)?);
+                    if block.get_short()?!=9||block.get()?!=1||block.get()?!=1{return Err(unported("key Script component flags"));}
+                    let original=read_string(&mut block)?;
+                    if original!=self.items[id].full_type||block.remaining()!=0{return Err(unported("key Script component original"));}
+                    self.items[id].key_script_info=Some(original);
+                }
+            }
         }
         if bits.has_flags(134217728)? {
             return Err(unported("AnimalTracks.load"));
@@ -1665,15 +1972,28 @@ impl World<'_> {
         b: &mut ByteBuffer,
         world_version: i32,
     ) -> Result<Vec<Option<ItemId>>, String> {
+        self.container_load_depth(c,b,world_version,0,false)
+    }
+
+    /// Scoped partial player restore cannot reconstruct the original game's
+    /// RNG stream, so it only accepts keys with assigned subclass IDs and
+    /// exact native frame consumption. Call on a staging world.
+    pub fn container_load_strict_keys(&mut self,c:ContainerId,b:&mut ByteBuffer,world_version:i32)->Result<Vec<Option<ItemId>>,String>{
+        self.container_load_depth(c,b,world_version,0,true)
+    }
+
+    fn container_load_depth(&mut self,c:ContainerId,b:&mut ByteBuffer,world_version:i32,depth:usize,strict_keys:bool)->Result<Vec<Option<ItemId>>,String>{
         self.containers[c].type_name = read_string(b)?;
         self.containers[c].explored = b.get()? != 0;
         let mut items: Vec<ItemId> = Vec::new();
         let mut saved: Vec<Option<ItemId>> = Vec::new();
         let count = b.get_short()?;
+        if count<0{return Err("negative compressed group count".into());}
         for _ in 0..count {
             let identical = b.get_int()?;
+            if identical<=0 || (identical as usize-1)>b.remaining()/4{return Err("invalid compressed repetition count".into());}
             let item_start = b.position();
-            let first = self.load_item(b, world_version)?;
+            let first = self.load_item_depth(b, world_version,depth,strict_keys)?;
             match first {
                 None => {
                     let id_list_bytes = if identical > 1 {
@@ -1691,7 +2011,7 @@ impl World<'_> {
                     for i in 0..identical {
                         if i > 0 {
                             b.set_position(item_start)?;
-                            item = self.load_item(b, world_version)?;
+                            item = self.load_item_depth(b, world_version,depth,strict_keys)?;
                         }
                         if let Some(it) = item {
                             items.push(it);
@@ -1715,5 +2035,106 @@ impl World<'_> {
         self.containers[c].has_been_looted = b.get()? != 0;
         self.containers[c].capacity = b.get_int()?;
         Ok(saved)
+    }
+}
+
+#[cfg(test)]
+mod combat_wear_fixture {
+    use super::*;
+    use crate::zombie::inventory::runtime::Scripts;
+    use crate::zombie::sandbox_options::SandboxOptions;
+    use crate::zombie::scripting::script_manager::ScriptManager;
+    use crate::zombie::world::dictionary_data::DictionaryData;
+
+    #[test]
+    #[ignore = "requires PZ_ROOT and original SemiautoFrameFixtureProbe output"]
+    fn original_detachable_semiauto_item_frames() {
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let fixture=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-semiauto-frames/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(fixture.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let mut world=World::new(&scripts,SandboxOptions::default(),1.,7);
+        let guns=[("Pistol",15,false),("Pistol2",7,false),("Pistol3",8,false),("AssaultRifle2",20,true),("JS14_Rifle",20,true),("TrapperCarbine",7,true)];
+        let clips=[("9mmClip",15),("45Clip",7),("44Clip",8),("M14Clip",20),("JS14_Clip",20)];
+        for (ty,capacity,weapon,single,id_value) in guns.into_iter().enumerate().map(|(i,(ty,cap,single))|(ty,cap,true,single,9400+i as i32))
+            .chain(clips.into_iter().enumerate().map(|(i,(ty,cap))|(ty,cap,false,false,9500+i as i32))) {
+            let raw=std::fs::read(fixture.join(format!("semiauto_{ty}.bin"))).unwrap();
+            let canonical=std::fs::read(fixture.join(format!("semiauto_{ty}_resaved.bin"))).unwrap();
+            if weapon {
+                let bits=u32::from_be_bytes(raw[25..29].try_into().unwrap());
+                assert_eq!(bits&0x380000,0x380000,"{ty} native clip/chamber/jam flags");
+                assert_eq!(bits&2048!=0,single,"{ty} native Single flag");
+            }
+            let mut input=ByteBuffer::wrap(&raw);
+            let id=world.load_item_depth(&mut input,249,0,true).unwrap().unwrap();
+            assert_eq!(input.remaining(),0,"{ty} complete original frame");
+            let it=&world.items[id];assert_eq!(it.id,id_value);assert_eq!(it.max_ammo,capacity);
+            assert_eq!(it.current_ammo_count,if weapon{4}else{5});
+            if weapon {
+                assert_eq!(it.condition,6);
+                let gun=it.firearm.as_ref().unwrap();assert!(gun.contains_clip&&gun.round_chambered&&gun.jammed);
+            }else{assert!(it.firearm.is_none());}
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(id,&mut output).unwrap();
+            assert_eq!(output.bytes(),canonical,"{ty} Java load/save bytes");
+            let fresh=world.create_item(&format!("Base.{ty}")).unwrap().unwrap();
+            let item=&mut world.items[fresh];item.id=id_value;item.current_ammo_count=if weapon{4}else{5};
+            if weapon {
+                item.set_condition_no_sound(6);let gun=item.firearm.as_mut().unwrap();
+                gun.contains_clip=true;gun.round_chambered=true;gun.jammed=true;
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(fresh,&mut output).unwrap();
+            assert_eq!(output.bytes(),raw,"{ty} fresh Java bytes");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires PZ_ROOT and original CombatWearFixtureProbe output"]
+    fn original_combat_wear_frames() {
+        let game=std::path::PathBuf::from(std::env::var_os("PZ_ROOT").expect("PZ_ROOT"));
+        let fixture=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-combat-wear/Saves/Multiplayer/oracle");
+        let dictionary=DictionaryData::load_from_byte_buffer(&std::fs::read(fixture.join("WorldDictionary.bin")).unwrap()).unwrap();
+        let manager=ScriptManager::load(&game).unwrap();
+        let scripts=Scripts::from_dictionary(&manager,&dictionary);
+        let mut world=World::new(&scripts,SandboxOptions::default(),1.,7);
+        for (n,ty) in ["Pistol","9mmClip","Hammer","HuntingKnife","Machete","MeatCleaver","Crowbar","Plank"].into_iter().enumerate(){
+            let raw=std::fs::read(fixture.join(format!("combat_{ty}.bin"))).unwrap();
+            let canonical=std::fs::read(fixture.join(format!("combat_{ty}_resaved.bin"))).unwrap();
+            let mut input=ByteBuffer::wrap(&raw);
+            let id=world.load_item_depth(&mut input,249,0,true).unwrap().unwrap();
+            assert_eq!(input.remaining(),0, "{ty} frame length");
+            let it=&world.items[id];
+            assert_eq!(it.id,8100+n as i32);
+            match ty {
+                "Pistol"=>{
+                    assert_eq!(it.condition,6);assert_eq!(it.current_ammo_count,7);
+                    let gun=it.firearm.as_ref().unwrap();
+                    assert!(gun.contains_clip&&gun.round_chambered&&gun.jammed);
+                }
+                "9mmClip"=>assert_eq!(it.current_ammo_count,11),
+                "Hammer"=>{
+                    let head=it.tool_head.as_ref().unwrap();
+                    assert_eq!((it.condition,head.condition,head.max,head.times_repaired),(5,3,10,2));
+                }
+                "HuntingKnife"|"Machete"|"MeatCleaver"=>assert_eq!((it.condition,it.sharpness),(5,Some(0.25))),
+                _=>assert_eq!(it.condition,5),
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(id,&mut output).unwrap();
+            assert_eq!(output.bytes(),canonical,"{ty} Java load/save bytes");
+            // Make the same native state from a fresh script, without importing a frame.
+            let fresh=world.create_item(&format!("Base.{ty}")).unwrap().unwrap();
+            let model=world.items[id].model_index;
+            let item=&mut world.items[fresh];item.id=8100+n as i32;item.model_index=model;
+            if ty=="Pistol" {
+                item.set_condition_no_sound(6);item.current_ammo_count=7;
+                let gun=item.firearm.as_mut().unwrap();gun.contains_clip=true;gun.round_chambered=true;gun.jammed=true;
+            }else if ty=="9mmClip" {item.current_ammo_count=11;}
+            else {
+                item.set_condition_no_sound(5);
+                if let Some(head)=&mut item.tool_head{head.condition=3;head.times_repaired=2;}
+                if item.sharpness.is_some(){item.sharpness=Some(0.25);}
+            }
+            let mut output=ByteBufferWriter::new();world.save_item_with_size(fresh,&mut output).unwrap();
+            assert_eq!(output.bytes(),raw,"{ty} fresh Java bytes");
+        }
     }
 }

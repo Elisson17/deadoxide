@@ -110,6 +110,9 @@ fn closure_arg(cf: &FrameRef, i: i32) -> Result<Object, Fail> {
 
 /// The written ones of LuaManager.GlobalObject's global functions this module owns.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(method) = super::ui_runtime::global_method(name) {
+        return Some(method);
+    }
     Some(match name {
         "getTileOverlays" => |s, _, cf, _| ret(cf, the(s, "zombie.iso.TileOverlays")),
         "getContainerOverlays" => |s, _, cf, _| ret(cf, the(s, "zombie.iso.ContainerOverlays")),

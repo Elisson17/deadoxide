@@ -278,7 +278,9 @@ fn fields_text(it: &LiveItem) -> String {
         }
         _ => {}
     }
-    if it.visual.is_some() || matches!(it.kind, Kind::Bag(_)) {
+    if let Some(v)=it.visual() {
+        let _=write!(b," V={}",visual_text(&Visual::from_loaded(v)));
+    } else if it.visual.is_some() || matches!(it.kind, Kind::Bag{..}|Kind::KeyRing{..}) {
         let _ = write!(
             b,
             " V={}",
@@ -343,7 +345,7 @@ fn equipped_multiplier(root: &Path) -> Result<f64, String> {
 pub fn inventory(root: &Path, cases: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let manager = ScriptManager::load(root)?;
-    let scripts = Scripts::new(&manager, root)?;
+    let scripts = Scripts::new_with_clothing(&manager, root)?;
     let multiplier = equipped_multiplier(root)?;
     let mut out = String::new();
     let mut sc: Option<Scenario> = None;
@@ -511,8 +513,8 @@ impl<'a> Scenario<'a> {
     /// held (not that of an item inside it).
     fn restore_block(&mut self, raw: &[u8], from: usize, to: usize, copies: &[ItemId]) {
         let (mut own_end, mut inner) = (to, None);
-        if let Kind::Bag(b) = &self.world.items[copies[0]].kind {
-            let type_name = self.world.containers[b.container].type_name.clone();
+        if let Kind::Bag{container:Some(c),..} = &self.world.items[copies[0]].kind {
+            let type_name = self.world.containers[*c].type_name.clone();
             inner = find_container(raw, from, to, &type_name);
             if let Some(i) = inner {
                 own_end = i - 8;
@@ -524,8 +526,8 @@ impl<'a> Scenario<'a> {
         }
         if let Some(i) = inner {
             for &c in copies {
-                if let Kind::Bag(b) = &self.world.items[c].kind {
-                    let items = self.world.containers[b.container].items.clone();
+                if let Kind::Bag{container:Some(inner),..} = &self.world.items[c].kind {
+                    let items = self.world.containers[*inner].items.clone();
                     self.restore_container(raw, i, &items);
                 }
             }
@@ -539,7 +541,7 @@ impl<'a> Scenario<'a> {
             return true;
         }
         match &it.kind {
-            Kind::Bag(b) => self.world.containers[b.container]
+            Kind::Bag{container:Some(c),..} => self.world.containers[*c]
                 .items
                 .iter()
                 .any(|&i| self.corpse_deep(i)),
@@ -649,24 +651,28 @@ impl<'a> Scenario<'a> {
             Kind::Literature(l) => {
                 let _ = write!(b, " pages={}", l.number_of_pages);
             }
-            Kind::Bag(bag) => {
-                let ct = &w.containers[bag.container];
+            Kind::Bag{container:Some(c),weight_reduction,..} => {
+                let ct = &w.containers[*c];
                 let _ = write!(
                     b,
                     " cap={} ecap={} wr={} ccap={}/{} cid={} ctype={} n={} cw={} maxsize={}",
                     w.bag_capacity(id),
                     w.bag_effective_capacity(id),
-                    bag.weight_reduction,
-                    w.container_capacity(bag.container),
+                    weight_reduction,
+                    w.container_capacity(*c),
                     ct.capacity,
                     ct.id,
                     ct.type_name,
                     ct.items.len(),
-                    f(w.container_contents_weight(bag.container)),
+                    f(w.container_contents_weight(*c)),
                     f(w.bag_max_item_size(id))
                 );
             }
             Kind::Clothing(c) => {
+                let _=write!(b," sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches=0",
+                    c.sprite_name.as_deref().unwrap_or("null"),f(c.dirtiness),f(c.blood_level),f(c.wetness),f(c.insulation),f(c.wind_resistance),f(c.water_resistance),f(c.bite_defense),f(c.scratch_defense),f(c.bullet_defense));
+            }
+            Kind::GeneralClothing(c) => {
                 let _ = write!(
                     b,
                     " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={}",
@@ -706,7 +712,8 @@ impl<'a> Scenario<'a> {
                     ac.sound_radius
                 );
             }
-            Kind::HandWeapon(hw) => {
+            Kind::HandWeapon(_) | Kind::WindowTool => {
+                let hw=it.hand_weapon_data(w.scripts.item(it.script)).expect("weapon class");
                 let _ = write!(
                     b,
                     " range={} minDmg={} maxDmg={} clipSize={} blood={} clip={} chamber={} jam={} sprite={} sight={}/{} fireMode={}",
@@ -724,14 +731,14 @@ impl<'a> Scenario<'a> {
                     hw.fire_mode.as_deref().unwrap_or("null"),
                 );
             }
-            Kind::Key(ky) => {
+            Kind::Key{key_id,number_of_key,padlock,digital_padlock} => {
                 let _ = write!(
                     b,
                     " keyId={} numKey={} padlock={} digital={}",
-                    ky.key_id,
-                    ky.number_of_key,
-                    i32::from(ky.padlock),
-                    i32::from(ky.digital_padlock)
+                    key_id,
+                    number_of_key,
+                    i32::from(*padlock),
+                    i32::from(*digital_padlock)
                 );
             }
             Kind::AlarmClock(ac) => {
@@ -746,7 +753,7 @@ impl<'a> Scenario<'a> {
                     ac.sound_radius
                 );
             }
-            Kind::Combo | Kind::WeaponPart(_) => {}
+            Kind::Combo | Kind::WeaponPart(_) | Kind::KeyRing{..} | Kind::Bag{container:None,..} | Kind::BrokenGlass(_) => {}
         }
         b
     }
@@ -907,17 +914,16 @@ impl<'a> Scenario<'a> {
             "off" => w.items[id].off_age = int(v)?,
             "offmax" => w.items[id].off_age_max = int(v)?,
             "wr" => {
-                let Kind::Bag(b) = &mut w.items[id].kind else {
+                let Kind::Bag{weight_reduction,..} = &mut w.items[id].kind else {
                     return Err("ClassCastException: not an InventoryContainer".to_string());
                 };
-                b.weight_reduction = int(v)?.clamp(0, 100);
+                *weight_reduction = int(v)?.clamp(0, 100);
             }
             "cap" => {
-                let Kind::Bag(b) = &mut w.items[id].kind else {
+                let Kind::Bag{container:Some(c),..} = &w.items[id].kind else {
                     return Err("ClassCastException: not an InventoryContainer".to_string());
                 };
-                b.capacity = int(v)?;
-                let c = b.container;
+                let c = *c;
                 w.containers[c].capacity = int(v)?;
             }
             _ => return Err(format!("field {}", p[2])),
@@ -1583,10 +1589,10 @@ impl<'a> Scenario<'a> {
             }
             "inner" => {
                 let id = self.item(p[2])?;
-                let Kind::Bag(b) = &self.world.items[id].kind else {
+                let Kind::Bag{container:Some(c),..} = &self.world.items[id].kind else {
                     return Err("ClassCastException: not an InventoryContainer".to_string());
                 };
-                let c = b.container;
+                let c = *c;
                 match self.containers.iter_mut().find(|(x, _)| x == p[1]) {
                     Some(e) => e.1 = c,
                     None => self.containers.push((p[1].to_string(), c)),

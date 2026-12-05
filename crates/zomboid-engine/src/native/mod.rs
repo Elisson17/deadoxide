@@ -3,3 +3,5 @@ pub mod assimp;
 pub mod clipper2;
 pub mod earcut;
 pub mod fmod;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod population_bridge;

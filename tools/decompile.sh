@@ -1,10 +1,10 @@
 #!/bin/sh
 # Decompile the game's own classes from the pinned jar into ./decompiled (git-ignored, never committed).
 # The Java text is the porting source: each Rust item names the class/method it follows, see tools/class_ledger.mjs.
-#   sh tools/decompile.sh            uses ../projectzomboid.jar
+#   sh tools/decompile.sh            uses $PZ_ROOT/projectzomboid.jar or ../projectzomboid.jar
 #   sh tools/decompile.sh <jar>
 cd "$(dirname "$0")/.." || exit 2
-JAR="${1:-../projectzomboid.jar}"
+JAR="${1:-${PZ_ROOT:-..}/projectzomboid.jar}"
 VF_VER=1.11.1
 VF_SHA=a615d07ddbbcd489369674f40e42df639c32be95410890b38f173d5c1e2ea39c
 VF=target/tools/vineflower.jar
