@@ -708,12 +708,26 @@ fn screenshot(
             z.prepare(&gfx.device,&gfx.queue,format,p,&renderer,true).map_err(anyhow::Error::msg)?;
         }
         gfx.draw_player_sample(&view,size,cam,scene,&mk,p,&mut renderer,None,zombie_renderers.as_mut()).map_err(anyhow::Error::msg)?;
+        if hud.enabled {
+            hud_bridge::draw_hud_overlay(
+                &gfx.device,
+                &gfx.queue,
+                &view,
+                format,
+                size,
+                root,
+                save_dir,
+                hud,
+                Some(p),
+                clock,
+            )?;
+        }
         if p.inventory_ui.open {
             if diagnostic_inventory {
                 let panel = inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, root).map_err(anyhow::Error::msg)?;
                 panel.draw(&gfx.device, &gfx.queue, &view, size.0, size.1, &p.inventory_ui.lines(&p.controller.player));
             } else {
-                let snapshot = p.inventory_snapshot(scene, None).map_err(anyhow::Error::msg)?;
+                let snapshot = p.inventory_snapshot(scene, clock).map_err(anyhow::Error::msg)?;
                 let mut ui = lua_inventory::LuaInventory::new(root, size, snapshot).map_err(anyhow::Error::msg)?;
                 let mut renderer = lua_ui_renderer::LuaUiRenderer::new(&gfx.device,&gfx.queue,format,root).map_err(anyhow::Error::msg)?;
                 let commands=ui.draw_commands(size).map_err(anyhow::Error::msg)?;
@@ -723,20 +737,20 @@ fn screenshot(
     } else {
         mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
         gfx.draw(&view, size, cam, &mk);
-    }
-    if hud.enabled {
-        hud_bridge::draw_hud_overlay(
-            &gfx.device,
-            &gfx.queue,
-            &view,
-            format,
-            size,
-            root,
-            save_dir,
-            hud,
-            real_player.as_deref(),
-            clock,
-        )?;
+        if hud.enabled {
+            hud_bridge::draw_hud_overlay(
+                &gfx.device,
+                &gfx.queue,
+                &view,
+                format,
+                size,
+                root,
+                save_dir,
+                hud,
+                None,
+                clock,
+            )?;
+        }
     }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
     let buf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1519,15 +1533,36 @@ impl ApplicationHandler for App {
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
                         );
+                        let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
                         let action = hud.handle_click(
                             size,
                             &snap,
                             l.cursor[0] as f32,
                             l.cursor[1] as f32,
                             button == MouseButton::Right,
+                            delegate_lua,
                         );
                         if action == zomboid_ui::input::UiHitAction::MenuQuit {
                             el.exit();
+                            return;
+                        }
+                        if delegate_lua && action == zomboid_ui::input::UiHitAction::ToggleInventory {
+                            if let Some(p) = self.real_player.as_mut() {
+                                p.inventory_ui.open = !p.inventory_ui.open;
+                                if let Some(ui) = &mut l.lua_inventory {
+                                    let _ = ui.set_inventory_visible(p.inventory_ui.open);
+                                }
+                                if p.inventory_ui.open {
+                                    let _ = p.refresh_inventory(&self.scene, self.world.clock.as_ref());
+                                    if let Ok(snapshot) = p.inventory_snapshot(&self.scene, self.world.clock.as_ref()) {
+                                        if let Some(ui) = &mut l.lua_inventory {
+                                            let _ = ui.refresh(snapshot);
+                                        } else if let Ok(ui) = lua_inventory::LuaInventory::new(&self.root, size, snapshot) {
+                                            l.lua_inventory = Some(ui);
+                                        }
+                                    }
+                                }
+                            }
                             return;
                         }
                         if action != zomboid_ui::input::UiHitAction::None {
@@ -2127,6 +2162,16 @@ impl ApplicationHandler for App {
                             profile.zombie_pending=z.pending_visuals();
                         }
                         let ui_start=std::time::Instant::now();
+                        if let Some(hud) = &mut l.live_hud {
+                            if let Some(p) = self.real_player.as_ref() {
+                                hud.poll_player_audio(p);
+                            }
+                            let snap = hud.snapshot_from_desktop(
+                                self.real_player.as_ref(),
+                                self.world.clock.as_ref(),
+                            );
+                            hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
+                        }
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
                             if p.inventory_ui.open {
                                 let lines = p.inventory_ui.lines(&p.controller.player);
@@ -2148,16 +2193,6 @@ impl ApplicationHandler for App {
                         }
                         if let Some(ui) = &l.lua_inventory {
                             l.window.set_cursor_visible(ui.display_cursor());
-                        }
-                        if let Some(hud) = &mut l.live_hud {
-                            if let Some(p) = self.real_player.as_ref() {
-                                hud.poll_player_audio(p);
-                            }
-                            let snap = hud.snapshot_from_desktop(
-                                self.real_player.as_ref(),
-                                self.world.clock.as_ref(),
-                            );
-                            hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
                         profile.ui=frame_profile::ms(ui_start);
                         let present_start=std::time::Instant::now();
@@ -2455,13 +2490,21 @@ fn main() -> anyhow::Result<()> {
             );
             println!("zone overlay '{}': {} dots", a[j + 1], extra.len());
         }
+        let mut shot_clock = saved_time
+            .as_ref()
+            .zip(saved_day.as_ref())
+            .and_then(|(t, d)| zomboid_scene::sim::GameClock::from_save(t, d));
         let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
-            let mut player = DesktopPlayer::new(&root,&scene,Player{x,y,z},None).map_err(anyhow::Error::msg)?;
-            if a.iter().any(|s| s == "--inventory-demo") {
-                anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
-                player.configure_inventory(None, true).map_err(anyhow::Error::msg)?;
-                player.refresh_inventory(&scene, None).map_err(anyhow::Error::msg)?;
+            let mut player = DesktopPlayer::new(&root,&scene,Player{x,y,z},shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
+            let inv_demo = a.iter().any(|s| s == "--inventory-demo");
+            let lua_inv = a.iter().any(|s| s == "--lua-inv");
+            if inv_demo || lua_inv {
+                if inv_demo {
+                    anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
+                }
+                player.configure_inventory(save_dir.as_deref(), inv_demo).map_err(anyhow::Error::msg)?;
+                player.refresh_inventory(&scene, shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
                 player.select_inventory_column(true);
                 player.inventory_ui.open = true;
             }
@@ -2474,10 +2517,6 @@ fn main() -> anyhow::Result<()> {
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
-        let mut shot_clock = saved_time
-            .as_ref()
-            .zip(saved_day.as_ref())
-            .and_then(|(t, d)| zomboid_scene::sim::GameClock::from_save(t, d));
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
             let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
             if let Some(p) = real_player.as_mut() {

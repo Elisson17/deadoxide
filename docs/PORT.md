@@ -354,3 +354,7 @@ Original non-muted Crouch key edge, IsoPlayer.updateSneakKey, actual grid sneak 
 
 - **`RecordedMedia::save` (`recorded_media.bin`)**: Ported `zombie.radio.media.RecordedMedia.save` (version 2, `indexes` strings, `home_vhs_spawned` shorts), verified byte-for-byte by `recorded_media_save_load_roundtrip`.
 - **Live Melee/Shove FMOD & Ticking HUD `GameClock`**: Wired `LiveHud::on_melee_swing` (`event:/Weapon/Melee/BluntShort/Hammer/Swing`, `bank_hit=true`) into `RedrawRequested` combat transitions in `zomboid-client`, and connected `GameClock::advance` into `--hud-sprint-ticks` so the original digital watch ticks forward alongside `DesktopPlayer` exhaustion (`screenshots/port_2026-12-06_live_clock_combat.png` and `.gif`).
+
+### Unified Original Lua UI (`ISInventoryPage`/`ISInventoryPane` from PR #5) + `LiveHud` (2026-12-06)
+
+- **Zero-Duplication UI Architecture**: Delegated all inventory/loot/tooltip/context-menu rendering and sidebar `ToggleInventory` clicks in `zomboid-client` to PR #5's real Kahlua-driven `LuaInventory` + `LuaUiRenderer` (`ISInventoryPage.lua`, `ISInventoryPane.lua`), while keeping `LiveHud` strictly for HUD elements not yet in PR #5's Lua UI (original `ClockAssets` digital watch, `Moodles/64`, Health panel, HP/END bar, Pause menu). Added `--lua-inv` support on `--shot` (including real saves `--save`) and verified in `screenshots/port_2026-12-06_original_lua_ui_hud.png` and `.gif`.

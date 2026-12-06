@@ -263,7 +263,9 @@ impl LiveHud {
     }
 
     /// Handle a pointer click against the active 1:1 HUD. Returns the hit action so the
-    /// window loop knows whether the click was consumed by the HUD.
+    /// window loop knows whether the click was consumed by the HUD. When
+    /// `delegate_inventory_to_lua` is true, clicking the sidebar inventory button returns
+    /// `UiHitAction::ToggleInventory` without opening the fallback `zomboid-ui` inventory panel.
     pub fn handle_click(
         &mut self,
         viewport: (u32, u32),
@@ -271,12 +273,17 @@ impl LiveHud {
         x: f32,
         y: f32,
         right_button: bool,
+        delegate_inventory_to_lua: bool,
     ) -> UiHitAction {
         if !self.enabled {
             return UiHitAction::None;
         }
+        let prev_inv = self.state.show_inventory;
         let (action, _cmds) =
             handle_click_with_action(viewport, snap, &mut self.state, x, y, right_button);
+        if delegate_inventory_to_lua && action == UiHitAction::ToggleInventory {
+            self.state.show_inventory = prev_inv;
+        }
         if action != UiHitAction::None {
             let listener = (snap.player.x, snap.player.y, snap.player.z);
             self.dispatch_sound(listener, "UI/Click", listener, 0.8);
