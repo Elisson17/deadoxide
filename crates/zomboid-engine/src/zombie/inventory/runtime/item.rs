@@ -272,6 +272,8 @@ pub enum Kind {
     RuntimeKeyRing,
     /// zombie.inventory.types.Moveable (`ItemType.MOVEABLE`).
     Moveable(Box<MoveableData>),
+    /// zombie.inventory.types.Radio (`ItemType.RADIO`, extends `Moveable` with `DeviceData`).
+    Radio(Box<MoveableData>, Box<crate::zombie::radio::devices::device_data::DeviceData>),
 }
 
 /// zombie.inventory.types.HandWeapon: external magazine and chamber state.
@@ -1144,6 +1146,7 @@ impl LiveItem {
             Kind::AlarmClockClothing(_, _) => "AlarmClockClothing",
             Kind::Map(_) => "MapItem",
             Kind::RuntimeKeyRing => "KeyRing",
+            Kind::Radio(_, _) => "Radio",
         }
     }
 

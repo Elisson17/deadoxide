@@ -706,6 +706,15 @@ impl<'a> Scenario<'a> {
                     if mv.is_light { 1 } else { 0 }
                 );
             }
+            Kind::Radio(mv, dd) => {
+                let _ = write!(
+                    b,
+                    " ws={} ch={} on={}",
+                    mv.world_sprite,
+                    dd.channel,
+                    if dd.is_turned_on { 1 } else { 0 }
+                );
+            }
             Kind::AlarmClockClothing(c, ac) => {
                 let _ = write!(
                     b,

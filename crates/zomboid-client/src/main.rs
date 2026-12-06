@@ -2138,6 +2138,9 @@ impl ApplicationHandler for App {
                             l.window.set_cursor_visible(ui.display_cursor());
                         }
                         if let Some(hud) = &mut l.live_hud {
+                            if let Some(p) = self.real_player.as_ref() {
+                                hud.poll_player_audio(p);
+                            }
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),
@@ -2457,6 +2460,7 @@ fn main() -> anyhow::Result<()> {
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
             let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -2464,6 +2468,11 @@ fn main() -> anyhow::Result<()> {
                 for _ in 0..ticks {
                     let _ = p.tick(&scene, [false, true, false, true], true, true, None, |_, _| {});
                 }
+                let pos = p.position();
+                let floor = pos.z.floor() as i32;
+                let c = iso(pos.x, pos.y, floor);
+                let elevation = pos.z - floor as f32;
+                cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
             }
         }
         return screenshot(
@@ -3663,6 +3672,7 @@ fn main() -> anyhow::Result<()> {
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };
     let mut app=App {
         root,

@@ -87,6 +87,12 @@ impl World<'_> {
                 m.save(w);
                 Ok(())
             }
+            Kind::Radio(m, dd) => {
+                m.save(w);
+                w.put(1);
+                dd.save(w);
+                Ok(())
+            }
         }
     }
 
@@ -741,6 +747,15 @@ impl World<'_> {
             Kind::Moveable(_) => {
                 if let Kind::Moveable(m) = &mut self.items[id].kind {
                     m.load(b)?;
+                }
+                Ok(())
+            }
+            Kind::Radio(_, _) => {
+                if let Kind::Radio(m, dd) = &mut self.items[id].kind {
+                    m.load(b)?;
+                    if b.get()? != 0 {
+                        **dd = crate::zombie::radio::devices::device_data::DeviceData::load(b)?;
+                    }
                 }
                 Ok(())
             }

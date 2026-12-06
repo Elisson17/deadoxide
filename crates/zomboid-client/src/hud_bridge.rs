@@ -1,14 +1,16 @@
 //! Live interactive bridge between the native desktop client (`DesktopPlayer`, `GameClock`,
 //! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
-//! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events).
+//! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events + 2D `SpatialMix`).
 use crate::desktop_player::DesktopPlayer;
 use std::path::Path;
-use zomboid_audio::AudioEngine;
+use zomboid_audio::{AudioEngine, ResolvedSound};
 use zomboid_engine::zombie::{
     characters::stats::CharacterStat,
     scripting::objects::moodle_type::ALL_MOODLE_TYPES,
 };
-use zomboid_game::{GameSession, GameSnapshot, ItemSnapshot, MoodleSnapshot};
+use zomboid_game::{
+    GameSession, GameSnapshot, ItemSnapshot, MoodleSnapshot, SoundEventSnapshot,
+};
 use zomboid_scene::sim::GameClock;
 use zomboid_ui::input::{handle_click_with_action, UiHitAction};
 use zomboid_ui::{UiRenderer, UiState};
@@ -19,20 +21,22 @@ pub struct HudOptions {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub audio_trace: bool,
 }
 
-/// Persistent 1:1 HUD renderer + FMOD event index for the interactive desktop window loop
-/// and offscreen renders. Loads all 46 PNG UI assets, `zomboidMedium.fnt`, and 3,490 FMOD
-/// event paths once on startup.
+/// Persistent 1:1 HUD renderer + FMOD spatial audio dispatcher for the interactive desktop
+/// window loop and offscreen renders. Loads all 46 PNG UI assets, `zomboidMedium.fnt`, and
+/// 3,490 FMOD event paths once on startup.
 pub struct LiveHud {
     ui: UiRenderer,
     pub state: UiState,
-    #[allow(dead_code)]
     pub audio: AudioEngine,
     base_session: GameSession,
     pub enabled: bool,
     pub speed: u8,
     pub paused: bool,
+    pub audio_trace: bool,
+    last_step_pos: Option<(f32, f32)>,
 }
 
 impl LiveHud {
@@ -72,7 +76,63 @@ impl LiveHud {
             enabled: opts.enabled,
             speed: 1,
             paused: false,
+            audio_trace: opts.audio_trace,
+            last_step_pos: None,
         }
+    }
+
+    /// Dispatch a gameplay/UI sound event through the indexed FMOD banks and 2D spatial mixer.
+    pub fn dispatch_sound(
+        &mut self,
+        listener: (f32, f32, i32),
+        event: &str,
+        pos: (f32, f32, i32),
+        volume: f32,
+    ) -> Option<ResolvedSound> {
+        let ev = SoundEventSnapshot {
+            event: event.to_string(),
+            x: pos.0,
+            y: pos.1,
+            z: pos.2,
+            volume,
+        };
+        let resolved = self.audio.process_spatial(listener, &[ev]).into_iter().next();
+        if self.audio_trace {
+            if let Some(r) = &resolved {
+                println!(
+                    "audio-trace: event={} bank_hit={} len_ms={:?} L={:.2} R={:.2} dist={:.1} played={}",
+                    r.event, r.bank_hit, r.length_ms, r.mix.gain_left, r.mix.gain_right, r.mix.distance, self.audio.played_count
+                );
+            }
+        }
+        resolved
+    }
+
+    /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
+    pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
+        let p = &real_player.controller.player;
+        let x = p.base.moving.x;
+        let y = p.base.moving.y;
+        let z = p.base.moving.z.floor() as i32;
+        let step_dist_sq = match self.last_step_pos {
+            Some((lx, ly)) => (x - lx).hypot(y - ly),
+            None => {
+                self.last_step_pos = Some((x, y));
+                return None;
+            }
+        };
+        if step_dist_sq >= 0.75 {
+            self.last_step_pos = Some((x, y));
+            let vol = if p.sprinting {
+                1.0
+            } else if p.sneaking {
+                0.35
+            } else {
+                0.65
+            };
+            return self.dispatch_sound((x, y, z), "Character/Foley/Footsteps", (x, y, z), vol);
+        }
+        None
     }
 
     /// Project real-time `DesktopPlayer`, `GameClock`, and world state onto the HUD `GameSnapshot`.
@@ -186,6 +246,10 @@ impl LiveHud {
         }
         let (action, _cmds) =
             handle_click_with_action(viewport, snap, &mut self.state, x, y, right_button);
+        if action != UiHitAction::None {
+            let listener = (snap.player.x, snap.player.y, snap.player.z);
+            self.dispatch_sound(listener, "UI/Click", listener, 0.8);
+        }
         match action {
             UiHitAction::CycleSpeed => {
                 self.speed = match self.speed {
@@ -257,6 +321,11 @@ pub fn draw_hud_overlay(
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock);
+    if opts.audio_trace {
+        let pos = (snap.player.x, snap.player.y, snap.player.z);
+        hud.dispatch_sound(pos, "Character/Foley/Footsteps", pos, if snap.player.sprinting { 1.0 } else { 0.65 });
+        hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
+    }
     hud.draw(device, queue, view, size, &snap);
     Ok(())
 }
