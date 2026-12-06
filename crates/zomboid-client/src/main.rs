@@ -2504,6 +2504,21 @@ fn main() -> anyhow::Result<()> {
                     anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
                 }
                 player.configure_inventory(save_dir.as_deref(), inv_demo).map_err(anyhow::Error::msg)?;
+                if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
+                    let db = a
+                        .iter()
+                        .position(|s| s == "--save")
+                        .map(|j| std::path::PathBuf::from(&a[j + 1]))
+                        .filter(|p| p.is_file())
+                        .unwrap_or_else(|| dir.join("players.db"));
+                    match i32::try_from(saved.id)
+                        .map_err(|e| e.to_string())
+                        .and_then(|id| player.restore_saved_keys(&scene, dir, &db, id, shot_clock.as_ref()))
+                    {
+                        Ok(n) => println!("save: restored {n} item(s) into original Lua ISInventoryPage"),
+                        Err(e) => log::warn!("saved player inventory restore: {e}"),
+                    }
+                }
                 player.refresh_inventory(&scene, shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
                 player.select_inventory_column(true);
                 player.inventory_ui.open = true;

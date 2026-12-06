@@ -415,7 +415,12 @@ pub fn build_hud_with_assets(
         panel_y += inv_h + 10.0;
     }
     if state.show_health {
-        draw_health_panel(&mut dl, PANEL_X, panel_y, snap, assets);
+        let health_y = if state.show_inventory {
+            panel_y
+        } else {
+            panel_y.max(256.0)
+        };
+        draw_health_panel(&mut dl, PANEL_X, health_y, snap, assets);
     }
 
     if snap.player.dead {
