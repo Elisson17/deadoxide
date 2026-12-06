@@ -81,7 +81,7 @@ public class InventoryProbe {
     }
 
     static boolean modelled(ItemType t) {
-        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER || t == ItemType.CLOTHING || t == ItemType.WEAPON || t == ItemType.WEAPON_PART || t == ItemType.KEY || t == ItemType.ALARM_CLOCK || t == ItemType.ALARM_CLOCK_CLOTHING || t == ItemType.MAP;
+        return t == ItemType.NORMAL || t == ItemType.DRAINABLE || t == ItemType.FOOD || t == ItemType.LITERATURE || t == ItemType.CONTAINER || t == ItemType.CLOTHING || t == ItemType.WEAPON || t == ItemType.WEAPON_PART || t == ItemType.KEY || t == ItemType.ALARM_CLOCK || t == ItemType.ALARM_CLOCK_CLOTHING || t == ItemType.MAP || t == ItemType.KEY_RING || t == ItemType.MOVEABLE;
     }
 
     // why the script is not created in this report, or null
@@ -232,6 +232,8 @@ public class InventoryProbe {
             b.append(" sound=").append(ac.getAlarmSound()).append(" rad=").append(ac.getSoundRadius());
         } else if (it instanceof zombie.inventory.types.MapItem mp) {
             b.append(" mapId=").append(mp.getMapID()).append(" syms=").append(mp.getSymbols().getSymbolCount());
+        } else if (it instanceof zombie.inventory.types.Moveable mv) {
+            b.append(" ws=").append(mv.getWorldSprite()).append(" light=").append(mv.isLight() ? 1 : 0);
         }
         return b.toString();
     }

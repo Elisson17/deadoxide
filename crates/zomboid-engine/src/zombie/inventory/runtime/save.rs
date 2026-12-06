@@ -60,7 +60,11 @@ impl World<'_> {
             }
             Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
             Kind::WindowTool => self.save_stock_hand_weapon(id,w),
-            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::BrokenGlass(v) => {
+                write_string(w, Some(&format!("brokenglass_1_{v}")));
+                w.put(0);
+                Ok(())
+            }
             Kind::Clothing(data) => Self::save_clean_clothing(data,w),
             Kind::HandWeapon(_) => self.save_hand_weapon(id, w),
             Kind::AlarmClock(ac) => {
@@ -75,6 +79,11 @@ impl World<'_> {
             Kind::GeneralClothing(_) => self.save_clothing(id,w),
             Kind::WeaponPart(_) => Ok(()),
             Kind::Map(m) => {
+                m.save(w);
+                Ok(())
+            }
+            Kind::RuntimeKeyRing => Ok(()),
+            Kind::Moveable(m) => {
                 m.save(w);
                 Ok(())
             }
@@ -701,7 +710,18 @@ impl World<'_> {
             }
             Kind::KeyRing{container:None,..}|Kind::Bag{container:None,..}=>Err("inventory container missing inventory".into()),
             Kind::WindowTool => self.load_stock_hand_weapon(id,b,world_version),
-            Kind::BrokenGlass(_) => Err("not ported: live BrokenGlass moveable serialization".into()),
+            Kind::BrokenGlass(_) => {
+                let mut m = super::moveable::MoveableData::default();
+                m.load(b)?;
+                if let Some(v) = m
+                    .world_sprite
+                    .strip_prefix("brokenglass_1_")
+                    .and_then(|s| s.parse::<u8>().ok())
+                {
+                    self.items[id].kind = Kind::BrokenGlass(v);
+                }
+                Ok(())
+            }
             Kind::Clothing(_) => self.load_clean_clothing(id,b,world_version),
             Kind::HandWeapon(_) => self.load_hand_weapon(id, b, world_version),
             Kind::AlarmClock(_) => self.load_alarm_clock(id, b, world_version),
@@ -713,6 +733,13 @@ impl World<'_> {
             Kind::WeaponPart(_) => Ok(()),
             Kind::Map(_) => {
                 if let Kind::Map(m) = &mut self.items[id].kind {
+                    m.load(b)?;
+                }
+                Ok(())
+            }
+            Kind::RuntimeKeyRing => Ok(()),
+            Kind::Moveable(_) => {
+                if let Kind::Moveable(m) = &mut self.items[id].kind {
                     m.load(b)?;
                 }
                 Ok(())

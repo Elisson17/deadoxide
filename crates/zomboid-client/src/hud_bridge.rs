@@ -1,9 +1,16 @@
-//! Bridge between the native desktop client (`DesktopPlayer`, save files) and the 1:1
-//! `zomboid-ui` HUD renderer (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont) + `zomboid-audio`.
+//! Live interactive bridge between the native desktop client (`DesktopPlayer`, `GameClock`,
+//! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
+//! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events).
 use crate::desktop_player::DesktopPlayer;
 use std::path::Path;
 use zomboid_audio::AudioEngine;
-use zomboid_game::GameSession;
+use zomboid_engine::zombie::{
+    characters::stats::CharacterStat,
+    scripting::objects::moodle_type::ALL_MOODLE_TYPES,
+};
+use zomboid_game::{GameSession, GameSnapshot, ItemSnapshot, MoodleSnapshot};
+use zomboid_scene::sim::GameClock;
+use zomboid_ui::input::{handle_click_with_action, UiHitAction};
 use zomboid_ui::{UiRenderer, UiState};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,10 +18,230 @@ pub struct HudOptions {
     pub enabled: bool,
     pub show_inventory: bool,
     pub show_health: bool,
+    pub show_main_menu: bool,
 }
 
-/// Draw the original-asset 1:1 HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont, HP/END)
-/// on top of an already-rendered world frame (`LoadOp::Load`), indexing FMOD banks alongside.
+/// Persistent 1:1 HUD renderer + FMOD event index for the interactive desktop window loop
+/// and offscreen renders. Loads all 46 PNG UI assets, `zomboidMedium.fnt`, and 3,490 FMOD
+/// event paths once on startup.
+pub struct LiveHud {
+    ui: UiRenderer,
+    pub state: UiState,
+    #[allow(dead_code)]
+    pub audio: AudioEngine,
+    base_session: GameSession,
+    pub enabled: bool,
+    pub speed: u8,
+    pub paused: bool,
+}
+
+impl LiveHud {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        root: &Path,
+        save_dir: Option<&Path>,
+        opts: HudOptions,
+    ) -> Self {
+        let base_session = save_dir
+            .and_then(|d| GameSession::from_save(d, root).ok())
+            .unwrap_or_else(|| GameSession::new(0.0, 0.0, 0));
+
+        let mut audio = AudioEngine::default();
+        if let Ok(n) = audio.load_banks(root) {
+            println!("audio: indexed {n} FMOD events");
+        }
+
+        let mut ui = UiRenderer::new(device, format);
+        if let Ok(n) = ui.load_game_assets(device, queue, root) {
+            println!("ui: loaded {n} original PZ UI/BMFont assets");
+        }
+
+        let state = UiState {
+            show_inventory: opts.show_inventory,
+            show_health: opts.show_health,
+            show_main_menu: opts.show_main_menu,
+        };
+
+        Self {
+            ui,
+            state,
+            audio,
+            base_session,
+            enabled: opts.enabled,
+            speed: 1,
+            paused: false,
+        }
+    }
+
+    /// Project real-time `DesktopPlayer`, `GameClock`, and world state onto the HUD `GameSnapshot`.
+    pub fn snapshot_from_desktop(
+        &self,
+        real_player: Option<&DesktopPlayer>,
+        clock: Option<&GameClock>,
+    ) -> GameSnapshot {
+        let mut snap = self.base_session.snapshot();
+        snap.speed = self.speed;
+        snap.paused = self.paused || self.state.show_main_menu;
+
+        if let Some(c) = clock {
+            snap.time.time_of_day = c.time;
+            snap.time.day = i32::from(c.day);
+            snap.time.month = i32::from(c.month);
+            snap.time.year = c.year;
+            snap.time.nights_survived = c.nights_survived;
+        }
+
+        if let Some(dp) = real_player {
+            let p = &dp.controller.player;
+            snap.player.x = p.base.moving.x;
+            snap.player.y = p.base.moving.y;
+            snap.player.z = p.base.moving.z.floor() as i32;
+            snap.player.moving = p.moving || p.player_moving;
+            snap.player.sprinting = p.sprinting;
+            snap.player.sneaking = p.sneaking;
+            snap.player.aiming = p.aiming;
+
+            snap.player.health = p.body_damage.overall_body_health.clamp(0.0, 100.0);
+            snap.player.dead = snap.player.health <= 0.0;
+            snap.player.endurance = p.stats.get(CharacterStat::Endurance).clamp(0.0, 1.0);
+            snap.player.fatigue = p.stats.get(CharacterStat::Fatigue).clamp(0.0, 1.0);
+            snap.player.hunger = p.stats.get(CharacterStat::Hunger).clamp(0.0, 1.0);
+            snap.player.thirst = p.stats.get(CharacterStat::Thirst).clamp(0.0, 1.0);
+            snap.player.panic = p.stats.get(CharacterStat::Panic).clamp(0.0, 100.0);
+            snap.player.stress = p.stats.get(CharacterStat::Stress).clamp(0.0, 1.0);
+            if let Some(temp) = p
+                .body_damage
+                .thermoregulator
+                .as_ref()
+                .map(|t| t.get_core_temperature())
+            {
+                if temp > 20.0 && temp < 50.0 {
+                    snap.player.body_temp_c = temp;
+                }
+            }
+
+            // Live moodles from `LocalPlayer.moodles`.
+            let mut live_moodles = Vec::new();
+            for mt in ALL_MOODLE_TYPES {
+                let lvl = p.moodles.get_moodle_level(mt);
+                if lvl > 0 {
+                    live_moodles.push(MoodleSnapshot {
+                        id: mt.translation_name().to_string(),
+                        level: lvl,
+                    });
+                }
+            }
+            if !live_moodles.is_empty() || snap.player.moodles.is_empty() {
+                snap.player.moodles = live_moodles;
+            }
+
+            // Live inventory items when `LocalPlayer.inventory` has populated runtime items;
+            // otherwise preserve the saved `players.db` inventory loaded by `base_session`.
+            let live_items = p.inventory.items();
+            if !live_items.is_empty() {
+                let primary_id = p.inventory.equipment().primary();
+                let mut items = Vec::with_capacity(live_items.len());
+                for (idx, it) in live_items.iter().enumerate() {
+                    let is_primary = primary_id == Some(idx);
+                    if is_primary {
+                        snap.player.equipped_primary = Some(it.name.clone());
+                    }
+                    items.push(ItemSnapshot {
+                        id: it.id,
+                        full_type: it.full_type.clone(),
+                        name: it.name.clone(),
+                        category: it.category().to_string(),
+                        weight: it.actual_weight,
+                        condition: it.condition,
+                        condition_max: it.condition_max.max(1),
+                        count: it.count.max(1),
+                        equipped: is_primary,
+                    });
+                }
+                if let Ok(w) = p.inventory.current_carry_weight() {
+                    snap.player.inventory.weight = w;
+                }
+                snap.player.inventory.capacity = f32::from(p.max_weight as i16).max(8.0);
+                snap.player.inventory.items = items;
+            }
+        }
+
+        snap
+    }
+
+    /// Handle a pointer click against the active 1:1 HUD. Returns the hit action so the
+    /// window loop knows whether the click was consumed by the HUD.
+    pub fn handle_click(
+        &mut self,
+        viewport: (u32, u32),
+        snap: &GameSnapshot,
+        x: f32,
+        y: f32,
+        right_button: bool,
+    ) -> UiHitAction {
+        if !self.enabled {
+            return UiHitAction::None;
+        }
+        let (action, _cmds) =
+            handle_click_with_action(viewport, snap, &mut self.state, x, y, right_button);
+        match action {
+            UiHitAction::CycleSpeed => {
+                self.speed = match self.speed {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 0,
+                };
+                self.paused = self.speed == 0;
+            }
+            UiHitAction::MenuResume => {
+                self.state.show_main_menu = false;
+                self.paused = false;
+            }
+            _ => {}
+        }
+        action
+    }
+
+    /// Draw the 1:1 HUD overlay on top of an already-rendered world frame (`LoadOp::Load`).
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        snap: &GameSnapshot,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("zomboid_ui_hud_overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.ui.draw(device, queue, &mut pass, size, snap, &self.state);
+        }
+        queue.submit([enc.finish()]);
+    }
+}
+
+/// Convenience one-shot overlay helper for offscreen screenshots.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_hud_overlay(
     device: &wgpu::Device,
@@ -26,53 +253,10 @@ pub fn draw_hud_overlay(
     save_dir: Option<&Path>,
     opts: HudOptions,
     real_player: Option<&DesktopPlayer>,
+    clock: Option<&GameClock>,
 ) -> anyhow::Result<()> {
-    let mut session = save_dir
-        .and_then(|d| GameSession::from_save(d, root).ok())
-        .unwrap_or_else(|| GameSession::new(0.0, 0.0, 0));
-    if let Some(dp) = real_player {
-        let p = &dp.controller.player;
-        session.player_x = p.base.moving.x;
-        session.player_y = p.base.moving.y;
-        session.player_z = p.base.moving.z.floor() as i32;
-    }
-    let snap = session.snapshot();
-
-    let mut audio = AudioEngine::default();
-    if let Ok(n) = audio.load_banks(root) {
-        println!("audio: indexed {n} FMOD events");
-    }
-
-    let mut ui = UiRenderer::new(device, format);
-    if let Ok(n) = ui.load_game_assets(device, queue, root) {
-        println!("ui: loaded {n} original PZ UI/BMFont assets");
-    }
-    let state = UiState {
-        show_inventory: opts.show_inventory,
-        show_health: opts.show_health,
-        show_main_menu: false,
-    };
-
-    let mut enc = device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("zomboid_ui_hud_overlay"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        ui.draw(device, queue, &mut pass, size, &snap, &state);
-    }
-    queue.submit([enc.finish()]);
+    let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
+    let snap = hud.snapshot_from_desktop(real_player, clock);
+    hud.draw(device, queue, view, size, &snap);
     Ok(())
 }

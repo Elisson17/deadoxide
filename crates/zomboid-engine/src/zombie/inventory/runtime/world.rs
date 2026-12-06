@@ -101,6 +101,11 @@ pub struct Scripts<'a> {
     clothing: Vec<Option<ClothingItem>>,
     /// `ClothingDecals.instance` (`None`: the original's null)
     pub decals: Option<ClothingDecals>,
+    /// `IsoSpriteManager.instance` + `TilePropertyAliasMap` (loaded in `new_with_clothing` for `Moveable.ReadFromWorldSprite`).
+    pub sprites: Option<(
+        crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+        crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    )>,
 }
 
 impl<'a> Scripts<'a> {
@@ -128,6 +133,7 @@ impl<'a> Scripts<'a> {
         let mut s = Self::without_clothing(manager);
         s.clothing = clothing;
         s.decals = ClothingDecals::init(root);
+        s.sprites = crate::zombie::iso::iso_world::IsoWorld::load_tile_sprites(root, manager).ok();
         Ok(s)
     }
 
@@ -158,6 +164,7 @@ impl<'a> Scripts<'a> {
             registry_types,
             clothing: Vec::new(),
             decals: None,
+            sprites: None,
         }
     }
 
@@ -321,7 +328,7 @@ impl<'a> World<'a> {
         let clothing_asset = if class == ItemType::Clothing && super::item::is_clean_clothing(&script.full_name()) {
             Some(self.clean_clothing_asset(script)?)
         } else { None };
-        let mut item = LiveItem::instance_with_rng(si, script, class, &mut self.rand,self.game_time.get_world_age_hours() as f32)?;
+        let mut item = LiveItem::instance_with_rng(si, script, class, Some(self.scripts), &mut self.rand,self.game_time.get_world_age_hours() as f32)?;
         if item.firearm.is_some() {
             crate::zombie::characters::player_firearm::validate_family(self,&item)?;
         }

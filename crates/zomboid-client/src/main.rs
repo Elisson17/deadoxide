@@ -734,6 +734,7 @@ fn screenshot(
             save_dir,
             hud,
             real_player.as_deref(),
+            None,
         )?;
     }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
@@ -854,6 +855,7 @@ struct Live {
     inventory_panel: Option<inventory_panel::InventoryPanel>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    live_hud: Option<hud_bridge::LiveHud>,
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
@@ -1060,6 +1062,8 @@ fn stream_benchmark(root:&std::path::Path,scene:&mut Scene,worker:&mut AsyncWorl
 
 struct App {
     root: std::path::PathBuf,
+    save_dir: Option<std::path::PathBuf>,
+    hud_opts: hud_bridge::HudOptions,
     scene: Scene,
     async_stream: Option<AsyncWorldStreamer>,
     native_export:Option<std::path::PathBuf>,
@@ -1253,6 +1257,18 @@ impl ApplicationHandler for App {
                 Err(e)=>{log::error!("GPU profile: {e}");el.exit();return;}
             }
         }
+        let live_hud = if self.hud_opts.enabled {
+            Some(hud_bridge::LiveHud::new(
+                &gfx.device,
+                &gfx.queue,
+                format,
+                &self.root,
+                self.save_dir.as_deref(),
+                self.hud_opts,
+            ))
+        } else {
+            None
+        };
         self.live = Some(Live {
             window,
             surface,
@@ -1263,6 +1279,7 @@ impl ApplicationHandler for App {
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
+            live_hud,
             cursor: [0.0; 2],
             world_aim_button: false,
             world_attack: WorldAttackInput::default(),
@@ -1343,6 +1360,20 @@ impl ApplicationHandler for App {
                             }
                             // Movement closes a world menu before normal keyboard handling.
                             if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                        }
+                        if !event.repeat {
+                            if let Some(hud) = &mut l.live_hud {
+                                if k == KeyCode::KeyH {
+                                    hud.state.show_health = !hud.state.show_health;
+                                    return;
+                                }
+                                let inv_open = self.real_player.as_ref().is_some_and(|p| p.inventory_ui.open);
+                                if k == KeyCode::Escape && !inv_open {
+                                    hud.state.show_main_menu = !hud.state.show_main_menu;
+                                    hud.paused = hud.state.show_main_menu;
+                                    return;
+                                }
+                            }
                         }
                         if let Some(p) = self.real_player.as_mut() {
                             if k == KeyCode::KeyI && !event.repeat {
@@ -1477,6 +1508,31 @@ impl ApplicationHandler for App {
                 if button==MouseButton::Left && state==ElementState::Released {l.world_attack.release();}
                 if button == MouseButton::Right {
                     l.world_aim_button = false;
+                }
+                if state == ElementState::Pressed
+                    && matches!(button, MouseButton::Left | MouseButton::Right)
+                {
+                    if let Some(hud) = &mut l.live_hud {
+                        let size = (l.config.width, l.config.height);
+                        let snap = hud.snapshot_from_desktop(
+                            self.real_player.as_ref(),
+                            self.world.clock.as_ref(),
+                        );
+                        let action = hud.handle_click(
+                            size,
+                            &snap,
+                            l.cursor[0] as f32,
+                            l.cursor[1] as f32,
+                            button == MouseButton::Right,
+                        );
+                        if action == zomboid_ui::input::UiHitAction::MenuQuit {
+                            el.exit();
+                            return;
+                        }
+                        if action != zomboid_ui::input::UiHitAction::None {
+                            return;
+                        }
+                    }
                 }
                 if let (Some(p),Some(ui))=(&mut self.real_player,&mut l.lua_inventory) {
                     if ui.window_menu_open() {
@@ -2081,6 +2137,13 @@ impl ApplicationHandler for App {
                         if let Some(ui) = &l.lua_inventory {
                             l.window.set_cursor_visible(ui.display_cursor());
                         }
+                        if let Some(hud) = &mut l.live_hud {
+                            let snap = hud.snapshot_from_desktop(
+                                self.real_player.as_ref(),
+                                self.world.clock.as_ref(),
+                            );
+                            hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
+                        }
                         profile.ui=frame_profile::ms(ui_start);
                         let present_start=std::time::Instant::now();
                         l.gfx.queue.present(f);
@@ -2393,7 +2456,16 @@ fn main() -> anyhow::Result<()> {
             enabled: a.iter().any(|s| s == "--hud"),
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
+            show_main_menu: a.iter().any(|s| s == "--ui-menu"),
         };
+        if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
+            let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            if let Some(p) = real_player.as_mut() {
+                for _ in 0..ticks {
+                    let _ = p.tick(&scene, [false, true, false, true], true, true, None, |_, _| {});
+                }
+            }
+        }
         return screenshot(
             &root,
             save_dir.as_deref(),
@@ -3586,8 +3658,16 @@ fn main() -> anyhow::Result<()> {
         .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--memory-profile-output requires a path"))
             .and_then(|p|Ok(resource_profile::ResourceProfiler::new(std::path::Path::new(p))?))).transpose()?;
     el.set_control_flow(ControlFlow::Poll);
+    let hud_opts = hud_bridge::HudOptions {
+        enabled: a.iter().any(|s| s == "--hud"),
+        show_inventory: a.iter().any(|s| s == "--ui-inv"),
+        show_health: a.iter().any(|s| s == "--ui-health"),
+        show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+    };
     let mut app=App {
         root,
+        save_dir,
+        hud_opts,
         scene,
         async_stream,
         native_export,

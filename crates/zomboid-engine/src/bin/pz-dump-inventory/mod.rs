@@ -697,6 +697,15 @@ impl<'a> Scenario<'a> {
                     mp.symbols.symbols.len()
                 );
             }
+            Kind::RuntimeKeyRing => {}
+            Kind::Moveable(mv) => {
+                let _ = write!(
+                    b,
+                    " ws={} light={}",
+                    mv.world_sprite,
+                    if mv.is_light { 1 } else { 0 }
+                );
+            }
             Kind::AlarmClockClothing(c, ac) => {
                 let _ = write!(
                     b,
@@ -1711,6 +1720,8 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::AlarmClock
             | ItemType::AlarmClockClothing
             | ItemType::Map
+            | ItemType::KeyRing
+            | ItemType::Moveable
     )
 }
 

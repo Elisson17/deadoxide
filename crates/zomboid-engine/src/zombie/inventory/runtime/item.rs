@@ -4,6 +4,7 @@ use super::alarm_clock::AlarmClockData;
 use super::clothing::{parse_blood_location, ClothingData as GeneralClothingData};
 use super::hand_weapon::{HandWeaponData, WeaponPartData};
 use super::map_item::MapItemData;
+use super::moveable::MoveableData;
 use super::visual::Visual;
 use crate::java::Random;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
@@ -267,6 +268,10 @@ pub enum Kind {
     AlarmClock(AlarmClockData),
     AlarmClockClothing(Box<GeneralClothingData>, AlarmClockData),
     Map(Box<MapItemData>),
+    /// zombie.inventory.types.KeyRing (`ItemType.KEY_RING`).
+    RuntimeKeyRing,
+    /// zombie.inventory.types.Moveable (`ItemType.MOVEABLE`).
+    Moveable(Box<MoveableData>),
 }
 
 /// zombie.inventory.types.HandWeapon: external magazine and chamber state.
@@ -453,13 +458,14 @@ impl LiveItem {
     /// class (and a script with a component, `OnCreate` or an ammo type) is `Err("not ported: ...")`.
     /// Script defaults for callers that do not admit live items.
     pub fn instance(script:usize,item:&Item,item_type:ItemType)->Result<LiveItem,String>{
-        Self::instance_with_rng(script,item,item_type,&mut RandAbstract::new(Random::new(0)),0.0)
+        Self::instance_with_rng(script,item,item_type,None,&mut RandAbstract::new(Random::new(0)),0.0)
     }
 
     pub fn instance_with_rng(
         script: usize,
         item: &Item,
         item_type: ItemType,
+        scripts: Option<&super::world::Scripts<'_>>,
         rand: &mut RandAbstract<Random>,
         world_age_hours: f32,
     ) -> Result<LiveItem, String> {
@@ -485,8 +491,9 @@ impl LiveItem {
                 | ItemType::AlarmClock
                 | ItemType::AlarmClockClothing
                 | ItemType::Map
-        ) && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
-                && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
+                | ItemType::KeyRing
+                | ItemType::Moveable
+        ) {
             return Err(unported(format!("item class {item_type:?}")));
         }
         let display = match item.get("displayName") {
@@ -502,7 +509,13 @@ impl LiveItem {
                 ItemType::Container if is_key_ring_script(item) => Kind::KeyRing {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100),can_be_equipped:script_complex(item,"canbeequipped").map(|v|crate::java::trim(v).to_string())},
                 ItemType::Container => Kind::Bag {container:None,weight_reduction:script_int(item,"weightReduction").clamp(0,100),can_be_equipped:script_complex(item,"canbeequipped").map(|v|crate::java::trim(v).to_string())},
                 ItemType::Weapon => Kind::WindowTool,
-                ItemType::Moveable => Kind::BrokenGlass(0),
+                ItemType::Moveable
+                    if item.full_name() == "Base.BrokenGlass"
+                        && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0") =>
+                {
+                    Kind::BrokenGlass(0)
+                }
+                ItemType::KeyRing => Kind::RuntimeKeyRing,
                 _ => Kind::Combo,
             },
             fluid: None,
@@ -589,6 +602,7 @@ impl LiveItem {
             world_scale: 1.0,
             visual: None,
         };
+        let mut moveable_weight_override: Option<f32> = None;
         match item_type {
             ItemType::Food => {
                 // the Food constructor, then the class branch of Item.InstanceItem
@@ -783,12 +797,88 @@ impl LiveItem {
                     symbols: Default::default(),
                 }));
             }
+            ItemType::KeyRing => {
+                it.kind = Kind::RuntimeKeyRing;
+            }
+            ItemType::Moveable
+                if !(item.full_name() == "Base.BrokenGlass"
+                    && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) =>
+            {
+                let mut mv = MoveableData::default();
+                if let Some(ws) = text(item, "worldObjectSprite") {
+                    if let Some((sprites, alias)) = scripts.and_then(|s| s.sprites.as_ref()) {
+                        if let Some(&sref) = sprites.named_map.get(&ws) {
+                            let spr = sprites.sprite(sref);
+                            let props = &spr.properties;
+                            if props.has_str(alias, "IsMoveAble") {
+                                mv.world_sprite = ws;
+                                if let Some(ci) = props.get(alias, "CustomItem") {
+                                    mv.custom_item = Some(ci.to_string());
+                                    if let Some(sc) = scripts {
+                                        if let Some(si) = sc.find_item(ci) {
+                                            let (cw, _) = script_weight_capacity(&sc.manager.items[si]);
+                                            moveable_weight_override = Some(cw);
+                                        }
+                                    }
+                                } else {
+                                    mv.is_light = props.has_str(alias, "lightR");
+                                    let pw = props
+                                        .get(alias, "PickUpWeight")
+                                        .and_then(crate::java::parse_float)
+                                        .map_or(1.0f32, |v| v / 10.0f32);
+                                    moveable_weight_override = Some(pw);
+                                    it.custom_weight = true;
+                                    let custom_name = if let Some(cn) = props.get(alias, "CustomName") {
+                                        if let Some(gn) = props.get(alias, "GroupName") {
+                                            format!("{gn} {cn}")
+                                        } else {
+                                            cn.to_string()
+                                        }
+                                    } else {
+                                        "Moveable Object".to_string()
+                                    };
+                                    it.name = custom_name;
+                                    if let Some(gref) = spr.sprite_grid {
+                                        let grid = sprites.grid(gref);
+                                        let id = grid.get_sprite_index(sref).unwrap_or(0);
+                                        let max = grid.get_sprite_count();
+                                        if !props.has_str(alias, "ForceSingleItem") {
+                                            it.name = format!("{} ({}/{})", it.name, id + 1, max);
+                                        } else {
+                                            it.name = format!("{} (1/1)", it.name);
+                                        }
+                                        let r = rand.next_float(0.7, 1.0);
+                                        let g = rand.next_float(0.7, 1.0);
+                                        let b = rand.next_float(0.7, 1.0);
+                                        it.col = [r, g, b, 1.0];
+                                        it.color_red = r;
+                                        it.color_green = g;
+                                        it.color_blue = b;
+                                        it.mod_data.get_or_insert_with(KahluaTable::default).rawset(
+                                            LuaValue::String("Flatpack".to_string()),
+                                            LuaValue::String("true".to_string()),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // `Item.InstanceItem` sets `this.actualWeight = moveable.getActualWeight();`
+                // `getActualWeight()` returns 0.0 when `name == fullType` (e.g. `Base.Moveable`),
+                // otherwise `Moveable`'s default `actualWeight = 1.0`.
+                if moveable_weight_override.is_none() {
+                    moveable_weight_override = Some(if it.name == it.full_type { 0.0 } else { 1.0 });
+                }
+                it.kind = Kind::Moveable(Box::new(mv));
+            }
             _ => {}
         }
         // the setters after the class branch
         it.condition_max = script_int(item, "conditionMax");
         it.set_condition_no_sound(it.condition_max);
         let (aw, _) = script_weight_capacity(item);
+        let aw = moveable_weight_override.unwrap_or(aw);
         it.set_actual_weight(aw);
         it.set_weight(aw);
         it.boredom_change = script_float(item, "boredomChange");
@@ -1030,6 +1120,7 @@ impl LiveItem {
             Kind::HandWeapon(_) => "Weapon",
             Kind::WeaponPart(_) => "WeaponPart",
             Kind::AlarmClock(_) | Kind::AlarmClockClothing(_, _) => "AlarmClock",
+            Kind::RuntimeKeyRing => "Key Ring",
             _ => "Item",
         }
     }
@@ -1041,7 +1132,7 @@ impl LiveItem {
             Kind::Key{..} => "Key",
             Kind::KeyRing{..}|Kind::Bag{..} => "InventoryContainer",
             Kind::WindowTool => "HandWeapon",
-            Kind::BrokenGlass(_) => "Moveable",
+            Kind::BrokenGlass(_) | Kind::Moveable(_) => "Moveable",
             Kind::Drainable(_) => "DrainableComboItem",
             Kind::Food(_) => "Food",
             Kind::Literature(_) => "Literature",
@@ -1052,6 +1143,7 @@ impl LiveItem {
             Kind::AlarmClock(_) => "AlarmClock",
             Kind::AlarmClockClothing(_, _) => "AlarmClockClothing",
             Kind::Map(_) => "MapItem",
+            Kind::RuntimeKeyRing => "KeyRing",
         }
     }
 

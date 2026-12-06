@@ -1003,6 +1003,38 @@ impl IsoWorld {
             (-250, -250, 250, 250), rand)
     }
 
+    /// Load only the tile definitions (`IsoSpriteManager` + `TilePropertyAliasMap`) without building a meta grid.
+    pub fn load_tile_sprites(
+        root: &std::path::Path,
+        scripts: &crate::zombie::scripting::script_manager::ScriptManager,
+    ) -> Result<(IsoSpriteManager, TilePropertyAliasMap), String> {
+        let media = root.join("media");
+        let mut files = Vec::new();
+        for (f, n) in VANILLA_TILE_DEFINITION_FILES {
+            let p = media.join(f);
+            files.push((
+                f,
+                n,
+                crate::vfs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?,
+            ));
+        }
+        let mut tile_definitions = TileDefinitions::default();
+        let mut alias = TilePropertyAliasMap::default();
+        let mut sprites = IsoSpriteManager::new();
+        for (f, n, data) in &files {
+            let _ = tile_definitions.load_tile_definitions_property_strings(data, f, *n);
+        }
+        tile_definitions.set_custom_property_values()?;
+        let entity_names: Vec<String> = scripts.entities.iter().map(|e| e.name.clone()).collect();
+        tile_definitions.generate_tile_property_lookup_tables(&mut alias, &entity_names);
+        for (f, n, data) in &files {
+            let _ = load_tile_definitions(&mut sprites, &alias, data, f, *n);
+        }
+        register_fake_jumbo_tree(&mut sprites, &alias, 7);
+        sprites.add_sprite("media/ui/missing-tile.png");
+        Ok((sprites, alias))
+    }
+
     /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams.
     pub fn init_with_worldgen_bounds<R: crate::java::JavaRandom>(
         root: &std::path::Path,
