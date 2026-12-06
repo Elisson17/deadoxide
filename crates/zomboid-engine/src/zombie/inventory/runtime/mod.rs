@@ -15,6 +15,7 @@ pub mod food;
 pub mod hand_weapon;
 pub mod item;
 pub mod key;
+pub mod map_item;
 pub mod save;
 pub mod update;
 pub mod visual;

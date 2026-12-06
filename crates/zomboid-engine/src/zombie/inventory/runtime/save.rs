@@ -74,6 +74,10 @@ impl World<'_> {
             }
             Kind::GeneralClothing(_) => self.save_clothing(id,w),
             Kind::WeaponPart(_) => Ok(()),
+            Kind::Map(m) => {
+                m.save(w);
+                Ok(())
+            }
         }
     }
 
@@ -707,6 +711,12 @@ impl World<'_> {
             }
             Kind::GeneralClothing(_) => self.load_clothing(id,b),
             Kind::WeaponPart(_) => Ok(()),
+            Kind::Map(_) => {
+                if let Kind::Map(m) = &mut self.items[id].kind {
+                    m.load(b)?;
+                }
+                Ok(())
+            }
         }
     }
 

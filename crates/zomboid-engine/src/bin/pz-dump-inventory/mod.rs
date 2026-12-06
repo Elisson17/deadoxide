@@ -689,6 +689,14 @@ impl<'a> Scenario<'a> {
                     c.patches.as_ref().map_or(0, Vec::len)
                 );
             }
+            Kind::Map(mp) => {
+                let _ = write!(
+                    b,
+                    " mapId={} syms={}",
+                    mp.map_id.as_deref().unwrap_or("null"),
+                    mp.symbols.symbols.len()
+                );
+            }
             Kind::AlarmClockClothing(c, ac) => {
                 let _ = write!(
                     b,
@@ -1702,6 +1710,7 @@ fn modelled(t: ItemType) -> bool {
             | ItemType::Key
             | ItemType::AlarmClock
             | ItemType::AlarmClockClothing
+            | ItemType::Map
     )
 }
 

@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 600 of 3432 classes touched, 2314 of 46318 method names cited (5.0%), 965313 decompiled lines.**
+**Total: 600 of 3432 classes touched, 2317 of 46318 method names cited (5.0%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -15,12 +15,12 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
 | zombie.scripting | 205 | 37 | 2713 | 177 (6.5%) | 52509 |
 | zombie.entity | 156 | 13 | 2517 | 18 (0.7%) | 36294 |
-| zombie.inventory | 40 | 19 | 2100 | 42 (2.0%) | 28391 |
+| zombie.inventory | 40 | 19 | 2100 | 43 (2.0%) | 28391 |
 | zombie.vehicles | 42 | 13 | 1411 | 14 (1.0%) | 28275 |
 | zombie | 60 | 15 | 1192 | 120 (10.1%) | 22185 |
 | zombie.randomizedWorld | 149 | 1 | 783 | 0 (0.0%) | 19518 |
 | zombie.pathfind | 90 | 30 | 823 | 136 (16.5%) | 18680 |
-| zombie.worldMap | 85 | 7 | 1328 | 5 (0.4%) | 18604 |
+| zombie.worldMap | 85 | 7 | 1328 | 7 (0.5%) | 18604 |
 | zombie.ui | 52 | 7 | 1026 | 53 (5.2%) | 16932 |
 | zombie.Lua | 8 | 4 | 875 | 19 (2.2%) | 14841 |
 | zombie.ai | 99 | 26 | 875 | 54 (6.2%) | 14312 |
@@ -391,7 +391,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.inventory.types.InventoryContainer | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.Key | 4 / 14 | crates/zomboid-engine/src/zombie/inventory/runtime/key.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/lua/inventory_ui.rs |
 | zombie.inventory.types.Literature | 2 / 47 | crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/inventory/runtime/save.rs, crates/zomboid-engine/src/zombie/inventory/types/literature.rs |
-| zombie.inventory.types.MapItem | 2 / 15 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.inventory.types.MapItem | 3 / 15 | crates/zomboid-engine/src/zombie/inventory/runtime/map_item.rs, crates/zomboid-engine/src/zombie/inventory/types/mod.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 | zombie.inventory.types.Moveable | 1 / 32 | crates/zomboid-engine/src/zombie/inventory/types/moveable.rs |
 | zombie.inventory.types.Radio | 1 / 28 | crates/zomboid-engine/src/zombie/inventory/types/mod.rs |
 | zombie.inventory.types.WeaponPart | 0 / 51 | crates/zomboid-engine/src/zombie/inventory/runtime/hand_weapon.rs |
@@ -671,8 +671,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.worldMap.WorldMapVisited | 0 / 50 | crates/zomboid-engine/src/zombie/world_map/world_map_visited.rs |
 | zombie.worldMap.symbols.MapSymbolDefinitions | 2 / 11 | crates/zomboid-engine/src/zombie/world_map/symbols/map_symbol_definitions.rs |
 | zombie.worldMap.symbols.SymbolSaveData | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapBaseSymbol | 1 / 45 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapSymbols | 1 / 23 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapBaseSymbol | 2 / 45 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapSymbols | 2 / 23 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 | zombie.worldMap.symbols.WorldMapTextSymbol | 0 / 23 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 | zombie.worldMap.symbols.WorldMapTextureSymbol | 0 / 12 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 

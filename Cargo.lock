@@ -7785,10 +7785,13 @@ dependencies = [
  "tempfile",
  "wgpu",
  "winit",
+ "zomboid-audio",
  "zomboid-content",
  "zomboid-engine",
+ "zomboid-game",
  "zomboid-lua",
  "zomboid-scene",
+ "zomboid-ui",
 ]
 
 [[package]]

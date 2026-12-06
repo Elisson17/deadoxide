@@ -29,6 +29,7 @@ mod gpu_pages;
 mod fbo_trace;
 mod texture_upload;
 mod frame_profile;
+mod hud_bridge;
 mod gpu_profile;
 mod resource_profile;
 mod byte_cache;
@@ -663,14 +664,17 @@ fn init_device(
 }
 
 /// Offscreen render + readback to PNG (same draw path as the window).
+#[allow(clippy::too_many_arguments)]
 fn screenshot(
     root: &std::path::Path,
+    save_dir: Option<&std::path::Path>,
     scene: &Scene,
     cam: Camera,
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
-    real_player: Option<&mut DesktopPlayer>,
+    mut real_player: Option<&mut DesktopPlayer>,
     diagnostic_inventory: bool,
+    hud: hud_bridge::HudOptions,
     extra: Vec<Instance>,
     out: &str,
     fbo:bool,
@@ -696,7 +700,7 @@ fn screenshot(
     });
     let view = tex.create_view(&Default::default());
     let mut mk: Vec<Instance> = extra;
-    if let Some(p) = real_player {
+    if let Some(p) = real_player.as_deref_mut() {
         let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
         let mut zombie_renderers=if p.live_zombie_actors().next().is_some(){Some(p.zombie_renderers(root).map_err(anyhow::Error::msg)?)}else{None};
         if let Some(z)=zombie_renderers.as_mut(){
@@ -718,6 +722,19 @@ fn screenshot(
     } else {
         mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
         gfx.draw(&view, size, cam, &mk);
+    }
+    if hud.enabled {
+        hud_bridge::draw_hud_overlay(
+            &gfx.device,
+            &gfx.queue,
+            &view,
+            format,
+            size,
+            root,
+            save_dir,
+            hud,
+            real_player.as_deref(),
+        )?;
     }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
     let buf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2372,14 +2389,21 @@ fn main() -> anyhow::Result<()> {
             }
             Some(player)
         } else { None };
+        let hud = hud_bridge::HudOptions {
+            enabled: a.iter().any(|s| s == "--hud"),
+            show_inventory: a.iter().any(|s| s == "--ui-inv"),
+            show_health: a.iter().any(|s| s == "--ui-health"),
+        };
         return screenshot(
             &root,
+            save_dir.as_deref(),
             &scene,
             cam,
             (f(5, 1280.0) as u32, f(6, 720.0) as u32),
             pl,
             real_player.as_mut(),
             a.iter().any(|s| s == "--diagnostic-inventory"),
+            hud,
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
             !a.iter().any(|s|s=="--direct-depth"),
@@ -3129,7 +3153,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(after<weight,"equipped weight did not decrease");
         println!("EQUIPMENT PRIMARY OK {weight} -> {after}");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,&scene,cam,(1280,720),None,Some(&mut p),false,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT HAMMER RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Equip in Both Hands")?;
@@ -3137,7 +3161,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(crowbar.handle)&&p.controller.player.inventory.equipment().secondary()==Some(crowbar.handle),"both hands mismatch");
         println!("EQUIPMENT BOTH HANDS OK");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,&scene,cam,(1280,720),None,Some(&mut p),false,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT CROWBAR RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Unequip")?;

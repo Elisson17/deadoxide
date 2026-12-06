@@ -62,6 +62,7 @@ impl World<'_> {
             Kind::GeneralClothing(_) => Err(unported("Clothing.update")),
             Kind::HandWeapon(_) => Err(unported("HandWeapon.update")),
             Kind::WeaponPart(_) => Err(unported("WeaponPart.update")),
+            Kind::Map(_) => self.base_update(id),
         }
     }
 

@@ -3,6 +3,7 @@
 use super::alarm_clock::AlarmClockData;
 use super::clothing::{parse_blood_location, ClothingData as GeneralClothingData};
 use super::hand_weapon::{HandWeaponData, WeaponPartData};
+use super::map_item::MapItemData;
 use super::visual::Visual;
 use crate::java::Random;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
@@ -265,6 +266,7 @@ pub enum Kind {
     WeaponPart(WeaponPartData),
     AlarmClock(AlarmClockData),
     AlarmClockClothing(Box<GeneralClothingData>, AlarmClockData),
+    Map(Box<MapItemData>),
 }
 
 /// zombie.inventory.types.HandWeapon: external magazine and chamber state.
@@ -482,6 +484,7 @@ impl LiveItem {
                 | ItemType::Key
                 | ItemType::AlarmClock
                 | ItemType::AlarmClockClothing
+                | ItemType::Map
         ) && !(item_type == ItemType::Moveable && item.full_name() == "Base.BrokenGlass"
                 && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) {
             return Err(unported(format!("item class {item_type:?}")));
@@ -770,6 +773,16 @@ impl LiveItem {
                 );
                 it.kind = Kind::AlarmClockClothing(clothing, ac);
             }
+            ItemType::Map => {
+                // `Item.InstanceItem` for `ItemType.MAP`: `map` script field, or `MapDefinitions.pickRandom()` -> `"Default"` when empty
+                let map_id = text(item, "map")
+                    .filter(|s| !crate::zombie::util::string_utils::is_null_or_whitespace(Some(s)))
+                    .or_else(|| Some("Default".to_string()));
+                it.kind = Kind::Map(Box::new(MapItemData {
+                    map_id,
+                    symbols: Default::default(),
+                }));
+            }
             _ => {}
         }
         // the setters after the class branch
@@ -1038,6 +1051,7 @@ impl LiveItem {
             Kind::WeaponPart(_) => "WeaponPart",
             Kind::AlarmClock(_) => "AlarmClock",
             Kind::AlarmClockClothing(_, _) => "AlarmClockClothing",
+            Kind::Map(_) => "MapItem",
         }
     }
 
