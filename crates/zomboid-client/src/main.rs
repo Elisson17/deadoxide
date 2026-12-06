@@ -2513,7 +2513,15 @@ fn main() -> anyhow::Result<()> {
                         .unwrap_or_else(|| dir.join("players.db"));
                     match i32::try_from(saved.id)
                         .map_err(|e| e.to_string())
-                        .and_then(|id| player.restore_saved_keys(&scene, dir, &db, id, shot_clock.as_ref()))
+                        .and_then(|id| {
+                            player.restore_saved_full_inventory_readonly(
+                                &scene,
+                                dir,
+                                &db,
+                                id,
+                                shot_clock.as_ref(),
+                            )
+                        })
                     {
                         Ok(n) => println!("save: restored {n} item(s) into original Lua ISInventoryPage"),
                         Err(e) => log::warn!("saved player inventory restore: {e}"),

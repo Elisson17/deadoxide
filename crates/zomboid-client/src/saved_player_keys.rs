@@ -571,6 +571,109 @@ pub fn import_saved_player_inventory(w:&mut World<'_>,root:ContainerId,player:&P
     import_selected(w,root,player,&bytes,true)
 }
 
+/// Read-only full E67 inventory restore (`World::container_load`) for display/session play.
+/// Loads all E67-supported item classes (`GeneralClothing`, `Normal`, `KeyRing`, `Key`, `Food`,
+/// `Literature`, `Drainable`, `HandWeapon`, `AlarmClock`, `MapItem`, `Moveable`, etc.) without
+/// enabling transactional native export on the player record.
+pub fn import_saved_player_readonly_e67(
+    w: &mut World<'_>,
+    root: ContainerId,
+    player: &PlayerData,
+) -> Result<usize, String> {
+    if player.is_dead {
+        return Err("cannot restore inventory of dead player".into());
+    }
+    if root >= w.containers.len() {
+        return Err("missing player inventory root".into());
+    }
+    let (_, original) = inventory_section(w, player, true)?;
+    let (head, groups, tail) = raw_groups(&original)?;
+    let mut stage = World::new(
+        w.scripts,
+        w.sandbox.clone(),
+        f64::from(w.equipped_multiplier),
+        0,
+    );
+    stage.rand = RandAbstract::new(w.rand.rand.clone());
+    stage.game_time = w.game_time.clone();
+    let src = stage.new_container("none", 50);
+    // Probe each compressed group independently so one unported script hook (e.g. Base.IDcard OnCreate)
+    // does not drop all other E67-supported items, then load all accepted groups in one container_load.
+    let mut accepted: Vec<&[u8]> = Vec::new();
+    for (group_bytes, _) in groups {
+        let mut single = ByteBufferWriter::new();
+        single.put_bytes(head);
+        single.put_short(1);
+        single.put_bytes(group_bytes);
+        single.put_bytes(tail);
+        let buf_bytes = single.bytes().to_vec();
+        let mut probe = World::new(
+            w.scripts,
+            w.sandbox.clone(),
+            f64::from(w.equipped_multiplier),
+            0,
+        );
+        probe.rand = RandAbstract::new(stage.rand.rand.clone());
+        probe.game_time = stage.game_time.clone();
+        let psrc = probe.new_container("none", 50);
+        let mut pb = ByteBuffer::wrap(&buf_bytes);
+        if probe.container_load(psrc, &mut pb, player.world_version).is_ok() {
+            accepted.push(group_bytes);
+        }
+    }
+    if !accepted.is_empty() {
+        let mut combined = ByteBufferWriter::new();
+        combined.put_bytes(head);
+        combined.put_short(accepted.len() as i16);
+        for g in accepted {
+            combined.put_bytes(g);
+        }
+        combined.put_bytes(tail);
+        let mut b = ByteBuffer::wrap(combined.bytes());
+        stage.container_load(src, &mut b, player.world_version)?;
+    }
+    let item_offset = w.items.len();
+    let container_offset = w.containers.len();
+    let remap = |c: ContainerId| {
+        if c == src {
+            root
+        } else {
+            container_offset + c - usize::from(c > src)
+        }
+    };
+    let top = stage.containers[src].items.clone();
+    let count = stage.items.len();
+    for mut item in stage.items {
+        item.container = item.container.map(remap);
+        if let Kind::KeyRing {
+            ref mut container, ..
+        }
+        | Kind::Bag {
+            ref mut container, ..
+        } = item.kind
+        {
+            *container = container.map(remap);
+        }
+        w.items.push(item);
+    }
+    for (c, mut container) in stage.containers.into_iter().enumerate() {
+        if c == src {
+            continue;
+        }
+        for id in &mut container.items {
+            *id += item_offset;
+        }
+        w.containers.push(container);
+    }
+    w.containers[root]
+        .items
+        .extend(top.into_iter().map(|id| item_offset + id));
+    for id in item_offset..w.items.len() {
+        w.add_to_process_items(id);
+    }
+    Ok(count)
+}
+
 /// Restore selected objects atomically, preserving arena ownership and Java
 /// item IDs (including compressed additional IDs). No new keys are fabricated.
 pub fn import_saved_player_keys(w: &mut World<'_>, root: ContainerId, player: &PlayerData) -> Result<usize, String> {

@@ -338,6 +338,41 @@ impl DesktopPlayer {
         Ok(n)
     }
 
+    /// Read-only full E67 saved-player inventory restore for original Lua `ISInventoryPage`.
+    /// Leaves `saved_inventory_origin = None` so strict transactional export protection stays intact.
+    pub fn restore_saved_full_inventory_readonly(
+        &mut self,
+        scene: &Scene,
+        dir: &Path,
+        db: &Path,
+        id: i32,
+        clock: Option<&GameClock>,
+    ) -> Result<usize, String> {
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let bytes = zomboid_engine::vfs::read(&dir.join("WorldDictionary.bin"))
+            .map_err(|e| e.to_string())?;
+        let dictionary = DictionaryData::load_from_byte_buffer(&bytes)?;
+        let scripts = Scripts::from_dictionary(
+            &scene.state.as_ref().ok_or("missing engine world")?.world.scripts,
+            &dictionary,
+        );
+        let root = self.controller.player.inventory.root;
+        let row = zomboid_engine::zombie::characters::iso_player::player_db::load_local_players(db)?
+            .into_iter()
+            .find(|p| p.sql_id == id)
+            .ok_or("missing saved local player")?;
+        self.saved_inventory_origin = None;
+        self.saved_inventory_db = None;
+        self.controller.player.inventory.with_world_rng(
+            &scripts,
+            self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),
+            self.assets.equipped_encumbrance_multiplier(),
+            &mut self.rng,
+            |w| crate::saved_player_keys::import_saved_player_readonly_e67(w, root, &row),
+        )
+    }
+
     pub fn prepare_native_export(&mut self,scene:&Scene,clock:Option<&GameClock>,destination:PathBuf,full:bool)
         ->Result<zomboid_scene::scene::NativeInteractionExport,String>{
         if self.window_action_busy(){return Err("finish pending interaction before export".into());}
