@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::java_nio::{
-    read_string, read_string_stream, write_string, ByteBuffer, ByteBufferWriter,
+    read_string, read_string_stream, write_string, write_string_stream, ByteBuffer,
+    ByteBufferWriter,
 };
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -186,6 +187,36 @@ impl KahluaTable {
                 ))
             }
         })
+    }
+
+    /// se.krka.kahlua.j2se.KahluaTableImpl.save(DataOutputStream)
+    pub fn save_stream(&self, w: &mut ByteBufferWriter) {
+        w.put_int(self.entries.len() as i32);
+        for (k, v) in &self.entries {
+            Self::save_value_stream(w, k);
+            Self::save_value_stream(w, v);
+        }
+    }
+
+    fn save_value_stream(w: &mut ByteBufferWriter, val: &LuaValue) {
+        match val {
+            LuaValue::String(s) => {
+                w.put(0);
+                write_string_stream(w, Some(s));
+            }
+            LuaValue::Number(n) => {
+                w.put(1);
+                w.put_double(*n);
+            }
+            LuaValue::Table(t) => {
+                w.put(2);
+                t.save_stream(w);
+            }
+            LuaValue::Boolean(b) => {
+                w.put(3);
+                w.put(i8::from(*b));
+            }
+        }
     }
 
     /// se.krka.kahlua.j2se.KahluaTableImpl.load (ByteBuffer, int, byte)

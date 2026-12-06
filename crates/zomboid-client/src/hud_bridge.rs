@@ -2,7 +2,7 @@
 //! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
 //! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events + 2D `SpatialMix`).
 use crate::desktop_player::DesktopPlayer;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zomboid_audio::{AudioEngine, ResolvedSound};
 use zomboid_engine::zombie::{
     characters::stats::CharacterStat,
@@ -32,6 +32,7 @@ pub struct LiveHud {
     pub state: UiState,
     pub audio: AudioEngine,
     base_session: GameSession,
+    save_dir: Option<PathBuf>,
     pub enabled: bool,
     pub speed: u8,
     pub paused: bool,
@@ -73,6 +74,7 @@ impl LiveHud {
             state,
             audio,
             base_session,
+            save_dir: save_dir.map(Path::to_path_buf),
             enabled: opts.enabled,
             speed: 1,
             paused: false,
@@ -106,6 +108,23 @@ impl LiveHud {
             }
         }
         resolved
+    }
+
+    /// Dispatch FMOD door open/close sound (`event:/Object/WoodDoor/Creak`).
+    pub fn on_door_toggle(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Object/WoodDoor/Creak", pos, 0.85)
+    }
+
+    /// Dispatch FMOD door lock/unlock sound (`event:/Object/Door/Lock` or `Unlock`).
+    #[allow(dead_code)]
+    pub fn on_door_lock(&mut self, pos: (f32, f32, i32), locked: bool) -> Option<ResolvedSound> {
+        let ev = if locked { "Object/Door/Lock" } else { "Object/Door/Unlock" };
+        self.dispatch_sound(pos, ev, pos, 0.8)
+    }
+
+    /// Dispatch FMOD melee weapon swing sound (`event:/Weapon/Melee/BluntShort/Hammer/Swing`).
+    pub fn on_melee_swing(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Weapon/Melee/BluntShort/Hammer/Swing", pos, 0.9)
     }
 
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
@@ -264,6 +283,20 @@ impl LiveHud {
                 self.state.show_main_menu = false;
                 self.paused = false;
             }
+            UiHitAction::MenuSave => {
+                self.base_session.player_x = snap.player.x;
+                self.base_session.player_y = snap.player.y;
+                self.base_session.player_z = snap.player.z;
+                let out = self
+                    .save_dir
+                    .as_deref()
+                    .map(|d| d.join("session_snapshot.json"))
+                    .unwrap_or_else(|| PathBuf::from("session_snapshot.json"));
+                match self.base_session.save_snapshot_json(&out) {
+                    Ok(()) => println!("save: wrote HUD snapshot -> {}", out.display()),
+                    Err(e) => log::error!("save HUD snapshot {}: {e}", out.display()),
+                }
+            }
             _ => {}
         }
         action
@@ -325,6 +358,8 @@ pub fn draw_hud_overlay(
         let pos = (snap.player.x, snap.player.y, snap.player.z);
         hud.dispatch_sound(pos, "Character/Foley/Footsteps", pos, if snap.player.sprinting { 1.0 } else { 0.65 });
         hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
+        hud.on_door_toggle(pos);
+        hud.on_melee_swing(pos);
     }
     hud.draw(device, queue, view, size, &snap);
     Ok(())

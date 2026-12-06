@@ -1558,6 +1558,10 @@ impl ApplicationHandler for App {
                                 }
                             }
                             Ok(Some(lua_inventory::WorldMenuSelection::Door(target)))=>{
+                                if let Some(hud) = &mut l.live_hud {
+                                    let pos = p.position();
+                                    hud.on_door_toggle((pos.x, pos.y, pos.z.floor() as i32));
+                                }
                                 if let Err(e)=p.request_context_door(&self.scene,target){door_feedback(&l.window,target,Err(e));}
                             }
                             Ok(Some(lua_inventory::WorldMenuSelection::DoorMetal(target,action)))=>{

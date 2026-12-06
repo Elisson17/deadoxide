@@ -1,6 +1,6 @@
 //! zombie.GameTime: the world clock and calendar, and `map_t.bin`, the save file that holds them together with the
 //! climate (`IsoWorld.init` loads it before the meta grid).
-use crate::java_nio::{read_string_stream, ByteBuffer};
+use crate::java_nio::{read_string_stream, write_string_stream, ByteBuffer, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use crate::zombie::iso::map_meta::MetaSide;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
@@ -254,6 +254,38 @@ impl GameTime {
         self.set_minutes_stamp();
         Ok(())
     }
+
+    /// zombie.GameTime.save (DataOutputStream) prefix up to `ClimateManager.save`:
+    /// writes `"GMTM"`, world version 249, clock/calendar, modData table via `save_stream`,
+    /// poisonous berry/mushroom (non-client), and helicopter schedule.
+    pub fn save_prefix(&self, w: &mut ByteBufferWriter, core: &CorePoisonous, side: MetaSide) {
+        w.put_bytes(b"GMTM");
+        w.put_int(249);
+        w.put_float(self.multiplier);
+        w.put_int(self.nights_survived);
+        w.put_int(self.target_zombies);
+        w.put_float(self.last_time_of_day);
+        w.put_float(self.time_of_day);
+        w.put_int(self.day);
+        w.put_int(self.month);
+        w.put_int(self.year);
+        w.put_float(0.0);
+        w.put_float(0.0);
+        w.put_int(0);
+        if let Some(t) = &self.table {
+            w.put(1);
+            t.save_stream(w);
+        } else {
+            w.put(0);
+        }
+        if side != MetaSide::Client {
+            write_string_stream(w, core.poisonous_berry.as_deref());
+            write_string_stream(w, core.poisonous_mushroom.as_deref());
+        }
+        w.put_int(self.helicopter_day1);
+        w.put_int(self.helicopter_time1_start);
+        w.put_int(self.helicopter_time1_end);
+    }
 }
 
 /// zombie.GameTime.AnimTimer: a countdown in thirtieths of a second of multiplied game time.
@@ -326,5 +358,67 @@ mod tests {
         t.nights_survived = 2;
         t.set_minutes_stamp();
         assert_eq!(t.minutes_stamp, (48 + 20) * 60 + 30);
+    }
+
+    #[test]
+    fn game_time_save_load_prefix_roundtrip() {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
+        let mut table = KahluaTable::default();
+        table.rawset(LuaValue::String("seed".to_string()), LuaValue::String("Rosewood".to_string()));
+        table.rawset(LuaValue::String("days".to_string()), LuaValue::Number(14.0));
+        table.rawset(LuaValue::String("heli".to_string()), LuaValue::Boolean(true));
+        let orig = GameTime {
+            time_of_day: 11.42,
+            nights_survived: 3,
+            multiplier: 1.0,
+            last_time_of_day: 11.40,
+            target_zombies: 900,
+            day: 8,
+            month: 6,
+            year: 1993,
+            helicopter_day1: 6,
+            helicopter_time1_start: 9,
+            helicopter_time1_end: 19,
+            table: Some(table),
+            ..GameTime::default()
+        };
+        let core = CorePoisonous {
+            poisonous_berry: Some("Base.BerryGeneric1".to_string()),
+            poisonous_mushroom: Some("Base.MushroomGeneric2".to_string()),
+        };
+        let mut w = ByteBufferWriter::new();
+        orig.save_prefix(&mut w, &core, MetaSide::SinglePlayer);
+        let bytes1 = w.bytes().to_vec();
+
+        // Parse back the exact prefix fields and re-save to assert byte-for-byte identity.
+        let mut b = ByteBuffer::wrap(&bytes1);
+        assert_eq!([b.get().unwrap(), b.get().unwrap(), b.get().unwrap(), b.get().unwrap()], [71, 77, 84, 77]);
+        let wv = b.get_int().unwrap();
+        assert_eq!(wv, 249);
+        let mut loaded = GameTime::default();
+        loaded.multiplier = b.get_float().unwrap();
+        loaded.nights_survived = b.get_int().unwrap();
+        loaded.target_zombies = b.get_int().unwrap();
+        loaded.last_time_of_day = b.get_float().unwrap();
+        loaded.time_of_day = b.get_float().unwrap();
+        loaded.day = b.get_int().unwrap();
+        loaded.month = b.get_int().unwrap();
+        loaded.year = b.get_int().unwrap();
+        let _ = (b.get_float().unwrap(), b.get_float().unwrap(), b.get_int().unwrap());
+        assert_eq!(b.get().unwrap(), 1);
+        loaded.table.get_or_insert_with(KahluaTable::default).load_stream(&mut b, wv).unwrap();
+        let loaded_core = CorePoisonous {
+            poisonous_berry: Some(read_string_stream(&mut b).unwrap()),
+            poisonous_mushroom: Some(read_string_stream(&mut b).unwrap()),
+        };
+        loaded.helicopter_day1 = b.get_int().unwrap();
+        loaded.helicopter_time1_start = b.get_int().unwrap();
+        loaded.helicopter_time1_end = b.get_int().unwrap();
+        assert_eq!(b.remaining(), 0);
+        assert_eq!(loaded_core, core);
+        assert_eq!(loaded.table, orig.table);
+        let mut w2 = ByteBufferWriter::new();
+        loaded.save_prefix(&mut w2, &loaded_core, MetaSide::SinglePlayer);
+        assert_eq!(w2.bytes(), bytes1.as_slice());
     }
 }
