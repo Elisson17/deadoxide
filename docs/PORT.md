@@ -349,3 +349,8 @@ Original non-muted Crouch key edge, IsoPlayer.updateSneakKey, actual grid sneak 
 
 - **`WorldGenParams::save` (`map_worldgen.bin`) & `SandboxOptions::save` (`map_sand.bin`)**: Ported `zombie.iso.worldgen.WorldGenParams.save` (`"WGEN"`, v249, seed, cell bounds) and `zombie.SandboxOptions.save` (`"SAND"`, v249, options v6, all 269 options + preset), verified byte-for-byte by `world_gen_params_save_load_roundtrip` and `sandbox_options_save_load_roundtrip`.
 - **Live Watch Speed (`Pause / 1x / 2x / 3x`) & 4/4 `bank_hit=true` FMOD**: Connected `LiveHud::sim_time_scale()` to `RedrawRequested` `dt` in `zomboid-client`, switched `on_door_toggle` to `event:/Object/Door/Unlock` (4/4 `bank_hit=true` in `--hud-audio-trace`), and captured live `DesktopPlayer` exhaustion (`END < 75%` + original 64×64 `Mood_Exhausted.png`) in `screenshots/port_2026-12-06_live_exhaustion_moodle.png` and `screenshots/port_2026-12-06_live_exhaustion_moodle.gif`.
+
+### `RecordedMedia::save` (`recorded_media.bin`), Live Combat FMOD, & Ticking HUD `GameClock` (2026-12-06)
+
+- **`RecordedMedia::save` (`recorded_media.bin`)**: Ported `zombie.radio.media.RecordedMedia.save` (version 2, `indexes` strings, `home_vhs_spawned` shorts), verified byte-for-byte by `recorded_media_save_load_roundtrip`.
+- **Live Melee/Shove FMOD & Ticking HUD `GameClock`**: Wired `LiveHud::on_melee_swing` (`event:/Weapon/Melee/BluntShort/Hammer/Swing`, `bank_hit=true`) into `RedrawRequested` combat transitions in `zomboid-client`, and connected `GameClock::advance` into `--hud-sprint-ticks` so the original digital watch ticks forward alongside `DesktopPlayer` exhaustion (`screenshots/port_2026-12-06_live_clock_combat.png` and `.gif`).

@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 601 of 3432 classes touched, 2323 of 46318 method names cited (5.0%), 965313 decompiled lines.**
+**Total: 601 of 3432 classes touched, 2324 of 46318 method names cited (5.0%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -31,7 +31,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.util | 70 | 9 | 520 | 23 (4.4%) | 8496 |
 | fmod | 102 | 3 | 652 | 0 (0.0%) | 7709 |
 | zombie.audio | 106 | 4 | 486 | 16 (3.3%) | 7002 |
-| zombie.radio | 27 | 15 | 445 | 11 (2.5%) | 6029 |
+| zombie.radio | 27 | 15 | 445 | 12 (2.7%) | 6029 |
 | zombie.commands | 77 | 0 | 170 | 0 (0.0%) | 4689 |
 | zombie.popman | 22 | 2 | 214 | 8 (3.7%) | 4137 |
 | zombie.tileDepth | 19 | 1 | 269 | 1 (0.4%) | 4029 |
@@ -580,7 +580,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.radio.ZomboidRadio | 0 / 47 | crates/zomboid-engine/src/zombie/radio/zomboid_radio.rs |
 | zombie.radio.devices.DeviceData | 2 / 116 | crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
 | zombie.radio.devices.DevicePresets | 2 / 16 | crates/zomboid-engine/src/zombie/radio/devices/device_data.rs |
-| zombie.radio.media.RecordedMedia | 2 / 19 | crates/zomboid-engine/src/zombie/radio/media/recorded_media.rs |
+| zombie.radio.media.RecordedMedia | 3 / 19 | crates/zomboid-engine/src/zombie/radio/media/recorded_media.rs |
 | zombie.radio.script.RadioScriptEntry | 0 / 9 | crates/zomboid-engine/src/zombie/radio/script/radio_script_entry.rs |
 | zombie.radio.scripting.RadioBroadCast | 0 / 14 | crates/zomboid-engine/src/zombie/radio/scripting/radio_broad_cast.rs |
 | zombie.radio.scripting.RadioChannel | 0 / 31 | crates/zomboid-engine/src/zombie/radio/scripting/radio_channel.rs |

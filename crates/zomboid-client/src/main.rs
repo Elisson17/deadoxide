@@ -675,6 +675,7 @@ fn screenshot(
     mut real_player: Option<&mut DesktopPlayer>,
     diagnostic_inventory: bool,
     hud: hud_bridge::HudOptions,
+    clock: Option<&zomboid_scene::sim::GameClock>,
     extra: Vec<Instance>,
     out: &str,
     fbo:bool,
@@ -734,7 +735,7 @@ fn screenshot(
             save_dir,
             hud,
             real_player.as_deref(),
-            None,
+            clock,
         )?;
     }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
@@ -1832,7 +1833,13 @@ impl ApplicationHandler for App {
                                 profile.simulation.accumulate(player.sim_profile());
                                 profile.path=player.path_profile();
                             }
-                            if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){l.world_attack.accepted();}
+                            if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){
+                                l.world_attack.accepted();
+                                if let Some(hud) = &mut l.live_hud {
+                                    let pos = player.position();
+                                    hud.on_melee_swing((pos.x, pos.y, pos.z.floor() as i32));
+                                }
+                            }
                             if !self.player_failed {
                                 if let Some(batch)=player.take_zombie_thump_batch(){
                                     let result=if let Some(worker)=self.async_stream.as_mut(){
@@ -2467,11 +2474,18 @@ fn main() -> anyhow::Result<()> {
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
+        let mut shot_clock = saved_time
+            .as_ref()
+            .zip(saved_day.as_ref())
+            .and_then(|(t, d)| zomboid_scene::sim::GameClock::from_save(t, d));
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
             let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
             if let Some(p) = real_player.as_mut() {
                 for _ in 0..ticks {
-                    let _ = p.tick(&scene, [false, true, false, true], true, true, None, |_, _| {});
+                    if let Some(c) = &mut shot_clock {
+                        c.advance(false);
+                    }
+                    let _ = p.tick(&scene, [false, true, false, true], true, true, shot_clock.as_ref(), |_, _| {});
                 }
                 let pos = p.position();
                 let floor = pos.z.floor() as i32;
@@ -2490,6 +2504,7 @@ fn main() -> anyhow::Result<()> {
             real_player.as_mut(),
             a.iter().any(|s| s == "--diagnostic-inventory"),
             hud,
+            shot_clock.as_ref(),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
             !a.iter().any(|s|s=="--direct-depth"),
@@ -3239,7 +3254,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(after<weight,"equipped weight did not decrease");
         println!("EQUIPMENT PRIMARY OK {weight} -> {after}");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT HAMMER RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Equip in Both Hands")?;
@@ -3247,7 +3262,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(crowbar.handle)&&p.controller.player.inventory.equipment().secondary()==Some(crowbar.handle),"both hands mismatch");
         println!("EQUIPMENT BOTH HANDS OK");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT CROWBAR RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Unequip")?;
