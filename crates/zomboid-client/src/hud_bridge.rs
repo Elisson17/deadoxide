@@ -110,9 +110,21 @@ impl LiveHud {
         resolved
     }
 
-    /// Dispatch FMOD door open/close sound (`event:/Object/WoodDoor/Creak`).
+    /// Simulation time scale driven by the HUD digital watch speed strip & pause menu.
+    pub fn sim_time_scale(&self) -> f32 {
+        if !self.enabled {
+            return 1.0;
+        }
+        if self.paused || self.state.show_main_menu || self.speed == 0 {
+            0.0
+        } else {
+            f32::from(self.speed)
+        }
+    }
+
+    /// Dispatch FMOD door open/close sound (`event:/Object/Door/Unlock`).
     pub fn on_door_toggle(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
-        self.dispatch_sound(pos, "Object/WoodDoor/Creak", pos, 0.85)
+        self.dispatch_sound(pos, "Object/Door/Unlock", pos, 0.85)
     }
 
     /// Dispatch FMOD door lock/unlock sound (`event:/Object/Door/Lock` or `Unlock`).

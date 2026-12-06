@@ -4,12 +4,12 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 601 of 3432 classes touched, 2321 of 46318 method names cited (5.0%), 965313 decompiled lines.**
+**Total: 601 of 3432 classes touched, 2323 of 46318 method names cited (5.0%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
 | generation | 145 | 0 | 2113 | 0 (0.0%) | 193849 |
-| zombie.iso | 346 | 138 | 7277 | 568 (7.8%) | 144530 |
+| zombie.iso | 346 | 138 | 7277 | 569 (7.8%) | 144530 |
 | zombie.core | 450 | 99 | 5920 | 246 (4.2%) | 93574 |
 | zombie.characters | 200 | 58 | 5028 | 244 (4.9%) | 77144 |
 | zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
@@ -17,7 +17,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.entity | 156 | 13 | 2517 | 18 (0.7%) | 36294 |
 | zombie.inventory | 40 | 20 | 2100 | 44 (2.1%) | 28391 |
 | zombie.vehicles | 42 | 13 | 1411 | 14 (1.0%) | 28275 |
-| zombie | 60 | 15 | 1192 | 121 (10.2%) | 22185 |
+| zombie | 60 | 15 | 1192 | 122 (10.2%) | 22185 |
 | zombie.randomizedWorld | 149 | 1 | 783 | 0 (0.0%) | 19518 |
 | zombie.pathfind | 90 | 30 | 823 | 136 (16.5%) | 18680 |
 | zombie.worldMap | 85 | 7 | 1328 | 7 (0.5%) | 18604 |
@@ -123,7 +123,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.MapCollisionData | 4 / 29 | crates/zomboid-engine/src/native/population_bridge.rs |
 | zombie.MapGroups | 13 / 23 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/map_groups.rs |
 | zombie.PersistentOutfits | 10 / 20 | crates/zomboid-engine/src/zombie/persistent_outfits.rs |
-| zombie.SandboxOptions | 10 / 101 | crates/zomboid-content/src/sandbox.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.SandboxOptions | 11 / 101 | crates/zomboid-content/src/sandbox.rs, crates/zomboid-engine/src/zombie/characters/body_damage/body_sim.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.SharedDescriptors | 1 / 16 | crates/zomboid-engine/src/zombie/persistent_outfits.rs |
 | zombie.SystemDisabler | 1 / 16 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/system_disabler.rs |
 | zombie.ZomboidFileSystem | 35 / 114 | crates/zomboid-engine/src/zombie/file_guid_table.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
@@ -481,7 +481,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.worldgen.PrefabStructure | 0 / 9 | crates/zomboid-engine/src/zombie/iso/worldgen/prefab_structure.rs |
 | zombie.iso.worldgen.StaticModule | 0 / 0 | crates/zomboid-engine/src/zombie/iso/worldgen/static_module.rs |
 | zombie.iso.worldgen.WorldGenChunk | 0 / 16 | crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_chunk.rs |
-| zombie.iso.worldgen.WorldGenParams | 4 / 15 | crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_params.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.iso.worldgen.WorldGenParams | 5 / 15 | crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_params.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.worldgen.WorldGenReader | 0 / 22 | crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_reader.rs |
 | zombie.iso.worldgen.WorldGenSimplexGenerator | 3 / 4 | crates/zomboid-engine/src/zombie/iso/weather/simplex_noise.rs, crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_simplex_generator.rs |
 | zombie.iso.worldgen.WorldGenTile | 0 / 9 | crates/zomboid-engine/src/zombie/iso/worldgen/world_gen_tile.rs |

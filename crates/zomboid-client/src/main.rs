@@ -1669,7 +1669,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = std::time::Instant::now();
-                let dt = (now - self.last).as_secs_f32();
+                let time_scale = l.live_hud.as_ref().map_or(1.0, |h| h.sim_time_scale());
+                let dt = (now - self.last).as_secs_f32() * time_scale;
                 self.last = now;
                 self.profile_frame_id+=1;
                 let mut profile=frame_profile::Frame{interval:f64::from(dt)*1000.0,..Default::default()};

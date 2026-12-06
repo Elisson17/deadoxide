@@ -1,6 +1,6 @@
 //! zombie.iso.worldgen.WorldGenParams: the world seed and generation bounds a save keeps in `map_worldgen.bin`.
 use crate::java;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 
 /// zombie.iso.worldgen.WorldGenParams.FILE_MAGIC
 const FILE_MAGIC: [u8; 4] = *b"WGEN";
@@ -100,6 +100,41 @@ impl WorldGenParams {
             p.max_y_cell = b.get_int()?;
             Ok(())
         })()
+    }
+
+    /// zombie.iso.worldgen.WorldGenParams.save: magic `"WGEN"`, world version 249, seed string, and cell bounds.
+    pub fn save(&self) -> Vec<u8> {
+        let mut w = ByteBufferWriter::new();
+        w.put_bytes(&FILE_MAGIC);
+        w.put_int(249);
+        write_string(&mut w, Some(&self.seed_string));
+        w.put_int(self.min_x_cell);
+        w.put_int(self.min_y_cell);
+        w.put_int(self.max_x_cell);
+        w.put_int(self.max_y_cell);
+        w.bytes().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_gen_params_save_load_roundtrip() {
+        let mut orig = WorldGenParams {
+            min_x_cell: -10,
+            min_y_cell: -20,
+            max_x_cell: 60,
+            max_y_cell: 70,
+            ..WorldGenParams::default()
+        };
+        orig.set_seed_string("DeadOxideOracle");
+        let bytes1 = orig.save();
+        let (loaded, err) = WorldGenParams::load(&bytes1);
+        assert!(err.is_none(), "unexpected error: {err:?}");
+        assert_eq!(loaded, orig);
+        assert_eq!(loaded.save(), bytes1);
     }
 }
 
