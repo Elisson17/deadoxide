@@ -159,6 +159,7 @@ public class GameLoadingProbe {
     public static void start(Thread t) { log("start " + t.getName()); }
     // text
     public static String getText(String key, Object[] args) {
+        if (key.equals("UI_Loading")) return "T:Loading...";
         return "T:" + key + (args.length == 0 ? "" : java.util.Arrays.toString(args));
     }
     public static Map<String, String> getUi() {
@@ -186,7 +187,7 @@ public class GameLoadingProbe {
     public static void gameSpeed(SpeedControls s, int v) { log("SetCurrentGameSpeed " + v); }
     public static void renderi(SpriteRenderer s, Texture t, int x, int y, int w, int h, float r, float g, float b, float a,
             java.util.function.Consumer<TextureDraw> m) {
-        log("renderi " + t + " " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
+        log("renderi " + (t == null ? "null" : "tex") + " " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
     }
     // player
     public static IsoPlayer getPlayer() { return player; }
@@ -204,6 +205,57 @@ public class GameLoadingProbe {
     public static float setY(IsoPlayer p, float y) { log("setY " + y); return y; }
     public static boolean isAsleep(IsoPlayer p) { return asleep >= 0; }
     public static int index(IsoPlayer p) { return asleep; }
+    // render
+    static final Map<String, Integer> LINE = Map.of("NewSmall", 15, "Small", 13, "Medium", 21, "NewMedium", 23,
+        "NewLarge", 31, "Intro", 91);
+    static String font;
+    static float multiplier = 1.6F, timeDelta = 0.5F;
+    static List<Integer> rand = new ArrayList<>();
+    public static zombie.GameTime gameTime() { return null; }
+    public static float multiplier(zombie.GameTime t) { return multiplier; }
+    public static float timeDelta(zombie.GameTime t) { return timeDelta; }
+    public static float thirtyFps(zombie.GameTime t) { return multiplier / 1.6F; }
+    public static int fontHeight(TextManager t, UIFont f) { return LINE.get(f.name()) + 2; }
+    public static zombie.core.fonts.AngelCodeFont font(TextManager t, UIFont f) { font = f.name(); return null; }
+    public static int lineHeight(zombie.core.fonts.AngelCodeFont f) { return LINE.get(font); }
+    public static void drawString(TextManager t, UIFont f, double x, double y, String s, double r, double g, double b, double a) {
+        log("DrawString " + f + " " + x + " " + y + " [" + s + "] " + r + " " + g + " " + b + " " + a);
+    }
+    public static void drawCentre(TextManager t, UIFont f, double x, double y, String s, double r, double g, double b, double a) {
+        log("DrawStringCentre " + f + " " + x + " " + y + " [" + s + "] " + r + " " + g + " " + b + " " + a);
+    }
+    public static void renderRect(SpriteRenderer s, Texture t, float x, float y, float w, float h, float r, float g, float b,
+            float a, java.util.function.Consumer<TextureDraw> m) {
+        log("render " + t + " " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
+    }
+    static Texture texture;
+    public static Texture sharedTexture(String path) { log("getSharedTexture " + path); return is("noTexture") ? null : texture; }
+    public static int textureWidth(Texture t) { return 43; }
+    public static int textureHeight(Texture t) { return 45; }
+    public static zombie.core.textures.AnimatedTexture animated(String path) { log("animated " + path); return null; }
+    public static boolean ready(zombie.core.textures.AnimatedTexture t) { return !is("notReady"); }
+    public static int animatedWidth(zombie.core.textures.AnimatedTexture t) { return 120; }
+    public static int animatedHeight(zombie.core.textures.AnimatedTexture t) { return 217; }
+    public static void renderAnimated(zombie.core.textures.AnimatedTexture t, int x, int y, int w, int h, float r, float g,
+            float b, float a) {
+        log("renderAnimated " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
+    }
+    public static int speed(SandboxOptions.EnumSandboxOption o) { return is("sprinters") ? 1 : 2; }
+    public static int randNext(int n) { log("Rand.Next " + n); return rand.remove(0); }
+    public static boolean randNextBool(int n) { log("Rand.NextBool " + n); return rand.remove(0) != 0; }
+    public static zombie.core.raknet.UdpConnection.ConnectionType connectionType(zombie.core.raknet.UdpConnection c) {
+        var types = zombie.core.raknet.UdpConnection.ConnectionType.values();
+        for (var type : types) {
+            if (type.name().equals("Steam") == is("steam")) return type;
+        }
+        throw new AssertionError();
+    }
+    public static boolean joypadsEmpty(ArrayList<?> l) { return !is("joypadList"); }
+    public static boolean getDebug(Core c) { return Core.debug; }
+    public static int buttonStyle(Core c) { return is("ps4") ? 2 : 1; }
+    public static void uiRender() { log("UIManager.render"); }
+    public static void modsRenderUi() { log("ActiveMods.renderUI"); }
+
     // mods and sandbox
     public static ActiveMods byId(String id) { return null; }
     public static void missingMods(ActiveMods m) { log("checkMissingMods"); }
@@ -274,13 +326,28 @@ public class GameLoadingProbe {
             "modding/ActiveMods.getById", "byId", "modding/ActiveMods.checkMissingMods", "missingMods",
             "modding/ActiveMods.checkMissingMaps", "missingMaps", "modding/ActiveMods.setLoadedMods", "loadedMods",
             "modding/ActiveModsFile.write", "writeMods", "Lua/LuaManager$GlobalObject.getSandboxOptions", "sandbox",
-            "SandboxOptions.getNumOptions", "numOptions", "SandboxOptions.getOptionByIndex", "option"};
+            "SandboxOptions.getNumOptions", "numOptions", "SandboxOptions.getOptionByIndex", "option",
+            "GameTime.getInstance", "gameTime", "GameTime.getMultiplierInMenu", "multiplier",
+            "GameTime.getTimeDeltaInMenu", "timeDelta", "GameTime.getThirtyFPSMultiplierInMenu", "thirtyFps",
+            "ui/TextManager.getFontHeight", "fontHeight", "ui/TextManager.getFontFromEnum", "font",
+            "core/fonts/AngelCodeFont.getLineHeight", "lineHeight", "ui/TextManager.DrawString", "drawString",
+            "ui/TextManager.DrawStringCentre", "drawCentre", "core/SpriteRenderer.render", "renderRect",
+            "core/textures/Texture.getSharedTexture", "sharedTexture", "core/textures/Texture.getWidth", "textureWidth",
+            "core/textures/Texture.getHeight", "textureHeight", "core/textures/AnimatedTextures.getTexture", "animated",
+            "core/textures/AnimatedTexture.isReady", "ready", "core/textures/AnimatedTexture.getWidth", "animatedWidth",
+            "core/textures/AnimatedTexture.getHeight", "animatedHeight",
+            "core/textures/AnimatedTexture.render", "renderAnimated",
+            "SandboxOptions$EnumSandboxOption.getValue", "speed", "core/random/Rand.Next", "randNext",
+            "core/random/Rand.NextBool", "randNextBool", "core/raknet/UdpConnection.getConnectionType", "connectionType",
+            "core/Core.getDebug", "getDebug", "core/Core.getOptionControllerButtonStyle", "buttonStyle",
+            "ui/UIManager.render", "uiRender", "modding/ActiveMods.renderUI", "modsRenderUi"};
         for (int i = 0; i < pairs.length; i += 2) REDIRECT.put(z + pairs[i], pairs[i + 1]);
         REDIRECT.put("java/lang/System.currentTimeMillis", "now");
         REDIRECT.put("java/lang/System.exit", "exit");
         REDIRECT.put("java/lang/Thread.sleep", "sleep");
         REDIRECT.put("java/lang/Thread.start", "start");
         REDIRECT.put("java/util/ArrayList.clear", "uiClear");
+        REDIRECT.put("java/util/ArrayList.isEmpty", "joypadsEmpty");
     }
 
     /** singletons the class only calls methods on: read as null */
@@ -288,7 +355,11 @@ public class GameLoadingProbe {
         "zombie/SoundManager.instance", "zombie/AmbientStreamManager.instance", "zombie/iso/IsoWorld.instance",
         "zombie/core/skinnedmodel/ModelManager.instance", "zombie/core/skinnedmodel/population/OutfitManager.instance",
         "zombie/iso/WorldStreamer.instance", "zombie/ui/TextManager.instance", "zombie/core/SpriteRenderer.instance",
-        "zombie/GameWindow.fileSystem");
+        "zombie/GameWindow.fileSystem", "zombie/GameTime.instance", "zombie/SandboxOptions.instance",
+        "zombie/input/JoypadManager.instance");
+    /** fields read through those nulls: the null stays */
+    static final List<String> SKIPPED_FIELDS = List.of("zombie/SandboxOptions.lore",
+        "zombie/SandboxOptions$ZombieLore.speed", "zombie/input/JoypadManager.joypadList");
     /** statics replaced by this class's fields */
     static final Map<String, String> STATICS = Map.of(
         "zombie/ui/UIManager.suspend", "suspend", "zombie/ui/UIManager.useUiFbo", "useUiFbo", "zombie/ui/UIManager.UI", "ui",
@@ -315,6 +386,7 @@ public class GameLoadingProbe {
                         cb.aconst_null();
                         return;
                     }
+                    if (fi.opcode() == Opcode.GETFIELD && SKIPPED_FIELDS.contains(key)) return;
                     String to = STATICS.get(key);
                     if (to != null) {
                         cb.fieldAccess(fi.opcode(), probe, to, fi.typeSymbol());
@@ -358,10 +430,11 @@ public class GameLoadingProbe {
                 "playerWrongIP", "showedUI", "showedClickToSkip", "playerCreated", "done", "convertingWorld",
                 "convertingFileCount", "convertingFileMax", "waitForAssetLoadingToFinish1",
                 "waitForAssetLoadingToFinish2", "time", "forceDone", "text", "width", "stage", "clickToSkipAlpha",
-                "clickToSkipFadeIn", "progressFadeStartMs", "quickTipsList", "quickTipsListJoke"}) {
+                "clickToSkipFadeIn", "progressFadeStartMs", "quickTipsList", "quickTipsListJoke", "quickTipsTimer",
+                "quickTipsText", "loadingDotTick", "loadingDot"}) {
             // the tip lists are null until enter makes them; the port's start empty
             Object v = get(n);
-            s.append(' ').append(v == null && n.startsWith("quickTips") ? "[]" : v);
+            s.append(' ').append(v == null && n.startsWith("quickTipsList") ? "[]" : v);
         }
         Object fader = get("screenFader");
         s.append(" | ").append(fader.getClass().getMethod("getAlpha").invoke(fader))
@@ -412,6 +485,11 @@ public class GameLoadingProbe {
         GameWindow.okToSaveOnExit = false;
         GameWindow.serverDisconnected = false;
         GameKeyboard.noEventsWhileLoading = false;
+        GameWindow.kickReason = null;
+        zombie.iso.WorldConverter.convertingVersion = 0;
+        multiplier = 1.6F;
+        timeDelta = 0.5F;
+        rand = new ArrayList<>();
         Files.deleteIfExists(dir.resolve("save").resolve("map_ver.bin"));
     }
 
@@ -432,6 +510,7 @@ public class GameLoadingProbe {
         GameWindow.activatedJoyPad = (JoypadManager.Joypad) unsafe.allocateInstance(JoypadManager.Joypad.class);
         safeHouse = (SafeHouse) unsafe.allocateInstance(SafeHouse.class);
         IsoPlayer somePlayer = (IsoPlayer) unsafe.allocateInstance(IsoPlayer.class);
+        texture = (Texture) unsafe.allocateInstance(Texture.class);
         for (String line : Files.readAllLines(Path.of(a[0]), StandardCharsets.UTF_8)) {
             if (line.isEmpty() || line.startsWith("#")) continue;
             String[] w = line.split(" ");
@@ -461,8 +540,15 @@ public class GameLoadingProbe {
                     Field x = f(cls, w[1]);
                     if (x.getType() == boolean.class) set(w[1], Boolean.parseBoolean(w[2]));
                     else if (x.getType() == int.class) set(w[1], Integer.parseInt(w[2]));
+                    else if (x.getType() == float.class) set(w[1], Float.parseFloat(w[2]));
                     else set(w[1], w[2]);
                 }
+                case "kickReason" -> GameWindow.kickReason = w[1];
+                case "convertingVersion" -> zombie.iso.WorldConverter.convertingVersion = Integer.parseInt(w[1]);
+                case "multiplier" -> multiplier = Float.parseFloat(w[1]);
+                case "timeDelta" -> timeDelta = Float.parseFloat(w[1]);
+                case "rand" -> { for (String n : w[1].split(",")) rand.add(Integer.parseInt(n)); }
+                case "render" -> state.render();
                 case "enter" -> state.enter();
                 case "update" -> log("action " + state.update());
                 case "exit" -> state.exit();

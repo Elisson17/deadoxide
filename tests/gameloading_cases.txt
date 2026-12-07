@@ -147,3 +147,149 @@ reset
 enter
 set playerWrongIP true
 update
+
+# render, a new game: the loading dots, the three intro texts and the blinking click to skip
+reset
+enter
+render
+timeDelta 0.6
+multiplier 11
+render
+render
+render
+render
+render
+render
+render
+set time 4.9
+render
+set time 5.5
+render
+set time 6.9
+render
+set time 7.5
+render
+set time 12
+render
+set time 14
+render
+set time 15.2
+render
+set time 16
+render
+set time 32
+render
+set done true
+set playerCreated true
+render
+set time 33.5
+render
+set done false
+render
+set done true
+multiplier 16
+render
+render
+render
+render
+render
+update
+# the pad's A, both button styles, and a missing texture
+flag joypadList true
+render
+flag ps4 true
+render
+flag noTexture true
+render
+
+# a time that jumps over all three intro stages in one frame; debug and the tutorial skip the wait
+reset
+enter
+set time 40
+render
+reset
+gameMode Tutorial
+debug true
+enter
+set done true
+set playerCreated true
+render
+reset
+flag lastStand true
+enter
+set done true
+set playerCreated true
+render
+
+# render, a saved game: the walking figure under the fade from black, the quick tips and their jokes
+reset
+mapver
+ui UI_quick_tip1,UI_quick_tip2,UI_quick_tip_joke1,UI_quick_tip_joke2
+enter
+rand 1,0
+render
+clock 175
+render
+clock 400
+multiplier 800
+render
+multiplier 1.6
+rand 0,1,1
+render
+set playerCreated true
+set done true
+set showedClickToSkip true
+render
+clock 50
+render
+clock 200
+render
+# sprinters, a figure not ready, converting a world
+reset
+mapver
+flag sprinters true
+enter
+render
+flag notReady true
+render
+flag notReady false
+set convertingWorld true
+render
+set convertingFileCount 3
+set convertingFileMax 7
+render
+set worldVersionError true
+render
+convertingVersion -1
+render
+convertingVersion 1
+render
+
+# the three error screens
+reset
+enter
+set unexpectedError true
+useUiFbo true
+render
+reset
+mapver
+enter
+serverDisconnected true
+render
+kickReason banned
+render
+reset
+enter
+set playerWrongIP true
+set gameLoadingString nope
+render
+
+# a client: the server's line, and the Steam port warning
+reset
+client true
+connected true
+enter
+set gameLoadingString queue
+render
+flag steam true
+render

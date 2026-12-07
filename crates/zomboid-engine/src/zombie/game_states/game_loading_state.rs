@@ -2,8 +2,9 @@
 //! `enter` prepares the save and starts the loading thread, `update` releases the thread's two asset waits and answers
 //! Continue once it is done and the player clicks, `exit` fades out and sets up the player's UI. Everything outside the
 //! state's own fields is the host's `GameLoadingHost`. Java's statics (the state's and ScreenFader's) are fields here.
+//! `render` draws the intro (a new game) or the walking figure and the quick tips (a saved one) through the same host.
 //!
-//! Not ported: the loading thread (`GameLoadingState$1`; the host's `start_loader`), `render`, IngameState
+//! Not ported: the loading thread (`GameLoadingState$1`; the host's `start_loader`), IngameState
 //! (`redirect_state` answers which state to make), the two asset locks' `notifyAll` (the thread's side) and the Lua
 //! thread's `debugOwnerThread` writes (the port has no debug owner).
 use std::path::{Path, PathBuf};
@@ -230,6 +231,56 @@ pub trait GameLoadingHost: Frame {
     /// `getIndex()` of IsoPlayer.getInstance() when it is not null and isAsleep()
     fn asleep_player_index(&self) -> Option<i32>;
 
+    // render
+    /// Core.getInstance().getScreenWidth()
+    fn screen_width(&self) -> i32;
+    /// Core.getInstance().getScreenHeight()
+    fn screen_height(&self) -> i32;
+    /// GameTime.getMultiplierInMenu()
+    fn multiplier_in_menu(&self) -> f32;
+    /// GameTime.getTimeDeltaInMenu()
+    fn time_delta_in_menu(&self) -> f32;
+    /// GameTime.getThirtyFPSMultiplierInMenu()
+    fn thirty_fps_multiplier_in_menu(&self) -> f32;
+    /// TextManager.instance.getFontHeight(UIFont.<font>)
+    fn font_height(&self, font: &str) -> i32;
+    /// TextManager.instance.getFontFromEnum(UIFont.<font>).getLineHeight()
+    fn line_height(&self, font: &str) -> i32;
+    /// TextManager.instance.DrawString
+    fn draw_string(&mut self, font: &str, x: f64, y: f64, text: &str, rgba: [f64; 4]);
+    /// TextManager.instance.DrawStringCentre
+    fn draw_string_centre(&mut self, font: &str, x: f64, y: f64, text: &str, rgba: [f64; 4]);
+    /// `SpriteRenderer.instance.renderi(null, 0, 0, screenW, screenH, 0, 0, 0, 1, null)`
+    fn render_black_screen(&mut self);
+    /// SpriteRenderer.instance.render(null, x, y, w, h, r, g, b, a, null)
+    fn render_rect(&mut self, rect: [f32; 4], rgba: [f32; 4]);
+    /// `(getWidth(), getHeight())` of Texture.getSharedTexture(path), None when it is null
+    fn shared_texture(&mut self, path: &str) -> Option<(i32, i32)>;
+    /// SpriteRenderer.instance.renderi of that texture, white with this alpha
+    fn render_texture(&mut self, path: &str, rect: [i32; 4], alpha: f32);
+    /// `(getWidth(), getHeight())` of AnimatedTextures.getTexture(path), None while it is not isReady()
+    fn animated_texture(&mut self, path: &str) -> Option<(i32, i32)>;
+    /// That AnimatedTexture's render, white with this alpha
+    fn render_animated_texture(&mut self, path: &str, rect: [i32; 4], alpha: f32);
+    /// SandboxOptions.instance.lore.speed.getValue()
+    fn zombie_speed(&self) -> i32;
+    /// Rand.Next(n)
+    fn rand_next(&mut self, n: i32) -> i32;
+    /// Rand.NextBool(n)
+    fn rand_next_bool(&mut self, n: i32) -> bool;
+    /// GameWindow.kickReason
+    fn kick_reason(&self) -> Option<String>;
+    /// WorldConverter.convertingVersion
+    fn converting_version(&self) -> i32;
+    /// `GameClient.connection.getConnectionType() == UdpConnection.ConnectionType.Steam`
+    fn steam_connection(&self) -> bool;
+    /// `GameWindow.activatedJoyPad != null && !JoypadManager.instance.joypadList.isEmpty()`
+    fn joypad_in_use(&self) -> bool;
+    /// Core.getInstance().getOptionControllerButtonStyle()
+    fn controller_button_style(&self) -> i32;
+    /// ActiveMods.renderUI()
+    fn active_mods_render_ui(&mut self);
+
     // mods and sandbox
     /// ActiveMods.getById("currentGame").checkMissingMods()
     fn check_missing_mods(&mut self);
@@ -280,6 +331,26 @@ pub struct GameLoadingState {
     pub click_to_skip_fade_in: bool,
     pub quick_tips_list: Vec<String>,
     pub quick_tips_list_joke: Vec<String>,
+    pub quick_tips_timer: f32,
+    pub quick_tips_text: Option<String>,
+    pub loading_dot_tick: f32,
+    pub loading_dot: &'static str,
+}
+
+/// The intro text's alpha between `start` and `end`: one second up from `start`, full until `full_end`, two seconds
+/// down.
+fn intro_alpha(pos: f32, start: f32, full_end: f32, end: f32) -> f32 {
+    let mut del = 0.0;
+    if pos > start && pos < start + 1.0 {
+        del = (pos - start) / 1.0;
+    }
+    if pos >= start + 1.0 && pos <= full_end {
+        del = 1.0;
+    }
+    if pos > full_end && pos < end {
+        del = 1.0 - (pos - full_end) / 2.0;
+    }
+    del
 }
 
 impl Default for GameLoadingState {
@@ -311,6 +382,10 @@ impl Default for GameLoadingState {
             click_to_skip_fade_in: false,
             quick_tips_list: Vec::new(),
             quick_tips_list_joke: Vec::new(),
+            quick_tips_timer: 720.0,
+            quick_tips_text: None,
+            loading_dot_tick: 0.0,
+            loading_dot: "",
         }
     }
 }
@@ -580,5 +655,294 @@ impl GameLoadingState {
             h.system_exit(1);
         }
         StateAction::Remain
+    }
+
+    /// zombie.gameStates.GameLoadingState.render
+    pub fn render(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
+        let font_height_small = h.font_height("NewSmall") as f32;
+        h.font_height("NewMedium"); // read and unused in the original too
+        self.loading_dot_tick += h.multiplier_in_menu();
+        if self.loading_dot_tick > 20.0 {
+            self.loading_dot = ".";
+        }
+        if self.loading_dot_tick > 40.0 {
+            self.loading_dot = "..";
+        }
+        if self.loading_dot_tick > 60.0 {
+            self.loading_dot = "...";
+        }
+        if self.loading_dot_tick > 80.0 {
+            self.loading_dot = "";
+            self.loading_dot_tick = 0.0;
+        }
+        self.time += h.time_delta_in_menu();
+        // the three intro texts: (start, end of full, end)
+        let mut alphas = [0.0f32; 3];
+        for (i, (start, full_end, end)) in [(0.0, 5.0, 7.0), (7.0, 13.0, 15.0), (15.0, 31.0, 33.0)]
+            .into_iter()
+            .enumerate()
+        {
+            if self.stage == i as i32 {
+                alphas[i] = intro_alpha(self.time, start, full_end, end);
+                if self.time >= end {
+                    self.stage += 1;
+                }
+            }
+        }
+        h.start_frame();
+        h.end_frame();
+        let use_ui_fbo = h.use_ui_fbo();
+        h.set_use_ui_fbo(false);
+        h.start_frame_ui();
+        h.render_black_screen();
+        if self.stage == -1 {
+            self.render_progress_indicator(h);
+            self.screen_fader.update(h.current_time_millis());
+            h.render_fader(&self.screen_fader);
+        }
+        if self.unexpected_error {
+            let medium = h.line_height("Medium");
+            let small = h.line_height("Small");
+            let dy = medium + 8 + small + 2 + small;
+            let cx = f64::from(h.screen_width() / 2);
+            let top = h.screen_height() / 2 - dy / 2;
+            let text = h.get_text("UI_GameLoad_UnexpectedError1", &[]);
+            h.draw_string_centre("Medium", cx, f64::from(top), &text, [0.8, 0.1, 0.1, 1.0]);
+            let text = h.get_text("UI_GameLoad_UnexpectedError2", &[]);
+            h.draw_string_centre("Small", cx, f64::from(top + medium + 8), &text, [1.0; 4]);
+            let console = format!("{}{}console.txt", h.cache_dir(), std::path::MAIN_SEPARATOR);
+            h.draw_string_centre(
+                "Small",
+                cx,
+                f64::from(top + medium + 8 + small + 2),
+                &console,
+                [1.0; 4],
+            );
+            h.ui_render()?;
+            h.end_frame_ui();
+            return Ok(());
+        }
+        if h.server_disconnected() {
+            let cx = f64::from(h.screen_width() / 2);
+            let cy = h.screen_height() / 2;
+            let medium = h.line_height("Medium");
+            let top = cy - (medium + 2 + medium) / 2;
+            let reason = match h.kick_reason() {
+                Some(reason) => reason,
+                None => h.get_text("UI_OnConnectFailed_ConnectionLost", &[]),
+            };
+            h.draw_string_centre("Medium", cx, f64::from(top), &reason, [0.8, 0.1, 0.1, 1.0]);
+            h.ui_render()?;
+            h.end_frame_ui();
+            return Ok(());
+        }
+        const RED: [f64; 4] = [0.8, 0.1, 0.1, 1.0];
+        const GREY: [f64; 4] = [0.5, 0.5, 0.5, 1.0];
+        if self.world_version_error {
+            let key = match h.converting_version() {
+                0 => Some("UI_CorruptedWorldVersion"),
+                v if v < 1 => Some("UI_ConvertWorldFailure"),
+                _ => None,
+            };
+            if let Some(key) = key {
+                let (x, y) = (h.screen_width() / 2, h.screen_height() - 100);
+                let text = h.get_text(key, &[]);
+                h.draw_string_centre("Small", f64::from(x), f64::from(y), &text, RED);
+            }
+        } else if self.converting_world {
+            let (x, y) = (h.screen_width() / 2, h.screen_height() - 100);
+            let text = h.get_text("UI_ConvertWorld", &[]);
+            h.draw_string_centre("Small", f64::from(x), f64::from(y), &text, GREY);
+            if self.converting_file_max != -1 {
+                let y = h.screen_height() - 100 + h.line_height("Small") + 8;
+                let text = format!(
+                    "{} / {}",
+                    self.converting_file_count, self.converting_file_max
+                );
+                h.draw_string_centre("Small", f64::from(x), f64::from(y), &text, GREY);
+            }
+        }
+        if self.player_wrong_ip {
+            let cx = f64::from(h.screen_width() / 2);
+            let cy = h.screen_height() / 2;
+            let medium = h.line_height("Medium");
+            let top = cy - (medium + 2 + medium) / 2;
+            h.draw_string_centre("Medium", cx, f64::from(top), &self.game_loading_string, RED);
+            h.ui_render()?;
+            h.end_frame_ui();
+            return Ok(());
+        }
+        if h.client() {
+            let x = f64::from(h.screen_width() / 2);
+            let y = (h.screen_height() - 40) as f32 - font_height_small - 5.0;
+            h.draw_string_centre("Small", x, f64::from(y), &self.game_loading_string, GREY);
+            if h.steam_connection() {
+                let y = (h.screen_height() - 40) as f32 - font_height_small * 2.0 - 5.0;
+                let bar = [
+                    (h.screen_width() as f32 - self.width) / 2.0,
+                    y,
+                    self.width,
+                    18.0,
+                ];
+                h.render_rect(bar, [1.0, 0.4, 0.35, 0.8]);
+                // enter made the text: a state that renders as a client has it
+                let text = self.text.clone().unwrap_or_default();
+                h.draw_string_centre("Medium", x, f64::from(y), &text, [0.1, 0.1, 0.1, 1.0]);
+            }
+        } else if !self.player_created && self.new_game && !h.last_stand() {
+            let x = h.screen_width() / 2;
+            let y = (h.screen_height() - 40) as f32 - font_height_small - 5.0;
+            let loading = h.get_text("UI_Loading", &[]).replace('.', "");
+            h.draw_string_centre("NewSmall", f64::from(x), f64::from(y), &loading, GREY);
+            let x = x + h.measure_string_x("Small", &loading) / 2 + 1;
+            h.draw_string(
+                "NewSmall",
+                f64::from(x),
+                f64::from(y),
+                self.loading_dot,
+                GREY,
+            );
+        }
+        self.do_quick_tips(h);
+        for (i, key) in ["UI_Intro1", "UI_Intro2", "UI_Intro3"]
+            .into_iter()
+            .enumerate()
+        {
+            if self.stage == i as i32 {
+                let x = h.screen_width() / 2;
+                let y = h.screen_height() / 2 - h.line_height("Intro") / 2;
+                let text = h.get_text(key, &[]);
+                let rgba = [1.0, 1.0, 1.0, f64::from(alphas[i])];
+                h.draw_string_centre("Intro", f64::from(x), f64::from(y), &text, rgba);
+            }
+        }
+        if h.debug() {
+            self.showed_click_to_skip = true;
+        }
+        if self.done
+            && self.player_created
+            && (!self.new_game
+                || self.time >= 33.0
+                || h.last_stand()
+                || h.game_mode() == "Tutorial")
+        {
+            self.render_click_to_skip(h, font_height_small);
+        }
+        h.active_mods_render_ui();
+        h.end_frame_ui();
+        h.set_use_ui_fbo(use_ui_fbo);
+        Ok(())
+    }
+
+    /// zombie.gameStates.GameLoadingState.render: the blinking "click to skip" (or the pad's A) once the world is in
+    fn render_click_to_skip(&mut self, h: &mut impl GameLoadingHost, font_height_small: f32) {
+        if self.click_to_skip_fade_in {
+            self.click_to_skip_alpha += h.thirty_fps_multiplier_in_menu() / 30.0;
+            if self.click_to_skip_alpha > 1.0 {
+                self.click_to_skip_alpha = 1.0;
+                self.click_to_skip_fade_in = false;
+            }
+        } else {
+            self.showed_click_to_skip = true;
+            self.click_to_skip_alpha -= h.thirty_fps_multiplier_in_menu() / 30.0;
+            if self.click_to_skip_alpha < 0.25 {
+                self.click_to_skip_fade_in = true;
+            }
+        }
+        let baseline = h.screen_height();
+        let alpha = self.click_to_skip_alpha;
+        let rgba = [1.0, 1.0, 1.0, f64::from(alpha)];
+        let y = f64::from((baseline - 40) as f32 - font_height_small - 5.0);
+        if h.joypad_in_use() {
+            let style = if h.controller_button_style() == 1 {
+                "XBOX"
+            } else {
+                "PS4"
+            };
+            let path = format!("media/ui/controller/{style}_A.png");
+            if let Some((w, height)) = h.shared_texture(&path) {
+                let font = h.line_height("Small");
+                let text = h.get_text("UI_PressAToStart", &[]);
+                let x = h.screen_width() / 2 - h.measure_string_x("Small", &text) / 2 - 8 - w;
+                let top = baseline - 60 + font / 2 - height / 2;
+                h.render_texture(&path, [x, top, w, height], alpha);
+            }
+            let x = f64::from(h.screen_width() / 2);
+            let text = h.get_text("UI_PressAToStart", &[]);
+            h.draw_string_centre("Small", x, y, &text, rgba);
+        } else {
+            let x = f64::from(h.screen_width() / 2);
+            let text = h.get_text("UI_ClickToSkip", &[]);
+            h.draw_string_centre("NewLarge", x, y, &text, rgba);
+        }
+    }
+
+    /// zombie.gameStates.GameLoadingState.doQuickTips
+    fn do_quick_tips(&mut self, h: &mut impl GameLoadingHost) {
+        if self.new_game {
+            return;
+        }
+        if self.quick_tips_timer > 720.0 {
+            self.quick_tips_text = self.get_new_quick_tip(h);
+            self.quick_tips_timer = 0.0;
+        }
+        self.quick_tips_timer += h.multiplier_in_menu();
+        if let Some(text) = self.quick_tips_text.as_deref().filter(|t| !t.is_empty()) {
+            let x = f64::from(h.screen_width()) / 2.0;
+            let y = f64::from(h.screen_height() - 40);
+            h.draw_string_centre("NewMedium", x, y, text, [0.5, 0.5, 0.5, 1.0]);
+        }
+    }
+
+    /// zombie.gameStates.GameLoadingState.getNewQuickTip
+    fn get_new_quick_tip(&self, h: &mut impl GameLoadingHost) -> Option<String> {
+        if self.quick_tips_list.is_empty() || self.quick_tips_list_joke.is_empty() {
+            return None;
+        }
+        let mut tip =
+            &self.quick_tips_list[h.rand_next(self.quick_tips_list.len() as i32) as usize];
+        if h.rand_next_bool(13) {
+            let n = self.quick_tips_list_joke.len() as i32;
+            tip = &self.quick_tips_list_joke[h.rand_next(n) as usize];
+        }
+        Some(h.get_text(tip, &[]))
+    }
+
+    /// zombie.gameStates.GameLoadingState.renderProgressIndicator
+    fn render_progress_indicator(&mut self, h: &mut impl GameLoadingHost) {
+        if self.unexpected_error {
+            return;
+        }
+        let path = if self.converting_world {
+            "media/ui/Progress/MaleDoor.png"
+        } else if h.zombie_speed() == 1 {
+            "media/ui/Progress/MaleSprint06.png"
+        } else {
+            "media/ui/Progress/MaleWalk2.png"
+        };
+        let Some((w, tex_height)) = h.animated_texture(path) else {
+            return;
+        };
+        let height = (tex_height as f32 * (196.0 / w as f32)) as i32;
+        let mut alpha = 0.66f32;
+        if self.done && self.showed_click_to_skip {
+            if self.progress_fade_start_ms == 0 {
+                self.progress_fade_start_ms = h.current_time_millis();
+            }
+            let dt = (h.current_time_millis() - self.progress_fade_start_ms).clamp(0, 200);
+            alpha *= 1.0 - dt as f32 / 200.0;
+            if alpha == 0.0 {
+                return;
+            }
+        }
+        let converting = self.converting_world;
+        let text_y = h.screen_height() - if converting { 100 } else { 0 };
+        let rect = [
+            h.screen_width() / 2 - 98,
+            h.screen_height().min(text_y) - height - 30 + if converting { 32 } else { 0 },
+            196,
+            height,
+        ];
+        h.render_animated_texture(path, rect, alpha);
     }
 }

@@ -18121,7 +18121,7 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
     use std::collections::HashSet;
     use std::fmt::Write as _;
     use std::path::PathBuf;
-    use zomboid_engine::java::float_to_string as fs;
+    use zomboid_engine::java::{double_to_string as ds, float_to_string as fs};
     use zomboid_engine::zombie::game_states::game_loading_state::{
         GameLoadingHost, GameLoadingRedirect, GameLoadingState,
     };
@@ -18157,6 +18157,11 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         suspend: bool,
         use_ui_fbo: bool,
         loader: bool,
+        multiplier: f32,
+        time_delta: f32,
+        rand: Vec<i32>,
+        kick_reason: Option<String>,
+        converting_version: i32,
     }
     impl Host {
         fn emit(&self, line: &str) {
@@ -18337,7 +18342,9 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
             self.emit(&format!("createWorld {name}"));
         }
         fn get_text(&self, key: &str, args: &[i32]) -> String {
-            if args.is_empty() {
+            if key == "UI_Loading" {
+                "T:Loading...".into()
+            } else if args.is_empty() {
                 format!("T:{key}")
             } else {
                 format!("T:{key}{args:?}")
@@ -18538,6 +18545,111 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         fn asleep_player_index(&self) -> Option<i32> {
             (self.player && self.asleep >= 0).then_some(self.asleep)
         }
+        fn screen_width(&self) -> i32 {
+            1280
+        }
+        fn screen_height(&self) -> i32 {
+            720
+        }
+        fn multiplier_in_menu(&self) -> f32 {
+            self.multiplier
+        }
+        fn time_delta_in_menu(&self) -> f32 {
+            self.time_delta
+        }
+        fn thirty_fps_multiplier_in_menu(&self) -> f32 {
+            self.multiplier / 1.6
+        }
+        fn font_height(&self, font: &str) -> i32 {
+            self.line_height(font) + 2
+        }
+        fn line_height(&self, font: &str) -> i32 {
+            match font {
+                "NewSmall" => 15,
+                "Small" => 13,
+                "Medium" => 21,
+                "NewMedium" => 23,
+                "NewLarge" => 31,
+                _ => 91,
+            }
+        }
+        fn draw_string(&mut self, font: &str, x: f64, y: f64, text: &str, c: [f64; 4]) {
+            let [r, g, b, a] = c.map(ds);
+            let (x, y) = (ds(x), ds(y));
+            self.emit(&format!(
+                "DrawString {font} {x} {y} [{text}] {r} {g} {b} {a}"
+            ));
+        }
+        fn draw_string_centre(&mut self, font: &str, x: f64, y: f64, text: &str, c: [f64; 4]) {
+            let [r, g, b, a] = c.map(ds);
+            let (x, y) = (ds(x), ds(y));
+            self.emit(&format!(
+                "DrawStringCentre {font} {x} {y} [{text}] {r} {g} {b} {a}"
+            ));
+        }
+        fn render_black_screen(&mut self) {
+            self.emit("renderi null 0 0 1280 720 0.0 0.0 0.0 1.0");
+        }
+        fn render_rect(&mut self, rect: [f32; 4], rgba: [f32; 4]) {
+            let [x, y, w, h] = rect.map(fs);
+            let [r, g, b, a] = rgba.map(fs);
+            self.emit(&format!("render null {x} {y} {w} {h} {r} {g} {b} {a}"));
+        }
+        fn shared_texture(&mut self, path: &str) -> Option<(i32, i32)> {
+            self.emit(&format!("getSharedTexture {path}"));
+            (!self.is("noTexture")).then_some((43, 45))
+        }
+        fn render_texture(&mut self, _path: &str, rect: [i32; 4], alpha: f32) {
+            let [x, y, w, h] = rect;
+            let a = fs(alpha);
+            self.emit(&format!("renderi tex {x} {y} {w} {h} 1.0 1.0 1.0 {a}"));
+        }
+        fn animated_texture(&mut self, path: &str) -> Option<(i32, i32)> {
+            self.emit(&format!("animated {path}"));
+            (!self.is("notReady")).then_some((120, 217))
+        }
+        fn render_animated_texture(&mut self, _path: &str, rect: [i32; 4], alpha: f32) {
+            let [x, y, w, h] = rect;
+            let a = fs(alpha);
+            self.emit(&format!("renderAnimated {x} {y} {w} {h} 1.0 1.0 1.0 {a}"));
+        }
+        fn zombie_speed(&self) -> i32 {
+            if self.is("sprinters") {
+                1
+            } else {
+                2
+            }
+        }
+        fn rand_next(&mut self, n: i32) -> i32 {
+            self.emit(&format!("Rand.Next {n}"));
+            self.rand.remove(0)
+        }
+        fn rand_next_bool(&mut self, n: i32) -> bool {
+            self.emit(&format!("Rand.NextBool {n}"));
+            self.rand.remove(0) != 0
+        }
+        fn kick_reason(&self) -> Option<String> {
+            self.kick_reason.clone()
+        }
+        fn converting_version(&self) -> i32 {
+            self.converting_version
+        }
+        fn steam_connection(&self) -> bool {
+            self.is("steam")
+        }
+        fn joypad_in_use(&self) -> bool {
+            self.is("joypadList")
+        }
+        fn controller_button_style(&self) -> i32 {
+            if self.is("ps4") {
+                2
+            } else {
+                1
+            }
+        }
+        fn active_mods_render_ui(&mut self) {
+            self.emit("ActiveMods.renderUI");
+        }
         fn check_missing_mods(&mut self) {
             Host::emit(self, "checkMissingMods");
         }
@@ -18570,6 +18682,8 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         game_mode: "Apocalypse".into(),
         world: "w".into(),
         asleep: -1,
+        multiplier: 1.6,
+        time_delta: 0.5,
         ..Default::default()
     };
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
@@ -18622,9 +18736,31 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
             "asleep" => h.asleep = num(1)?,
             "player" => h.player = true,
             "clock" => h.clock += i64::from(num(1)?),
+            "kickReason" => h.kick_reason = Some(arg.into()),
+            "convertingVersion" => h.converting_version = num(1)?,
+            "multiplier" => h.multiplier = arg.parse().map_err(|e| format!("{line}: {e}"))?,
+            "timeDelta" => h.time_delta = arg.parse().map_err(|e| format!("{line}: {e}"))?,
+            "rand" => {
+                for n in arg.split(',') {
+                    h.rand.push(n.parse().map_err(|e| format!("{line}: {e}"))?);
+                }
+            }
+            "render" => s.render(&mut h)?,
             "set" => {
-                let v = w.get(2) == Some(&"true");
+                let text = w.get(2).copied().unwrap_or("");
+                let v = text == "true";
+                let n = || text.parse::<i32>().map_err(|e| format!("{line}: {e}"));
                 match arg {
+                    "done" => s.done = v,
+                    "playerCreated" => s.player_created = v,
+                    "newGame" => s.new_game = v,
+                    "worldVersionError" => s.world_version_error = v,
+                    "convertingWorld" => s.converting_world = v,
+                    "convertingFileCount" => s.converting_file_count = n()?,
+                    "convertingFileMax" => s.converting_file_max = n()?,
+                    "stage" => s.stage = n()?,
+                    "time" => s.time = text.parse().map_err(|e| format!("{line}: {e}"))?,
+                    "gameLoadingString" => s.game_loading_string = text.into(),
                     "waitForAssetLoadingToFinish1" => s.wait_for_asset_loading_to_finish1 = v,
                     "waitForAssetLoadingToFinish2" => s.wait_for_asset_loading_to_finish2 = v,
                     "showedClickToSkip" => s.showed_click_to_skip = v,
@@ -18675,6 +18811,10 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
             s.progress_fade_start_ms.to_string(),
             list(&s.quick_tips_list),
             list(&s.quick_tips_list_joke),
+            fs(s.quick_tips_timer),
+            s.quick_tips_text.clone().unwrap_or_else(|| "null".into()),
+            fs(s.loading_dot_tick),
+            s.loading_dot.to_string(),
         ];
         Host::emit(
             &h,
