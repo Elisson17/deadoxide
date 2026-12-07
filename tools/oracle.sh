@@ -470,7 +470,8 @@ sel luavm && jre_case luavm LuaVmProbe "$HERE/tests/lua_vm_cases.txt"
 sel luastring && jre_case luastring LuaVmProbe "$HERE/tests/lua_string_cases.txt"
 sel luaos && jre_case luaos LuaVmProbe "$HERE/tests/lua_os_cases.txt"
 sel javachars && jre_case javachars JavaCharsProbe
-# tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs
+# tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs;
+# then its constructor, render, renderAttribution and exit with the texture and GL calls redirected to the probe
 # (fpsMultiplier, one click or key on one frame): stage, screen, alpha, targetAlpha, logoDisplayTime per frame
 sel tislogo && run_case tislogo TISLogoProbe
 # gamestates: the ORIGINAL GameStateMachine over scripted states (tests/gamestates_cases.txt) and the ORIGINAL

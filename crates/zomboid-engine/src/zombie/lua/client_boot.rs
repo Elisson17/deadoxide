@@ -16,7 +16,7 @@ use std::rc::Rc;
 use super::exposed_boot::TermsOfServiceStateObject;
 use super::lua_manager::LuaManager;
 use crate::se::krka::kahlua::vm::object::Object;
-use crate::zombie::core::sprite_renderer::GenericSpriteRenderState;
+use crate::zombie::core::sprite_renderer::{GenericSpriteRenderState, SpriteRenderer};
 use crate::zombie::core::textures::video_texture::VideoTexture;
 use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
 use crate::zombie::game_states::terms_of_service_state::{Frame, TermsOfServiceState};
@@ -152,12 +152,6 @@ impl MenuSession {
         }
     }
 
-    fn suspend_ui(&self, suspend: bool) {
-        super::exposed_ui::ui_manager(&self.lm.statics)
-            .borrow_mut()
-            .suspend = suspend;
-    }
-
     /// GameTime.getInstance() (a default GameTime when the singleton is not there)
     fn game_time(&self) -> crate::zombie::game_time::GameTime {
         match super::exposed_methods::singleton(
@@ -204,10 +198,19 @@ impl MenuSession {
         let mut textures = client.textures.borrow_mut();
         let root = textures.root().to_path_buf();
         let mut sr = s.state.sprite_renderer.borrow_mut();
+        // TextManager.DrawStringCentre(double x, double y, String, r, g, b, a) on the default font
+        let mut centre = |sr: &mut SpriteRenderer, x: f64, y: f64, line: &str, alpha: f32| {
+            if let Some(font) = &text.font {
+                let line: Vec<u16> = line.encode_utf16().collect();
+                let font = font.borrow();
+                let x = x - f64::from(font.get_width(&line) / 2);
+                font.draw_string(sr, x as f32, y as f32, &line, 1.0, 1.0, 1.0, alpha);
+            }
+        };
         if let Some(t) = self.tis_logo.as_mut() {
             t.render(&mut LogoFrame {
                 sr: &mut sr,
-                text: &text,
+                draw_string_centre: &mut centre,
                 screen_w: CORE_WIDTH,
                 screen_h: CORE_HEIGHT,
                 root: &root,
@@ -439,9 +442,9 @@ impl GameStates<MenuState> for MenuSession {
     ) -> Result<(), String> {
         match state {
             MenuState::TisLogo => {
-                self.suspend_ui(true);
                 if let Some(t) = self.tis_logo.as_mut() {
-                    t.enter();
+                    let ui = super::exposed_ui::ui_manager(&self.lm.statics);
+                    t.enter(&mut ui.borrow_mut().suspend);
                 }
             }
             MenuState::TermsOfService => {
@@ -473,8 +476,13 @@ impl GameStates<MenuState> for MenuSession {
     ) -> Result<(), String> {
         match state {
             MenuState::TisLogo => {
-                self.suspend_ui(false);
-                self.tis_logo = None;
+                if let Some(mut t) = self.tis_logo.take() {
+                    t.exit(
+                        &mut super::exposed_ui::ui_manager(&self.lm.statics)
+                            .borrow_mut()
+                            .suspend,
+                    );
+                }
             }
             MenuState::TermsOfService => TermsOfServiceState::exit(
                 &mut super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut(),

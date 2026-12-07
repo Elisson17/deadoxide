@@ -9,7 +9,6 @@ use std::path::Path;
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::{PngSize, TextureRef, Textures};
 use crate::zombie::game_time::GameTime;
-use crate::zombie::ui::text_manager::TextManager;
 use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 
 /// The line under the FMOD logo
@@ -35,7 +34,7 @@ pub struct LogoElement {
 }
 
 impl LogoElement {
-    /// zombie.gameStates.TISLogoState.LogoElement.<init>: Texture.getSharedTexture, its width and height.
+    /// zombie.gameStates.TISLogoState.LogoElement (the constructor): Texture.getSharedTexture, its width and height.
     pub fn new(
         textures: &mut Textures,
         fs: &ZomboidFileSystem,
@@ -43,25 +42,34 @@ impl LogoElement {
         name: &str,
     ) -> LogoElement {
         let texture = textures.get_shared_texture(fs, Some(name));
+        LogoElement::from_texture(texture, root, &mut textures.png_size)
+    }
+
+    /// The constructor after getSharedTexture: the texture's width and height (0 without one).
+    pub fn from_texture(
+        texture: Option<TextureRef>,
+        root: &Path,
+        png: &mut PngSize,
+    ) -> LogoElement {
         let mut e = LogoElement {
             texture,
             ..Default::default()
         };
         if let Some(t) = &e.texture {
             let mut t = t.borrow_mut();
-            e.width = t.get_width(root, &mut textures.png_size);
-            e.height = t.get_height(root, &mut textures.png_size);
+            e.width = t.get_width(root, png);
+            e.height = t.get_height(root, png);
         }
         e
     }
 
-    /// zombie.gameStates.TISLogoState.LogoElement.centerOnScreen
+    /// zombie.gameStates.TISLogoState.centerOnScreen (LogoElement's)
     pub fn center_on_screen(&mut self, screen_w: i32, screen_h: i32) {
         self.x = (screen_w - self.width) / 2;
         self.y = (screen_h - self.height) / 2;
     }
 
-    /// zombie.gameStates.TISLogoState.LogoElement.setBounds
+    /// zombie.gameStates.TISLogoState.setBounds (LogoElement's)
     pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.x = x;
         self.y = y;
@@ -103,31 +111,24 @@ impl LogoElement {
         );
         if let Some(text) = text_below {
             let text_y = self.y as f32 + (self.height as f32 - height) / 2.0 + height + 16.0;
-            // TextManager.DrawStringCentre(double x, double y, String, double r, g, b, a) on `font`
-            if let Some(font) = &f.text.font {
-                let s: Vec<u16> = text.encode_utf16().collect();
-                let font = font.borrow();
-                let mut x = f64::from(self.x as f32 + self.width as f32 / 2.0);
-                x -= f64::from(font.get_width(&s) / 2);
-                font.draw_string(
-                    f.sr,
-                    x as f32,
-                    f64::from(text_y) as f32,
-                    &s,
-                    1.0,
-                    1.0,
-                    1.0,
-                    alpha,
-                );
-            }
+            (f.draw_string_centre)(
+                f.sr,
+                f64::from(self.x as f32 + self.width as f32 / 2.0),
+                f64::from(text_y),
+                text,
+                alpha,
+            );
         }
     }
 }
 
+/// TextManager.instance.DrawStringCentre(x, y, text, 1, 1, 1, alpha), the host's.
+pub type DrawStringCentre<'a> = dyn FnMut(&mut SpriteRenderer, f64, f64, &str, f32) + 'a;
+
 /// What a render needs from the rest of the client.
 pub struct LogoFrame<'a> {
     pub sr: &'a mut SpriteRenderer,
-    pub text: &'a TextManager,
+    pub draw_string_centre: &'a mut DrawStringCentre<'a>,
     /// Core.getScreenWidth/Height and getOffscreenWidth/Height(0) (the same without the UI FBO)
     pub screen_w: i32,
     pub screen_h: i32,
@@ -187,10 +188,16 @@ impl TISLogoState {
         }
     }
 
-    /// zombie.gameStates.TISLogoState.enter: UIManager.suspend = true (the caller's), alpha 0, target 1.
-    pub fn enter(&mut self) {
+    /// zombie.gameStates.TISLogoState.enter: UIManager.suspend (`ui_suspend`) = true, alpha 0, target 1.
+    pub fn enter(&mut self, ui_suspend: &mut bool) {
+        *ui_suspend = true;
         self.alpha = 0.0;
         self.target_alpha = 1.0;
+    }
+
+    /// zombie.gameStates.TISLogoState.exit: UIManager.suspend (`ui_suspend`) = false.
+    pub fn exit(&mut self, ui_suspend: &mut bool) {
+        *ui_suspend = false;
     }
 
     /// zombie.gameStates.TISLogoState.update. `left_down`: Mouse.isLeftDown(); `key_down`: GameKeyboard.isKeyDown
