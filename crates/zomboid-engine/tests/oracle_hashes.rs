@@ -1311,6 +1311,13 @@ fn tislogo_matches_original() {
     check("tislogo", &[]);
 }
 
+/// zombie.gameStates.LoadingQueueState over tests/loadingqueue_cases.txt.
+#[test]
+fn loadingqueue_matches_original() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/loadingqueue_cases.txt");
+    check("loadingqueue", &[cases.to_str().expect("utf-8 path")]);
+}
+
 /// zombie.gameStates.GameStateMachine and TermsOfServiceState over tests/gamestates_cases.txt.
 #[test]
 fn gamestates_matches_original() {

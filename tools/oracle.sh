@@ -477,6 +477,9 @@ sel tislogo && run_case tislogo TISLogoProbe
 # gamestates: the ORIGINAL GameStateMachine over scripted states (tests/gamestates_cases.txt) and the ORIGINAL
 # TermsOfServiceState inside it (its Lua, UIManager and Core calls redirected to the probe)
 sel gamestates && run_case gamestates GameStatesProbe "$HERE/tests/gamestates_cases.txt"
+# loadingqueue: the ORIGINAL LoadingQueueState over tests/loadingqueue_cases.txt (its network, joypad, keyboard, sound
+# and GL calls and LoadingQueueUI redirected to the probe)
+sel loadingqueue && run_case loadingqueue LoadingQueueProbe "$HERE/tests/loadingqueue_cases.txt"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
