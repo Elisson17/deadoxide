@@ -221,6 +221,7 @@ fn main() {
         Some("gamestates") if a.len() == 4 => gamestates(Path::new(&a[3])),
         Some("loadingqueue") if a.len() == 4 => loadingqueue(Path::new(&a[3])),
         Some("gameloading") if a.len() == 4 => gameloading(Path::new(&a[3])),
+        Some("ingame") if a.len() == 4 => ingame(Path::new(&a[3])),
         Some("msstartup") if a.len() == 5 => msstartup(&a[2], &a[3], Path::new(&a[4])),
         Some("msrender") if a.len() == 4 => msrender(Path::new(&a[2])),
         Some("msstate") if a.len() == 3 => msstate(),
@@ -18955,4 +18956,270 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
     }
     std::fs::remove_dir_all(&dir).map_err(io)?;
     Ok(h.out.into_inner())
+}
+
+/// `pz-dump ingame <game> <cases>`: IngameProbe's commands over zombie::game_states::ingame_state, its host logging
+/// every call.
+pub fn ingame(cases: &Path) -> Result<String, String> {
+    use std::collections::{HashMap, HashSet};
+    use zomboid_engine::java::float_to_string as fs;
+    use zomboid_engine::zombie::game_states::ingame_state::{IngameHost, IngameState};
+
+    #[derive(Default)]
+    struct Host {
+        out: String,
+        flags: HashSet<String>,
+        fail: String,
+        game_mode: String,
+        clock: i64,
+        clock_step: i64,
+        updates_to_id: i32,
+        busy: i32,
+        current: usize,
+        online_id: [i32; 4],
+        players: [bool; 4],
+        num_players: i32,
+        chunk_maps: usize,
+        chunk_grid_width: i32,
+        grid: HashMap<(usize, i32, i32), usize>,
+        refs: HashMap<usize, Vec<usize>>,
+    }
+    impl Host {
+        fn emit(&mut self, line: &str) {
+            self.out.push_str(line);
+            self.out.push('\n');
+        }
+    }
+    impl IngameHost for Host {
+        fn call(&mut self, member: &str) -> Result<(), String> {
+            self.emit(member);
+            if member == "network.GameClient.update" {
+                self.updates_to_id -= 1;
+                if self.updates_to_id <= 0 && self.players[self.current] {
+                    self.online_id[self.current] = 7;
+                }
+            }
+            if member == "characters.IsoPlayer.numPlayers=1" {
+                self.num_players = 1;
+            }
+            if !member.contains('(') {
+                match member.split_once('=') {
+                    Some((name, "true")) => {
+                        self.flags.insert(name.into());
+                    }
+                    Some((name, "false")) => {
+                        self.flags.remove(name);
+                    }
+                    _ => {}
+                }
+            }
+            if self.fail == member {
+                Err(member.into())
+            } else {
+                Ok(())
+            }
+        }
+        fn flag(&mut self, member: &str) -> bool {
+            if member == "iso.WorldStreamer.isBusy" {
+                self.busy -= 1;
+                return self.busy >= 0;
+            }
+            self.flags.contains(member)
+        }
+        fn log_exception(&mut self, error: &str) {
+            self.emit(&format!("exception {error}"));
+        }
+        fn current_time_millis(&mut self) -> i64 {
+            self.clock
+        }
+        fn sleep(&mut self, millis: i64) {
+            self.emit(&format!("sleep {millis}"));
+            self.clock += millis.max(self.clock_step);
+        }
+        fn render_fader(&mut self, alpha: f32) {
+            self.emit(&format!(
+                "renderi null 0 0 1280 720 0.0 0.0 0.0 {}",
+                fs(alpha)
+            ));
+        }
+        fn num_players(&mut self) -> i32 {
+            self.num_players
+        }
+        fn has_player(&mut self, i: usize) -> bool {
+            self.players[i]
+        }
+        fn set_player_instance(&mut self, i: usize) {
+            self.current = i;
+            self.emit(&format!("setInstance {i}"));
+        }
+        fn set_camera_character(&mut self, i: usize) {
+            self.emit(&format!("camera {i}"));
+        }
+        fn start_frame(&mut self, n: i32, clear: bool) {
+            self.emit(&format!("StartFrame {n} {clear}"));
+        }
+        fn start_frame_ui(&mut self) -> bool {
+            self.emit("StartFrameUI");
+            true
+        }
+        fn online_id(&mut self) -> i32 {
+            self.online_id[self.current]
+        }
+        fn game_mode(&mut self) -> String {
+            self.game_mode.clone()
+        }
+        fn rich_presence(&mut self, status: &str, connect: &str) {
+            self.emit(&format!("richPresence [{status}] [{connect}]"));
+        }
+        fn server_address(&mut self) -> String {
+            "127.0.0.1:16261".into()
+        }
+        fn chunk_maps(&mut self) -> usize {
+            self.chunk_maps
+        }
+        fn chunk_grid_width(&mut self) -> i32 {
+            self.chunk_grid_width
+        }
+        fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
+            self.grid.get(&(map, x, y)).copied()
+        }
+        fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<usize> {
+            self.refs.entry(chunk).or_default()
+        }
+    }
+
+    fn fresh(out: String) -> Host {
+        Host {
+            out,
+            game_mode: "Apocalypse".into(),
+            clock: 1000,
+            num_players: 1,
+            chunk_maps: 1,
+            ..Default::default()
+        }
+    }
+    let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
+    let mut h = fresh(String::new());
+    let mut s = IngameState::default();
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (command, arg) = line.split_once(' ').unwrap_or((line, ""));
+        let w: Vec<&str> = arg.split(' ').collect();
+        h.emit(&format!("> {line}"));
+        let num = |i: usize| -> Result<i64, String> {
+            w.get(i)
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| format!("bad number: {line}"))
+        };
+        let done = match command {
+            "reset" => {
+                h = fresh(std::mem::take(&mut h.out));
+                s = IngameState::new(&mut h)?;
+                Ok(())
+            }
+            "flag" => {
+                if w.get(1) == Some(&"true") {
+                    h.flags.insert(w[0].into());
+                } else {
+                    h.flags.remove(w[0]);
+                }
+                Ok(())
+            }
+            "fail" => {
+                h.fail = arg.into();
+                Ok(())
+            }
+            "gameMode" => {
+                h.game_mode = arg.into();
+                Ok(())
+            }
+            "clockStep" => {
+                h.clock_step = num(0)?;
+                Ok(())
+            }
+            "idAfter" => {
+                h.updates_to_id = num(0)? as i32;
+                Ok(())
+            }
+            "busy" => {
+                h.busy = num(0)? as i32;
+                Ok(())
+            }
+            "numPlayers" => {
+                h.num_players = num(0)? as i32;
+                Ok(())
+            }
+            "player" => {
+                let i = num(0)? as usize;
+                h.players[i] = true;
+                h.online_id[i] = -1;
+                Ok(())
+            }
+            "chunkMaps" => {
+                h.chunk_maps = num(0)? as usize;
+                h.chunk_grid_width = num(1)? as i32;
+                Ok(())
+            }
+            "chunk" => {
+                let id = num(3)? as usize;
+                let refs = match w.get(4) {
+                    Some(&"-") | None => Vec::new(),
+                    Some(list) => list.split(',').filter_map(|r| r.parse().ok()).collect(),
+                };
+                h.refs.entry(id).or_insert(refs);
+                h.grid
+                    .insert((num(0)? as usize, num(1)? as i32, num(2)? as i32), id);
+                Ok(())
+            }
+            "enter" => s.enter(&mut h),
+            "exit" => s.exit(&mut h),
+            "yield" => s.yield_(&mut h),
+            "reenter" => s.reenter(&mut h),
+            "focusGained" => s.on_display_focus_gained(&mut h),
+            "focusLost" => s.on_display_focus_lost(&mut h),
+            "redirect" => {
+                let next = s.redirect_state();
+                // `new` of the answered state, as the original makes it
+                if next
+                    == zomboid_engine::zombie::game_states::ingame_state::IngameRedirect::MainScreen
+                {
+                    h.emit("new gameStates.MainScreenState");
+                }
+                h.emit(&format!("redirect {}", next.class_name()));
+                Ok(())
+            }
+            _ => return Err(format!("unknown command: {line}")),
+        };
+        if let Err(e) = done {
+            h.emit(&format!("threw {e}"));
+        }
+        let text = |v: &Option<String>| v.clone().unwrap_or_else(|| "null".into());
+        let fields = [
+            s.wait_mul.to_string(),
+            s.number_ticks.to_string(),
+            s.paused.to_string(),
+            fs(s.save_delay),
+            s.redirect
+                .as_ref()
+                .map_or("null", |r| r.class_name())
+                .to_string(),
+            s.did_server_disconnect_state.to_string(),
+            s.fps_key_down.to_string(),
+            s.tick_count.to_string(),
+            s.show_animation_viewer.to_string(),
+            s.show_attachment_editor.to_string(),
+            s.show_chunk_debugger.to_string(),
+            s.show_sprite_model_editor.to_string(),
+            s.show_tile_geometry_editor.to_string(),
+            s.show_global_object_debugger.to_string(),
+            text(&s.show_vehicle_editor),
+            text(&s.show_world_map_editor),
+            s.show_seam_editor.to_string(),
+            s.loading.to_string(),
+        ];
+        h.emit(&format!("= {}", fields.join(" ")));
+    }
+    Ok(h.out)
 }

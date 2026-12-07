@@ -1325,6 +1325,13 @@ fn gameloading_matches_original() {
     check("gameloading", &[cases.to_str().expect("utf-8 path")]);
 }
 
+/// zombie.gameStates.IngameState over tests/ingame_cases.txt.
+#[test]
+fn ingame_matches_original() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ingame_cases.txt");
+    check("ingame", &[cases.to_str().expect("utf-8 path")]);
+}
+
 /// zombie.gameStates.GameStateMachine and TermsOfServiceState over tests/gamestates_cases.txt.
 #[test]
 fn gamestates_matches_original() {

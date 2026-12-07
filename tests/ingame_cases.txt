@@ -1,0 +1,102 @@
+# IngameProbe / pz-dump ingame. After reset: a new IngameState, mode Apocalypse, clock 1000, one player slot and no
+# player, one empty chunk map, every flag false.
+
+# enter in single player: shaders off, FBO UI on
+reset
+player 0
+flag core.Core.supportsFBO true
+flag core.Core.getOptionUIFBO true
+enter
+yield
+reenter
+redirect
+
+# enter: tutorial, shaders, MapCollisionData.startGame throwing
+reset
+player 0
+gameMode Tutorial
+flag core.Core.getUseShaders true
+fail MapCollisionData.startGame
+enter
+
+# enter as a client: the wait for the player id, Steam rich presence
+reset
+player 0
+flag network.GameClient.client true
+flag network.GameClient.connection true
+flag core.znet.SteamUtils.isSteamModeEnabled true
+idAfter 3
+enter
+
+# enter as a client whose connection is gone
+reset
+player 0
+flag network.GameClient.client true
+enter
+
+# enter on a server: no chunk loading
+reset
+player 0
+flag network.GameServer.server true
+flag core.Core.supportsFBO true
+enter
+
+# focus
+reset
+focusGained
+focusLost
+flag core.Core.getOptionPauseOnFocusloss true
+flag GameWindow.isIngameState true
+flag characters.IsoPlayer.hasInstance true
+focusLost
+flag ui.SpeedControls.isReallyVisible true
+focusLost
+flag characters.IsoPlayer.allPlayersDead true
+focusLost
+flag characters.IsoPlayer.allPlayersDead false
+flag core.Core.exiting true
+focusLost
+flag core.Core.exiting false
+flag network.GameClient.client true
+focusLost
+
+# exit: two split-screen players with a gap, the fade, chunks shared between two chunk maps, the databases
+reset
+numPlayers 3
+player 0
+player 2
+clockStep 100
+busy 2
+chunkMaps 2 2
+chunk 0 0 0 1 0
+chunk 0 1 0 2 0,1
+chunk 0 1 1 3 -
+chunk 1 1 0 2 0,1
+chunk 1 0 1 4 0,1
+flag ui.UIManager.useUiFbo true
+flag ui.FPSGraph.instance true
+flag core.znet.SteamUtils.isSteamModeEnabled true
+flag savefile.PlayerDB.isAvailable true
+flag GameWindow.loadedAsClient true
+flag pathfind.nativeCode.PathfindNative.useNativeCode true
+exit
+
+# exit: no player, the world streamer never idle (the 6 s timeout), every caught exception
+reset
+clockStep 3500
+busy 100
+fail ZomboidFileSystem.init
+flag core.Core.soundDisabled true
+exit
+fail scripting.ScriptManager.Load
+busy 0
+exit
+fail ui.TextManager.Init
+flag network.GameServer.server true
+flag core.Core.soundDisabled false
+exit
+
+# exit: an exception outside the try blocks leaves it
+reset
+fail iso.IsoWorld.KillCell
+exit
