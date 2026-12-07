@@ -250,7 +250,21 @@ pub(super) fn supported_item<'w>(world: &'w World<'_>, id: ItemId) -> Result<&'w
         || (item.full_type=="Base.BlowTorch" && item.item_type==ItemType::Drainable
             && matches!(item.kind,crate::zombie::inventory::runtime::item::Kind::Drainable(_)))
         || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::KeyRing{container:Some(_),..}|crate::zombie::inventory::runtime::item::Kind::Bag{container:Some(_),..})
-        || matches!(item.kind, crate::zombie::inventory::runtime::item::Kind::WindowTool | crate::zombie::inventory::runtime::item::Kind::BrokenGlass(_) | crate::zombie::inventory::runtime::item::Kind::GeneralClothing(_)))
+        || matches!(
+            item.kind,
+            crate::zombie::inventory::runtime::item::Kind::WindowTool
+                | crate::zombie::inventory::runtime::item::Kind::BrokenGlass(_)
+                | crate::zombie::inventory::runtime::item::Kind::GeneralClothing(_)
+                | crate::zombie::inventory::runtime::item::Kind::Drainable(_)
+                | crate::zombie::inventory::runtime::item::Kind::HandWeapon(_)
+                | crate::zombie::inventory::runtime::item::Kind::WeaponPart(_)
+                | crate::zombie::inventory::runtime::item::Kind::AlarmClock(_)
+                | crate::zombie::inventory::runtime::item::Kind::AlarmClockClothing(_, _)
+                | crate::zombie::inventory::runtime::item::Kind::Map(_)
+                | crate::zombie::inventory::runtime::item::Kind::RuntimeKeyRing
+                | crate::zombie::inventory::runtime::item::Kind::Moveable(_)
+                | crate::zombie::inventory::runtime::item::Kind::Radio(_, _)
+        ))
         || item.attached_slot >= 0
         || matches!(item.type_name.as_str(), "CandleLit" | "Lantern_HurricaneLit") {
         return Err(unsupported("non-normal/literature, attached or transforming inventory item"));

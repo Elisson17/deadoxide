@@ -1454,8 +1454,17 @@ impl ApplicationHandler for App {
                                             p.inventory_ui.cycle_container(1);
                                         }
                                         KeyCode::Enter if !event.repeat => {
-                                            if let Err(e) = p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
-                                                p.inventory_ui.status = e;
+                                            match p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
+                                                Ok(zomboid_engine::zombie::characters::player_inventory::TransferOutcome::Moved) => {
+                                                    if let Some(hud) = l.live_hud.as_mut() {
+                                                        let pos = p.position();
+                                                        hud.on_item_transfer((pos.x, pos.y, pos.z.floor() as i32));
+                                                    }
+                                                }
+                                                Ok(_) => {}
+                                                Err(e) => {
+                                                    p.inventory_ui.status = e;
+                                                }
                                             }
                                         }
                                         _ => {}
@@ -2536,6 +2545,7 @@ fn main() -> anyhow::Result<()> {
                     anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
                 }
                 player.configure_inventory(save_dir.as_deref(), inv_demo).map_err(anyhow::Error::msg)?;
+                player.inventory_ui.set_readonly_fallback(true);
                 if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
                     let db = a
                         .iter()
@@ -2561,6 +2571,17 @@ fn main() -> anyhow::Result<()> {
                 }
                 player.refresh_inventory(&scene, shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
                 player.select_inventory_column(true);
+                if let Some(j) = a.iter().position(|s| s == "--lua-loot-take") {
+                    let take_n: usize = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let mut moved = 0usize;
+                    for _ in 0..take_n {
+                        match player.transfer_inventory(&scene, shot_clock.as_ref()) {
+                            Ok(zomboid_engine::zombie::characters::player_inventory::TransferOutcome::Moved) => moved += 1,
+                            _ => break,
+                        }
+                    }
+                    println!("save: looted {moved} item(s) from world container into Inventory");
+                }
                 player.inventory_ui.open = true;
             }
             Some(player)
@@ -2586,6 +2607,9 @@ fn main() -> anyhow::Result<()> {
                 let c = iso(pos.x, pos.y, floor);
                 let elevation = pos.z - floor as f32;
                 cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
+                if p.inventory_ui.open {
+                    let _ = p.refresh_inventory(&scene, shot_clock.as_ref());
+                }
             }
         }
         return screenshot(
@@ -3699,11 +3723,18 @@ fn main() -> anyhow::Result<()> {
         println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
         let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
+        player.inventory_ui.set_readonly_fallback(native_export.is_none());
         if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
             let db=a.iter().position(|s|s=="--save").map(|j|std::path::PathBuf::from(&a[j+1]))
                 .filter(|p|p.is_file()).unwrap_or_else(||dir.join("players.db"));
-            match i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id|
-                player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())) {
+            let restore_res = i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id| {
+                if native_export.is_some() {
+                    player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())
+                } else {
+                    player.restore_saved_full_inventory_readonly(&scene,dir,&db,id,world.clock.as_ref())
+                }
+            });
+            match restore_res {
                 Ok(n)=>println!("player: restored {n} supported saved inventory items (session only)"),
                 Err(e)=>log::warn!("player saved inventory restoration rejected: {e}"),
             }

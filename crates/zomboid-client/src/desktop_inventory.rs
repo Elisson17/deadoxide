@@ -65,6 +65,7 @@ pub struct DesktopInventory {
     pub status: String,
     dictionary: Option<DictionaryData>,
     demo: bool,
+    readonly_fallback: bool,
     demo_anchor: Option<(i32, i32, i32)>,
     demo_handle: Option<ContainerId>,
     cached: HashMap<WorldContainerKey, CachedContainer>,
@@ -101,11 +102,18 @@ impl DesktopInventory {
         }).transpose()?;
         Ok(Self {
             open: false, status: String::new(), dictionary, demo,
+            readonly_fallback: false,
             demo_anchor: None, demo_handle: None, cached: HashMap::new(),
             visible: Vec::new(), other_index: 0,
             selected_column: InventoryColumn::Player, selected_row: 0,
             pending_transfer: None,
         })
+    }
+
+    /// Enable read-only E67 world-container fallback (and appliance discovery)
+    /// for interactive/screenshot sessions that do not use `--native-export`.
+    pub fn set_readonly_fallback(&mut self, enabled: bool) {
+        self.readonly_fallback = enabled;
     }
 
     pub(crate) fn scripts<'a>(&self, scene: &'a Scene) -> Result<Scripts<'a>, String> {
@@ -160,10 +168,8 @@ impl DesktopInventory {
             }
         } else if self.dictionary.is_some() {
             let scripts = self.scripts(scene)?;
-            let sources = scene.explored_world_containers_with_keys(square,&player.inventory.key_ids());
-            let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
-                c.wx == square.0.div_euclid(8) && c.wy == square.1.div_euclid(8)))
-                .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
+            let keys = player.inventory.key_ids();
+            let sources = scene.reachable_world_containers_with_keys(square, &keys, self.readonly_fallback);
             for source in sources {
                 let key = source.key;
                 if let Some(cached) = self.cached.get(&key) {
@@ -176,13 +182,25 @@ impl DesktopInventory {
                     }
                     continue;
                 }
+                let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
+                    c.wx == key.square.0.div_euclid(8) && c.wy == key.square.1.div_euclid(8)))
+                    .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
                 let mut native_baseline=None;
+                let readonly_fallback = self.readonly_fallback;
                 let result = if version == Some(WORLD_VERSION) {
                     player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
-                        let c=import_saved(w,&source)?;
-                        let mut native=ByteBufferWriter::new();
-                        native_baseline=Some(w.container_save(c,&mut native).map(|_|native.bytes().to_vec()));
-                        Ok(c)
+                        match import_saved(w, &source) {
+                            Ok(c) => {
+                                let mut native = ByteBufferWriter::new();
+                                native_baseline = Some(w.container_save(c, &mut native).map(|_| native.bytes().to_vec()));
+                                Ok(c)
+                            }
+                            Err(e) if readonly_fallback => {
+                                native_baseline = None;
+                                import_saved_readonly_e67(w, &source).map_err(|_| e)
+                            }
+                            Err(e) => Err(e),
+                        }
                     })
                 } else {
                     Err("unsupported saved chunk version".into())
@@ -608,7 +626,9 @@ impl DesktopInventory {
     /// name, row index from another frame, or user-supplied coordinates.
     pub fn select_transfer_handle(&mut self, player: &LocalPlayer, item: ItemId, destination: ContainerId) -> Result<(), String> {
         self.pending_transfer = None;
-        validate_desktop_item_class(player.inventory.items().get(item).ok_or("unknown transfer item")?)?;
+        if !self.readonly_fallback {
+            validate_desktop_item_class(player.inventory.items().get(item).ok_or("unknown transfer item")?)?;
+        }
         let source = player.inventory.items().get(item).and_then(|it| it.container)
             .ok_or("inventory item no longer has a source")?;
         let reachable = self.transfer_handles(player);
@@ -655,8 +675,11 @@ impl DesktopInventory {
             let scripts = self.scripts(scene)?;
             let root = player.inventory.root;
             let traits = &player.traits;
+            let strict_class = !self.readonly_fallback;
             let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
-                validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+                if strict_class {
+                    validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+                }
                 e.transfer_item(w, root, src, dest, item, traits)
             })?;
             self.clamp_selection(player);
@@ -683,8 +706,11 @@ impl DesktopInventory {
         let scripts = self.scripts(scene)?;
         let traits = &player.traits;
         let item = selected.unwrap();
+        let strict_class = !self.readonly_fallback;
         let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
-            validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+            if strict_class {
+                validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+            }
             e.transfer_item(w, root, src, dest, item, traits)
         })?;
         self.status = match outcome {
@@ -911,6 +937,78 @@ fn import_saved(w: &mut World<'_>, source: &SavedWorldContainer) -> Result<Conta
         let mut items:Vec<_>=container_subtree(w,c)?.into_iter().collect();
         items.sort_unstable();
         for id in items { w.add_to_process_items(id); }
+        Ok(c)
+    })
+}
+
+/// Read-only per-group E67 world-container loader used only when `--native-export`
+/// is absent. Probes each `CompressIdenticalItems` group on a staged world so
+/// containers holding `Clothing`, `Drainable`, `Weapon`, `AlarmClock`, `Map`,
+/// `Moveable`, etc. populate PR #5's original Lua `ISInventoryPage` Loot pane.
+fn import_saved_readonly_e67(w: &mut World<'_>, source: &SavedWorldContainer) -> Result<ContainerId, String> {
+    let raw = &source.raw;
+    let mut b = ByteBuffer::wrap(raw);
+    if read_string(&mut b)? != source.type_name || b.get()? == 0 {
+        return Err("saved container metadata mismatch".into());
+    }
+    let head_end = b.position();
+    let group_count = b.get_short()?;
+    if group_count < 0 {
+        return Err("invalid compressed group count".into());
+    }
+    let mut group_slices: Vec<&[u8]> = Vec::with_capacity(group_count as usize);
+    for _ in 0..group_count {
+        let g_start = b.position();
+        let repeat = b.get_int()?;
+        let len = b.get_int()?;
+        if repeat <= 0 || len < 8 {
+            return Err("invalid saved item framing".into());
+        }
+        b.get_bytes(len as usize)?;
+        let tail = (repeat as usize - 1).checked_mul(4).ok_or("saved item count overflow")?;
+        b.get_bytes(tail)?;
+        group_slices.push(&raw[g_start..b.position()]);
+    }
+    let tail_start = b.position();
+    b.get()?; // hasBeenLooted
+    if b.get_int()? != source.capacity || b.remaining() != 0 {
+        return Err("saved capacity or length mismatch".into());
+    }
+    let head = &raw[..head_end];
+    let tail = &raw[tail_start..];
+
+    let mut passing: Vec<&[u8]> = Vec::new();
+    for g in group_slices {
+        let mut single = ByteBufferWriter::new();
+        single.put_bytes(head);
+        single.put_short(1);
+        single.put_bytes(g);
+        single.put_bytes(tail);
+        let mut stage = stage_world(w);
+        let c = stage.new_container(&source.type_name, source.capacity);
+        let mut sb = ByteBuffer::wrap(single.bytes());
+        if stage.container_load(c, &mut sb, WORLD_VERSION).is_ok() && sb.remaining() == 0 {
+            passing.push(g);
+        }
+    }
+
+    let mut combined = ByteBufferWriter::new();
+    combined.put_bytes(head);
+    combined.put_short(i16::try_from(passing.len()).map_err(|_| "too many container groups")?);
+    for g in passing {
+        combined.put_bytes(g);
+    }
+    combined.put_bytes(tail);
+
+    rollback_append(w, |w| {
+        let c = w.new_container(&source.type_name, source.capacity);
+        let mut cb = ByteBuffer::wrap(combined.bytes());
+        w.container_load(c, &mut cb, WORLD_VERSION)?;
+        let mut items: Vec<_> = container_subtree(w, c)?.into_iter().collect();
+        items.sort_unstable();
+        for id in items {
+            w.add_to_process_items(id);
+        }
         Ok(c)
     })
 }

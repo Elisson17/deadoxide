@@ -657,7 +657,11 @@ impl World<'_> {
                     if script.has_components() && !super::item::is_native_stock_weapon(&full_type)
                         && super::world::key_origin_attributes(script)?.is_none(){return Err(unported("InventoryItem.load entity components"));}
                 }
-                self.create_item(&full_type)?
+                if strict_keys {
+                    self.create_item(&full_type)?
+                } else {
+                    self.create_item_for_load(&full_type)?
+                }
             }
             None=>None,
         };
