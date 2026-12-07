@@ -166,12 +166,35 @@ what is compared is the fields, the statics, latestSave.ini and the order and ar
   the port makes this state yet (`MenuSession` does not run it).
 - The thread ran on the probe's own thread (`Thread.run`), with `Object.wait` answered by `update`: no concurrency was
   compared. `run_loader` blocks in the host's `wait_asset_lock`; how the port schedules it is not decided.
-- NOT PORTED: IngameState, the asset locks' monitors and InterruptedException, the Lua thread's `debugOwnerThread`.
+- NOT PORTED: making the IngameState (its port is below), the asset locks' monitors and InterruptedException, the Lua thread's `debugOwnerThread`.
 - UNKNOWN for the wiring: `Translator.getUI().keySet()` order (a Java HashMap's, which decides the tip a Rand draw
   picks; the host must give the keys in that order), and the pixels of the loading screen.
 - UNKNOWN: the effects of what the thread calls (`IsoWorld.init`, `GameWindow.save`, ChatManager, Bullet's physics
   meshes, the global object systems): all behind the host. `IsoWorld.init` does not run on the server, so no
   `server_case` covers it whole.
+
+## IngameState's control flow (2026-12-07, Linux)
+
+`zombie::game_states::ingame_state` ports the whole class: the constructor, enter, exit, yield, reenter, redirectState,
+the display focus callbacks, update (updateInternal, UpdateStuff, TickMusicDirector, onTick, updateManagers), render
+(the world frames, the world text and the screen UI), the debug overheads and their point translations,
+debugFullyStreamedIn, createWorld, copyWorld, copyDirectory and countAllFiles.
+`sh tools/oracle.sh ingame` -> `OK   ingame: 3331 lines identical`: the ORIGINAL class and ScreenFader over
+tests/ingame_cases.txt (single player, client, server, split screen, Tutorial; the exit's fade, chunk release and every
+caught exception; Core.exiting, a lost server, a world tick that throws and copies the save to `<name>_crash` on real
+files, every debug editor by field and key; the frames with UI elements, sleeping players and the FPS graph; the debug
+overheads over made-up squares and buildings at screen 1280x720). Every call out of the two classes is redirected to the
+probe (data objects of the overheads and the enums run for real), so what is compared is the state's fields, the order
+and arguments of the calls and the copied files, not the calls' effect.
+
+- Everything outside the class is the `IngameHost` trait, which has no implementation but `pz-dump`'s: nothing in the
+  port makes this state yet. A call out is a string naming the Java member (`call("iso.IsoWorld.update")`), not a
+  typed method.
+- NOT PORTED: `debugTimes` (System.nanoTime values the class only writes); `DebugType` is not told apart in debugln.
+- UNKNOWN: the effects of everything called (`IsoWorld.update`/`render`, the managers, the resets and reloads of
+  `exit`); threads (`ObjectAmbientEmitters.update` on the fork-join pool is made in place); Windows paths in
+  createWorld/copyWorld; copying a directory that cannot be listed (the original throws a NullPointerException, the port
+  logs an IOException); pixels.
 
 ## The menu in a window, with the mouse (2026-11-25)
 

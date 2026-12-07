@@ -539,6 +539,10 @@ pub fn copy_world(h: &mut impl IngameHost, src: &str, dest: &str) -> Result<(), 
 
 /// zombie.gameStates.IngameState.countAllFiles with its CountFileVisitor: every entry under `dir` that is not a
 /// directory (links are not followed); one that cannot be read is logged.
+/// zombie.gameStates.IngameState.preVisitDirectory
+/// zombie.gameStates.IngameState.visitFile
+/// zombie.gameStates.IngameState.visitFileFailed
+/// zombie.gameStates.IngameState.postVisitDirectory
 fn count_all_files(h: &mut impl IngameHost, dir: &Path) -> i32 {
     match std::fs::symlink_metadata(dir) {
         Ok(m) if !m.is_dir() => 1,
@@ -1297,6 +1301,7 @@ impl IngameState {
 
     /// zombie.gameStates.IngameState.render (renderInternal): every player's world, then every player's text, then
     /// the UI.
+    /// zombie.gameStates.IngameState.renderInternal
     pub fn render(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
         let mut clear = true;
         let mut n = 0;
@@ -1340,6 +1345,7 @@ impl IngameState {
     }
 
     /// zombie.gameStates.IngameState.renderframetext (renderFrameTextInternal): the UI that follows the world.
+    /// zombie.gameStates.IngameState.renderFrameTextInternal
     pub fn render_frame_text(
         &mut self,
         h: &mut impl IngameHost,
@@ -1381,6 +1387,7 @@ impl IngameState {
     }
 
     /// zombie.gameStates.IngameState.renderframe (renderFrameInternal): one player's view of the world.
+    /// zombie.gameStates.IngameState.renderFrameInternal
     pub fn render_frame(&mut self, h: &mut impl IngameHost, player: i32) -> Result<(), String> {
         if !h.flag("characters.IsoPlayer.getInstance") {
             h.set_player_instance(0);
@@ -1427,6 +1434,7 @@ impl IngameState {
 
     /// zombie.gameStates.IngameState.renderframeui (renderFrameUI): the screen UI, the FPS graph's key and the sleeping
     /// players' tick.
+    /// zombie.gameStates.IngameState.renderFrameUI
     pub fn render_frame_ui(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
         if h.start_frame_ui() {
             calls(

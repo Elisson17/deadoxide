@@ -7,7 +7,7 @@
 //! `run_loader` is the loading thread's `run` (`GameLoadingState$1`): its two asset waits are the host's
 //! `wait_asset_lock`, which must let `update` run, on another thread or by calling it.
 //!
-//! Not ported: what the thread calls (the host's), IngameState (`redirect_state` answers which state to make), the two
+//! Not ported: what the thread calls (the host's), making the IngameState (`redirect_state` answers which state to make; its port is `ingame_state`), the two
 //! asset locks' monitors and InterruptedException, and the Lua thread's `debugOwnerThread` writes (the port has no
 //! debug owner).
 use std::path::{Path, PathBuf};

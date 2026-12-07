@@ -17,9 +17,9 @@
   "engine": {
     "classesTouched": 656,
     "classes": 3432,
-    "methodsCited": 2554,
+    "methodsCited": 2592,
     "methods": 46318,
-    "methodPercent": 5.51,
+    "methodPercent": 5.6,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -67,6 +67,7 @@
       "glbmodels.windows",
       "glbmodelscene.linux",
       "glbscene.linux",
+      "ingame.linux",
       "inventory.linux",
       "inventory.windows",
       "items.linux",
