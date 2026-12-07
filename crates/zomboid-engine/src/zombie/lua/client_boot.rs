@@ -309,6 +309,8 @@ impl MenuSession {
         let now = s.platform.current_time_millis.get();
         self.main_screen_state.render_after_ui(
             &mut s.state.sprite_renderer.borrow_mut(),
+            // UIManager.getBlack(): not ported (fadeAlpha stays 0 until exit is wired)
+            None,
             CORE_WIDTH,
             CORE_HEIGHT,
             now,

@@ -427,17 +427,20 @@ impl MainScreenState {
         self.render_background(sr, rand, f);
     }
 
-    /// The part of zombie.gameStates.MainScreenState.render after UIManager.render: the fade overlay (fadeAlpha is
-    /// only set by exit, so 0 in the menu), then the screen fader, made on the first render and started from black.
-    /// (GameWindow.drawReloadingLua, ActiveMods.renderUI and JoypadManager.renderUI draw nothing in this menu: not
-    /// ported.)
+    /// The part of zombie.gameStates.MainScreenState.render after UIManager.render: the fade overlay
+    /// (render_fade_overlay; fadeAlpha is only set by exit, so 0 in the menu; `black` is UIManager.getBlack(), not
+    /// ported yet, so callers pass None until it is), then the screen fader, made on the first render and started
+    /// from black. (GameWindow.drawReloadingLua's box is render_reloading_lua_box, for the caller that has it;
+    /// ActiveMods.renderUI and JoypadManager.renderUI draw nothing in this menu: not ported.)
     pub fn render_after_ui(
         &mut self,
         sr: &mut SpriteRenderer,
+        black: Option<&TextureRef>,
         screen_w: i32,
         screen_h: i32,
         now_ms: i64,
     ) {
+        self.render_fade_overlay(sr, black, screen_w, screen_h);
         let fader = self.screen_fader.get_or_insert_with(|| {
             let mut f = ScreenFader::default();
             f.start_fade_from_black();
@@ -1230,8 +1233,8 @@ pub fn render_reloading_lua_box(sr: &mut SpriteRenderer, b: &ReloadingLuaBox) {
 impl MainScreenState {
     /// zombie.gameStates.MainScreenState.render, the fade block: when `fadeAlpha > 0` (exit sets it while it renders
     /// its 250 ms fade out), `UIManager.DrawTexture(UIManager.getBlack(), 0.0, 0.0, screenWidth, screenHeight,
-    /// fadeAlpha)`: its x, y, width, height and alpha. (render_after_ui above does not draw it yet: it runs between
-    /// UIManager.render and ActiveMods.renderUI.)
+    /// fadeAlpha)`: its x, y, width, height and alpha. (render_after_ui draws it, between UIManager.render and
+    /// the screen fader.)
     pub fn fade_overlay_args(&self, screen_w: i32, screen_h: i32) -> Option<[f64; 5]> {
         if self.fade_alpha > 0.0 {
             Some([
