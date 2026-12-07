@@ -486,6 +486,9 @@ sel gameloading && run_case gameloading GameLoadingProbe "$HERE/tests/gameloadin
 # ingame: the ORIGINAL IngameState and ScreenFader over tests/ingame_cases.txt (every call out of them redirected to the
 # probe)
 sel ingame && run_case ingame IngameProbe "$HERE/tests/ingame_cases.txt"
+# worldinit: the ORIGINAL IsoWorld.init and readWorldVersion over tests/worldinit_cases.txt (every other call out of
+# them redirected to the probe and logged with its arguments; the save's files are real, in a scratch folder)
+sel worldinit && run_case worldinit WorldInitProbe "$HERE/tests/worldinit_cases.txt"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step

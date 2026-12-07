@@ -1,7 +1,8 @@
 //! The MenuSession as the host of LoadingQueueState and GameLoadingState (single player), for the window client's
 //! `--menu --loading`. Real: text, fonts, textures, the black screen and fader, translations, mouse and keyboard, the
-//! clock, the tip draws, the `server` Lua and the events. Everything that loads or saves the world, and the sounds, does
-//! nothing and is reported once as `not ported: <member>`. The IngameState is not made: the session stays on the
+//! clock, the tip draws, the `server` Lua and the events. `IsoWorld.init` runs on `world_init_host` (the save's files
+//! and the meta grid are real). Everything else that loads or saves the world, and the sounds, does nothing and is
+//! reported once as `not ported: <member>`. The IngameState is not made: the session stays on the
 //! loading screen. The loading thread runs on the game's thread, right after `enter`.
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -592,7 +593,7 @@ impl GameLoadingHost for MenuSession {
         Ok(())
     }
     fn iso_world_init(&mut self) -> Result<(), String> {
-        self.stub("iso.IsoWorld.init")
+        super::world_init_host::iso_world_init(self)
     }
     fn debug_general(&mut self, message: &str) {
         println!("{message}");

@@ -85,6 +85,8 @@ pub struct MenuSession {
     pub main_screen_state: crate::zombie::game_states::main_screen_state::MainScreenState,
     /// The LoadingQueueState and the GameLoadingState (loading_host)
     pub loading: super::loading_host::Loading,
+    /// What IsoWorld.init built (world_init_host)
+    pub world_load: super::world_init_host::WorldLoad,
 }
 
 impl MenuSession {
@@ -118,6 +120,7 @@ impl MenuSession {
             clock_ms,
             main_screen_state: Default::default(),
             loading: Default::default(),
+            world_load: Default::default(),
         };
         s.lm.statics
             .state

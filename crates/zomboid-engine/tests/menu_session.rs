@@ -52,7 +52,12 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
     assert!(!s.loading.game.unexpected_error);
     // the loading thread ran to its end over the stubs
     assert!(s.loading.game.done && s.loading.game.player_created);
-    assert!(s.loading.not_ported.contains("iso.IsoWorld.init"));
+    // IsoWorld.init ran on a save folder with no files: no world version, and on to the cell load, which is not ported
+    assert_eq!(s.world_load.world.saved_world_version, -1);
+    assert!(s
+        .loading
+        .not_ported
+        .contains("iso.CellLoader.LoadCellBinaryChunk"));
     // the loading screen queues the black quad and text
     assert!(s.sprites().num_sprites > 1);
 
@@ -62,7 +67,12 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
     }
     assert!(s.loading.game.showed_click_to_skip);
     assert!(!s.loading.not_ported.contains("gameStates.IngameState"));
-    s.mouse(0, 0, [true, false, false, false, false, false, false, false], 100);
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
     s.frame(false).expect("click");
     assert!(s.loading.not_ported.contains("gameStates.IngameState"));
     assert_eq!(s.states.current, Some(MenuState::GameLoading));
@@ -88,6 +98,15 @@ fn clicking_continue_reaches_the_loading_screen() {
     map_ver.extend("Muldraugh, KY".encode_utf16().flat_map(u16::to_be_bytes));
     std::fs::write(save.join("map_ver.bin"), map_ver).expect("map_ver.bin");
     std::fs::write(save.join("mods.txt"), "VERSION = 1,\nmods\n{\n}\n").expect("mods.txt");
+    // map_worldgen.bin as WorldGenParams.save writes it: "WGEN", version 249, the seed (StringUTF: an empty one is a
+    // zero short), then the generated world's cells 10..20 on both axes, inside the authored map
+    let mut worldgen = b"WGEN".to_vec();
+    worldgen.extend(249i32.to_be_bytes());
+    worldgen.extend(0i16.to_be_bytes());
+    for v in [10i32, 10, 20, 20] {
+        worldgen.extend(v.to_be_bytes());
+    }
+    std::fs::write(save.join("map_worldgen.bin"), worldgen).expect("map_worldgen.bin");
     rusqlite::Connection::open(save.join("players.db"))
         .and_then(|db| {
             db.execute_batch(
@@ -119,7 +138,10 @@ fn clicking_continue_reaches_the_loading_screen() {
     let (x, y) = (next(), next());
 
     let down = [true, false, false, false, false, false, false, false];
-    for (i, buttons) in [[false; 8], [false; 8], down, [false; 8]].into_iter().enumerate() {
+    for (i, buttons) in [[false; 8], [false; 8], down, [false; 8]]
+        .into_iter()
+        .enumerate()
+    {
         s.mouse(x, y, buttons, 6000 + 100 * i as i64);
         s.frame(true).expect("click");
     }
@@ -128,5 +150,36 @@ fn clicking_continue_reaches_the_loading_screen() {
     }
     assert_eq!(s.states.current, Some(MenuState::GameLoading));
     assert!(!s.loading.game.unexpected_error);
+
+    // IsoWorld.init read the save: its version and map, and built the meta grid of that map. The grid's bounds are the
+    // lowest and highest cell named by the map's lot headers (`<x>_<y>.lotheader`), read here straight from the folder,
+    // widened by the saved world generator's cells (IsoMetaGrid.CreateStep1); those lie inside the map here.
+    let w = &s.world_load;
+    assert_eq!(w.world.saved_world_version, 249);
+    assert_eq!(s.lm.statics.state.game.borrow().game_map, "Muldraugh, KY");
+    let (mut min, mut max) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+    for e in std::fs::read_dir(root.join("media/maps/Muldraugh, KY")).expect("map folder") {
+        let name = e.expect("entry").file_name().to_string_lossy().into_owned();
+        let Some(xy) = name.strip_suffix(".lotheader") else {
+            continue;
+        };
+        let (x, y) = xy.split_once('_').expect("x_y");
+        let (x, y): (i32, i32) = (x.parse().expect("x"), y.parse().expect("y"));
+        (min, max) = ((min.0.min(x), min.1.min(y)), (max.0.max(x), max.1.max(y)));
+    }
+    let g = w
+        .meta_grid
+        .as_ref()
+        .expect("CreateStep1 and CreateStep2 ran");
+    assert_eq!((w.world_gen.min_x_cell, w.world_gen.max_y_cell), (10, 20));
+    assert_eq!(((g.min_x, g.min_y), (g.max_x, g.max_y)), (min, max));
+    assert!(!g.buildings.is_empty());
+    // no map_t.bin in this save: GameTime.load reads nothing, as the original's FileNotFoundException branch
+    assert!(w.game_time.is_none());
+    // a live player: the load stops at LoadPlayerForInfo, which is not ported
+    assert!(s
+        .loading
+        .not_ported
+        .contains("iso.IsoWorld.LoadPlayerForInfo"));
     let _ = std::fs::remove_dir_all(&cache);
 }

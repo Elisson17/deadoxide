@@ -24,6 +24,8 @@ mod models;
 mod path_dump;
 #[path = "pz-dump-player.rs"]
 mod player_dump;
+#[path = "pz-dump-worldinit.rs"]
+mod worldinit_dump;
 #[path = "pz-dump-player-move.rs"]
 mod player_move;
 #[path = "pz-dump-player-aim.rs"]
@@ -226,6 +228,7 @@ fn main() {
         Some("loadingqueue") if a.len() == 4 => loadingqueue(Path::new(&a[3])),
         Some("gameloading") if a.len() == 4 => gameloading(Path::new(&a[3])),
         Some("ingame") if a.len() == 4 => ingame(Path::new(&a[3])),
+        Some("worldinit") if a.len() == 4 => worldinit_dump::worldinit(Path::new(&a[3])),
         Some("msstartup") if a.len() == 5 => msstartup(&a[2], &a[3], Path::new(&a[4])),
         Some("msrender") if a.len() == 4 => msrender(Path::new(&a[2])),
         Some("msstate") if a.len() == 3 => msstate(),

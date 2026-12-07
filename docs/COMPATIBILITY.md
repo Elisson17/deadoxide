@@ -169,7 +169,7 @@ what is compared is the fields, the statics, latestSave.ini and the order and ar
 - NOT PORTED: making the IngameState (its port is below), the asset locks' monitors and InterruptedException, the Lua thread's `debugOwnerThread`.
 - UNKNOWN for the wiring: `Translator.getUI().keySet()` order (a Java HashMap's, which decides the tip a Rand draw
   picks; the host must give the keys in that order), and the pixels of the loading screen.
-- UNKNOWN: the effects of what the thread calls (`IsoWorld.init`, `GameWindow.save`, ChatManager, Bullet's physics
+- UNKNOWN: the effects of what the thread calls (`IsoWorld.init` beyond its first files, `GameWindow.save`, ChatManager, Bullet's physics
   meshes, the global object systems): all behind the host. `IsoWorld.init` does not run on the server, so no
   `server_case` covers it whole.
 
@@ -210,7 +210,8 @@ game.
 - The menu's "Continue" gets here (2026-12-07; section below). "Tutorial" still does not (`createWorld`,
   `doTutorial`). (Corrected: this note said `ActiveMods` was not ported; it was, only not exposed to Lua.)
 - The loading thread runs on the game's thread. The intro advances per frame (the window host does not move
-  `fpsMultiplier`), so its speed follows the frame rate. The load itself reads no save: it takes the new-game path whatever Continue chose.
+  `fpsMultiplier`), so its speed follows the frame rate. (Corrected 2026-12-07: the load now runs the ported
+  `IsoWorld.init`, which reads the save Continue chose; see "IsoWorld.init: the load reads the save".)
 
 ## The menu's "Continue" (2026-12-07, Linux)
 
@@ -229,7 +230,38 @@ players.db and vehicles.db alive, dead, nulls and not a database; map_p.bin; a m
 - NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
   and `getModInfoByID` is missing); a dead or missing player goes to character creation, not tried.
 - `getMods()` / `getMapOrder()` give Lua a copy of the list.
-- The world is not loaded and nothing is written to the save (the loading host's `no_save`).
+- The world is not loaded and nothing is written to the save (the loading host's `no_save`). (Corrected 2026-12-07:
+  the load now reads the save's first files, section below.)
+
+## IsoWorld.init: the load reads the save (2026-12-07, Windows 11)
+
+`zombie::iso::world_init` ports `IsoWorld.init` whole (single player, client and server branches) and
+`readWorldVersion`; every call out of the method is the `WorldInitHost` trait (a string naming the Java member, as
+IngameHost). `sh tools/oracle.sh worldinit` -> `OK   worldinit: 9159 lines identical`: `WorldInitProbe` runs the
+ORIGINAL `init` with every outgoing call redirected (java.lang.classfile, `PZMath` and `GameWindow.ReadString` real)
+over tests/worldinit_cases.txt (a new game, Continue with map_ver.bin / id_manager_data.bin / important_area_data.bin
+and a live player, map_ver.bin cut short, the version error, tutorial, the new-game player made from the Lua descriptor,
+a throwing WeatherFxMask, script and sprite-config errors, client checksum / spawn point / disconnect / network player,
+a dedicated server and its soft reset, map_t.bin's GMTM on a server, WorldGenParams not present). Compared: the order
+and arguments of the calls, the files read, IsoWorld's fields; not the calls' effect. Linux hash: UNKNOWN (not run).
+
+`MenuSession` hosts it (`zombie::lua::world_init_host`): Continue now reads `map_ver.bin` (Core.gameMap, the world
+version), `map_worldgen.bin` (`WorldGenParams.load`), `map_t.bin` (`GameTime.load`, if present), and builds the save
+map's meta grid (`IsoMetaGrid.CreateStep1` over every lot header, widened by the generator's cells, then `CreateStep2`).
+Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue_reaches_the_loading_screen`: version
+249, the map, the generator's cells, the grid bounds against the map folder's lot header names, buildings loaded).
+
+- The load stops at `LoadPlayerForInfo` (not ported) for a save with a live player, as a failed player read does in
+  the original. A new game (no files) goes on to `CellLoader.LoadCellBinaryChunk`, not ported.
+- PLACEHOLDER: the meta grid reads SandboxOptions' defaults (Alarm 4, AlarmDecay 2, power on): `map_sand.bin` is
+  not read. NOT PORTED: `IsoMetaGrid.load` (`map_meta.bin`), the Lua world events, tile definitions, the cell load,
+  the Voronoi values of the world generator in `CreateStep1`.
+- UNKNOWN: a save written by the game was not tried (the test's save is made up); the debug scenario
+  (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false; the poisonous-food strings of
+  GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order on one thread.
+- Seen on this PC (2026-12-07): the golden hashes of `msmain`, `msrender` and `tislogo` no longer match, while
+  `sh tools/oracle.sh` reports original and port identical for all three (654, 1274, 2275 lines): the output of both
+  sides changed on this machine. Cause UNKNOWN; the goldens were left as committed.
 
 ## The menu in a window, with the mouse (2026-11-25)
 

@@ -1362,6 +1362,13 @@ fn ingame_matches_original() {
     check("ingame", &[cases.to_str().expect("utf-8 path")]);
 }
 
+/// zombie.iso.IsoWorld.init over tests/worldinit_cases.txt.
+#[test]
+fn worldinit_matches_original() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/worldinit_cases.txt");
+    check("worldinit", &[cases.to_str().expect("utf-8 path")]);
+}
+
 /// zombie.gameStates.GameStateMachine and TermsOfServiceState over tests/gamestates_cases.txt.
 #[test]
 fn gamestates_matches_original() {
