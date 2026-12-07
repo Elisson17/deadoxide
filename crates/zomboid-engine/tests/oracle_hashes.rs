@@ -1312,6 +1312,11 @@ fn tislogo_matches_original() {
 }
 
 #[test]
+fn msstate_matches_original() {
+    check("msstate", &[]);
+}
+
+#[test]
 fn javachars_match_original() {
     check("javachars", &[]);
 }

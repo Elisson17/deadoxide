@@ -1,16 +1,23 @@
 //! zombie.gameStates.MainScreenState: the main menu's game state. Ported: `render`'s background (the black quad, the
 //! lightning state machine, `Rand.Next(150)`, `renderOriginalBackground`, `renderVideo` over the port's VideoTexture)
-//! and its screen fader.
+//! and its screen fader; the state machine (`enter`, `update` with the connectToServerState hook, `exit`'s fade step,
+//! `ShouldShowLogo`, `setConnectToServerState`), ScreenElement and the two DrawTexture overloads.
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
 use crate::java::JavaRandom;
+use crate::zombie::core::color::Color;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::{PngSize, TextureRef};
 use crate::zombie::core::textures::video_texture::VideoTexture;
+use crate::zombie::game_states::tis_logo_state::StateAction;
 use crate::zombie::ui::screen_fader::ScreenFader;
+use crate::zombie::ui::text_manager::FontRef;
+
+/// `MainScreenState.VERSION`, the text after "Version: " that ScreenElement.render draws.
+pub const VERSION: &str = "RC 3";
 
 /// The textures `renderOriginalBackground` draws, in its order (Title, Title2, Title3, Title4, then the lightning).
 pub const BACKGROUND: [&str; 8] = [
@@ -85,6 +92,55 @@ impl ScreenElement {
         }
     }
 
+    /// zombie.gameStates.MainScreenState.ScreenElement.render: `xCount` copies of the texture at (int) x, (int) y,
+    /// each (int)(width * totalScale) by (int)(height * totalScale) at the element's alpha, the next one at
+    /// `(int)(x + width * totalScale)` (float sum of the int x), then "Version: RC 3" right-aligned at (offscreen
+    /// width - 5, offscreen height - 15) in TextManager's default font (`font`; the original's NullPointerException
+    /// when it is null is not reproduced: nothing is drawn). Not oracle-checked (no headless SpriteRenderer probe).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &self,
+        sr: &mut SpriteRenderer,
+        tex: Option<&TextureRef>,
+        total_scale: f32,
+        off_w: i32,
+        off_h: i32,
+        font: Option<&FontRef>,
+    ) {
+        let mut x = self.x as i32;
+        let y = self.y as i32;
+        for _ in 0..self.x_count {
+            draw_texture(
+                sr,
+                tex,
+                x,
+                y,
+                (self.tex_width as f32 * total_scale) as i32,
+                (self.tex_height as f32 * total_scale) as i32,
+                self.alpha,
+            );
+            x = (x as f32 + self.tex_width as f32 * total_scale) as i32;
+        }
+        // TextManager.DrawStringRight(double x, double y, String, double r, g, b, a): x -= font.getWidth(str), then
+        // font.drawString with every argument cast to float
+        if let Some(font) = font {
+            let s: Vec<u16> = format!("Version: {VERSION}").encode_utf16().collect();
+            let font = font.borrow();
+            let mut dx = f64::from(off_w - 5);
+            dx -= f64::from(font.get_width(&s));
+            font.draw_string(
+                sr,
+                dx as f32,
+                f64::from(off_h - 15) as f32,
+                &s,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+            );
+        }
+    }
+
     /// zombie.gameStates.MainScreenState.ScreenElement.setY: `y = sy = y - tex.getHeight() * totalScale`
     pub fn set_y(&mut self, y: f32, total_scale: f32) {
         self.y = y - self.tex_height as f32 * total_scale;
@@ -149,6 +205,8 @@ pub struct MainScreenState {
     pub video_failed: bool,
     /// Not the original's: VideoTexture::hold for the video once opened (`zomboid-client --video-frame`)
     pub video_hold: Option<usize>,
+    /// `connectToServerState` (private; null unless setConnectToServerState gave one)
+    pub connect_to_server_state: Option<Rc<RefCell<dyn ConnectToServer>>>,
 }
 
 impl Default for MainScreenState {
@@ -177,6 +235,7 @@ impl Default for MainScreenState {
             video_tex: None,
             video_failed: false,
             video_hold: None,
+            connect_to_server_state: None,
         }
     }
 }
@@ -203,7 +262,7 @@ pub struct BackgroundFrame<'a> {
 
 /// zombie.gameStates.MainScreenState.DrawTexture(Texture, int, int, int, int, float): `renderi(tex, x, y, w, h, 1, 1,
 /// 1, alpha)`
-fn draw_texture(
+pub fn draw_texture(
     sr: &mut SpriteRenderer,
     tex: Option<&TextureRef>,
     x: i32,
@@ -213,6 +272,36 @@ fn draw_texture(
     a: f32,
 ) {
     sr.renderi(tex, x, y, w, h, 1.0, 1.0, 1.0, a);
+}
+
+/// zombie.gameStates.MainScreenState.DrawTexture(Texture, int, int, int, int, Color): `renderi(tex, x, y, w, h,
+/// col.r, col.g, col.b, col.a)`
+pub fn draw_texture_color(
+    sr: &mut SpriteRenderer,
+    tex: Option<&TextureRef>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    col: &Color,
+) {
+    sr.renderi(tex, x, y, w, h, col.r, col.g, col.b, col.a);
+}
+
+/// zombie.gameStates.MainScreenState.connectToServerState's type, zombie.gameStates.ConnectToServerState (not
+/// ported): the two calls MainScreenState.update makes on it.
+pub trait ConnectToServer: std::fmt::Debug {
+    /// zombie.gameStates.ConnectToServerState.update
+    fn update(&mut self) -> StateAction;
+    /// zombie.gameStates.ConnectToServerState.exit
+    fn exit(&mut self);
+}
+
+/// zombie.gameStates.MainScreenState.getInstance: the static `instance`, which enter sets to the state entered (null
+/// before). The port keeps no static: the owner of the entered state holds it (client_boot's ClientBoot, whose Lua
+/// `MainScreenState.getInstance` answers with its MainScreenStateObject) and passes it here.
+pub fn get_instance(instance: Option<&MainScreenState>) -> Option<&MainScreenState> {
+    instance
 }
 
 impl MainScreenState {
@@ -259,10 +348,59 @@ impl MainScreenState {
         no_video_effects
     }
 
-    /// zombie.gameStates.MainScreenState.update after its `triggerEvent("OnFETick", 0.0)` (the caller fires it; no
-    /// connectToServerState in the menu): the click debounce counts down, every element updates, lastW/lastH take the
-    /// offscreen size. DebugFileWatcher.update, ZomboidFileSystem.update and Core.CheckDelayResetLua do nothing in the
-    /// menu without file watching, mod changes or a pending Lua reset (not ported). Returns StateAction.Remain.
+    /// zombie.gameStates.MainScreenState.update: with a connectToServerState, its update first; when that answers
+    /// Continue, its exit, the field cleared, and Remain without the rest. Then `on_fe_tick` (the caller's
+    /// `LuaEventManager.triggerEvent("OnFETick", 0.0)`) and update_after_fe_tick. Always Remain.
+    pub fn update(&mut self, off_w: i32, off_h: i32, on_fe_tick: impl FnOnce()) -> StateAction {
+        if let Some(c) = self.connect_to_server_state.clone() {
+            let action = c.borrow_mut().update();
+            if action == StateAction::Continue {
+                c.borrow_mut().exit();
+                self.connect_to_server_state = None;
+                return StateAction::Remain;
+            }
+        }
+        on_fe_tick();
+        self.update_after_fe_tick(off_w, off_h);
+        StateAction::Remain
+    }
+
+    /// zombie.gameStates.MainScreenState.setConnectToServerState
+    pub fn set_connect_to_server_state(&mut self, state: Option<Rc<RefCell<dyn ConnectToServer>>>) {
+        self.connect_to_server_state = state;
+    }
+
+    /// zombie.gameStates.MainScreenState.ShouldShowLogo
+    pub fn should_show_logo(&self) -> bool {
+        self.show_logo
+    }
+
+    /// zombie.gameStates.MainScreenState.exit, one pass of its fade loop, with the wall clock taken out: `elapsed_ms`
+    /// is `Calendar.getTimeInMillis() - startTime` of this pass. fadeAlpha = min(1, (float) elapsed / 250); the caller
+    /// then renders (render draws the black overlay at fadeAlpha). Returns true when fadeAlpha reached 1: the video
+    /// texture is dropped (closeAndDestroy: the port's VideoTexture holds no GL objects) and the caller stops the
+    /// music and restores the volume (exit_music_volume, read before the loop). Otherwise the caller sleeps 33 ms,
+    /// runs SoundManager.Update and calls this again. Before the loop (caller): the "LOADED UP A TOTAL OF n TEXTURES"
+    /// log line and ServerBrowser.Release in Steam mode (not ported). Not oracle-checked (exit renders, which needs
+    /// the render thread).
+    pub fn exit_fade_step(&mut self, elapsed_ms: i64) -> bool {
+        self.fade_alpha = 1.0f32.min(elapsed_ms as f32 / 250.0);
+        if self.fade_alpha >= 1.0 {
+            self.video_tex = None;
+            return true;
+        }
+        false
+    }
+
+    /// zombie.gameStates.MainScreenState.exit's `musicVolume`: `Core.getOptionMusicVolume() / 10.0F`
+    pub fn exit_music_volume(option_music_volume: i32) -> f32 {
+        option_music_volume as f32 / 10.0
+    }
+
+    /// zombie.gameStates.MainScreenState.update after its `triggerEvent("OnFETick", 0.0)`: the click debounce counts
+    /// down, every element updates, lastW/lastH take the offscreen size. DebugFileWatcher.update,
+    /// ZomboidFileSystem.update and Core.CheckDelayResetLua do nothing in the menu without file watching, mod changes
+    /// or a pending Lua reset (not ported).
     pub fn update_after_fe_tick(&mut self, off_w: i32, off_h: i32) {
         if self.restart_debounce_click_timer > 0 {
             self.restart_debounce_click_timer -= 1;
