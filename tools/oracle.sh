@@ -473,6 +473,10 @@ sel javachars && jre_case javachars JavaCharsProbe
 # tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs
 # (fpsMultiplier, one click or key on one frame): stage, screen, alpha, targetAlpha, logoDisplayTime per frame
 sel tislogo && run_case tislogo TISLogoProbe
+# msmain: MainScreenState.main past its mainHasRan guard (the original throws), then the two argument passes (a transcription
+# of the loops calling the ORIGINAL callees and statics: Core, LoggerManager, DebugLog/DebugType, ZomboidFileSystem, System
+# properties) and the property listing filter over tests/msmain_cases.txt
+sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases.txt"
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe

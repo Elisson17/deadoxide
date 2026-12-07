@@ -1311,6 +1311,14 @@ fn tislogo_matches_original() {
     check("tislogo", &[]);
 }
 
+/// zombie.gameStates.MainScreenState.main: its guard, the two argument passes and the property listing filter over
+/// tests/msmain_cases.txt.
+#[test]
+fn msmain_matches_original() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/msmain_cases.txt");
+    check("msmain", &[cases.to_str().expect("utf-8 path")]);
+}
+
 #[test]
 fn javachars_match_original() {
     check("javachars", &[]);

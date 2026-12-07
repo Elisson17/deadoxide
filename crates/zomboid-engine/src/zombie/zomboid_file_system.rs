@@ -870,6 +870,67 @@ fn normalize_uri_path(path: &str) -> String {
     r
 }
 
+/// zombie.ZomboidFileSystem.processStringToValidFileName: trimmed, trailing dots cut, every character but `.`, `_`,
+/// `-`, ASCII letters and digits turned into `_` (per UTF-16 unit, as `charAt`), the second dot of `..` into `_`, cut
+/// to 255 units, trailing dots cut again; null (`None`) whenever a step leaves nothing.
+pub fn process_string_to_valid_file_name(file_name_raw: Option<&str>) -> Option<String> {
+    let raw = file_name_raw.filter(|s| !s.is_empty())?;
+    let trimmed = java::trim(raw);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let units: Vec<u16> = trimmed.encode_utf16().collect();
+    let units = trim_trailing_dots(&units);
+    if units.is_empty() {
+        return None;
+    }
+    // ensureOnlyValidCharacters
+    let valid: Vec<u16> = units
+        .iter()
+        .map(|&c| {
+            if is_valid_file_name_character(c) {
+                c
+            } else {
+                u16::from(b'_')
+            }
+        })
+        .collect();
+    // ensureOnlySingleDots
+    let dot = u16::from(b'.');
+    let mut single = Vec::with_capacity(valid.len());
+    for (i, &c) in valid.iter().enumerate() {
+        if i > 0 && valid[i - 1] == dot && c == dot {
+            single.push(u16::from(b'_'));
+        } else {
+            single.push(c);
+        }
+    }
+    // ensureMaxLength
+    single.truncate(255);
+    let out = trim_trailing_dots(&single);
+    if out.is_empty() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(out))
+}
+
+/// zombie.ZomboidFileSystem.trimTrailingDots
+fn trim_trailing_dots(s: &[u16]) -> &[u16] {
+    let mut len = s.len();
+    while len > 0 && s[len - 1] == u16::from(b'.') {
+        len -= 1;
+    }
+    &s[..len]
+}
+
+/// zombie.ZomboidFileSystem.isValidFileNameCharacter
+fn is_valid_file_name_character(c: u16) -> bool {
+    matches!(c, 0x2E | 0x5F | 0x2D)
+        || (u16::from(b'A')..=u16::from(b'Z')).contains(&c)
+        || (u16::from(b'a')..=u16::from(b'z')).contains(&c)
+        || (u16::from(b'0')..=u16::from(b'9')).contains(&c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_uri_path;
