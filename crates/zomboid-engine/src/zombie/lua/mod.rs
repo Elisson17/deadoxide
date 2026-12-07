@@ -19,6 +19,7 @@ pub mod exposed_table;
 pub mod client_boot;
 pub mod loading_host;
 pub mod exposed_ui;
+pub mod exposed_savefile;
 pub mod exposed_world;
 pub mod exposed_world_map;
 pub mod exposer;

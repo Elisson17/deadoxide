@@ -207,10 +207,29 @@ game.
 - Stubs, each printed once as `not ported: <member>`: everything that loads or saves the world (IsoWorld, physics,
   chat, global objects, GameWindow.save), the sounds, the walking figure (AnimatedTextures). Nothing of the world is
   loaded. The click does not make the IngameState: the session stays on the loading screen.
-- The menu's Tutorial and Continue still do not get here (measured 2026-12-07: `ActiveMods`, `createWorld`,
-  `checkSavePlayerExists`, IsoWorld's getters, `LoadingQueueState.new` are not ported).
+- The menu's "Continue" gets here (2026-12-07; section below). "Tutorial" still does not (`createWorld`,
+  `doTutorial`). (Corrected: this note said `ActiveMods` was not ported; it was, only not exposed to Lua.)
 - The loading thread runs on the game's thread. The intro advances per frame (the window host does not move
-  `fpsMultiplier`), so its speed follows the frame rate. Only a new game is drivable (no save is read).
+  `fpsMultiplier`), so its speed follows the frame rate. The load itself reads no save: it takes the new-game path whatever Continue chose.
+
+## The menu's "Continue" (2026-12-07, Linux)
+
+A click on "Continue" now reaches the loading screen: `cargo test -p zomboid-engine --test menu_session`
+(`clicking_continue_reaches_the_loading_screen`: a made-up Sandbox save, world version 249, no mods, player 1 alive).
+`zombie::lua::exposed_savefile` gives the Lua `getSaveInfo`, `getLastPlayedDate`, `checkSavePlayerExists`,
+`forceChangeState(LoadingQueueState.new())`, IsoWorld's game mode / world / map, `ActiveMods` and
+`MapGroups.createGroups`; `SandboxOptions.resetToDefault` / `toLua` too.
+`sh tools/oracle.sh saveinfo` -> `OK   saveinfo: 193 lines identical`: the ORIGINAL getSaveInfo and
+checkSavePlayerExists over tests/saveinfo_cases.txt (map_ver.bin whole, old, cut short and with bad lengths; mods.txt;
+players.db and vehicles.db alive, dead, nulls and not a database; map_p.bin; a missing save).
+
+- UNKNOWN: the other Lua members (`getLastPlayedDate`, IsoWorld's setters, `forceChangeState`, `createGroups`) have no
+  oracle of their own; the click was not compared with the game, and no save written by the game was tried.
+- Dates are UTC (the port's calendar): the original shows the player's time zone, so the oracle runs it in UTC.
+- NOT PORTED: a save with active mods stops at `createGroups` ("not ported"; the Lua state holds no ChooseGameInfo,
+  and `getModInfoByID` is missing); a dead or missing player goes to character creation, not tried.
+- `getMods()` / `getMapOrder()` give Lua a copy of the list.
+- The world is not loaded and nothing is written to the save (the loading host's `no_save`).
 
 ## The menu in a window, with the mouse (2026-11-25)
 

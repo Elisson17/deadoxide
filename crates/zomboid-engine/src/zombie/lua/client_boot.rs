@@ -187,7 +187,7 @@ impl MenuSession {
         }
     }
 
-    /// What the menu's Lua does with `forceChangeState(LoadingQueueState.new())`, without that Lua (not ported yet).
+    /// `forceChangeState(LoadingQueueState.new())`: from the menu's Lua, or forced by the host (`--loading`).
     pub fn start_loading(&mut self) {
         self.states.force_next_state(Some(MenuState::LoadingQueue));
     }
@@ -408,6 +408,28 @@ impl MenuSession {
         Ok(())
     }
 
+    /// Runs `src` in the client's Lua state (tests: what a button's Lua does); `Err` is the Lua error.
+    pub fn run_lua(&mut self, src: &str) -> Result<(), String> {
+        let files = self.lm.platform.compile_files.borrow().clone();
+        let src: Vec<u16> = src.encode_utf16().collect();
+        let c = crate::se::krka::kahlua::luaj::compiler::lua_compiler::loadstring(
+            &src,
+            Some("run_lua"),
+            self.lm.env.clone(),
+            &files,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let r = self
+            .lm
+            .thread
+            .pcall_args(&Object::Closure(c), &[])
+            .map_err(|e| format!("{e:?}"))?;
+        match r.first() {
+            Some(Object::Boolean(true)) => Ok(()),
+            _ => Err(r.iter().skip(1).map(Object::java_to_string).collect::<Vec<_>>().join("\n")),
+        }
+    }
+
     /// The `create` failures the shim kept (`PreviewErrors`), into `boot_errors`.
     fn collect_preview_errors(&mut self) {
         use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -503,6 +525,9 @@ impl MenuSession {
             .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
         super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
             .map_err(|e| format!("UIManager.update: {e:?}"))?;
+        if self.lm.statics.state.forced_loading.take() {
+            self.start_loading();
+        }
         self.with_states(|m, s| m.update(s))?;
         self.lm
             .statics

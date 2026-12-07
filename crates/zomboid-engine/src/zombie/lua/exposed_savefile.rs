@@ -1,0 +1,419 @@
+//! What the main menu's Continue (MainScreen.continueLatestSave) calls: the save's info, the current game
+//! (`Core.gameMode`, `gameSaveWorld`, `gameMap`), the mod lists and the change to LoadingQueueState.
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use super::exposed_client::static_args;
+use super::exposed_game::MapGroupsObject;
+use super::exposed_methods::{
+    bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text,
+    type_error, ud, want_args, with_this, ArrayListObject,
+};
+use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use crate::java;
+use crate::java_nio::{read_string_stream, ByteBuffer};
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+use crate::zombie::modding::active_mods::{ActiveMods, ActiveModsError};
+use crate::zombie::modding::active_mods_file;
+use crate::zombie::savefile::player_db_helper;
+
+/// zombie.iso.IsoWorld.WorldVersion
+pub const WORLD_VERSION: i32 = 249;
+
+/// The statics of zombie.core.Core and zombie.iso.IsoWorld that say which game is being played.
+pub struct CoreGame {
+    pub game_mode: String,
+    pub game_save_world: String,
+    pub game_map: String,
+    pub add_zombie_on_cell_load: bool,
+    pub challenge: bool,
+    pub last_stand: bool,
+    pub challenge_id: Option<String>,
+}
+
+impl Default for CoreGame {
+    fn default() -> CoreGame {
+        CoreGame {
+            game_mode: "Sandbox".into(),
+            game_save_world: String::new(),
+            game_map: "DEFAULT".into(),
+            add_zombie_on_cell_load: true,
+            challenge: false,
+            last_stand: false,
+            challenge_id: None,
+        }
+    }
+}
+
+impl CoreGame {
+    /// zombie.iso.IsoWorld.setGameMode (with zombie.core.Core.setGameMode)
+    pub fn set_game_mode(&mut self, mode: &str) {
+        self.game_mode = mode.to_string();
+        self.add_zombie_on_cell_load = mode != "Tutorial" && mode != "LastStand";
+        self.last_stand = mode == "LastStand";
+        self.challenge = false;
+        self.challenge_id = None;
+    }
+}
+
+/// The table `getSaveInfo` returns, as values.
+#[derive(Default)]
+pub struct SaveInfo {
+    pub save_dir: String,
+    /// (lastPlayed, saveName, gameMode), when the save's folder exists
+    pub folder: Option<(String, String, String)>,
+    pub world_version: Option<i32>,
+    pub map_name: Option<String>,
+    pub difficulty: Option<String>,
+    /// when `mods.txt` could be read
+    pub active_mods: Option<ActiveMods>,
+    pub player_alive: bool,
+    pub players: Vec<(i32, Option<String>, bool)>,
+}
+
+/// `new SimpleDateFormat("dd/MM/yyyy HH:mm").format(new Date(file.lastModified()))`
+// ponytail: UTC like the port's calendar; the player's time zone is not ported
+fn last_played(path: &Path) -> Result<String, Fail> {
+    let millis = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as i64);
+    super::exposed_calendar::format_date("dd/MM/yyyy HH:mm", millis)
+}
+
+fn mods_error(e: ActiveModsError) -> Fail {
+    Fail::Lua(Throwable::runtime(format!("{}: {}", e.class, e.message)))
+}
+
+/// zombie.Lua.LuaManager.GlobalObject.getSaveInfo. `saves` is `ZomboidFileSystem.getSaveDir()`; a `save_dir`
+/// without a separator is a save of the current game mode.
+pub fn save_info(saves: &str, game_mode: &str, save_dir: &str) -> Result<SaveInfo, Fail> {
+    let sep = std::path::MAIN_SEPARATOR;
+    let save_dir = if save_dir.contains(sep) {
+        save_dir.to_string()
+    } else {
+        format!("{game_mode}{sep}{save_dir}")
+    };
+    let absolute = format!("{saves}{sep}{save_dir}");
+    let folder = Path::new(&absolute);
+    let mut info = SaveInfo::default();
+    if folder.exists() {
+        // String.split drops the trailing empty strings
+        let mut parts: Vec<&str> = save_dir.split(sep).collect();
+        while parts.last() == Some(&"") {
+            parts.pop();
+        }
+        let Some(mode) = parts.len().checked_sub(2).map(|i| parts[i]) else {
+            return Err(Fail::Lua(Throwable::runtime(
+                "java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds",
+            )));
+        };
+        let name = folder.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        info.folder = Some((last_played(folder)?, name, mode.to_string()));
+    }
+    // an error leaves what was read so far (the original logs it)
+    if let Ok(data) = std::fs::read(folder.join("map_ver.bin")) {
+        let mut input = ByteBuffer::wrap(&data);
+        if let Ok(version) = input.get_int() {
+            info.world_version = Some(version);
+            info.map_name = read_string_stream(&mut input).ok().map(|m| {
+                if m == "DEFAULT" {
+                    "Muldraugh, KY".to_string()
+                } else {
+                    m
+                }
+            });
+            if version < 244 {
+                info.difficulty = read_string_stream(&mut input).ok();
+            }
+        }
+    }
+    let mut mods = ActiveMods::new(&save_dir).map_err(mods_error)?;
+    let mods_txt = format!("{absolute}{sep}mods.txt");
+    if active_mods_file::read(&mods_txt, &mut mods) {
+        info.active_mods = Some(mods);
+    }
+    info.player_alive = player_db_helper::is_player_alive(&absolute, 1);
+    info.players = player_db_helper::get_players(&absolute).unwrap_or_default();
+    info.save_dir = save_dir;
+    Ok(info)
+}
+
+/// Which list a Lua ActiveMods value is: one of `s_activeMods`, or its own (getSaveInfo's).
+pub enum ModsRef {
+    Listed(usize),
+    Own(ActiveMods),
+}
+
+/// zombie.modding.ActiveMods as a Lua value.
+pub struct ActiveModsObject(pub RefCell<ModsRef>);
+
+impl Userdata for ActiveModsObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.modding.ActiveMods")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.modding.ActiveMods@{:x}", super::exposed_methods::hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.gameStates.LoadingQueueState as a Lua value (the host owns the state itself).
+pub struct LoadingQueueStateObject;
+
+impl Userdata for LoadingQueueStateObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.gameStates.LoadingQueueState")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.gameStates.LoadingQueueState@{:x}", super::exposed_methods::hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The list's Lua value, the same one each time (a Java object has one identity).
+fn listed(s: &Rc<JavaStatics>, index: usize) -> Object {
+    let object = s
+        .state
+        .active_mods_objects
+        .borrow_mut()
+        .entry(index)
+        .or_insert_with(|| Rc::new(ActiveModsObject(RefCell::new(ModsRef::Listed(index)))))
+        .clone();
+    ud(object)
+}
+
+fn mods_arg(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<ActiveMods, Fail> {
+    let o = cf.get(i);
+    if let Object::Userdata(u) = &o {
+        if let Some(m) = u.as_any().downcast_ref::<ActiveModsObject>() {
+            return Ok(read_mods(s, m));
+        }
+    }
+    Err(type_error("ActiveMods", &o))
+}
+
+/// A copy of the list behind a Lua value.
+fn read_mods(s: &Rc<JavaStatics>, m: &ActiveModsObject) -> ActiveMods {
+    match &*m.0.borrow() {
+        ModsRef::Listed(i) => s.state.active_mods.borrow().get(*i).clone(),
+        ModsRef::Own(a) => a.clone(),
+    }
+}
+
+// ponytail: a copy of the Java list, so Lua changes to it do not reach the ActiveMods
+fn string_list(items: &[String]) -> Object {
+    ud(Rc::new(ArrayListObject(RefCell::new(
+        items.iter().map(|m| Object::str(m)).collect(),
+    ))))
+}
+
+fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
+    Ok(format!("{}{}Saves", s.cache_dir()?, std::path::MAIN_SEPARATOR))
+}
+
+/// The globals this module owns.
+pub fn global(name: &str) -> Option<Imp> {
+    Some(match name {
+        "getSaveInfo" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let mode = s.state.game.borrow().game_mode.clone();
+            let info = save_info(&saves_dir(s)?, &mode, &string_arg_nn(cf, 0)?)?;
+            let t = s.platform.new_table();
+            let put = |k: &str, v: Object| KahluaTableImpl::rawset(&t, Object::str(k), v);
+            if let Some((played, name, mode)) = &info.folder {
+                put("lastPlayed", Object::str(played));
+                put("saveDir", Object::str(&info.save_dir));
+                put("saveName", Object::str(name));
+                put("gameMode", Object::str(mode));
+            }
+            if let Some(v) = info.world_version {
+                put("worldVersion", Object::Number(f64::from(v)));
+            }
+            if let Some(v) = &info.map_name {
+                put("mapName", Object::str(v));
+            }
+            if let Some(v) = &info.difficulty {
+                put("difficulty", Object::str(v));
+            }
+            if let Some(m) = info.active_mods {
+                put("activeMods", ud(Rc::new(ActiveModsObject(RefCell::new(ModsRef::Own(m))))));
+            }
+            put("playerAlive", Object::Boolean(info.player_alive));
+            let players = s.platform.new_table();
+            for (i, (id, name, dead)) in info.players.iter().enumerate() {
+                let p = s.platform.new_table();
+                KahluaTableImpl::rawset(&p, Object::str("sqlID"), Object::Number(f64::from(*id)));
+                if let Some(name) = name {
+                    KahluaTableImpl::rawset(&p, Object::str("name"), Object::str(name));
+                }
+                KahluaTableImpl::rawset(&p, Object::str("isDead"), Object::Boolean(*dead));
+                KahluaTableImpl::rawset(&players, Object::Number((i + 1) as f64), Object::Table(p));
+            }
+            put("players", Object::Table(players));
+            ret(cf, Object::Table(t))
+        },
+        // zombie.Lua.LuaManager.GlobalObject.getLastPlayedDate
+        "getLastPlayedDate" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let sep = std::path::MAIN_SEPARATOR;
+            let path = format!("{}{sep}{}", saves_dir(s)?, string_arg_nn(cf, 0)?);
+            let path = Path::new(&path);
+            let date = if path.exists() {
+                last_played(path)?
+            } else {
+                "???".to_string()
+            };
+            let text = translator_get_text(s, "UI_LastPlayed", &[])? + &date;
+            ret_str(cf, Some(&text))
+        },
+        // zombie.Lua.LuaManager.GlobalObject.checkSavePlayerExists (not a network client)
+        "checkSavePlayerExists" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let sep = std::path::MAIN_SEPARATOR;
+            let dir = {
+                let game = s.state.game.borrow();
+                format!("{}{sep}{}{sep}{}", saves_dir(s)?, game.game_mode, game.game_save_world)
+            };
+            ret_bool(cf, player_db_helper::is_player_alive(&dir, 1))
+        },
+        // zombie.Lua.LuaManager.GlobalObject.forceChangeState: GameWindow.states.forceNextState, which the host
+        // applies before its next states update; LoadingQueueState is the only state Lua can make here
+        "forceChangeState" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let o = cf.get(0);
+            match &o {
+                Object::Userdata(u) if u.as_any().is::<LoadingQueueStateObject>() => {
+                    s.state.forced_loading.set(true);
+                    Ok(0)
+                }
+                _ => Err(type_error("GameState", &o)),
+            }
+        },
+        _ => return None,
+    })
+}
+
+/// The static methods this module owns.
+pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    Some(match (class, name) {
+        ("zombie.modding.ActiveMods", "getById") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let id = string_arg_nn(cf, 0)?;
+            let index = s.state.active_mods.borrow_mut().get_by_id(&id).map_err(mods_error)?;
+            ret(cf, listed(s, index))
+        },
+        ("zombie.modding.ActiveMods", "requiresResetLua") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let mods = mods_arg(s, cf, 0)?;
+            ret_bool(cf, s.state.active_mods.borrow().loaded().get_mods() != mods.get_mods())
+        },
+        // zombie.iso.IsoWorld.getWorldVersion
+        ("zombie.iso.IsoWorld", "getWorldVersion") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_int(cf, WORLD_VERSION)
+        },
+        // zombie.gameStates.LoadingQueueState.<init>
+        ("zombie.gameStates.LoadingQueueState", "new") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, ud(Rc::new(LoadingQueueStateObject)))
+        },
+        _ => return None,
+    })
+}
+
+/// The instance methods this module owns.
+pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    Some(match (class, name) {
+        // zombie.MapGroups.createGroups() / (activeMods, includeVanilla[, includeChallenges])
+        ("zombie.MapGroups", "createGroups") => |s, _, cf, n| {
+            let (mods, vanilla, challenges) = match n {
+                1 => {
+                    let mut state = s.state.active_mods.borrow_mut();
+                    let i = state.get_by_id("currentGame").map_err(mods_error)?;
+                    (state.get(i).clone(), true, false)
+                }
+                3 | 4 => (
+                    mods_arg(s, cf, 1)?,
+                    bool_arg(cf, 2)?,
+                    n == 4 && bool_arg(cf, 3)?,
+                ),
+                _ => return Err(Fail::Lua(Throwable::runtime("no createGroups with these arguments"))),
+            };
+            // the mods' folders come from ChooseGameInfo, which this Lua state does not hold yet
+            if !mods.get_mods().is_empty() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.MapGroups.createGroups with active mods",
+                )));
+            }
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.MapGroups.createGroups without a client startup",
+                ))
+            })?;
+            with_this!(cf, MapGroupsObject, g, {
+                g.0.borrow_mut().create_groups(&client.fs, &[], mods.get_map_order(), vanilla, challenges)
+            });
+            Ok(0)
+        },
+        ("zombie.iso.IsoWorld", "setGameMode") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            s.state.game.borrow_mut().set_game_mode(&string_arg_nn(cf, 1)?);
+            Ok(0)
+        },
+        ("zombie.iso.IsoWorld", "getGameMode") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().game_mode.clone();
+            ret_str(cf, Some(&v))
+        },
+        // zombie.iso.IsoWorld.setWorld: Core.gameSaveWorld, trimmed
+        ("zombie.iso.IsoWorld", "setWorld") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            s.state.game.borrow_mut().game_save_world = java::trim(&string_arg_nn(cf, 1)?).to_string();
+            Ok(0)
+        },
+        ("zombie.iso.IsoWorld", "getWorld") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().game_save_world.clone();
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.iso.IsoWorld", "setMap") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            s.state.game.borrow_mut().game_map = string_arg_nn(cf, 1)?;
+            Ok(0)
+        },
+        ("zombie.iso.IsoWorld", "getMap") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().game_map.clone();
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.modding.ActiveMods", "copyFrom") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let other = mods_arg(s, cf, 1)?;
+            with_this!(cf, ActiveModsObject, this, match &mut *this.0.borrow_mut() {
+                ModsRef::Listed(i) => s.state.active_mods.borrow_mut().get_mut(*i).copy_from(&other),
+                ModsRef::Own(a) => a.copy_from(&other),
+            });
+            Ok(0)
+        },
+        ("zombie.modding.ActiveMods", "getMods") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
+            ret(cf, string_list(mods.get_mods()))
+        },
+        ("zombie.modding.ActiveMods", "getMapOrder") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
+            ret(cf, string_list(mods.get_map_order()))
+        },
+        _ => return None,
+    })
+}

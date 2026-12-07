@@ -68,3 +68,65 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
     assert_eq!(s.states.current, Some(MenuState::GameLoading));
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+#[test]
+fn clicking_continue_reaches_the_loading_screen() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    if !root.join("media/lua").is_dir() {
+        eprintln!("skipped: no game install above the repo");
+        return;
+    }
+    // a save the menu offers as the latest one: world version 249, no mods, its player alive
+    let cache = std::env::temp_dir().join(format!("pz-continue-session-{}", std::process::id()));
+    let save = cache.join("Saves/Sandbox/T");
+    std::fs::create_dir_all(&save).expect("save dir");
+    let mut map_ver = 249i32.to_be_bytes().to_vec();
+    map_ver.extend(13i32.to_be_bytes());
+    map_ver.extend("Muldraugh, KY".encode_utf16().flat_map(u16::to_be_bytes));
+    std::fs::write(save.join("map_ver.bin"), map_ver).expect("map_ver.bin");
+    std::fs::write(save.join("mods.txt"), "VERSION = 1,\nmods\n{\n}\n").expect("mods.txt");
+    rusqlite::Connection::open(save.join("players.db"))
+        .and_then(|db| {
+            db.execute_batch(
+                "CREATE TABLE localPlayers(id INTEGER PRIMARY KEY, name TEXT, isDead BOOLEAN);
+                 INSERT INTO localPlayers VALUES(1, 'Bob', 0)",
+            )
+        })
+        .expect("players.db");
+    std::fs::write(cache.join("latestSave.ini"), "T\nSandbox\n").expect("latestSave.ini");
+
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    s.states.states = vec![MenuState::MainScreen];
+    s.states.loop_to_state = 0;
+    // the menu ignores clicks until its `delay` has run out
+    for i in 0..60 {
+        s.mouse(0, 0, [false; 8], i * 100);
+        s.frame(true).expect("menu");
+    }
+    // where the Lua put the "Continue" label, handed out through an error message
+    let label = s
+        .run_lua(
+            "local o = MainScreen.instance.latestSaveOption assert(o:isReallyVisible()) \
+             error('@' .. math.floor(o:getAbsoluteX() + o:getWidth() / 2) .. ' ' \
+             .. math.floor(o:getAbsoluteY() + o:getHeight() / 2) .. '@')",
+        )
+        .expect_err("the position");
+    let mut at = label.split('@').nth(1).expect("position").split(' ');
+    let mut next = || -> i32 { at.next().and_then(|v| v.parse().ok()).expect("number") };
+    let (x, y) = (next(), next());
+
+    let down = [true, false, false, false, false, false, false, false];
+    for (i, buttons) in [[false; 8], [false; 8], down, [false; 8]].into_iter().enumerate() {
+        s.mouse(x, y, buttons, 6000 + 100 * i as i64);
+        s.frame(true).expect("click");
+    }
+    for _ in 0..4 {
+        s.frame(false).expect("queue, then loading");
+    }
+    assert_eq!(s.states.current, Some(MenuState::GameLoading));
+    assert!(!s.loading.game.unexpected_error);
+    let _ = std::fs::remove_dir_all(&cache);
+}

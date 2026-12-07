@@ -531,6 +531,11 @@ impl SandboxOptions {
         Ok(())
     }
 
+    /// zombie.SandboxOptions.resetToDefault
+    pub fn reset_to_default(&mut self) {
+        self.values = self.default_values.clone();
+    }
+
     /// zombie.SandboxOptions.setDefaultsToCurrentValues
     pub fn set_defaults_to_current_values(&mut self) {
         self.default_values = self.values.clone();

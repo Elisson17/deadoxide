@@ -15,10 +15,9 @@ use crate::zombie::ui::screen_fader::ScreenFader;
 use crate::zombie::ui::text_manager::TextManager;
 use crate::zombie::ui::ui_font::UIFont;
 
-/// Core.gameSaveWorld and the game mode of a load started without the menu's Lua: nothing is read or written there
-/// (`no_save`).
+/// The save folder the load names when the menu chose none (the forced `--loading` preview): nothing is read or
+/// written there.
 const SAVE_WORLD: &str = "loading-preview";
-const GAME_MODE: &str = "Sandbox";
 
 /// The two states and what the host keeps for them.
 #[derive(Default)]
@@ -35,6 +34,15 @@ impl MenuSession {
     pub(super) fn not_ported(&mut self, member: &str) {
         if self.loading.not_ported.insert(member.to_string()) {
             eprintln!("not ported: {member}");
+        }
+    }
+
+    fn save_world(&self) -> String {
+        let name = self.lm.statics.state.game.borrow().game_save_world.clone();
+        if name.is_empty() {
+            SAVE_WORLD.into()
+        } else {
+            name
         }
     }
 
@@ -169,13 +177,17 @@ impl GameLoadingHost for MenuSession {
 
     // Core
     fn game_save_world(&self) -> String {
-        SAVE_WORLD.into()
+        self.save_world()
     }
-    fn set_game_save_world(&mut self, _name: &str) {}
+    fn set_game_save_world(&mut self, name: &str) {
+        self.lm.statics.state.game.borrow_mut().game_save_world = name.to_string();
+    }
     fn game_mode(&self) -> String {
-        GAME_MODE.into()
+        self.lm.statics.state.game.borrow().game_mode.clone()
     }
-    fn set_game_mode(&mut self, _mode: &str) {}
+    fn set_game_mode(&mut self, mode: &str) {
+        self.lm.statics.state.game.borrow_mut().game_mode = mode.to_string();
+    }
     fn tutorial(&self) -> bool {
         false
     }
@@ -205,8 +217,10 @@ impl GameLoadingHost for MenuSession {
     fn current_save_dir(&self) -> String {
         let sep = std::path::MAIN_SEPARATOR;
         format!(
-            "{}{sep}Saves{sep}{GAME_MODE}{sep}{SAVE_WORLD}",
-            GameLoadingHost::cache_dir(self)
+            "{}{sep}Saves{sep}{}{sep}{}",
+            GameLoadingHost::cache_dir(self),
+            GameLoadingHost::game_mode(self),
+            self.save_world()
         )
     }
     fn file_in_current_save(&self, name: &str) -> PathBuf {
@@ -227,7 +241,7 @@ impl GameLoadingHost for MenuSession {
     }
     fn ensure_subdirectories_exist(&mut self, _dir: &str) {}
     fn world(&self) -> String {
-        SAVE_WORLD.into()
+        self.save_world()
     }
     fn delete_save(&mut self, _name: &str) {
         self.not_ported("Lua.LuaManager.GlobalObject.deleteSave");
@@ -548,8 +562,9 @@ impl GameLoadingHost for MenuSession {
     fn game_mode_cache_dir(&self) -> String {
         let sep = std::path::MAIN_SEPARATOR;
         format!(
-            "{}{sep}Saves{sep}{GAME_MODE}",
-            GameLoadingHost::cache_dir(self)
+            "{}{sep}Saves{sep}{}",
+            GameLoadingHost::cache_dir(self),
+            GameLoadingHost::game_mode(self)
         )
     }
     fn load_all_vehicle_textures(&mut self) -> Result<(), String> {

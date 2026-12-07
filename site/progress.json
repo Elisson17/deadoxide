@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 658,
+    "classesTouched": 660,
     "classes": 3432,
-    "methodsCited": 2662,
+    "methodsCited": 2670,
     "methods": 46318,
-    "methodPercent": 5.75,
+    "methodPercent": 5.76,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -130,6 +130,7 @@
       "recipes.linux",
       "recipes.windows",
       "sandbox.windows",
+      "saveinfo.linux",
       "scriptparser.linux",
       "scriptparser.windows",
       "sounds.linux",

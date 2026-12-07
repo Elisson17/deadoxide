@@ -27,6 +27,8 @@
 //! zombie.network.ServerSettingsManager (177, the object getServerSettingsManager returns) likewise.
 //! zombie.GameTime (178, the object getGameTime returns, for the menu frame's MainScreen:prerender) likewise.
 //! zombie.gameStates.MainScreenState (179, MainScreen:prerender's getInstance) likewise.
+//! zombie.modding.ActiveMods (180) and zombie.gameStates.LoadingQueueState (181) from a Linux measurement (2026-12-07),
+//! for MainScreen.continueLatestSave.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -34,7 +36,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 180] = [
+pub static JAVA_CLASSES: [JavaClass; 182] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -216,10 +218,12 @@ pub static JAVA_CLASSES: [JavaClass; 180] = [
     JavaClass { name: "zombie.network.ServerSettingsManager", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.GameTime", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.gameStates.MainScreenState", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.modding.ActiveMods", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.gameStates.LoadingQueueState", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 153] = [
+pub static CLASSES: [Exposed; 155] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1290,6 +1294,20 @@ pub static CLASSES: [Exposed; 153] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("DrawTexture", S::Method(2)), ("loadIcons", S::Method(1)), ("preloadBackgroundTextures", S::Method(1)), ("VERSION", S::Str("RC 3")), ("totalScale", S::Object(126, "")), ("new", S::Method(1))],
         methods: &[("exit", 1), ("enter", 1), ("update", 1), ("render", 1), ("renderBackground", 1), ("setConnectToServerState", 1), ("ShouldShowLogo", 1), ("yield", 1), ("reenter", 1), ("redirectState", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 180,
+        global: Some("ActiveMods"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("indexOf", S::Method(1)), ("getByIndex", S::Method(1)), ("Reset", S::Method(1)), ("getById", S::Method(1)), ("setLoadedMods", S::Method(1)), ("renderUI", S::Method(1)), ("requiresResetLua", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("clear", 1), ("copyFrom", 1), ("getMods", 1), ("checkMissingMods", 1), ("checkMissingMaps", 1), ("getMapOrder", 1), ("setModActive", 1), ("isModActive", 1), ("removeMod", 1), ("removeMapOrder", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 181,
+        global: Some("LoadingQueueState"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("onConnectionImmediate", S::Method(1)), ("onPlaceInQueue", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("enter", 1), ("update", 1), ("render", 1), ("redirectState", 1), ("exit", 1), ("yield", 1), ("reenter", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

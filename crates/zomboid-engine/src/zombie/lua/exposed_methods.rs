@@ -38,6 +38,13 @@ use crate::zombie::world_map::symbols::map_symbol_definitions::{
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
+    /// Which game is being played (Core.gameMode and the like).
+    pub game: RefCell<super::exposed_savefile::CoreGame>,
+    /// zombie.modding.ActiveMods' statics, and the Lua value of each list.
+    pub active_mods: RefCell<crate::zombie::modding::active_mods::ActiveModsState>,
+    pub active_mods_objects: RefCell<HashMap<usize, Rc<super::exposed_savefile::ActiveModsObject>>>,
+    /// Lua called forceChangeState(LoadingQueueState.new()); the host takes it.
+    pub forced_loading: std::cell::Cell<bool>,
     /// Live UI command recording and input state (inactive in headless boot probes).
     pub ui_runtime: RefCell<super::ui_runtime::RuntimeState>,
     /// SandboxOptions.instance, made when the exposer reads the field.
@@ -591,6 +598,9 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_savefile::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_server_settings::global(name) {
         return Some(f);
     }
@@ -889,6 +899,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_world_map::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_savefile::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_calendar::static_method(class, name) {
         return Some(f);
     }
@@ -985,6 +998,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_savefile::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_calendar::instance_method(class, name) {
         return Some(f);
     }
@@ -1041,6 +1057,26 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 o,
                 o.0.borrow_mut().init_sandbox_vars(&vars)
             )?;
+            Ok(0)
+        },
+        ("zombie.SandboxOptions", "resetToDefault") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, SandboxOptionsObject, o, o.0.borrow_mut().reset_to_default());
+            Ok(0)
+        },
+        // zombie.SandboxOptions.toLua: every option writes its value to SandboxVars
+        ("zombie.SandboxOptions", "toLua") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let env = s.env()?;
+            let vars = match KahluaTableImpl::rawget(&env, &Object::str("SandboxVars"))? {
+                Object::Table(t) => t,
+                Object::Nil => return Err(npe()),
+                o => return Err(Throwable::class_cast(&o, "se.krka.kahlua.vm.KahluaTable").into()),
+            };
+            with_this!(cf, SandboxOptionsObject, o, {
+                let o = o.0.borrow();
+                (0..o.get_num_options()).try_for_each(|i| o.to_table(i, &vars))
+            })?;
             Ok(0)
         },
         // ---- BodyLocationGroup ----

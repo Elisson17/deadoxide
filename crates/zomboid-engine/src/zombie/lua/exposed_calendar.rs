@@ -172,6 +172,11 @@ fn zero_padding_number(value: i32, min: usize, max: usize) -> String {
     s
 }
 
+/// `new SimpleDateFormat(pattern).format(new Date(time))`
+pub(super) fn format_date(pattern: &str, time: i64) -> Result<String, Fail> {
+    format(&compile(pattern)?, time)
+}
+
 /// java.text.SimpleDateFormat.format(Date) / subFormat for the numeric fields; month and day names, the era, the
 /// zone and the week fields are not ported.
 fn format(compiled: &[Piece], time: i64) -> Result<String, Fail> {

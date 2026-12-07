@@ -55,6 +55,7 @@ zombie.SandboxOptions$StringSandboxOption zombie.network.ServerOptions$BooleanSe
 zombie.network.ServerOptions$DoubleServerOption zombie.network.ServerOptions$EnumServerOption
 zombie.network.ServerOptions$IntegerServerOption zombie.network.ServerOptions$StringServerOption
 zombie.network.ServerOptions$TextServerOption zombie.characters.Capability zombie.debug.LogSeverity zombie.ui.UI3DModel
+zombie.modding.ActiveMods zombie.gameStates.LoadingQueueState
 """.split()
 
 

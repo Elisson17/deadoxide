@@ -639,6 +639,8 @@ sel mods && game_case mods ModsProbe "$HERE/tests/mods_cases.txt"
 # ChooseGameInfo's map side (getMapDetails, Map, the map translation) over the game's maps and crafted ones, and every
 # Mod getter, setter and getTexture
 sel choosegameinfo && game_case choosegameinfo ChooseGameInfoProbe "$HERE/tests/choosegameinfo_cases.txt"
+# the port formats dates in UTC (a player's time zone is not ported), so the original runs there too
+if sel saveinfo; then jvm_extra=-Duser.timezone=UTC; game_case saveinfo SaveInfoProbe "$HERE/tests/saveinfo_cases.txt"; jvm_extra=; fi
 # every sound script (GameSoundScript.Load) and the GameSounds registry as the booted server holds them, then crafted
 # Load bodies and GameSounds calls (tests/sounds_cases.txt); the second argument is the Rust side's scratch folder for
 # the sounds.ini those commands write (the probe writes into the server's own cache folder)

@@ -929,6 +929,21 @@ fn choosegameinfo_matches_original() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// getSaveInfo and checkSavePlayerExists, what the menu's Continue reads, over the saves of tests/saveinfo_cases.txt.
+#[test]
+fn saveinfo_matches_original() {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pz-oracle-saveinfo");
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/saveinfo_cases.txt");
+    check(
+        "saveinfo",
+        &[
+            scratch.to_str().expect("utf-8 path"),
+            cases.to_str().expect("utf-8 path"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// Every sound script and the GameSounds registry as the booted server holds them, then the crafted Load bodies and
 /// GameSounds calls of tests/sounds_cases.txt (the `sounds.ini` they write goes to a scratch folder).
 #[test]
