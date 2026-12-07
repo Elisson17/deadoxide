@@ -70,7 +70,13 @@ jre_case() {
 }
 # server_case <name> <ProbeClass> [args...]: the probe runs INSIDE the fully booted original (ServerHarness.java): a
 # headless dedicated server from the pinned jar, natives for this OS from $PZ_NATIVES, fresh scratch cache dir, fixed seed.
+# (the Windows Steam install keeps its DLLs in the game folder itself, there is no natives/ there)
+[ -z "$PZ_NATIVES" ] && [ ! -d "$ROOT/natives" ] && [ "$OS" = windows ] && PZ_NATIVES=$ROOT
 PZ_NATIVES=${PZ_NATIVES:-"$ROOT/natives"}
+# the save the save-loading cases read (a Sandbox save of the isolated profile; their golden hashes hold for that save,
+# so the default is the save this platform's hashes were made with; oracle_hashes.rs picks the same one)
+SAVE_NAME=2026-11-07_22-34-13; [ "$OS" = windows ] && SAVE_NAME=2026-11-28_18-31-51
+PZ_SAVE=${PZ_SAVE:-"$HERE_J/profile/Saves/Sandbox/$SAVE_NAME"}
 server_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
@@ -164,9 +170,9 @@ sel() { [ "$want" = all ] || [ "$want" = "$1" ]; }
 sel tiledefs && run_case tiledefs TileDefsProbe
 # every media/fonts/**/*.fnt (and media/*.fnt) through AngelCodeFont, and TextManager.Init per language and font size
 sel fonts && game_case fonts FontsProbe
-sel sandbox && run_case sandbox SandboxProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/map_sand.bin"
+sel sandbox && run_case sandbox SandboxProbe "$PZ_SAVE/map_sand.bin"
 sel lotheaders && run_case lotheaders LotHeadersProbe "Muldraugh, KY"
-sel worlddictionary && run_case worlddictionary WorldDictionaryProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/WorldDictionary.bin"
+sel worlddictionary && run_case worlddictionary WorldDictionaryProbe "$PZ_SAVE/WorldDictionary.bin"
 sel lotpack && run_case lotpack LotPackProbe "Muldraugh, KY" 30 43 34 47
 # the whole map (4.2 GB of lotpacks, minutes): sh tools/oracle.sh lotpack-all
 [ "$want" = lotpack-all ] && run_case lotpack LotPackProbe "Muldraugh, KY" 0 0 99 99
@@ -180,19 +186,19 @@ sel entitysprites && server_case entitysprites EntitySpritesProbe
 sel specialcollide && server_case specialcollide SpecialCollideProbe 129 182
 sel basements && server_case basements BasementsProbe 30 43 34 47
 # every chunk of the isolated profile's save, loaded by the original server and by the port
-sel chunksave && server_case chunksave ChunkSaveProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel chunksave && server_case chunksave ChunkSaveProbe "$PZ_SAVE"
 # the save's basements (map_basements.bin, seeded into the server's save) and map_meta.bin, read by IsoMetaGrid.load
-sel mapmeta && server_case mapmeta MapMetaProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel mapmeta && server_case mapmeta MapMetaProbe "$PZ_SAVE"
 # the save's zones (map_zone.bin) read by IsoMetaGrid.loadZone into the booted world's meta grid
-sel mapzone && server_case mapzone MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel mapzone && server_case mapzone MapZoneProbe "$PZ_SAVE"
 # the same plus the outline of every wide polyline zone (native ClipperOffset + the Clipper64 union, ported Clipper2)
-sel zoneoutlines && server_case zoneoutlines MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" outlines
+sel zoneoutlines && server_case zoneoutlines MapZoneProbe "$PZ_SAVE" outlines
 # the same plus Zone.getTotalArea of every zone: the native Clipper union and earcut triangles of polygons and outlines
-sel zonetriangles && server_case zonetriangles MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" triangles
+sel zonetriangles && server_case zonetriangles MapZoneProbe "$PZ_SAVE" triangles
 # the save's metagrid/metacell_*.bin (IsoMetaCell.load) and map_animals.bin (IsoMetaGrid.loadAnimalZones)
-sel animalzones && server_case animalzones AnimalZonesProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel animalzones && server_case animalzones AnimalZonesProbe "$PZ_SAVE"
 # the save's map_t.bin (GameTime.load with ClimateManager.load) as a single-player game reads it
-sel gametime && server_case gametime GameTimeProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel gametime && server_case gametime GameTimeProbe "$PZ_SAVE"
 # the original ClimateManager (with ClimateValues, ClimateForecaster, WeatherPeriod, ThunderStorm) stepped over simulated days
 # inside the booted dedicated server; scenarios seed:year:month:day:hour:days[:options]: a summer week; spring storms with
 # running thunder clouds; a winter blizzard; a tropical storm; then the sandbox options (Rain, ClimateCycle, FogCycle,
@@ -452,9 +458,9 @@ sel pathfindnative && server_case pathfindnative PathProbe \
   "psearch:1033:1457:1038:1462:100:8:player:native" "psearch:1033:1457:1038:1462:150:21:zombie:sq:native" \
   "psearch:1033:1457:1038:1462:150:22:player:sq:native" "psearch:1033:1457:1038:1462:100:23:crawler:sq:native"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
-sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel moddata && server_case moddata ModDataProbe "$PZ_SAVE"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin
-sel outfits && server_case outfits OutfitsProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel outfits && server_case outfits OutfitsProbe "$PZ_SAVE"
 # media/fileGuidTable.xml and every clothing item file through OutfitManager.getClothingItem
 sel clothingitems && server_case clothingitems ClothingItemsProbe
 sel outfitrandom && server_case outfitrandom OutfitRandomProbe
@@ -601,22 +607,22 @@ sel sounds && server_case sounds SoundsProbe "$HERE/tests/sounds_cases.txt" "$HE
 # Global object systems (gos_*.bin): the player's five real files, a file the ORIGINAL writer makes and hand-made broken
 # ones; the second argument is the folder the probe (re)writes those crafted files into (tests/gos_crafted, our own
 # data, committed) for the Rust side to read
-sel gos && server_case gos GosProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/gos_crafted"
+sel gos && server_case gos GosProbe "$PZ_SAVE" "$HERE/tests/gos_crafted"
 # Small world-level files (map_worldgen.bin, map_symbols.bin, statistics.bin, metadata.bin): the real files, the ones the
 # ORIGINAL writers make, hand-made broken ones and the writer file cut at every length (tests/savemeta_crafted)
-sel savemeta && server_case savemeta SaveMetaProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/savemeta_crafted"
+sel savemeta && server_case savemeta SaveMetaProbe "$PZ_SAVE" "$HERE/tests/savemeta_crafted"
 # map_visited.bin (WorldMapVisited): the real file, the original's mutators and writer, and hand-made files of the current
 # and the legacy formats (tests/visited_cases.txt); args: the commands, then the save folder for the real file
-sel visited && server_case visited VisitedProbe "$HERE/tests/visited_cases.txt" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel visited && server_case visited VisitedProbe "$HERE/tests/visited_cases.txt" "$PZ_SAVE"
 # isoregiondata/datachunk_*.bin and RegionHeader.bin (the saved part of IsoRegions): IsoRegionWorker.loadSaveMap on the real folder
 # and on the scenario folders of tests/isoregion_crafted (the ORIGINAL writer's files and hand-made ones, written by the probe)
-sel isoregion && server_case isoregion IsoRegionProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/isoregion_crafted"
+sel isoregion && server_case isoregion IsoRegionProbe "$PZ_SAVE" "$HERE/tests/isoregion_crafted"
 # erosion.ini (ErosionConfig.readFile/writeFile): the real file and the hand-made ones of tests/erosionini_crafted
-sel erosionini && server_case erosionini ErosionIniProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/erosionini_crafted"
+sel erosionini && server_case erosionini ErosionIniProbe "$PZ_SAVE" "$HERE/tests/erosionini_crafted"
 # map_t.bin's GMTM header and map_ver.bin (IsoWorld.readWorldVersion, GameWindow.ReadString(DataInputStream)): the real files and the pairs the probe writes to tests/mapver_crafted
-sel mapver && server_case mapver MapVerProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/mapver_crafted"
+sel mapver && server_case mapver MapVerProbe "$PZ_SAVE" "$HERE/tests/mapver_crafted"
 # The radio (ZomboidRadio, RadioScriptManager, RadioChannel/Script/BroadCast/Line, RadioData.xml, RADIO_SAVE.txt, RadioTranslationData): the commands of tests/radio_cases.txt on the original and on the port; crafted files are in tests/radio_crafted, the 4th argument is the player's own save (its RADIO_SAVE.txt is read as @real)
-sel radio && server_case radio RadioProbe "$HERE/tests/radio_cases.txt" "$HERE/tests/radio_crafted" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel radio && server_case radio RadioProbe "$HERE/tests/radio_cases.txt" "$HERE/tests/radio_crafted" "$PZ_SAVE"
 # 3D models and animation clips (E59). The `.txt` models of media/models and the `.txt` animations of media/animsold through
 # ModelLoader.loadTxt (pure Java) in several (static, reverse, skinnedTo) combinations: format, vertex floats, element
 # indices, bones, matrices, clips, keyframes and the per-bone tables, section digests (full dumps: TxtModelsProbe full <file>)
@@ -664,8 +670,8 @@ sel inventory && server_case inventory InventoryProbe "$HERE/tests/inventory_cas
 # and player loaders find in the isolated profile's save (`pz-dump invcorpus` writes them as rawitem/rawcont cases; nothing of the save
 # is committed), loaded by the original and by the port, their state printed, and saved again (equal to the game's bytes or not)
 if sel invbytes; then
-  if [ -f "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/players.db" ] \
-     && ./target/release/pz-dump invcorpus "$ROOT" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" >target/oracle/invbytes.cases 2>target/oracle/invbytes.corpus.err; then
+  if [ -f "$PZ_SAVE/players.db" ] \
+     && ./target/release/pz-dump invcorpus "$ROOT" "$PZ_SAVE" >target/oracle/invbytes.cases 2>target/oracle/invbytes.corpus.err; then
     server_case invbytes InventoryProbe "$HERE/target/oracle/invbytes.cases"
   else
     echo "FAIL invbytes: no corpus (the isolated profile's save, or pz-dump invcorpus)"; fail=1

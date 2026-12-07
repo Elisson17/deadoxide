@@ -25,11 +25,13 @@ fn game_root() -> Option<PathBuf> {
 }
 
 /// tools/oracle.sh's scratch cache dir of a game case, `<repo>/target/oracle/pz-oracle-<case>`, spelled as the
-/// script hands it to pz-dump (forward slashes; on Windows the drive form Git Bash gives, `E:/...`).
+/// script hands it to pz-dump (forward slashes; on Windows the drive form Git Bash gives, `C:/...`). The repository
+/// is taken lexically (two folders up), not canonicalized: the repo can be a junction inside the game folder, and the
+/// script spells the path the way it reached the repo, not the junction's target.
 fn oracle_scratch(case: &str) -> String {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
+        .parent()
+        .and_then(Path::parent)
         .expect("the repository folder");
     let repo = repo.to_string_lossy().replace('\\', "/");
     let repo = repo.strip_prefix("//?/").unwrap_or(&repo).to_string();
@@ -261,27 +263,29 @@ fn stairs_match_original() {
 
 #[test]
 fn sandbox_matches_original() {
-    let save = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../profile/Saves/Sandbox/2026-11-07_22-34-13/map_sand.bin"
-    );
-    if !std::path::Path::new(save).exists() {
+    let Some(save) = profile_save() else {
         eprintln!("SKIPPED sandbox: the isolated profile's save is not present");
         return;
-    }
-    check("sandbox", &[save]);
+    };
+    check("sandbox", &[&format!("{save}/map_sand.bin")]);
 }
 
-/// The isolated profile's save the save-loading oracles read (not committed; skipped when absent).
+/// The isolated profile's save the save-loading oracles read (not committed; skipped when absent): `PZ_SAVE`, as
+/// tools/oracle.sh takes it, else the save of the isolated profile this platform's golden hashes were made with
+/// (Linux: 2026-11-07_22-34-13; Windows: 2026-11-28_18-31-51). A hash holds only for the save it was made with.
 fn profile_save() -> Option<String> {
-    let save = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../profile/Saves/Sandbox/2026-11-07_22-34-13"
-    );
-    std::path::Path::new(save)
-        .join("map")
-        .exists()
-        .then(|| save.to_string())
+    let save = std::env::var("PZ_SAVE").unwrap_or_else(|_| {
+        let name = if cfg!(windows) {
+            "2026-11-28_18-31-51"
+        } else {
+            "2026-11-07_22-34-13"
+        };
+        format!(
+            "{}/../../profile/Saves/Sandbox/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    });
+    std::path::Path::new(&save).join("map").exists().then_some(save)
 }
 
 #[test]

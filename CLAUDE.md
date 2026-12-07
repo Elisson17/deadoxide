@@ -4,6 +4,12 @@ Project Zomboid 42.21.0 (Steam build 25485521) as a compatible Rust runtime over
 (same idea as Horizon for Minecraft). The real game is the specification. Reply to the user in Brazilian Portuguese (pt-BR).
 Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md); plan: [docs/PORT.md](docs/PORT.md).
 
+Location (since 2026-12-05): the game is at `C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid` and the repo
+is a real folder inside it (`.../ProjectZomboid/project_zomboid_rust`). Not a junction: cargo canonicalizes the
+workspace root, so `CARGO_MANIFEST_DIR/../../..` must really be the game folder; and junctions from another drive into the
+game break `ZomboidFileSystem.init` (it relativizes `./` against the canonical `media`). `../pz-rosetta` is a junction
+to the old copy on `E:`. Goldens that print a repo path (`luagame`: the probe's scratch dir) hold for this location only.
+
 ## Rules that bite
 
 - **Platforms: Windows and Linux only** (user's decision, 2026-11-27). No macOS support: do not add macOS paths, builds,
