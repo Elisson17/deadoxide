@@ -18,6 +18,8 @@ use super::lua_manager::LuaManager;
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::sprite_renderer::GenericSpriteRenderState;
 use crate::zombie::core::textures::video_texture::VideoTexture;
+use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
+use crate::zombie::game_states::terms_of_service_state::{Frame, TermsOfServiceState};
 use crate::zombie::game_window::ClientStartup;
 
 /// The preview mode's Lua (NOT the original's behaviour, never used by the oracles): every global class table's
@@ -40,6 +42,14 @@ for k, v in pairs(wrapped) do
 end
 "#;
 
+/// GameWindow.init's states, as the GameStateMachine's handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuState {
+    TisLogo,
+    TermsOfService,
+    MainScreen,
+}
+
 /// A booted client Lua state at the main menu.
 pub struct MenuSession {
     pub lm: LuaManager,
@@ -47,12 +57,10 @@ pub struct MenuSession {
     /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host; a frame
     /// that enters the MainScreenState adds OnMainMenuEnter's).
     pub boot_errors: Vec<String>,
-    /// GameStateMachine.current is the MainScreenState (false: the TISLogoState or the TermsOfServiceState).
-    pub main_screen: bool,
     /// The TISLogoState while it is GameStateMachine.current (None once it gave Continue)
     pub tis_logo: Option<crate::zombie::game_states::tis_logo_state::TISLogoState>,
-    /// GameStateMachine.firstrun: the first update enters the first state
-    firstrun: bool,
+    /// GameWindow.states
+    pub states: GameStateMachine<MenuState>,
     preview: bool,
     /// System.currentTimeMillis() at boot; `mouse` moves the clock on by the host's elapsed time.
     clock_ms: i64,
@@ -85,9 +93,8 @@ impl MenuSession {
             lm,
             tos,
             boot_errors: Vec::new(),
-            main_screen: false,
             tis_logo: None,
-            firstrun: true,
+            states: Default::default(),
             preview,
             clock_ms,
             main_screen_state: Default::default(),
@@ -111,6 +118,14 @@ impl MenuSession {
             )
         });
         s.tis_logo = logo;
+        // GameWindow.init's state list (no client, no logos)
+        if s.tis_logo.is_some() {
+            s.states.states.push(MenuState::TisLogo);
+            s.states.loop_to_state = 1;
+        }
+        s.states
+            .states
+            .extend([MenuState::TermsOfService, MenuState::MainScreen]);
         // the render thread's texture loads, done by the time the first frame shows
         if let Some(c) = s.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
@@ -119,85 +134,28 @@ impl MenuSession {
         Ok(s)
     }
 
-    /// zombie.gameStates.GameStateMachine.update over GameWindow.init's TermsOfServiceState and MainScreenState:
-    /// TermsOfServiceState.update gives Continue once `exit` is set, then TermsOfServiceState.exit
-    /// (UIManager.clearArrays) and MainScreenState.enter (only its `triggerEvent("OnMainMenuEnter")` and
-    /// `instance = this` are ported: not the PZ_Logo screen element, the music state, the memory check).
-    fn update_states(&mut self) -> Result<(), String> {
-        if self.firstrun {
-            self.firstrun = false;
-            match self.tis_logo.as_mut() {
-                Some(t) => {
-                    // TISLogoState.enter
-                    super::exposed_ui::ui_manager(&self.lm.statics)
-                        .borrow_mut()
-                        .suspend = true;
-                    t.enter();
-                }
-                None => return self.enter_terms_of_service(),
-            }
-        }
-        if self.tis_logo.is_some() {
-            use crate::zombie::game_states::tis_logo_state::StateAction;
-            let gt = self.game_time();
-            let left = self.lm.statics.state.mouse.borrow().is_button_down(0);
-            let action = {
-                let kb = self.lm.statics.state.keyboard.borrow();
-                match self.tis_logo.as_mut() {
-                    Some(t) => t.update(&gt, left, |k| kb.is_key_down(k)),
-                    None => StateAction::Remain,
-                }
-            };
-            if action == StateAction::Continue {
-                // TISLogoState.exit, then the next state's enter
-                super::exposed_ui::ui_manager(&self.lm.statics)
-                    .borrow_mut()
-                    .suspend = false;
-                self.tis_logo = None;
-                return self.enter_terms_of_service();
-            }
-            return Ok(());
-        }
-        if self.main_screen {
-            // MainScreenState.update: `triggerEvent("OnFETick", 0.0)` (no connectToServerState in the menu; the
-            // restart debounce timer, the logo ScreenElement, DebugFileWatcher, ZomboidFileSystem.update and
-            // CheckDelayResetLua are not ported: nothing in the menu reads them)
-            return self.fire("OnFETick", &[Object::Number(0.0)]);
-        }
-        if !self.tos.0.borrow().exit {
-            return Ok(());
-        }
-        super::exposed_ui::ui_manager(&self.lm.statics)
-            .borrow_mut()
-            .clear_arrays();
-        self.main_screen = true;
-        if self.preview {
-            self.run_preview_shim()?;
-        }
-        self.fire("OnMainMenuEnter", &[])?;
-        *self.lm.statics.main_screen_state.borrow_mut() =
-            Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
-        if self.preview {
-            self.collect_preview_errors();
-        }
-        // the render thread's texture loads, done by the time the next frame shows
-        if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
-            c.textures.borrow_mut().finish_loading();
-        }
-        Ok(())
+    /// GameWindow.states.update / .render (the machine is lent out so its states can borrow the session).
+    fn with_states(
+        &mut self,
+        f: impl FnOnce(&mut GameStateMachine<MenuState>, &mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut states = std::mem::take(&mut self.states);
+        let r = f(&mut states, self);
+        self.states = states;
+        r
     }
 
-    /// zombie.gameStates.TermsOfServiceState.enter: `triggerEvent("OnGameStateEnter", this)`, then it leaves at once
-    /// when its Lua made no window.
-    fn enter_terms_of_service(&mut self) -> Result<(), String> {
-        let tos = Object::Userdata(self.tos.clone());
-        self.fire("OnGameStateEnter", &[tos])?;
-        self.tos.0.borrow_mut().after_enter_event();
-        // the render thread's texture loads, done by the time the next frame shows
+    /// the render thread's texture loads, done by the time the next frame shows
+    fn finish_textures(&self) {
         if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
-        Ok(())
+    }
+
+    fn suspend_ui(&self, suspend: bool) {
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .suspend = suspend;
     }
 
     /// GameTime.getInstance() (a default GameTime when the singleton is not there)
@@ -417,7 +375,7 @@ impl MenuSession {
     }
 
     /// One UI frame: GameKeyboard.update, UIManager.update (the mouse; `do_tick` is the 100 ms UI tick), the states' update
-    /// (`update_states`), SpriteRenderState.prePopulating, UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
+    /// (GameStateMachine.update), SpriteRenderState.prePopulating, UIManager.render; the sprites it queued (the main list: the UI list stays empty in this frame).
     pub fn frame(
         &mut self,
         do_tick: bool,
@@ -431,22 +389,14 @@ impl MenuSession {
             .map_err(|e| format!("GameKeyboard.update: {e:?}"))?;
         super::ui_input::ui_manager_update(&self.lm.statics, &env, &mut self.lm.thread, do_tick)
             .map_err(|e| format!("UIManager.update: {e:?}"))?;
-        self.update_states()?;
+        self.with_states(|m, s| m.update(s))?;
         self.lm
             .statics
             .state
             .sprite_renderer
             .borrow_mut()
             .pre_populating();
-        if self.tis_logo.is_some() {
-            self.tis_logo_render()?;
-        } else if self.main_screen {
-            self.main_screen_render(&env)?;
-        } else {
-            // TermsOfServiceState.render: UIManager.render
-            super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
-                .map_err(|e| format!("UIManager.render: {e:?}"))?;
-        }
+        self.with_states(|m, s| m.render(s))?;
         Ok(self.sprites())
     }
 
@@ -464,4 +414,130 @@ impl MenuSession {
             .as_ref()
             .map(|v| v.borrow())
     }
+}
+
+/// GameWindow.init's three states. Of MainScreenState.enter only `triggerEvent("OnMainMenuEnter")` and
+/// `instance = this` run here (not the PZ_Logo screen element, the music state, the memory check).
+impl GameStates<MenuState> for MenuSession {
+    fn class_name(&self, state: MenuState) -> String {
+        let name = match state {
+            MenuState::TisLogo => "TISLogoState",
+            MenuState::TermsOfService => "TermsOfServiceState",
+            MenuState::MainScreen => "MainScreenState",
+        };
+        format!("zombie.gameStates.{name}")
+    }
+
+    fn println(&mut self, line: &str) {
+        println!("{line}");
+    }
+
+    fn enter(
+        &mut self,
+        _m: &mut GameStateMachine<MenuState>,
+        state: MenuState,
+    ) -> Result<(), String> {
+        match state {
+            MenuState::TisLogo => {
+                self.suspend_ui(true);
+                if let Some(t) = self.tis_logo.as_mut() {
+                    t.enter();
+                }
+            }
+            MenuState::TermsOfService => {
+                let tos = self.tos.clone();
+                let this = Object::Userdata(tos.clone());
+                TermsOfServiceState::enter(&tos.0, || self.fire("OnGameStateEnter", &[this]))?;
+                self.finish_textures();
+            }
+            MenuState::MainScreen => {
+                if self.preview {
+                    self.run_preview_shim()?;
+                }
+                self.fire("OnMainMenuEnter", &[])?;
+                *self.lm.statics.main_screen_state.borrow_mut() =
+                    Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
+                if self.preview {
+                    self.collect_preview_errors();
+                }
+                self.finish_textures();
+            }
+        }
+        Ok(())
+    }
+
+    fn exit(
+        &mut self,
+        _m: &mut GameStateMachine<MenuState>,
+        state: MenuState,
+    ) -> Result<(), String> {
+        match state {
+            MenuState::TisLogo => {
+                self.suspend_ui(false);
+                self.tis_logo = None;
+            }
+            MenuState::TermsOfService => TermsOfServiceState::exit(
+                &mut super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut(),
+            ),
+            MenuState::MainScreen => {}
+        }
+        Ok(())
+    }
+
+    fn update(
+        &mut self,
+        _m: &mut GameStateMachine<MenuState>,
+        state: MenuState,
+    ) -> Result<StateAction, String> {
+        Ok(match state {
+            MenuState::TisLogo => {
+                let gt = self.game_time();
+                let left = self.lm.statics.state.mouse.borrow().is_button_down(0);
+                let kb = self.lm.statics.state.keyboard.borrow();
+                match self.tis_logo.as_mut() {
+                    Some(t) => t.update(&gt, left, |k| kb.is_key_down(k)),
+                    None => StateAction::Continue,
+                }
+            }
+            MenuState::TermsOfService => self.tos.0.borrow().update(),
+            // MainScreenState.update: `triggerEvent("OnFETick", 0.0)` (no connectToServerState in the menu; the
+            // restart debounce timer, the logo ScreenElement, DebugFileWatcher, ZomboidFileSystem.update and
+            // CheckDelayResetLua are not ported: nothing in the menu reads them)
+            MenuState::MainScreen => {
+                self.fire("OnFETick", &[Object::Number(0.0)])?;
+                StateAction::Remain
+            }
+        })
+    }
+
+    fn render(
+        &mut self,
+        _m: &mut GameStateMachine<MenuState>,
+        state: MenuState,
+    ) -> Result<(), String> {
+        match state {
+            MenuState::TisLogo => self.tis_logo_render(),
+            MenuState::TermsOfService => TermsOfServiceState::render(self),
+            MenuState::MainScreen => {
+                let env = self.lm.env.clone();
+                self.main_screen_render(&env)
+            }
+        }
+    }
+}
+
+/// TermsOfServiceState.render's calls. Core's StartFrame, EndFrame, StartFrameUI and EndFrameUI are GL passes and not
+/// ported (the host's frame is one pass); StartFrameUI answers true, as with `UIManager.useUiFbo` off.
+impl Frame for MenuSession {
+    fn start_frame(&mut self) {}
+    fn end_frame(&mut self) {}
+    fn start_frame_ui(&mut self) -> bool {
+        true
+    }
+    fn ui_render(&mut self) -> Result<(), String> {
+        let env = self.lm.env.clone();
+        super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
+            .map_err(|e| format!("UIManager.render: {e:?}"))
+    }
+    fn end_frame_ui(&mut self) {}
 }

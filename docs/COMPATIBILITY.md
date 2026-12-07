@@ -101,6 +101,22 @@ Ubuntu x86-64, JDK 25.0.5 probes, game build 25485521, `PZ_ROOT` = the Steam `pr
   (the port has no Java console to tee), the asset managers. `ConnectToServerState`: multiplayer, out of scope. Bink:
   decoded on Linux (`bink` case); on Windows the SDK tables' offsets in `bink64.dll` are UNKNOWN.
 
+## GameStateMachine and TermsOfServiceState (2026-12-07, Linux)
+
+`zombie::game_states::game_state_machine` ports GameStateMachine (render, update, forceNextState), StateAction and
+GameState's default methods; `terms_of_service_state` has all of TermsOfServiceState (enter, exit, update, render,
+fromLua0). `MenuSession` drives GameWindow.init's state list (loopToState 1) with that machine instead of its own code.
+`sh tools/oracle.sh gamestates` -> `OK   gamestates: 576 lines identical`: the ORIGINAL machine over scripted states
+(tests/gamestates_cases.txt: empty list, loop and loopToState, no loop, redirectState, forceNext from outside and from
+inside enter/update/exit/redirectState, yield/reenter, both IndexOutOfBoundsExceptions) and the ORIGINAL
+TermsOfServiceState inside it, its LuaEventManager.triggerEvent, UIManager.clearArrays/render and Core frame calls
+redirected to the probe (so what is compared is the order of those calls, not their effect).
+Not ported: Core.StartFrame, EndFrame, StartFrameUI and EndFrameUI themselves (GL passes, the offscreen UI buffer,
+imgui, blinkAlpha): `MenuSession` answers StartFrameUI with true and draws UIManager.render alone. MainScreenState in
+`MenuSession` still runs only part of its enter and update (see above and the notes below).
+Seen in the port only (headless `--menu --shot`, empty cache dir, 1280x720): the terms panel, and after `--click 609 506`
+the main menu, with the `STATE: exit` lines for the TISLogoState and the TermsOfServiceState on stdout.
+
 ## The menu in a window, with the mouse (2026-11-25)
 
 The logos before the terms (2026-11-28, Windows 11): `zombie::game_states::tis_logo_state` ports TISLogoState (enter,

@@ -12,7 +12,7 @@ use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::core::textures::texture::{PngSize, TextureRef};
 use crate::zombie::core::textures::video_texture::VideoTexture;
-use crate::zombie::game_states::tis_logo_state::StateAction;
+use crate::zombie::game_states::game_state_machine::StateAction;
 use crate::zombie::ui::screen_fader::ScreenFader;
 use crate::zombie::ui::text_manager::FontRef;
 

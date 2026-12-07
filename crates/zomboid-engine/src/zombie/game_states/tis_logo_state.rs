@@ -3,6 +3,7 @@
 //! Arrival, FMOD with its line of text), each faded in, held and faded out; the left button, Enter, Space or Escape
 //! skips to the end. Not ported: Core.StartFrame/EndFrame/StartFrameUI/EndFrameUI around the draws (as for the other
 //! states, the port's frame has no GL clear or FBO) and `UIManager.useUiFbo` (false in the port).
+use crate::zombie::game_states::game_state_machine::StateAction;
 use std::path::Path;
 
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
@@ -10,25 +11,6 @@ use crate::zombie::core::textures::texture::{PngSize, TextureRef, Textures};
 use crate::zombie::game_time::GameTime;
 use crate::zombie::ui::text_manager::TextManager;
 use crate::zombie::zomboid_file_system::ZomboidFileSystem;
-
-/// zombie.gameStates.GameStateMachine.StateAction
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateAction {
-    Continue,
-    Remain,
-    Yield,
-}
-
-impl StateAction {
-    /// The enum constant's name
-    pub fn name(self) -> &'static str {
-        match self {
-            StateAction::Continue => "Continue",
-            StateAction::Remain => "Remain",
-            StateAction::Yield => "Yield",
-        }
-    }
-}
 
 /// The line under the FMOD logo
 pub const FMOD_TEXT: &str = "Made with FMOD Studio by Firelight Technologies Pty Ltd.";

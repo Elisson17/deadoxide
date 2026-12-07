@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 653,
+    "classesTouched": 654,
     "classes": 3432,
-    "methodsCited": 2521,
+    "methodsCited": 2533,
     "methods": 46318,
-    "methodPercent": 5.44,
+    "methodPercent": 5.47,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -58,6 +58,7 @@
       "fmodstrings.linux",
       "fmodstrings.windows",
       "fonts.linux",
+      "gamestates.linux",
       "glbanims.linux",
       "glbanims.windows",
       "glbanimscene.linux",

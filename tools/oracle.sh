@@ -473,6 +473,9 @@ sel javachars && jre_case javachars JavaCharsProbe
 # tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs
 # (fpsMultiplier, one click or key on one frame): stage, screen, alpha, targetAlpha, logoDisplayTime per frame
 sel tislogo && run_case tislogo TISLogoProbe
+# gamestates: the ORIGINAL GameStateMachine over scripted states (tests/gamestates_cases.txt) and the ORIGINAL
+# TermsOfServiceState inside it (its Lua, UIManager and Core calls redirected to the probe)
+sel gamestates && run_case gamestates GameStatesProbe "$HERE/tests/gamestates_cases.txt"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
