@@ -150,6 +150,7 @@
       "vehicles.linux",
       "vehicles.windows",
       "worlddictionary.windows",
+      "worldinit.windows",
       "xmodels.linux",
       "xmodelscene.linux",
       "xscene.linux",
