@@ -18969,8 +18969,11 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
     struct Host {
         out: String,
         flags: HashSet<String>,
+        ints: HashMap<String, i32>,
+        floats: HashMap<String, f32>,
+        strings: HashMap<String, String>,
+        dir: String,
         fail: String,
-        game_mode: String,
         clock: i64,
         clock_step: i64,
         updates_to_id: i32,
@@ -18978,15 +18981,13 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         current: usize,
         online_id: [i32; 4],
         players: [bool; 4],
-        num_players: i32,
         chunk_maps: usize,
-        chunk_grid_width: i32,
         grid: HashMap<(usize, i32, i32), usize>,
         refs: HashMap<usize, Vec<usize>>,
     }
     impl Host {
         fn emit(&mut self, line: &str) {
-            self.out.push_str(line);
+            self.out.push_str(&line.replace(&self.dir, "<dir>"));
             self.out.push('\n');
         }
     }
@@ -18999,9 +19000,6 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     self.online_id[self.current] = 7;
                 }
             }
-            if member == "characters.IsoPlayer.numPlayers=1" {
-                self.num_players = 1;
-            }
             if !member.contains('(') {
                 match member.split_once('=') {
                     Some((name, "true")) => {
@@ -19010,7 +19008,15 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     Some((name, "false")) => {
                         self.flags.remove(name);
                     }
-                    _ => {}
+                    Some((name, value)) => {
+                        if let Some(n) = self.ints.get_mut(name) {
+                            *n = value.parse().unwrap_or(*n);
+                        }
+                        if let Some(text) = self.strings.get_mut(name) {
+                            *text = value.into();
+                        }
+                    }
+                    None => {}
                 }
             }
             if self.fail == member {
@@ -19024,9 +19030,30 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 self.busy -= 1;
                 return self.busy >= 0;
             }
-            self.flags.contains(member)
+            match member {
+                "characters.IsoPlayer.getInstance" => self.players[self.current],
+                "iso.IsoCamera.getCameraCharacter" => self.players[0],
+                _ => self.flags.contains(member),
+            }
+        }
+        fn int(&mut self, member: &str) -> i32 {
+            if member == "characters.IsoPlayer.onlineId" {
+                return self.online_id[self.current];
+            }
+            self.ints.get(member).copied().unwrap_or(0)
+        }
+        fn float(&mut self, member: &str) -> f32 {
+            self.floats.get(member).copied().unwrap_or(0.0)
+        }
+        fn string(&mut self, member: &str) -> String {
+            self.strings.get(member).cloned().unwrap_or_default()
         }
         fn log_exception(&mut self, error: &str) {
+            let error = if error.starts_with("java.io.") {
+                "io"
+            } else {
+                error
+            };
             self.emit(&format!("exception {error}"));
         }
         fn current_time_millis(&mut self) -> i64 {
@@ -19041,9 +19068,6 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 "renderi null 0 0 1280 720 0.0 0.0 0.0 {}",
                 fs(alpha)
             ));
-        }
-        fn num_players(&mut self) -> i32 {
-            self.num_players
         }
         fn has_player(&mut self, i: usize) -> bool {
             self.players[i]
@@ -19062,23 +19086,11 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
             self.emit("StartFrameUI");
             true
         }
-        fn online_id(&mut self) -> i32 {
-            self.online_id[self.current]
-        }
-        fn game_mode(&mut self) -> String {
-            self.game_mode.clone()
-        }
         fn rich_presence(&mut self, status: &str, connect: &str) {
             self.emit(&format!("richPresence [{status}] [{connect}]"));
         }
-        fn server_address(&mut self) -> String {
-            "127.0.0.1:16261".into()
-        }
         fn chunk_maps(&mut self) -> usize {
             self.chunk_maps
-        }
-        fn chunk_grid_width(&mut self) -> i32 {
-            self.chunk_grid_width
         }
         fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
             self.grid.get(&(map, x, y)).copied()
@@ -19088,18 +19100,56 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         }
     }
 
-    fn fresh(out: String) -> Host {
-        Host {
+    let dir = std::env::temp_dir().join(format!("pz-ingame-rs-{}", std::process::id()));
+    let io = |e: std::io::Error| e.to_string();
+    let fresh = |out: String| -> Result<Host, String> {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(io)?;
+        }
+        std::fs::create_dir_all(&dir).map_err(io)?;
+        let dir = dir.to_string_lossy().into_owned();
+        let strings = [
+            ("core.Core.getGameMode", "Apocalypse"),
+            ("core.Core.gameSaveWorld", "save"),
+            ("network.GameClient.ip", "127.0.0.1"),
+            ("network.GameClient.username", "user"),
+            ("core.raknet.UdpConnection.getIP", "10.0.0.1"),
+            ("ZomboidFileSystem.getGameModeCacheDir", &dir),
+        ];
+        let strings = strings.map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let ints = [
+            ("characters.IsoPlayer.numPlayers", 1),
+            ("iso.IsoChunkMap.chunkGridWidth", 0),
+            ("network.GameClient.port", 16261),
+        ];
+        Ok(Host {
             out,
-            game_mode: "Apocalypse".into(),
+            ints: ints.map(|(k, v)| (k.to_string(), v)).into(),
+            strings,
+            dir,
             clock: 1000,
-            num_players: 1,
             chunk_maps: 1,
             ..Default::default()
+        })
+    };
+    /// every entry under `dir`, relative, sorted
+    fn tree(dir: &Path, under: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = format!("{under}{}", entry.file_name().to_string_lossy());
+            if entry.path().is_dir() {
+                tree(&entry.path(), &format!("{name}/"), out);
+                out.push(format!("{name}/"));
+            } else {
+                let size = entry.metadata().map_or(0, |m| m.len());
+                out.push(format!("{name} {size}"));
+            }
         }
     }
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
-    let mut h = fresh(String::new());
+    let mut h = fresh(String::new())?;
     let mut s = IngameState::default();
     for line in text
         .lines()
@@ -19115,7 +19165,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         };
         let done = match command {
             "reset" => {
-                h = fresh(std::mem::take(&mut h.out));
+                h = fresh(std::mem::take(&mut h.out))?;
                 s = IngameState::new(&mut h)?;
                 Ok(())
             }
@@ -19131,8 +19181,58 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 h.fail = arg.into();
                 Ok(())
             }
-            "gameMode" => {
-                h.game_mode = arg.into();
+            "int" => {
+                h.ints.insert(w[0].into(), num(1)? as i32);
+                Ok(())
+            }
+            "float" => {
+                let v = w.get(1).and_then(|v| v.parse().ok());
+                h.floats
+                    .insert(w[0].into(), v.ok_or_else(|| format!("bad float: {line}"))?);
+                Ok(())
+            }
+            "string" => {
+                h.strings
+                    .insert(w[0].into(), w.get(1).copied().unwrap_or("").into());
+                Ok(())
+            }
+            "file" => {
+                let path = Path::new(&h.dir).join(w[0]);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(io)?;
+                }
+                std::fs::write(path, "x".repeat(num(1)? as usize)).map_err(io)?;
+                Ok(())
+            }
+            "tree" => {
+                let mut entries = Vec::new();
+                tree(Path::new(&h.dir), "", &mut entries);
+                entries.sort();
+                for e in entries {
+                    h.emit(&e);
+                }
+                Ok(())
+            }
+            "set" => {
+                let value = w.get(1).copied().unwrap_or("");
+                let on = value == "true";
+                let script = (value != "null").then(|| value.replace('_', " "));
+                match w[0] {
+                    "paused" => s.paused = on,
+                    "tickCount" => s.tick_count = num(1)? as i32,
+                    "numberTicks" => s.number_ticks = num(1)?,
+                    "saveDelay" => s.save_delay = num(1)? as f32,
+                    "showAnimationViewer" => s.show_animation_viewer = on,
+                    "showAttachmentEditor" => s.show_attachment_editor = on,
+                    "showChunkDebugger" => s.show_chunk_debugger = on,
+                    "showSpriteModelEditor" => s.show_sprite_model_editor = on,
+                    "showTileGeometryEditor" => s.show_tile_geometry_editor = on,
+                    "showGlobalObjectDebugger" => s.show_global_object_debugger = on,
+                    "showSeamEditor" => s.show_seam_editor = on,
+                    "showVehicleEditor" => s.show_vehicle_editor = script,
+                    "showWorldMapEditor" => s.show_world_map_editor = script,
+                    _ => return Err(format!("unknown field: {line}")),
+                }
                 Ok(())
             }
             "clockStep" => {
@@ -19147,10 +19247,6 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 h.busy = num(0)? as i32;
                 Ok(())
             }
-            "numPlayers" => {
-                h.num_players = num(0)? as i32;
-                Ok(())
-            }
             "player" => {
                 let i = num(0)? as usize;
                 h.players[i] = true;
@@ -19159,7 +19255,8 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
             }
             "chunkMaps" => {
                 h.chunk_maps = num(0)? as usize;
-                h.chunk_grid_width = num(1)? as i32;
+                h.ints
+                    .insert("iso.IsoChunkMap.chunkGridWidth".into(), num(1)? as i32);
                 Ok(())
             }
             "chunk" => {
@@ -19173,6 +19270,9 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     .insert((num(0)? as usize, num(1)? as i32, num(2)? as i32), id);
                 Ok(())
             }
+            "update" => s.update(&mut h).map(|a| {
+                h.emit(&format!("action {}", a.name()));
+            }),
             "enter" => s.enter(&mut h),
             "exit" => s.exit(&mut h),
             "yield" => s.yield_(&mut h),
@@ -19221,5 +19321,6 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         ];
         h.emit(&format!("= {}", fields.join(" ")));
     }
+    std::fs::remove_dir_all(&dir).map_err(io)?;
     Ok(h.out)
 }

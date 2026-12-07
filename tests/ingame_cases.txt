@@ -14,7 +14,7 @@ redirect
 # enter: tutorial, shaders, MapCollisionData.startGame throwing
 reset
 player 0
-gameMode Tutorial
+string core.Core.getGameMode Tutorial
 flag core.Core.getUseShaders true
 fail MapCollisionData.startGame
 enter
@@ -22,6 +22,8 @@ enter
 # enter as a client: the wait for the player id, Steam rich presence
 reset
 player 0
+int network.GameClient.port 16261
+string network.GameClient.ip 127.0.0.1
 flag network.GameClient.client true
 flag network.GameClient.connection true
 flag core.znet.SteamUtils.isSteamModeEnabled true
@@ -62,7 +64,7 @@ focusLost
 
 # exit: two split-screen players with a gap, the fade, chunks shared between two chunk maps, the databases
 reset
-numPlayers 3
+int characters.IsoPlayer.numPlayers 3
 player 0
 player 2
 clockStep 100
@@ -100,3 +102,202 @@ exit
 reset
 fail iso.IsoWorld.KillCell
 exit
+
+# update: a single player tick, then the speeds, pause and the dirty grid stack ending at the 60th tick
+reset
+player 0
+float GameTime.getMultiplier 1.6
+float GameTime.getTimeOfDay 8.5
+float GameTime.getLastTimeOfDay 8.25
+update
+flag ui.UIManager.getSpeedControls true
+int ui.SpeedControls.getCurrentGameSpeed 2
+set tickCount 58
+set saveDelay 1800
+update
+int ui.SpeedControls.getCurrentGameSpeed 3
+flag characters.IsoPlayer.allPlayersDead true
+update
+set paused true
+update
+
+# update: two players, the chunk maps following them, one ignored; sleeping, threaded ambient, FPS graph
+reset
+int characters.IsoPlayer.numPlayers 3
+player 0
+player 1
+chunkMaps 3 0
+flag iso.IsoChunkMap.ignore[1] true
+flag iso.IsoWorld.doChunkMapUpdate true
+flag characters.IsoPlayer.allPlayersAsleep true
+float ui.UIManager.getFadeAlpha 1.0
+flag DebugOptions.threadAmbient true
+flag pathfind.nativeCode.PathfindNative.useNativeCode true
+flag ui.FPSGraph.instance true
+set numberTicks 41
+update
+
+# update on a client and on a server (empty and paused, then with players)
+reset
+player 0
+flag network.GameClient.client true
+set paused true
+update
+reset
+flag network.GameServer.server true
+flag network.GameServer.Players.isEmpty true
+flag ServerOptions.pauseEmpty true
+flag popman.ZombiePopulationManager.readyToPause true
+flag network.ServerGUI.isCreated true
+update
+flag network.GameServer.Players.isEmpty false
+update
+
+# update: every exception UpdateStuff catches
+reset
+fail WorldSoundManager.update
+update
+fail iso.objects.IsoFireManager.Update
+update
+fail iso.objects.RainManager.Update
+update
+fail VirtualZombieManager.update
+update
+fail LootRespawn.update
+update
+fail vehicles.VirtualVehicleManager.update
+update
+fail inventory.ItemSoundManager.update
+update
+fail audio.FMODAmbientWalls.update
+update
+fail iso.IsoCamera.update
+player 0
+flag characters.IsoPlayer.allPlayersDead true
+update
+reset
+flag network.GameServer.server true
+fail network.BodyDamageSync.update
+update
+reset
+flag network.GameClient.client true
+fail vehicleNetworkSound.client.Manager.update
+update
+
+# update: the world throws, the save is copied to <name>_crash
+reset
+file save/map.bin 3
+file save/chunks/a.bin 5
+file save/chunks/b.bin 0
+flag gameStates.GameLoadingState.convertingWorld true
+int gameStates.GameLoadingState.convertingFileCount 0
+fail iso.IsoWorld.update
+update
+tree
+reset
+flag network.GameClient.client true
+flag savefile.PlayerDB.isAllow true
+flag savefile.ClientPlayerDB.isAllow true
+string core.Core.gameSaveWorld my_world
+fail meta.Meta.update
+update
+tree
+reset
+flag network.GameServer.server true
+fail meta.Meta.update
+update
+
+# update: Core.exiting
+reset
+flag core.Core.exiting true
+update
+update
+reset
+flag core.Core.exiting true
+flag network.GameClient.client true
+flag savefile.PlayerDB.isAllow true
+flag savefile.ClientPlayerDB.isAllow true
+fail GameWindow.save(true)
+update
+reset
+flag core.Core.exiting true
+fail Lua.LuaEventManager.triggerEvent(OnPostSave)
+update
+
+# update: the server is gone
+reset
+flag GameWindow.serverDisconnected true
+flag GameWindow.isGameThread true
+flag network.GameClient.connection true
+flag network.GameClient.client true
+int network.GameClient.port 16261
+update
+redirect
+update
+
+# update: the debug editors, by field and by key
+reset
+flag core.Core.debug true
+set showGlobalObjectDebugger true
+update
+redirect
+set showChunkDebugger true
+update
+redirect
+set showAnimationViewer true
+update
+redirect
+set showAttachmentEditor true
+update
+redirect
+set showVehicleEditor Base.Van
+update
+redirect
+set showVehicleEditor _
+update
+redirect
+set showSpriteModelEditor true
+update
+redirect
+set showTileGeometryEditor true
+update
+redirect
+set showWorldMapEditor x
+update
+redirect
+set showSeamEditor true
+update
+redirect
+update
+flag input.GameKeyboard.isKeyPressed(60) true
+update
+redirect
+flag input.GameKeyboard.isKeyDown(29) true
+update
+redirect
+flag input.GameKeyboard.isKeyPressed(60) false
+flag input.GameKeyboard.isKeyPressed(65) true
+update
+redirect
+flag input.GameKeyboard.isKeyDown(29) false
+flag input.GameKeyboard.isKeyDown(42) true
+update
+redirect
+flag input.GameKeyboard.isKeyDown(42) false
+update
+redirect
+flag input.GameKeyboard.isKeyPressed(65) false
+flag input.GameKeyboard.isKeyPressed(66) true
+update
+redirect
+flag input.GameKeyboard.isKeyDown(29) true
+update
+redirect
+flag input.GameKeyboard.isKeyDown(29) false
+flag input.GameKeyboard.isKeyDown(42) true
+update
+redirect
+flag input.GameKeyboard.isKeyPressed(66) false
+flag input.GameKeyboard.isKeyPressed(67) true
+update
+redirect

@@ -49,7 +49,11 @@ public class IngameProbe {
 
     // what the stand-ins answer
     static final Map<String, Boolean> flags = new LinkedHashMap<>();
-    static String fail = "", gameMode;
+    static String fail = "";
+    static final Map<String, Integer> ints = new HashMap<>();
+    static final Map<String, Float> floats = new HashMap<>();
+    static final Map<String, String> strings = new HashMap<>();
+    static Path dir;
     static long clock, clockStep;
     static int updatesToId, busy, current;
     static final IsoPlayer[] allocated = new IsoPlayer[4];
@@ -62,7 +66,7 @@ public class IngameProbe {
     public static String ip = "127.0.0.1";
     public static IsoChunkMap[] chunkMaps = new IsoChunkMap[0];
 
-    static void log(String s) { out.append(s).append('\n'); }
+    static void log(String s) { out.append(s.replace(dir.toString(), "<dir>")).append('\n'); }
 
     static <T extends Throwable> void sneaky(Throwable t) throws T { throw (T) t; }
 
@@ -73,8 +77,10 @@ public class IngameProbe {
         }
         int eq = member.indexOf('=');
         if (eq > 0 && member.indexOf('(') < 0) {
-            String value = member.substring(eq + 1);
-            if (value.equals("true") || value.equals("false")) flags.put(member.substring(0, eq), value.equals("true"));
+            String name = member.substring(0, eq), value = member.substring(eq + 1);
+            if (value.equals("true") || value.equals("false")) flags.put(name, value.equals("true"));
+            ints.computeIfPresent(name, (k, v) -> Integer.parseInt(value));
+            strings.computeIfPresent(name, (k, v) -> value);
         }
         if (fail.equals(member)) {
             // `catch (IOException)` needs one
@@ -94,6 +100,7 @@ public class IngameProbe {
         if (name.equals("characters.IsoPlayer.numPlayers")) numPlayers = v;
         call(name + "=" + v);
     }
+    public static void flagOption(Object path, boolean v) { call(path + "=" + v); }
     public static void set(float v, String name) { call(name + "=" + v); }
     public static void set(double v, String name) { call(name + "=" + v); }
     public static void set(long v, String name) { call(name + "=" + v); }
@@ -103,8 +110,13 @@ public class IngameProbe {
         if (name.equals("iso.WorldStreamer.isBusy")) return busy-- > 0;
         return flags.getOrDefault(name, false);
     }
+    public static boolean flag(Object path) { return flag(String.valueOf(path)); }
+    public static boolean flag(int v, String name) { return flag(name + "(" + v + ")"); }
+    public static int intOf(String name) { return ints.getOrDefault(name, 0); }
+    public static float floatOf(String name) { return floats.getOrDefault(name, 0.0F); }
+    public static String stringOf(String name) { return strings.getOrDefault(name, ""); }
     public static Object make(String name) throws Exception {
-        call("new " + name);
+        if (!name.equals("core.profiling.PerformanceProfileProbe")) call("new " + name);
         return unsafe.allocateInstance(Class.forName("zombie." + name));
     }
 
@@ -125,8 +137,53 @@ public class IngameProbe {
     public static void startFrame(Core c, int n, boolean clear) { log("StartFrame " + n + " " + clear); }
     public static boolean startFrameUi(Core c) { log("StartFrameUI"); return true; }
     public static void dirty(IsoGameCharacter p, boolean v) { call("players[" + index(p) + "].dirtyRecalcGridStack=" + v); }
+    public static void dirtyTime(IsoGameCharacter p, float v) { call("players[" + index(p) + "].dirtyRecalcGridStackTime=" + v); }
+    // update
+    public static void event(String name) { call("Lua.LuaEventManager.triggerEvent(" + name + ")"); }
+    public static void event(String name, Object a) { call("Lua.LuaEventManager.triggerEvent(" + name + ", " + a + ")"); }
+    public static void event(String name, Object a, Object b) {
+        call("Lua.LuaEventManager.triggerEvent(" + name + ", " + a + ", " + b + ")");
+    }
+    public static void luaCall(String f, Object a) { call("Lua.LuaManager.call(" + f + ")"); }
+    public static zombie.ui.SpeedControls speedControls() throws Exception {
+        return flag("ui.UIManager.getSpeedControls")
+            ? (zombie.ui.SpeedControls) unsafe.allocateInstance(zombie.ui.SpeedControls.class) : null;
+    }
+    public static Double fadeAlpha() { return (double) floatOf("ui.UIManager.getFadeAlpha"); }
+    public static IsoGameCharacter cameraCharacter() { return players[0]; }
+    public static boolean ignore(IsoChunkMap map) {
+        for (int i = 0; i < chunkMaps.length; i++) if (chunkMaps[i] == map) return flag("iso.IsoChunkMap.ignore[" + i + "]");
+        throw new AssertionError("unknown chunk map");
+    }
+    public static ArrayList<Object> serverPlayers() {
+        ArrayList<Object> list = new ArrayList<>();
+        if (!flag("network.GameServer.Players.isEmpty")) list.add(this_);
+        return list;
+    }
+    static final Object this_ = new Object();
+    public static zombie.audio.ObjectAmbientEmitters emitters() throws Exception {
+        return (zombie.audio.ObjectAmbientEmitters) unsafe.allocateInstance(zombie.audio.ObjectAmbientEmitters.class);
+    }
+    public static java.util.concurrent.ForkJoinPool pool() { return null; }
+    public static java.util.concurrent.CompletableFuture<Void> runAsync(Runnable r, java.util.concurrent.Executor e) {
+        call("core.PZForkJoinPool.runAsync(ObjectAmbientEmitters.update)");
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+    }
+    public static zombie.core.profiling.AbstractPerformanceProfileProbe profile(zombie.core.profiling.PerformanceProfileProbe p) {
+        return null;
+    }
+    public static zombie.GameProfiler.ProfileArea profile(zombie.GameProfiler p, String name) { return null; }
+    public static void println(java.io.PrintStream s, String line) { call("System.err.println(" + line + ")"); }
+    public static Thread gameThread() { return flag("GameWindow.isGameThread") ? Thread.currentThread() : null; }
+    public static String getIP(UdpConnection c) { return stringOf("core.raknet.UdpConnection.getIP"); }
+    public static void createForMP(String ip, int port, String user) {
+        call("savefile.SavefileThumbnail.createForMP(" + ip + ", " + port + ", " + user + ")");
+    }
+    public static Object checkInstance(String name) throws Exception {
+        call(name + ".checkInstance");
+        return unsafe.allocateInstance(Class.forName("zombie." + name));
+    }
     // enter and exit
-    public static String getGameMode(Core c) { return gameMode; }
     public static UdpConnection connection() throws Exception {
         return flag("network.GameClient.connection") ? (UdpConnection) unsafe.allocateInstance(UdpConnection.class) : null;
     }
@@ -146,7 +203,7 @@ public class IngameProbe {
         return new java.util.HashSet<>();
     }
     public static int fmodUpdate() { call("fmod.javafmod.FMOD_System_Update"); return 0; }
-    public static void logException(Throwable e) { log("exception " + e.getMessage()); }
+    public static void logException(Throwable e) { log("exception " + (e instanceof java.io.IOException && !fail.equals(e.getMessage()) ? "io" : e.getMessage())); }
     public static long now() { return clock; }
     public static void sleep(long ms) { log("sleep " + ms); clock += Math.max(ms, clockStep); }
     public static int screenWidth(Core c) { return 1280; }
@@ -162,15 +219,22 @@ public class IngameProbe {
             "characters/IsoPlayer.getInstance", "player", "characters/IsoPlayer.getInventory", "inventory",
             "characters/IsoPlayer.setInstance", "setPlayer", "iso/IsoCamera.setCameraCharacter", "camera",
             "core/Core.StartFrame", "startFrame", "core/Core.StartFrameUI", "startFrameUi",
-            "core/Core.getGameMode", "getGameMode", "core/znet/SteamFriends.UpdateRichPresenceConnectionInfo", "richPresence",
+            "core/znet/SteamFriends.UpdateRichPresenceConnectionInfo", "richPresence",
             "iso/IsoChunkMap.getChunk", "getChunk", "iso/IsoChunk.removeFromWorld", "removeFromWorld",
             "iso/IsoChunk.doReuseGridsquares", "doReuseGridsquares", "core/logger/ExceptionLogger.logException", "logException",
             "core/Core.getScreenWidth", "screenWidth", "core/Core.getScreenHeight", "screenHeight",
-            "core/SpriteRenderer.renderi", "renderi"};
+            "core/SpriteRenderer.renderi", "renderi", "Lua/LuaEventManager.triggerEvent", "event",
+            "Lua/LuaManager.call", "luaCall", "ui/UIManager.getSpeedControls", "speedControls",
+            "ui/UIManager.getFadeAlpha", "fadeAlpha", "iso/IsoCamera.getCameraCharacter", "cameraCharacter",
+            "audio/ObjectAmbientEmitters.getInstance", "emitters", "core/PZForkJoinPool.commonPool", "pool",
+            "core/profiling/PerformanceProfileProbe.profile", "profile", "GameProfiler.profile", "profile",
+            "core/raknet/UdpConnection.getIP", "getIP", "savefile/SavefileThumbnail.createForMP", "createForMP"};
         for (int i = 0; i < pairs.length; i += 2) REDIRECT.put("zombie/" + pairs[i], pairs[i + 1]);
         REDIRECT.put("fmod/javafmod.FMOD_System_Update", "fmodUpdate");
         REDIRECT.put("java/lang/System.currentTimeMillis", "now");
         REDIRECT.put("java/lang/Thread.sleep", "sleep");
+        REDIRECT.put("java/util/concurrent/CompletableFuture.runAsync", "runAsync");
+        REDIRECT.put("java/io/PrintStream.println", "println");
     }
     /** static reads answered by this class's fields */
     static final Map<String, String> STATIC_FIELDS = Map.of("zombie/characters/IsoPlayer.players", "players",
@@ -178,7 +242,8 @@ public class IngameProbe {
         "zombie/network/GameClient.ip", "ip", "zombie/network/GameClient.port", "port");
     /** static reads answered by a method */
     static final Map<String, String> STATIC_METHODS = Map.of("zombie/network/GameClient.connection", "connection",
-        "zombie/ui/FPSGraph.instance", "fpsGraph", "zombie/core/textures/Texture.nullTextures", "nullTextures");
+        "zombie/ui/FPSGraph.instance", "fpsGraph", "zombie/core/textures/Texture.nullTextures", "nullTextures",
+        "zombie/GameWindow.gameThread", "gameThread", "zombie/network/GameServer.Players", "serverPlayers");
     /** static objects the class only calls through: read as null */
     static final Set<String> NULL_STATICS = Set.of("zombie/iso/IsoCamera.frameState");
     /** fields read through those nulls: the null stays */
@@ -186,12 +251,19 @@ public class IngameProbe {
 
     static final ClassDesc PROBE = ClassDesc.of("IngameProbe");
 
+    /** objects whose booleans are named by the path of fields that reached them */
+    static boolean options(String owner) {
+        return owner.startsWith("zombie/debug/DebugOptions") || owner.startsWith("zombie/debug/options/")
+            || owner.equals("zombie/network/ServerOptions") || owner.equals("zombie/debug/BooleanDebugOption")
+            || owner.startsWith("zombie/network/ServerOptions$");
+    }
     static boolean own(String owner) {
         return owner.startsWith("zombie/gameStates/IngameState") || owner.startsWith("zombie/gameStates/GameState")
             || owner.startsWith("zombie/ui/ScreenFader");
     }
     static boolean game(String owner) {
-        return owner.startsWith("zombie/") && !own(owner) || owner.startsWith("fmod/") || owner.startsWith("org/lwjglx/");
+        return owner.startsWith("zombie/") && !own(owner) && !owner.startsWith("zombie/util/")
+            && !owner.equals("zombie/core/BoxedStaticValues") || owner.startsWith("fmod/") || owner.startsWith("org/lwjglx/");
     }
     static String label(String owner, String member) {
         return (owner.startsWith("zombie/") ? owner.substring(7) : owner).replace('/', '.') + "." + member;
@@ -219,6 +291,16 @@ public class IngameProbe {
             return true;
         }
         if (!game(owner)) return false;
+        // `option.getValue()` / `setValue(v)`: the option on the stack is its path
+        if (options(owner) && receiver && name.equals("getValue")) {
+            cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_Object));
+            return true;
+        }
+        if (options(owner) && receiver && name.equals("setValue")) {
+            cb.invokestatic(PROBE, "flagOption",
+                MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object, ConstantDescs.CD_boolean));
+            return true;
+        }
         String ret = t.returnType().descriptorString();
         List<ClassDesc> args = t.parameterList();
         if (ret.equals("V") && args.size() <= 1) {
@@ -237,11 +319,30 @@ public class IngameProbe {
             cb.invokestatic(PROBE, "call", MethodTypeDesc.of(ConstantDescs.CD_void, a, ConstantDescs.CD_String));
             return true;
         }
+        if (ret.equals("Z") && args.size() == 1 && !receiver && args.get(0).descriptorString().equals("I")) {
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_int, ConstantDescs.CD_String));
+            return true;
+        }
         if (ret.equals("Z") && args.size() <= 1) {
             for (ClassDesc a : args) pop(cb, a);
             if (receiver) cb.pop();
             cb.ldc(label(owner, name));
             cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_String));
+            return true;
+        }
+        String getter = ret.equals("I") ? "intOf" : ret.equals("F") ? "floatOf"
+            : ret.equals("Ljava/lang/String;") ? "stringOf" : null;
+        if (getter != null && args.isEmpty()) {
+            if (receiver) cb.pop();
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, getter, MethodTypeDesc.of(t.returnType(), ConstantDescs.CD_String));
+            return true;
+        }
+        if (!receiver && args.isEmpty() && name.equals("checkInstance")) {
+            cb.ldc(label(owner, "").replaceAll("\\.$", ""));
+            cb.invokestatic(PROBE, "checkInstance", MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String));
+            cb.checkcast(t.returnType());
             return true;
         }
         if (!receiver && args.isEmpty() && name.equals("getInstance")) {
@@ -259,7 +360,34 @@ public class IngameProbe {
                 ClassDesc.of("zombie.characters.IsoGameCharacter"), type));
             return true;
         }
+        if (key.equals("zombie/characters/IsoPlayer.dirtyRecalcGridStackTime")) {
+            cb.invokestatic(PROBE, "dirtyTime", MethodTypeDesc.of(ConstantDescs.CD_void,
+                ClassDesc.of("zombie.characters.IsoGameCharacter"), type));
+            return true;
+        }
         if (!game(owner)) return false;
+        if (key.equals("zombie/iso/IsoChunkMap.ignore")) {
+            cb.invokestatic(PROBE, "ignore", MethodTypeDesc.of(ConstantDescs.CD_boolean, fi.owner().asSymbol()));
+            return true;
+        }
+        // DebugOptions.instance and ServerOptions.instance: a path of field names stands for the object
+        if (options(owner) && fi.opcode() == Opcode.GETSTATIC && name.equals("instance")) {
+            cb.ldc(owner.endsWith("DebugOptions") ? "DebugOptions" : "ServerOptions");
+            return true;
+        }
+        if (options(owner) && fi.opcode() == Opcode.GETFIELD) {
+            cb.checkcast(ConstantDescs.CD_String);
+            cb.ldc("." + name);
+            cb.invokevirtual(ConstantDescs.CD_String, "concat",
+                MethodTypeDesc.of(ConstantDescs.CD_String, ConstantDescs.CD_String));
+            return true;
+        }
+        if (fi.opcode() == Opcode.GETFIELD && type.descriptorString().equals("Z")) {
+            cb.pop();
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_String));
+            return true;
+        }
         if (fi.opcode() == Opcode.GETFIELD) {
             if (key.equals("zombie/iso/IsoCell.chunkMap")) {
                 cb.pop();
@@ -289,6 +417,10 @@ public class IngameProbe {
         else if (type.descriptorString().equals("Z")) {
             cb.ldc(label(owner, name));
             cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_String));
+        } else if (type.descriptorString().equals("I") || type.descriptorString().equals("Ljava/lang/String;")) {
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, type.descriptorString().equals("I") ? "intOf" : "stringOf",
+                MethodTypeDesc.of(type, ConstantDescs.CD_String));
         } else if (instance || NULL_STATICS.contains(key)) cb.aconst_null();
         else return false;
         return true;
@@ -371,10 +503,35 @@ public class IngameProbe {
         log(s.toString());
     }
 
+    static void wipe() throws Exception {
+        try (var walk = Files.walk(dir)) {
+            for (Path p : walk.sorted(java.util.Comparator.reverseOrder()).toList()) if (!p.equals(dir)) Files.delete(p);
+        }
+    }
+
+    static void tree() throws Exception {
+        try (var walk = Files.walk(dir)) {
+            for (String e : walk.filter(p -> !p.equals(dir)).map(p -> {
+                String name = dir.relativize(p).toString().replace('\\', '/');
+                return Files.isDirectory(p) ? name + "/" : name + " " + p.toFile().length();
+            }).sorted().toList()) log(e);
+        }
+    }
+
     static void reset() throws Throwable {
         flags.clear();
         fail = "";
-        gameMode = "Apocalypse";
+        ints.clear();
+        floats.clear();
+        strings.clear();
+        wipe();
+        ints.put("iso.IsoChunkMap.chunkGridWidth", 0);
+        ints.put("characters.IsoPlayer.numPlayers", 1);
+        strings.put("core.Core.getGameMode", "Apocalypse");
+        strings.put("core.Core.gameSaveWorld", "save");
+        strings.put("network.GameClient.username", "user");
+        strings.put("core.raknet.UdpConnection.getIP", "10.0.0.1");
+        strings.put("ZomboidFileSystem.getGameModeCacheDir", dir.toString());
         clock = 1000;
         clockStep = 0;
         updatesToId = busy = current = 0;
@@ -394,6 +551,7 @@ public class IngameProbe {
         Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         uf.setAccessible(true);
         unsafe = (sun.misc.Unsafe) uf.get(null);
+        dir = Files.createTempDirectory("pz-ingame");
         cls = load();
         for (int i = 0; i < 4; i++) {
             allocated[i] = (IsoPlayer) unsafe.allocateInstance(IsoPlayer.class);
@@ -408,11 +566,33 @@ public class IngameProbe {
                 case "reset" -> reset();
                 case "flag" -> flags.put(n[0], Boolean.parseBoolean(n[1]));
                 case "fail" -> fail = arg;
-                case "gameMode" -> gameMode = arg;
+                case "int" -> {
+                    ints.put(n[0], Integer.parseInt(n[1]));
+                    if (n[0].equals("characters.IsoPlayer.numPlayers")) numPlayers = Integer.parseInt(n[1]);
+                }
+                case "float" -> floats.put(n[0], Float.parseFloat(n[1]));
+                case "string" -> strings.put(n[0], n.length > 1 ? n[1] : "");
+                case "file" -> {
+                    Path file = dir.resolve(n[0]);
+                    Files.createDirectories(file.getParent());
+                    Files.writeString(file, "x".repeat(Integer.parseInt(n[1])));
+                }
+                case "tree" -> tree();
+                case "set" -> {
+                    Field x = f(n[0]);
+                    if (x.getType() == boolean.class) x.set(state, Boolean.parseBoolean(n[1]));
+                    else if (x.getType() == int.class) x.set(state, Integer.parseInt(n[1]));
+                    else if (x.getType() == long.class) x.set(state, Long.parseLong(n[1]));
+                    else if (x.getType() == float.class) x.set(state, Float.parseFloat(n[1]));
+                    else x.set(state, n[1].equals("null") ? null : n[1].replace('_', ' '));
+                }
+                case "update" -> {
+                    Object action = run("update");
+                    if (action != null) log("action " + action);
+                }
                 case "clockStep" -> clockStep = Long.parseLong(arg);
                 case "idAfter" -> updatesToId = Integer.parseInt(arg);
                 case "busy" -> busy = Integer.parseInt(arg);
-                case "numPlayers" -> numPlayers = Integer.parseInt(arg);
                 case "player" -> {
                     int i = Integer.parseInt(arg);
                     allocated[i].onlineId = -1;
@@ -421,6 +601,7 @@ public class IngameProbe {
                 case "chunkMaps" -> {
                     chunkMaps = new IsoChunkMap[Integer.parseInt(n[0])];
                     chunkGridWidth = Integer.parseInt(n[1]);
+                    ints.put("iso.IsoChunkMap.chunkGridWidth", chunkGridWidth);
                     for (int i = 0; i < chunkMaps.length; i++) {
                         chunkMaps[i] = (IsoChunkMap) unsafe.allocateInstance(IsoChunkMap.class);
                     }
@@ -446,6 +627,8 @@ public class IngameProbe {
             }
             fields();
         }
+        wipe();
+        Files.delete(dir);
         stdout.print(out);
         stdout.flush();
         System.exit(0);

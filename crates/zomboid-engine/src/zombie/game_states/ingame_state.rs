@@ -6,16 +6,28 @@
 //!
 //! ponytail: members are strings; give the host typed methods when a real one implements it.
 //!
-//! Not ported: what the calls do (the host's).
-use crate::java::float_to_string;
+//! `createWorld`, `copyWorld`, `copyDirectory` and `countAllFiles` are real file operations.
+//!
+//! Not ported: what the calls do (the host's); `debugTimes`, a list of `System.nanoTime()` the class only writes.
+use std::path::{Path, MAIN_SEPARATOR_STR};
+
+use crate::java::{double_to_string, float_to_string};
+use crate::zombie::game_states::game_state_machine::StateAction;
 use crate::zombie::ui::screen_fader::ScreenFader;
+use crate::zombie::util::string_utils::is_null_or_whitespace;
 
 /// What IngameState reads and calls outside its own fields.
 pub trait IngameHost {
     /// A call or static write made for its effect. `Err` is the exception it throws.
     fn call(&mut self, member: &str) -> Result<(), String>;
-    /// A boolean the class reads: a static field or a method answering boolean.
+    /// A boolean the class reads: a field or a method answering boolean; for a reference, whether it is not null.
     fn flag(&mut self, member: &str) -> bool;
+    /// An int the class reads.
+    fn int(&mut self, member: &str) -> i32;
+    /// A float the class reads.
+    fn float(&mut self, member: &str) -> f32;
+    /// A String the class reads.
+    fn string(&mut self, member: &str) -> String;
     /// ExceptionLogger.logException
     fn log_exception(&mut self, error: &str);
     /// System.currentTimeMillis()
@@ -26,8 +38,6 @@ pub trait IngameHost {
     fn render_fader(&mut self, alpha: f32);
 
     // players
-    /// IsoPlayer.numPlayers
-    fn num_players(&mut self) -> i32;
     /// IsoPlayer.players[i] != null
     fn has_player(&mut self, i: usize) -> bool;
     /// IsoPlayer.setInstance(IsoPlayer.players[i])
@@ -40,18 +50,10 @@ pub trait IngameHost {
     fn start_frame_ui(&mut self) -> bool;
 
     // enter and exit
-    /// IsoPlayer.getInstance().onlineId
-    fn online_id(&mut self) -> i32;
-    /// Core.getInstance().getGameMode()
-    fn game_mode(&mut self) -> String;
     /// SteamFriends.UpdateRichPresenceConnectionInfo
     fn rich_presence(&mut self, status: &str, connect: &str);
-    /// GameClient.ip + ":" + GameClient.port
-    fn server_address(&mut self) -> String;
     /// IsoWorld.instance.currentCell.chunkMap.length
     fn chunk_maps(&mut self) -> usize;
-    /// IsoChunkMap.chunkGridWidth
-    fn chunk_grid_width(&mut self) -> i32;
     /// IsoWorld.instance.currentCell.chunkMap[map].getChunk(x, y), as the host's chunk id
     fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize>;
     /// The chunk's `refs`: the chunk maps holding it
@@ -63,6 +65,15 @@ pub trait IngameHost {
 pub enum IngameRedirect {
     MainScreen,
     ServerDisconnect,
+    DebugGlobalObject,
+    DebugChunk,
+    AnimationViewer,
+    AttachmentEditor,
+    EditVehicle,
+    SpriteModelEditor,
+    TileGeometry,
+    WorldMapEditor,
+    SeamEditor,
 }
 
 impl IngameRedirect {
@@ -71,6 +82,15 @@ impl IngameRedirect {
         match self {
             IngameRedirect::MainScreen => "zombie.gameStates.MainScreenState",
             IngameRedirect::ServerDisconnect => "zombie.gameStates.ServerDisconnectState",
+            IngameRedirect::DebugGlobalObject => "zombie.gameStates.DebugGlobalObjectState",
+            IngameRedirect::DebugChunk => "zombie.gameStates.DebugChunkState",
+            IngameRedirect::AnimationViewer => "zombie.gameStates.AnimationViewerState",
+            IngameRedirect::AttachmentEditor => "zombie.gameStates.AttachmentEditorState",
+            IngameRedirect::EditVehicle => "zombie.vehicles.EditVehicleState",
+            IngameRedirect::SpriteModelEditor => "zombie.gameStates.SpriteModelEditorState",
+            IngameRedirect::TileGeometry => "zombie.gameStates.TileGeometryState",
+            IngameRedirect::WorldMapEditor => "zombie.worldMap.editor.WorldMapEditorState",
+            IngameRedirect::SeamEditor => "zombie.gameStates.SeamEditorState",
         }
     }
 }
@@ -251,11 +271,115 @@ impl Default for IngameState {
     }
 }
 
+/// The server-only updates of `UpdateStuff`, each with its own catch.
+const SERVER_UPDATES: [&str; 4] = [
+    "BaseAmbientStreamManager.update",
+    "vehicleNetworkSound.server.Manager.update",
+    "network.server.AnimEventEmulator.update",
+    "network.BodyDamageSync.update",
+];
+
+/// Runs `body` as a Java `try` whose catch only logs.
+fn logged<H: IngameHost>(h: &mut H, body: impl FnOnce(&mut H) -> Result<(), String>) {
+    if let Err(e) = body(h) {
+        h.log_exception(&e);
+    }
+}
+
+/// `str.replace("/", File.separator).replace("\\", File.separator)`, cut at its last separator, back with `/`.
+fn save_dir(cache: &str, name: &str) -> String {
+    let path = format!("{cache}{MAIN_SEPARATOR_STR}{name}{MAIN_SEPARATOR_STR}")
+        .replace('/', MAIN_SEPARATOR_STR)
+        .replace('\\', MAIN_SEPARATOR_STR);
+    let end = path.rfind(MAIN_SEPARATOR_STR).unwrap_or(path.len());
+    path[..end].replace('\\', "/")
+}
+
+/// zombie.gameStates.IngameState.createWorld: the directory of the save and `Core.gameSaveWorld`. A failed `mkdirs` is
+/// ignored, as the original ignores its false.
+pub fn create_world(h: &mut impl IngameHost, world_name: &str) -> Result<(), String> {
+    let name = world_name.replace(' ', "_");
+    let name = name.trim_matches(|c: char| c <= ' ');
+    let dir = save_dir(&h.string("ZomboidFileSystem.getGameModeCacheDir"), name);
+    if !Path::new(&dir).exists() {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    h.call(&format!("core.Core.gameSaveWorld={name}"))
+}
+
+/// zombie.gameStates.IngameState.copyWorld
+pub fn copy_world(h: &mut impl IngameHost, src: &str, dest: &str) -> Result<(), String> {
+    let cache = h.string("ZomboidFileSystem.getGameModeCacheDir");
+    let from = save_dir(&cache, src);
+    let to = save_dir(&cache, dest);
+    if h.flag("gameStates.GameLoadingState.convertingWorld") {
+        let count = count_all_files(h, Path::new(&from));
+        h.call(&format!(
+            "gameStates.GameLoadingState.convertingFileMax={count}"
+        ))?;
+    }
+    logged(h, |h| copy_directory(h, Path::new(&from), Path::new(&to)));
+    Ok(())
+}
+
+/// zombie.gameStates.IngameState.countAllFiles with its CountFileVisitor: every entry under `dir` that is not a
+/// directory (links are not followed); one that cannot be read is logged.
+fn count_all_files(h: &mut impl IngameHost, dir: &Path) -> i32 {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if !m.is_dir() => 1,
+        Ok(_) => match std::fs::read_dir(dir) {
+            Ok(entries) => entries
+                .map(|entry| match entry {
+                    Ok(entry) => count_all_files(h, &entry.path()),
+                    Err(e) => {
+                        h.log_exception(&format!("java.io.IOException: {e}"));
+                        0
+                    }
+                })
+                .sum(),
+            Err(e) => {
+                h.log_exception(&format!("java.io.IOException: {e}"));
+                0
+            }
+        },
+        Err(e) => {
+            h.log_exception(&format!("java.io.IOException: {e}"));
+            0
+        }
+    }
+}
+
+/// zombie.gameStates.IngameState.copyDirectory: an `Err` is the IOException that ends the copy.
+pub fn copy_directory(h: &mut impl IngameHost, from: &Path, to: &Path) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("java.io.IOException: {e}");
+    if from.is_dir() {
+        if !to.exists() {
+            let _ = std::fs::create_dir(to);
+        }
+        for entry in std::fs::read_dir(from).map_err(io)? {
+            let name = entry.map_err(io)?.file_name();
+            copy_directory(h, &from.join(&name), &to.join(&name))?;
+        }
+    } else {
+        let mut input = std::fs::File::open(from).map_err(io)?;
+        let mut output = std::fs::File::create(to).map_err(io)?;
+        std::io::copy(&mut input, &mut output).map_err(io)?;
+        if h.flag("gameStates.GameLoadingState.convertingWorld") {
+            let count = h.int("gameStates.GameLoadingState.convertingFileCount") + 1;
+            h.call(&format!(
+                "gameStates.GameLoadingState.convertingFileCount={count}"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
 fn calls(h: &mut impl IngameHost, members: &[&str]) -> Result<(), String> {
     members.iter().try_for_each(|m| h.call(m))
 }
 
-fn exit_debug(h: &mut impl IngameHost, text: &str) -> Result<(), String> {
+/// `DebugType.<any>.debugln(text)`: the type is not told apart.
+fn debugln(h: &mut impl IngameHost, text: &str) -> Result<(), String> {
     h.call(&format!("debug.DebugType.debugln({text})"))
 }
 
@@ -300,7 +424,7 @@ impl IngameState {
         }
 
         h.call("iso.IsoCell.putInVehicle(_)")?;
-        let music = if h.game_mode() == "Tutorial" {
+        let music = if h.string("core.Core.getGameMode") == "Tutorial" {
             "Tutorial"
         } else {
             "InGame"
@@ -319,7 +443,9 @@ impl IngameState {
         if h.flag("network.GameClient.client") {
             h.call("network.GameClient.sendPlayerConnect(_)")?;
             h.call("debug.DebugLog.log(Waiting for player-connect response from server)")?;
-            while h.online_id() == -1 && h.flag("network.GameClient.connection") {
+            while h.int("characters.IsoPlayer.onlineId") == -1
+                && h.flag("network.GameClient.connection")
+            {
                 h.sleep(10);
                 h.call("network.GameClient.update")?;
             }
@@ -330,7 +456,8 @@ impl IngameState {
 
         if h.flag("network.GameClient.client") && h.flag("core.znet.SteamUtils.isSteamModeEnabled")
         {
-            let connect = format!("+connect {}", h.server_address());
+            let ip = h.string("network.GameClient.ip");
+            let connect = format!("+connect {ip}:{}", h.int("network.GameClient.port"));
             h.rich_presence("In game", &connect);
         }
 
@@ -349,7 +476,7 @@ impl IngameState {
     /// zombie.gameStates.IngameState.exit: the fade to black over the world, then every singleton of the played world
     /// stopped or reset and the game's data loaded again for the main menu.
     pub fn exit(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
-        exit_debug(h, "IngameState.exit 1")?;
+        debugln(h, "IngameState.exit 1")?;
         h.call("org.lwjglx.opengl.Display.removeFocusGainedListener(_)")?;
         h.call("org.lwjglx.opengl.Display.removeFocusLostListener(_)")?;
         if h.flag("core.znet.SteamUtils.isSteamModeEnabled") {
@@ -367,12 +494,12 @@ impl IngameState {
         fader.start_fade_to_black();
         let use_ui_fbo = h.flag("ui.UIManager.useUiFbo");
         h.call("ui.UIManager.useUiFbo=false")?;
-        exit_debug(h, "IngameState.exit 2")?;
+        debugln(h, "IngameState.exit 2")?;
 
         while fader.is_fading() {
             let mut clear = true;
             let mut n = 0;
-            while n < h.num_players() {
+            while n < h.int("characters.IsoPlayer.numPlayers") {
                 if h.has_player(n as usize) {
                     h.set_player_instance(n as usize);
                     h.set_camera_character(n as usize);
@@ -394,26 +521,26 @@ impl IngameState {
             h.render_fader(fader.get_alpha());
             h.call("core.Core.EndFrameUI")?;
             let alpha = float_to_string(fader.get_alpha());
-            exit_debug(h, &format!("IngameState.exit 3 (alpha={alpha})"))?;
+            debugln(h, &format!("IngameState.exit 3 (alpha={alpha})"))?;
             if fader.is_fading() {
                 h.sleep(33);
             }
         }
 
         h.call(&format!("ui.UIManager.useUiFbo={use_ui_fbo}"))?;
-        exit_debug(h, "IngameState.exit 4")?;
+        debugln(h, "IngameState.exit 4")?;
         h.call("core.opengl.RenderThread.setWaitForRenderState(false)")?;
         h.call("core.SpriteRenderer.notifyRenderStateQueue")?;
         let time = h.current_time_millis();
         while h.flag("iso.WorldStreamer.isBusy") {
             h.sleep(1);
             if h.current_time_millis() - time > 6000 {
-                exit_debug(h, "IngameState.exit 4A TIMEOUT")?;
+                debugln(h, "IngameState.exit 4A TIMEOUT")?;
                 break;
             }
         }
 
-        exit_debug(h, "IngameState.exit 5")?;
+        debugln(h, "IngameState.exit 5")?;
         calls(h, &EXIT_STOPS)?;
         h.call("iso.IsoPuddles.freeHMTextureBuffer")?;
         if h.flag("pathfind.nativeCode.PathfindNative.useNativeCode") {
@@ -423,11 +550,14 @@ impl IngameState {
         }
 
         h.call("popman.animal.AnimalInstanceManager.stop")?;
-        exit_debug(h, "IngameState.exit 6")?;
+        debugln(h, "IngameState.exit 6")?;
         for map in 0..h.chunk_maps() {
             let mut nx = 0;
-            while nx < h.chunk_grid_width() * h.chunk_grid_width() {
-                let width = h.chunk_grid_width();
+            loop {
+                let width = h.int("iso.IsoChunkMap.chunkGridWidth");
+                if nx >= width * width {
+                    break;
+                }
                 if let Some(chunk) = h.get_chunk(map, nx % width, nx / width) {
                     let refs = h.chunk_refs(chunk);
                     if let Some(at) = refs.iter().position(|&m| m == map) {
@@ -445,7 +575,7 @@ impl IngameState {
         h.call("core.skinnedmodel.ModelManager.Reset")?;
         h.call("characters.IsoPlayer.Reset")?;
         h.call("ZombieSpawnRecorder.quit")?;
-        exit_debug(h, "IngameState.exit 7")?;
+        debugln(h, "IngameState.exit 7")?;
         h.call("characters.IsoPlayer.numPlayers=1")?;
         h.call("core.textures.MultiTextureFBO2.destroy")?;
         calls(h, &EXIT_WORLD)?;
@@ -460,7 +590,7 @@ impl IngameState {
         }
 
         calls(h, &EXIT_DATA)?;
-        exit_debug(h, "IngameState.exit 9")?;
+        debugln(h, "IngameState.exit 9")?;
         h.call("ZomboidFileSystem.Reset")?;
         h.call("network.WarManager.clear")?;
         if !h.flag("core.Core.soundDisabled") && !h.flag("network.GameServer.server") {
@@ -472,12 +602,12 @@ impl IngameState {
         }
 
         h.call("core.Core.optionModsEnabled=true")?;
-        exit_debug(h, "IngameState.exit 10")?;
+        debugln(h, "IngameState.exit 10")?;
         h.call("ZomboidFileSystem.loadMods(default)")?;
         h.call("ZomboidFileSystem.loadModPackFiles")?;
         h.call("core.Languages.init")?;
         h.call("core.Translator.loadFiles")?;
-        exit_debug(h, "IngameState.exit 11")?;
+        debugln(h, "IngameState.exit 11")?;
         calls(
             h,
             &[
@@ -510,13 +640,13 @@ impl IngameState {
                 "seating.SeatingManager.init",
             ],
         )?;
-        exit_debug(h, "IngameState.exit 12")?;
+        debugln(h, "IngameState.exit 12")?;
         if let Err(e) = calls(h, &["ui.TextManager.Init", "Lua.LuaManager.LoadDirBase"]) {
             h.log_exception(&e);
         }
 
         h.call("ZomboidGlobals.Load")?;
-        exit_debug(h, "IngameState.exit 13")?;
+        debugln(h, "IngameState.exit 13")?;
         h.call("Lua.LuaEventManager.triggerEvent(OnGameBoot)")?;
         h.call("BaseSoundManager.resumeSoundAndMusic")?;
         for i in 0..4 {
@@ -526,7 +656,428 @@ impl IngameState {
         }
 
         h.call("core.opengl.RenderThread.setWaitForRenderState(true)")?;
-        exit_debug(h, "IngameState.exit 14")
+        debugln(h, "IngameState.exit 14")
+    }
+
+    /// zombie.gameStates.IngameState.UpdateStuff: one tick of the world's managers. Only `Meta`, `ScriptManager`,
+    /// `SearchMode`, `RenderSettings` and `GameTime` can throw out of it.
+    pub fn update_stuff(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        h.call("network.GameClient.ingame=true")?;
+        self.save_delay += h.float("GameTime.getMultiplier");
+        if self.save_delay / 60.0 > 30.0 {
+            self.save_delay = 0.0;
+        }
+
+        let last = float_to_string(h.float("GameTime.getLastTimeOfDay"));
+        h.call(&format!("GameTime.lastLastTimeOfDay={last}"))?;
+        let now = float_to_string(h.float("GameTime.getTimeOfDay"));
+        h.call(&format!("GameTime.setLastTimeOfDay({now})"))?;
+        let asleep = !h.flag("network.GameServer.server")
+            && h.flag("characters.IsoPlayer.getInstance")
+            && h.flag("characters.IsoPlayer.allPlayersAsleep");
+        let faded = asleep && f64::from(h.float("ui.UIManager.getFadeAlpha")) == 1.0;
+        h.call(&format!("GameTime.update({faded})"))?;
+        if self.paused {
+            return Ok(());
+        }
+
+        h.call("scripting.ScriptManager.update")?;
+        logged(h, |h| h.call("WorldSoundManager.update"));
+        logged(h, |h| h.call("iso.objects.IsoFireManager.Update"));
+        logged(h, |h| h.call("iso.objects.RainManager.Update"));
+        h.call("meta.Meta.update")?;
+        logged(h, |h| {
+            h.call("VirtualZombieManager.update")?;
+            h.call("MapCollisionData.updateMain")?;
+            h.call("popman.ZombiePopulationManager.updateMain")?;
+            h.call("pathfind.nativeCode.PathfindNative.checkUseNativeCode")?;
+            if h.flag("pathfind.nativeCode.PathfindNative.useNativeCode") {
+                h.call("pathfind.nativeCode.PathfindNative.updateMain")
+            } else {
+                h.call("pathfind.PolygonalMap2.updateMain")
+            }
+        });
+        logged(h, |h| h.call("LootRespawn.update"));
+        if h.flag("network.GameServer.server") {
+            for update in SERVER_UPDATES {
+                logged(h, |h| h.call(update));
+            }
+        }
+        if h.flag("network.GameClient.client") {
+            logged(h, |h| h.call("vehicleNetworkSound.client.Manager.update"));
+        }
+        if !h.flag("network.GameClient.client") && !h.flag("network.GameServer.server") {
+            logged(h, |h| h.call("vehicles.VirtualVehicleManager.update"));
+        }
+        if !h.flag("network.GameServer.server") {
+            logged(h, |h| {
+                calls(
+                    h,
+                    &[
+                        "inventory.ItemSoundManager.update",
+                        "audio.LoopedRangedWeaponSounds.update",
+                        "FliesSound.update",
+                        "iso.sprite.CorpseFlies.update",
+                        "worldMap.WorldMapVisited.update",
+                    ],
+                )
+            });
+        }
+
+        h.call("iso.SearchMode.update")?;
+        h.call("core.opengl.RenderSettings.update")
+    }
+
+    /// zombie.gameStates.IngameState.TickMusicDirector
+    fn tick_music_director(&self, h: &mut impl IngameHost) -> Result<(), String> {
+        if !self.paused && !h.flag("network.GameServer.server") {
+            h.call("Lua.LuaManager.call(SadisticMusicDirectorTick)")?;
+        }
+        Ok(())
+    }
+
+    /// zombie.gameStates.IngameState.onTick
+    fn on_tick(&self, h: &mut impl IngameHost) -> Result<(), String> {
+        let ticks = double_to_string(self.number_ticks as f64);
+        h.call(&format!(
+            "Lua.LuaEventManager.triggerEvent(OnTick, {ticks})"
+        ))
+    }
+
+    /// zombie.gameStates.IngameState.updateManagers
+    fn update_managers(h: &mut impl IngameHost) -> Result<(), String> {
+        calls(
+            h,
+            &[
+                "core.TransactionManager.update",
+                "core.ActionManager.update",
+                "network.statistics.PingManager.update",
+            ],
+        )
+    }
+
+    /// zombie.gameStates.IngameState.update (updateInternal): saves and leaves when `Core.exiting`, handles a lost
+    /// server, opens a debug editor, and otherwise ticks the world.
+    pub fn update(&mut self, h: &mut impl IngameHost) -> Result<StateAction, String> {
+        self.tick_count = self.tick_count.wrapping_add(1);
+        if self.tick_count < 60 {
+            let mut i = 0;
+            while i < h.int("characters.IsoPlayer.numPlayers") {
+                if h.has_player(i as usize) {
+                    h.call(&format!("players[{i}].dirtyRecalcGridStackTime=20.0"))?;
+                }
+                i += 1;
+            }
+        }
+
+        let ticks = double_to_string(self.number_ticks as f64);
+        h.call(&format!(
+            "Lua.LuaEventManager.triggerEvent(OnTickEvenPaused, {ticks})"
+        ))?;
+        h.call("DebugFileWatcher.update")?;
+        h.call("core.skinnedmodel.advancedanimation.AdvancedAnimator.checkModifiedFiles")?;
+        if h.flag("core.Core.exiting") {
+            self.leave(h)?;
+            return Ok(StateAction::Continue);
+        }
+        if h.flag("GameWindow.serverDisconnected") {
+            return self.server_disconnected(h);
+        }
+        if h.flag("core.Core.debug") {
+            if let Some(editor) = self.open_editor(h)? {
+                self.redirect = Some(editor);
+                return Ok(StateAction::Yield);
+            }
+        }
+
+        match self.tick(h) {
+            Ok(Some(action)) => return Ok(action),
+            Ok(None) => {}
+            Err(e) => {
+                h.call("System.err.println(IngameState.update caught an exception.)")?;
+                h.log_exception(&e);
+            }
+        }
+
+        if !h.flag("network.GameServer.server") || h.flag("network.ServerGUI.isCreated") {
+            h.call("core.skinnedmodel.ModelManager.update")?;
+        }
+
+        if h.flag("ui.FPSGraph.instance") {
+            let now = h.current_time_millis();
+            h.call(&format!("ui.FPSGraph.addUpdate({now})"))?;
+            h.call("ui.FPSGraph.update")?;
+        }
+
+        if h.flag("network.GameClient.client") || h.flag("network.GameServer.server") {
+            Self::update_managers(h)?;
+        }
+
+        Ok(StateAction::Remain)
+    }
+
+    /// The `Core.exiting` branch of zombie.gameStates.IngameState.updateInternal.
+    fn leave(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        debugln(h, "IngameState Exiting...")?;
+        debugln(h, "IngameState.updateInternal 1")?;
+        h.call("core.Core.exiting=false")?;
+        if h.flag("network.GameClient.client") {
+            h.call("iso.WorldStreamer.stop")?;
+            h.call("vehicleNetworkSound.client.Manager.stop")?;
+            h.call("network.GameClient.doDisconnect(exiting)")?;
+        }
+
+        debugln(h, "IngameState.updateInternal 2")?;
+        if h.flag("savefile.PlayerDB.isAllow") {
+            h.call("savefile.PlayerDB.saveLocalPlayersForce")?;
+            h.call("savefile.PlayerDB.canSavePlayers=false")?;
+        }
+
+        logged(h, |h| h.call("GameWindow.save(true)"));
+        debugln(h, "IngameState.updateInternal 3")?;
+        logged(h, |h| {
+            h.call("Lua.LuaEventManager.triggerEvent(OnPostSave)")
+        });
+        if h.flag("savefile.ClientPlayerDB.isAllow") {
+            h.call("savefile.ClientPlayerDB.close")?;
+        }
+
+        debugln(h, "IngameState Exiting done.")
+    }
+
+    /// The `GameWindow.serverDisconnected` branch of zombie.gameStates.IngameState.updateInternal.
+    fn server_disconnected(&mut self, h: &mut impl IngameHost) -> Result<StateAction, String> {
+        logged(h, |h| {
+            if h.flag("GameWindow.isGameThread") && h.flag("network.GameClient.connection") {
+                let ip = h.string("core.raknet.UdpConnection.getIP");
+                let port = h.int("network.GameClient.port");
+                let user = h.string("network.GameClient.username");
+                h.call(&format!(
+                    "savefile.SavefileThumbnail.createForMP({ip}, {port}, {user})"
+                ))?;
+            }
+            Ok(())
+        });
+        h.call("ui.TutorialManager.stealControl=true")?;
+        if !self.did_server_disconnect_state {
+            self.did_server_disconnect_state = true;
+            h.call("new gameStates.ServerDisconnectState")?;
+            self.redirect = Some(IngameRedirect::ServerDisconnect);
+            Ok(StateAction::Yield)
+        } else {
+            calls(
+                h,
+                &[
+                    "network.GameClient.connection=null",
+                    "network.GameClient.connected=false",
+                    "network.GameClient.client=false",
+                    "GameWindow.serverDisconnected=false",
+                    "network.ConnectionManager.process",
+                ],
+            )?;
+            Ok(StateAction::Continue)
+        }
+    }
+
+    /// The debug editor keys of zombie.gameStates.IngameState.updateInternal (F2 60, F7 65, F8 66, F9 67; left Ctrl 29,
+    /// left Shift 42), in the original's order.
+    fn open_editor(&mut self, h: &mut impl IngameHost) -> Result<Option<IngameRedirect>, String> {
+        fn pressed(h: &mut impl IngameHost, key: i32) -> bool {
+            h.flag(&format!("input.GameKeyboard.isKeyPressed({key})"))
+        }
+        fn with(h: &mut impl IngameHost, key: i32, modifier: i32) -> bool {
+            pressed(h, key) && h.flag(&format!("input.GameKeyboard.isKeyDown({modifier})"))
+        }
+        fn open(
+            h: &mut impl IngameHost,
+            name: &str,
+            class: &str,
+            editor: IngameRedirect,
+        ) -> Result<Option<IngameRedirect>, String> {
+            debugln(h, &format!("Activating {name}."))?;
+            h.call(&format!("{class}.checkInstance"))?;
+            Ok(Some(editor))
+        }
+
+        if self.show_global_object_debugger || with(h, 60, 29) {
+            self.show_global_object_debugger = false;
+            debugln(h, "Activating DebugGlobalObjectState.")?;
+            h.call("new gameStates.DebugGlobalObjectState")?;
+            return Ok(Some(IngameRedirect::DebugGlobalObject));
+        }
+        if self.show_chunk_debugger || pressed(h, 60) {
+            self.show_chunk_debugger = false;
+            let class = "gameStates.DebugChunkState";
+            return open(h, "DebugChunkState", class, IngameRedirect::DebugChunk);
+        }
+        if self.show_animation_viewer || with(h, 65, 29) {
+            self.show_animation_viewer = false;
+            let class = "gameStates.AnimationViewerState";
+            return open(
+                h,
+                "AnimationViewerState",
+                class,
+                IngameRedirect::AnimationViewer,
+            );
+        }
+        if self.show_attachment_editor || with(h, 65, 42) {
+            self.show_attachment_editor = false;
+            let class = "gameStates.AttachmentEditorState";
+            return open(
+                h,
+                "AttachmentEditorState",
+                class,
+                IngameRedirect::AttachmentEditor,
+            );
+        }
+        if self.show_vehicle_editor.is_some() || pressed(h, 65) {
+            debugln(h, "Activating EditVehicleState.")?;
+            h.call("vehicles.EditVehicleState.checkInstance")?;
+            if let Some(script) = self.show_vehicle_editor.take() {
+                if !is_null_or_whitespace(Some(&script)) {
+                    h.call(&format!("vehicles.EditVehicleState.setScript({script})"))?;
+                }
+            }
+            return Ok(Some(IngameRedirect::EditVehicle));
+        }
+        if self.show_sprite_model_editor || with(h, 66, 29) {
+            self.show_sprite_model_editor = false;
+            let class = "gameStates.SpriteModelEditorState";
+            return open(
+                h,
+                "SpriteModelEditorState",
+                class,
+                IngameRedirect::SpriteModelEditor,
+            );
+        }
+        if self.show_tile_geometry_editor || with(h, 66, 42) {
+            self.show_tile_geometry_editor = false;
+            let class = "gameStates.TileGeometryState";
+            return open(h, "TileGeometryState", class, IngameRedirect::TileGeometry);
+        }
+        if self.show_world_map_editor.is_some() || pressed(h, 66) {
+            h.call("worldMap.editor.WorldMapEditorState.checkInstance")?;
+            self.show_world_map_editor = None;
+            return Ok(Some(IngameRedirect::WorldMapEditor));
+        }
+        if self.show_seam_editor || pressed(h, 67) {
+            self.show_seam_editor = false;
+            let class = "gameStates.SeamEditorState";
+            return open(h, "SeamEditorState", class, IngameRedirect::SeamEditor);
+        }
+        Ok(None)
+    }
+
+    /// The outer `try` of zombie.gameStates.IngameState.updateInternal: `Some` returns from `update` at once (the world
+    /// threw and was saved to `<name>_crash`).
+    fn tick(&mut self, h: &mut impl IngameHost) -> Result<Option<StateAction>, String> {
+        if !h.flag("network.GameServer.server") {
+            if h.flag("characters.IsoPlayer.getInstance")
+                && h.flag("characters.IsoPlayer.allPlayersDead")
+            {
+                h.call("ui.SpeedControls.SetCurrentGameSpeed(1)")?;
+                h.call("iso.IsoCamera.update")?;
+            }
+
+            self.wait_mul = 1;
+            if h.flag("ui.UIManager.getSpeedControls") {
+                if h.int("ui.SpeedControls.getCurrentGameSpeed") == 2 {
+                    self.wait_mul = 15;
+                }
+                if h.int("ui.SpeedControls.getCurrentGameSpeed") == 3 {
+                    self.wait_mul = 30;
+                }
+            }
+        }
+
+        if h.flag("network.GameServer.server") {
+            self.paused = h.flag("network.GameServer.Players.isEmpty")
+                && h.flag("ServerOptions.pauseEmpty")
+                && h.flag("popman.ZombiePopulationManager.readyToPause");
+        }
+
+        if !self.paused || h.flag("network.GameClient.client") {
+            if let Err(e) = self.tick_world(h) {
+                h.log_exception(&e);
+                self.crash(h)?;
+                return Ok(Some(StateAction::Continue));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The inner `try` of zombie.gameStates.IngameState.updateInternal.
+    fn tick_world(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        if h.flag("iso.IsoCamera.getCameraCharacter") && h.flag("iso.IsoWorld.doChunkMapUpdate") {
+            let mut n = 0;
+            while n < h.int("characters.IsoPlayer.numPlayers") {
+                let i = n as usize;
+                if h.has_player(i)
+                    && !h.flag(&format!("iso.IsoChunkMap.ignore[{i}]"))
+                    && !h.flag("network.GameServer.server")
+                {
+                    h.set_camera_character(i);
+                    h.set_player_instance(i);
+                    h.call("iso.IsoChunkMap.ProcessChunkPos(_)")?;
+                }
+                n += 1;
+            }
+        }
+
+        h.call("iso.IsoWorld.update")?;
+        // the original's other thread is joined below; the port makes the call here
+        let threaded = h.flag("DebugOptions.threadAmbient") && !h.flag("network.GameServer.server");
+        if threaded {
+            h.call("core.PZForkJoinPool.runAsync(ObjectAmbientEmitters.update)")?;
+        }
+
+        h.call("entity.GameEntityManager.Update")?;
+        h.call("popman.animal.AnimalController.update")?;
+        h.call("radio.ZomboidRadio.update")?;
+        self.update_stuff(h)?;
+        self.on_tick(h)?;
+        logged(h, |h| h.call("audio.FMODAmbientWalls.update"));
+        self.tick_music_director(h)?;
+        if !threaded {
+            h.call("audio.ObjectAmbientEmitters.update")?;
+        }
+
+        self.number_ticks = self.number_ticks.wrapping_add(1).max(0);
+        Ok(())
+    }
+
+    /// The `catch` of zombie.gameStates.IngameState.updateInternal's world tick: the save is copied to `<name>_crash`
+    /// and saved there.
+    fn crash(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        if !h.flag("network.GameServer.server") {
+            if h.flag("network.GameClient.client") {
+                h.call("iso.WorldStreamer.stop")?;
+            }
+
+            let old = h.string("core.Core.gameSaveWorld");
+            create_world(h, &format!("{old}_crash"))?;
+            let new = h.string("core.Core.gameSaveWorld");
+            copy_world(h, &old, &new)?;
+            if h.flag("network.GameClient.client") && h.flag("savefile.PlayerDB.isAllow") {
+                h.call("savefile.PlayerDB.saveLocalPlayersForce")?;
+                h.call("savefile.PlayerDB.canSavePlayers=false")?;
+            }
+
+            logged(h, |h| h.call("GameWindow.save(true)"));
+            if h.flag("network.GameClient.client") {
+                logged(h, |h| {
+                    h.call("Lua.LuaEventManager.triggerEvent(OnPostSave)")
+                });
+                if h.flag("savefile.ClientPlayerDB.isAllow") {
+                    h.call("savefile.ClientPlayerDB.close")?;
+                }
+            }
+        }
+
+        if h.flag("network.GameClient.client") {
+            h.call("network.GameClient.doDisconnect(crash)")?;
+        }
+        Ok(())
     }
 
     /// zombie.gameStates.IngameState.onDisplayFocusGained
