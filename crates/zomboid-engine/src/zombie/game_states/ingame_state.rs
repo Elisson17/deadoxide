@@ -1645,8 +1645,8 @@ impl IngameState {
         } else {
             [1.0, 0.0, 0.0, 0.5]
         };
-        for chunk in building.overlapped_chunks.chunks_exact(2) {
-            let (x, y) = (i32::from(chunk[0]) * 8, i32::from(chunk[1]) * 8);
+        for &[wx, wy] in building.overlapped_chunks.as_chunks::<2>().0 {
+            let (x, y) = (i32::from(wx) * 8, i32::from(wy) * 8);
             let rect = [x as f32, y as f32, 8.0, 8.0];
             self.debug_view.render_rect(h, rect, colour)?;
         }
