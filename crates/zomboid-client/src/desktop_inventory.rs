@@ -626,7 +626,9 @@ impl DesktopInventory {
     /// name, row index from another frame, or user-supplied coordinates.
     pub fn select_transfer_handle(&mut self, player: &LocalPlayer, item: ItemId, destination: ContainerId) -> Result<(), String> {
         self.pending_transfer = None;
-        validate_desktop_item_class(player.inventory.items().get(item).ok_or("unknown transfer item")?)?;
+        if !self.readonly_fallback {
+            validate_desktop_item_class(player.inventory.items().get(item).ok_or("unknown transfer item")?)?;
+        }
         let source = player.inventory.items().get(item).and_then(|it| it.container)
             .ok_or("inventory item no longer has a source")?;
         let reachable = self.transfer_handles(player);
@@ -673,8 +675,11 @@ impl DesktopInventory {
             let scripts = self.scripts(scene)?;
             let root = player.inventory.root;
             let traits = &player.traits;
+            let strict_class = !self.readonly_fallback;
             let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
-                validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+                if strict_class {
+                    validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+                }
                 e.transfer_item(w, root, src, dest, item, traits)
             })?;
             self.clamp_selection(player);
@@ -701,8 +706,11 @@ impl DesktopInventory {
         let scripts = self.scripts(scene)?;
         let traits = &player.traits;
         let item = selected.unwrap();
+        let strict_class = !self.readonly_fallback;
         let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
-            validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+            if strict_class {
+                validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
+            }
             e.transfer_item(w, root, src, dest, item, traits)
         })?;
         self.status = match outcome {

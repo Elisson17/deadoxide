@@ -139,6 +139,11 @@ impl LiveHud {
         self.dispatch_sound(pos, "Weapon/Melee/BluntShort/Hammer/Swing", pos, 0.9)
     }
 
+    /// Dispatch FMOD item transfer/pickup sound (`event:/Character/Foley/Containers/Bag/StoreItem`).
+    pub fn on_item_transfer(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Character/Foley/Containers/Bag/StoreItem", pos, 0.75)
+    }
+
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
     pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
         let p = &real_player.controller.player;
@@ -379,6 +384,7 @@ pub fn draw_hud_overlay(
         hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
         hud.on_door_toggle(pos);
         hud.on_melee_swing(pos);
+        hud.on_item_transfer(pos);
     }
     hud.draw(device, queue, view, size, &snap);
     Ok(())

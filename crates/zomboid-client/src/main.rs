@@ -1451,8 +1451,17 @@ impl ApplicationHandler for App {
                                             p.inventory_ui.cycle_container(1);
                                         }
                                         KeyCode::Enter if !event.repeat => {
-                                            if let Err(e) = p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
-                                                p.inventory_ui.status = e;
+                                            match p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
+                                                Ok(zomboid_engine::zombie::characters::player_inventory::TransferOutcome::Moved) => {
+                                                    if let Some(hud) = l.live_hud.as_mut() {
+                                                        let pos = p.position();
+                                                        hud.on_item_transfer((pos.x, pos.y, pos.z.floor() as i32));
+                                                    }
+                                                }
+                                                Ok(_) => {}
+                                                Err(e) => {
+                                                    p.inventory_ui.status = e;
+                                                }
                                             }
                                         }
                                         _ => {}
@@ -2530,6 +2539,17 @@ fn main() -> anyhow::Result<()> {
                 }
                 player.refresh_inventory(&scene, shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
                 player.select_inventory_column(true);
+                if let Some(j) = a.iter().position(|s| s == "--lua-loot-take") {
+                    let take_n: usize = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let mut moved = 0usize;
+                    for _ in 0..take_n {
+                        match player.transfer_inventory(&scene, shot_clock.as_ref()) {
+                            Ok(zomboid_engine::zombie::characters::player_inventory::TransferOutcome::Moved) => moved += 1,
+                            _ => break,
+                        }
+                    }
+                    println!("save: looted {moved} item(s) from world container into Inventory");
+                }
                 player.inventory_ui.open = true;
             }
             Some(player)
