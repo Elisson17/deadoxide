@@ -1312,6 +1312,16 @@ fn tislogo_matches_original() {
 }
 
 #[test]
+fn msstartup_matches_original() {
+    // MainScreenState's startup helpers in a fresh scratch cache dir (its path is in the dump) and the fake WMIC outputs
+    let scratch = oracle_scratch("msstartup");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let wmic = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/msstartup_wmic");
+    check("msstartup", &[scratch.as_str(), wmic.to_str().expect("utf-8 path")]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn javachars_match_original() {
     check("javachars", &[]);
 }

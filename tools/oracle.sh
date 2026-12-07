@@ -473,6 +473,15 @@ sel javachars && jre_case javachars JavaCharsProbe
 # tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs
 # (fpsMultiplier, one click or key on one frame): stage, screen, alpha, targetAlpha, logoDisplayTime per frame
 sel tislogo && run_case tislogo TISLogoProbe
+# msstartup: MainScreenState's static startup helpers, the original's by reflection, in a scratch cache dir:
+# writeOutCurrentVersion (version.txt, the Bullet native's version), onExceptionThrown_TryDeleteOptionsFile,
+# loadIcons per os.name (pixel CRC32 of the stb-decoded icons), wmic's parser against a fake WMIC.bat put first on
+# PATH (tests/msstartup_wmic types <component>.txt), printSpecs's format strings. The probe has LWJGL extract its natives to target/oracle.
+if sel msstartup; then
+  msstartup_path=$PATH; PATH="$HERE/tests/msstartup_wmic:$PATH"
+  game_case msstartup MsStartupProbe "$HERE/tests/msstartup_wmic"
+  PATH=$msstartup_path
+fi
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe
