@@ -1,5 +1,5 @@
 //! Zomboid-rs client. `zomboid-client <root> [cell] [--shot out.png [cx cy zoom w h]]`, or the ported main menu:
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png] [--preview]` (see menu.rs; `--preview` lets
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png] [--preview] [--loading]` (see menu.rs; `--preview` lets
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod light;
 mod menu;
@@ -2277,6 +2277,7 @@ fn main() -> anyhow::Result<()> {
             a.iter().any(|s| s == "--preview"),
             arg("--video-frame").and_then(|n| n.parse().ok()),
             a.iter().any(|s| s == "--logo"),
+            a.iter().any(|s| s == "--loading"),
         );
     }
     if let Some(i)=a.iter().position(|s|s=="--door-metal-trace"){

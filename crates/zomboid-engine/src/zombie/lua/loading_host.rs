@@ -1,0 +1,650 @@
+//! The MenuSession as the host of LoadingQueueState and GameLoadingState (single player), for the window client's
+//! `--menu --loading`. Real: text, fonts, textures, the black screen and fader, translations, mouse and keyboard, the
+//! clock, the tip draws, the `server` Lua and the events. Everything that loads or saves the world, and the sounds, does
+//! nothing and is reported once as `not ported: <member>`. The IngameState is not made: the session stays on the
+//! loading screen. The loading thread runs on the game's thread, right after `enter`.
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use super::client_boot::MenuSession;
+use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+use crate::zombie::core::sprite_renderer::SpriteRenderer;
+use crate::zombie::game_states::game_loading_state::{GameLoadingHost, GameLoadingState};
+use crate::zombie::game_states::loading_queue_state::{LoadingQueueHost, LoadingQueueState};
+use crate::zombie::ui::screen_fader::ScreenFader;
+use crate::zombie::ui::text_manager::TextManager;
+use crate::zombie::ui::ui_font::UIFont;
+
+/// Core.gameSaveWorld and the game mode of a load started without the menu's Lua: nothing is read or written there
+/// (`no_save`).
+const SAVE_WORLD: &str = "loading-preview";
+const GAME_MODE: &str = "Sandbox";
+
+/// The two states and what the host keeps for them.
+#[derive(Default)]
+pub struct Loading {
+    pub queue: LoadingQueueState,
+    pub game: GameLoadingState,
+    /// GameLoadingState.enter asked for its thread
+    pub(super) start_loader: bool,
+    /// The members the load reached that the port does not have.
+    pub not_ported: BTreeSet<String>,
+}
+
+impl MenuSession {
+    pub(super) fn not_ported(&mut self, member: &str) {
+        if self.loading.not_ported.insert(member.to_string()) {
+            eprintln!("not ported: {member}");
+        }
+    }
+
+    fn stub(&mut self, member: &str) -> Result<(), String> {
+        self.not_ported(member);
+        Ok(())
+    }
+
+    fn with_sr(&self, f: impl FnOnce(&mut SpriteRenderer)) {
+        f(&mut self.lm.statics.state.sprite_renderer.borrow_mut());
+    }
+
+    /// TextManager.instance (None without a client's startup)
+    fn with_text<R>(&self, f: impl FnOnce(&TextManager) -> R) -> Option<R> {
+        let tm = super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.ui.TextManager"),
+        );
+        let crate::se::krka::kahlua::vm::object::Object::Userdata(u) = tm else {
+            return None;
+        };
+        let text = u
+            .as_any()
+            .downcast_ref::<super::exposed_client::TextManagerObject>()?;
+        let r = f(&text.0.borrow());
+        Some(r)
+    }
+
+    fn key_raw(&self, key: i32) -> bool {
+        usize::try_from(key)
+            .is_ok_and(|k| self.lm.statics.state.keyboard.borrow().is_key_down(k))
+    }
+
+    fn black_screen(&self) {
+        self.with_sr(|sr| {
+            sr.renderi(None, 0, 0, CORE_WIDTH, CORE_HEIGHT, 0.0, 0.0, 0.0, 1.0)
+        });
+    }
+}
+
+impl LoadingQueueHost for MenuSession {
+    type ServerInformation = ();
+
+    fn client(&self) -> bool {
+        false
+    }
+    fn set_client(&mut self, _client: bool) {}
+    fn has_connection(&self) -> bool {
+        false
+    }
+    fn clear_connection(&mut self) {}
+    fn connected(&self) -> bool {
+        false
+    }
+    fn set_connected(&mut self, _connected: bool) {}
+    fn send_login_queue_request(&mut self) -> Result<(), String> {
+        self.stub("network.GameClient.sendLoginQueueRequest")
+    }
+    fn force_disconnect(&mut self, _reason: &str) {}
+    fn process_connections(&mut self) {}
+    fn joypad_a_pressed(&self) -> bool {
+        false
+    }
+    fn key_down_raw(&self, key: i32) -> bool {
+        self.key_raw(key)
+    }
+    fn set_music_state(&mut self, _state: &str) {
+        self.not_ported("SoundManager.setMusicState");
+    }
+    fn warn(&mut self, message: &str) {
+        eprintln!("{message}");
+    }
+    fn print_exception(&mut self, error: &str) {
+        eprintln!("{error}");
+    }
+    fn render_black_screen(&mut self) {
+        self.black_screen();
+    }
+    fn render_background(&mut self) {}
+    fn active_mods_render_ui(&mut self) {}
+    fn queue_ui_render(&mut self) {}
+    fn queue_ui_set_place(&mut self, _place: i32) {}
+    fn queue_ui_set_server_information(&mut self, _information: ()) {}
+}
+
+impl GameLoadingHost for MenuSession {
+    // GameClient, ServerOptions: single player
+    fn client(&self) -> bool {
+        false
+    }
+    fn connected(&self) -> bool {
+        false
+    }
+    fn client_init(&mut self) {}
+    fn client_id(&self) -> i32 {
+        -1
+    }
+    fn client_update(&mut self) {}
+    fn send_login_queue_done(&mut self, _millis: i64) {}
+    fn client_shutdown(&mut self) {}
+    fn username(&self) -> String {
+        String::new()
+    }
+    fn network_ai_params_init(&mut self) {}
+    fn udp_port(&self) -> i32 {
+        0
+    }
+    fn safehouse_allow_trepass(&self) -> bool {
+        true
+    }
+    fn set_suppress_lua_callbacks(&mut self, _suppress: bool) {
+        self.not_ported("Lua.LuaEventManager.suppressLuaCallbacks");
+    }
+    fn steam_shutdown(&mut self) {}
+
+    // GameWindow
+    fn set_loaded_as_client(&mut self, _loaded: bool) {}
+    fn set_ok_to_save_on_exit(&mut self, _ok: bool) {}
+    fn server_disconnected(&self) -> bool {
+        false
+    }
+    fn set_server_disconnected(&mut self, _disconnected: bool) {}
+    fn do_loading_text(&mut self, text: &str) {
+        eprintln!("{text}");
+    }
+    fn file_system_has_work(&self) -> bool {
+        false
+    }
+    fn joypad_a_pressed(&self) -> bool {
+        false
+    }
+
+    // Core
+    fn game_save_world(&self) -> String {
+        SAVE_WORLD.into()
+    }
+    fn set_game_save_world(&mut self, _name: &str) {}
+    fn game_mode(&self) -> String {
+        GAME_MODE.into()
+    }
+    fn set_game_mode(&mut self, _mode: &str) {}
+    fn tutorial(&self) -> bool {
+        false
+    }
+    fn last_stand(&self) -> bool {
+        false
+    }
+    fn debug(&self) -> bool {
+        false
+    }
+    fn no_save(&self) -> bool {
+        true
+    }
+    fn init_fbos(&mut self) {
+        self.not_ported("core.Core.initFBOs");
+    }
+    fn init_shaders(&mut self) {
+        self.not_ported("core.Core.initShaders");
+    }
+    fn set_initial_size(&mut self) {
+        self.not_ported("iso.IsoChunkMap.SetChunkGridWidth");
+    }
+    fn server(&self) -> bool {
+        false
+    }
+
+    // files
+    fn current_save_dir(&self) -> String {
+        let sep = std::path::MAIN_SEPARATOR;
+        format!(
+            "{}{sep}Saves{sep}{GAME_MODE}{sep}{SAVE_WORLD}",
+            GameLoadingHost::cache_dir(self)
+        )
+    }
+    fn file_in_current_save(&self, name: &str) -> PathBuf {
+        PathBuf::from(self.current_save_dir()).join(name)
+    }
+    fn file_name_in_current_save(&self, name: &str) -> String {
+        self.file_in_current_save(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+    fn cache_dir(&self) -> String {
+        self.lm
+            .statics
+            .cache_dir
+            .borrow()
+            .clone()
+            .unwrap_or_default()
+    }
+    fn ensure_subdirectories_exist(&mut self, _dir: &str) {}
+    fn world(&self) -> String {
+        SAVE_WORLD.into()
+    }
+    fn delete_save(&mut self, _name: &str) {
+        self.not_ported("Lua.LuaManager.GlobalObject.deleteSave");
+    }
+    fn create_world(&mut self, _name: &str) {
+        self.not_ported("Lua.LuaManager.GlobalObject.createWorld");
+    }
+
+    // text
+    fn get_text(&self, key: &str, _args: &[i32]) -> String {
+        // the only caller with arguments is the multiplayer port warning
+        self.lm
+            .statics
+            .state
+            .client
+            .borrow()
+            .as_ref()
+            .and_then(|c| c.translator.borrow_mut().get_text(key, &[]).ok())
+            .unwrap_or_else(|| key.to_string())
+    }
+    fn ui_keys(&self) -> Vec<String> {
+        let client = self.lm.statics.state.client.borrow();
+        let Some(c) = client.as_ref() else {
+            return Vec::new();
+        };
+        let translator = c.translator.borrow();
+        let Some(ui) = translator.map("UI") else {
+            return Vec::new();
+        };
+        let mut keys: Vec<&str> = ui.keys().map(String::as_str).collect();
+        // ponytail: Java's HashMap order by bucket; two tips sharing a bucket may swap (the file order is not kept)
+        keys.sort_unstable();
+        crate::java::hash_map_order(&keys)
+            .into_iter()
+            .map(|i| keys[i].to_string())
+            .collect()
+    }
+    fn measure_string_x(&self, font: &str, text: &str) -> i32 {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        self.with_text(|t| t.measure_string_x(UIFont::from_string(font), Some(&text)).ok())
+            .flatten()
+            .unwrap_or(0)
+    }
+
+    // log
+    fn log(&mut self, message: &str) {
+        println!("{message}");
+    }
+    fn detailed_info(&mut self, message: &str) {
+        println!("{message}");
+    }
+    fn log_exception(&mut self, error: &str) {
+        eprintln!("{error}");
+    }
+
+    // world and assets
+    fn world_map_images_reset(&mut self) -> Result<(), String> {
+        self.stub("worldMap.WorldMapImages.Reset")
+    }
+    fn world_map_visited_reset(&mut self) -> Result<(), String> {
+        self.stub("worldMap.WorldMapVisited.Reset")
+    }
+    fn release_all_video_textures(&mut self) -> Result<(), String> {
+        self.main_screen_state.video_tex = None;
+        Ok(())
+    }
+    fn chunk_map_filenames_clear(&mut self) {
+        self.not_ported("ChunkMapFilenames.clear");
+    }
+    fn load_dir_base(&mut self, dir: &str) -> Result<(), String> {
+        self.lm
+            .load_dir_base(dir)
+            .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))
+    }
+    fn finish_checksum(&mut self) -> Result<(), String> {
+        self.stub("network.NetChecksum.comparer.beginCompare")
+    }
+    fn scripts_loaded_after_lua(&mut self) {
+        self.not_ported("scripting.ScriptManager.LoadedAfterLua");
+    }
+    fn sky_box_instance(&mut self) {
+        self.not_ported("iso.sprite.SkyBox.getInstance");
+    }
+    fn iso_puddles_instance(&mut self) {
+        self.not_ported("iso.IsoPuddles.getInstance");
+    }
+    fn iso_water_instance(&mut self) {
+        self.not_ported("iso.IsoWater.getInstance");
+    }
+    fn calc_chunk_width(&mut self) {
+        self.not_ported("iso.IsoChunkMap.CalcChunkWidth");
+    }
+    fn chunk_grid_width(&self) -> i32 {
+        0
+    }
+    fn los_util_init(&mut self, _width: i32, _height: i32) {
+        self.not_ported("iso.LosUtil.init");
+    }
+    fn world_dictionary_set_is_new_game(&mut self, _new_game: bool) {
+        self.not_ported("world.WorldDictionary.setIsNewGame");
+    }
+    fn is_loading_clothing_items(&self) -> bool {
+        false
+    }
+    fn debug_outfits(&mut self) {}
+    fn is_loading_animations(&self) -> bool {
+        false
+    }
+    fn exec_runtime_animation_scripts(&mut self) {
+        self.not_ported("core.skinnedmodel.ModelManager.execRuntimeAnimationScripts");
+    }
+    fn world_streamer_busy(&self) -> bool {
+        false
+    }
+
+    // input, sound, time, process
+    fn mouse_button_down(&self, button: i32) -> bool {
+        usize::try_from(button)
+            .is_ok_and(|b| self.lm.statics.state.mouse.borrow().is_button_down(b))
+    }
+    fn key_down_raw(&self, key: i32) -> bool {
+        self.key_raw(key)
+    }
+    fn set_no_events_while_loading(&mut self, _no_events: bool) {}
+    fn sound_purge(&mut self) {
+        self.not_ported("SoundManager.purge");
+    }
+    fn set_music_state(&mut self, _state: &str) {
+        self.not_ported("SoundManager.setMusicState");
+    }
+    fn stop_music(&mut self, _name: &str) {
+        self.not_ported("SoundManager.StopMusic");
+    }
+    fn play_ui_sound(&mut self, _name: &str) {
+        self.not_ported("SoundManager.playUISound");
+    }
+    fn ambient_stream_init(&mut self) {
+        self.not_ported("AmbientStreamManager.init");
+    }
+    fn current_time_millis(&self) -> i64 {
+        self.lm.platform.current_time_millis.get()
+    }
+    fn sleep(&mut self, _millis: i64) {}
+    fn system_exit(&mut self, _code: i32) {
+        self.not_ported("System.exit");
+    }
+    fn start_loader(&mut self) {
+        self.loading.start_loader = true;
+    }
+    fn clear_loader(&mut self) {}
+
+    // Lua and UI
+    fn run_queued_events(&mut self) {}
+    fn trigger_event(&mut self, name: &str) {
+        if let Err(e) = self.fire(name, &[]) {
+            eprintln!("{e}");
+        }
+    }
+    fn trigger_on_create_player(&mut self) {
+        self.not_ported("Lua.LuaEventManager.triggerEvent(OnCreatePlayer)");
+    }
+    fn lua_event_reset(&mut self) {
+        self.not_ported("Lua.LuaEventManager.Reset");
+    }
+    fn lua_call(&mut self, function: &str) {
+        self.not_ported(function);
+    }
+    fn set_ui_suspend(&mut self, suspend: bool) {
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .suspend = suspend;
+    }
+    fn use_ui_fbo(&self) -> bool {
+        false
+    }
+    fn set_use_ui_fbo(&mut self, _use_ui_fbo: bool) {}
+    fn ui_clear(&mut self) {
+        self.not_ported("ui.UIManager.clearArrays");
+    }
+    fn ui_init(&mut self) {
+        self.not_ported("ui.UIManager.init");
+    }
+    fn set_fade_before_ui(&mut self, _player: i32, _fade: bool) {}
+    fn fade_out(&mut self, _player: i32, _seconds: f64) {}
+    fn set_fade_time(&mut self, _player: i32, _time: f64) {}
+    fn set_current_game_speed(&mut self, _speed: i32) {}
+    fn render_fader(&mut self, fader: &ScreenFader) {
+        self.with_sr(|sr| fader.render(sr, CORE_WIDTH, CORE_HEIGHT));
+    }
+
+    // player: exit's, which a session that never leaves the loading screen does not reach
+    fn clear_player(&mut self) {
+        self.not_ported("characters.IsoPlayer.setInstance(null)");
+    }
+    fn camera_follow_player(&mut self) {
+        self.not_ported("iso.IsoCamera.SetCharacterToFollow");
+    }
+    fn safehouse_of_player(&self, _username: &str) -> Option<(i32, i32)> {
+        None
+    }
+    fn set_player_x(&mut self, _x: f32) {}
+    fn set_player_y(&mut self, _y: f32) {}
+    fn asleep_player_index(&self) -> Option<i32> {
+        None
+    }
+
+    // render
+    fn screen_width(&self) -> i32 {
+        CORE_WIDTH
+    }
+    fn screen_height(&self) -> i32 {
+        CORE_HEIGHT
+    }
+    // GameTime's InMenu getters leave out the game speed, which is 1 here: the plain ones. The window host does not
+    // move fpsMultiplier, so these count frames, not time.
+    fn multiplier_in_menu(&self) -> f32 {
+        self.game_time().get_multiplier()
+    }
+    fn time_delta_in_menu(&self) -> f32 {
+        self.game_time().get_time_delta()
+    }
+    fn thirty_fps_multiplier_in_menu(&self) -> f32 {
+        self.game_time().get_thirty_fps_multiplier()
+    }
+    fn font_height(&self, font: &str) -> i32 {
+        self.with_text(|t| t.get_font_height(UIFont::from_string(font)).ok())
+            .flatten()
+            .unwrap_or(0)
+    }
+    fn line_height(&self, font: &str) -> i32 {
+        self.font_height(font)
+    }
+    fn draw_string(&mut self, font: &str, x: f64, y: f64, text: &str, rgba: [f64; 4]) {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        self.with_text(|t| {
+            self.with_sr(|sr| {
+                // Err: no font, which the original throws and every client has
+                let _ = t.draw_string(sr, UIFont::from_string(font), (x, y), Some(&text), rgba);
+            });
+        });
+    }
+    fn draw_string_centre(&mut self, font: &str, x: f64, y: f64, text: &str, rgba: [f64; 4]) {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        self.with_text(|t| {
+            self.with_sr(|sr| {
+                let _ =
+                    t.draw_string_centre(sr, UIFont::from_string(font), (x, y), Some(&text), rgba);
+            });
+        });
+    }
+    fn render_black_screen(&mut self) {
+        self.black_screen();
+    }
+    fn render_rect(&mut self, [x, y, w, h]: [f32; 4], [r, g, b, a]: [f32; 4]) {
+        self.with_sr(|sr| {
+            sr.renderi(None, x as i32, y as i32, w as i32, h as i32, r, g, b, a)
+        });
+    }
+    fn shared_texture(&mut self, path: &str) -> Option<(i32, i32)> {
+        let c = self.lm.statics.state.client.borrow().clone()?;
+        let mut textures = c.textures.borrow_mut();
+        let t = textures.get_shared_texture(&c.fs, Some(path))?;
+        let root = textures.root().to_path_buf();
+        let mut t = t.borrow_mut();
+        Some((
+            t.get_width(&root, &mut textures.png_size),
+            t.get_height(&root, &mut textures.png_size),
+        ))
+    }
+    fn render_texture(&mut self, path: &str, [x, y, w, h]: [i32; 4], alpha: f32) {
+        let Some(c) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let t = c.textures.borrow_mut().get_shared_texture(&c.fs, Some(path));
+        self.with_sr(|sr| sr.renderi(t.as_ref(), x, y, w, h, 1.0, 1.0, 1.0, alpha));
+    }
+    fn animated_texture(&mut self, _path: &str) -> Option<(i32, i32)> {
+        self.not_ported("core.textures.AnimatedTextures.getTexture");
+        None
+    }
+    fn render_animated_texture(&mut self, _path: &str, _rect: [i32; 4], _alpha: f32) {}
+    fn zombie_speed(&self) -> i32 {
+        2
+    }
+    fn rand_next(&mut self, n: i32) -> i32 {
+        let client = self.lm.statics.state.client.borrow();
+        client
+            .as_ref()
+            .map_or(0, |c| c.rand_standard.borrow_mut().next(n))
+    }
+    fn rand_next_bool(&mut self, n: i32) -> bool {
+        let client = self.lm.statics.state.client.borrow();
+        client
+            .as_ref()
+            .is_some_and(|c| c.rand_standard.borrow_mut().next_bool(n))
+    }
+    fn kick_reason(&self) -> Option<String> {
+        None
+    }
+    fn converting_version(&self) -> i32 {
+        0
+    }
+    fn steam_connection(&self) -> bool {
+        false
+    }
+    fn joypad_in_use(&self) -> bool {
+        false
+    }
+    fn controller_button_style(&self) -> i32 {
+        1
+    }
+    fn active_mods_render_ui(&mut self) {}
+
+    // the loading thread, on the game's thread: its waits are one `update`
+    fn wait_asset_lock(&mut self, state: &mut GameLoadingState, _lock: i32) {
+        state.update(self);
+    }
+    fn game_mode_cache_dir(&self) -> String {
+        let sep = std::path::MAIN_SEPARATOR;
+        format!(
+            "{}{sep}Saves{sep}{GAME_MODE}",
+            GameLoadingHost::cache_dir(self)
+        )
+    }
+    fn load_all_vehicle_textures(&mut self) -> Result<(), String> {
+        self.stub("vehicles.BaseVehicle.LoadAllVehicleTextures")
+    }
+    fn game_loading_request_data(&mut self) -> Result<(), String> {
+        self.stub("network.GameClient.GameLoadingRequestData")
+    }
+    fn new_tutorial_manager(&mut self) -> Result<(), String> {
+        self.stub("TutorialManager")
+    }
+    fn new_game_time(&mut self) -> Result<(), String> {
+        self.stub("GameTime")
+    }
+    fn new_climate_manager(&mut self) -> Result<(), String> {
+        self.stub("iso.weather.ClimateManager")
+    }
+    fn spawn_region(&mut self) -> String {
+        String::new()
+    }
+    fn new_iso_world(&mut self, _spawn_region: &str) -> Result<(), String> {
+        self.stub("iso.IsoWorld")
+    }
+    fn test_thread_crash(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn iso_world_init(&mut self) -> Result<(), String> {
+        self.stub("iso.IsoWorld.init")
+    }
+    fn debug_general(&mut self, message: &str) {
+        println!("{message}");
+    }
+    fn server_global_objects_init(&mut self) -> Result<(), String> {
+        self.stub("globalObjects.SGlobalObjects.initSystems")
+    }
+    fn client_global_objects_init(&mut self) -> Result<(), String> {
+        self.stub("globalObjects.CGlobalObjects.initSystems")
+    }
+    fn object_picker_init(&mut self) -> Result<(), String> {
+        self.stub("iso.IsoObjectPicker.Init")
+    }
+    fn tutorial_init(&mut self) -> Result<(), String> {
+        self.stub("TutorialManager.init")
+    }
+    fn saved_world_version(&self) -> i32 {
+        249
+    }
+    fn save_game(&mut self) -> Result<(), String> {
+        self.stub("GameWindow.save")
+    }
+    fn init_allowed_chat_icons(&mut self) -> Result<(), String> {
+        self.stub("chat.ChatUtility.InitAllowedChatIcons")
+    }
+    fn chat_manager_init(&mut self) -> Result<(), String> {
+        self.stub("chat.ChatManager.init")
+    }
+    fn start_loading_physics_meshes(&mut self) -> Result<(), String> {
+        self.stub("core.physics.Bullet.startLoadingPhysicsMeshes")
+    }
+    fn load_texture(&mut self, _path: &str, _flags: Option<i32>) -> Result<(), String> {
+        self.stub("core.textures.Texture.getSharedTexture (world textures)")
+    }
+    fn fbo_render_chunk(&self) -> bool {
+        false
+    }
+    fn fbo_game_loaded(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn init_physics_meshes(&mut self) -> Result<(), String> {
+        self.stub("core.physics.Bullet.initPhysicsMeshes")
+    }
+    fn init_table_stories(&mut self) -> Result<(), String> {
+        self.stub("randomizedWorld.randomizedDeadSurvivor.RDSTableStory.init")
+    }
+    fn visit_players_on_game_loading(&mut self) -> Result<(), String> {
+        self.stub("savefile.PlayerDBHelper.visitPlayers")
+    }
+
+    // mods and sandbox: exit's
+    fn check_missing_mods(&mut self) {}
+    fn check_missing_maps(&mut self) {}
+    fn set_loaded_mods(&mut self) {}
+    fn write_mods_file(&mut self, _path: &str) {
+        self.not_ported("gameStates.ChooseGameInfo.writeModsFile");
+    }
+    fn sandbox_options(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
+/// The loading thread's `run`, on the caller's thread (the state is lent out so it can borrow the session).
+pub(super) fn run_loader_if_started(s: &mut MenuSession) {
+    if std::mem::take(&mut s.loading.start_loader) {
+        let mut state = std::mem::take(&mut s.loading.game);
+        state.run_loader(s);
+        s.loading.game = state;
+    }
+}

@@ -109,8 +109,9 @@ The later chunk-building and streaming work covers `WorldGenChunk`, `WorldGenTil
 
 24/24 method names cited; the ms* and menu oracle cases pass on Linux (docs/COMPATIBILITY.md, with what stays out of
 `main`). Next, in the agreed order: boot (GameStateMachine, TermsOfServiceState, TISLogoState), GameLoadingState,
-IngameState. All three have their control flow ported behind hosts (2026-12-07); no real host implements
-GameLoadingState or IngameState yet.
+IngameState. All three have their control flow ported behind hosts (2026-12-07); `MenuSession` hosts
+GameLoadingState with the world load stubbed (`--menu --loading`); no real host implements IngameState yet. Next: the
+menu's Lua reaching `forceChangeState` (Continue).
 
 ## Mode / assumptions
 - Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).

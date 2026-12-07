@@ -1,5 +1,6 @@
-//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--logo] [--hover x y] [--click x y] [--frames n]] [--video-frame n]`: the ported main
-//! menu in a window, after the TISLogoState's logos (a click, Enter, Space or Escape skips them; a shot skips them with
+//! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png [--logo] [--hover x y] [--click x y] [--frames n]] [--video-frame n] [--loading]`: the ported main
+//! menu in a window, after the TISLogoState's logos (a click, Enter, Space or Escape skips them; `--loading` goes straight to the
+//! loading screen, see zomboid_engine::zombie::lua::loading_host; a shot skips them with
 //! a click unless `--logo` is given, then `--frames n` counts logo frames). Each
 //! redraw runs one frame of the port (zomboid_engine::zombie::lua::client_boot::MenuSession: UIManager.render over
 //! the game's own Lua UI), rasterizes its sprites (zomboid_scene::ui_raster) at the original's default 1280x720
@@ -364,6 +365,7 @@ pub fn run(
     preview: bool,
     video_frame: Option<usize>,
     logo: bool,
+    loading: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
@@ -376,6 +378,9 @@ pub fn run(
         eprintln!("boot (not ported yet): {e}");
     }
     let mut session = session;
+    if loading {
+        session.start_loading();
+    }
     session.main_screen_state.video_hold = video_frame;
     let mut app = App {
         session,

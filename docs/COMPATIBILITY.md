@@ -196,6 +196,22 @@ and arguments of the calls and the copied files, not the calls' effect.
   createWorld/copyWorld; copying a directory that cannot be listed (the original throws a NullPointerException, the port
   logs an IOException); pixels.
 
+## The loading screen in the window client (2026-12-07, Linux)
+
+`zomboid-client <root> --menu --loading` forces the LoadingQueueState, and `MenuSession` hosts it and the
+GameLoadingState in single player (`zombie::lua::loading_host`). Measured: `cargo test -p zomboid-engine --test
+menu_session` (queue, loading, the thread over the stubs, "click to skip" after the intro, the click) and the shots
+`screenshots/port_loading_f200.png` / `f2100.png` (the first intro line; "Click to Start"). No pixel comparison with the
+game.
+
+- Stubs, each printed once as `not ported: <member>`: everything that loads or saves the world (IsoWorld, physics,
+  chat, global objects, GameWindow.save), the sounds, the walking figure (AnimatedTextures). Nothing of the world is
+  loaded. The click does not make the IngameState: the session stays on the loading screen.
+- The menu's Tutorial and Continue still do not get here (measured 2026-12-07: `ActiveMods`, `createWorld`,
+  `checkSavePlayerExists`, IsoWorld's getters, `LoadingQueueState.new` are not ported).
+- The loading thread runs on the game's thread. The intro advances per frame (the window host does not move
+  `fpsMultiplier`), so its speed follows the frame rate. Only a new game is drivable (no save is read).
+
 ## The menu in a window, with the mouse (2026-11-25)
 
 The logos before the terms (2026-11-28, Windows 11): `zombie::game_states::tis_logo_state` ports TISLogoState (enter,

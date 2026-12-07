@@ -19,6 +19,8 @@ use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::core::core_options::{CoreOptions, Opt};
 use crate::zombie::core::sprite_renderer::{GenericSpriteRenderState, SpriteRenderer};
 use crate::zombie::core::textures::video_texture::VideoTexture;
+use crate::zombie::game_states::game_loading_state::GameLoadingState;
+use crate::zombie::game_states::loading_queue_state::LoadingQueueRedirect;
 use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
 use crate::zombie::game_states::terms_of_service_state::{Frame, TermsOfServiceState};
 use crate::zombie::game_window::ClientStartup;
@@ -61,6 +63,8 @@ pub enum MenuState {
     TisLogo,
     TermsOfService,
     MainScreen,
+    LoadingQueue,
+    GameLoading,
 }
 
 /// A booted client Lua state at the main menu.
@@ -79,6 +83,8 @@ pub struct MenuSession {
     clock_ms: i64,
     /// The MainScreenState's render fields (its background and screen fader)
     pub main_screen_state: crate::zombie::game_states::main_screen_state::MainScreenState,
+    /// The LoadingQueueState and the GameLoadingState (loading_host)
+    pub loading: super::loading_host::Loading,
 }
 
 impl MenuSession {
@@ -111,6 +117,7 @@ impl MenuSession {
             preview,
             clock_ms,
             main_screen_state: Default::default(),
+            loading: Default::default(),
         };
         s.lm.statics
             .state
@@ -159,14 +166,14 @@ impl MenuSession {
     }
 
     /// the render thread's texture loads, done by the time the next frame shows
-    fn finish_textures(&self) {
+    pub(super) fn finish_textures(&self) {
         if let Some(c) = self.lm.statics.state.client.borrow().as_ref() {
             c.textures.borrow_mut().finish_loading();
         }
     }
 
     /// GameTime.getInstance() (a default GameTime when the singleton is not there)
-    fn game_time(&self) -> crate::zombie::game_time::GameTime {
+    pub(super) fn game_time(&self) -> crate::zombie::game_time::GameTime {
         match super::exposed_methods::singleton(
             &self.lm.statics,
             super::exposer::class_named("zombie.GameTime"),
@@ -178,6 +185,11 @@ impl MenuSession {
                 .unwrap_or_default(),
             _ => Default::default(),
         }
+    }
+
+    /// What the menu's Lua does with `forceChangeState(LoadingQueueState.new())`, without that Lua (not ported yet).
+    pub fn start_loading(&mut self) {
+        self.states.force_next_state(Some(MenuState::LoadingQueue));
     }
 
     /// The logo state ended (GameStateMachine.current is no longer the TISLogoState)
@@ -416,7 +428,7 @@ impl MenuSession {
     }
 
     /// LuaEventManager.triggerEvent through Event.trigger; a callback's failure is kept in `boot_errors`.
-    fn fire(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
+    pub(super) fn fire(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
         let e = self
             .lm
             .events
@@ -518,13 +530,15 @@ impl MenuSession {
     }
 }
 
-/// GameWindow.init's three states.
+/// GameWindow.init's three states, and the two a started game goes through.
 impl GameStates<MenuState> for MenuSession {
     fn class_name(&self, state: MenuState) -> String {
         let name = match state {
             MenuState::TisLogo => "TISLogoState",
             MenuState::TermsOfService => "TermsOfServiceState",
             MenuState::MainScreen => "MainScreenState",
+            MenuState::LoadingQueue => "LoadingQueueState",
+            MenuState::GameLoading => "GameLoadingState",
         };
         format!("zombie.gameStates.{name}")
     }
@@ -561,8 +575,35 @@ impl GameStates<MenuState> for MenuSession {
                 }
                 self.finish_textures();
             }
+            MenuState::LoadingQueue => {
+                let mut queue = std::mem::take(&mut self.loading.queue);
+                queue.enter(self);
+                self.loading.queue = queue;
+            }
+            MenuState::GameLoading => {
+                // `new GameLoadingState()`
+                let mut state = GameLoadingState::default();
+                state.enter(self);
+                self.loading.game = state;
+                super::loading_host::run_loader_if_started(self);
+                self.finish_textures();
+            }
         }
         Ok(())
+    }
+
+    fn redirect_state(
+        &mut self,
+        _m: &mut GameStateMachine<MenuState>,
+        state: MenuState,
+    ) -> Result<Option<MenuState>, String> {
+        Ok(match state {
+            MenuState::LoadingQueue => Some(match self.loading.queue.redirect_state() {
+                LoadingQueueRedirect::MainScreen => MenuState::MainScreen,
+                LoadingQueueRedirect::GameLoading => MenuState::GameLoading,
+            }),
+            _ => None,
+        })
     }
 
     fn exit(
@@ -584,6 +625,8 @@ impl GameStates<MenuState> for MenuSession {
                 &mut super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut(),
             ),
             MenuState::MainScreen => self.main_screen_exit()?,
+            // LoadingQueueState has no exit; the GameLoadingState is never left (`update`)
+            MenuState::LoadingQueue | MenuState::GameLoading => {}
         }
         Ok(())
     }
@@ -605,6 +648,21 @@ impl GameStates<MenuState> for MenuSession {
             }
             MenuState::TermsOfService => self.tos.0.borrow().update(),
             MenuState::MainScreen => self.main_screen_update()?,
+            MenuState::LoadingQueue => {
+                let mut queue = std::mem::take(&mut self.loading.queue);
+                let action = queue.update(self);
+                self.loading.queue = queue;
+                action
+            }
+            MenuState::GameLoading => {
+                let mut state = std::mem::take(&mut self.loading.game);
+                let action = state.update(self);
+                self.loading.game = state;
+                if action == StateAction::Continue {
+                    self.not_ported("gameStates.IngameState");
+                }
+                StateAction::Remain
+            }
         })
     }
 
@@ -619,6 +677,16 @@ impl GameStates<MenuState> for MenuSession {
             MenuState::MainScreen => {
                 let env = self.lm.env.clone();
                 self.main_screen_render(&env)
+            }
+            MenuState::LoadingQueue => {
+                let queue = self.loading.queue.clone();
+                queue.render(self)
+            }
+            MenuState::GameLoading => {
+                let mut state = std::mem::take(&mut self.loading.game);
+                let r = state.render(self);
+                self.loading.game = state;
+                r
             }
         }
     }
