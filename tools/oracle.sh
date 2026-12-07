@@ -481,6 +481,15 @@ sel msstate && run_case msstate MainScreenStateProbe
 # of the loops calling the ORIGINAL callees and statics: Core, LoggerManager, DebugLog/DebugType, ZomboidFileSystem, System
 # properties) and the property listing filter over tests/msmain_cases.txt
 sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases.txt"
+# msstartup: MainScreenState's static startup helpers, the original's by reflection, in a scratch cache dir:
+# writeOutCurrentVersion (version.txt, the Bullet native's version), onExceptionThrown_TryDeleteOptionsFile,
+# loadIcons per os.name (pixel CRC32 of the stb-decoded icons), wmic's parser against a fake WMIC.bat put first on
+# PATH (tests/msstartup_wmic types <component>.txt), printSpecs's format strings. The probe has LWJGL extract its natives to target/oracle.
+if sel msstartup; then
+  msstartup_path=$PATH; PATH="$HERE/tests/msstartup_wmic:$PATH"
+  game_case msstartup MsStartupProbe "$HERE/tests/msstartup_wmic"
+  PATH=$msstartup_path
+fi
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe
