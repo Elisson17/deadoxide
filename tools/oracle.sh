@@ -477,9 +477,8 @@ sel tislogo && run_case tislogo TISLogoProbe
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
 sel msstate && run_case msstate MainScreenStateProbe
-# msmain: MainScreenState.main past its mainHasRan guard (the original throws), then the two argument passes (a transcription
-# of the loops calling the ORIGINAL callees and statics: Core, LoggerManager, DebugLog/DebugType, ZomboidFileSystem, System
-# properties) and the property listing filter over tests/msmain_cases.txt
+# msmain: the ORIGINAL MainScreenState.main over tests/msmain_cases.txt (its window, native and file calls redirected to
+# the probe), then its console.txt stream
 sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases.txt"
 # msstartup: MainScreenState's static startup helpers, the original's by reflection, in a scratch cache dir:
 # writeOutCurrentVersion (version.txt, the Bullet native's version), onExceptionThrown_TryDeleteOptionsFile,
@@ -487,7 +486,10 @@ sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases
 # PATH (tests/msstartup_wmic types <component>.txt), printSpecs's format strings. The probe has LWJGL extract its natives to target/oracle.
 if sel msstartup; then
   msstartup_path=$PATH; PATH="$HERE/tests/msstartup_wmic:$PATH"
+  # Linux: the FileNotFoundException reason is strerror in the process locale, and Rust prints it in English
+  LC_ALL=C.UTF-8; export LC_ALL
   game_case msstartup MsStartupProbe "$HERE/tests/msstartup_wmic"
+  unset LC_ALL
   PATH=$msstartup_path
 fi
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json

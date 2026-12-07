@@ -14,6 +14,7 @@ pub mod input;
 pub mod language;
 pub mod language_file;
 pub mod languages;
+pub mod logger;
 pub mod math;
 pub mod performance_settings;
 pub mod properties;

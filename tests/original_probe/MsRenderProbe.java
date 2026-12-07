@@ -26,7 +26,11 @@ import zombie.core.SpriteRenderer;
 import zombie.core.fonts.AngelCodeFont;
 import zombie.core.textures.AnimatedTexture;
 import zombie.core.textures.ImageData;
+import zombie.core.math.PZMath;
+import zombie.core.sprite.GenericSpriteRenderState;
 import zombie.core.textures.NinePatchTexture;
+import zombie.core.textures.TextureDraw;
+import zombie.core.textures.TextureID;
 import zombie.core.textures.Texture;
 import zombie.core.textures.VideoTexture;
 import zombie.gameStates.MainScreenState;
@@ -375,6 +379,53 @@ public class MsRenderProbe {
                         sb.append("RENDER ").append(s[0]).append(' ').append(s[1]).append(' ').append(f[0]).append(' ').append(f[1])
                             .append(' ').append(rl).append(' ').append(b(fa)).append('\n')
                             .append(cut < 0 ? "no UIManager.render\n" : all.substring(cut + "UIManager.render\n".length()));
+                    }
+                }
+            }
+        }
+        // NinePatchTexture.render, the original on the real SpriteRenderer: the inner texture as setImageData makes it (its
+        // TextureID and Texture allocated here, the GL upload they come from has no context), nearest and linear
+        Field fid = field(NinePatchTexture.class, "textureId"), ftex = field(NinePatchTexture.class, "texture");
+        Field spriteField = field(GenericSpriteRenderState.class, "sprite");
+        float[][] rects = {{10, 10, 200, 200}, {3.25f, -7.5f, 137.5f, 61.25f}, {0, 0, 64, 64}, {1, 1, 2, 2}, {5, 5, 33.3f, 500}};
+        float[][] colours = {{1, 1, 1, 1}, {0.25f, 0.5f, 0.75f, 0.5f}, {1, 1, 1, 0}};
+        for (int i = 1; i <= 4; i++) {
+            String p = "media/ui/NinePatch" + i + ".png";
+            NinePatchTexture npt = shared.get(p);
+            ImageData img;
+            try (InputStream in = new BufferedInputStream(new FileInputStream(p))) {
+                img = new ImageData(in, false);
+            }
+            int w = img.getWidth() - 1, h = img.getHeight() - 1;
+            for (int filter : new int[]{9728, 9729}) {
+                TextureID id = (TextureID) u.allocateInstance(TextureID.class);
+                field(TextureID.class, "widthHw").setInt(id, PZMath.smallestEncompassingPowerOfTwo(w));
+                field(TextureID.class, "heightHw").setInt(id, PZMath.smallestEncompassingPowerOfTwo(h));
+                field(TextureID.class, "glMinFilter").setInt(id, filter);
+                field(TextureID.class, "glMagFilter").setInt(id, filter);
+                Texture inner = (Texture) u.allocateInstance(Texture.class);
+                Field priv = field(zombie.asset.Asset.class, "priv"); // Texture.isReady reads it
+                priv.set(inner, u.allocateInstance(priv.getType()));
+                field(Texture.class, "dataid").set(inner, id);
+                field(Texture.class, "width").setInt(inner, w);
+                field(Texture.class, "height").setInt(inner, h);
+                fid.set(npt, id);
+                ftex.set(npt, inner);
+                for (float[] rc : rects) {
+                    for (float[] c : colours) {
+                        GenericSpriteRenderState state = SpriteRenderer.instance.states.getPopulatingActiveState();
+                        state.numSprites = 0;
+                        npt.render(rc[0], rc[1], rc[2], rc[3], c[0], c[1], c[2], c[3]);
+                        sb.append("NPRENDER ").append(i).append(' ').append(filter).append(' ').append(b(rc[2])).append(' ')
+                            .append(b(rc[3])).append(' ').append(b(c[3])).append(' ').append(state.numSprites).append('\n');
+                        TextureDraw[] sp = (TextureDraw[]) spriteField.get(state);
+                        for (int k = 0; k < state.numSprites; k++) {
+                            TextureDraw t = sp[k];
+                            for (float v : new float[]{t.x0, t.x1, t.x2, t.x3, t.y0, t.y1, t.y2, t.y3, t.u0, t.u1, t.u2, t.u3, t.v0, t.v1, t.v2, t.v3}) {
+                                sb.append(b(v)).append(' ');
+                            }
+                            sb.append(Integer.toHexString(t.col0)).append('\n');
+                        }
                     }
                 }
             }

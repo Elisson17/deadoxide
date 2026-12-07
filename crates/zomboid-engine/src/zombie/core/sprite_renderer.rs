@@ -77,6 +77,38 @@ impl GenericSpriteRenderState {
         }
     }
 
+    /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, float x, y, width, height, r, g, b, a, u1, v1,
+    /// u2, v2, u3, v3, u4, v4, Consumer) with a null modifier: unlike the overload above, no readiness check.
+    /// `uv`: the four corners' (u, v), top left, top right, bottom right, bottom left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_uv(
+        &mut self,
+        tex: Option<&TextureRef>,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+        uv: [f32; 8],
+    ) {
+        if a != 0.0 {
+            self.check_sprite_slots();
+            let n = self.num_sprites;
+            let d = &mut self.sprite[n];
+            d.reset();
+            let col = color_to_abgr(r, g, b, a);
+            let x2 = x + width;
+            let y2 = y + height;
+            d.create(tex, x, y, x2, y, x2, y2, x, y2, col, col, col, col);
+            [d.u0, d.v0, d.u1, d.v1, d.u2, d.v2, d.u3, d.v3] = uv;
+            self.style[n] = self.default_style;
+            self.num_sprites += 1;
+        }
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.glEnable
     pub fn gl_enable(&mut self, a: i32) {
         self.check_sprite_slots();

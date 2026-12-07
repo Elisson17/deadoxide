@@ -307,10 +307,10 @@ impl MenuSession {
         super::exposed_ui::ui_manager_render(&s, env, &mut self.lm.thread)
             .map_err(|e| format!("UIManager.render: {e:?}"))?;
         let now = s.platform.current_time_millis.get();
+        let black = super::exposed_ui::ui_manager(&s).borrow().get_black();
         self.main_screen_state.render_after_ui(
             &mut s.state.sprite_renderer.borrow_mut(),
-            // UIManager.getBlack(): not ported (fadeAlpha stays 0 until exit is wired)
-            None,
+            black.as_ref(),
             CORE_WIDTH,
             CORE_HEIGHT,
             now,

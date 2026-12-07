@@ -17051,13 +17051,35 @@ pub fn msmain(cases: &Path) -> Result<String, String> {
         let _ = writeln!(
             sb,
             "debugcfg={} loadDebugConfig={ldc} attributeInit={ldc}",
-            opt(m.debugcfg.as_deref())
+            opt(m.debugcfg.as_deref().filter(|_| ldc))
         );
         for l in &m.logged {
             let _ = writeln!(sb, "log {l}");
         }
     }
+    limit_size_stream(&mut sb).map_err(|e| format!("LimitSizeFileOutputStream: {e}"))?;
     Ok(sb)
+}
+
+/// msmain's last section: main's console.txt stream at 1 KB over a fixed run of write lengths (the file's length and
+/// byte sum after each), in the cases' order of MainScreenStateMainProbe.
+fn limit_size_stream(sb: &mut String) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use zomboid_engine::zombie::core::logger::limit_size_file_output_stream::LimitSizeFileOutputStream;
+    let path = std::env::temp_dir().join(format!("pz-dump-console-{}.txt", std::process::id()));
+    std::fs::write(&path, b"old content is truncated")?;
+    let mut out = LimitSizeFileOutputStream::new(&path, 1)?;
+    for (i, n) in [1, 600, 423, 1, 1024, 0, 1, 2000, 1, 1023, 1]
+        .into_iter()
+        .enumerate()
+    {
+        out.write_all(&vec![b'a' + i as u8; n])?;
+        out.flush()?;
+        let bytes = std::fs::read(&path)?;
+        let sum: u64 = bytes.iter().map(|&b| u64::from(b)).sum();
+        let _ = writeln!(sb, "console {n} -> {} {sum}", bytes.len());
+    }
+    std::fs::remove_file(&path)
 }
 
 /// msrender (MsRenderProbe.java): Credit's constructor, preloadBackgroundTextures' calls, NinePatchTexture.setImageData
@@ -17295,6 +17317,50 @@ pub fn msrender(root: &Path) -> Result<String, String> {
                             d(fh),
                             d(a)
                         );
+                    }
+                }
+            }
+        }
+    }
+    // NinePatchTexture.render over the four files, nearest and linear
+    use zomboid_engine::zombie::core::sprite_renderer::SpriteRenderer;
+    let rects: [[f32; 4]; 5] = [
+        [10.0, 10.0, 200.0, 200.0],
+        [3.25, -7.5, 137.5, 61.25],
+        [0.0, 0.0, 64.0, 64.0],
+        [1.0, 1.0, 2.0, 2.0],
+        [5.0, 5.0, 33.3, 500.0],
+    ];
+    let colours = [
+        [1.0f32, 1.0, 1.0, 1.0],
+        [0.25, 0.5, 0.75, 0.5],
+        [1.0, 1.0, 1.0, 0.0],
+    ];
+    for (i, p) in mss::NINE_PATCH_TEXTURES.into_iter().enumerate() {
+        let npt = &shared[p];
+        for filter in [9728, 9729] {
+            for [x, y, w, h] in rects {
+                for c in colours {
+                    let mut sr = SpriteRenderer::default();
+                    npt.render(&mut sr, None, filter == 9729, x, y, w, h, c);
+                    let state = sr.populating.get_active_state();
+                    let _ = writeln!(
+                        out,
+                        "NPRENDER {} {filter} {} {} {} {}",
+                        i + 1,
+                        b(w),
+                        b(h),
+                        b(c[3]),
+                        state.num_sprites
+                    );
+                    for t in &state.sprite[..state.num_sprites] {
+                        for v in [
+                            t.x0, t.x1, t.x2, t.x3, t.y0, t.y1, t.y2, t.y3, t.u0, t.u1, t.u2, t.u3,
+                            t.v0, t.v1, t.v2, t.v3,
+                        ] {
+                            let _ = write!(out, "{} ", b(v));
+                        }
+                        let _ = writeln!(out, "{:x}", t.col0);
                     }
                 }
             }

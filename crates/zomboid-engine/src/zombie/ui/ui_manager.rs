@@ -13,6 +13,8 @@ pub struct UIManager {
     pub to_add: Vec<Rc<dyn Userdata>>,
     /// `toRemove`
     pub to_remove: Vec<Rc<dyn Userdata>>,
+    /// `black` (getBlack/setBlack): "black.png", set by the first render
+    pub black: Option<crate::zombie::core::textures::texture::TextureRef>,
     /// `showPausedMessage` (true: read by render's paused message, which no menu frame reaches)
     pub show_paused_message: bool,
     /// `suspend` (TISLogoState sets it while the logos show: update and render then do nothing)
@@ -37,6 +39,7 @@ impl Default for UIManager {
             ui: Vec::new(),
             to_add: Vec::new(),
             to_remove: Vec::new(),
+            black: None,
             show_paused_message: true,
             suspend: false,
             last_mouse_x: 0,
@@ -50,6 +53,16 @@ impl Default for UIManager {
 }
 
 impl UIManager {
+    /// zombie.ui.UIManager.getBlack
+    pub fn get_black(&self) -> Option<crate::zombie::core::textures::texture::TextureRef> {
+        self.black.clone()
+    }
+
+    /// zombie.ui.UIManager.setBlack
+    pub fn set_black(&mut self, black: Option<crate::zombie::core::textures::texture::TextureRef>) {
+        self.black = black;
+    }
+
     /// zombie.ui.UIManager.AddUI: moved to the end of `toRemove` and of `toAdd` (update removes it from UI, then adds
     /// it last).
     pub fn add_ui(&mut self, el: &Rc<dyn Userdata>) {

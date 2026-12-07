@@ -1572,6 +1572,16 @@ pub fn ui_manager_render(
     // UITransition.UpdateAll
     let now = s.platform.current_time_millis.get();
     ui_manager(s).borrow_mut().transition_clock.update_all(now);
+    // `if (getBlack() == null) setBlack(Texture.getSharedTexture("black.png"))`
+    if ui_manager(s).borrow().get_black().is_none() {
+        if let Some(c) = s.state.client.borrow().as_ref() {
+            let black = c
+                .textures
+                .borrow_mut()
+                .get_shared_texture(&c.fs, Some("black.png"));
+            ui_manager(s).borrow_mut().set_black(black);
+        }
+    }
     s.events
         .trigger_event("OnPreUIDraw", env, thread, &[])
         .map_err(Fail::Lua)?;

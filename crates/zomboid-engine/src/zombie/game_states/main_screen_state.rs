@@ -141,7 +141,7 @@ impl ScreenElement {
         }
     }
 
-    /// zombie.gameStates.MainScreenState.ScreenElement.setY: `y = sy = y - tex.getHeight() * totalScale`
+    /// zombie.gameStates.MainScreenState.setY (the inner ScreenElement's): `y = sy = y - tex.getHeight() * totalScale`
     pub fn set_y(&mut self, y: f32, total_scale: f32) {
         self.y = y - self.tex_height as f32 * total_scale;
         self.sy = self.y;
@@ -428,8 +428,7 @@ impl MainScreenState {
     }
 
     /// The part of zombie.gameStates.MainScreenState.render after UIManager.render: the fade overlay
-    /// (render_fade_overlay; fadeAlpha is only set by exit, so 0 in the menu; `black` is UIManager.getBlack(), not
-    /// ported yet, so callers pass None until it is), then the screen fader, made on the first render and started
+    /// (render_fade_overlay; fadeAlpha is only set by exit, so 0 in the menu; `black` is UIManager.getBlack()), then the screen fader, made on the first render and started
     /// from black. (GameWindow.drawReloadingLua's box is render_reloading_lua_box, for the caller that has it;
     /// ActiveMods.renderUI and JoypadManager.renderUI draw nothing in this menu: not ported.)
     pub fn render_after_ui(
@@ -582,18 +581,19 @@ impl MainScreenState {
 // ==== msmain ====
 //
 // zombie.gameStates.MainScreenState.main(String[]): the self-contained parts, ported as explicit values instead of
-// the statics main writes. NOT PORTED (out of scope here: window, natives, threads, files, logging streams):
-// System.setProperty("slf4j.provider"), Display.init, LocaleManager.initialise, ZipLogs.addZipFile, the console.txt
-// redirection (LimitSizeFileOutputStream + ProxyPrintStream), RandStandard/RandLua.init, DebugLog.init,
-// LoggerManager.init, JAssImpImporter.Init, the date line, the cachedir/LogFileDir traces, printSpecs (msstartup),
-// the property listing's walk over System.getProperties() (its per-entry filter is `main_listing_property_line`),
-// Bullet.init, writeOutCurrentVersion (msstartup), Display.setIcon(loadIcons()) (msstartup), the effect of
+// the statics main writes (the console.txt stream is zombie::core::logger::limit_size_file_output_stream).
+// NOT PORTED: the window (Display.init, Display.setIcon, RenderThread.init and renderLoop) and the game thread
+// (GameWindow.InitGameThread), which need LWJGL's GL context and belong to the boot slice; natives (Bullet.init,
+// JAssImpImporter.Init); System.setProperty("slf4j.provider"), LocaleManager.initialise, ZipLogs.addZipFile,
+// ProxyPrintStream (the port has no System.out to tee), RandStandard/RandLua.init, DebugLog.init, LoggerManager.init,
+// the date line, the cachedir/LogFileDir traces, printSpecs and writeOutCurrentVersion (below, msstartup), the walk
+// over System.getProperties() (its per-entry filter is `main_listing_property_line`), the effect of
 // ZomboidFileSystem.setCacheDir (it creates the folder: `MainArgs::cache_dir` keeps the string; apply it with
 // `ZomboidFileSystem::set_cache_dir`), the ZLogger.recreateLogFile calls of the LoggerManager setters, DebugLog.log's
 // console format (the "unknown option" text is kept), DebugLog.loadDebugConfig and Attribute.init (only whether main
-// calls them), DebugLog.printLogLevels, StatisticManager.init, UnitTests.runIfEnabled, RenderThread.init, the twelve
-// asset managers' create, GameWindow.InitGameThread, RenderThread.renderLoop, onExceptionThrown_TryDeleteOptionsFile
-// (msstartup).
+// calls them), DebugLog.printLogLevels, StatisticManager.init, UnitTests.runIfEnabled, the twelve asset managers'
+// create, onExceptionThrown_TryDeleteOptionsFile (msstartup).
+// Oracle: `sh tools/oracle.sh msmain` (MainScreenStateMainProbe runs the original main).
 
 /// zombie.debug.DebugType: the enum's constants in declaration order (what `DebugType.valueOf` resolves; `Default` is a
 /// static field, not a constant).
@@ -1045,7 +1045,7 @@ impl MainScreenState {
     /// zombie.gameStates.MainScreenState.renderNinePatchTexture with `System.currentTimeMillis()` passed in as `ms`:
     /// a null or not ready texture returns `x`; else the size swings between the minimum and 200 (`PZMath.lerp(min,
     /// 200.0F, (float)Math.sin(ms / 1500.0) + 1.0F)`, cos for the height; Math.sin/cos as StrictMath's fdlibm),
-    /// `npt.render(x, y, wid, hgt)` goes to `render` (NinePatchTexture.render is not ported), and returns `x + wid`.
+    /// `npt.render(x, y, wid, hgt)` goes to `render` (NinePatchTexture::render), and returns `x + wid`.
     pub fn render_nine_patch_texture(
         npt: Option<&NinePatchTexture>,
         x: f32,
