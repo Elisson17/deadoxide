@@ -14,6 +14,8 @@ use super::languages::Languages;
 use crate::java_formatter::{self, FormatArg, FormatError};
 use crate::org::json::json_object::{JsonObject, JsonValue};
 use crate::org::json::JsonException;
+use crate::zombie::game_states::choose_game_info::{ChooseGameInfo, Map};
+use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -581,9 +583,42 @@ impl Translator {
             .unwrap_or_else(|| s.to_string())
     }
 
-    /// Translator.tempMap (filled by readModTranslation; readMapTranslation is not ported).
+    /// Translator.tempMap (filled by readModTranslation and readMapTranslation).
     pub fn temp_map(&self) -> &HashMap<String, String> {
         &self.temp_map
+    }
+
+    /// zombie.core.Translator.readMapTranslation (with tryFillMapFromMods): `tempMap` cleared, then for each language
+    /// of `forLanguageStack` the game's `<dir>.json`, then each available active mod's (common folder, version
+    /// folder); the map's title and description become the table's "title"/"description" when present. `tempMap` is
+    /// shared with `readModTranslation`, which a mod read for the first time here runs.
+    pub fn read_map_translation(
+        &mut self,
+        cgi: &mut ChooseGameInfo,
+        fs: &mut ZomboidFileSystem,
+        map: &mut Map,
+        dir: &str,
+    ) -> Result<(), TranslatorError> {
+        self.temp_map.clear();
+        for lang in self.for_language_stack() {
+            let base = fs.base().to_string_lossy().into_owned();
+            try_fill_map_from_file(&base, dir, &mut self.temp_map, &lang)?;
+            for id in fs.get_mod_ids().to_vec() {
+                if let Some(m) = cgi.get_available_mod_details(fs, self, &id) {
+                    let common_dir = fs.mod_info(m).common_dir.clone();
+                    let version_dir = fs.mod_info(m).version_dir.clone();
+                    try_fill_map_from_file(&common_dir, dir, &mut self.temp_map, &lang)?;
+                    try_fill_map_from_file(&version_dir, dir, &mut self.temp_map, &lang)?;
+                }
+            }
+        }
+        if let Some(t) = self.temp_map.get("title") {
+            map.title = t.clone();
+        }
+        if let Some(d) = self.temp_map.get("description") {
+            map.desc = Some(d.clone());
+        }
+        Ok(())
     }
 
     /// zombie.core.Translator.readModTranslation: `tempMap` cleared, then for each language of `forLanguageStack`

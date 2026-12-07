@@ -106,6 +106,9 @@ fn main() {
         Some("vehicles") if a.len() == 3 => vehicles(Path::new(&a[2])),
         Some("xui") if a.len() == 3 => xui(Path::new(&a[2])),
         Some("mods") if a.len() == 5 => mods(Path::new(&a[2]), Path::new(&a[3]), Path::new(&a[4])),
+        Some("choosegameinfo") if a.len() == 5 => {
+            choose_game_info(Path::new(&a[2]), Path::new(&a[3]), Path::new(&a[4]))
+        }
         Some("sounds") if a.len() == 3 => sounds(Path::new(&a[2]), None),
         Some("sounds") if a.len() == 5 => {
             sounds(Path::new(&a[2]), Some((Path::new(&a[3]), Path::new(&a[4]))))
@@ -3373,6 +3376,389 @@ pub fn xui(root: &Path) -> Result<String, String> {
         let _ = writeln!(sb, "CB[{i}]\t{}\t{c}", e(n));
     }
     Ok(sb)
+}
+
+/// `pz-dump choosegameinfo <game> <scratch> <cases>`: ChooseGameInfoProbe's commands over
+/// zombie::game_states::choose_game_info, with `<scratch>/rust` as the cache dir (made afresh).
+pub fn choose_game_info(root: &Path, scratch: &Path, commands: &Path) -> Result<String, String> {
+    use zomboid_engine::zombie::core::textures::texture::{TextureRef, Textures};
+    use zomboid_engine::zombie::core::translator::Translator;
+    use zomboid_engine::zombie::game_states::choose_game_info::{
+        ChooseGameInfo, ChooseGameInfoHost, SpawnOrigin,
+    };
+    use zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem;
+
+    // the probe's textures: the ones `put`/`fail` placed and `white`; any other name is null
+    struct Host {
+        root: std::path::PathBuf,
+        shared: std::collections::HashMap<String, TextureRef>,
+        failed: Vec<TextureRef>,
+    }
+    impl Host {
+        fn fake(&self, name: &str) -> Option<TextureRef> {
+            let t = Textures::new(&self.root).get_white(true)?;
+            t.borrow_mut().name = name.to_string();
+            Some(t)
+        }
+    }
+    impl ChooseGameInfoHost for Host {
+        fn shared_texture(&mut self, _fs: &ZomboidFileSystem, name: &str) -> Option<TextureRef> {
+            self.shared.get(name).cloned()
+        }
+        fn is_failure(&mut self, texture: &TextureRef) -> bool {
+            self.failed.iter().any(|t| std::rc::Rc::ptr_eq(t, texture))
+        }
+        fn white(&mut self) -> Option<TextureRef> {
+            self.fake("white")
+        }
+    }
+    struct Out {
+        sb: String,
+        cache: String,
+        base: String,
+    }
+    impl Out {
+        fn line(&mut self, s: String) {
+            self.sb.push_str(&s);
+            self.sb.push('\n');
+        }
+        fn p(&self, s: Option<&str>) -> String {
+            let Some(s) = s else {
+                return "null".into();
+            };
+            let s = s.replace(&self.cache, "$S").replace(&self.base, "$G");
+            let mut b = String::from("\"");
+            for c in s.encode_utf16() {
+                if (0x20..0x7f).contains(&c) && c != 0x22 && c != 0x5c {
+                    b.push(c as u8 as char);
+                } else {
+                    let _ = write!(b, "\\u{c:04x}");
+                }
+            }
+            b.push('"');
+            b
+        }
+        fn list(&self, l: Option<&[String]>) -> String {
+            let Some(l) = l else {
+                return "null".into();
+            };
+            let items: Vec<String> = l.iter().map(|s| self.p(Some(s))).collect();
+            format!("[{}]", items.join(", "))
+        }
+        fn tex(&self, t: Option<&TextureRef>) -> String {
+            self.p(t.map(|t| t.borrow().name.clone()).as_deref())
+        }
+    }
+    fn unescape(s: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut it = s.chars();
+        let utf8 = |out: &mut Vec<u8>, c: char| {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+        };
+        while let Some(c) = it.next() {
+            if c != '\\' {
+                utf8(&mut out, c);
+                continue;
+            }
+            match it.next() {
+                Some('n') => out.push(b'\n'),
+                Some('t') => out.push(b'\t'),
+                Some('r') => out.push(b'\r'),
+                Some('\\') => out.push(b'\\'),
+                Some('x') => {
+                    let h: String = it.by_ref().take(2).collect();
+                    out.push(u8::from_str_radix(&h, 16).unwrap_or(0));
+                }
+                Some('u') => {
+                    let h: String = it.by_ref().take(4).collect();
+                    let u = u32::from_str_radix(&h, 16).unwrap_or(0);
+                    utf8(&mut out, char::from_u32(u).unwrap_or('?'));
+                }
+                Some(e) => {
+                    out.push(b'\\');
+                    utf8(&mut out, e);
+                }
+                None => out.push(b'\\'),
+            }
+        }
+        out
+    }
+
+    let io = |e: std::io::Error| e.to_string();
+    let cache_path = scratch.join("rust");
+    if cache_path.exists() {
+        std::fs::remove_dir_all(&cache_path).map_err(io)?;
+    }
+    std::fs::create_dir_all(&cache_path).map_err(io)?;
+    let mut fs = ZomboidFileSystem::init(root)?;
+    fs.set_cache_dir(&cache_path.to_string_lossy());
+    let mut tr = Translator::new(fs.base());
+    let base_path = fs.base().to_path_buf();
+    tr.languages.init(&base_path);
+    let mut cgi = ChooseGameInfo::new();
+    let mut host = Host {
+        root: base_path.clone(),
+        shared: Default::default(),
+        failed: Vec::new(),
+    };
+    let mut o = Out {
+        sb: String::new(),
+        cache: fs.get_cache_dir().unwrap_or_default().to_string(),
+        base: base_path.to_string_lossy().into_owned(),
+    };
+
+    macro_rules! map {
+        ($dir:expr) => {{
+            let dir: &str = $dir;
+            match cgi
+                .get_map_details(&mut fs, &mut tr, &mut host, dir)
+                .map(|m| m.clone())
+            {
+                None => {
+                    let s = format!("MAP {} -> null", o.p(Some(dir)));
+                    o.line(s);
+                }
+                Some(m) => {
+                    let lines = [
+                        format!("MAP {}", o.p(Some(dir))),
+                        format!(" dir {}", o.p(Some(m.get_directory()))),
+                        format!(" title {}", o.p(Some(m.get_title()))),
+                        format!(" lots {}", o.list(Some(m.get_lot_directories()))),
+                        format!(
+                            " thumb {} worldmap {}",
+                            o.tex(m.get_thumbnail()),
+                            o.tex(m.get_worldmap())
+                        ),
+                        format!(" pyramid {}", o.p(m.get_spawn_select_image_pyramid())),
+                        format!(
+                            " zoom {} {} {}",
+                            m.get_zoom_x().to_bits() as i32,
+                            m.get_zoom_y().to_bits() as i32,
+                            m.get_zoom_s().to_bits() as i32
+                        ),
+                        format!(
+                            " demoVideo {} mode {}",
+                            o.p(m.get_demo_video()),
+                            o.p(m.get_only_for_game_mode())
+                        ),
+                        format!(" desc {}", o.p(m.get_description())),
+                        format!(" fixed2x {}", m.is_fixed2x()),
+                    ];
+                    for s in lines {
+                        o.line(s);
+                    }
+                }
+            }
+        }};
+    }
+
+    let text = std::fs::read_to_string(commands).map_err(io)?;
+    let cache = o.cache.clone();
+    for l in java::buffered_reader_lines(&text) {
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = l.split('\t').collect();
+        let a1 = f.get(1).copied().unwrap_or("");
+        match f[0] {
+            "file" => {
+                let path = cache_path.join(a1);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(io)?;
+                }
+                std::fs::write(&path, unescape(f.get(2).copied().unwrap_or(""))).map_err(io)?;
+                continue;
+            }
+            "dir" => {
+                std::fs::create_dir_all(cache_path.join(a1)).map_err(io)?;
+                continue;
+            }
+            _ => {}
+        }
+        let a1 = a1.replace("$S", &cache);
+        let a1 = a1.as_str();
+        match f[0] {
+            "lang" => {
+                let l = tr.languages.get_by_name(Some(a1));
+                tr.set_language(l);
+            }
+            "map" => map!(a1),
+            "put" | "fail" => {
+                let name = a1.replace("$G", &o.base);
+                let t = host.fake(&name).ok_or("no texture")?;
+                if f[0] == "fail" {
+                    host.failed.push(t.clone());
+                }
+                host.shared.insert(name, t);
+            }
+            "vanilla" => {
+                for sub in ["", "challengemaps/"] {
+                    let mut names = Vec::new();
+                    for e in
+                        std::fs::read_dir(base_path.join("media/maps").join(sub)).map_err(io)?
+                    {
+                        names.push(e.map_err(io)?.file_name().to_string_lossy().into_owned());
+                    }
+                    names.sort_by(|a, b| java::string_compare_to(a, b));
+                    for n in names {
+                        map!(&format!("{sub}{n}"));
+                    }
+                }
+            }
+            "mapset" => {
+                let m = cgi
+                    .get_map_details(&mut fs, &mut tr, &mut host, a1)
+                    .ok_or("mapset: no map")?;
+                m.set_directory("d");
+                m.set_title("t");
+                m.set_worldmap(m.get_thumbnail().cloned());
+                m.set_thumbnail(None);
+                m.set_zoom_x(3.0);
+                m.set_zoom_y(4.0);
+                m.set_zoom_s(5.0);
+                m.set_demo_video(Some("v"));
+                m.set_description(Some("x"));
+                m.set_fixed2x(!m.is_fixed2x());
+            }
+            "cached" => {
+                let mut keys: Vec<String> = cgi.maps.keys().cloned().collect();
+                keys.sort_by(|a, b| java::string_compare_to(a, b));
+                let s = format!("CACHED {}", o.list(Some(&keys)));
+                o.line(s);
+            }
+            "reset" => cgi.reset(),
+            "load" => {
+                fs.set_mod_folders_order("mods");
+                fs.reset_mod_folders();
+                let ids: Vec<String> = a1.split(',').map(str::to_string).collect();
+                fs.load_mods(&mut cgi, &mut tr, &ids);
+                let s = format!("LOAD {}", o.list(Some(fs.get_mod_ids())));
+                o.line(s);
+            }
+            "mod" => {
+                let Some(h) = cgi.get_mod_details(&mut fs, &mut tr, a1) else {
+                    let s = format!("MOD {} -> null", o.p(Some(a1)));
+                    o.line(s);
+                    continue;
+                };
+                let available = cgi.is_available(&mut fs, &mut tr, h);
+                let m = fs.mod_info(h);
+                let posters: String = (-1..=m.get_poster_count())
+                    .map(|i| format!(" {}", o.p(m.get_poster(i))))
+                    .collect();
+                let packs: String = m
+                    .get_packs()
+                    .iter()
+                    .map(|f| format!(" {}:{}", o.p(Some(&f.name)), f.flags))
+                    .collect();
+                let defs: String = m
+                    .get_tile_defs()
+                    .iter()
+                    .map(|d| format!(" {}:{}", o.p(Some(&d.name)), d.file_number))
+                    .collect();
+                let (min, max) = (
+                    m.get_version_min().map(ToString::to_string),
+                    m.get_version_max().map(ToString::to_string),
+                );
+                let lines = [
+                    format!("MOD {}", o.p(Some(a1))),
+                    format!(
+                        " dir {} common {} version {}",
+                        o.p(Some(m.get_dir())),
+                        o.p(Some(m.get_common_dir())),
+                        o.p(Some(m.get_version_dir()))
+                    ),
+                    format!(
+                        " name {} id {} desc {}",
+                        o.p(Some(m.get_name())),
+                        o.p(Some(m.get_id())),
+                        o.p(Some(m.get_description()))
+                    ),
+                    format!(" posters {}{posters}", m.get_poster_count()),
+                    format!(
+                        " require {} incompatible {}",
+                        o.list(m.get_require()),
+                        o.list(m.get_incompatible())
+                    ),
+                    format!(
+                        " loadAfter {} loadBefore {}",
+                        o.list(m.get_load_after()),
+                        o.list(m.get_load_before())
+                    ),
+                    format!(
+                        " url {} author {} modVersion {}",
+                        o.p(Some(m.get_url())),
+                        o.p(Some(m.get_author())),
+                        o.p(Some(m.get_mod_version()))
+                    ),
+                    format!(
+                        " icon {} category {}",
+                        o.p(Some(m.get_icon())),
+                        o.p(Some(m.get_category()))
+                    ),
+                    format!(
+                        " versionMin {} versionMax {}",
+                        o.p(min.as_deref()),
+                        o.p(max.as_deref())
+                    ),
+                    format!(" packs{packs} tileDefs{defs}"),
+                    format!(
+                        " source {} workshop {} available {available}",
+                        o.p(Some(m.get_source())),
+                        o.p(Some(m.get_workshop_id()))
+                    ),
+                ];
+                for s in lines {
+                    o.line(s);
+                }
+            }
+            "modset" => {
+                let h = cgi
+                    .get_mod_details(&mut fs, &mut tr, a1)
+                    .ok_or("modset: no mod")?;
+                let two = |a: &str, b: &str| Some(vec![a.to_string(), b.to_string()]);
+                let m = fs.mod_info_mut(h);
+                m.set_name("n");
+                m.set_description("d");
+                m.set_require(two("a", "b"));
+                m.set_incompatible(two("c", "d"));
+                m.set_load_after(two("e", "f"));
+                m.set_load_before(None);
+                m.set_available(false);
+                m.set_url("http://example.org");
+                m.set_url("https://projectzomboid.com");
+                m.set_author("au");
+                m.set_mod_version("mv");
+                m.set_icon("ic");
+                m.set_category("ca");
+                m.add_pack("pk", 7);
+                m.add_tile_def("td", 5);
+                m.set_id("renamed");
+            }
+            "tex" | "notex" => {
+                let h = cgi
+                    .get_mod_details(&mut fs, &mut tr, a1)
+                    .ok_or("tex: no mod")?;
+                if f[0] == "notex" {
+                    fs.mod_info_mut(h).set_texture(None);
+                    continue;
+                }
+                let t = match ChooseGameInfo::get_texture(&mut fs, &mut host, h) {
+                    Some(t) => o.tex(Some(&t)),
+                    None => "throws".into(),
+                };
+                let s = format!("TEX {} {t}", o.p(Some(a1)));
+                o.line(s);
+            }
+            "origin" => {
+                let s = SpawnOrigin::new(1, -2, 3, 4);
+                o.line(format!("ORIGIN {} {} {} {}", s.x, s.y, s.w, s.h));
+            }
+            other => return Err(format!("unknown command {other}")),
+        }
+    }
+    Ok(o.sb)
 }
 
 /// Mod loading over the crafted mods of tests/mods_cases.txt, pairs with ModsProbe.java: the commands run against

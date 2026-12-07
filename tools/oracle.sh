@@ -636,6 +636,9 @@ sel xui && server_case xui XuiProbe
 # mod loading over crafted mod folders in the probe's cache dir: ChooseGameInfo (mod.info, availability), the mod folders
 # and their 42/42.x/common versions, ActiveMods, loadMods' order and the file map the mods' files shadow
 sel mods && game_case mods ModsProbe "$HERE/tests/mods_cases.txt"
+# ChooseGameInfo's map side (getMapDetails, Map, the map translation) over the game's maps and crafted ones, and every
+# Mod getter, setter and getTexture
+sel choosegameinfo && game_case choosegameinfo ChooseGameInfoProbe "$HERE/tests/choosegameinfo_cases.txt"
 # every sound script (GameSoundScript.Load) and the GameSounds registry as the booted server holds them, then crafted
 # Load bodies and GameSounds calls (tests/sounds_cases.txt); the second argument is the Rust side's scratch folder for
 # the sounds.ini those commands write (the probe writes into the server's own cache folder)

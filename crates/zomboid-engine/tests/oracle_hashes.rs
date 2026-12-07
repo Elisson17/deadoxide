@@ -914,6 +914,21 @@ fn mods_matches_original() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// ChooseGameInfo over the game's map folders and the crafted maps and mods of tests/choosegameinfo_cases.txt.
+#[test]
+fn choosegameinfo_matches_original() {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pz-oracle-choosegameinfo");
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/choosegameinfo_cases.txt");
+    check(
+        "choosegameinfo",
+        &[
+            scratch.to_str().expect("utf-8 path"),
+            cases.to_str().expect("utf-8 path"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 /// Every sound script and the GameSounds registry as the booted server holds them, then the crafted Load bodies and
 /// GameSounds calls of tests/sounds_cases.txt (the `sounds.ini` they write goes to a scratch folder).
 #[test]
