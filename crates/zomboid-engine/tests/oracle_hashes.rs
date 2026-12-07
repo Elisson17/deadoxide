@@ -1325,6 +1325,11 @@ fn msstate_matches_original() {
 }
 
 #[test]
+fn msrender_matches_original() {
+    check("msrender", &["-"]);
+}
+
+#[test]
 fn javachars_match_original() {
     check("javachars", &[]);
 }

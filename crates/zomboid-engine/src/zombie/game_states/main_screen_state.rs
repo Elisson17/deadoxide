@@ -963,3 +963,320 @@ pub fn main_args(
     m.load_debug_config = m.debug || debug_property.is_some();
     m
 }
+
+// ==== msrender ====
+// renderVideo's geometry and decision, renderNinePatchTextures/renderNinePatchTexture, preloadBackgroundTextures,
+// the Credit inner class, and the parts of render after UIManager.render that the older code skips (the reloading-Lua
+// box, the fadeAlpha quad exit draws). Oracle: `sh tools/oracle.sh msrender` (MsRenderProbe runs the original methods).
+use crate::zombie::core::math::pz_math;
+use crate::zombie::core::textures::nine_patch_texture::NinePatchTexture;
+use crate::zombie::core::textures::texture::Textures;
+use crate::zombie::zomboid_file_system::ZomboidFileSystem;
+
+/// The video renderVideo opens: `VideoTexture.getOrCreate("title_screen_background.bik", 1920, 1080)`.
+pub const VIDEO_FILE: &str = "title_screen_background.bik";
+pub const VIDEO_WIDTH: i32 = 1920;
+pub const VIDEO_HEIGHT: i32 = 1080;
+
+/// What renderVideo finds in `videoTex` after its getOrCreate: null (the load failed), a VideoTexture that is not
+/// valid (`binkId < 0`) or a valid one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoState {
+    Null,
+    Invalid,
+    Valid,
+}
+
+/// The `DrawTexture(videoTex, xPos, yPos, width, height, 1.0F)` renderVideo queues after `videoTex.RenderFrame()`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoDraw {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub alpha: f32,
+}
+
+/// zombie.gameStates.MainScreenState.renderVideo, the letterbox: `scale = Math.min(screenWidth / 16.0F, screenHeight
+/// / 9.0F)`, `width = (int)(scale * 16.0F)`, `height = (int)(scale * 9.0F)`, centred with integer halves. Returns
+/// (xPos, yPos, width, height). (`render_video` above inlines the same expressions.)
+pub fn render_video_rect(screen_w: i32, screen_h: i32) -> (i32, i32, i32, i32) {
+    let scale = (screen_w as f32 / 16.0).min(screen_h as f32 / 9.0);
+    let width = (scale * 16.0) as i32;
+    let height = (scale * 9.0) as i32;
+    (
+        (screen_w - width) / 2,
+        (screen_h - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// zombie.gameStates.MainScreenState.renderVideo, the decision: a valid video renders a new frame (RenderFrame) and
+/// draws it letterboxed (Some, renderVideo returns true); null or not valid draws nothing (None, false: renderBackground
+/// falls back to renderOriginalBackground). The Bink decoding behind RenderFrame is VideoTexture's (the port's decoder,
+/// `sh tools/oracle.sh bink`); its frame pacing is a PLACEHOLDER there.
+pub fn render_video_plan(state: VideoState, screen_w: i32, screen_h: i32) -> Option<VideoDraw> {
+    if state != VideoState::Valid {
+        return None;
+    }
+    let (x, y, width, height) = render_video_rect(screen_w, screen_h);
+    Some(VideoDraw {
+        x,
+        y,
+        width,
+        height,
+        alpha: 1.0,
+    })
+}
+
+/// The nine-patch test textures renderNinePatchTextures draws left to right.
+pub const NINE_PATCH_TEXTURES: [&str; 4] = [
+    "media/ui/NinePatch1.png",
+    "media/ui/NinePatch2.png",
+    "media/ui/NinePatch3.png",
+    "media/ui/NinePatch4.png",
+];
+
+impl MainScreenState {
+    /// zombie.gameStates.MainScreenState.renderNinePatchTexture with `System.currentTimeMillis()` passed in as `ms`:
+    /// a null or not ready texture returns `x`; else the size swings between the minimum and 200 (`PZMath.lerp(min,
+    /// 200.0F, (float)Math.sin(ms / 1500.0) + 1.0F)`, cos for the height; Math.sin/cos as StrictMath's fdlibm),
+    /// `npt.render(x, y, wid, hgt)` goes to `render` (NinePatchTexture.render is not ported), and returns `x + wid`.
+    pub fn render_nine_patch_texture(
+        npt: Option<&NinePatchTexture>,
+        x: f32,
+        y: f32,
+        ms: i64,
+        render: &mut dyn FnMut(&NinePatchTexture, f32, f32, f32, f32),
+    ) -> f32 {
+        let Some(npt) = npt else {
+            return x;
+        };
+        if !npt.is_ready() {
+            return x;
+        }
+        let min_width = npt.get_min_width();
+        let min_height = npt.get_min_height();
+        let t = ms as f64 / 1500.0;
+        let wid = pz_math::lerp(
+            min_width as f32,
+            200.0,
+            crate::java_fdlibm::sin(t) as f32 + 1.0,
+        );
+        let hgt = pz_math::lerp(
+            min_height as f32,
+            200.0,
+            crate::java_fdlibm::cos(t) as f32 + 1.0,
+        );
+        render(npt, x, y, wid, hgt);
+        x + wid
+    }
+
+    /// zombie.gameStates.MainScreenState.renderNinePatchTextures: the four NINE_PATCH_TEXTURES from x = 10, y = 10,
+    /// 20 apart. `get` is NinePatchTexture.getSharedTexture (not ported: the caller's lookup). Never called in 42.21
+    /// (no caller in the decompiled jar nor in media/lua): a debug view.
+    pub fn render_nine_patch_textures<'a>(
+        ms: i64,
+        get: &mut dyn FnMut(&str) -> Option<&'a NinePatchTexture>,
+        render: &mut dyn FnMut(&NinePatchTexture, f32, f32, f32, f32),
+    ) {
+        let mut x = 10.0f32;
+        for path in NINE_PATCH_TEXTURES {
+            x = Self::render_nine_patch_texture(get(path), x, 10.0, ms, render) + 20.0;
+        }
+    }
+}
+
+/// The textures preloadBackgroundTextures asks for with the plain getSharedTexture(String), in its order (after the
+/// eight BACKGROUND ones with flags and the three animated ones).
+pub const PRELOAD_SHARED: [&str; 10] = [
+    "media/ui/playstyleIcons/Apocalypse.png",
+    "media/ui/playstyleIcons/Challenges.png",
+    "media/ui/playstyleIcons/Extinction.png",
+    "media/ui/playstyleIcons/Outbreak.png",
+    "media/ui/playstyleIcons/Rising.png",
+    "media/ui/playstyleIcons/Sandbox.png",
+    "media/ui/Logos/TheIndieStoneLogo_credits.png",
+    "media/ui/controllerBindingsEditor/XBox_Controller_Spritesheet.png",
+    "media/ui/controllerBindingsEditor/Steamdeck_Controller_Spritesheet.png",
+    "media/ui/controllerBindingsEditor/PS5_Controller_Spritesheet.png",
+];
+
+/// The AnimatedTextures.getTexture paths preloadBackgroundTextures asks for.
+pub const PRELOAD_ANIMATED: [&str; 3] = [
+    "media/ui/Progress/MaleDoor.png",
+    "media/ui/Progress/MaleSprint06.png",
+    "media/ui/Progress/MaleWalk2.png",
+];
+
+/// One call preloadBackgroundTextures makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreloadCall {
+    /// Texture.getSharedTexture(String, int flags)
+    SharedFlags(&'static str, i32),
+    /// Texture.getSharedTexture(String)
+    Shared(&'static str),
+    /// AnimatedTextures.getTexture(String)
+    Animated(&'static str),
+}
+
+/// zombie.gameStates.MainScreenState.preloadBackgroundTextures, as its calls in order: the eight BACKGROUND textures
+/// with `flags = 3 | (TextureID.useCompression ? 4 : 0)`, the three animated progress textures, then PRELOAD_SHARED.
+pub fn preload_background_textures_plan(use_compression: bool) -> Vec<PreloadCall> {
+    let mut flags = 3;
+    flags |= if use_compression { 4 } else { 0 };
+    let mut out = Vec::with_capacity(21);
+    out.extend(
+        BACKGROUND
+            .iter()
+            .map(|&p| PreloadCall::SharedFlags(p, flags)),
+    );
+    out.extend(PRELOAD_ANIMATED.iter().map(|&p| PreloadCall::Animated(p)));
+    out.extend(PRELOAD_SHARED.iter().map(|&p| PreloadCall::Shared(p)));
+    out
+}
+
+/// zombie.gameStates.MainScreenState.preloadBackgroundTextures over the port's texture layer: each getSharedTexture
+/// through Textures::get_shared_texture (the flags only pick GL upload options there: the port keeps no TextureID
+/// flags). AnimatedTextures is not ported: those three are skipped.
+pub fn preload_background_textures(
+    textures: &mut Textures,
+    fs: &ZomboidFileSystem,
+    use_compression: bool,
+) {
+    for call in preload_background_textures_plan(use_compression) {
+        match call {
+            PreloadCall::SharedFlags(p, _) | PreloadCall::Shared(p) => {
+                let _ = textures.get_shared_texture(fs, Some(p));
+            }
+            PreloadCall::Animated(_) => {}
+        }
+    }
+}
+
+/// zombie.gameStates.MainScreenState.Credit: a credits title and name with their fades. Nothing in 42.21 makes one
+/// (no caller in the decompiled jar).
+#[derive(Clone, Debug)]
+pub struct Credit {
+    pub disappear_delay: i32,
+    pub name: Option<TextureRef>,
+    pub name_alpha: f32,
+    pub name_appear_delay: f32,
+    pub name_target_alpha: f32,
+    pub title: Option<TextureRef>,
+    pub title_alpha: f32,
+    pub title_target_alpha: f32,
+}
+
+impl Credit {
+    /// zombie.gameStates.MainScreenState.Credit.Credit(Texture, Texture): disappearDelay 200, nameAppearDelay 40,
+    /// titleTargetAlpha 1, titleAlpha, nameTargetAlpha and nameAlpha 0, then the two textures.
+    pub fn new(title: Option<TextureRef>, name: Option<TextureRef>) -> Credit {
+        Credit {
+            disappear_delay: 200,
+            name,
+            name_alpha: 0.0,
+            name_appear_delay: 40.0,
+            name_target_alpha: 0.0,
+            title,
+            title_alpha: 0.0,
+            title_target_alpha: 1.0,
+        }
+    }
+}
+
+/// The text render draws while GameWindow.drawReloadingLua (only during Core.ResetLua's GameWindow.render).
+pub const RELOADING_LUA_TEXT: &str = "Reloading Lua";
+/// The colour of its box: `renderi(null, ..., 0.0F, 0.5F, 0.75F, 1.0F)`.
+pub const RELOADING_LUA_BOX_RGBA: [f32; 4] = [0.0, 0.5, 0.75, 1.0];
+
+/// The box and the centred text position render computes for the reloading-Lua notice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReloadingLuaBox {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    /// DrawStringCentre's x and y
+    pub text_x: f64,
+    pub text_y: f64,
+}
+
+/// zombie.gameStates.MainScreenState.render, the drawReloadingLua block: `textWidth = MeasureStringX(UIFont.Small,
+/// "Reloading Lua") + 32` (`measure` is that MeasureStringX), `textHeight = (int)Math.ceil(fontHeight * 1.5)`
+/// (`line_height` is TextManager.font.getLineHeight()), the box 12 from the top right corner, the text centred in it.
+pub fn reloading_lua_box(screen_w: i32, measure: i32, line_height: i32) -> ReloadingLuaBox {
+    let text_width = measure + 32;
+    let font_height = line_height;
+    let text_height = (f64::from(font_height) * 1.5).ceil() as i32;
+    ReloadingLuaBox {
+        x: screen_w - text_width - 12,
+        y: 12,
+        width: text_width,
+        height: text_height,
+        text_x: f64::from(screen_w - text_width / 2 - 12),
+        text_y: f64::from(12 + (text_height - font_height) / 2),
+    }
+}
+
+/// zombie.gameStates.MainScreenState.render, the drawReloadingLua box: its renderi. The text itself
+/// (TextManager.DrawStringCentre at `text_x`, `text_y`, white) is the caller's: TextManager is not ported here.
+pub fn render_reloading_lua_box(sr: &mut SpriteRenderer, b: &ReloadingLuaBox) {
+    let [r, g, bl, a] = RELOADING_LUA_BOX_RGBA;
+    sr.renderi(None, b.x, b.y, b.width, b.height, r, g, bl, a);
+}
+
+impl MainScreenState {
+    /// zombie.gameStates.MainScreenState.render, the fade block: when `fadeAlpha > 0` (exit sets it while it renders
+    /// its 250 ms fade out), `UIManager.DrawTexture(UIManager.getBlack(), 0.0, 0.0, screenWidth, screenHeight,
+    /// fadeAlpha)`: its x, y, width, height and alpha. (render_after_ui above does not draw it yet: it runs between
+    /// UIManager.render and ActiveMods.renderUI.)
+    pub fn fade_overlay_args(&self, screen_w: i32, screen_h: i32) -> Option<[f64; 5]> {
+        if self.fade_alpha > 0.0 {
+            Some([
+                0.0,
+                0.0,
+                f64::from(screen_w),
+                f64::from(screen_h),
+                f64::from(self.fade_alpha),
+            ])
+        } else {
+            None
+        }
+    }
+
+    /// zombie.gameStates.MainScreenState.render's fade block through zombie.ui.UIManager.DrawTexture(Texture, double x,
+    /// y, width, height, alpha): `renderi(tex, (int)(x + tex.offsetX), (int)(y + tex.offsetY), (int)width,
+    /// (int)height, 1, 1, 1, (float)alpha)`. `black` is UIManager.getBlack() (a null one is the original's
+    /// NullPointerException: nothing is drawn).
+    pub fn render_fade_overlay(
+        &self,
+        sr: &mut SpriteRenderer,
+        black: Option<&TextureRef>,
+        screen_w: i32,
+        screen_h: i32,
+    ) {
+        let Some([x, y, w, h, a]) = self.fade_overlay_args(screen_w, screen_h) else {
+            return;
+        };
+        let Some(tex) = black else {
+            return;
+        };
+        let (ox, oy) = {
+            let t = tex.borrow();
+            (f64::from(t.offset_x), f64::from(t.offset_y))
+        };
+        sr.renderi(
+            Some(tex),
+            (x + ox) as i32,
+            (y + oy) as i32,
+            w as i32,
+            h as i32,
+            1.0,
+            1.0,
+            1.0,
+            a as f32,
+        );
+    }
+}

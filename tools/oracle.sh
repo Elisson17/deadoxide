@@ -553,6 +553,10 @@ gl_agent() {
 if sel luagame && gl_agent luagame; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case luagame LuaGameProbe shared client; jvm_agent=; jvm_extra=; fi
 # menudraw: luagame's menu (same probe configuration and cut), then one UIManager.render: the TextureDraws it queues
 if sel menudraw && gl_agent menudraw; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case menudraw MenuDrawProbe shared client; jvm_agent=; jvm_extra=; fi
+# msrender: the ORIGINAL MainScreenState methods of the msrender slice (renderVideo, renderNinePatchTexture(s) at fixed
+# clocks over the real NinePatch*.png, preloadBackgroundTextures, Credit, render's reloading-Lua box and fade quad), the
+# class reloaded with its outgoing calls redirected to the probe (natives on the path: VideoTexture's static init)
+if sel msrender && gl_agent msrender; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case msrender MsRenderProbe; jvm_agent=; jvm_extra=; fi
 # bink: the menu video through the game's own Bink SDK (libbink64.so, VideoTexture's JNI natives, headless): the RGBA
 # of every frame as its FNV-1a digest; the port's decoder (zomboid_engine::native::bink::video) over the same file.
 if sel bink; then ai_case bink BinkProbe media/videos/title_screen_background.bik 1800; fi
