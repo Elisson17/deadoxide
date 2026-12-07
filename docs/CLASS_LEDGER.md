@@ -735,6 +735,8 @@ Method counts are distinct method names per top-level file (overloads and inner 
 ## Citations that match no decompiled class or method (fix the comment)
 
 - zombie.CombatManager.ConnectSwing (crates/zomboid-engine/src/zombie/characters/player_combat.rs)
+- zombie.gameStates.GameLoadingState$1.run (crates/zomboid-engine/src/zombie/game_states/game_loading_state.rs)
+- zombie.gameStates.GameLoadingState$1.runInner (crates/zomboid-engine/src/zombie/game_states/game_loading_state.rs)
 - zombie.iso.IsoGameCharacter.getShovingMod (crates/zomboid-engine/src/zombie/characters/player_combat.rs)
 - zombie.iso.IsoWindow.isSheetRopeHere (crates/zomboid-engine/src/zombie/pathfind/path_map.rs)
 - zombie.iso.worldgen.utils.CellCoord.hashCode (crates/zomboid-engine/src/zombie/iso/worldgen/utils/cell_coord.rs)

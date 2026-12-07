@@ -6,6 +6,8 @@ import java.lang.classfile.MethodTransform;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.StackInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.Field;
@@ -171,7 +173,7 @@ public class GameLoadingProbe {
     public static void loadingText(String s) { log("DoLoadingText " + s); }
     // log, Lua, UI
     public static void debugLog(String s) { log("log " + s); }
-    public static void detailed(DebugType t, String s) { log("detailed " + s); }
+    public static void detailed(DebugType t, String s) { log((t == DebugType.General ? "general " : "detailed ") + s); }
     public static void logException(Throwable e) { log("exception " + (e instanceof java.io.IOException ? "io" : e.getMessage())); }
     public static void runQueued() { log("RunQueuedEvents"); }
     public static void event(String name) { log("event " + name); }
@@ -229,7 +231,7 @@ public class GameLoadingProbe {
         log("render " + t + " " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
     }
     static Texture texture;
-    public static Texture sharedTexture(String path) { log("getSharedTexture " + path); return is("noTexture") ? null : texture; }
+    public static Texture sharedTexture(String path) { log("getSharedTexture " + path); maybeFail("texture"); return is("noTexture") ? null : texture; }
     public static int textureWidth(Texture t) { return 43; }
     public static int textureHeight(Texture t) { return 45; }
     public static zombie.core.textures.AnimatedTexture animated(String path) { log("animated " + path); return null; }
@@ -255,6 +257,51 @@ public class GameLoadingProbe {
     public static int buttonStyle(Core c) { return is("ps4") ? 2 : 1; }
     public static void uiRender() { log("UIManager.render"); }
     public static void modsRenderUi() { log("ActiveMods.renderUI"); }
+
+    // the loading thread
+    public static int savedWorldVersion;
+    static int stall;
+    public static void waitLock(Object lock) throws Exception {
+        log("wait " + lock);
+        log("action " + state.update());
+        if (--stall <= 0) {
+            flag.remove("clothing");
+            flag.remove("animations");
+            flag.remove("fsWork");
+        }
+    }
+    public static String modeDir(zombie.ZomboidFileSystem f) { return dir.resolve("mode").toString(); }
+    public static void vehicleTextures() { log("LoadAllVehicleTextures"); maybeFail("vehicles"); }
+    public static void requestData(GameClient c) { log("GameLoadingRequestData"); maybeFail("request"); }
+    public static zombie.ui.TutorialManager newTutorial() { log("new TutorialManager"); maybeFail("tutorial"); return null; }
+    public static zombie.GameTime newGameTime() { log("new GameTime"); maybeFail("gametime"); return null; }
+    public static void setGameTime(zombie.GameTime t) {}
+    public static zombie.iso.weather.ClimateManager newClimate() { log("new ClimateManager"); maybeFail("climate"); return null; }
+    public static void setClimate(zombie.iso.weather.ClimateManager c) {}
+    public static String getSpawnRegion(IsoWorld w) { log("getSpawnRegion"); return "region"; }
+    public static IsoWorld newWorld() { log("new IsoWorld"); maybeFail("newworld"); return null; }
+    public static void setSpawnRegion(IsoWorld w, String r) { log("setSpawnRegion " + r); }
+    public static void threadCrash(int i) { log("testThreadCrash " + i); maybeFail("crash"); }
+    public static void worldInit(IsoWorld w) { log("IsoWorld.init"); maybeFail("world"); }
+    public static void serverObjects() { log("SGlobalObjects.initSystems"); maybeFail("sobjects"); }
+    public static void clientObjects() { log("CGlobalObjects.initSystems"); maybeFail("cobjects"); }
+    public static void pickerInit(zombie.iso.IsoObjectPicker p) { log("IsoObjectPicker.Init"); maybeFail("picker"); }
+    public static void tutorialInit(zombie.ui.TutorialManager t) { log("TutorialManager.init"); maybeFail("tutorialinit"); }
+    public static void quests(zombie.ui.TutorialManager t) { log("CreateQuests"); }
+    public static void save(boolean b) { log("save " + b); maybeFail("save"); }
+    public static void chatIcons() { log("InitAllowedChatIcons"); maybeFail("icons"); }
+    public static zombie.chat.ChatManager chat() { return null; }
+    public static void chatInit(zombie.chat.ChatManager c, boolean b, IsoPlayer p) { log("chat.init " + b); maybeFail("chat"); }
+    public static void startMeshes() { log("startLoadingPhysicsMeshes"); maybeFail("meshes"); }
+    public static Texture sharedTexture(String path, int flags) {
+        log("getSharedTexture " + path + " " + flags);
+        maybeFail("texture");
+        return null;
+    }
+    public static void fboLoaded(zombie.iso.fboRenderChunk.FBORenderChunkManager m) { log("fbo.gameLoaded"); maybeFail("fbo"); }
+    public static void initMeshes() { log("initPhysicsMeshes"); maybeFail("physics"); }
+    public static void tableStories() { log("initStories"); maybeFail("stories"); }
+    public static void visitPlayers(java.util.function.Consumer<?> c) { log("visitAllPlayers"); maybeFail("players"); }
 
     // mods and sandbox
     public static ActiveMods byId(String id) { return null; }
@@ -340,7 +387,21 @@ public class GameLoadingProbe {
             "SandboxOptions$EnumSandboxOption.getValue", "speed", "core/random/Rand.Next", "randNext",
             "core/random/Rand.NextBool", "randNextBool", "core/raknet/UdpConnection.getConnectionType", "connectionType",
             "core/Core.getDebug", "getDebug", "core/Core.getOptionControllerButtonStyle", "buttonStyle",
-            "ui/UIManager.render", "uiRender", "modding/ActiveMods.renderUI", "modsRenderUi"};
+            "ui/UIManager.render", "uiRender", "modding/ActiveMods.renderUI", "modsRenderUi",
+            "ZomboidFileSystem.getGameModeCacheDir", "modeDir", "vehicles/BaseVehicle.LoadAllVehicleTextures", "vehicleTextures",
+            "network/GameClient.GameLoadingRequestData", "requestData", "GameTime.setInstance", "setGameTime",
+            "iso/weather/ClimateManager.setInstance", "setClimate", "iso/IsoWorld.getSpawnRegion", "getSpawnRegion",
+            "iso/IsoWorld.setSpawnRegion", "setSpawnRegion", "debug/DebugOptions.testThreadCrash", "threadCrash",
+            "iso/IsoWorld.init", "worldInit", "globalObjects/SGlobalObjects.initSystems", "serverObjects",
+            "globalObjects/CGlobalObjects.initSystems", "clientObjects", "iso/IsoObjectPicker.Init", "pickerInit",
+            "ui/TutorialManager.init", "tutorialInit", "ui/TutorialManager.CreateQuests", "quests",
+            "GameWindow.save", "save", "chat/ChatUtility.InitAllowedChatIcons", "chatIcons",
+            "chat/ChatManager.getInstance", "chat", "chat/ChatManager.init", "chatInit",
+            "core/physics/Bullet.startLoadingPhysicsMeshes", "startMeshes",
+            "iso/fboRenderChunk/FBORenderChunkManager.gameLoaded", "fboLoaded",
+            "core/physics/Bullet.initPhysicsMeshes", "initMeshes",
+            "randomizedWorld/randomizedBuilding/TableStories/RBTableStoryBase.initStories", "tableStories",
+            "characters/IsoPlayer.visitAllPlayers", "visitPlayers"};
         for (int i = 0; i < pairs.length; i += 2) REDIRECT.put(z + pairs[i], pairs[i + 1]);
         REDIRECT.put("java/lang/System.currentTimeMillis", "now");
         REDIRECT.put("java/lang/System.exit", "exit");
@@ -348,6 +409,7 @@ public class GameLoadingProbe {
         REDIRECT.put("java/lang/Thread.start", "start");
         REDIRECT.put("java/util/ArrayList.clear", "uiClear");
         REDIRECT.put("java/util/ArrayList.isEmpty", "joypadsEmpty");
+        REDIRECT.put("java/lang/Object.wait", "waitLock");
     }
 
     /** singletons the class only calls methods on: read as null */
@@ -356,12 +418,18 @@ public class GameLoadingProbe {
         "zombie/core/skinnedmodel/ModelManager.instance", "zombie/core/skinnedmodel/population/OutfitManager.instance",
         "zombie/iso/WorldStreamer.instance", "zombie/ui/TextManager.instance", "zombie/core/SpriteRenderer.instance",
         "zombie/GameWindow.fileSystem", "zombie/GameTime.instance", "zombie/SandboxOptions.instance",
-        "zombie/input/JoypadManager.instance");
+        "zombie/input/JoypadManager.instance", "zombie/ui/TutorialManager.instance", "zombie/iso/IsoObjectPicker.Instance",
+        "zombie/iso/fboRenderChunk/FBORenderChunkManager.instance");
+    /** objects the thread constructs: the constructor is a stand-in that answers null */
+    static final Map<String, String> FAKE_NEW = Map.of("zombie/ui/TutorialManager", "newTutorial",
+        "zombie/GameTime", "newGameTime", "zombie/iso/weather/ClimateManager", "newClimate",
+        "zombie/iso/IsoWorld", "newWorld");
     /** fields read through those nulls: the null stays */
     static final List<String> SKIPPED_FIELDS = List.of("zombie/SandboxOptions.lore",
         "zombie/SandboxOptions$ZombieLore.speed", "zombie/input/JoypadManager.joypadList");
     /** statics replaced by this class's fields */
     static final Map<String, String> STATICS = Map.of(
+        "zombie/iso/IsoWorld.savedWorldVersion", "savedWorldVersion",
         "zombie/ui/UIManager.suspend", "suspend", "zombie/ui/UIManager.useUiFbo", "useUiFbo", "zombie/ui/UIManager.UI", "ui",
         "zombie/characters/IsoPlayer.players", "players", "zombie/Lua/LuaManager.thread", "thread",
         "zombie/Lua/LuaManager.debugthread", "thread");
@@ -369,8 +437,23 @@ public class GameLoadingProbe {
     static byte[] redirected(byte[] bytes) {
         ClassFile cf = ClassFile.of();
         ClassDesc probe = ClassDesc.of("GameLoadingProbe");
+        boolean[] dropDup = {false};
         return cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethods(
             MethodTransform.transformingCode((cb, ce) -> {
+                // `new X; dup; invokespecial <init>` of a faked X becomes one call to its stand-in
+                if (ce instanceof NewObjectInstruction n && FAKE_NEW.containsKey(n.className().asInternalName())) {
+                    dropDup[0] = true;
+                    return;
+                }
+                if (dropDup[0] && ce instanceof StackInstruction s && s.opcode() == Opcode.DUP) {
+                    dropDup[0] = false;
+                    return;
+                }
+                if (ce instanceof InvokeInstruction ii && ii.name().stringValue().equals("<init>")
+                        && FAKE_NEW.containsKey(ii.owner().asInternalName())) {
+                    cb.invokestatic(probe, FAKE_NEW.get(ii.owner().asInternalName()), MethodTypeDesc.of(ii.owner().asSymbol()));
+                    return;
+                }
                 if (ce instanceof InvokeInstruction ii && !ii.name().stringValue().equals("<init>")) {
                     String to = REDIRECT.get(ii.owner().asInternalName() + "." + ii.name().stringValue());
                     if (to != null) {
@@ -387,6 +470,10 @@ public class GameLoadingProbe {
                         return;
                     }
                     if (fi.opcode() == Opcode.GETFIELD && SKIPPED_FIELDS.contains(key)) return;
+                    if (fi.opcode() == Opcode.PUTSTATIC && NULL_STATICS.contains(key)) {
+                        cb.pop();
+                        return;
+                    }
                     String to = STATICS.get(key);
                     if (to != null) {
                         cb.fieldAccess(fi.opcode(), probe, to, fi.typeSymbol());
@@ -490,6 +577,9 @@ public class GameLoadingProbe {
         multiplier = 1.6F;
         timeDelta = 0.5F;
         rand = new ArrayList<>();
+        savedWorldVersion = 249;
+        stall = 0;
+        zombie.core.PerformanceSettings.fboRenderChunk = false;
         Files.deleteIfExists(dir.resolve("save").resolve("map_ver.bin"));
     }
 
@@ -549,6 +639,15 @@ public class GameLoadingProbe {
                 case "timeDelta" -> timeDelta = Float.parseFloat(w[1]);
                 case "rand" -> { for (String n : w[1].split(",")) rand.add(Integer.parseInt(n)); }
                 case "render" -> state.render();
+                case "savedWorldVersion" -> savedWorldVersion = Integer.parseInt(w[1]);
+                case "fbo" -> zombie.core.PerformanceSettings.fboRenderChunk = Boolean.parseBoolean(w[1]);
+                case "stall" -> stall = Integer.parseInt(w[1]);
+                case "run" -> {
+                    ((Thread) get("loader")).run();
+                    Path mode = dir.resolve("mode");
+                    log("mode dir " + Files.isDirectory(mode));
+                    Files.deleteIfExists(mode);
+                }
                 case "enter" -> state.enter();
                 case "update" -> log("action " + state.update());
                 case "exit" -> state.exit();

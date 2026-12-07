@@ -4,9 +4,12 @@
 //! state's own fields is the host's `GameLoadingHost`. Java's statics (the state's and ScreenFader's) are fields here.
 //! `render` draws the intro (a new game) or the walking figure and the quick tips (a saved one) through the same host.
 //!
-//! Not ported: the loading thread (`GameLoadingState$1`; the host's `start_loader`), IngameState
-//! (`redirect_state` answers which state to make), the two asset locks' `notifyAll` (the thread's side) and the Lua
-//! thread's `debugOwnerThread` writes (the port has no debug owner).
+//! `run_loader` is the loading thread's `run` (`GameLoadingState$1`): its two asset waits are the host's
+//! `wait_asset_lock`, which must let `update` run, on another thread or by calling it.
+//!
+//! Not ported: what the thread calls (the host's), IngameState (`redirect_state` answers which state to make), the two
+//! asset locks' monitors and InterruptedException, and the Lua thread's `debugOwnerThread` writes (the port has no
+//! debug owner).
 use std::path::{Path, PathBuf};
 
 use crate::zombie::game_states::game_state_machine::StateAction;
@@ -180,7 +183,7 @@ pub trait GameLoadingHost: Frame {
     fn sleep(&mut self, millis: i64);
     /// System.exit (the real one does not return)
     fn system_exit(&mut self, code: i32);
-    /// Starts the GameLoadingThread (`loader = new Thread(..); loader.start()`)
+    /// Starts the GameLoadingThread (`loader = new Thread(..); loader.start()`), which runs `run_loader`
     fn start_loader(&mut self);
     /// `loader = null`
     fn clear_loader(&mut self);
@@ -280,6 +283,62 @@ pub trait GameLoadingHost: Frame {
     fn controller_button_style(&self) -> i32;
     /// ActiveMods.renderUI()
     fn active_mods_render_ui(&mut self);
+
+    // the loading thread; an Err is what the Java call throws
+    /// `assetLock<lock>.wait()`: returns after `update` has had a chance to clear the state's flag
+    fn wait_asset_lock(&mut self, state: &mut GameLoadingState, lock: i32);
+    /// ZomboidFileSystem.getGameModeCacheDir()
+    fn game_mode_cache_dir(&self) -> String;
+    /// BaseVehicle.LoadAllVehicleTextures()
+    fn load_all_vehicle_textures(&mut self) -> Result<(), String>;
+    /// GameClient.instance.GameLoadingRequestData()
+    fn game_loading_request_data(&mut self) -> Result<(), String>;
+    /// `TutorialManager.instance = new TutorialManager()`
+    fn new_tutorial_manager(&mut self) -> Result<(), String>;
+    /// GameTime.setInstance(new GameTime())
+    fn new_game_time(&mut self) -> Result<(), String>;
+    /// ClimateManager.setInstance(new ClimateManager())
+    fn new_climate_manager(&mut self) -> Result<(), String>;
+    /// IsoWorld.instance.getSpawnRegion()
+    fn spawn_region(&mut self) -> String;
+    /// `IsoWorld.instance = new IsoWorld(); IsoWorld.instance.setSpawnRegion(region)`
+    fn new_iso_world(&mut self, spawn_region: &str) -> Result<(), String>;
+    /// DebugOptions.testThreadCrash(0)
+    fn test_thread_crash(&mut self) -> Result<(), String>;
+    /// IsoWorld.instance.init()
+    fn iso_world_init(&mut self) -> Result<(), String>;
+    /// DebugType.General.println
+    fn debug_general(&mut self, message: &str);
+    /// SGlobalObjects.initSystems()
+    fn server_global_objects_init(&mut self) -> Result<(), String>;
+    /// CGlobalObjects.initSystems()
+    fn client_global_objects_init(&mut self) -> Result<(), String>;
+    /// IsoObjectPicker.Instance.Init()
+    fn object_picker_init(&mut self) -> Result<(), String>;
+    /// `TutorialManager.instance.init(); TutorialManager.instance.CreateQuests()`
+    fn tutorial_init(&mut self) -> Result<(), String>;
+    /// IsoWorld.savedWorldVersion
+    fn saved_world_version(&self) -> i32;
+    /// GameWindow.save(true)
+    fn save_game(&mut self) -> Result<(), String>;
+    /// ChatUtility.InitAllowedChatIcons()
+    fn init_allowed_chat_icons(&mut self) -> Result<(), String>;
+    /// ChatManager.getInstance().init(true, IsoPlayer.getInstance())
+    fn chat_manager_init(&mut self) -> Result<(), String>;
+    /// Bullet.startLoadingPhysicsMeshes()
+    fn start_loading_physics_meshes(&mut self) -> Result<(), String>;
+    /// Texture.getSharedTexture(path) or (path, flags)
+    fn load_texture(&mut self, path: &str, flags: Option<i32>) -> Result<(), String>;
+    /// PerformanceSettings.fboRenderChunk
+    fn fbo_render_chunk(&self) -> bool;
+    /// FBORenderChunkManager.instance.gameLoaded()
+    fn fbo_game_loaded(&mut self) -> Result<(), String>;
+    /// Bullet.initPhysicsMeshes()
+    fn init_physics_meshes(&mut self) -> Result<(), String>;
+    /// RBTableStoryBase.initStories()
+    fn init_table_stories(&mut self) -> Result<(), String>;
+    /// IsoPlayer.visitAllPlayers(ECSEntity::onGameLoadingStateEnter)
+    fn visit_players_on_game_loading(&mut self) -> Result<(), String>;
 
     // mods and sandbox
     /// ActiveMods.getById("currentGame").checkMissingMods()
@@ -944,5 +1003,100 @@ impl GameLoadingState {
             height,
         ];
         h.render_animated_texture(path, rect, alpha);
+    }
+
+    /// zombie.gameStates.GameLoadingState$1.run: the GameLoadingThread
+    pub fn run_loader(&mut self, h: &mut impl GameLoadingHost) {
+        if let Err(e) = self.run_loader_inner(h) {
+            self.unexpected_error = true;
+            h.log_exception(&e);
+        }
+        h.set_ui_suspend(false);
+    }
+
+    /// zombie.gameStates.GameLoadingState$1.runInner
+    fn run_loader_inner(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
+        self.wait_for_asset_loading_to_finish1 = true;
+        while self.wait_for_asset_loading_to_finish1 {
+            h.wait_asset_lock(self, 1);
+        }
+        // File.mkdir: false when it is there already or cannot be made, and nothing reads it
+        let _ = std::fs::create_dir(format!(
+            "{}{}",
+            h.game_mode_cache_dir(),
+            std::path::MAIN_SEPARATOR
+        ));
+        h.load_all_vehicle_textures()?;
+        if h.client() {
+            h.game_loading_request_data()?;
+        }
+        h.new_tutorial_manager()?;
+        h.new_game_time()?;
+        h.new_climate_manager()?;
+        let spawn_region = h.spawn_region();
+        h.new_iso_world(&spawn_region)?;
+        h.test_thread_crash()?;
+        h.iso_world_init()?;
+        if h.server_disconnected() {
+            self.done = true;
+            return Ok(());
+        }
+        if self.player_wrong_ip || self.world_version_error {
+            return Ok(());
+        }
+        h.debug_general("triggerEvent OnGameTimeLoaded");
+        h.trigger_event("OnGameTimeLoaded");
+        h.debug_general("GlobalObjects.initSystems() start");
+        h.server_global_objects_init()?;
+        h.client_global_objects_init()?;
+        h.debug_general("GlobalObjects.initSystems() end");
+        h.object_picker_init()?;
+        h.tutorial_init()?;
+        // the original also asks whether map_t.bin exists, and does nothing with it
+        if !h.server() {
+            let new_game = !h.file_in_current_save("map_ver.bin").exists();
+            if new_game || h.saved_world_version() != 249 {
+                if !new_game {
+                    self.game_loading_string = "Saving converted world.".into();
+                }
+                h.debug_general("GameWindow.save() start");
+                match h.save_game() {
+                    Ok(()) => h.debug_general("GameWindow.save() end"),
+                    Err(e) => h.log_exception(&e),
+                }
+            }
+        }
+        h.init_allowed_chat_icons()?;
+        h.chat_manager_init()?;
+        h.start_loading_physics_meshes()?;
+        h.load_texture("media/textures/NewShadow.png", None)?;
+        for path in [
+            "media/wallcutaways.png",
+            "media/windowframe_cutaways.png",
+            "media/windowframe_cutaways_2.png",
+            "media/windowframe_cutaways_3.png",
+        ] {
+            h.load_texture(path, Some(3))?;
+        }
+        h.debug_general("bWaitForAssetLoadingToFinish2 start");
+        self.wait_for_asset_loading_to_finish2 = true;
+        while self.wait_for_asset_loading_to_finish2 {
+            h.wait_asset_lock(self, 2);
+        }
+        h.debug_general("bWaitForAssetLoadingToFinish2 end");
+        if h.fbo_render_chunk() {
+            h.debug_general("FBORenderChunkManager.gameLoaded() start");
+            h.fbo_game_loaded()?;
+            h.debug_general("FBORenderChunkManager.gameLoaded() end");
+        }
+        h.debug_general("Bullet.initPhysicsMeshes() start");
+        h.init_physics_meshes()?;
+        h.debug_general("Bullet.initPhysicsMeshes() end");
+        h.init_table_stories()?;
+        h.visit_players_on_game_loading()?;
+        self.player_created = true;
+        self.game_loading_string.clear();
+        self.send_done(h);
+        Ok(())
     }
 }

@@ -293,3 +293,161 @@ set gameLoadingString queue
 render
 flag steam true
 render
+
+# the loading thread's run: a new game saves; both asset waits held for a while; then the click
+reset
+enter
+flag clothing true
+stall 2
+run
+reset
+enter
+debug true
+flag fsWork true
+stall 3
+fbo true
+clock 4200
+run
+update
+# a saved world of this version does not save; an older one saves under its message
+reset
+mapver
+enter
+run
+reset
+mapver
+savedWorldVersion 244
+enter
+run
+reset
+mapver
+savedWorldVersion 244
+enter
+fail chat
+run
+# a server does not save; a lost server, a wrong IP and a wrong world version stop after IsoWorld.init
+reset
+enter
+server true
+run
+reset
+enter
+serverDisconnected true
+run
+reset
+enter
+set playerWrongIP true
+run
+reset
+enter
+set worldVersionError true
+run
+# a client asks for the data first and reports its queue place done
+reset
+client true
+connected true
+enter
+clock 900
+run
+reset
+enter
+fbo true
+fail vehicles
+run
+reset
+client true
+connected true
+enter
+fbo true
+fail request
+run
+reset
+enter
+fbo true
+fail tutorial
+run
+reset
+enter
+fbo true
+fail gametime
+run
+reset
+enter
+fbo true
+fail climate
+run
+reset
+enter
+fbo true
+fail newworld
+run
+reset
+enter
+fbo true
+fail crash
+run
+reset
+enter
+fbo true
+fail world
+run
+reset
+enter
+fbo true
+fail sobjects
+run
+reset
+enter
+fbo true
+fail cobjects
+run
+reset
+enter
+fbo true
+fail picker
+run
+reset
+enter
+fbo true
+fail tutorialinit
+run
+reset
+enter
+fbo true
+fail save
+run
+reset
+enter
+fbo true
+fail icons
+run
+reset
+enter
+fbo true
+fail meshes
+run
+reset
+enter
+fbo true
+fail texture
+run
+reset
+enter
+fbo true
+fail fbo
+run
+reset
+enter
+fbo true
+fail physics
+run
+reset
+enter
+fbo true
+fail stories
+run
+reset
+enter
+fbo true
+fail players
+run

@@ -150,28 +150,28 @@ by a stand-in, so what is compared is the fields and the order of the calls, not
 LoadingQueueUI, `ActiveMods.renderUI`; `redirectState` answers which state to make (its GameLoadingState is below).
 `MenuSession` does not run this state: nothing in the port makes it yet.
 
-## GameLoadingState, without the loading thread (2026-12-07, Linux)
+## GameLoadingState and its loading thread's control flow (2026-12-07, Linux)
 
 `zombie::game_states::game_loading_state` ports enter, update, redirectState, exit, SendDone, Done, render, doQuickTips,
-getNewQuickTip, loadQuickTipList and renderProgressIndicator. `sh tools/oracle.sh gameloading` -> `OK   gameloading: 2225
-lines identical`: the ORIGINAL class and ScreenFader over tests/gameloading_cases.txt (a new game, a saved one, last
+getNewQuickTip, loadQuickTipList, renderProgressIndicator and the loading thread's run and runInner (`run_loader`).
+`sh tools/oracle.sh gameloading` -> `OK   gameloading: 4033 lines identical`: the ORIGINAL class and ScreenFader over tests/gameloading_cases.txt (a new game, a saved one, last
 stand, tutorial, server, Multiplayer, noSave, a missing save directory, an empty save name, each failing call of enter,
 a client getting its id, the safehouse push, the asleep player, the error screens, the conversion lines, the three intro
-texts, click to skip with mouse and joypad, quick tips with scripted Rand draws, the walking figure), one screen size
+texts, click to skip with mouse and joypad, quick tips with scripted Rand draws, the walking figure; the thread: both
+asset waits, when it saves, a server, the three early stops, a client, a throw from each of 20 calls), one screen size
 (1280x720) and stand-in font heights and texture sizes. Every call out of the two classes is redirected to the probe, so
 what is compared is the fields, the statics, latestSave.ini and the order and arguments of the calls, not their effect.
 
 - Everything outside the state is the `GameLoadingHost` trait, which has no implementation but `pz-dump`'s: nothing in
   the port makes this state yet (`MenuSession` does not run it).
-- NOT PORTED: the loading thread (`GameLoadingState$1`), IngameState, the two asset locks' notifyAll, the Lua thread's
-  `debugOwnerThread`.
+- The thread ran on the probe's own thread (`Thread.run`), with `Object.wait` answered by `update`: no concurrency was
+  compared. `run_loader` blocks in the host's `wait_asset_lock`; how the port schedules it is not decided.
+- NOT PORTED: IngameState, the asset locks' monitors and InterruptedException, the Lua thread's `debugOwnerThread`.
 - UNKNOWN for the wiring: `Translator.getUI().keySet()` order (a Java HashMap's, which decides the tip a Rand draw
   picks; the host must give the keys in that order), and the pixels of the loading screen.
-- The thread, what can be proven (not done): its own control flow (the two waits, the serverDisconnected,
-  playerWrongIP and worldVersionError branches, when it saves, the order of its 28 calls, unexpectedError on a throw) by
-  the same redirection, running the original `run` on the probe's thread with `Object.wait` answered by `update`. Its
-  effects are the callees': `IsoWorld.init` (not runnable on the server, so no `server_case` covers it whole),
-  `GameWindow.save`, ChatManager, Bullet's physics meshes, global object systems: UNKNOWN here.
+- UNKNOWN: the effects of what the thread calls (`IsoWorld.init`, `GameWindow.save`, ChatManager, Bullet's physics
+  meshes, the global object systems): all behind the host. `IsoWorld.init` does not run on the server, so no
+  `server_case` covers it whole.
 
 ## The menu in a window, with the mouse (2026-11-25)
 

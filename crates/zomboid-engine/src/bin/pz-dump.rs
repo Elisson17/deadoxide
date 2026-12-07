@@ -18162,6 +18162,9 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         rand: Vec<i32>,
         kick_reason: Option<String>,
         converting_version: i32,
+        saved_world_version: i32,
+        fbo: bool,
+        stall: i32,
     }
     impl Host {
         fn emit(&self, line: &str) {
@@ -18172,6 +18175,10 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         }
         fn is(&self, flag: &str) -> bool {
             self.flags.contains(flag)
+        }
+        fn call(&self, line: &str, what: &str) -> Result<(), String> {
+            self.emit(line);
+            self.maybe_fail(what)
         }
         fn maybe_fail(&self, what: &str) -> Result<(), String> {
             if self.fail == what {
@@ -18650,6 +18657,101 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         fn active_mods_render_ui(&mut self) {
             self.emit("ActiveMods.renderUI");
         }
+        fn wait_asset_lock(&mut self, state: &mut GameLoadingState, lock: i32) {
+            self.emit(&format!("wait Asset Lock {lock}"));
+            let action = state.update(self);
+            self.emit(&format!("action {}", action.name()));
+            self.stall -= 1;
+            if self.stall <= 0 {
+                for flag in ["clothing", "animations", "fsWork"] {
+                    self.flags.remove(flag);
+                }
+            }
+        }
+        fn game_mode_cache_dir(&self) -> String {
+            self.path(&["mode"]).to_string_lossy().into_owned()
+        }
+        fn load_all_vehicle_textures(&mut self) -> Result<(), String> {
+            self.call("LoadAllVehicleTextures", "vehicles")
+        }
+        fn game_loading_request_data(&mut self) -> Result<(), String> {
+            self.call("GameLoadingRequestData", "request")
+        }
+        fn new_tutorial_manager(&mut self) -> Result<(), String> {
+            self.call("new TutorialManager", "tutorial")
+        }
+        fn new_game_time(&mut self) -> Result<(), String> {
+            self.call("new GameTime", "gametime")
+        }
+        fn new_climate_manager(&mut self) -> Result<(), String> {
+            self.call("new ClimateManager", "climate")
+        }
+        fn spawn_region(&mut self) -> String {
+            self.emit("getSpawnRegion");
+            "region".into()
+        }
+        fn new_iso_world(&mut self, spawn_region: &str) -> Result<(), String> {
+            self.call("new IsoWorld", "newworld")?;
+            self.emit(&format!("setSpawnRegion {spawn_region}"));
+            Ok(())
+        }
+        fn test_thread_crash(&mut self) -> Result<(), String> {
+            self.call("testThreadCrash 0", "crash")
+        }
+        fn iso_world_init(&mut self) -> Result<(), String> {
+            self.call("IsoWorld.init", "world")
+        }
+        fn debug_general(&mut self, message: &str) {
+            self.emit(&format!("general {message}"));
+        }
+        fn server_global_objects_init(&mut self) -> Result<(), String> {
+            self.call("SGlobalObjects.initSystems", "sobjects")
+        }
+        fn client_global_objects_init(&mut self) -> Result<(), String> {
+            self.call("CGlobalObjects.initSystems", "cobjects")
+        }
+        fn object_picker_init(&mut self) -> Result<(), String> {
+            self.call("IsoObjectPicker.Init", "picker")
+        }
+        fn tutorial_init(&mut self) -> Result<(), String> {
+            self.call("TutorialManager.init", "tutorialinit")?;
+            self.emit("CreateQuests");
+            Ok(())
+        }
+        fn saved_world_version(&self) -> i32 {
+            self.saved_world_version
+        }
+        fn save_game(&mut self) -> Result<(), String> {
+            self.call("save true", "save")
+        }
+        fn init_allowed_chat_icons(&mut self) -> Result<(), String> {
+            self.call("InitAllowedChatIcons", "icons")
+        }
+        fn chat_manager_init(&mut self) -> Result<(), String> {
+            self.call("chat.init true", "chat")
+        }
+        fn start_loading_physics_meshes(&mut self) -> Result<(), String> {
+            self.call("startLoadingPhysicsMeshes", "meshes")
+        }
+        fn load_texture(&mut self, path: &str, flags: Option<i32>) -> Result<(), String> {
+            let flags = flags.map(|f| format!(" {f}")).unwrap_or_default();
+            self.call(&format!("getSharedTexture {path}{flags}"), "texture")
+        }
+        fn fbo_render_chunk(&self) -> bool {
+            self.fbo
+        }
+        fn fbo_game_loaded(&mut self) -> Result<(), String> {
+            self.call("fbo.gameLoaded", "fbo")
+        }
+        fn init_physics_meshes(&mut self) -> Result<(), String> {
+            self.call("initPhysicsMeshes", "physics")
+        }
+        fn init_table_stories(&mut self) -> Result<(), String> {
+            self.call("initStories", "stories")
+        }
+        fn visit_players_on_game_loading(&mut self) -> Result<(), String> {
+            self.call("visitAllPlayers", "players")
+        }
         fn check_missing_mods(&mut self) {
             Host::emit(self, "checkMissingMods");
         }
@@ -18684,6 +18786,7 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         asleep: -1,
         multiplier: 1.6,
         time_delta: 0.5,
+        saved_world_version: 249,
         ..Default::default()
     };
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
@@ -18746,6 +18849,15 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
                 }
             }
             "render" => s.render(&mut h)?,
+            "savedWorldVersion" => h.saved_world_version = num(1)?,
+            "fbo" => h.fbo = on,
+            "stall" => h.stall = num(1)?,
+            "run" => {
+                s.run_loader(&mut h);
+                let mode = dir.join("mode");
+                Host::emit(&h, &format!("mode dir {}", mode.is_dir()));
+                let _ = std::fs::remove_dir(mode);
+            }
             "set" => {
                 let text = w.get(2).copied().unwrap_or("");
                 let v = text == "true";
