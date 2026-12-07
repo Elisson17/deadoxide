@@ -162,10 +162,10 @@ asset waits, when it saves, a server, the three early stops, a client, a throw f
 (1280x720) and stand-in font heights and texture sizes. Every call out of the two classes is redirected to the probe, so
 what is compared is the fields, the statics, latestSave.ini and the order and arguments of the calls, not their effect.
 
-- Everything outside the state is the `GameLoadingHost` trait, which has no implementation but `pz-dump`'s: nothing in
-  the port makes this state yet (`MenuSession` does not run it).
+- Everything outside the state is the `GameLoadingHost` trait. Besides `pz-dump`'s, `MenuSession` implements it with
+  the world load stubbed (corrected 2026-12-07; see "The loading screen in the window client").
 - The thread ran on the probe's own thread (`Thread.run`), with `Object.wait` answered by `update`: no concurrency was
-  compared. `run_loader` blocks in the host's `wait_asset_lock`; how the port schedules it is not decided.
+  compared. `run_loader` blocks in the host's `wait_asset_lock`; `MenuSession` runs it on the game's thread.
 - NOT PORTED: making the IngameState (its port is below), the asset locks' monitors and InterruptedException, the Lua thread's `debugOwnerThread`.
 - UNKNOWN for the wiring: `Translator.getUI().keySet()` order (a Java HashMap's, which decides the tip a Rand draw
   picks; the host must give the keys in that order), and the pixels of the loading screen.

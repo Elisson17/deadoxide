@@ -1005,7 +1005,7 @@ impl GameLoadingState {
         h.render_animated_texture(path, rect, alpha);
     }
 
-    /// zombie.gameStates.GameLoadingState.enter's GameLoadingThread: the anonymous Runnable's run (`GameLoadingState$1`)
+    /// zombie.gameStates.GameLoadingState.run: the GameLoadingThread's anonymous Runnable, made in enter (`GameLoadingState$1`)
     pub fn run_loader(&mut self, h: &mut impl GameLoadingHost) {
         if let Err(e) = self.run_loader_inner(h) {
             self.unexpected_error = true;
@@ -1014,7 +1014,7 @@ impl GameLoadingState {
         h.set_ui_suspend(false);
     }
 
-    /// zombie.gameStates.GameLoadingState.enter's GameLoadingThread: its runInner
+    /// zombie.gameStates.GameLoadingState.runInner: that Runnable's
     fn run_loader_inner(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
         self.wait_for_asset_loading_to_finish1 = true;
         while self.wait_for_asset_loading_to_finish1 {
