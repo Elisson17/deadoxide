@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 654 of 3432 classes touched, 2536 of 46318 method names cited (5.5%), 965313 decompiled lines.**
+**Total: 655 of 3432 classes touched, 2542 of 46318 method names cited (5.5%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -26,7 +26,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ai | 99 | 26 | 875 | 54 (6.2%) | 14312 |
 | zombie.erosion | 23 | 22 | 216 | 95 (44.0%) | 13296 |
 | se | 70 | 21 | 692 | 210 (30.3%) | 11221 |
-| zombie.gameStates | 19 | 8 | 429 | 60 (14.0%) | 9502 |
+| zombie.gameStates | 19 | 9 | 429 | 66 (15.4%) | 9502 |
 | zombie.debug | 67 | 4 | 473 | 6 (1.3%) | 9106 |
 | zombie.util | 70 | 10 | 520 | 28 (5.4%) | 8496 |
 | fmod | 102 | 3 | 652 | 0 (0.0%) | 7709 |
@@ -404,6 +404,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.gameStates.GameState | 7 / 7 | crates/zomboid-engine/src/zombie/game_states/game_state_machine.rs |
 | zombie.gameStates.GameStateMachine | 3 / 3 | crates/zomboid-engine/src/zombie/game_states/game_state_machine.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.gameStates.IngameState | 1 / 39 | crates/zomboid-engine/src/native/population_bridge.rs |
+| zombie.gameStates.LoadingQueueState | 6 / 6 | crates/zomboid-engine/src/zombie/game_states/loading_queue_state.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.gameStates.MainScreenState | 24 / 24 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs, crates/zomboid-engine/src/zombie/lua/client_boot.rs, crates/zomboid-engine/src/zombie/lua/exposed_game_time.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.gameStates.TISLogoState | 8 / 8 | crates/zomboid-engine/src/zombie/game_states/tis_logo_state.rs, crates/zomboid-engine/src/zombie/lua/client_boot.rs |
 | zombie.gameStates.TermsOfServiceState | 5 / 5 | crates/zomboid-engine/src/zombie/game_states/terms_of_service_state.rs, crates/zomboid-engine/src/zombie/lua/exposed_boot.rs |

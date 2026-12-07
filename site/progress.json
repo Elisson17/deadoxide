@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 654,
+    "classesTouched": 655,
     "classes": 3432,
-    "methodsCited": 2533,
+    "methodsCited": 2542,
     "methods": 46318,
-    "methodPercent": 5.47,
+    "methodPercent": 5.49,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -71,6 +71,7 @@
       "items.linux",
       "javachars.linux",
       "javachars.windows",
+      "loadingqueue.linux",
       "loot.linux",
       "los.linux",
       "los.windows",

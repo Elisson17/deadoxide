@@ -113,9 +113,42 @@ TermsOfServiceState inside it, its LuaEventManager.triggerEvent, UIManager.clear
 redirected to the probe (so what is compared is the order of those calls, not their effect).
 Not ported: Core.StartFrame, EndFrame, StartFrameUI and EndFrameUI themselves (GL passes, the offscreen UI buffer,
 imgui, blinkAlpha): `MenuSession` answers StartFrameUI with true and draws UIManager.render alone. MainScreenState in
-`MenuSession` still runs only part of its enter and update (see above and the notes below).
+`MenuSession` runs its whole enter, update and exit (next section).
 Seen in the port only (headless `--menu --shot`, empty cache dir, 1280x720): the terms panel, and after `--click 609 506`
 the main menu, with the `STATE: exit` lines for the TISLogoState and the TermsOfServiceState on stdout.
+
+## MainScreenState in MenuSession, TISLogoState closed, LoadingQueueState (2026-12-07, Linux)
+
+`MenuSession` now runs `zombie::game_states::main_screen_state`'s enter (video effects off under 8 GiB, the PZ_Logo
+ScreenElement), update (the click debounce, the elements) and exit (the 250 ms fade, then the video dropped), and its
+render reads Core's `optionDoVideoEffects`. The methods are `msstate`'s; the wiring is not compared with the original:
+`cargo test -p zomboid-engine --test menu_session` (port only) enters, updates once and forces the exit; headless
+`--menu --preview --shot --click 609 506 --frames 40` shows the main menu (`screenshots/port_menu_full_enter.png`).
+Left out, with the reason:
+- `GameClient.client = false`: the port has no GameClient.
+- Music (`setMusicState`, `stopMusic`, `setMusicVolume`): SoundManager is the DummySoundManager, whose methods do nothing.
+- The memory size is `/proc/meminfo`'s MemTotal; on Windows std has no call for it, so video effects are left as they are
+  (what the original does when the MXBean throws).
+- exit's passes are 33 ms apart on a counted clock (no wall clock in the core) and are not presented by the host, so the
+  fade is not seen. Nothing in the menu leaves MainScreenState yet (UNKNOWN until Lua's `forceNextState` is wired).
+- The "LOADED UP A TOTAL OF n TEXTURES" line (Texture.totalTextureID is not kept) and `ServerBrowser.Release` (no Steam).
+- update's `DebugFileWatcher.update`, `ZomboidFileSystem.update` and `Core.CheckDelayResetLua`: not ported (file watching,
+  mod changes and a delayed Lua reset).
+
+TISLogoState: `exit` ported (ledger 8/8). `sh tools/oracle.sh tislogo` -> `OK   tislogo: 2275 lines identical`: besides the
+update runs, the ORIGINAL constructor, enter, render, renderAttribution, centerOnScreen, setBounds and exit with the
+texture, Core, SpriteRenderer, IndieGL and TextManager calls redirected to the probe, 6 screen sizes with all logos
+ready and with one not ready and one missing: each quad's corners and colour, the FMOD line's position and alpha, every
+LogoElement's bounds, UIManager.suspend. Not covered: the pixels (scaling filter, the FMOD line's glyphs).
+
+LoadingQueueState (the server's login queue; single player passes straight through): all methods in
+`zombie::game_states::loading_queue_state`. `sh tools/oracle.sh loadingqueue` -> `OK   loadingqueue: 267 lines
+identical`: the ORIGINAL class over tests/loadingqueue_cases.txt (single player, queued and let in, Escape, the joypad's A
+held at enter, a request that throws, a lost connection), its calls redirected to the probe and LoadingQueueUI replaced
+by a stand-in, so what is compared is the fields and the order of the calls, not their effect. Not ported, behind the
+`LoadingQueueHost` trait with no client implementation yet: GameClient, its connection, ConnectionManager, the joypad,
+LoadingQueueUI, `ActiveMods.renderUI`; `redirectState` answers which state to make (GameLoadingState is not ported).
+`MenuSession` does not run this state: nothing in the port makes it yet.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
@@ -124,11 +157,11 @@ exit, update, render, renderAttribution, LogoElement) and `MenuSession` now runs
 (Core.debug off): the TISLogoState first (GameStateMachine's firstrun enter, `UIManager.suspend` while it is current:
 UIManager.update/render return at once), then the TermsOfServiceState, whose enter now fires OnGameStateEnter (before,
 the boot fired it), then the MainScreenState. Compared: `sh tools/oracle.sh tislogo` -> `OK   tislogo: 1492 lines
-identical` (JDK 27, `TISLogoProbe`: the original class allocated without its constructor, enter then update per frame
+identical` (2275 with the render since 2026-12-07, above) (JDK 27, `TISLogoProbe`: the original class allocated without its constructor, enter then update per frame
 over 8 runs: fpsMultiplier 1, 2.37, 0.5, a left click on frame 30 or 0, Space on 200, Escape on 5 at 2.37, Enter on
 120; stage, screenNumber, alpha, targetAlpha, logoDisplayTime as float bits, noRender). Covered: the state machine and
-its float arithmetic, GameTime.getMultiplier/getThirtyFPSMultiplier in the menu. Not compared with the original (port
-only, seen): the render, `screenshots/port_tis_logo.png` (`--shot ... --logo --frames 80`, the TIS logo at full alpha)
+its float arithmetic, GameTime.getMultiplier/getThirtyFPSMultiplier in the menu. Not compared with the original then (port
+only, seen; the draw calls are compared since 2026-12-07, the pixels are not): the render, `screenshots/port_tis_logo.png` (`--shot ... --logo --frames 80`, the TIS logo at full alpha)
 and `screenshots/port_tis_attribution.png` (`--logo --frames 260`); UNKNOWN until a capture of the real logos: positions,
 the bilinear scaling of the logos, the FMOD line's font. Not ported: Core.StartFrame/EndFrame/StartFrameUI/EndFrameUI
 around the draws, FPSTracking (fpsMultiplier stays 1 in the port's menu, so the logos last about 330 frames whatever the
@@ -151,7 +184,7 @@ MainScreenState.enter (only its OnMainMenuEnter), in the frame's states.update b
 panel. Checked: a fresh cache dir's first frame (`--shot screenshots/port_tos_states.png`) against
 `screenshots/game_tos_1280x720.png`: 386 pixels differ, all by 1 level, all inside the spiffo image (as `uidraw`); after
 `--click 609 506` (ACCEPT) the frame is the main menu's buttons, version, LEGAL and Report Bug on black
-(`screenshots/port_menu_after_accept.png`). Not ported: TISLogoState (the logos before the terms), the rest of
+(`screenshots/port_menu_after_accept.png`). Not ported then (ported since, see the sections above): TISLogoState (the logos before the terms), the rest of
 MainScreenState.enter/render (the PZ_Logo screen element, its alpha fade, the music state) and the menu's background
 (`getVideo`'s VideoTexture): the real menu (`screenshots/game_menu.png`, 1920x1050, Russian) shows both; no 1280x720
 capture of the real main menu yet (UNKNOWN: the button layout at that size). The launcher's Original mode was run on Linux
