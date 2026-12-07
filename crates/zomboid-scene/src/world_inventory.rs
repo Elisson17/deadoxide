@@ -38,7 +38,7 @@ pub struct NativeContainerEdit {
 
 /// Deliberately allowlist ordinary non-temperature storage types observed in
 /// media/newtiledefinitions.tiles.txt. Unknown/modded types and appliances,
-/// special racks, ground, corpses, vending etc. are excluded.
+/// special racks, ground, corpses, vending etc. are excluded for native export.
 fn ordinary_storage_type(name: &str) -> bool {
     matches!(name,
         "counter" | "shelves" | "overhead" | "desk" | "wardrobe"
@@ -46,6 +46,19 @@ fn ordinary_storage_type(name: &str) -> bool {
         | "crate" | "sidetable" | "toolcabinet" | "militarycrate"
         | "militarylocker" | "filingcabinet" | "dishescabinet"
         | "cardboardbox" | "smallbox" | "smallcrate")
+}
+
+/// Extended furniture/appliance storage types permitted only for read-only
+/// inspection (never used when `--native-export` is active).
+fn readonly_storage_type(name: &str) -> bool {
+    ordinary_storage_type(name)
+        || matches!(name,
+            "fridge" | "freezer" | "bin" | "stove" | "microwave"
+            | "clothingdryer" | "clothingwasher" | "barbecue" | "fireplace"
+            | "officedrawers" | "postbox" | "cashregister" | "displaycase"
+            | "icecream" | "mannequin" | "logs" | "vendingsnack"
+            | "vendingpop" | "vendingGt" | "shelvesmag" | "bookshelf"
+            | "garagestorage" | "all")
 }
 
 pub(crate) fn square_identity(square:&IsoGridSquare, sprites:&zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager)->Vec<(String,Option<i32>)>{
@@ -120,6 +133,79 @@ impl Scene {
                 && !["OnlyAcceptCategory", "AcceptItemFunction", "CustomTemperature"]
                     .iter().any(|name| p.has_str(alias, name))
         })
+    }
+
+    /// Exact `IsoGridSquare.canReachTo` reachability between two squares on the scene.
+    pub fn can_reach_square(&self, from: (i32, i32, i32), to: (i32, i32, i32)) -> bool {
+        let Some(state) = self.state.as_ref() else { return false; };
+        let (Some(a), Some(b)) = (
+            state.get_grid_square(from.0, from.1, from.2),
+            state.get_grid_square(to.0, to.1, to.2),
+        ) else {
+            return false;
+        };
+        a.can_reach_to(b, &state.world.sprites, state)
+    }
+
+    /// Discover explored saved containers on `square` and all reachable 3×3
+    /// neighbors (`IsoGridSquare.canReachTo`, Java `ISInventoryPage.refreshBackpacks`).
+    /// When `include_readonly_appliances` is true (non-export sessions), appliances
+    /// like `fridge`/`freezer`/`bin`/`stove` are also discovered for read-only display.
+    pub fn reachable_world_containers_with_keys(
+        &self,
+        square: (i32, i32, i32),
+        keys: &[i32],
+        include_readonly_appliances: bool,
+    ) -> Vec<SavedWorldContainer> {
+        const NEIGHBORS: [(i32, i32); 9] = [
+            (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
+            (-1, -1), (1, -1), (-1, 1), (1, 1),
+        ];
+        let Some(state) = self.state.as_ref() else { return Vec::new(); };
+        let mut out = Vec::new();
+        for (dx, dy) in NEIGHBORS {
+            let sq_pos = (square.0 + dx, square.1 + dy, square.2);
+            if !self.can_reach_square(square, sq_pos) {
+                continue;
+            }
+            if !include_readonly_appliances {
+                out.extend(self.explored_world_containers_with_keys(sq_pos, keys));
+                continue;
+            }
+            let Some(sq) = state.get_grid_square(sq_pos.0, sq_pos.1, sq_pos.2) else { continue; };
+            for (object_ordinal, object) in sq.objects.iter().enumerate() {
+                let Some(save) = object.save.as_deref() else { continue; };
+                let supported_parent = match &object.kind {
+                    ObjectKind::IsoObject | ObjectKind::IsoStove | ObjectKind::IsoBarbecue { .. } | ObjectKind::IsoFireplace => {
+                        save.key_id == -1
+                    }
+                    ObjectKind::IsoThumpable(t) => t.is_container && !t.is_door && !t.is_locked_to_character(keys),
+                    _ => false,
+                };
+                if !supported_parent {
+                    continue;
+                }
+                for (container_ordinal, c) in save.containers.iter().enumerate() {
+                    if !c.explored || c.raw.is_empty() || c.capacity < 0
+                        || !readonly_storage_type(&c.r#type)
+                    {
+                        continue;
+                    }
+                    out.push(SavedWorldContainer {
+                        key: WorldContainerKey {
+                            square: (sq.x, sq.y, sq.z),
+                            object_ordinal,
+                            container_ordinal,
+                        },
+                        type_name: c.r#type.clone(),
+                        capacity: c.capacity,
+                        raw: c.raw.clone(),
+                        square_identity: square_identity(sq, &state.world.sprites),
+                    });
+                }
+            }
+        }
+        out
     }
 }
 

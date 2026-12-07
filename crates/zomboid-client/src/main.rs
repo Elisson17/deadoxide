@@ -2504,6 +2504,7 @@ fn main() -> anyhow::Result<()> {
                     anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
                 }
                 player.configure_inventory(save_dir.as_deref(), inv_demo).map_err(anyhow::Error::msg)?;
+                player.inventory_ui.set_readonly_fallback(true);
                 if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
                     let db = a
                         .iter()
@@ -3670,6 +3671,7 @@ fn main() -> anyhow::Result<()> {
         println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
         let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
         player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
+        player.inventory_ui.set_readonly_fallback(native_export.is_none());
         if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
             let db=a.iter().position(|s|s=="--save").map(|j|std::path::PathBuf::from(&a[j+1]))
                 .filter(|p|p.is_file()).unwrap_or_else(||dir.join("players.db"));

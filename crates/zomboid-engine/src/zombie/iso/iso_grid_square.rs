@@ -1164,6 +1164,42 @@ impl IsoGridSquare {
             || (self.y > other.y && self.has_type(T::stairsTN))
     }
 
+    /// zombie.iso.IsoGridSquare.canReachTo(IsoGridSquare): exact reachability check
+    /// (Java `IsoGridSquare.java:939-961`) used by `ISInventoryPage.refreshBackpacks`
+    /// when discovering adjacent 3x3 loot containers.
+    pub fn can_reach_to<G: GetSquare>(&self, other: &IsoGridSquare, sm: &IsoSpriteManager, g: &G) -> bool {
+        if self.x == other.x && self.y == other.y && self.z == other.z {
+            return true;
+        }
+        if (other.x - self.x).abs() > 1
+            || (other.y - self.y).abs() > 1
+            || other.z != self.z
+            || self.is_window_blocked_to(other, g)
+            || self.is_edge_element_to(other, g, &|s, n| s.has_blocked_door(n))
+        {
+            return false;
+        }
+        if other.y < self.y && self.get_wall(sm, true).is_some() {
+            return false;
+        }
+        if self.y < other.y && other.get_wall(sm, true).is_some() {
+            return false;
+        }
+        if other.x < self.x && self.get_wall(sm, false).is_some() {
+            return false;
+        }
+        if self.x < other.x && other.get_wall(sm, false).is_some() {
+            return false;
+        }
+        if self.x > other.x && self.has_type(T::stairsTW) {
+            return false;
+        }
+        if self.y > other.y && self.has_type(T::stairsTN) {
+            return false;
+        }
+        !self.is_wall_to(other, g)
+    }
+
     /// zombie.iso.IsoGridSquare.getSpecialWall: the window, closed door or window frame standing on this square's
     /// north (`north`) or west edge. Player-built objects retain their original class flags.
     pub fn get_special_wall(&self, sm:&IsoSpriteManager,alias:&TilePropertyAliasMap,north: bool) -> Option<usize> {
@@ -1976,5 +2012,80 @@ mod saved_membership_tests {
         assert_eq!(sq.save.as_ref().unwrap().world_objects,vec![0,3]);
         sq.remove_object(0);
         assert_eq!(sq.save.as_ref().unwrap().world_objects,vec![2]);
+    }
+}
+
+#[cfg(test)]
+mod can_reach_to_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct Grid(HashMap<(i32, i32, i32), IsoGridSquare>);
+    impl GetSquare for Grid {
+        fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+            self.0.get(&(x, y, z))
+        }
+    }
+
+    fn grid() -> Grid {
+        let mut m = HashMap::new();
+        for z in 0..=1 {
+            for y in -2..=2 {
+                for x in -2..=2 {
+                    m.insert((x, y, z), IsoGridSquare::new(x, y, z));
+                }
+            }
+        }
+        Grid(m)
+    }
+
+    #[test]
+    fn can_reach_to_matches_java_rules() {
+        let sm = IsoSpriteManager::default();
+        let mut g = grid();
+        let c = g.get_grid_square(0, 0, 0).unwrap();
+        assert!(c.can_reach_to(c, &sm, &g));
+        assert!(c.can_reach_to(g.get_grid_square(1, 0, 0).unwrap(), &sm, &g));
+        assert!(c.can_reach_to(g.get_grid_square(1, 1, 0).unwrap(), &sm, &g));
+        assert!(!c.can_reach_to(g.get_grid_square(2, 0, 0).unwrap(), &sm, &g));
+        assert!(!c.can_reach_to(g.get_grid_square(0, 0, 1).unwrap(), &sm, &g));
+
+        // Wall on south neighbor's north edge blocks reaching (0, 1, 0)
+        g.0.get_mut(&(0, 1, 0)).unwrap().properties.set(F::collideN);
+        assert!(!g.get_grid_square(0, 0, 0).unwrap().can_reach_to(g.get_grid_square(0, 1, 0).unwrap(), &sm, &g));
+
+        // Closed door blocks; opening it allows reaching
+        let mut door = IsoObject::new(
+            ObjectKind::IsoDoor(super::super::iso_object::IsoDoor {
+                north: false,
+                open: false,
+                ..Default::default()
+            }),
+            None,
+        );
+        door.special = true;
+        g.0.get_mut(&(1, 0, 0)).unwrap().objects.push(door);
+        assert!(!g.get_grid_square(0, 0, 0).unwrap().can_reach_to(g.get_grid_square(1, 0, 0).unwrap(), &sm, &g));
+        if let ObjectKind::IsoDoor(d) = &mut g.0.get_mut(&(1, 0, 0)).unwrap().objects[0].kind {
+            d.open = true;
+        }
+        assert!(g.get_grid_square(0, 0, 0).unwrap().can_reach_to(g.get_grid_square(1, 0, 0).unwrap(), &sm, &g));
+
+        // Closed window blocks
+        let mut win = IsoObject::new(
+            ObjectKind::IsoWindow(super::super::iso_object::IsoWindow {
+                north: true,
+                open: false,
+                ..Default::default()
+            }),
+            None,
+        );
+        win.special = true;
+        g.0.get_mut(&(0, 0, 0)).unwrap().objects.push(win);
+        assert!(!g.get_grid_square(0, 0, 0).unwrap().can_reach_to(g.get_grid_square(0, -1, 0).unwrap(), &sm, &g));
+
+        // Stair top west blocks reaching west
+        g.0.get_mut(&(0, 0, 0)).unwrap().has_types |= 1u64 << T::stairsTW.index();
+        assert!(!g.get_grid_square(0, 0, 0).unwrap().can_reach_to(g.get_grid_square(-1, 0, 0).unwrap(), &sm, &g));
     }
 }
