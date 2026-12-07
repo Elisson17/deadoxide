@@ -10,13 +10,15 @@
 //! NOT PORTED (UNKNOWN, each carried as an `Err` or a labelled assumption): the deferred (root) movement of the
 //! animation tracks and so any walking (`doDeferredMovement`), `separate`, `ensureOnTile`, `RespondToSound` (assumed:
 //! no world sound exists), `ZombieGroupManager.update` (a lone zombie), the Lua event `OnZombieUpdate`, line of
-//! sight (`canSeeTarget` stays false: the squares' `couldSee` is never computed headless), vehicles, hits.
+//! sight (`canSeeTarget` is false: the squares' `couldSee` is never computed headless; a scenario can force it with
+//! `SinglePlayerWorld.could_see`), vehicles.
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::action::action_context::ActionContext;
 use super::iso_zombie::{IsoZombie, ZombieAnim, ZombieState, ZombieWorld, ANIM_EVENT_HANDLERS};
 use crate::java::{self, Random};
+use crate::zombie::ai::states::attack_state::Bite;
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::advancedanimation::advanced_animator::{AnimatorOwner, Env};
@@ -34,6 +36,7 @@ use crate::zombie::core::skinnedmodel::animation::animation_player::{
 use crate::zombie::core::skinnedmodel::animation::animation_track::AnimationTrack;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::game_sounds::GameSounds;
+use crate::zombie::iso::iso_directions::IsoDirections;
 use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::vector2::Vector2;
@@ -56,6 +59,93 @@ pub struct PlayerStandIn {
     pub health: f32,
     /// `isCriticalHit()`: the wielder's critical hit flag a melee hit reads (set before the hit)
     pub critical_hit: bool,
+    /// `isDead()`: set by the bite that kills the player (the tick's later reads see it)
+    pub dead: Rc<std::cell::Cell<bool>>,
+}
+
+/// Preserve the source order in the snapshot, plus O(1) membership.
+#[derive(Clone,Debug,Default)]
+pub struct LoadedChunks {
+    ordered:Rc<[(i32,i32)]>,
+    membership:Rc<std::collections::HashSet<(i32,i32)>>,
+}
+impl FromIterator<(i32,i32)> for LoadedChunks {
+    fn from_iter<T:IntoIterator<Item=(i32,i32)>>(iter:T)->Self{
+        let ordered:Rc<[(i32,i32)]>=iter.into_iter().collect();
+        let membership=Rc::new(ordered.iter().copied().collect());
+        Self{ordered,membership}
+    }
+}
+impl LoadedChunks{
+    pub fn iter(&self)->impl Iterator<Item=&(i32,i32)>{self.ordered.iter()}
+    pub fn contains(&self,p:&(i32,i32))->bool{self.membership.contains(p)}
+}
+/// Tick snapshot for exact local crowd counts. For small crowds the linear
+/// scan is cheaper; large crowds are indexed once, with the original distance
+/// predicate still applied to every candidate (including the actor itself).
+#[derive(Clone,Debug,Default)]
+pub struct CrowdPositions{
+    positions:Rc<[(f32,f32)]>,
+    buckets:Option<Rc<std::collections::HashMap<(i32,i32),Vec<usize>>>>,
+}
+impl FromIterator<(f32,f32)> for CrowdPositions{
+    fn from_iter<T:IntoIterator<Item=(f32,f32)>>(iter:T)->Self{
+        let positions:Rc<[(f32,f32)]>=iter.into_iter().collect();
+        let buckets=(positions.len()>=64).then(||{
+            let mut b=std::collections::HashMap::<_,Vec<usize>>::new();
+            for (i,&(x,y)) in positions.iter().enumerate(){
+                if x.is_finite()&&y.is_finite(){b.entry((x.floor() as i32,y.floor() as i32)).or_default().push(i);}
+            }
+            Rc::new(b)
+        });
+        Self{positions,buckets}
+    }
+}
+impl From<Vec<(f32,f32)>> for CrowdPositions{
+    fn from(value:Vec<(f32,f32)>)->Self{value.into_iter().collect()}
+}
+impl CrowdPositions{
+    pub fn count_near(&self,x:f32,y:f32)->i32{
+        let near=|(px,py):(f32,f32)|{
+            let (dx,dy)=(f64::from(px-x),f64::from(py-y));
+            ((dx*dx+dy*dy).sqrt() as f32)<1.5
+        };
+        if !x.is_finite()||!y.is_finite(){return 0;}
+        if let Some(b)=&self.buckets{
+            let (cx,cy)=(x.floor() as i32,y.floor() as i32);
+            let mut count=0;
+            for bx in cx.saturating_sub(2)..=cx.saturating_add(2){
+                for by in cy.saturating_sub(2)..=cy.saturating_add(2){
+                    if let Some(ids)=b.get(&(bx,by)){
+                        count+=ids.iter().filter(|&&i|near(self.positions[i])).count();
+                    }
+                }
+            }
+            count as i32
+        }else{self.positions.iter().copied().filter(|&p|near(p)).count() as i32}
+    }
+}
+#[cfg(test)]
+mod snapshot_perf_tests{
+    use super::*;
+    #[test]
+    fn chunk_membership_and_order_share_snapshots(){
+        let chunks:LoadedChunks=[(7,1),(-1,4),(2,3)].into_iter().collect();
+        let copy=chunks.clone();
+        assert!(Rc::ptr_eq(&chunks.ordered,&copy.ordered));
+        assert!(Rc::ptr_eq(&chunks.membership,&copy.membership));
+        assert_eq!(copy.iter().copied().collect::<Vec<_>>(),vec![(7,1),(-1,4),(2,3)]);
+        assert!(copy.contains(&(-1,4)));assert!(!copy.contains(&(0,4)));
+    }
+    #[test]
+    fn indexed_crowd_matches_exact_native_distance(){
+        let points:Vec<_>=(-12..12).flat_map(|x|(-12..12).map(move|y|(x as f32*0.31,y as f32*0.27))).chain([(0.,0.),(1.5,0.),(f32::NAN,0.)]).collect();
+        let crowd:CrowdPositions=points.iter().copied().collect();
+        let linear=CrowdPositions{positions:points.into(),buckets:None};
+        assert!(crowd.buckets.is_some());
+        assert!(Rc::ptr_eq(&crowd.positions,&crowd.clone().positions));
+        for x in -15..15{for y in -15..15{let (x,y)=(x as f32*0.19,y as f32*0.21);assert_eq!(crowd.count_near(x,y),linear.count_near(x,y));}}
+    }
 }
 
 /// The single-player world a zombie lives in: the one player, the chunks of its `IsoChunkMap` (chunk coordinates,
@@ -63,7 +153,18 @@ pub struct PlayerStandIn {
 #[derive(Clone, Debug)]
 pub struct SinglePlayerWorld {
     pub player: PlayerStandIn,
-    pub loaded_chunks: Vec<(i32, i32)>,
+    /// the corpses a zombie may eat
+    pub bodies: Rc<[super::iso_zombie_eat::EatableBody]>,
+    /// whether the player could see the squares (`isCouldSee`): the lighting a headless run never computes, so false
+    /// unless a scenario forces it
+    pub could_see: bool,
+    /// `Core.soundDisabled` (an eating zombie draws for its sound only with sound)
+    pub sound_disabled: bool,
+    /// the clothing items of the damage textures `DamageModelDefinitions` puts on a zombie, by script item name
+    pub damage_assets: Rc<std::collections::HashMap<String, super::iso_zombie_hit::DamageAsset>>,
+    /// `SandboxOptions.instance.clothingDegradation.getValue()` (1..4): the intensity draws of `addBlood`
+    pub clothing_degradation: i32,
+    pub loaded_chunks: LoadedChunks,
     pub alias: Rc<TilePropertyAliasMap>,
     /// the loaded tile sprites (`IsoObject.isBush` reads the sprite's tileset name and properties)
     pub sprites: Rc<IsoSpriteManager>,
@@ -72,6 +173,43 @@ pub struct SinglePlayerWorld {
     /// `GameSounds` after `ScriptManager.Load`: the sounds a `PlaySound` animation event picks a clip of (`None`: the
     /// sound scripts are not loaded and such an event is an `Err`)
     pub game_sounds: Option<Rc<GameSounds>>,
+    /// `SandboxOptions.instance.bloodLevel.getValue()` (1..5, default 3): the blood and giblets of a kill
+    pub blood_level: i32,
+    /// The corpses `IsoDeadBody(died)` made, in order (the original puts them on the square's static moving objects)
+    pub corpses: Rc<Vec<super::iso_zombie_kill::Corpse>>,
+    /// the thumped doors and windows, and the changes the squares are to take after the tick
+    pub thump: super::iso_zombie_thump::SharedThumpWorld,
+    /// `SandboxOptions.instance.lore.thumpNoChasing` and `triggerHouseAlarm`
+    pub thump_no_chasing: bool,
+    pub trigger_house_alarm: bool,
+    /// `SandboxOptions.instance.lore.zombiesFenceLunge` and `fenceThumpersRequired`
+    pub zombies_fence_lunge: bool,
+    pub fence_thumpers_required: i32,
+    /// every tile name `media/lua/server/Items/BentFences.lua` names (`None`: not read, every fence counts as bendable)
+    pub bent_fence_tiles: Option<Rc<std::collections::HashSet<String>>>,
+    /// the positions of the other zombies of the cell's zombie list that stand by (`getSurroundingThumpers` counts them)
+    pub crowd: CrowdPositions,
+    /// Extra attacking zombies for the headless combat probe.
+    pub attackers: Vec<(f32, f32)>,
+    /// the item scripts a broken door drops, each with its `modelIndex` list size (`None`: the item scripts are not
+    /// loaded and a door cannot break)
+    pub dropped_items: Option<Rc<super::iso_zombie_thump::DroppedItems>>,
+}
+
+impl SinglePlayerWorld {
+    /// Whether `BentFences` may know the object: its sprite's name is one `BentFences.lua` names (an object whose name
+    /// is not there is not a bendable fence).
+    pub(crate) fn is_bendable_name(&self, o: &crate::zombie::iso::iso_object::IsoObject) -> bool {
+        let Some(name) = o
+            .sprite
+            .and_then(|s| self.sprites.sprite(s).name.as_deref())
+        else {
+            return false;
+        };
+        self.bent_fence_tiles
+            .as_ref()
+            .is_none_or(|t| t.contains(name))
+    }
 }
 
 impl SinglePlayerWorld {
@@ -411,6 +549,14 @@ impl IsoZombie {
         )
     }
 
+    /// IsoGameCharacter.getAnimAngleRadians: the animation player's `angle` once `isReady()` and its bone transforms have
+    /// had their first frame, else `forwardDirection.getDirection()`. The headless player never gets that first frame
+    /// (`boneTransformsNeedFirstFrame` stays true: the corpse angle of five kills equals the forward direction's angle
+    /// while `getLookAngleRadians` reads the player's angle), so this is `getDirectionAngleRadians()`.
+    pub(crate) fn anim_angle_radians(&self) -> f32 {
+        self.direction_angle_radians()
+    }
+
     /// IsoGameCharacter.getLookAngleRadians: the animation player's `angle + twistAngle` once it exists (headless it is
     /// ready: measured), else `getDirectionAngleRadians()`.
     pub fn look_angle_radians(&self) -> f32 {
@@ -458,6 +604,61 @@ impl IsoZombie {
         }
     }
 
+    /// The `turndirection` callback of IsoZombie.registerVariableCallbacks: "left" or "right" toward the target (or
+    /// the point `WalkTowardState` walks to), "" when already facing it. `getPath2() != null` is never true here.
+    pub(crate) fn turn_direction(&self, rd: &SpRead) -> &'static str {
+        let v = if self.sp.target && self.sp.vector_to_target.get_length() != 0.0 {
+            self.sp.vector_to_target
+        } else if self.current_state == Some(ZombieState::WalkToward) {
+            let mut v = self.walk_toward_target_location(rd);
+            v.x -= self.character.moving.x;
+            v.y -= self.character.moving.y;
+            v
+        } else {
+            return "";
+        };
+        let target_dir = IsoDirections::from_angle_xy(v.x, v.y);
+        let forward = self.character.forward_iso_direction();
+        if forward == target_dir {
+            return "";
+        }
+        // CrawlingZombieTurnState.calculateDir(owner, targetDir): true turns left
+        let diff = target_dir.ordinal() as i32 - forward.ordinal() as i32;
+        let left = if diff > 0 { diff <= 4 } else { diff < -4 };
+        if left {
+            "left"
+        } else {
+            "right"
+        }
+    }
+
+    /// zombie.ai.states.CrawlingZombieTurnState.animEvent: TurnSome turns the forward direction part of the way (the
+    /// event's time in the clip), TurnComplete snaps to the next direction.
+    fn crawling_turn_anim_event(&mut self, event: &AnimEvent) -> Result<(), String> {
+        let name = event.event_name.as_deref().unwrap_or("");
+        let left = event
+            .parameter_value
+            .as_deref()
+            .is_some_and(|p| java::equals_ignore_case("left", p));
+        let forward = self.character.forward_iso_direction();
+        let end = if left {
+            forward.rot_left()
+        } else {
+            forward.rot_right()
+        };
+        if java::equals_ignore_case(name, "TurnSome") {
+            let a = forward.to_vector();
+            let b = end.to_vector();
+            let t = event.time_pc;
+            // PZMath.lerp(out, a, b, t)
+            self.character
+                .set_forward_direction(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)?;
+        } else if java::equals_ignore_case(name, "TurnComplete") {
+            self.character.set_forward_iso_direction(end)?;
+        }
+        Ok(())
+    }
+
     /// IsoZombie.getShouldAttack for a plain player on its feet (not in a vehicle, not a ghost, not on the floor) and a
     /// zombie that is not crawling, fake dead or reanimated.
     fn get_should_attack(&self, rd: &SpRead) -> bool {
@@ -465,13 +666,17 @@ impl IsoZombie {
             return false;
         }
         let p = &rd.world.player;
-        // `this.reanimate` false; `Math.abs(target.getZ() - getZ()) >= 0.2F`
+        if self.sp.reanimate {
+            return false;
+        }
+        // `Math.abs(target.getZ() - getZ()) >= 0.2F`
         if (p.z - self.character.moving.z).abs() >= 0.2f32 {
             return false;
         }
         if self.crawling {
-            rd.flag("battack of a crawling zombie");
-            return false;
+            // `!isUnderVehicle() && DistTo(target) < 1.3F`: IsoMovingObject.DistTo is the Manhattan distance
+            let m = &self.character.moving;
+            return (p.x - m.x).abs() + (p.y - m.y).abs() < 1.3f32;
         }
         let m = &self.character.moving;
         let current = Self::sp_square(rd.squares, m.x, m.y, m.z);
@@ -514,12 +719,20 @@ impl IsoZombie {
         if pz_math::fastfloor(m.z) != pz_math::fastfloor(p.z) {
             return false;
         }
-        // (no vehicle, no reanimated corpse, no ghost mode; `getThumpTarget() != null` is false, so the
-        // `isSomethingTo` clause cannot return)
+        // (no vehicle, no reanimated corpse, no ghost mode; a player is no bent fence object)
+        if self.sp.thump.target.get().is_some() {
+            let current = Self::sp_square(rd.squares, m.x, m.y, m.z);
+            let target_sq = Self::sp_square(rd.squares, p.x, p.y, p.z);
+            if let (Some(c), Some(t)) = (current, target_sq) {
+                if t.is_something_to(c, &Sq(rd.squares)) {
+                    return false;
+                }
+            }
+        }
         if self.side_of_staircase(rd) {
             return false;
         }
-        // `isCurrentState(ZombieTurnAlerted)`: not ported as a state, never current
+        if self.current_state==Some(ZombieState::TurnAlerted) && !self.is_facing_target(rd) {return false;}
         let len = self.sp.vector_to_target.get_length();
         if len > 3.5f32 {
             return false;
@@ -575,16 +788,32 @@ impl IsoZombie {
             "stateeventdelaytimer" => f(self.character.moving.state_event_delay_timer),
             "bonfloor" => b(self.on_floor),
             "bmoving" => b(self.sp.is_moving),
+            "bumptype" => s(&self.sp.bump.bump_type),
+            "bumped" => b(self.is_bumped()),
+            "bumpdone" => b(self.sp.bump.done),
+            "bumpfall" => b(self.sp.bump.fall),
+            "bumpfalltype" => s(&self.sp.bump.fall_type),
+            "bumpstaggered" => b(self.sp.bump.staggered),
             "bknockeddown" => b(self.sp.knocked_down),
             // IsoGameCharacter.hasHitReaction / getHitReaction, IsoZombie.isStaggerBack, getHitForce, getHitDir
             "hashitreaction" => b(!self.sp.hit_reaction.is_empty()),
             "hitreaction" => s(&self.sp.hit_reaction),
+            "hitheadtype" => Some(SlotValue::Float(self.sp.floor_hit_head as f32)),
             "bstaggerback" => b(self.sp.stagger_back),
+            "beatbodytarget" => {
+                // `isForceEatingAnimation()` is false; off a server the read updates the target
+                self.update_eat_body_target(rd);
+                b(self.sp.eat.get().target.is_some())
+            }
+            "eatspeed" => f(self.sp.eat.get().speed),
             "hitforce" => f(self.sp.hit_force),
             "hitdir.x" => f(self.sp.hit_dir.x),
             "hitdir.y" => f(self.sp.hit_dir.y),
+            "frombehind" => b(self.sp.hit_from_behind),
+            "issitting" => b(self.sp.sit_against_wall),
             "fallonfront" => b(self.sp.fall_on_front),
             "bbecomecrawler" => b(self.sp.become_crawler),
+            "breanimate" => b(self.sp.reanimate),
             "reanimatetimer" => f(self.sp.reanimate_timer),
             "usephysichitreaction" => b(self.sp.use_physic_hit_reaction),
             "bbeingsteppedon" => match self.is_being_stepped_on(rd) {
@@ -595,6 +824,9 @@ impl IsoZombie {
                 }
             },
             "bcrawling" => b(self.crawling),
+            "bthump" => b(self.get_thump(rd)),
+            // `crawlerType`: only fall damage, fake death, Lua and the world stories write it (none ported), so 0
+            "crawlertype" => Some(SlotValue::Int(0)),
             "bdead" => b(self.character.health <= 0.0),
             "alerted" => b(self.sp.alerted),
             "attackdiddamage" => b(self.sp.attack_did_damage),
@@ -647,7 +879,7 @@ impl IsoZombie {
                     // `usePhysicsHitReaction` option, no ragdoll controller (`getRagdollController()` null, 0 active
                     // simulations of 20), worn clothing allows it, `canCurrentStateRagdoll()` = `hasCurrentState()`
                     // (IStateFlagsSource.canRagdoll is true; only ClimbOverFenceState/ClimbThroughWindowState differ)
-                    "canragdoll" => b(self.current_state.is_some()),
+                    "canragdoll" => b(self.can_current_state_ragdoll()),
                     // `canRagdoll() && vehicleCollision`: no vehicle ever hits the zombie here
                     "useragdollvehiclecollision" => b(false),
                     // no ragdoll controller: not upright, not on the back
@@ -659,23 +891,7 @@ impl IsoZombie {
                     _ => f(5.0),
                 }
             }
-            "turndirection" => {
-                // `getPath2() != null` is never true here; a target at a distance turns by the `calculateDir` of
-                // CrawlingZombieTurnState unless it is already in the target's direction
-                if self.sp.target && self.sp.vector_to_target.get_length() != 0.0 {
-                    let v = self.sp.vector_to_target;
-                    let target_dir =
-                        crate::zombie::iso::iso_directions::IsoDirections::from_angle_xy(v.x, v.y);
-                    if self.character.forward_iso_direction() == target_dir {
-                        s("")
-                    } else {
-                        rd.flag("turndirection (CrawlingZombieTurnState.calculateDir)");
-                        None
-                    }
-                } else {
-                    s("")
-                }
-            }
+            "turndirection" => s(self.turn_direction(rd)),
             _ => None,
         }
     }
@@ -698,6 +914,8 @@ impl IsoZombie {
         let value = match ty {
             "Boolean" if text != "?" => SlotValue::Bool(text == "true"),
             "Float" => SlotValue::Float(java::parse_float(text).unwrap_or(0.0)),
+            // `hitHeadType`: the field `hitHeadWhileOnFloor`, set only by the player's melee targeting (never here)
+            "Int" if text != "?" => SlotValue::Int(text.parse().unwrap_or(0)),
             "String" if NULL_STRINGS.contains(&name) => SlotValue::String(None),
             "String" => SlotValue::String(Some(text.to_string())),
             _ => {
@@ -779,9 +997,14 @@ impl IsoZombie {
                 "bonfloor" => self.on_floor = v,
                 "bknockeddown" => self.sp.knocked_down = v,
                 "fallonfront" => self.sp.fall_on_front = v,
+                "frombehind" => self.sp.hit_from_behind = v,
                 "bbecomecrawler" => self.sp.become_crawler = v,
+                "breanimate" => self.sp.reanimate = v,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = v,
                 "attackdiddamage" => self.sp.attack_did_damage = v,
+                "bumpdone" => self.sp.bump.done = v,
+                "bumpfall" => self.sp.bump.fall = v,
+                "bumpstaggered" => self.sp.bump.staggered = v,
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!("setVariable({key}, {v}): the setter is not ported"))
                 }
@@ -802,12 +1025,17 @@ impl IsoZombie {
         if registered {
             match lower.as_str() {
                 "attackoutcome" => self.sp.attack_outcome = v.to_string(),
+                "bumptype" => self.set_bump_type(v),
+                "bumpfalltype" => self.sp.bump.fall_type = v.to_string(),
+                "bumpdone" => self.sp.bump.done = string_utils::try_parse_boolean(Some(v)),
+                "bumpfall" => self.sp.bump.fall = string_utils::try_parse_boolean(Some(v)),
                 "attackdiddamage" => {
                     self.sp.attack_did_damage = string_utils::try_parse_boolean(Some(v))
                 }
                 "bmoving" => self.sp.is_moving = string_utils::try_parse_boolean(Some(v)),
                 "bonfloor" => self.on_floor = string_utils::try_parse_boolean(Some(v)),
                 "hitreaction" => self.sp.hit_reaction = v.to_string(),
+                "frombehind" => self.sp.hit_from_behind = string_utils::try_parse_boolean(Some(v)),
                 "fallonfront" => self.sp.fall_on_front = string_utils::try_parse_boolean(Some(v)),
                 "bbecomecrawler" => {
                     self.sp.become_crawler = string_utils::try_parse_boolean(Some(v))
@@ -838,13 +1066,20 @@ impl IsoZombie {
         if registered {
             match lower.as_str() {
                 "attackdiddamage" => self.sp.attack_did_damage = false,
+                "bumptype" => self.set_bump_type(""),
+                "bumpfalltype" => self.sp.bump.fall_type = String::new(),
+                "bumpdone" => self.sp.bump.done = false,
+                "bumpfall" => self.sp.bump.fall = false,
+                "bumpstaggered" => self.sp.bump.staggered = false,
                 "attackoutcome" => self.sp.attack_outcome = String::new(),
                 "bmoving" => self.sp.is_moving = false,
                 "bonfloor" => self.on_floor = false,
                 "fallonfront" => self.sp.fall_on_front = false,
                 "bbecomecrawler" => self.sp.become_crawler = false,
+                "breanimate" => self.sp.reanimate = false,
                 "usephysichitreaction" => self.sp.use_physic_hit_reaction = false,
                 "hitreaction" => self.sp.hit_reaction = String::new(),
+                "frombehind" => self.sp.hit_from_behind = false,
                 n if SETTABLE_VARIABLES.contains(&n) => {
                     return Err(format!("clearVariable({key}): the setter is not ported"))
                 }
@@ -887,7 +1122,7 @@ impl IsoZombie {
 
     /// IsoGameCharacter.shouldBeTurning (a zombie: not `blockTurning`, no player movement, `aimAtFloor` false;
     /// `ZombieFallDownState` is not ported).
-    fn should_be_turning(&self) -> bool {
+    pub(crate) fn should_be_turning(&self) -> bool {
         let is_twisting = self.is_twisting();
         if self.current_state == Some(ZombieState::FallDown) || self.sp.block_turning {
             false
@@ -989,6 +1224,7 @@ impl IsoZombie {
             z: self,
             ctx: &mut anim.action_context,
             rd,
+            bite: None,
         };
         owner.on_anim_event(-1, None, None, &event, rand)
     }
@@ -1016,27 +1252,84 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         squares: &dyn GetSquare,
     ) -> Result<(), String> {
+        self.tick_sp_update(world, squares)?;
+        self.tick_sp_postupdate(world, squares)
+    }
+
+    /// zombie.characters.IsoGameCharacter.postUpdateAnimating: evaluate the
+    /// visible model using the same tracks that supply deferred movement.
+    /// The headless oracle deliberately continues to use tick_sp instead.
+    pub fn tick_live_visual_sp(
+        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+    ) -> Result<(), String> {
+        self.tick_sp_impl(world, squares, Some(max_alpha), None)
+    }
+
+    /// Live hearing integration at IsoZombie.update's RespondToSound site.
+    /// The scene owns the sound manager and its independent Math.random
+    /// stream; it is consulted only after the original memory/vector stage.
+    pub fn tick_live_visual_sp_with_hearing(
+        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+        mut hearing: impl FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.tick_sp_impl(world, squares, Some(max_alpha), Some(&mut hearing))
+    }
+
+    pub fn live_visual_pose(&self) -> Option<&crate::zombie::core::skinnedmodel::animation::pose::SkeletonPose> {
+        self.sp.anim_player.as_ref()?.standard_pose()
+    }
+
+    pub fn live_visual_angle(&self) -> Option<f32> {
+        Some(self.sp.anim_player.as_ref()?.get_rendered_angle())
+    }
+
+    fn tick_sp_impl(&mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, alpha: Option<f32>,
+        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    ) -> Result<(), String> {
         let spw = world
             .sp
             .clone()
             .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
         let rd = SpRead::new(squares, &spw);
-        self.preupdate(world)?;
-        self.update_sp(world, &rd)?;
+        if self.path.live_enabled {self.path.live_ticks+=1;}
+        self.preupdate_with_alpha(world, alpha.unwrap_or(0.0))?;
+        self.update_sp(world, &rd, hearing)?;
         rd.check()?;
-        self.postupdate_sp(world, &rd)?;
+        self.postupdate_sp(world, &rd, alpha.is_some())?;
+        rd.check()
+    }
+
+    /// Split tick allows the caller to apply thump edits before postupdate.
+    pub fn tick_sp_update(&mut self, world:&mut ZombieWorld, squares:&dyn GetSquare)->Result<(),String>{
+        let spw=world.sp.clone().ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd=SpRead::new(squares,&spw);
+        if self.path.live_enabled {self.path.live_ticks+=1;}
+        self.preupdate(world)?;
+        self.update_sp(world,&rd,None)?;
+        rd.check()
+    }
+    pub fn tick_sp_postupdate(&mut self, world:&mut ZombieWorld, squares:&dyn GetSquare)->Result<(),String>{
+        let spw=world.sp.clone().ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd=SpRead::new(squares,&spw);
+        self.postupdate_sp(world,&rd,false)?;
         rd.check()
     }
 
     /// zombie.characters.IsoZombie.update -> updateInternal for the single-player zombie with a plain player target
     /// (no sounds, no corpses, no other zombies, no vehicles, no doors or windows in reach).
-    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
+    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead,
+        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    ) -> Result<(), String> {
         let mult = world.multiplier;
         let thirty = world.thirty_fps_multiplier();
         if super::iso_zombie::zombie_inactivity_phase(&world.lore)? != self.inactive {
             return Err(
                 "IsoZombie.makeInactive: the zombie's activity phase changed (not ported)".into(),
             );
+        }
+        self.update_action_group(world, rd)?;
+        if self.sp.thump.timer > 0 {
+            self.sp.thump.timer -= 1;
         }
         // doDeferredMovement: the root movement the animation player accumulated goes to the next position
         // (`updateEmitter`, `checkZombieEntersPlayerBuilding`, `updateMovementStatistics`, `OnZombieUpdate` change
@@ -1049,6 +1342,11 @@ impl IsoZombie {
         self.bonus_spot_time = pz_math::clamp(self.bonus_spot_time - mult, 0.0, f32::MAX);
         self.time_since_seen_flesh =
             pz_math::clamp(self.time_since_seen_flesh + mult, 0.0, f32::MAX);
+        // IsoGameCharacter.updateInternal: `if (this.current != null)` guards all of it (a zombie whose corpse was just
+        // made by `die()` -> `removeFromSquare()` has no square until the next `postupdate`)
+        if self.sp.current.is_none() {
+            return Ok(());
+        }
         // super.update() = IsoGameCharacter.updateInternal: the state timer, then StateMachine.update
         self.character.moving.state_event_delay_timer -= thirty;
         // IsoGameCharacter.updateInternal / IsoMovingObject.update: `lastX/Y/Z` are where the zombie stands now
@@ -1066,6 +1364,12 @@ impl IsoZombie {
                 | Some(ZombieState::FallDown)
                 | Some(ZombieState::OnGround)
                 | Some(ZombieState::GetUp)
+                | Some(ZombieState::FloorHitReaction)
+                | Some(ZombieState::HitReaction)
+                // `ensureOnTile` and everything after it is skipped while a crawler turns or the zombie climbs
+                | Some(ZombieState::CrawlingTurn)
+                | Some(ZombieState::ClimbFence)
+                | Some(ZombieState::ClimbWindow)
         ) {
             return Ok(());
         }
@@ -1074,13 +1378,13 @@ impl IsoZombie {
         if cur == Some(ZombieState::PathFind)
             && self.path.finder_progress
                 == crate::zombie::pathfind::path_find_behavior2::PathFindProgress::NotYetFound
+            && !self.crawling
         {
+            // (a crawler plays "ZombieCrawl" with `animFrameIncrease = 0`: no draw)
             let inc = 0.08f32 + world.rand.next(1000) as f32 / 8000.0f32;
             let _ = inc * 0.5f32;
         }
-        // tryThump(null): in the moving states (PathFind, Lunge) the feeler tile is `getFeelerTile(getFeelersize())`,
-        // the tile `(next - last)` ahead: this zombie does not move, so the vector is zero, the tile is the zombie's own
-        // square and `testCollideSpecialObjects(self)` is null: no thump, no climb.
+        self.try_thump(rd)?;
         self.damage_sheet_rope(world, rd.squares)?;
         self.allow_repath_delay = pz_math::clamp(self.allow_repath_delay - mult, 0.0, f32::MAX);
         if self.time_since_seen_flesh > self.memory as f32 && self.sp.target {
@@ -1091,30 +1395,105 @@ impl IsoZombie {
             self.sp.vector_to_target.y = rd.world.player.y;
             self.sp.vector_to_target.x -= self.character.moving.x;
             self.sp.vector_to_target.y -= self.character.moving.y;
-            if self.speed_type == 1 {
-                return Err(
-                    "IsoZombie.updateZombieTripping: a sprinter with a target is not ported".into(),
-                );
-            }
+            self.update_zombie_tripping(world);
         }
-        // (farming plant and campfire of the square, setLastHeardSound, RespondToSound (no world sound exists),
-        // ZombieGroupManager.update (a lone zombie): UNKNOWN)
+        // Farming plants and campfire checks remain outside this slice.
+        // IsoZombie.update: clear lastHeardSound outside the two supported
+        // path states or ClimbThroughWindow.
+        // The headless/no-hearing tick retains its original behavior.
+        if let Some(respond_to_sound)=hearing {
+            if !matches!(self.current_state,Some(ZombieState::PathFind|ZombieState::WalkToward|ZombieState::ClimbWindow)) {
+                self.sp.last_heard_sound=None;
+            }
+            if self.time_since_seen_flesh>240.0 && self.time_since_respond_to_sound>5.0 {
+                respond_to_sound(self,world,rd.squares)?;
+            }
+        } else if self.sp.world_sound_made && self.time_since_seen_flesh > 240.0 && self.time_since_respond_to_sound > 5.0 {
+            return Err("IsoZombie.RespondToSound: a zombie that answers the world sound of a hit is not ported".into());
+        }
+        // RespondToSound may reset the timer. Increment it afterwards, not
+        // before the callback, even in the tick a sound starts a new path.
         self.time_since_respond_to_sound += thirty;
         self.separate(rd)?;
-        self.update_search_for_corpse_sp(thirty)
+        self.update_search_for_corpse_sp(world, rd, thirty)
     }
 
-    /// IsoZombie.updateSearchForCorpse: with a target the timer is reset; without one it counts down.
-    fn update_search_for_corpse_sp(&mut self, thirty: f32) -> Result<(), String> {
-        if self.crawling || self.sp.target {
-            self.check_for_corpse_timer = 10000.0;
+    /// IsoGameCharacter.canCurrentStateRagdoll: `IStateFlagsSource.canRagdoll` is true, the two climbing states
+    /// refuse a climb that is under way (their variable) and a zombie on the floor.
+    fn can_current_state_ragdoll(&self) -> bool {
+        let under_way = match self.current_state {
+            None => return false,
+            Some(ZombieState::ClimbFence) => "ClimbingFence",
+            Some(ZombieState::ClimbWindow) => "ClimbWindowStarted",
+            _ => return true,
+        };
+        !self
+            .sp
+            .plain
+            .get_variable(under_way)
+            .is_some_and(|s| s.get_value_bool())
+            && !self.on_floor
+    }
+
+    /// IsoZombie.updateZombieTripping: a sprinter that is not bumped and has a target trips with `Rand.NextBool(
+    /// Rand.AdjustForFramerate(750))`.
+    fn update_zombie_tripping(&mut self, world: &mut ZombieWorld) {
+        // RandInterface.AdjustForFramerate off a server: `(int)(chance * (getLockFPS() / 30.0F))`, the lock 60
+        let chance = (750.0f32 * (60.0f32 / 30.0f32)) as i32;
+        if self.speed_type == 1
+            && self.sp.bump.bump_type.is_empty()
+            && self.sp.target
+            && world.rand.next_bool(chance)
+        {
+            self.set_bump_type("trippingFromSprint");
+        }
+    }
+
+    /// IsoZombie.updateInternal: a zombie whose `crawling` does not fit its action group switches to the other one: the
+    /// animation set (`OnAnimDataChanged(false)`), `initializeStates()` (the AI state table) and the action group.
+    fn update_action_group(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
+        let Some(assets) = world.anim_assets.clone() else {
             return Ok(());
-        }
-        self.check_for_corpse_timer -= thirty;
-        if self.check_for_corpse_timer <= 0.0 {
-            return Err("IsoZombie.updateSearchForCorpse: the corpse scan is not ported".into());
-        }
-        Ok(())
+        };
+        let (group, set) = if self.crawling {
+            (assets.crawler_action_group, assets.crawler_anim_set)
+        } else {
+            (assets.action_group, assets.anim_set)
+        };
+        let mut anim = self
+            .anim
+            .take()
+            .ok_or("IsoZombie.updateInternal: the zombie was made without the animation assets")?;
+        let r = if anim.action_context.is_group(&group) {
+            Ok(())
+        } else {
+            let r = {
+                let mut owner = SpOwner {
+                    z: self,
+                    ctx: &mut anim.action_context,
+                    rd,
+                    bite: Some(Bite {
+                        outfit: &mut world.outfit_rng,
+                        combat: world.player_combat.as_deref_mut(),
+                        strength: world.lore.strength,
+                    }),
+                };
+                let mut env = Env {
+                    owner: &mut owner,
+                    rand: &mut world.rand,
+                };
+                anim.animator.on_anim_data_changed(Some(set), &mut env)
+            };
+            if r.is_ok() {
+                self.sp.crawler_states = self.crawling;
+                anim.action_context.set_group(group);
+                // `previousState` reads `peekPreviousStateName()` live; the group change pushed the old state
+                self.sp.previous_action_state = anim.action_context.peek_previous_state_name();
+            }
+            r
+        };
+        self.anim = Some(anim);
+        r
     }
 
     /// StateMachine.update: the current state's `execute`.
@@ -1122,10 +1501,13 @@ impl IsoZombie {
         match self.current_state {
             None => Ok(()),
             Some(ZombieState::Idle) => self.idle_execute_sp(world, rd),
+            Some(ZombieState::PathFind) if self.path.live_enabled => self.path_find_execute_live(world,rd),
             Some(ZombieState::PathFind) => self.path_find_execute(),
             Some(ZombieState::Lunge) => self.lunge_execute(world, rd),
-            Some(ZombieState::Attack) => self.attack_execute(rd),
+            Some(ZombieState::Attack) => self.attack_execute(world, rd),
+            Some(ZombieState::EatBody) => self.eat_body_execute(world, rd),
             Some(ZombieState::FaceTarget) => self.face_target_execute(rd),
+            Some(ZombieState::TurnAlerted) => Ok(()), // base State.execute
             Some(ZombieState::WalkToward) => self.walk_toward_execute(world, rd),
             Some(ZombieState::StaggerBack) => {
                 self.stagger_back_execute();
@@ -1134,10 +1516,25 @@ impl IsoZombie {
             // ZombieFallDownState and ZombieGetUpState have no execute (the base State's is empty)
             Some(ZombieState::FallDown) | Some(ZombieState::GetUp) => Ok(()),
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
+            Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)=>self.hit_reaction_execute(world.multiplier),
+            // ZombieReanimateState and CrawlingZombieTurnState have no execute
+            Some(ZombieState::Reanimate) | Some(ZombieState::CrawlingTurn) => Ok(()),
+            Some(ZombieState::Thump) => self.thump_execute(world, rd),
+            Some(ZombieState::ClimbFence) => self.climb_fence_execute(world),
+            Some(ZombieState::ClimbWindow) => self.climb_window_execute(world, rd),
+            // BumpedState.execute only blocks a player's movement
+            Some(ZombieState::Bumped) => Ok(()),
+            // ZombieSittingState.execute only repositions network clients.
+            Some(ZombieState::Sitting) => Ok(()),
         }
     }
 
-    fn state_enter(&mut self, state: ZombieState, world: &mut ZombieWorld) -> Result<(), String> {
+    fn state_enter(
+        &mut self,
+        state: ZombieState,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         match state {
             ZombieState::Idle => {
                 self.idle_enter(world);
@@ -1150,6 +1547,7 @@ impl IsoZombie {
             }
             ZombieState::Attack => self.attack_enter(),
             ZombieState::FaceTarget => Ok(()),
+            ZombieState::TurnAlerted => self.turn_alerted_enter(),
             ZombieState::WalkToward => self.walk_toward_enter(),
             ZombieState::StaggerBack => {
                 self.stagger_back_enter();
@@ -1161,12 +1559,51 @@ impl IsoZombie {
             }
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
+            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_enter(),
+            ZombieState::CrawlingTurn => Ok(()),
+            ZombieState::Thump => self.thump_enter(world),
+            ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
+            ZombieState::ClimbWindow => self.climb_window_enter(world, rd),
+            ZombieState::Bumped => self.bumped_enter(),
+            ZombieState::EatBody => self.eat_body_enter(world),
+            ZombieState::Sitting => {
+                self.sp.sit_against_wall = true;
+                self.on_floor = true;
+                self.sp.knocked_down = false;
+                Ok(())
+            }
+            ZombieState::Reanimate => {
+                // `clearVariable("ReanimateAnim")`; `parameterZombieState.setState(Idle)` is an FMOD parameter
+                self.sp_clear_variable("ReanimateAnim")
+            }
         }
     }
 
-    fn state_exit(&mut self, state: ZombieState) -> Result<(), String> {
+    fn state_exit(
+        &mut self,
+        state: ZombieState,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+    ) -> Result<(), String> {
         match state {
-            ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget => Ok(()),
+            ZombieState::ClimbFence => self.climb_fence_exit(),
+            ZombieState::ClimbWindow => self.climb_window_exit(),
+            ZombieState::Bumped => self.bumped_exit(rd),
+            ZombieState::EatBody => {
+                self.eat_body_exit();
+                Ok(())
+            }
+            ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget | ZombieState::Sitting => Ok(()),
+            ZombieState::TurnAlerted => self.turn_alerted_exit(rd),
+            ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
+            ZombieState::Thump => {
+                self.thump_exit();
+                Ok(())
+            }
+            ZombieState::CrawlingTurn => {
+                self.allow_repath_delay = 0.0;
+                Ok(())
+            }
             ZombieState::PathFind => self.path_find_exit(),
             ZombieState::Attack => self.attack_exit(),
             ZombieState::WalkToward => self.walk_toward_exit(),
@@ -1180,6 +1617,7 @@ impl IsoZombie {
             }
             // ZombieOnGroundState.exit is empty
             ZombieState::OnGround => Ok(()),
+            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_exit(world),
             ZombieState::GetUp => {
                 self.get_up_exit();
                 Ok(())
@@ -1193,18 +1631,19 @@ impl IsoZombie {
         &mut self,
         new_state: Option<ZombieState>,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
         if self.current_state == new_state {
             return Ok(());
         }
         let previous = self.current_state;
         if let Some(p) = previous {
-            self.state_exit(p)?;
+            self.state_exit(p, world, rd)?;
         }
         self.sp.previous_state = previous;
         self.current_state = new_state;
         if let Some(n) = new_state {
-            self.state_enter(n, world)?;
+            self.state_enter(n, world, rd)?;
         }
         Ok(())
     }
@@ -1215,23 +1654,24 @@ impl IsoZombie {
         &mut self,
         anim: &mut ZombieAnim,
         world: &mut ZombieWorld,
+        rd: &SpRead,
     ) -> Result<(), String> {
         let root = anim.action_context.get_current_state_name();
         let children = anim.action_context.get_child_state_names();
         anim.animator.set_state_names(&root, &children)?;
-        let ai = super::iso_zombie_states::ai_state_for(&root)?;
+        let ai = super::iso_zombie_states::ai_state_for(&root, self.sp.crawler_states)?;
         if !children.is_empty() {
             return Err(format!(
                 "IsoZombie.actionStateChanged: sub states {children:?} are not ported"
             ));
         }
-        self.change_root_state(Some(ai), world)
+        self.change_root_state(Some(ai), world, rd)
     }
 
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
     /// player, the turning flags, the action context, the animator and the player's angles; then
     /// `canSeeTarget = isTargetVisible()`.
-    fn postupdate_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead) -> Result<(), String> {
+    fn postupdate_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead, visual: bool) -> Result<(), String> {
         let mut anim = self
             .anim
             .take()
@@ -1241,16 +1681,23 @@ impl IsoZombie {
             self.anim = Some(anim);
             return Err(e);
         }
+        if self.sp.population_virtualization_pending {
+            self.anim = Some(anim);
+            return Ok(());
+        }
+        // the events the movement reported (a collision starting a climb), now that the action context is at hand
+        for e in std::mem::take(&mut self.sp.climb.pending_events) {
+            anim.action_context.report_event(e);
+        }
         let r = if anim.animation_updating_this_frame {
-            self.post_update_animating_sp(&mut anim, world, rd)
+            self.post_update_animating_sp(&mut anim, world, rd, visual)
         } else {
             Ok(())
         };
         self.anim = Some(anim);
         r?;
         // IsoZombie.postUpdateInternal: `canSeeTarget = isTargetVisible()`: `getCurrentSquare().isCouldSee(playerIndex)`;
-        // the squares' LOS is never computed headless (measured false for every square in the scenarios)
-        self.sp.can_see_target = false;
+        if !self.path.live_enabled {self.sp.can_see_target = self.sp.target && self.sp.current.is_some() && rd.world.could_see;}
         // `targetSeenTime > 0 && !canSeeTarget`: reset
         if self.sp.target_seen_time > 0.0 && !self.sp.can_see_target {
             self.sp.target_seen_time = 0.0;
@@ -1263,6 +1710,7 @@ impl IsoZombie {
         anim: &mut ZombieAnim,
         world: &mut ZombieWorld,
         rd: &SpRead,
+        visual: bool,
     ) -> Result<(), String> {
         self.sp_ensure_anim_player();
         self.sp_update_player_forward();
@@ -1278,16 +1726,24 @@ impl IsoZombie {
             anim.action_context.update(&view)
         };
         rd.check()?;
+        self.finish_eat_draws(&mut world.rand);
         if changed {
             self.sp.previous_action_state = anim.action_context.peek_previous_state_name();
-            self.action_state_changed_sp(anim, world)?;
+            self.action_state_changed_sp(anim, world, rd)?;
         }
         let dt = world.time_delta() * anim.animation_time_scale;
-        {
+        // `if (this.getCurrentSquare() != null) getAdvancedAnimator().update(animDeltaT)`: a zombie that just became a
+        // corpse (`removeFromSquare`) is not animated this tick
+        if self.sp.current.is_some() {
             let mut owner = SpOwner {
                 z: self,
                 ctx: &mut anim.action_context,
                 rd,
+                bite: Some(Bite {
+                    outfit: &mut world.outfit_rng,
+                    combat: world.player_combat.as_deref_mut(),
+                    strength: world.lore.strength,
+                }),
             };
             let mut env = Env {
                 owner: &mut owner,
@@ -1311,6 +1767,11 @@ impl IsoZombie {
                 z: self,
                 ctx: &mut anim.action_context,
                 rd,
+                bite: Some(Bite {
+                    outfit: &mut world.outfit_rng,
+                    combat: world.player_combat.as_deref_mut(),
+                    strength: world.lore.strength,
+                }),
             };
             let mut env = Env {
                 owner: &mut owner,
@@ -1322,7 +1783,19 @@ impl IsoZombie {
         // updateAnimation_NonVisualOnly: DoAngles, then calculateDeferredMovement
         if let Some(p) = self.sp.anim_player.as_mut() {
             p.do_angles(dt);
-            anim.animator.calculate_deferred_movement(p)?;
+            if visual {
+                // IsoGameCharacter.onAnimPlayerCreated registers these Human
+                // bindings; player-specific weapon reparenting is not used.
+                p.set_counter_rotation_bone("Bip01");
+                p.set_twist_bones(&["Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head"]);
+                let clips = &world.anim_assets.as_ref().ok_or("missing zombie visual assets")?.clips;
+                let skin = clips.skinning_data().ok_or("missing zombie animation skinning data")?;
+                let normalize = p.standard_pose_needs_first_frame(skin);
+                anim.animator.calculate_deferred_movement_with_normalization(p, normalize)?;
+                p.update_standard_pose_from_clips(clips, anim.animator.tracks(), true)?;
+            } else {
+                anim.animator.calculate_deferred_movement(p)?;
+            }
         }
         Ok(())
     }
@@ -1343,6 +1816,39 @@ impl IsoZombie {
             p.angle_twist_delta = movement_turn_multiplier * twist_delta;
             p.max_twist_angle = max_twist;
         }
+    }
+
+    /// IsoGameCharacter.pathToLocation(int, int, int): the behaviour's goal is the square, then `pathToAux`.
+    pub fn path_to_location(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        rd: &SpRead,
+    ) -> Result<(), String> {
+        let m = &self.character.moving;
+        let chr = (m.x, m.y, m.z);
+        self.path.path_to_location(chr, x, y, z);
+        self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
+    }
+
+    /// IsoGameCharacter.setDirectionAngle(getAnimAngle()) as setForwardDirectionFromAnimAngle runs it, from the
+    /// radians of that angle: degrees, back to radians, then the direction of their cosine and sine.
+    pub(crate) fn set_direction_angle_radians(&mut self, radians: f32) -> Result<(), String> {
+        let degrees = (180.0f32 / std::f32::consts::PI) * radians;
+        let a = f64::from((std::f64::consts::PI / 180.0) as f32 * degrees);
+        self.character.set_forward_direction(
+            crate::java_fdlibm::cos(a) as f32,
+            crate::java_fdlibm::sin(a) as f32,
+        )
+    }
+
+    /// IsoGameCharacter.pathToSound(int, int, int): the behaviour's goal is the sound's square, then `pathToAux`.
+    pub fn path_to_sound(&mut self, x: i32, y: i32, z: i32, rd: &SpRead) -> Result<(), String> {
+        let m = &self.character.moving;
+        let chr = (m.x, m.y, m.z);
+        self.path.path_to_sound(chr, x, y, z);
+        self.path_to_aux(x as f32 + 0.5, y as f32 + 0.5, z as f32, rd)
     }
 
     /// IsoGameCharacter.pathToAux (single-player, a zombie): the line between the zombie and the goal decides whether it
@@ -1412,44 +1918,50 @@ impl IAnimationVariableSource for SpView<'_> {
 
 /// The zombie as the animator's character: its action context's state variables first, then its own variables;
 /// anim events run the registered handlers, report to the action context and reach the current AI state.
-struct SpOwner<'a> {
+struct SpOwner<'a, 'b> {
     z: &'a mut IsoZombie,
     ctx: &'a mut ActionContext,
     rd: &'a SpRead<'a>,
+    /// what a bite needs beside the zombie (`None` where no attack event can come)
+    bite: Option<Bite<'b>>,
 }
 
-impl SpOwner<'_> {
-    /// CharacterSoundEmitter.playSoundImpl(file, proxy) -> FMODSoundEmitter.playSoundImpl: `GameSounds.getSound(file)`
-    /// is null for a null or empty name (nothing is played, no draw); else `getRandomClip()` draws
-    /// `Rand.Next(clips.size())` and `addSound` draws nothing. A sound no script defines is made by
-    /// `getOrCreateSound` with one clip. The sound's own playing (FMOD) changes no state this port keeps.
+impl SpOwner<'_, '_> {
+    /// IsoGameCharacter.OnAnimEvent_PlaySound: `getEmitter().playSoundImpl(file, this)`.
     fn play_sound_impl(
         &mut self,
         file: Option<&str>,
         rand: &mut RandAbstract<Random>,
     ) -> Result<(), String> {
-        let Some(file) = file.filter(|f| !f.is_empty()) else {
-            return Ok(());
-        };
-        let sounds = self
-            .rd
-            .world
-            .game_sounds
-            .as_ref()
-            .ok_or("PlaySound: the sound scripts are not loaded")?;
-        match sounds.sound_by_name.get(file) {
-            Some(&index) => {
-                sounds.sound(index).get_random_clip(rand)?;
-            }
-            None => {
-                rand.next(1);
-            }
-        }
-        Ok(())
+        play_sound_impl(self.rd.world.game_sounds.as_ref(), file, rand)
     }
 }
 
-impl IAnimationVariableSource for SpOwner<'_> {
+/// CharacterSoundEmitter.playSoundImpl(file, proxy) -> FMODSoundEmitter.playSoundImpl: `GameSounds.getSound(file)` is
+/// null for a null or empty name (nothing is played, no draw); else `getRandomClip()` draws `Rand.Next(clips.size())`
+/// and `addSound` draws nothing. A sound no script defines is made by `getOrCreateSound` with one clip. The sound's
+/// own playing (FMOD) changes no state this port keeps.
+pub(crate) fn play_sound_impl(
+    game_sounds: Option<&Rc<GameSounds>>,
+    file: Option<&str>,
+    rand: &mut RandAbstract<Random>,
+) -> Result<(), String> {
+    let Some(file) = file.filter(|f| !f.is_empty()) else {
+        return Ok(());
+    };
+    let sounds = game_sounds.ok_or("PlaySound: the sound scripts are not loaded")?;
+    match sounds.sound_by_name.get(file) {
+        Some(&index) => {
+            sounds.sound(index).get_random_clip(rand)?;
+        }
+        None => {
+            rand.next(1);
+        }
+    }
+    Ok(())
+}
+
+impl IAnimationVariableSource for SpOwner<'_, '_> {
     fn get_variable(&self, key: &str) -> Option<AnimationVariableSlot> {
         self.ctx
             .get_variable(key)
@@ -1457,7 +1969,7 @@ impl IAnimationVariableSource for SpOwner<'_> {
     }
 }
 
-impl AnimatorOwner for SpOwner<'_> {
+impl AnimatorOwner for SpOwner<'_, '_> {
     fn is_player_ready(&self) -> bool {
         self.z.sp.anim_player.is_some()
     }
@@ -1531,6 +2043,7 @@ impl AnimatorOwner for SpOwner<'_> {
                 (_, "isalmostup") => {
                     self.z.on_floor = false;
                     self.z.sp.knocked_down = false;
+                    self.z.sp.sit_against_wall = false;
                 }
                 _ => {
                     return Err(format!(
@@ -1543,7 +2056,8 @@ impl AnimatorOwner for SpOwner<'_> {
         if layer_depth <= 0 {
             // StateMachine.stateAnimEvent: the current state's animEvent
             if self.z.current_state == Some(ZombieState::Attack) {
-                self.z.attack_anim_event(self.ctx, self.rd, event)?;
+                self.z
+                    .attack_anim_event(self.ctx, rand, self.bite.as_mut(), self.rd, event)?;
             }
             // ZombieFallDownState.animEvent: FallOnFront (as the character's listener), PlayDeathSound (a death)
             if self.z.current_state == Some(ZombieState::FallDown) {
@@ -1555,6 +2069,32 @@ impl AnimatorOwner for SpOwner<'_> {
                         "ZombieFallDownState.animEvent: PlayDeathSound (a death) is not ported"
                             .into(),
                     );
+                }
+            }
+            if matches!(self.z.current_state,Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)){
+                self.z.hit_reaction_anim_event(event,self.rd)?;
+            }
+            if self.z.current_state == Some(ZombieState::CrawlingTurn) {
+                self.z.crawling_turn_anim_event(event)?;
+            }
+            match self.z.current_state {
+                Some(ZombieState::ClimbFence) => {
+                    self.z.climb_fence_anim_event(rand, self.rd, event)?
+                }
+                Some(ZombieState::ClimbWindow) => {
+                    self.z.climb_window_anim_event(rand, self.rd, event)?
+                }
+                Some(ZombieState::Bumped) => self.z.bumped_anim_event(event),
+                _ => {}
+            }
+            // ZombieReanimateState.animEvent: FallOnFront, ReanimateAnimFinishing
+            if self.z.current_state == Some(ZombieState::Reanimate) {
+                if java::equals_ignore_case(name, "FallOnFront") {
+                    self.z.sp.fall_on_front = parse_boolean(event.parameter_value.as_deref());
+                }
+                if java::equals_ignore_case(name, "ReanimateAnimFinishing") {
+                    self.z.sp.reanimate = false;
+                    self.z.sp.fall_on_front = true;
                 }
             }
             // StaggerBackState.animEvent: FallOnFront, SetState (an FMOD parameter)

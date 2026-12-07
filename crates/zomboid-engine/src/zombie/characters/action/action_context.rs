@@ -180,6 +180,12 @@ impl ActionContext {
             .map(|state| StateRef { group, state })
     }
 
+    /// `getGroup() == group`
+    pub fn is_group(&self, group: &Rc<ActionGroup>) -> bool {
+        self.action_group
+            .is_some_and(|i| Rc::ptr_eq(&self.groups[i], group))
+    }
+
     /// ActionContext.getGroup
     pub fn get_group(&self) -> Option<&ActionGroup> {
         self.action_group.map(|i| &*self.groups[i])

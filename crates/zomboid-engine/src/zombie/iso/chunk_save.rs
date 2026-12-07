@@ -3,9 +3,10 @@
 //! save holds. Object state that the scene already models (door open, window smashed, ...) goes into `ObjectKind`;
 //! the rest of what the save carries is kept in `ObjectSave` / `SquareSave` / `ChunkSave`.
 use super::iso_chunk::IsoChunk;
+use super::iso_directions::IsoDirections;
 use super::iso_grid_square::IsoGridSquare;
 use super::iso_meta_grid::IsoMetaGrid;
-use super::iso_object::{IsoCurtain, IsoDoor, IsoObject, IsoTree, IsoWindow, ObjectKind};
+use super::iso_object::{IsoCurtain, IsoDoor, IsoObject, IsoThumpable, IsoTree, IsoWindow, ObjectKind};
 use super::objects::iso_dead_body::IsoDeadBody;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType as F;
@@ -13,7 +14,7 @@ use crate::java::{self, JavaRandom};
 use crate::java_nio::{
     read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBlock, ByteBuffer, HeaderSize,
 };
-use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
@@ -115,6 +116,8 @@ pub struct SquareSave {
     pub overlay_done: bool,
     pub burnt_out: bool,
     pub have_sheet_rope: bool,
+    /// Saved trap location; original load discards it at runtime. Retained for native export.
+    pub trap_position: Option<(i32,i32,i32)>,
     pub mod_data: Option<KahluaTable>,
     /// zombie.iso.IsoGridSquare.worldObjects: indices into `objects`.
     pub world_objects: Vec<usize>,
@@ -425,9 +428,13 @@ impl IsoObject {
             15 => ObjectKind::IsoFireplace,
             16 => ObjectKind::IsoStove,
             17 => ObjectKind::IsoDoor(IsoDoor::default()),
+            18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
             24 => ObjectKind::IsoMannequin,
             26 => ObjectKind::IsoWindow(IsoWindow::default()),
+            27 => ObjectKind::IsoBarricade(super::iso_object::IsoBarricade {
+                direction:IsoDirections::N,plank_health:[0;4],metal_health:0,metal_bar_health:0,
+            }),
             28 => ObjectKind::IsoTree(IsoTree::default()),
             29 => ObjectKind::IsoLightSwitch,
             34 => ObjectKind::IsoCombinationWasherDryer,
@@ -450,6 +457,22 @@ impl IsoObject {
         ctx: &mut SaveLoadContext<R>,
         square_room: Option<usize>,
     ) -> Result<(), String> {
+        // IsoBarricade overrides save/load entirely: no IsoObject sprite or
+        // BitHeader prefix. Its sprite is derived from the native health.
+        if let ObjectKind::IsoBarricade(barricade)=&mut self.kind {
+            barricade.direction=IsoDirections::from_index(i32::from(b.get()?));
+            let count=b.get()?;
+            if count<0{return Err("invalid barricade plank count".into());}
+            for i in 0..count as usize {
+                let health=i32::from(b.get_short()?);
+                if i<4{barricade.plank_health[i]=health;}
+            }
+            barricade.metal_health=i32::from(b.get_short()?);
+            barricade.metal_bar_health=i32::from(b.get_short()?);
+            let name=barricade.sprite_name().ok_or("unsupported destroyed/non-cardinal saved barricade")?;
+            self.sprite=Some(*ctx.sprites.named_map.get(&name).ok_or_else(||format!("missing native barricade sprite {name}"))?);
+            return Ok(());
+        }
         if matches!(self.kind, ObjectKind::IsoWorldInventoryObject) {
             return self.load_world_inventory_object(b, world_version, ctx);
         }
@@ -676,6 +699,7 @@ impl IsoObject {
                 d.open_sprite = ctx.sprites.get_sprite_by_id(b.get_int()?);
                 self.outline_on_mouseover = true;
                 let key_id = b.get_int()?;
+                d.key_id = key_id;
                 d.locked_by_key = b.get()? != 0;
                 let f = i32::from(b.get()?);
                 let has_curtain = f & 1 != 0;
@@ -687,6 +711,78 @@ impl IsoObject {
                     curtain_open: has_curtain && f & 2 != 0,
                     curtain_inside: has_curtain && f & 4 != 0,
                 }
+            }
+            // zombie.iso.objects.IsoThumpable.load
+            ObjectKind::IsoThumpable(t) => {
+                **t = IsoThumpable::default();
+                let bits = BitHeaderRead::alloc_read(HeaderSize::Long, b)?;
+                self.outline_on_mouseover = true;
+                if !bits.equals(0) {
+                    t.open = bits.has_flags(1i64 << 0)?;
+                    t.locked = bits.has_flags(1i64 << 1)?;
+                    t.north = bits.has_flags(1i64 << 2)?;
+                    if bits.has_flags(1i64 << 3)? { t.max_health = b.get_int()?; }
+                    if bits.has_flags(1i64 << 4)? { t.health = b.get_int()?; } else { t.health = t.max_health; }
+                    if bits.has_flags(1i64 << 5)? { t.closed_sprite = ctx.sprites.get_sprite_by_id(b.get_int()?); }
+                    if bits.has_flags(1i64 << 6)? { t.open_sprite = ctx.sprites.get_sprite_by_id(b.get_int()?); }
+                    if bits.has_flags(1i64 << 7)? { t.thump_dmg = b.get_int()?; }
+                    t.is_door = bits.has_flags(1i64 << 9)?;
+                    t.is_door_frame = bits.has_flags(1i64 << 10)?;
+                    t.is_corner = bits.has_flags(1i64 << 11)?;
+                    t.is_stairs = bits.has_flags(1i64 << 12)?;
+                    t.is_container = bits.has_flags(1i64 << 13)?;
+                    t.is_floor = bits.has_flags(1i64 << 14)?;
+                    t.can_barricade = bits.has_flags(1i64 << 15)?;
+                    t.can_pass_through = bits.has_flags(1i64 << 16)?;
+                    t.dismantable = bits.has_flags(1i64 << 17)?;
+                    t.can_be_plastered = bits.has_flags(1i64 << 18)?;
+                    t.paintable = bits.has_flags(1i64 << 19)?;
+                    if bits.has_flags(1i64 << 20)? { t.cross_speed = b.get_float()?; }
+                    if bits.has_flags(1i64 << 21)? { t.table = Some(KahluaTable::load(b, world_version)?); }
+                    if bits.has_flags(1i64 << 22)? { t.mod_data = Some(KahluaTable::load(b, world_version)?); }
+                    t.block_all_the_square = bits.has_flags(1i64 << 23)?;
+                    t.is_thumpable = bits.has_flags(1i64 << 24)?;
+                    t.is_hoppable = bits.has_flags(1i64 << 25)?;
+                    if bits.has_flags(1i64 << 26)? { t.light_source_life = b.get_int()?; }
+                    if bits.has_flags(1i64 << 27)? { t.light_source_radius = b.get_int()?; }
+                    if bits.has_flags(1i64 << 28)? { t.light_source_x_offset = b.get_int()?; }
+                    if bits.has_flags(1i64 << 29)? { t.light_source_y_offset = b.get_int()?; }
+                    if bits.has_flags(1i64 << 30)? { t.light_source_fuel_id = Some(b.get_short()?); }
+                    if bits.has_flags(1i64 << 31)? { t.life_delta = b.get_float()?; }
+                    if bits.has_flags(1i64 << 32)? { t.life_left = b.get_float()?; }
+                    if bits.has_flags(1i64 << 33)? { t.key_id = b.get_int()?; }
+                    t.locked_by_key = bits.has_flags(1i64 << 34)?;
+                    t.locked_by_padlock = bits.has_flags(1i64 << 35)?;
+                    t.can_be_lock_by_padlock = bits.has_flags(1i64 << 36)?;
+                    if bits.has_flags(1i64 << 37)? { t.locked_by_code = b.get_int()?; }
+                    if bits.has_flags(1i64 << 38)? {
+                        t.thump_sound = match read_string(b)?.as_str() {
+                            "thumpa2" => "ZombieThumpGeneric".into(),
+                            "metalthump" => "ZombieThumpMetal".into(),
+                            other => other.to_owned(),
+                        };
+                    }
+                    if bits.has_flags(1i64 << 39)? { t.last_update_hours = b.get_float()?; }
+                    t.have_fuel = bits.has_flags(1i64 << 40)?;
+                    t.light_source_on = bits.has_flags(1i64 << 41)?;
+                    if bits.has_flags(1i64 << 42)? { t.build_materials = Some(KahluaTable::load(b, world_version)?); }
+                }
+                if world_version < 248 {
+                    if let Some(data) = &mut t.mod_data {
+                        let mut migrated = Vec::new();
+                        for (key, value) in &data.entries {
+                            if let LuaValue::String(key) = key {
+                                if let Some(material) = key.strip_prefix("need:") {
+                                    t.build_materials.get_or_insert_with(KahluaTable::default)
+                                        .rawset(LuaValue::String(material.into()), value.clone());
+                                    migrated.push(LuaValue::String(key.clone()));
+                                }
+                            }
+                        }
+                        for key in migrated { data.rawset_nil(&key); }
+                    }
+                }
+                ClassSave::None
             }
             // zombie.iso.objects.IsoWindow.load
             ObjectKind::IsoWindow(w) => {
@@ -710,6 +806,8 @@ impl IsoObject {
                     w.glass_removed_sprite = s;
                 }
                 let max_health = b.get_int()?;
+                w.health = health;
+                w.max_health = max_health;
                 window_sprites(
                     ctx.sprites,
                     w.north,
@@ -811,6 +909,7 @@ impl IsoObject {
                 ClassSave::Mannequin(Box::new(load_mannequin(b, world_version, ctx, s)?))
             }
             ObjectKind::IsoJukebox => return Err("loading saved jukeboxes is not ported".into()),
+            ObjectKind::IsoBarricade(_) => return Err("loading saved barricades is not ported".into()),
             ObjectKind::IsoObject
             | ObjectKind::IsoBrokenGlass
             | ObjectKind::IsoWorldInventoryObject => ClassSave::None,
@@ -1059,10 +1158,7 @@ impl IsoGridSquare {
                 }
                 s.burnt_out = bits.has_flags(4)?;
                 if bits.has_flags(8)? {
-                    // trap position x, y, z: read and dropped
-                    b.get_int()?;
-                    b.get_int()?;
-                    b.get_int()?;
+                    s.trap_position=Some((b.get_int()?,b.get_int()?,b.get_int()?));
                 }
                 s.have_sheet_rope = bits.has_flags(16)?;
             }
@@ -1137,7 +1233,8 @@ impl IsoChunk {
                 let mut v = Vec::new();
                 for _ in 0..count {
                     // SquareCoord.load
-                    v.push((b.get_int()?, b.get_int()?, i32::from(b.get()?)));
+                    // WorldGen SquareCoord.save writes all three coordinates as int32.
+                    v.push((b.get_int()?, b.get_int()?, b.get_int()?));
                 }
                 c.attachments_partial = Some(v);
             }
@@ -1209,6 +1306,10 @@ impl IsoChunk {
             }
         }
         c.erosion = erosion_data::Chunk::load(&mut b)?;
+        // IsoChunk.getErosionData() owns this state after loading. Keep the
+        // runtime field in sync so a later save writes live erosion data.
+        ch.erosion = c.erosion.clone();
+        ch.erosion.set(wx, wy);
         let count = b.get_short()?;
         if count > 0 {
             let mut v = Vec::new();

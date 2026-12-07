@@ -1,0 +1,173 @@
+//! Clickable 2D HUD hit-testing and gameplay command dispatch.
+use crate::hud::{
+    health_button_rect, inventory_button_rect, inventory_item_rect, loot_item_rect,
+    pause_menu_layout, watch_speed_rect, INV_MAX_ROWS,
+};
+use crate::UiState;
+use zomboid_game::{GameCommand, GameSnapshot};
+
+/// Result of hit-testing a screen-space pointer coordinate `(x, y)` against the active HUD.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiHitAction {
+    None,
+    ToggleHealth,
+    ToggleInventory,
+    CycleSpeed,
+    InventoryItem {
+        slot: usize,
+    },
+    LootItem {
+        container_id: String,
+        item_index: usize,
+    },
+    MenuResume,
+    MenuSave,
+    MenuQuit,
+}
+
+/// Hit-test a screen-space coordinate `(x, y)` against the current HUD layout.
+pub fn hit_test(
+    viewport: (u32, u32),
+    snap: &GameSnapshot,
+    state: &UiState,
+    x: f32,
+    y: f32,
+) -> UiHitAction {
+    let vw = viewport.0.max(320) as f32;
+    let vh = viewport.1.max(240) as f32;
+
+    // Pause / main menu modal intercepts all clicks while visible.
+    if state.show_main_menu {
+        let menu = pause_menu_layout(vw, vh);
+        if menu.resume.contains(x, y) {
+            return UiHitAction::MenuResume;
+        }
+        if menu.save.contains(x, y) {
+            return UiHitAction::MenuSave;
+        }
+        if menu.quit.contains(x, y) {
+            return UiHitAction::MenuQuit;
+        }
+        return UiHitAction::None;
+    }
+
+    // Left rail buttons
+    if health_button_rect().contains(x, y) {
+        return UiHitAction::ToggleHealth;
+    }
+    if inventory_button_rect().contains(x, y) {
+        return UiHitAction::ToggleInventory;
+    }
+
+    // Digital watch speed strip
+    if watch_speed_rect(vw).contains(x, y) {
+        return UiHitAction::CycleSpeed;
+    }
+
+    // Inventory & nearby Loot container item rows
+    if state.show_inventory {
+        let inv_count = snap.player.inventory.items.len().min(INV_MAX_ROWS);
+        for row in 0..inv_count {
+            if inventory_item_rect(row).contains(x, y) {
+                return UiHitAction::InventoryItem { slot: row };
+            }
+        }
+        if let Some(loot) = snap.containers.first() {
+            let loot_count = loot.items.len().min(INV_MAX_ROWS);
+            for row in 0..loot_count {
+                if loot_item_rect(row).contains(x, y) {
+                    return UiHitAction::LootItem {
+                        container_id: loot.id.clone(),
+                        item_index: row,
+                    };
+                }
+            }
+        }
+    }
+
+    UiHitAction::None
+}
+
+/// Handle a pointer click at `(x, y)`, mutating `state` for UI toggles and returning any
+/// [`GameCommand`]s to dispatch to the simulation.
+pub fn handle_click(
+    viewport: (u32, u32),
+    snap: &GameSnapshot,
+    state: &mut UiState,
+    x: f32,
+    y: f32,
+    right_button: bool,
+) -> Vec<GameCommand> {
+    handle_click_with_action(viewport, snap, state, x, y, right_button).1
+}
+
+/// Same as [`handle_click`], also returning the matched [`UiHitAction`] (useful for shell-level
+/// actions such as [`UiHitAction::MenuSave`] and [`UiHitAction::MenuQuit`]).
+pub fn handle_click_with_action(
+    viewport: (u32, u32),
+    snap: &GameSnapshot,
+    state: &mut UiState,
+    x: f32,
+    y: f32,
+    right_button: bool,
+) -> (UiHitAction, Vec<GameCommand>) {
+    let action = hit_test(viewport, snap, state, x, y);
+    let mut cmds = Vec::new();
+
+    match &action {
+        UiHitAction::None => {}
+        UiHitAction::ToggleHealth => {
+            state.show_health = !state.show_health;
+        }
+        UiHitAction::ToggleInventory => {
+            state.show_inventory = !state.show_inventory;
+        }
+        UiHitAction::CycleSpeed => {
+            let next_speed = if snap.paused || snap.speed == 0 {
+                1
+            } else if snap.speed >= 3 {
+                0
+            } else {
+                snap.speed + 1
+            };
+            cmds.push(GameCommand::SetSpeed { speed: next_speed });
+        }
+        UiHitAction::InventoryItem { slot } => {
+            if let Some(item) = snap.player.inventory.items.get(*slot) {
+                let cat = item.category.to_ascii_lowercase();
+                if cat.contains("weapon") {
+                    if right_button && item.equipped {
+                        cmds.push(GameCommand::EquipPrimary { slot: None });
+                    } else {
+                        cmds.push(GameCommand::EquipPrimary { slot: Some(*slot) });
+                    }
+                } else if cat.contains("food")
+                    || cat.contains("firstaid")
+                    || cat.contains("first aid")
+                    || cat.contains("medical")
+                {
+                    cmds.push(GameCommand::UseItem { slot: *slot });
+                }
+            }
+        }
+        UiHitAction::LootItem {
+            container_id,
+            item_index,
+        } => {
+            cmds.push(GameCommand::TransferItem {
+                from_container: container_id.clone(),
+                to_container: "player".to_string(),
+                item_index: *item_index,
+            });
+        }
+        UiHitAction::MenuResume => {
+            state.show_main_menu = false;
+            if snap.paused {
+                cmds.push(GameCommand::SetSpeed { speed: 1 });
+            }
+        }
+        UiHitAction::MenuSave | UiHitAction::MenuQuit => {}
+    }
+
+    (action, cmds)
+}

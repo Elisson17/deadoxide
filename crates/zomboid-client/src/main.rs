@@ -3,6 +3,41 @@
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod light;
 mod menu;
+mod player_scene;
+mod player_collision_trace;
+mod player_door_trace;
+mod player_shove_trace;
+mod player_melee_trace;
+mod player_fall_trace;
+mod player_climb_trace;
+mod character_renderer;
+mod desktop_player;
+mod desktop_zombies;
+mod zombie_outfit_visual;
+mod desktop_zombie_paths;
+mod desktop_climate;
+mod desktop_inventory;
+mod saved_player_keys;
+mod inventory_panel;
+mod lua_inventory;
+mod lua_ui_renderer;
+use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
+use character_renderer::{CharacterRenderer, CharacterView};
+use desktop_player::DesktopPlayer;
+use zomboid_engine::zombie::characters::player_window::WindowMutation;
+mod stream_gpu;
+mod tile_depth;
+mod world_depth;
+mod gpu_pages;
+mod fbo_trace;
+mod texture_upload;
+mod frame_profile;
+mod hud_bridge;
+mod gpu_profile;
+mod resource_profile;
+mod byte_cache;
+mod visual_interpolation;
+use std::collections::{BTreeMap,VecDeque};
 use scene::*;
 use sim::{Player, World, TICK_HZ};
 use std::sync::Arc;
@@ -15,6 +50,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_scene::{scene, sim};
+use zomboid_scene::async_stream::{AsyncWorldStreamer, Completion};
 
 /// Measured against the real game (tests/golden/spawn_rosewood): camera centre sits 56 px above the player feet at zoom 1. One sample only.
 const CAM_OVER_FEET: f32 = 56.0;
@@ -36,55 +72,304 @@ struct Camera {
     ambient: f32,
 }
 
+/// Core.initOptionsINI / MultiTextureFBO2.getMaxZoom: the default 2x
+/// zoom options end at 200% (2 world pixels per display pixel). Our camera
+/// uses the reciprocal, so interactive zoom-out stops at 0.5 instead of 0.05.
+/// Keep existing zoom-in and continuous scrolling; diagnostic shots are free.
+fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
+    (zoom * 1.1f32.powf(delta)).clamp(1.0 / 2.0, 4.0)
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::desktop_scroll_zoom;
+
+    #[test]
+    fn zoom_out_stops_at_original_default_200_percent() {
+        let mut zoom = 1.0;
+        for _ in 0..100 {
+            zoom = desktop_scroll_zoom(zoom, -1.0);
+        }
+        assert_eq!(zoom, 0.5);
+        assert_eq!(desktop_scroll_zoom(1.0, -1000.0), 0.5);
+        assert!(desktop_scroll_zoom(zoom, 1.0) > zoom);
+        assert_eq!(desktop_scroll_zoom(4.0, 10.0), 4.0);
+    }
+}
+
+/// AimingReticle.getX/getY and the inverse of the actual desktop tile camera.
+/// The original Core zoom is world pixels per display pixel; this renderer
+/// uses its reciprocal. Camera panning on aim is not yet implemented.
+fn desktop_aim_vector(cam: Camera, viewport: (u32, u32), cursor: [f64; 2], p: Mover)
+    -> zomboid_engine::zombie::iso::vector2::Vector2 {
+    let offscreen_zoom = 1.0 / cam.zoom;
+    let reticle = cursor.map(|v| ((v as i32) as f32 * offscreen_zoom) as i32);
+    let offset = [
+        (cam.center[0] - viewport.0 as f32 * 0.5 * offscreen_zoom) as i32 as f32,
+        (cam.center[1] - viewport.1 as f32 * 0.5 * offscreen_zoom) as i32 as f32,
+    ];
+    zomboid_engine::zombie::characters::player_aim::mouse_aim_vector(reticle, offset, [p.x, p.y, p.z])
+}
+
 struct Gfx {
+    gpu_profiler:Option<gpu_profile::GpuProfiler>,
+    format:wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
+    bind_layout: wgpu::BindGroupLayout,
+    atlas_sampler: wgpu::Sampler,
     cam_buf: wgpu::Buffer,
-    inst_buf: wgpu::Buffer,
+    bands: BTreeMap<(i32, u8, i32), GpuInstanceBand>,
+    painter_keys: Vec<stream_gpu::PainterKey>,
+    layered: bool,
+    world_depth: Option<world_depth::WorldDepth>,
+    depth_error: Option<String>,
+    min_level: i32,
+    atlas_tex: wgpu::Texture,
     player_buf: wgpu::Buffer,
-    level_ranges: Vec<u32>,
     clear: [f64; 3],
 }
 
+struct GpuInstanceBand {
+    buffer: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
+    start: usize,
+    /// CPU shadow: do not upload untouched bands after a new chunk is integrated.
+    bytes: Vec<u8>,
+}
+
 impl Gfx {
-    /// Replace the instance buffer after the scene was rebuilt (a door changed).
+    /// Replace the atlas for an initial snapshot or a non-append-only change.
+    fn set_atlas(&mut self, scene: &Scene) {
+        // The original-page renderer owns source textures independently;
+        // the only texture in this legacy pipeline is the marker swatch.
+        if self.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages){return;}
+        let a = &scene.atlas;
+        // Reuse the allocated texture and bind group if a repack retains its extent.
+        // This avoids an extra GPU allocation and pipeline rebind on such updates.
+        let extent = self.atlas_tex.size();
+        if extent.width == a.width && extent.height == a.height
+            && extent.depth_or_array_layers == a.layers {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &a.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(a.width * 4),
+                    rows_per_image: Some(a.height),
+                },
+                extent,
+            );
+            return;
+        }
+        let tex = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("stream atlas"),
+                size: wgpu::Extent3d { width: a.width, height: a.height, depth_or_array_layers: a.layers },
+                mip_level_count: 1, sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor, &a.rgba,
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default()
+        });
+        self.bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("stream atlas bind"), layout: &self.bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.cam_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.atlas_sampler) },
+            ],
+        });
+        self.atlas_tex = tex;
+    }
+    /// Growing an append-only atlas must not re-upload its previously known
+    /// pixels from the CPU. Copy them on the GPU and upload only new rectangles.
+    /// Existing sprite placements remain stable in the streaming atlas.
+    fn grow_stream_atlas(&mut self, layers:u32) -> Result<(),String> {
+        let old = self.atlas_tex.size();
+        if old.depth_or_array_layers == layers { return Ok(()); }
+        if layers < old.depth_or_array_layers || layers>self.device.limits().max_texture_array_layers {
+            return Err("invalid streamed atlas growth".into());
+        }
+        let grown = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("grown stream atlas"),
+            size: wgpu::Extent3d {
+                width: old.width, height: old.height, depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grow stream atlas copy"),
+        });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.atlas_tex, mip_level: 0,
+                origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &grown, mip_level: 0,
+                origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+            },
+            old,
+        );
+        self.queue.submit([encoder.finish()]);
+        let view = grown.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        self.bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("grown stream atlas bind"), layout: &self.bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.cam_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.atlas_sampler) },
+            ],
+        });
+        self.atlas_tex = grown;
+        Ok(())
+    }
+
+    /// One staging buffer and submission for a group of append-only rectangles.
+    fn patch_atlas(&self, patches:&[zomboid_content::atlas::AtlasPatch]) -> Result<(),String> {
+        texture_upload::upload_rects(&self.device,&self.queue,&self.atlas_tex,4,
+            patches.iter().map(|p|texture_upload::TextureRect {
+                layer:p.layer,x:p.x,y:p.y,width:p.width,height:p.height,bytes:&p.rgba,
+            }))
+    }
+
+    /// Keep the exact (z, y, x) painter order with separate GPU buffers for
+    /// eight-row bands. IsoChunkMap.doLoadGridsquare only changes local squares;
+    /// wgpu likewise need not receive the entire 9x9 window for every chunk.
     fn set_instances(&mut self, scene: &Scene) {
-        self.inst_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("inst"),
-                contents: bytemuck::cast_slice(&scene.instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        self.level_ranges = scene.level_ranges.clone();
+        if let Some(depth) = &mut self.world_depth {
+            self.depth_error = depth.sync(&self.device, &self.queue, &self.atlas_tex, scene).err();
+            if let Some(e) = &self.depth_error { log::error!("shared depth update: {e}"); }
+            self.min_level = scene.min_level;
+            return;
+        }
+        let mut next = BTreeMap::new();
+        let mut uploaded = 0usize;
+        let mut unchanged = 0usize;
+        let item_size = std::mem::size_of::<Instance>();
+        let order = stream_gpu::painter_order(&scene.meta, &scene.floor_pass, self.layered);
+        self.painter_keys = order.iter().map(|(_,key)| *key).collect();
+        let mut scratch = Vec::new();
+        for slice in stream_gpu::partition_bands(&self.painter_keys) {
+            let key = (slice.z, slice.phase, slice.y_band);
+            let (start, end) = (slice.start, slice.end);
+            scratch.clear();
+            scratch.extend(order[start..end].iter().map(|(i,_)| scene.instances[*i]));
+            let bytes: &[u8] = bytemuck::cast_slice(&scratch);
+            let count = (end - start) as u32;
+            let mut band = if let Some(band) = self.bands.remove(&key) {
+                band
+            } else {
+                let capacity = bytes.len().next_power_of_two().max(item_size);
+                GpuInstanceBand {
+                    buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("stream instance band"),
+                        size: capacity as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    capacity,
+                    count: 0,
+                    start,
+                    bytes: Vec::new(),
+                }
+            };
+            if bytes.len() > band.capacity {
+                band.capacity = bytes.len().next_power_of_two();
+                band.buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("stream instance band grow"),
+                    size: band.capacity as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                band.bytes.clear();
+            }
+            if band.bytes.as_slice() != bytes {
+                // The insertion/removal of squares can shift following sprites
+                // within this band. Upload its new contiguous image, not all bands.
+                if !bytes.is_empty() {
+                    self.queue.write_buffer(&band.buffer, 0, bytes);
+                    uploaded += bytes.len();
+                }
+                band.bytes.clear();
+                band.bytes.extend_from_slice(bytes);
+            } else {
+                unchanged += 1;
+            }
+            band.count = count;
+            band.start = start;
+            next.insert(key, band);
+        }
+        self.bands = next; // outgoing bands are freed with their buffers
+        self.min_level = scene.min_level;
+        log::trace!("World Streamer GPU instances: {} bands, {} unchanged, {} bytes uploaded",
+            self.bands.len(), unchanged, uploaded);
+    }
+
+    fn set_prepared_instances(&mut self,scene:&Scene)->Result<(),String>{
+        if let Some(depth)=&mut self.world_depth{
+            depth.sync_prepared(&self.device,&self.queue,&self.atlas_tex,scene)?;
+            self.depth_error=None;
+            self.min_level=scene.min_level;
+        }else{self.set_instances(scene);}
+        Ok(())
     }
     fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
         scene: &Scene,
-    ) -> Self {
+        layered: bool,
+        root: &std::path::Path,
+        fbo:bool,
+    ) -> Result<Self, String> {
         let a = &scene.atlas;
+        let page_mode=layered&&fbo;
+        let marker_rgba=[255u8,40,40,255,40,200,60,255];
+        let (width,height,layers,rgba)=if page_mode{(2,1,1,marker_rgba.as_slice())}
+            else{(a.width,a.height,a.layers,a.rgba.as_slice())};
         let tex = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
                 label: Some("atlas"),
                 size: wgpu::Extent3d {
-                    width: a.width,
-                    height: a.height,
-                    depth_or_array_layers: a.layers,
+                    width,
+                    height,
+                    depth_or_array_layers: layers,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &a.rgba,
+            rgba,
         );
         let view = tex.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -100,11 +385,6 @@ impl Gfx {
             size: 32,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        });
-        let inst_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("inst"),
-            contents: bytemuck::cast_slice(&scene.instances),
-            usage: wgpu::BufferUsages::VERTEX,
         });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
@@ -200,20 +480,47 @@ impl Gfx {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self {
+        let world_depth = if layered {
+            let mut depth=world_depth::WorldDepth::new(&device,format,root)?;
+            depth.set_fbo_cache_enabled(fbo);
+            depth.set_gpu_pages_enabled(root,page_mode,scene.shared_decoded_pages())?;
+            Some(depth)
+        } else { None };
+        let mut gfx = Self {
+            gpu_profiler:None,
+            format,
             device,
             queue,
             pipeline,
             bind,
+            bind_layout: bgl,
+            atlas_sampler: samp,
             cam_buf,
-            inst_buf,
+            bands: BTreeMap::new(),
+            painter_keys: Vec::new(),
+            layered,
+            world_depth,
+            depth_error: None,
+            min_level: scene.min_level,
+            atlas_tex: tex,
             player_buf,
-            level_ranges: scene.level_ranges.clone(),
             clear: scene.clear.map(|c| c as f64),
-        }
+        };
+        gfx.set_instances(scene);
+        if let Some(e) = gfx.depth_error.take() { return Err(e); }
+        Ok(gfx)
     }
 
     fn draw(&self, view: &wgpu::TextureView, size: (u32, u32), cam: Camera, markers: &[Instance]) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.draw_tiles(&mut enc, view, size, cam, markers, 0..usize::MAX, true);
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Preserve the existing tile painter order around a character render pass.
+    /// This is a presentation approximation, not the original shared IsoDepthHelper depth buffer.
+    fn draw_tiles(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, size: (u32, u32), cam: Camera,
+                  markers: &[Instance], range: std::ops::Range<usize>, clear: bool) {
         let markers = &markers[..markers.len().min(2048)];
         if !markers.is_empty() {
             self.queue
@@ -229,7 +536,6 @@ impl Gfx {
         };
         self.queue
             .write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&u));
-        let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
@@ -238,12 +544,12 @@ impl Gfx {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                        load: if clear { wgpu::LoadOp::Clear(wgpu::Color {
                             r: self.clear[0],
                             g: self.clear[1],
                             b: self.clear[2],
                             a: 1.0,
-                        }),
+                        }) } else { wgpu::LoadOp::Load },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -254,44 +560,133 @@ impl Gfx {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
-            pass.set_vertex_buffer(0, self.inst_buf.slice(..));
-            let top = (cam.max_level + 1).min(self.level_ranges.len() - 1);
-            pass.draw(0..4, 0..self.level_ranges[top]);
+            let max_z = self.min_level.saturating_add(cam.max_level as i32);
+            // BTreeMap iterates in (z, 8-row band) order, exactly preserving
+            // the original flat (z, y, x) painter order and alpha blending.
+            for (&(z, _, _), band) in &self.bands {
+                if z > max_z { break; }
+                let lo = range.start.max(band.start);
+                let hi = range.end.min(band.start + band.count as usize);
+                if lo < hi {
+                    pass.set_vertex_buffer(0, band.buffer.slice(..));
+                    pass.draw(0..4, (lo - band.start) as u32..(hi - band.start) as u32);
+                }
+            }
             if !markers.is_empty() {
                 pass.set_vertex_buffer(0, self.player_buf.slice(..));
                 pass.draw(0..4, 0..markers.len() as u32);
             }
         }
-        self.queue.submit([enc.finish()]);
     }
+
+    fn draw_player(&mut self, target: &wgpu::TextureView, size: (u32,u32), cam: Camera,
+                   _scene: &Scene, markers: &[Instance], player: &DesktopPlayer,
+                   renderer: &mut CharacterRenderer) -> Result<(), String> {
+        self.draw_player_sample(target,size,cam,_scene,markers,player,renderer,None,None)
+    }
+
+    fn draw_player_sample(&mut self,target:&wgpu::TextureView,size:(u32,u32),cam:Camera,
+        scene:&Scene,markers:&[Instance],player:&DesktopPlayer,renderer:&mut CharacterRenderer,
+        sample:Option<&visual_interpolation::VisualSample>,zombie_renderers:Option<&mut desktop_zombies::ZombieRenderers>)->Result<(),String>{
+        if let Some(e)=&self.depth_error { return Err(e.clone()); }
+        let p = sample.map_or_else(||player.position(),|s|s.position);
+        let z = p.z.floor() as i32;
+        let max_z = self.min_level.saturating_add(cam.max_level as i32);
+        let center=[p.x,p.y];
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,0);}
+        let depth=self.world_depth.as_mut().ok_or("missing world depth renderer")?
+            .draw(&self.device,&self.queue,&mut enc,target,size,cam,center,max_z,self.clear)?;
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,1);}
+        if z <= max_z {
+            player.sync_equipment_visuals(scene,renderer,&self.device,&self.queue,self.format)?;
+            let skin=player.skinning();
+            let pose=sample.map(|s|&s.pose).or_else(||player.controller.pose()).ok_or("missing animated pose")?;
+            let palette=if sample.is_some(){pose.skin_transforms(skin,skin)?}else{player.palette()?};
+            renderer.render_equipped(&self.device, &self.queue, &mut enc, target, &palette,
+                CharacterView { position: [p.x,p.y,p.z], rendered_angle: sample.map_or_else(||player.angle(),|s|s.angle),
+                    camera_center: cam.center, zoom: cam.zoom, viewport: size, ambient: cam.ambient,
+                    square_depth:Some(world_depth::square_depth(center,[p.x,p.y,p.z])) }, Some(depth),pose,skin)?;
+        }
+        if let Some(renderers)=zombie_renderers {
+            renderers.prepare(&self.device,&self.queue,self.format,player,renderer,false)?;
+            for (id,actor) in player.live_zombie_actors(){
+                if actor.sp.population_virtualization_pending{continue;}
+                let m=&actor.character.moving;
+                if m.z.floor() as i32>max_z||scene.current_square(m.x,m.y,m.z).is_none(){continue;}
+                let c=iso(m.x,m.y,m.z.floor() as i32);
+                // Cull models outside the viewport before palette/upload work.
+                if (c[0]-cam.center[0]).abs()*cam.zoom>size.0 as f32*0.5+128.0
+                    ||(c[1]-cam.center[1]).abs()*cam.zoom>size.1 as f32*0.5+256.0{continue;}
+                renderers.draw(&self.device,&self.queue,&mut enc,target,self.format,depth,actor,id,
+                    CharacterView{position:[m.x,m.y,m.z],rendered_angle:0.0,camera_center:cam.center,
+                        zoom:cam.zoom,viewport:size,ambient:cam.ambient,square_depth:None},center)?;
+            }
+        }
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,2);}
+        // FBORenderCell.performRenderTiles: translucent floors/objects
+        // follow the player and other opaque moving models.
+        self.world_depth.as_mut().ok_or("missing world depth renderer")?
+            .draw_translucent(&mut enc,target)?;
+        // Debug/placeholder markers are UI-like overlays, not physical character models.
+        if !markers.is_empty() {
+            if self.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages){
+                let a=&scene.atlas;
+                let mapped:Vec<_>=markers.iter().map(|i|{
+                    let mut v=*i;
+                    let zombie=a.sprites.get("__zombie").is_some_and(|s|i.layer==s.layer as f32
+                        && (i.uv[0]*a.width as f32-s.ax as f32-1.).abs()<0.25
+                        && (i.uv[1]*a.height as f32-s.ay as f32-1.).abs()<0.25);
+                    let u=if zombie{0.75}else{0.25};
+                    v.uv=[u,0.5,u,0.5];v.layer=0.;
+                    v
+                }).collect();
+                self.draw_tiles(&mut enc,target,size,cam,&mapped,0..0,false);
+            }else{self.draw_tiles(&mut enc, target, size, cam, markers, 0..0, false);}
+        }
+        if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,3);gpu.resolve(&mut enc);}
+        self.queue.submit([enc.finish()]);
+        if let Some(gpu)=&mut self.gpu_profiler{gpu.submitted();}
+        Ok(())
+    }
+
 }
 
 fn init_device(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'static>>,
+    profile_gpu:bool,
 ) -> anyhow::Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         compatible_surface: surface,
         ..Default::default()
     }))?;
     let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor{required_features:if profile_gpu{gpu_profile::features(&adapter)}else{wgpu::Features::empty()},..Default::default()}))?;
     Ok((adapter, device, queue))
 }
 
 /// Offscreen render + readback to PNG (same draw path as the window).
+#[allow(clippy::too_many_arguments)]
 fn screenshot(
+    root: &std::path::Path,
+    save_dir: Option<&std::path::Path>,
     scene: &Scene,
     cam: Camera,
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
+    mut real_player: Option<&mut DesktopPlayer>,
+    diagnostic_inventory: bool,
+    hud: hud_bridge::HudOptions,
+    clock: Option<&zomboid_scene::sim::GameClock>,
     extra: Vec<Instance>,
     out: &str,
+    fbo:bool,
 ) -> anyhow::Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let (_a, device, queue) = init_device(&instance, None)?;
+    let (_a, device, queue) = init_device(&instance, None,false)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let gfx = Gfx::new(device, queue, format, scene);
+    let mut gfx = Gfx::new(device, queue, format, scene, real_player.is_some(), root,fbo).map_err(anyhow::Error::msg)?;
     let extent = wgpu::Extent3d {
         width: size.0,
         height: size.1,
@@ -309,8 +704,57 @@ fn screenshot(
     });
     let view = tex.create_view(&Default::default());
     let mut mk: Vec<Instance> = extra;
-    mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
-    gfx.draw(&view, size, cam, &mk);
+    if let Some(p) = real_player.as_deref_mut() {
+        let mut renderer = p.renderer(&gfx.device, &gfx.queue, format).map_err(anyhow::Error::msg)?;
+        let mut zombie_renderers=if p.live_zombie_actors().next().is_some(){Some(p.zombie_renderers(root).map_err(anyhow::Error::msg)?)}else{None};
+        if let Some(z)=zombie_renderers.as_mut(){
+            z.prepare(&gfx.device,&gfx.queue,format,p,&renderer,true).map_err(anyhow::Error::msg)?;
+        }
+        gfx.draw_player_sample(&view,size,cam,scene,&mk,p,&mut renderer,None,zombie_renderers.as_mut()).map_err(anyhow::Error::msg)?;
+        if hud.enabled {
+            hud_bridge::draw_hud_overlay(
+                &gfx.device,
+                &gfx.queue,
+                &view,
+                format,
+                size,
+                root,
+                save_dir,
+                hud,
+                Some(p),
+                clock,
+            )?;
+        }
+        if p.inventory_ui.open {
+            if diagnostic_inventory {
+                let panel = inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, root).map_err(anyhow::Error::msg)?;
+                panel.draw(&gfx.device, &gfx.queue, &view, size.0, size.1, &p.inventory_ui.lines(&p.controller.player));
+            } else {
+                let snapshot = p.inventory_snapshot(scene, clock).map_err(anyhow::Error::msg)?;
+                let mut ui = lua_inventory::LuaInventory::new(root, size, snapshot).map_err(anyhow::Error::msg)?;
+                let mut renderer = lua_ui_renderer::LuaUiRenderer::new(&gfx.device,&gfx.queue,format,root).map_err(anyhow::Error::msg)?;
+                let commands=ui.draw_commands(size).map_err(anyhow::Error::msg)?;
+                renderer.draw(&gfx.device,&gfx.queue,&view,size.0,size.1,&commands).map_err(anyhow::Error::msg)?;
+            }
+        }
+    } else {
+        mk.extend(player.map(|(x, y, z)| scene.marker("__player", x, y, z)));
+        gfx.draw(&view, size, cam, &mk);
+        if hud.enabled {
+            hud_bridge::draw_hud_overlay(
+                &gfx.device,
+                &gfx.queue,
+                &view,
+                format,
+                size,
+                root,
+                save_dir,
+                hud,
+                None,
+                clock,
+            )?;
+        }
+    }
     let bpr = (size.0 * 4).div_ceil(256) * 256;
     let buf = gfx.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -352,18 +796,302 @@ fn screenshot(
     Ok(())
 }
 
+// Host feedback until original door audio, render effects and halo notes are
+// connected. The same message is used for synchronous and worker outcomes.
+fn door_feedback(window:&Window,target:DoorTarget,result:Result<bool,String>){
+    let message=match result {
+        Err(e)=>format!("Door interaction cancelled: {e}"),
+        Ok(_)=>match target.outcome {
+            DoorOutcome::Toggle=>if target.open {"Door closed"}else{"Door opened"}.to_owned(),
+            DoorOutcome::Locked=>"Door locked".to_owned(),
+            DoorOutcome::Barricaded=>"Door barricaded".to_owned(),
+            DoorOutcome::Obstructed=>"Door blocked".to_owned(),
+            DoorOutcome::UnknownObstruction=>"Door obstruction unknown (unsupported saved vehicle)".to_owned(),
+            DoorOutcome::IncompleteGroup=>"Door group incomplete or not fully resident".to_owned(),
+        },
+    };
+    log::info!("{message} at {:?} object {}",target.square,target.object_index);
+    window.set_title(&format!("zomboid-rs | {message}"));
+}
+
+fn window_feedback(window:&Window,mutation:WindowMutation,result:Result<(),String>){
+    let message=match result{
+        Err(e)=>format!("Window interaction cancelled: {e}"),
+        Ok(())=>match mutation{
+            WindowMutation::Toggle{open:true}=>"Window opened".to_owned(),
+            WindowMutation::Toggle{open:false}=>"Window closed".to_owned(),
+            WindowMutation::BreakLock=>"Window lock jammed".to_owned(),
+            _=>format!("Window action completed: {mutation:?}"),
+        },
+    };
+    log::info!("{message}");window.set_title(&format!("zomboid-rs | {message}"));
+}
+
+/// A click is an input edge as well as a held button. A short press can
+/// occur entirely between two 30 Hz ticks, or before Aim has entered.
+#[derive(Default)]
+struct WorldAttackInput {
+    held: bool,
+    pending_ticks: u8,
+}
+
+impl WorldAttackInput {
+    fn press(&mut self, aimed: bool) {
+        self.held = aimed;
+        self.pending_ticks = if aimed { 6 } else { 0 };
+    }
+
+    fn release(&mut self) { self.held = false; }
+
+    fn clear(&mut self) { *self = Self::default(); }
+
+    fn sample(&mut self, allowed: bool) -> bool {
+        if !allowed {
+            self.clear();
+            return false;
+        }
+        let requested = self.held || self.pending_ticks > 0;
+        self.pending_ticks = self.pending_ticks.saturating_sub(1);
+        requested
+    }
+
+    fn accepted(&mut self) { self.pending_ticks = 0; }
+}
+
+fn modifier_down(keys: &std::collections::HashSet<KeyCode>, modifiers: winit::keyboard::ModifiersState,
+    left: KeyCode, right: KeyCode, modifier: winit::keyboard::ModifiersState) -> bool {
+    modifiers.contains(modifier) || keys.contains(&left) || keys.contains(&right)
+}
+
 struct Live {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     gfx: Gfx,
+    character_renderer: Option<CharacterRenderer>,
+    zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
+    inventory_panel: Option<inventory_panel::InventoryPanel>,
+    lua_inventory: Option<lua_inventory::LuaInventory>,
+    lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    live_hud: Option<hud_bridge::LiveHud>,
+    cursor: [f64; 2],
+    /// Right-button press that was not consumed by an original UI widget.
+    world_aim_button: bool,
+    world_attack: WorldAttackInput,
+    world_right_down: Option<(std::time::Instant,[f64;2])>,
+    modifiers: winit::keyboard::ModifiersState,
+}
+
+/// Pending FIFO publications retain their staged color cursor across redraws.
+/// The same scheduler is used by the desktop and the offscreen benchmark.
+struct StreamPublication{
+    pending:VecDeque<Completion>,
+    door_results:Vec<(scene::DoorTarget,Result<bool,String>)>,
+    door_metal_results:Vec<scene::metal_barricade::MetalBarricadeMutation<scene::metal_barricade::DoorMetalTarget>>,
+    thump_results:Vec<Result<(),String>>,
+    window_results:Vec<(scene::WindowTarget,WindowMutation,Result<(),String>)>,
+    color_cursor:usize,
+    page_stage_started:bool,
+    budget_ms:f64,
+}
+impl StreamPublication{
+    fn new(budget_ms:f64)->Self{Self{pending:VecDeque::new(),door_results:Vec::new(),door_metal_results:Vec::new(),thump_results:Vec::new(),window_results:Vec::new(),color_cursor:0,page_stage_started:false,budget_ms}}
+    fn advance(&mut self,worker:&mut AsyncWorldStreamer,scene:&mut Scene,gfx:&mut Gfx,
+        profile:&mut frame_profile::Frame)->Result<(bool,bool),String>{
+        let started=std::time::Instant::now();
+        if self.pending.is_empty(){self.pending.extend(worker.poll());}
+        let (mut atlas_dirty,mut instances_dirty)=(false,false);
+        while let Some(front)=self.pending.front(){
+            let snapshot=match front{
+                Completion::Prepared(s)=>s,
+                Completion::DoorResult{..}=>{
+                    if let Some(Completion::DoorResult{target,result})=self.pending.pop_front(){self.door_results.push((target,result));}
+                    break;
+                }
+                Completion::WindowResult{..}=>{
+                    if let Some(Completion::WindowResult{target,mutation,result})=self.pending.pop_front(){self.window_results.push((target,mutation,result));}
+                    // Acknowledge this exact publication before accepting any
+                    // later snapshot that could remove the target's chunk.
+                    break;
+                }
+                Completion::DoorMetalResult{..}=>{
+                    if let Some(Completion::DoorMetalResult{mutation})=self.pending.pop_front(){self.door_metal_results.push(mutation);}
+                    break;
+                }
+                Completion::ThumpResult{..}=>{
+                    // The worker sends this only after its matching Prepared.
+                    // Our FIFO publication loop must accept that snapshot,
+                    // including collision and depth, before releasing AI.
+                    if let Some(Completion::ThumpResult{result})=self.pending.pop_front(){self.thump_results.push(result);}
+                    break;
+                }
+                Completion::Failed(e)=>return Err(e.clone()),
+            };
+            let depth_ready=match gfx.world_depth.as_mut(){
+                Some(depth)=>{
+                    let t=std::time::Instant::now();
+                    let ready=if depth.uses_gpu_pages(){
+                        if self.page_stage_started{
+                            depth.prepare_gpu_pending(&gfx.device,&gfx.queue)?
+                        }else{
+                            let ready=depth.prepare_gpu_snapshot(&gfx.device,&gfx.queue,snapshot,scene)?;
+                            self.page_stage_started=true;
+                            ready
+                        }
+                    }else{depth.prepare_snapshot(snapshot,&scene.atlas)?};
+                    profile.color+=frame_profile::ms(t);
+                    ready
+                },
+                None=>true,
+            };
+            let pages=gfx.world_depth.as_ref().is_some_and(world_depth::WorldDepth::uses_gpu_pages);
+            let mut color_ready=true;
+            if let Some(delta)=snapshot.atlas_delta.as_ref().filter(|_|!pages){
+                let t=std::time::Instant::now();
+                if self.color_cursor==0{gfx.grow_stream_atlas(delta.layers)?;}
+                let end=texture_upload::batch_end(&delta.patches,self.color_cursor,2*1024*1024,128);
+                if end>self.color_cursor{
+                    let batch=&delta.patches[self.color_cursor..end];
+                    gfx.patch_atlas(batch)?;
+                    profile.color_patches+=batch.len();
+                    profile.color_bytes+=batch.iter().map(|p|p.rgba.len()).sum::<usize>();
+                    self.color_cursor=end;
+                }
+                color_ready=end==delta.patches.len();
+                profile.color+=frame_profile::ms(t);
+            }
+            // The old scene and its graphics remain coherent until the
+            // actual color and depth data for this snapshot are available.
+            if !depth_ready||!color_ready{break;}
+            if let Some(Completion::Prepared(snapshot))=self.pending.pop_front(){
+                let full=snapshot.atlas.is_some();
+                let t=std::time::Instant::now();
+                let report=scene.accept_stream_snapshot(snapshot).map_err(|e|e.to_string())?;
+                self.color_cursor=0;
+                self.page_stage_started=false;
+                profile.commits+=1;
+                instances_dirty=true;
+                atlas_dirty|=report.atlas_changed;
+                log::debug!("World Streamer: +{} -{} disk {} teleport {} atlas {} commit {:.1}ms",
+                    report.loaded,report.unloaded,report.restored_from_disk,report.teleported,
+                    report.atlas_changed,frame_profile::ms(t));
+                // Only a full replacement uploads the full color atlas;
+                // append-only deltas were transferred before publication.
+                if full&&report.atlas_changed&&!pages{
+                    let t=std::time::Instant::now();
+                    gfx.set_atlas(scene);
+                    profile.color_bytes+=scene.atlas.rgba.len();
+                    profile.color+=frame_profile::ms(t);
+                }
+                if full { scene.enable_gpu_atlas_deltas(); }
+                scene.gpu_atlas_full=false;
+                scene.gpu_atlas_patches.clear();
+                let t=std::time::Instant::now();
+                gfx.set_prepared_instances(scene)?;
+                profile.depth+=frame_profile::ms(t);
+            }
+            if frame_profile::ms(started)>=self.budget_ms{break;}
+        }
+        profile.pending=self.pending.len();
+        Ok((atlas_dirty,instances_dirty))
+    }
+}
+
+/// Real map, same GPU world renderer and same async publication scheduler as
+/// the desktop. A fixed camera route isolates streaming from player input,
+/// collision, animation and UI; no save or world mutation is performed.
+fn stream_benchmark(root:&std::path::Path,scene:&mut Scene,worker:&mut AsyncWorldStreamer,
+    spawn:Player,mut cam:Camera,frames:u32,budget:f64,path:&std::path::Path,bundles:bool,fbo:bool)->anyhow::Result<()>{
+    anyhow::ensure!(frames>=60,"stream benchmark requires at least 60 frames");
+    let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let (adapter,device,queue)=init_device(&instance,None,false)?;
+    println!("STREAM BENCHMARK GPU {}",adapter.get_info().name);
+    let format=wgpu::TextureFormat::Rgba8Unorm;
+    let mut gfx=Gfx::new(device,queue,format,scene,true,root,fbo).map_err(anyhow::Error::msg)?;
+    if let Some(depth)=&mut gfx.world_depth{depth.set_render_bundle_cache_enabled(bundles);}
+    let size=(1280,720);
+    let tex=gfx.device.create_texture(&wgpu::TextureDescriptor{
+        label:Some("stream benchmark target"),size:wgpu::Extent3d{width:size.0,height:size.1,depth_or_array_layers:1},
+        mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
+        usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+    });
+    let view=tex.create_view(&Default::default());
+    let mut publication=StreamPublication::new(budget);
+    let started=std::time::Instant::now();
+    loop{
+        let mut profile=frame_profile::Frame::default();
+        publication.advance(worker,scene,&mut gfx,&mut profile).map_err(anyhow::Error::msg)?;
+        if profile.commits>0{break;}
+        anyhow::ensure!(started.elapsed().as_secs()<60,"initial stream snapshot timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
+    let mut profiler=frame_profile::Profiler::new(path)?;
+    let mut last=std::time::Instant::now();
+    let period=std::time::Duration::from_secs_f64(1./60.);
+    let mut total_commits=0u64;
+    // Follow the same area as the reported hitch (west then north from the
+    // supplied spawn). Finish with one stationary second for queued chunks.
+    for i in 0..frames+60{
+        let now=std::time::Instant::now();
+        let progress=(i as f32/(frames-1) as f32).min(1.0);
+        let x=spawn.x-21.0*(progress/0.37).min(1.0);
+        let y=spawn.y-36.0*((progress-0.37)/0.63).clamp(0.0,1.0);
+        let mut p=frame_profile::Frame{interval:(now-last).as_secs_f64()*1000.,x,y,..Default::default()};
+        last=now;
+        worker.request(x,y).map_err(anyhow::Error::msg)?;
+        publication.advance(worker,scene,&mut gfx,&mut p).map_err(anyhow::Error::msg)?;
+        total_commits+=u64::from(p.commits);
+        p.stream=(frame_profile::ms(now)-p.color-p.depth).max(0.0);
+        let c=iso(x,y,spawn.z);
+        cam.center=[c[0],c[1]-CAM_OVER_FEET];
+        let draw=std::time::Instant::now();
+        let mut encoder=gfx.device.create_command_encoder(&Default::default());
+        gfx.world_depth.as_mut().ok_or_else(||anyhow::anyhow!("missing benchmark renderer"))?
+            .draw(&gfx.device,&gfx.queue,&mut encoder,&view,size,cam,[x,y],spawn.z,gfx.clear)
+            .map_err(anyhow::Error::msg)?;
+        gfx.world_depth.as_mut().unwrap().draw_translucent(&mut encoder,&view).map_err(anyhow::Error::msg)?;
+        gfx.queue.submit([encoder.finish()]);
+        p.draw=frame_profile::ms(draw);
+        let wait=std::time::Instant::now();
+        // Explicit GPU completion avoids benchmarking a growing submit queue.
+        gfx.device.poll(wgpu::PollType::wait_indefinitely())?;
+        p.gpu_wait=frame_profile::ms(wait);
+        p.submitted=true;
+        p.cpu=frame_profile::ms(now);
+        profiler.record(p)?;
+        if let Some(remaining)=period.checked_sub(now.elapsed()){std::thread::sleep(remaining);}
+    }
+    anyhow::ensure!(total_commits>0,"benchmark did not consume any streaming snapshots");
+    if fbo {
+        let depth=gfx.world_depth.as_ref().ok_or_else(||anyhow::anyhow!("missing benchmark FBO renderer"))?;
+        let cache=depth.cache_stats();
+        let pages=depth.page_stats();
+        anyhow::ensure!(cache.hits>0&&cache.builds>0,"benchmark did not reuse FBO rasters");
+        anyhow::ensure!(pages.pinned_pages>0&&pages.resident_bytes<=pages.budget_bytes,"invalid benchmark source-page residency");
+        println!("STREAM FBO {cache:?}");
+        println!("STREAM FBO RESIDENCY bytes={} resident_pages={} pooled_pages={}",
+            cache.resident_bytes,cache.resident_pages,cache.pooled_pages);
+        println!("STREAM GPU PAGES {pages:?}");
+    }
+    println!("STREAM BENCHMARK OK {total_commits} commits, {} frames -> {}",frames+60,path.display());
+    Ok(())
 }
 
 struct App {
+    root: std::path::PathBuf,
+    save_dir: Option<std::path::PathBuf>,
+    hud_opts: hud_bridge::HudOptions,
     scene: Scene,
+    async_stream: Option<AsyncWorldStreamer>,
+    native_export:Option<std::path::PathBuf>,
+    native_export_full:bool,
     live: Option<Live>,
     cam: Camera,
     world: World,
+    real_player: Option<DesktopPlayer>,
+    player_failed: bool,
+    diagnostic_inventory: bool,
     lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
@@ -371,6 +1099,56 @@ struct App {
     last: std::time::Instant,
     /// Continuous height of the player (fractional on stairs); `None` until the first move.
     height: Option<f32>,
+    stream_publication:StreamPublication,
+    profiler:Option<frame_profile::Profiler>,
+    gpu_profile_path:Option<std::path::PathBuf>,
+    resource_profiler:Option<resource_profile::ResourceProfiler>,
+    world_metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    profile_frame_id:u64,
+    interpolate_visuals:bool,
+    previous_visual:Option<visual_interpolation::VisualSample>,
+    depth_bundles:bool,
+    fbo:bool,
+    no_vsync:bool,
+    profile_frames:Option<u64>,
+    submitted_frames:u64,
+}
+
+/// Prefer truly unsynchronized presentation; never silently fall back to FIFO.
+fn select_present_mode(modes:&[wgpu::PresentMode],no_vsync:bool)->Result<wgpu::PresentMode,String>{
+    use wgpu::PresentMode::*;
+    if !no_vsync{return Ok(Fifo);}
+    [Immediate,Mailbox].into_iter().find(|m|modes.contains(m))
+        .ok_or_else(||format!("--no-vsync unsupported by surface: {modes:?}"))
+}
+
+/// Vulkan Mailbox can hold a front buffer while the next image is acquired.
+/// A higher latency budget is a diagnostic option, not a proven fix for
+/// compositor/driver stalls. Keep the known-good default without the flag.
+fn desired_surface_latency(mode:wgpu::PresentMode,mailbox_extra_image:bool)->u32{
+    if mailbox_extra_image&&mode==wgpu::PresentMode::Mailbox {3}else{2}
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::{desired_surface_latency,select_present_mode};
+    use wgpu::PresentMode::*;
+
+    #[test]
+    fn explicit_uncapped_mode_never_silently_uses_fifo() {
+        assert_eq!(select_present_mode(&[Fifo, Mailbox, Immediate], false).unwrap(), Fifo);
+        assert_eq!(select_present_mode(&[Fifo, Mailbox, Immediate], true).unwrap(), Immediate);
+        assert_eq!(select_present_mode(&[Fifo, Mailbox], true).unwrap(), Mailbox);
+        assert!(select_present_mode(&[Fifo], true).is_err());
+    }
+
+    #[test]
+    fn mailbox_latency_extra_image_is_opt_in() {
+        assert_eq!(desired_surface_latency(Mailbox,false),2);
+        assert_eq!(desired_surface_latency(Mailbox,true),3);
+        assert_eq!(desired_surface_latency(Fifo,true),2);
+        assert_eq!(desired_surface_latency(Immediate,true),2);
+    }
 }
 
 impl ApplicationHandler for App {
@@ -384,7 +1162,7 @@ impl ApplicationHandler for App {
         let window = Arc::new(el.create_window(attrs).unwrap());
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone()).unwrap();
-        let (adapter, device, queue) = init_device(&instance, Some(&surface)).expect("gpu");
+        let (adapter, device, queue) = init_device(&instance, Some(&surface),self.gpu_profile_path.is_some()).expect("gpu");
         let caps = surface.get_capabilities(&adapter);
         // non-sRGB so atlas bytes pass through unchanged (matches the CPU reference)
         let format = caps
@@ -394,24 +1172,137 @@ impl ApplicationHandler for App {
             .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
         let sz = window.inner_size();
+        let present_mode=match select_present_mode(&caps.present_modes,self.no_vsync){
+            Ok(mode)=>mode,
+            Err(e)=>{log::error!("{e}");el.exit();return;}
+        };
+        println!("presentation: {present_mode:?} (adapter: {})",adapter.get_info().name);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: sz.width.max(1),
             height: sz.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: desired_surface_latency(present_mode,
+                std::env::args().any(|arg|arg=="--mailbox-extra-image")),
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let gfx = Gfx::new(device, queue, format, &self.scene);
+        let mut gfx = match Gfx::new(device, queue, format, &self.scene, self.real_player.is_some(), &self.root,self.fbo) {
+            Ok(g) => g,
+            Err(e) => { log::error!("world renderer initialization: {e}"); el.exit(); return; }
+        };
+        if self.async_stream.is_some(){self.scene.enable_gpu_atlas_deltas();}
+        if let Some(depth)=&mut gfx.world_depth{depth.set_render_bundle_cache_enabled(self.depth_bundles);}
+        let mut character_renderer = match self.real_player.as_ref()
+            .map(|p| p.renderer(&gfx.device, &gfx.queue, format)).transpose() {
+                Ok(renderer) => renderer,
+                Err(e) => { log::error!("Human renderer initialization: {e}"); el.exit(); return; }
+            };
+        let inventory_panel = if self.real_player.is_some() && self.diagnostic_inventory {
+            match inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, &self.root) {
+                Ok(panel) => Some(panel),
+                Err(e) => { log::error!("inventory panel: {e}"); None }
+            }
+        } else { None };
+        let mut lua_ui_renderer = if self.real_player.is_some() && !self.diagnostic_inventory {
+            match lua_ui_renderer::LuaUiRenderer::new(&gfx.device, &gfx.queue, format, &self.root) {
+                Ok(renderer) => Some(renderer),
+                Err(e) => { log::error!("original Lua UI renderer: {e}"); None }
+            }
+        } else { None };
+        // The original UI VM and its first visible resources are initialized
+        // during startup, not in the keyboard callback for opening inventory.
+        let mut lua_inventory = None;
+        if let (Some(p), Some(renderer)) = (&mut self.real_player, &mut lua_ui_renderer) {
+            let start = std::time::Instant::now();
+            let result = (|| -> Result<lua_inventory::LuaInventory, String> {
+                p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
+                let snapshot = p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
+                let mut ui = lua_inventory::LuaInventory::new(&self.root, (config.width,config.height), snapshot)?;
+                let commands = ui.draw_commands((config.width,config.height))?;
+                renderer.prewarm(&gfx.device,&gfx.queue,&commands)?;
+                Ok(ui)
+            })();
+            match result {
+                Ok(ui) => { lua_inventory = Some(ui); println!("inventory: original Lua UI preloaded in {:.2}s", start.elapsed().as_secs_f64()); }
+                Err(e) => log::error!("inventory preload: {e}"),
+            }
+        }
+        let mut zombie_renderers=match self.real_player.as_ref().filter(|p|p.population_enabled()||p.live_zombie_actors().next().is_some())
+            .map(|p|p.zombie_renderers(&self.root)).transpose(){
+            Ok(r)=>r,
+            Err(e)=>{log::error!("native zombie renderer: {e}");el.exit();return;}
+        };
+        if let (Some(z),Some(p),Some(renderer))=(&mut zombie_renderers,&self.real_player,&character_renderer){
+            let started=std::time::Instant::now();
+            if let Err(e)=z.prepare(&gfx.device,&gfx.queue,format,p,renderer,true){
+                log::error!("native zombie visual preload: {e}");el.exit();return;
+            }
+            println!("zombie visuals: {} original outfits preloaded in {:.2}s",z.uploaded,started.elapsed().as_secs_f64());
+        }
+        // Execute the real initial world/model render path before starting
+        // the simulation clock. Pipeline creation alone does not warm lazy
+        // driver compilation, render targets or FBO composition.
+        let warmup=std::time::Instant::now();
+        let target=gfx.device.create_texture(&wgpu::TextureDescriptor{
+            label:Some("startup render warmup"),size:wgpu::Extent3d{width:config.width,height:config.height,depth_or_array_layers:1},
+            mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,
+            usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[],
+        });
+        let view=target.create_view(&Default::default());
+        let size=(config.width,config.height);
+        let mut markers:Vec<_>=self.world.zombies.iter().filter(|z|!z.combat_dead&&!z.native_owned)
+            .map(|z|self.scene.marker("__zombie",z.x,z.y,z.z)).collect();
+        if self.real_player.is_none(){markers.push(self.scene.marker("__player",self.world.player.x,self.world.player.y,self.world.player.z));}
+        for _ in 0..2{
+            if let (Some(p),Some(renderer))=(&self.real_player,&mut character_renderer){
+                if let Err(e)=gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,None,zombie_renderers.as_mut()){
+                    log::error!("startup render warmup: {e}");el.exit();return;
+                }
+            }else{gfx.draw(&view,size,self.cam,&markers);}
+            if let Err(e)=gfx.device.poll(wgpu::PollType::wait_indefinitely()){
+                log::error!("startup GPU warmup: {e}");el.exit();return;
+            }
+        }
+        println!("graphics: initial render pipelines and targets warmed in {:.2}s",warmup.elapsed().as_secs_f64());
+        if let Some(path)=&self.gpu_profile_path{
+            match gpu_profile::GpuProfiler::new(&gfx.device,&gfx.queue,path){
+                Ok(Some(p))=>{gfx.gpu_profiler=Some(p);println!("GPU timestamp profile -> {}",path.display());}
+                Ok(None)=>log::warn!("GPU timestamp queries unsupported by selected adapter"),
+                Err(e)=>{log::error!("GPU profile: {e}");el.exit();return;}
+            }
+        }
+        let live_hud = if self.hud_opts.enabled {
+            Some(hud_bridge::LiveHud::new(
+                &gfx.device,
+                &gfx.queue,
+                format,
+                &self.root,
+                self.save_dir.as_deref(),
+                self.hud_opts,
+            ))
+        } else {
+            None
+        };
         self.live = Some(Live {
             window,
             surface,
             config,
             gfx,
+            character_renderer,
+            zombie_renderers,
+            inventory_panel,
+            lua_inventory,
+            lua_ui_renderer,
+            live_hud,
+            cursor: [0.0; 2],
+            world_aim_button: false,
+            world_attack: WorldAttackInput::default(),
+            world_right_down: None,
+            modifiers: winit::keyboard::ModifiersState::empty(),
         });
         self.last = std::time::Instant::now();
     }
@@ -419,7 +1310,41 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         let Some(l) = &mut self.live else { return };
         match ev {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                if self.native_export.is_some() && (l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()||ui.code_dialog_open()) || self.real_player.as_ref().is_some_and(|p|p.window_action_busy())){
+                    log::warn!("finish pending physical/inventory action before closing with native export");
+                    return;
+                }
+                if let Some(destination)=self.native_export.clone(){
+                    let result=self.real_player.as_mut().ok_or("native export requires controlled player".to_string())
+                        .and_then(|p|p.prepare_native_export(&self.scene,self.world.clock.as_ref(),destination,self.native_export_full))
+                        .and_then(|request|match &mut self.async_stream{
+                            Some(worker)=>worker.export_native_interactions(request),
+                            None=>self.scene.export_native_interactions(request),
+                        });
+                    match result{
+                        Ok(n)=>{println!("native interaction export completed: {n} chunks");self.native_export=None;},
+                        Err(e)=>{log::error!("native interaction export rejected: {e}; session retained");l.window.set_title(&format!("Deadoxide: save export rejected: {e}"));return;}
+                    }
+                }
+                el.exit();
+            },
+            WindowEvent::Focused(false) => {
+                self.keys.clear(); self.drag = None;
+                if let Some(p) = &mut self.real_player { p.clear_context_key(); }
+                l.world_aim_button = false;
+                l.world_attack.clear();
+                l.world_right_down = None;
+                if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                l.modifiers = winit::keyboard::ModifiersState::empty();
+                if let Some(ui) = &l.lua_inventory { ui.set_modifiers(false,false,false); ui.set_select_all_key(false); }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                l.modifiers = modifiers.state();
+                if let Some(ui) = &l.lua_inventory {
+                    ui.set_modifiers(l.modifiers.shift_key(),l.modifiers.control_key(),l.modifiers.alt_key());
+                }
+            }
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
                 l.config.width = s.width;
                 l.config.height = s.height;
@@ -427,7 +1352,129 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
+                    if k == KeyCode::KeyA {
+                        if let Some(ui) = &l.lua_inventory {
+                            ui.set_select_all_key(event.state == ElementState::Pressed);
+                        }
+                    }
                     if event.state == ElementState::Pressed {
+                        if let Some(ui)=&mut l.lua_inventory {
+                            if ui.code_dialog_open() {
+                                let digit=match k {
+                                    KeyCode::Digit0|KeyCode::Numpad0=>Some(0),KeyCode::Digit1|KeyCode::Numpad1=>Some(1),
+                                    KeyCode::Digit2|KeyCode::Numpad2=>Some(2),KeyCode::Digit3|KeyCode::Numpad3=>Some(3),
+                                    KeyCode::Digit4|KeyCode::Numpad4=>Some(4),KeyCode::Digit5|KeyCode::Numpad5=>Some(5),
+                                    KeyCode::Digit6|KeyCode::Numpad6=>Some(6),KeyCode::Digit7|KeyCode::Numpad7=>Some(7),
+                                    KeyCode::Digit8|KeyCode::Numpad8=>Some(8),KeyCode::Digit9|KeyCode::Numpad9=>Some(9),
+                                    _=>None,
+                                };
+                                if let Some(digit)=digit {if let Err(e)=ui.code_digit(digit){log::error!("code entry: {e}");}return;}
+                            }
+                        }
+                        if l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) {
+                            if k==KeyCode::Escape {
+                                if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                                return;
+                            }
+                            // Movement closes a world menu before normal keyboard handling.
+                            if let Some(ui)=&mut l.lua_inventory {let _=ui.close_window_menu();}
+                        }
+                        if !event.repeat {
+                            if let Some(hud) = &mut l.live_hud {
+                                if k == KeyCode::KeyH {
+                                    hud.state.show_health = !hud.state.show_health;
+                                    return;
+                                }
+                                let inv_open = self.real_player.as_ref().is_some_and(|p| p.inventory_ui.open);
+                                if k == KeyCode::Escape && !inv_open {
+                                    hud.state.show_main_menu = !hud.state.show_main_menu;
+                                    hud.paused = hud.state.show_main_menu;
+                                    return;
+                                }
+                            }
+                        }
+                        if let Some(p) = self.real_player.as_mut() {
+                            if k == KeyCode::KeyI && !event.repeat {
+                                if p.window_action_busy(){return;}
+                                if l.inventory_panel.is_some() || l.lua_ui_renderer.is_some() {
+                                    p.inventory_ui.open = !p.inventory_ui.open;
+                                    l.world_attack.clear();l.world_aim_button=false;l.world_right_down=None;
+                                    if let Some(ui)=&mut l.lua_inventory {
+                                        if let Err(e)=ui.set_inventory_visible(p.inventory_ui.open){log::error!("inventory visibility: {e}");}
+                                    }
+                                    if self.diagnostic_inventory { self.keys.clear(); }
+                                    self.drag = None;
+                                    if p.inventory_ui.open {
+                                        let result = (|| -> Result<(), String> {
+                                            p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
+                                            if !self.diagnostic_inventory {
+                                                let snapshot = p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
+                                                if let Some(ui) = &mut l.lua_inventory {
+                                                    ui.refresh(snapshot)?;
+                                                } else {
+                                                    l.lua_inventory = Some(lua_inventory::LuaInventory::new(&self.root, (l.config.width,l.config.height), snapshot)?);
+                                                }
+                                                if let Some(ui) = &l.lua_inventory {
+                                                    ui.set_modifiers(l.modifiers.shift_key(),l.modifiers.control_key(),l.modifiers.alt_key());
+                                                }
+                                            }
+                                            Ok(())
+                                        })();
+                                        if let Err(e) = result {
+                                            log::error!("inventory initialization: {e}");
+                                            p.inventory_ui.status = e.clone();
+                                            if !self.diagnostic_inventory {
+                                                p.inventory_ui.open = false;
+                                                l.window.set_title(&format!("zomboid-rs | Lua inventory error: {e}"));
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            if p.inventory_ui.open {
+                                if !self.diagnostic_inventory {
+                                    if k == KeyCode::Escape { p.inventory_ui.open = false; if let Some(ui)=&mut l.lua_inventory {let _=ui.set_inventory_visible(false);} return; }
+                                    if !event.repeat && matches!(k, KeyCode::Enter | KeyCode::KeyT) {
+                                        if let Some(ui)=&mut l.lua_inventory {
+                                            if let Err(e)=ui.transfer_selected(k == KeyCode::KeyT,p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua selected transfer: {e}"); }
+                                        }
+                                        return;
+                                    }
+                                    // Ctrl+A belongs to inventory selection, not movement.
+                                    if k == KeyCode::KeyA && l.modifiers.control_key() { return; }
+                                } else {
+                                    match k {
+                                        KeyCode::Escape => p.inventory_ui.open = false,
+                                        KeyCode::ArrowLeft => p.select_inventory_column(false),
+                                        KeyCode::ArrowRight => p.select_inventory_column(true),
+                                        KeyCode::ArrowUp => p.inventory_ui.move_selection(-1, &p.controller.player),
+                                        KeyCode::ArrowDown => p.inventory_ui.move_selection(1, &p.controller.player),
+                                        KeyCode::Tab if !event.repeat => {
+                                            p.inventory_ui.cycle_container(1);
+                                        }
+                                        KeyCode::Enter if !event.repeat => {
+                                            if let Err(e) = p.transfer_inventory(&self.scene, self.world.clock.as_ref()) {
+                                                p.inventory_ui.status = e;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                        if k == KeyCode::Escape {
+                            if let Some(p) = self.real_player.as_mut() {
+                                if p.controller.window_action_pending_or_active() {
+                                    p.controller.cancel_window_action();
+                                    return;
+                                }
+                            }
+                        }
+                        if !event.repeat && matches!(k,KeyCode::KeyR|KeyCode::KeyX) {
+                            if let Some(p)=self.real_player.as_mut(){if p.firearm_key(k==KeyCode::KeyX){return;}}
+                        }
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
@@ -435,9 +1482,13 @@ impl ApplicationHandler for App {
                             KeyCode::PageUp => {
                                 self.cam.max_level = (self.cam.max_level + 1).min(top)
                             }
-                            KeyCode::KeyE if !event.repeat => {
+                            KeyCode::KeyE if !event.repeat && self.real_player.is_none() => {
                                 let p = self.world.player;
-                                if self.scene.toggle_door_near(p.x, p.y, p.z) {
+                                if let Some(worker) = &self.async_stream {
+                                    if let Err(e) = worker.toggle_door(p.x, p.y, p.z) {
+                                        log::error!("async door request: {e}");
+                                    }
+                                } else if self.scene.toggle_door_near(p.x, p.y, p.z) {
                                     if let Some(g) = self.live.as_mut().map(|l| &mut l.gfx) {
                                         g.set_instances(&self.scene);
                                     }
@@ -454,17 +1505,179 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if l.lua_inventory.as_ref().is_some_and(|ui|ui.code_dialog_open()){return;}
                 let y = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                self.cam.zoom = (self.cam.zoom * 1.1f32.powf(y)).clamp(0.05, 4.0);
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        if let Err(e) = ui.mouse(LuaMouseEvent::Wheel { x:l.cursor[0],y:l.cursor[1],delta:f64::from(y) },p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI wheel: {e}"); }
+                        return;
+                    }
+                }
+                self.cam.zoom = desktop_scroll_zoom(self.cam.zoom, y);
             }
             WindowEvent::MouseInput {
-                button: MouseButton::Left,
+                button,
                 state,
                 ..
             } => {
+                if button==MouseButton::Left && state==ElementState::Released {l.world_attack.release();}
+                if button == MouseButton::Right {
+                    l.world_aim_button = false;
+                }
+                if state == ElementState::Pressed
+                    && matches!(button, MouseButton::Left | MouseButton::Right)
+                {
+                    if let Some(hud) = &mut l.live_hud {
+                        let size = (l.config.width, l.config.height);
+                        let snap = hud.snapshot_from_desktop(
+                            self.real_player.as_ref(),
+                            self.world.clock.as_ref(),
+                        );
+                        let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
+                        let action = hud.handle_click(
+                            size,
+                            &snap,
+                            l.cursor[0] as f32,
+                            l.cursor[1] as f32,
+                            button == MouseButton::Right,
+                            delegate_lua,
+                        );
+                        if action == zomboid_ui::input::UiHitAction::MenuQuit {
+                            el.exit();
+                            return;
+                        }
+                        if delegate_lua && action == zomboid_ui::input::UiHitAction::ToggleInventory {
+                            if let Some(p) = self.real_player.as_mut() {
+                                p.inventory_ui.open = !p.inventory_ui.open;
+                                if let Some(ui) = &mut l.lua_inventory {
+                                    let _ = ui.set_inventory_visible(p.inventory_ui.open);
+                                }
+                                if p.inventory_ui.open {
+                                    let _ = p.refresh_inventory(&self.scene, self.world.clock.as_ref());
+                                    if let Ok(snapshot) = p.inventory_snapshot(&self.scene, self.world.clock.as_ref()) {
+                                        if let Some(ui) = &mut l.lua_inventory {
+                                            let _ = ui.refresh(snapshot);
+                                        } else if let Ok(ui) = lua_inventory::LuaInventory::new(&self.root, size, snapshot) {
+                                            l.lua_inventory = Some(ui);
+                                        }
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                        if action != zomboid_ui::input::UiHitAction::None {
+                            return;
+                        }
+                    }
+                }
+                if let (Some(p),Some(ui))=(&mut self.real_player,&mut l.lua_inventory) {
+                    if ui.window_menu_open() {
+                        let pos=p.position();
+                        if let Err(e)=ui.update_code_position([pos.x,pos.y,pos.z]){log::error!("code dialog position: {e}");return;}
+                        if !ui.window_menu_open(){return;}
+                        let b=match button {MouseButton::Left=>0,MouseButton::Right=>1,_=>return};
+                        let [x,y]=l.cursor;
+                        let event=if state==ElementState::Pressed{LuaMouseEvent::Down{x,y,button:b}}else{LuaMouseEvent::Up{x,y,button:b}};
+                        match ui.window_menu_mouse(event) {
+                            Ok(Some(lua_inventory::WorldMenuSelection::Window(target,action)))=>{
+                                match p.request_window_menu_action(&self.scene,target,action) {
+                                    Ok(Some(mutation))=>{
+                                        let result=if let Some(worker)=&self.async_stream {
+                                            worker.mutate_window(target,mutation).map(|()|p.await_window_mutation(target,mutation))
+                                        } else {
+                                            self.scene.mutate_window(target,mutation).map(|()|l.gfx.set_instances(&self.scene))
+                                        };
+                                        if let Err(e)=result {log::error!("window context mutation: {e}");}
+                                    }
+                                    Ok(None)=>{}
+                                    Err(e)=>{log::error!("window context request: {e}");}
+                                }
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::Door(target)))=>{
+                                if let Some(hud) = &mut l.live_hud {
+                                    let pos = p.position();
+                                    hud.on_door_toggle((pos.x, pos.y, pos.z.floor() as i32));
+                                }
+                                if let Err(e)=p.request_context_door(&self.scene,target){door_feedback(&l.window,target,Err(e));}
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::DoorMetal(target,action)))=>{
+                                if let Err(e)=p.request_door_metal(&self.scene,target,action){log::error!("door metal request: {e}");}
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::Lock(target,action)))=>{
+                                if let Err(e)=p.request_context_lock(&self.scene,target,action){log::error!("padlock action: {e}");}
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::Code(target,item)))=>{
+                                if let Err(e)=p.request_context_code(&self.scene,target,item){log::error!("code approach: {e}");}
+                            }
+                            Ok(Some(lua_inventory::WorldMenuSelection::FloorGlass(target)))=>{
+                                if let Err(e)=p.request_floor_glass_pickup(&self.scene,target){log::error!("floor glass pickup: {e}");}
+                            }
+                            Ok(None)=>{}
+                            Err(e)=>{log::error!("window menu: {e}");let _=ui.close_window_menu();}
+                        }
+                        return;
+                    }
+                }
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        let button = match button { MouseButton::Left=>0,MouseButton::Right=>1,_=>return };
+                        let [x,y] = l.cursor;
+                        let event = if state==ElementState::Pressed { LuaMouseEvent::Down{x,y,button} } else { LuaMouseEvent::Up{x,y,button} };
+                        match ui.mouse(event,p,&self.scene,self.world.clock.as_ref()) {
+                            Ok(consumed) => {
+                                if button == 1 && state == ElementState::Pressed {
+                                    l.world_aim_button = !consumed && !ui.mouse_over_inventory(l.cursor);
+                                }
+                            }
+                            Err(e) => log::error!("Lua UI button: {e}"),
+                        }
+                        return;
+                    }
+                }
+                if button == MouseButton::Right {
+                    l.world_aim_button = state == ElementState::Pressed;
+                    if state==ElementState::Pressed {
+                        l.world_right_down=Some((std::time::Instant::now(),l.cursor));
+                    } else if let Some((pressed,origin))=l.world_right_down.take() {
+                        // Distinguish a short world context click from held RMB aim.
+                        let moved=(l.cursor[0]-origin[0]).hypot(l.cursor[1]-origin[1]);
+                        if pressed.elapsed().as_secs_f32()<0.25 && moved<=6.0 {
+                            if let (Some(p),Some(ui))=(&self.real_player,&mut l.lua_inventory) {
+                                let world_pixel=[
+                                    self.cam.center[0]+(l.cursor[0] as f32-l.config.width as f32*0.5)/self.cam.zoom,
+                                    self.cam.center[1]+(l.cursor[1] as f32-l.config.height as f32*0.5)/self.cam.zoom,
+                                ];
+                                match (p.pick_adjacent_window(&self.scene,world_pixel),p.pick_adjacent_floor_glass(&self.scene,world_pixel),p.pick_adjacent_door(&self.scene,world_pixel),p.pick_lock_target(&self.scene,world_pixel)) {
+                                    (Some(target),None,None,None)=>if let Err(e)=ui.open_window_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("window menu: {e}");},
+                                    (None,Some(target),None,None)=>if let Err(e)=ui.open_floor_glass_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("floor glass menu: {e}");},
+                                    (None,None,Some(target),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("door menu: {e}");},
+                                    (None,None,None,Some(target))=>if let Err(e)=ui.open_lock_menu(p,target,l.cursor[0],l.cursor[1]){log::error!("lock menu: {e}");},
+                                    (None,None,None,None)=>{
+                                        match (p.pick_context_door(&self.scene,world_pixel),p.pick_context_lock(&self.scene,world_pixel)){
+                                            (Some(t),None)=>if let Err(e)=ui.open_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context door menu: {e}");},
+                                            (None,Some(t))=>if let Err(e)=ui.open_lock_menu(p,t,l.cursor[0],l.cursor[1]){log::error!("context lock menu: {e}");},
+                                            (None,None)=>if let Some(t)=p.pick_context_metal_door(&self.scene,world_pixel){
+                                                if let Err(e)=ui.open_context_metal_door_menu(p,&self.scene,t,l.cursor[0],l.cursor[1]){log::error!("context metal menu: {e}");}
+                                            },
+                                            _=>{}
+                                        }
+                                    },
+                                    _=>{}
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+                if button != MouseButton::Left { return; }
+                if state==ElementState::Pressed {
+                    let aimed=l.world_aim_button||modifier_down(&self.keys,l.modifiers,KeyCode::ControlLeft,KeyCode::ControlRight,winit::keyboard::ModifiersState::CONTROL);
+                    l.world_attack.press(aimed);
+                    if aimed {self.drag=None;l.world_right_down=None;return;}
+                }
                 self.drag = if state == ElementState::Pressed {
                     Some((f64::NAN, 0.0))
                 } else {
@@ -472,6 +1685,19 @@ impl ApplicationHandler for App {
                 };
             }
             WindowEvent::CursorMoved { position, .. } => {
+                l.cursor = [position.x,position.y];
+                if let Some(ui)=&mut l.lua_inventory {
+                    if ui.window_menu_open(){
+                        if let Err(e)=ui.window_menu_mouse(LuaMouseEvent::Move{x:position.x,y:position.y}){log::error!("window menu mouse: {e}");}
+                        return;
+                    }
+                }
+                if let (Some(p),Some(ui)) = (&mut self.real_player,&mut l.lua_inventory) {
+                    if p.inventory_ui.open && !self.diagnostic_inventory {
+                        if let Err(e)=ui.mouse(LuaMouseEvent::Move{x:position.x,y:position.y},p,&self.scene,self.world.clock.as_ref()) { log::error!("Lua UI move: {e}"); }
+                        return;
+                    }
+                }
                 if let Some(d) = &mut self.drag {
                     if !d.0.is_nan() {
                         self.cam.center[0] -= (position.x - d.0) as f32 / self.cam.zoom;
@@ -482,8 +1708,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = std::time::Instant::now();
-                let dt = (now - self.last).as_secs_f32();
+                let time_scale = l.live_hud.as_ref().map_or(1.0, |h| h.sim_time_scale());
+                let dt = (now - self.last).as_secs_f32() * time_scale;
                 self.last = now;
+                self.profile_frame_id+=1;
+                let mut profile=frame_profile::Frame{interval:f64::from(dt)*1000.0,..Default::default()};
                 // WASD = screen directions; world axes are rotated 45 degrees in the isometric view
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
                 for k in &self.keys {
@@ -507,13 +1736,242 @@ impl ApplicationHandler for App {
                         _ => {}
                     }
                 }
-                // fixed-step simulation (30 Hz), render interpolation not implemented
+                // Fixed-step simulation (30 Hz); the renderer samples the
+                // completed poses independently without feeding them back.
                 self.acc += dt.min(0.25);
                 while self.acc >= 1.0 / TICK_HZ {
-                    // The player moves through the scene's ported collision and stairs (4 squares per second is a
-                    // placeholder speed); the world step then only advances the clock and the placeholder zombies.
+                    profile.ticks+=1;
+                    // The local player owns animation root motion and the persistent collision state.
+                    // Only explicit legacy mode retains the fixed-speed marker; World::step receives no player input.
                     let len = (sx * sx + sy * sy).sqrt();
-                    if len > 0.0 {
+                    if let Some(player) = self.real_player.as_mut() {
+                        if !self.player_failed {
+                            let population_start=std::time::Instant::now();
+                            if let Err(e)=player.update_population(&mut self.scene,&mut self.world.zombies,self.world.clock.as_ref()){
+                                log::error!("native zombie population failed: {e}");
+                                el.exit();
+                                return;
+                            }
+                            profile.population+=frame_profile::ms(population_start);
+                            let (ipc,requests)=player.take_population_ipc_timing();
+                            profile.population_ipc+=ipc;
+                            profile.population_requests+=requests;
+                            if self.interpolate_visuals{
+                                self.previous_visual=visual_interpolation::VisualSample::capture(player);
+                            }
+                            let down = |a,b| self.keys.contains(&a) || self.keys.contains(&b);
+                            let keys = [down(KeyCode::KeyW,KeyCode::ArrowUp),down(KeyCode::KeyS,KeyCode::ArrowDown),
+                                down(KeyCode::KeyA,KeyCode::ArrowLeft),down(KeyCode::KeyD,KeyCode::ArrowRight)];
+                            let run = modifier_down(&self.keys,l.modifiers,KeyCode::ShiftLeft,KeyCode::ShiftRight,winit::keyboard::ModifiersState::SHIFT);
+                            let sprint = modifier_down(&self.keys,l.modifiers,KeyCode::AltLeft,KeyCode::AltRight,winit::keyboard::ModifiersState::ALT);
+                            // Installed keyBinding.lua: KeybindId.CROUCH = KEY_C.
+                            let crouch = self.keys.contains(&KeyCode::KeyC);
+                            // CharacterInputKeyBinding.Aim.isKeyDownInWorld.
+                            // Keep the original inventory hit test authoritative.
+                            let aim_blocked = l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) || (player.inventory_ui.open && (self.diagnostic_inventory ||
+                                l.lua_inventory.as_ref().is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
+                            let aim = (!aim_blocked && (l.world_aim_button || modifier_down(&self.keys,l.modifiers,KeyCode::ControlLeft,KeyCode::ControlRight,winit::keyboard::ModifiersState::CONTROL)))
+                                .then(|| desktop_aim_vector(self.cam, (l.config.width,l.config.height), l.cursor, player.position()));
+                            // BallisticsController.update uses the reticle's
+                            // ground-plane coordinates, independently of the
+                            // existing chest-height normalized movement aim.
+                            player.set_firearm_reticle(aim.map(|_|{
+                                let zoom=1.0/self.cam.zoom;
+                                let px=((l.cursor[0] as i32) as f32*zoom) as i32 as f32+
+                                    (self.cam.center[0]-l.config.width as f32*0.5*zoom) as i32 as f32;
+                                let py=((l.cursor[1] as i32) as f32*zoom) as i32 as f32+
+                                    (self.cam.center[1]-l.config.height as f32*0.5*zoom) as i32 as f32;
+                                [(px+2.0*py)/128.0,(px-2.0*py)/-128.0,0.0]
+                            }));
+                            // Installed keyBinding.lua: KeybindId.MELEE = KEY_SPACE.
+                            let melee = !aim_blocked && !player.inventory_ui.open
+                                && !l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active())
+                                && self.keys.contains(&KeyCode::Space);
+                            if let Some((target,action))=player.tick_lock_action(self.world.clock.as_ref(),keys.iter().any(|v|*v)||run||sprint||aim.is_some()||melee){
+                                let sync=self.async_stream.is_none();
+                                match player.complete_lock_action(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),target,action){
+                                    Ok(())=>{
+                                        if sync{l.gfx.set_instances(&self.scene);}
+                                        if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                        l.window.set_title("Deadoxide | Padlock action completed");
+                                    }
+                                    Err(e)=>log::error!("padlock action rejected: {e}"),
+                                }
+                            }
+                            let context_allowed = !player.inventory_ui.open && !l.lua_inventory.as_ref().is_some_and(|ui|ui.window_menu_open()) && !keys.iter().any(|v| *v)
+                                && !sprint && !crouch && aim.is_none() && !melee
+                                && !l.lua_inventory.as_ref().is_some_and(|ui| ui.timed_action_active());
+                            if run {
+                                match player.update_curtain_context_key(&self.scene,self.keys.contains(&KeyCode::KeyE),context_allowed) {
+                                    Ok(Some(t))=>{
+                                        let mutation=WindowMutation::ToggleCurtain;
+                                        let result=if let Some(worker)=&self.async_stream {
+                                            worker.mutate_window(t,mutation).map(|()|player.await_window_mutation(t,mutation))
+                                        }else{
+                                            self.scene.mutate_window(t,mutation).map(|()|l.gfx.set_instances(&self.scene))
+                                        };
+                                        if let Err(e)=result{log::error!("curtain context: {e}");}
+                                    }
+                                    Ok(None)=>{}
+                                    Err(e)=>log::error!("curtain context: {e}"),
+                                }
+                            } else { match player.update_context_key_with_zombies(&self.scene, self.keys.contains(&KeyCode::KeyE), context_allowed,&self.world.zombies) {
+                                Ok(Some(target)) => {
+                                    if let Some(worker)=&self.async_stream {
+                                        match worker.toggle_door_target(target){
+                                            Ok(())=>player.await_door_mutation(target),
+                                            Err(e)=>door_feedback(&l.window,target,Err(e)),
+                                        }
+                                    }else{
+                                        let result=self.scene.toggle_door(target);
+                                        if matches!(result,Ok(true)){l.gfx.set_instances(&self.scene);}
+                                        door_feedback(&l.window,target,result);
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(e) => log::error!("player context: {e}"),
+                            }}
+                            if let Some(message)=player.take_context_feedback(){
+                                log::info!("{message}");l.window.set_title(&format!("zomboid-rs | {message}"));
+                            }
+                            if let Some(ui)=&mut l.lua_inventory{
+                                let cancel=keys.iter().any(|v|*v)||run||sprint||crouch||aim.is_some()||melee;
+                                match player.advance_context_door(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),ui,cancel){
+                                    Ok(true)=>l.gfx.set_instances(&self.scene),
+                                    Ok(false)=>{},
+                                    Err(e)=>log::info!("context door/lock stopped: {e}"),
+                                }
+                                match player.advance_door_metal(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),ui,cancel){
+                                    Ok(true)=>l.gfx.set_instances(&self.scene),
+                                    Ok(false)=>{},
+                                    Err(e)=>log::info!("context welding stopped: {e}"),
+                                }
+                            }
+                            self.world.prepare_zombie_steps();
+                            let worker = &mut self.async_stream;
+                            player.controller.set_inventory_action(l.lua_inventory.as_ref().and_then(|ui|ui.equipment_animation()));
+                            let was_attacking=player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active();
+                            let attack=l.world_attack.sample(aim.is_some()&&!player.inventory_ui.open&&!l.lua_inventory.as_ref().is_some_and(|ui|ui.timed_action_active()));
+                            player.set_sim_profiling(self.profiler.is_some());
+                            let player_tick_start=std::time::Instant::now();
+                            if let Err(e) = player.tick_with_combat(&self.scene, keys, run, sprint, crouch, aim, melee, attack, self.world.clock.as_ref(), &mut self.world.zombies, |(wx,wy), pos| {
+                                if let Some(w) = worker {
+                                    if let Err(e) = w.prioritize_chunk(wx,wy,pos) {
+                                        log::error!("stream movement priority: {e}");
+                                    }
+                                }
+                            }) {
+                                // Do not silently resume fixed-speed movement on an unsupported branch.
+                                eprintln!("local player paused: {e}");
+                                l.window.set_title(&format!("Deadoxide | player paused: {e}"));
+                                self.player_failed = true;
+                            }
+                            if self.profiler.is_some(){
+                                profile.player_combat_ms+=frame_profile::ms(player_tick_start);
+                                profile.simulation.accumulate(player.sim_profile());
+                                profile.path=player.path_profile();
+                            }
+                            if !was_attacking&&(player.controller.melee_active()||player.controller.shove_active()||player.controller.stomp_active()){
+                                l.world_attack.accepted();
+                                if let Some(hud) = &mut l.live_hud {
+                                    let pos = player.position();
+                                    hud.on_melee_swing((pos.x, pos.y, pos.z.floor() as i32));
+                                }
+                            }
+                            if !self.player_failed {
+                                if let Some(batch)=player.take_zombie_thump_batch(){
+                                    let result=if let Some(worker)=self.async_stream.as_mut(){
+                                        worker.queue_zombie_thump_batch(batch)
+                                    }else{
+                                        self.scene.apply_zombie_thump_batch(&batch)
+                                            .and_then(|()|player.acknowledge_zombie_thump())
+                                            .map(|()|l.gfx.set_instances(&self.scene))
+                                    };
+                                    if let Err(e)=result{
+                                        log::error!("native zombie thump publication rejected: {e}");
+                                        l.window.set_title(&format!("Deadoxide | zombie world paused: {e}"));
+                                        self.player_failed=true;
+                                    }
+                                }
+                            }
+                            if !self.player_failed {
+                                match player.complete_door_metal_event(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut()){
+                                    Ok(true)=>{
+                                        if self.async_stream.is_none(){l.gfx.set_instances(&self.scene);}
+                                        if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                    }
+                                    Ok(false)=>{},
+                                    Err(e)=>{player.cancel_rejected_window_mutation();log::error!("door metal action rejected: {e}");}
+                                }
+                                let mutation = player.take_window_mutation().and_then(|target| {
+                                    if let Some((target,mutation)) = target {
+                                        if mutation==WindowMutation::MetalWorkReady{
+                                            match player.complete_metal_work(&mut self.scene,self.world.clock.as_ref(),self.async_stream.as_mut(),target){
+                                                Ok(())=>{
+                                                    if self.async_stream.is_none(){
+                                                        l.gfx.set_instances(&self.scene);
+                                                        window_feedback(&l.window,mutation,Ok(()));
+                                                    }
+                                                    if let Some(ui)=&mut l.lua_inventory{let _=ui.sync_world(player,&self.scene,self.world.clock.as_ref(),true);}
+                                                }
+                                                Err(e)=>{
+                                                    player.cancel_rejected_window_mutation();
+                                                    log::error!("metal barricade action rejected: {e}");
+                                                }
+                                            }
+                                        } else if let Some(worker) = &self.async_stream {
+                                            match worker.mutate_window(target,mutation){
+                                                Ok(())=>player.await_window_mutation(target,mutation),
+                                                Err(e)=>{player.cancel_rejected_window_mutation();window_feedback(&l.window,mutation,Err(e));}
+                                            }
+                                        } else {
+                                            match self.scene.mutate_window(target,mutation){
+                                                Ok(())=>{
+                                                    player.complete_window_materials(&self.scene,self.world.clock.as_ref())?;
+                                                    l.gfx.set_instances(&self.scene);
+                                                    window_feedback(&l.window,mutation,Ok(()));
+                                                }
+                                                Err(e)=>{player.cancel_rejected_window_mutation();window_feedback(&l.window,mutation,Err(e));}
+                                            }
+                                        }
+                                    }
+                                    if let Some((target,item))=player.take_floor_glass_pickup(&self.scene,self.world.clock.as_ref())? {
+                                        if let Some(worker)=&self.async_stream {
+                                            worker.pickup_floor_glass(target)?;
+                                            player.await_floor_glass_pickup(target,item);
+                                        } else {
+                                            self.scene.pickup_floor_glass(target)?;
+                                            player.complete_floor_glass_pickup(&self.scene,self.world.clock.as_ref(),item)?;
+                                            l.gfx.set_instances(&self.scene);
+                                        }
+                                    }
+                                    Ok(())
+                                });
+                                if let Err(e) = mutation {
+                                    log::error!("window mutation failed: {e}");
+                                    self.player_failed = true;
+                                }
+                            }
+                            let mirror = player.mirror();
+                            if mirror.z != self.world.player.z {
+                                let top = self.scene.level_ranges.len().saturating_sub(2);
+                                self.cam.max_level = ((mirror.z-self.scene.min_level).max(0) as usize).min(top);
+                            }
+                            self.world.player = mirror;
+                            self.height = Some(player.position().z);
+                            if let Some(ui) = &mut l.lua_inventory {
+                                let pos=player.position();
+                                if let Err(e)=ui.update_code_position([pos.x,pos.y,pos.z]){log::error!("code dialog position: {e}");}
+                                if player.inventory_ui.open || ui.timed_action_active() {
+                                    let moving = keys.iter().any(|pressed| *pressed);
+                                    if let Err(e) = ui.tick(player,&self.scene,self.world.clock.as_ref(),moving) {
+                                        log::error!("Lua inventory tick: {e}");
+                                    }
+                                }
+                            }
+                        }
+                    } else if len > 0.0 {
+                        // Explicit legacy mode only.
                         let p = self.world.player;
                         let mut m = Mover {
                             x: p.x,
@@ -521,8 +1979,22 @@ impl ApplicationHandler for App {
                             z: self.height.unwrap_or(p.z as f32),
                         };
                         let d = 4.0 / TICK_HZ;
-                        self.scene
-                            .move_character(&mut m, sx / len * d, sy / len * d);
+                        let (dx, dy) = (sx / len * d, sy / len * d);
+                        // The original IsoMovingObject.DoCollide cannot walk into
+                        // a null grid square. Keep that safety rule, but queue the
+                        // absent chunk ahead of an imminent movement/collision.
+                        if let Some((wx, wy)) = self.scene.stream_pending_move_chunk(&m, dx, dy) {
+                            if let Some(worker) = &mut self.async_stream {
+                                match worker.prioritize_chunk(wx, wy, (m.x, m.y)) {
+                                    Ok(true) => log::debug!(
+                                        "World Streamer collision waiting for chunk {wx},{wy} near {:.2},{:.2}",
+                                        m.x, m.y),
+                                    Ok(false) => {},
+                                    Err(e) => log::error!("stream movement priority: {e}"),
+                                }
+                            }
+                        }
+                        self.scene.move_character(&mut m, dx, dy);
                         self.height = Some(m.z);
                         let floor = m.z.floor() as i32;
                         if floor != p.z {
@@ -537,6 +2009,7 @@ impl ApplicationHandler for App {
                             z: floor,
                         };
                     }
+                    let world_lua_start=std::time::Instant::now();
                     if let Err(error) = advance_world(
                         &mut self.world,
                         &self.scene.collision,
@@ -545,38 +2018,217 @@ impl ApplicationHandler for App {
                     ) {
                         log::error!("Lua event dispatch failed: {error}");
                     }
+                    if self.profiler.is_some(){profile.world_lua_ms+=frame_profile::ms(world_lua_start);}
                     self.acc -= 1.0 / TICK_HZ;
                 }
+                profile.sim=frame_profile::ms(now);
+                let stream_start=std::time::Instant::now();
+                // IsoChunkMap.update: move the residency window when the player
+                // changes chunk. The window itself already includes surrounding
+                // chunks, so an extra hard-coded eight-tile lookahead is not Java's
+                // pedestrian loading policy.
+                if let Some(worker) = &mut self.async_stream {
+                    if let Err(e) = worker.request(self.world.player.x, self.world.player.y) {
+                        log::error!("stream request: {e}");
+                    }
+                }
+                // Java's render-context queue has a soft time budget. Keep
+                // the FIFO snapshot unpublished until its CPU depth data and
+                // append-only color transfers are ready. Existing geometry
+                // never samples a newly staged rectangle before publication.
+                let (atlas_dirty,mut instances_dirty)=if let Some(worker)=&mut self.async_stream{
+                    match self.stream_publication.advance(worker,&mut self.scene,&mut l.gfx,&mut profile){
+                        Ok(dirty)=>dirty,
+                        Err(e)=>{
+                            // Never draw a partially published atlas or fall
+                            // back to unbounded blocking streaming on error.
+                            log::error!("stream publication failed: {e}");
+                            el.exit();
+                            return;
+                        }
+                    }
+                }else{(false,false)};
+                for (target,result) in self.stream_publication.door_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){
+                        player.complete_door_mutation(target);
+                        if let Err(e)=player.acknowledge_metal_close(&self.scene,target,&result){log::error!("metal door close acknowledgement: {e}");self.player_failed=true;}
+                    }
+                    door_feedback(&l.window,target,result);
+                }
+                for mutation in self.stream_publication.door_metal_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){
+                        if let Err(e)=player.acknowledge_door_metal(&self.scene,mutation){log::error!("door metal publication: {e}");self.player_failed=true;}
+                        else{l.window.set_title("Deadoxide | Metal barricade action completed");}
+                    }
+                }
+                for result in self.stream_publication.thump_results.drain(..){
+                    let result=result.and_then(|()|self.real_player.as_mut()
+                        .ok_or("missing native player during zombie world publication".to_owned())?
+                        .acknowledge_zombie_thump());
+                    if let Err(e)=result{
+                        log::error!("native zombie world publication failed: {e}");
+                        l.window.set_title(&format!("Deadoxide | zombie world paused: {e}"));
+                        self.player_failed=true;
+                    }
+                }
+                for (target,mutation,result) in self.stream_publication.window_results.drain(..){
+                    if let Some(player)=self.real_player.as_mut(){
+                        let accepted=result.is_ok();
+                        let result=player.complete_window_mutation(&self.scene,self.world.clock.as_ref(),target,mutation,result);
+                        // Failure after a committed mutation indicates an
+                        // invariant/material error, not a normal denial.
+                        if accepted&&result.is_err(){self.player_failed=true;}
+                        window_feedback(&l.window,mutation,result);
+                    }
+                }
+                if instances_dirty{
+                    let top=self.scene.level_ranges.len().saturating_sub(2);
+                    self.cam.max_level=((self.world.player.z-self.scene.min_level).max(0) as usize).min(top);
+                }
+                let gpu_update_ms=profile.color+profile.depth;
+                if gpu_update_ms > 16.0 {
+                    log::warn!("World Streamer render upload {:.1}ms (atlas_changed={}, instances_changed={})",
+                        gpu_update_ms, atlas_dirty, instances_dirty);
+                }
+                if self.async_stream.is_none() {
+                    // Explicit synchronous diagnostic mode only.
+                    match self.scene.stream_around(self.world.player.x, self.world.player.y) {
+                        Ok(Some(report)) => {
+                            if report.atlas_changed {
+                                let t=std::time::Instant::now();
+                                l.gfx.set_atlas(&self.scene);
+                                profile.color+=frame_profile::ms(t);
+                            }
+                            let t=std::time::Instant::now();
+                            l.gfx.set_instances(&self.scene);
+                            profile.depth+=frame_profile::ms(t);
+                            profile.commits+=1;
+                            instances_dirty=true;
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::error!("synchronous stream fallback: {e}"),
+                    }
+                }
+                profile.stream=(frame_profile::ms(stream_start)-profile.color-profile.depth).max(0.0);
+                let visual_sample=if self.interpolate_visuals&&!self.player_failed{
+                    match (&self.previous_visual,&self.real_player){
+                        (Some(previous),Some(player))=>match previous.interpolate(player,self.acc*TICK_HZ){
+                            Ok(sample)=>sample,
+                            Err(e)=>{log::error!("visual interpolation: {e}");None}
+                        },
+                        _=>None,
+                    }
+                }else{None};
                 {
-                    let c = iso(
-                        self.world.player.x,
-                        self.world.player.y,
-                        self.world.player.z,
-                    );
-                    self.cam.center = [c[0], c[1] - CAM_OVER_FEET];
+                    let (x,y,z)=visual_sample.as_ref().map_or(
+                        (self.world.player.x,self.world.player.y,self.height.unwrap_or(self.world.player.z as f32)),
+                        |sample|(sample.position.x,sample.position.y,sample.position.z));
+                    let floor=z.floor() as i32;
+                    let c = iso(x,y,floor);
+                    let elevation = z-floor as f32;
+                    self.cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
                 }
                 let mut markers: Vec<Instance> = self
                     .world
                     .zombies
                     .iter()
-                    .map(|z| self.scene.marker("__zombie", z.x, z.y, self.world.player.z))
+                    .filter(|z|!z.combat_dead&&!z.native_owned)
+                    .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
                     .collect();
-                markers.push(self.scene.marker(
-                    "__player",
-                    self.world.player.x,
-                    self.world.player.y,
-                    self.world.player.z,
-                ));
+                if self.real_player.is_none() {
+                    markers.push(self.scene.marker("__player", self.world.player.x, self.world.player.y, self.world.player.z));
+                }
                 use wgpu::CurrentSurfaceTexture as T;
-                match l.surface.get_current_texture() {
+                let acquire_start=std::time::Instant::now();
+                let acquired=l.surface.get_current_texture();
+                profile.acquire=frame_profile::ms(acquire_start);
+                match acquired {
                     T::Success(f) | T::Suboptimal(f) => {
+                        let draw_start=std::time::Instant::now();
                         let view = f.texture.create_view(&Default::default());
-                        l.gfx
-                            .draw(&view, (l.config.width, l.config.height), self.cam, &markers);
+                        let size = (l.config.width,l.config.height);
+                        if let (Some(p), Some(renderer)) = (&self.real_player, &mut l.character_renderer) {
+                            if let Some(gpu)=&mut l.gfx.gpu_profiler{gpu.begin(&l.gfx.device,self.profile_frame_id);}
+                            if let Err(e) = l.gfx.draw_player_sample(&view,size,self.cam,&self.scene,&markers,p,renderer,visual_sample.as_ref(),l.zombie_renderers.as_mut()) {
+                                log::error!("Human render: {e}");
+                                el.exit();
+                                return;
+                            }
+                        } else {
+                            l.gfx.draw(&view,size,self.cam,&markers);
+                        }
+                        profile.draw=frame_profile::ms(draw_start);
+                        if let Some(z)=&l.zombie_renderers{
+                            profile.zombie_prepare=z.prepare_ms;
+                            profile.zombie_uploads=z.uploaded;
+                            profile.zombie_rendered=z.rendered;
+                            profile.zombie_pending=z.pending_visuals();
+                        }
+                        let ui_start=std::time::Instant::now();
+                        if let Some(hud) = &mut l.live_hud {
+                            if let Some(p) = self.real_player.as_ref() {
+                                hud.poll_player_audio(p);
+                            }
+                            let snap = hud.snapshot_from_desktop(
+                                self.real_player.as_ref(),
+                                self.world.clock.as_ref(),
+                            );
+                            hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
+                        }
+                        if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
+                            if p.inventory_ui.open {
+                                let lines = p.inventory_ui.lines(&p.controller.player);
+                                panel.draw(&l.gfx.device, &l.gfx.queue, &view, size.0, size.1, &lines);
+                            }
+                        }
+                        if let (Some(p),Some(ui),Some(renderer)) = (&mut self.real_player,&mut l.lua_inventory,&mut l.lua_ui_renderer) {
+                            if p.inventory_ui.open || ui.window_menu_open() {
+                                let result=ui.sync_world(p,&self.scene,self.world.clock.as_ref(),instances_dirty)
+                                    .and_then(|()| ui.draw_commands(size))
+                                    .and_then(|commands| renderer.draw(&l.gfx.device,&l.gfx.queue,&view,size.0,size.1,&commands));
+                                ui.apply_aim_request(p);
+                                if let Err(e)=result {
+                                    log::error!("original inventory UI render: {e}");
+                                    p.inventory_ui.open=false;
+                                    l.window.set_title(&format!("zomboid-rs | Lua inventory error: {e}"));
+                                }
+                            }
+                        }
+                        if let Some(ui) = &l.lua_inventory {
+                            l.window.set_cursor_visible(ui.display_cursor());
+                        }
+                        profile.ui=frame_profile::ms(ui_start);
+                        let present_start=std::time::Instant::now();
                         l.gfx.queue.present(f);
+                        profile.present=frame_profile::ms(present_start);
+                        profile.submitted=true;
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.gfx.device, &l.config),
                     _ => {}
+                }
+                if let Some(r)=&mut self.resource_profiler{
+                    if r.due(){
+                        if let Err(e)=r.record(self.profile_frame_id,&self.scene,l,self.real_player.as_ref(),self.world.zombies.len(),self.stream_publication.pending.len(),self.world_metadata.as_ref()){
+                            log::error!("resource profiler: {e}");self.resource_profiler=None;
+                        }
+                    }
+                }
+                let frame_ms = now.elapsed().as_secs_f64() * 1000.0;
+                profile.cpu=frame_ms;
+                profile.x=self.world.player.x;
+                profile.y=self.world.player.y;
+                if let Some(profiler)=&mut self.profiler{
+                    if profile.submitted{self.submitted_frames+=1;}
+                    if let Err(e)=profiler.record(profile){
+                        log::error!("frame profiler: {e}");
+                        self.profiler=None;
+                        if self.profile_frames.is_some(){el.exit();return;}
+                    }
+                }
+                if self.profile_frames.is_some_and(|limit|self.submitted_frames>=limit){el.exit();return;}
+                if frame_ms > 33.0 {
+                    log::warn!("World Streamer frame {:.1}ms (render upload {:.1}ms, player {:.2},{:.2})",
+                        frame_ms, gpu_update_ms, self.world.player.x, self.world.player.y);
                 }
                 l.window.request_redraw();
             }
@@ -616,6 +2268,32 @@ fn main() -> anyhow::Result<()> {
             a.iter().any(|s| s == "--preview"),
             arg("--video-frame").and_then(|n| n.parse().ok()),
         );
+    }
+    if let Some(i)=a.iter().position(|s|s=="--door-metal-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original door metal fixture"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_door_metal(&root,fixture,output);
+    }
+    if let Some(i)=a.iter().position(|s|s=="--welding-trace"||s=="--bars-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original welding fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return if a[i]=="--bars-trace"{player_door_trace::run_bars(&root,fixture,output)}else{player_door_trace::run_welding(&root,fixture,output)};
+    }
+    if let Some(i)=a.iter().position(|s|s=="--code-lock-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original lock fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_code_lock(&root,fixture,output);
+    }
+    if let Some(i)=a.iter().position(|s|s=="--native-save-trace"){
+        let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original fixture directory"))?);
+        let output=std::path::Path::new(a.get(i+2).ok_or_else(||anyhow::anyhow!("missing new diagnostic directory"))?);
+        return player_door_trace::run_native_save(&root,fixture,output);
+    }
+    if a.iter().any(|s| s == "--door-trace") {
+        return player_door_trace::run(&root);
+    }
+    if a.iter().any(|s| s == "--reported-window-trace") {
+        return player_door_trace::run_windows(&root);
     }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
     let saved = a
@@ -693,7 +2371,57 @@ fn main() -> anyhow::Result<()> {
             p.parent().unwrap_or(p).to_path_buf()
         }
     });
-    let mut scene = scene::load_region_from_save(&root, save_dir.as_deref(), x0, y0, x1, y1)?;
+    let persist_worldgen = a.iter().any(|s| s == "--persist-worldgen");
+    if persist_worldgen && save_dir.is_none() {
+        return Err(anyhow::anyhow!("--persist-worldgen requires --save <existing save folder>"));
+    }
+    let native_export_full=a.iter().any(|s|s=="--export-native-save");
+    anyhow::ensure!(!(native_export_full && a.iter().any(|s|s=="--export-native-interactions")),"choose one export mode");
+    let native_export=a.iter().position(|s|s=="--export-native-interactions"||s=="--export-native-save").map(|i|{
+        let dest=std::path::PathBuf::from(a.get(i+1).ok_or_else(||anyhow::anyhow!("native export requires a new directory"))?);
+        let source=save_dir.as_ref().ok_or_else(||anyhow::anyhow!("native export requires --save"))?;
+        anyhow::ensure!(!persist_worldgen && !dest.exists(),"native export must be isolated and cannot use --persist-worldgen");
+        let parent=dest.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).canonicalize()?;
+        anyhow::ensure!(!parent.starts_with(source.canonicalize()?),"native export cannot be inside the original save");
+        Ok::<_,anyhow::Error>(dest)
+    }).transpose()?;
+    // Stream by default in the interactive client. --shot keeps the old deterministic
+    // full-cell scene for screenshot oracles; --no-stream opts out for debugging.
+    let streaming = !a.iter().any(|s| s == "--no-stream")
+        && (!a.iter().any(|s| s == "--shot") || a.iter().any(|s| s == "--stream-shot"));
+    let stream_radius: i32 = a.iter().position(|s| s == "--stream-radius")
+        .and_then(|i| a.get(i + 1)).map(|s| s.parse())
+        .transpose().map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))?.unwrap_or(4);
+    let stream_player = a.iter().position(|s| s == "--player")
+        .and_then(|i| a.get(i + 1).zip(a.get(i + 2)))
+        .map(|(x, y)| Ok::<_, anyhow::Error>((x.parse::<f32>()?, y.parse::<f32>()?)))
+        .transpose()?
+        .or_else(|| saved.as_ref().map(|p| (p.x as f32, p.y as f32)))
+        .unwrap_or(((x0 * 256 + 116) as f32, (y0 * 256 + 116) as f32));
+    // Java creates its World Streamer before the player begins moving. Start
+    // the isolated Rust loading context while the foreground's initial region
+    // is being prepared, instead of making the first walk wait for another
+    // entire synchronous world initialization after the window appears.
+    // Share a bounded raw-PNG page cache between initial scene, streamer and
+    // GPU page decoder. The cache belongs only to this immutable asset session.
+    let decoded_pages=streaming.then(||zomboid_content::atlas::SharedDecodedPages::new(256*1024*1024));
+    let world_metadata=streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default);
+    let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
+        && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--controls-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
+        Some(AsyncWorldStreamer::spawn_with_metadata(
+            root.clone(), save_dir.clone(), stream_player, stream_radius,
+            persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
+        ).map_err(anyhow::Error::msg)?)
+    } else { None };
+    let mut scene = if streaming {
+        scene::load_streaming_with_metadata(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
+            stream_radius, persist_worldgen,decoded_pages.clone(),world_metadata.clone())?
+    } else if persist_worldgen {
+        scene::load_region_from_save_persist(&root, save_dir.as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing --save directory"))?, x0, y0, x1, y1)?
+    } else {
+        scene::load_region_from_save(&root, save_dir.as_deref(), x0, y0, x1, y1)?
+    };
     if let Some(st) = &scene.state {
         if save_dir.is_some() {
             println!(
@@ -712,7 +2440,9 @@ fn main() -> anyhow::Result<()> {
         t0.elapsed().as_secs_f32()
     );
     let top = scene.level_ranges.len() - 2;
-    let (gx, gy) = ((x0 * 256 + 116) as f32, (y0 * 256 + 116) as f32);
+    let (gx, gy) = if streaming { stream_player } else {
+        ((x0 * 256 + 116) as f32, (y0 * 256 + 116) as f32)
+    };
     let mut cam = Camera {
         center: [(gx - gy) * 64.0, (gx + gy) * 32.0],
         zoom: 0.5,
@@ -791,16 +2521,93 @@ fn main() -> anyhow::Result<()> {
             );
             println!("zone overlay '{}': {} dots", a[j + 1], extra.len());
         }
+        let mut shot_clock = saved_time
+            .as_ref()
+            .zip(saved_day.as_ref())
+            .and_then(|(t, d)| zomboid_scene::sim::GameClock::from_save(t, d));
+        let mut real_player = if a.iter().any(|s| s == "--real-player") {
+            let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
+            let mut player = DesktopPlayer::new(&root,&scene,Player{x,y,z},shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
+            let inv_demo = a.iter().any(|s| s == "--inventory-demo");
+            let lua_inv = a.iter().any(|s| s == "--lua-inv");
+            if inv_demo || lua_inv {
+                if inv_demo {
+                    anyhow::ensure!(save_dir.is_none(), "inventory demo requires a fresh world");
+                }
+                player.configure_inventory(save_dir.as_deref(), inv_demo).map_err(anyhow::Error::msg)?;
+                if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
+                    let db = a
+                        .iter()
+                        .position(|s| s == "--save")
+                        .map(|j| std::path::PathBuf::from(&a[j + 1]))
+                        .filter(|p| p.is_file())
+                        .unwrap_or_else(|| dir.join("players.db"));
+                    match i32::try_from(saved.id)
+                        .map_err(|e| e.to_string())
+                        .and_then(|id| {
+                            player.restore_saved_full_inventory_readonly(
+                                &scene,
+                                dir,
+                                &db,
+                                id,
+                                shot_clock.as_ref(),
+                            )
+                        })
+                    {
+                        Ok(n) => println!("save: restored {n} item(s) into original Lua ISInventoryPage"),
+                        Err(e) => log::warn!("saved player inventory restore: {e}"),
+                    }
+                }
+                player.refresh_inventory(&scene, shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
+                player.select_inventory_column(true);
+                player.inventory_ui.open = true;
+            }
+            Some(player)
+        } else { None };
+        let hud = hud_bridge::HudOptions {
+            enabled: a.iter().any(|s| s == "--hud"),
+            show_inventory: a.iter().any(|s| s == "--ui-inv"),
+            show_health: a.iter().any(|s| s == "--ui-health"),
+            show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
+        };
+        if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
+            let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            if let Some(p) = real_player.as_mut() {
+                for _ in 0..ticks {
+                    if let Some(c) = &mut shot_clock {
+                        c.advance(false);
+                    }
+                    let _ = p.tick(&scene, [false, true, false, true], true, true, shot_clock.as_ref(), |_, _| {});
+                }
+                let pos = p.position();
+                let floor = pos.z.floor() as i32;
+                let c = iso(pos.x, pos.y, floor);
+                let elevation = pos.z - floor as f32;
+                cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
+            }
+        }
         return screenshot(
+            &root,
+            save_dir.as_deref(),
             &scene,
             cam,
             (f(5, 1280.0) as u32, f(6, 720.0) as u32),
             pl,
+            real_player.as_mut(),
+            a.iter().any(|s| s == "--diagnostic-inventory"),
+            hud,
+            shot_clock.as_ref(),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
+            !a.iter().any(|s|s=="--direct-depth"),
         );
     }
-    let player = match &saved {
+    let player = if a.iter().any(|v| v == "--player") {
+        let z = a.iter().position(|v| v == "--player-z").and_then(|i| a.get(i+1))
+            .map(|s| s.parse()).transpose()?.unwrap_or_else(|| saved.as_ref().map_or(0, |p| p.z));
+        Player { x: stream_player.0, y: stream_player.1, z }
+    } else { match &saved {
         Some(p) => {
             println!(
                 "save: {} at ({:.1}, {:.1}) z{}{}",
@@ -817,8 +2624,28 @@ fn main() -> anyhow::Result<()> {
             }
         }
         None => spawn(&scene, gx, gy),
-    };
-    let mut world = World::new(1, player, &scene.collision, 40, 20);
+    }};
+    if streaming {
+        let position = iso(player.x, player.y, player.z);
+        cam.center = [position[0], position[1] - CAM_OVER_FEET];
+        cam.max_level = (player.z - scene.min_level).clamp(0, top as i32) as usize;
+    }
+    if a.iter().any(|s|s=="--fbo-trace"){
+        anyhow::ensure!(save_dir.is_none()&&!persist_worldgen,"FBO trace needs a fresh nonpersistent world");
+        return fbo_trace::run(&root,&mut scene,player,cam);
+    }
+    // Ordinary PZ population comes from native PZPopMan's streamed outdoor
+    // population (plus the Java VirtualZombieManager indoor admission). The
+    // scene simulator's fixed 40-in-radius-20 spawn is an invented test harness,
+    // not an approximation of PZPopMan. Never silently enable it in gameplay.
+    // Explicit opt-in keeps the existing melee/zombie debugging scenario usable.
+    // Normal outdoor population is initialized through PZPopMan below.
+    let no_zombies = a.iter().any(|s| s == "--no-zombies");
+    let diagnostic_zombies = a.iter().any(|s| s == "--diagnostic-zombies");
+    anyhow::ensure!(!(no_zombies && diagnostic_zombies),
+        "--no-zombies cannot be combined with --diagnostic-zombies");
+    let mut world = World::new(1, player, &scene.collision,
+        if diagnostic_zombies { 40 } else { 0 }, 20);
     if let (Some(time), Some(day)) = (&saved_time, &saved_day) {
         world.clock = sim::GameClock::from_save(time, day);
         if world.clock.is_some() {
@@ -916,6 +2743,858 @@ fn main() -> anyhow::Result<()> {
         lua.load_file(std::path::Path::new(path))
             .map_err(|e| anyhow::anyhow!("Lua script {path}: {e}"))?;
     }
+    if a.iter().any(|s| s == "--window-work-trace") {
+        use desktop_player::WindowMenuAction as A;
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        let clock=world.clock.as_ref();
+        let (_,dir,target)=scene.find_window_aux_fixture().ok_or_else(||anyhow::anyhow!("no window work fixture"))?;
+        let (start,end)=target.span;
+        let mut p=DesktopPlayer::new(&root,&scene,Player{x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2},clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        p.seed_window_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+        let count=|p:&DesktopPlayer,name:&str| {
+            let inv=&p.controller.player.inventory;
+            inv.containers()[inv.root].items.iter().filter(|&&id|inv.items()[id].full_type==name).count()
+        };
+        // Exercise the actual original ISContextMenu and callback before the sequence.
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        ui.open_window_menu(&p,&scene,target,100.0,100.0).map_err(anyhow::Error::msg)?;
+        let mut label=None;
+        for _ in 0..30 {
+            let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+            label=commands.iter().find_map(|cmd|match cmd {
+                DrawCommand::Text{text,position,..} if String::from_utf16_lossy(text)=="Add sheet"=>Some(*position),
+                _=>None,
+            });
+            if label.is_some(){break;}
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        let pos=label.ok_or_else(||anyhow::anyhow!("original window menu missing Add sheet label"))?;
+        let (x,y)=(f64::from(pos[0])+3.0,f64::from(pos[1])+6.0);
+        let mut selected=None;
+        for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+            if let Some(action)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)? {selected=Some(action);}
+        }
+        anyhow::ensure!(selected==Some(lua_inventory::WorldMenuSelection::Window(target,A::AddSheet)),"original window menu selection mismatch {selected:?}");
+        println!("WINDOW WORK MENU OK");
+        let mut current=target;
+        for action in [A::AddSheet,A::ToggleCurtain,A::ToggleCurtain,A::RemoveSheet,A::Barricade,A::Barricade,A::Unbarricade,A::Unbarricade,A::Smash,A::RemoveGlass] {
+            let before=current;
+            let immediate=p.request_window_menu_action(&scene,before,action).map_err(|e|anyhow::anyhow!("{action:?}: {e}"))?;
+            let mut seen=0;
+            let mut clips=std::collections::BTreeSet::new();
+            for tick in 0..600 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("{action:?} tick {tick}: {e}"))?;
+                clips.extend(p.controller.active_window_aux_animations());
+                clips.extend(p.controller.active_root_animations());
+                let event=if tick==0 && immediate.is_some(){immediate.map(|m|(before,m))}else{p.take_window_mutation().map_err(anyhow::Error::msg)?};
+                if let Some((t,m))=event {
+                    anyhow::ensure!(t==before && seen==0,"duplicate or incorrect event");
+                    scene.mutate_window(t,m).map_err(anyhow::Error::msg)?;
+                    p.complete_window_materials(&scene,clock).map_err(anyhow::Error::msg)?;
+                    current=scene.observe_window(t).map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(t.mutation_observed(m,current),"mutation acknowledgement mismatch {m:?}");
+                    seen+=1;
+                }
+                if !p.window_action_busy(){break;}
+            }
+            anyhow::ensure!(seen==1 && !p.window_action_busy(),"{action:?} incomplete");
+            if current.barricade.is_some(){anyhow::ensure!(scene.window_climb_span(current).is_err(),"barricade did not block traversal");}
+            println!("WINDOW WORK {action:?} clips={clips:?} sheets={} planks={} nails={} target={current:?}",count(&p,"Base.Sheet"),count(&p,"Base.Plank"),count(&p,"Base.Nails"));
+        }
+        anyhow::ensure!(count(&p,"Base.Sheet")==1 && count(&p,"Base.Plank")==2 && count(&p,"Base.Nails")==0,"materials mismatch");
+        anyhow::ensure!(current.smashed && current.glass_removed && current.health==0 && current.barricade.is_none() && current.curtain.is_none(),"final object state mismatch");
+        let injuries=p.controller.player.body_damage.body_parts[..4].iter().filter(|part|part.health<100.0).count();
+        anyhow::ensure!(injuries==1,"expected one initial glass injury, got {injuries}");
+        p.request_window_menu_action(&scene,current,A::Climb).map_err(anyhow::Error::msg)?;
+        for _ in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+            if !p.window_action_busy(){break;}
+        }
+        anyhow::ensure!(!p.window_action_busy() && p.collision.square()==Some(end),"cleared window traversal incomplete");
+        anyhow::ensure!(p.controller.player.body_damage.body_parts[..4].iter().filter(|part|part.health<100.0).count()==injuries,"clean traversal caused new arm injury");
+        if scene.has_floor_glass(end) {
+            for _ in 0..30 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+            anyhow::ensure!(p.controller.player.body_damage.body_parts[15..17].iter().all(|part|part.deep_wounded && part.have_glass),"barefoot floor glass wounds missing");
+            println!("WINDOW WORK FLOOR GLASS INJURY OK");
+            let debris=scene.floor_glass_target(end).map_err(anyhow::Error::msg)?.ok_or_else(||anyhow::anyhow!("missing debris target"))?;
+            // The original walkAdj admits the player's current square.
+            ui.refresh(p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+            ui.open_floor_glass_menu(&p,&scene,debris,100.0,100.0).map_err(anyhow::Error::msg)?;
+            let mut label=None;
+            for _ in 0..30 {
+                let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+                label=commands.iter().find_map(|cmd|match cmd {
+                    DrawCommand::Text{text,position,..} if String::from_utf16_lossy(text)=="Pick up broken glass"=>Some(*position),
+                    _=>None,
+                });
+                if label.is_some(){break;}
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+            let pos=label.ok_or_else(||anyhow::anyhow!("original floor glass menu missing label"))?;
+            let (x,y)=(f64::from(pos[0])+3.0,f64::from(pos[1])+6.0);
+            let mut selected=None;
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+                if let Some(action)=ui.window_menu_mouse(event).map_err(anyhow::Error::msg)? {selected=Some(action);}
+            }
+            anyhow::ensure!(selected==Some(lua_inventory::WorldMenuSelection::FloorGlass(debris)),"floor glass menu selection mismatch {selected:?}");
+            p.request_floor_glass_pickup(&scene,debris).map_err(anyhow::Error::msg)?;
+            let mut seen=0;
+            let mut clips=std::collections::BTreeSet::new();
+            for _ in 0..600 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                clips.extend(p.controller.active_window_aux_animations());
+                if let Some((t,item))=p.take_floor_glass_pickup(&scene,clock).map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(t==debris && seen==0,"incorrect pickup event");
+                    scene.pickup_floor_glass(t).map_err(anyhow::Error::msg)?;
+                    p.complete_floor_glass_pickup(&scene,clock,item).map_err(anyhow::Error::msg)?;
+                    seen+=1;
+                }
+                if !p.window_action_busy(){break;}
+            }
+            anyhow::ensure!(seen==1 && count(&p,"Base.BrokenGlass")==1 && !scene.has_floor_glass(end),"floor glass pickup incomplete");
+            anyhow::ensure!(clips.iter().any(|c|c.contains("Looting_Low")),"missing original low loot animation: {clips:?}");
+            println!("WINDOW WORK FLOOR GLASS PICKUP OK clips={clips:?}");
+
+        }
+        println!("WINDOW WORK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--window-lock-trace") {
+        use zomboid_engine::zombie::characters::stats::CharacterStat;
+        let clock=world.clock.as_ref();
+        // Exterior lock attempts must either succeed or jam the original lock.
+        // Interior attempts on another locked window go straight to success.
+        for exterior in [true,false] {
+            let (_,dir,target)=scene.find_locked_window_fixture(false,exterior)
+                .ok_or_else(||anyhow::anyhow!("no locked window fixture exterior={exterior}"))?;
+            let (start,_)=target.span;
+            let spawn=Player{x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2};
+            let mut p=DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+            p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+            for _ in 0..90 {p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+            let before=p.controller.player.stats.get(CharacterStat::Endurance);
+            p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+            p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(p.controller.window_action_pending_or_active(),"locked window context not admitted");
+            let mut struggled=false;
+            let mut event=None;
+            for tick in 0..3000 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("locked window exterior={exterior} tick {tick}: {e}"))?;
+                struggled |= p.controller.active_root_animations().iter().any(|n|n=="Bob_WindowStruggleLoop");
+                anyhow::ensure!(p.controller.collision_ignore_span().is_none(),"lock action disabled collision");
+                if let Some((actual,mutation))=p.take_window_mutation().map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(actual==target && event.is_none(),"incorrect duplicate lock event");
+                    scene.mutate_window(actual,mutation).map_err(anyhow::Error::msg)?;
+                    let expected=DesktopPlayer::expected_window_mutation(actual,mutation);
+                    anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"lock mutation not visible");
+                    event=Some(mutation);
+                    println!("WINDOW LOCK exterior={exterior} tick={tick} mutation={mutation:?} target={expected:?}");
+                }
+                if !p.controller.window_action_pending_or_active(){break;}
+            }
+            anyhow::ensure!(!p.controller.window_action_pending_or_active() && event.is_some(),"lock action incomplete");
+            anyhow::ensure!(struggled==exterior,"unexpected lock struggle branch");
+            if exterior {
+                anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Endurance)<before,"struggle did not exert");
+            } else {
+                anyhow::ensure!(event==Some(WindowMutation::Toggle{open:true}),"interior lock did not open");
+            }
+            if event==Some(WindowMutation::BreakLock) {
+                // Permanent locks reject a long E, but short E still starts a fail action.
+                for _ in 0..17 {
+                    p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(!p.controller.window_action_pending_or_active(),"held E accepted permanent lock");
+                }
+                p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+                p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+                p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(p.controller.window_action_pending_or_active(),"short E did not attempt permanent lock");
+                let mut failed=false;
+                for tick in 0..300 {
+                    p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("permanent lock tick {tick}: {e}"))?;
+                    failed |= p.controller.active_root_animations().iter().any(|n|n=="Bob_WindowStruggle_Fail");
+                    anyhow::ensure!(p.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"permanent lock mutated");
+                    if !p.controller.window_action_pending_or_active(){break;}
+                }
+                anyhow::ensure!(failed && !p.controller.window_action_pending_or_active(),"permanent lock fail sequence incomplete");
+            }
+        }
+        println!("WINDOW LOCK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--window-trace") {
+        let clock = world.clock.as_ref();
+        let (_,dir,target) = scene.find_window_fixture().ok_or_else(|| anyhow::anyhow!("no supported ordinary window in resident map"))?;
+        let (start,end) = target.span;
+        let spawn = Player { x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2 };
+        let mut p = DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 { p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?; }
+        // Three short presses ensure both toggle directions and leave it open for climbing.
+        let phases = if target.open { vec![false,true] } else { vec![true,false,true] };
+        let ordinary_blocked = |scene:&Scene| {
+            let mut m = Mover {x:start.0 as f32+0.5,y:start.1 as f32+0.5,z:start.2 as f32};
+            for _ in 0..12 { scene.move_character(&mut m,(end.0-start.0) as f32*0.1,(end.1-start.1) as f32*0.1); }
+            scene.current_square(m.x,m.y,m.z)==Some(start)
+        };
+        anyhow::ensure!(ordinary_blocked(&scene),"window did not block ordinary movement");
+        let mut expected = target;
+        for open in phases {
+            anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"fixture identity/state changed");
+            p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(!p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?,"unexpected door");
+            anyhow::ensure!(p.controller.window_action_pending_or_active(),"short press did not request toggle");
+            let mut mutations=0;
+            let mut saw_success=false;
+            for tick in 0..300 {
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("window toggle {open} tick {tick}: {e}"))?;
+                let clips=p.controller.active_root_animations();
+                saw_success |= clips.iter().any(|n| n==if open {"Bob_WindowStruggleSuccess"} else {"Bob_WindowCloseSuccess"});
+                anyhow::ensure!(p.controller.collision_ignore_span().is_none(),"toggle disabled collision");
+                if let Some((event,mutation))=p.take_window_mutation().map_err(anyhow::Error::msg)? {
+                    anyhow::ensure!(event==expected && mutation== (WindowMutation::Toggle {open}) && saw_success,"incorrect mutation event");
+                    scene.mutate_window(event,mutation).map_err(anyhow::Error::msg)?;
+                    expected=DesktopPlayer::expected_window_mutation(expected,mutation);
+                    anyhow::ensure!(scene.observe_window(expected).map_err(anyhow::Error::msg)?==expected,"toggle not visible");
+                    anyhow::ensure!(ordinary_blocked(&scene),"window toggle removed ordinary collision");
+                    mutations+=1;
+                    println!("WINDOW toggle open={open} tick={tick} target={expected:?}");
+                }
+                if !p.controller.window_action_pending_or_active(){break;}
+            }
+            anyhow::ensure!(mutations==1 && saw_success && !p.controller.window_action_pending_or_active(),"toggle incomplete");
+        }
+        // Hold the actual context key to enter the climb path.
+        for _ in 0..17 {
+            anyhow::ensure!(!p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?,"unexpected door during hold");
+            if p.controller.window_action_pending_or_active(){break;}
+        }
+        anyhow::ensure!(p.controller.window_action_pending_or_active(),"long press did not request climb");
+        p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?;
+        let (mut saw_start,mut saw_end,mut crossed)=(false,false,false);
+        for tick in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("window climb tick {tick}: {e}"))?;
+            let clips=p.controller.active_root_animations();
+            saw_start |= clips.iter().any(|n|n=="Bob_ClimbWindowStart");
+            saw_end |= clips.iter().any(|n|n=="Bob_ClimbWindowEnd");
+            crossed |= p.collision.square()==Some(end);
+            anyhow::ensure!(matches!(p.collision.square(),Some(s) if s==start || s==end),"left window traversal span");
+            anyhow::ensure!(p.take_window_mutation().map_err(anyhow::Error::msg)?.is_none(),"climb toggled window");
+            if !p.controller.window_action_pending_or_active(){break;}
+        }
+        anyhow::ensure!(saw_start && saw_end && crossed && p.collision.square()==Some(end)
+            && !p.controller.window_action_pending_or_active() && p.controller.collision_ignore_span().is_none(),"window climb incomplete at {:?}",p.position());
+        println!("WINDOW TRACE OK {start:?} -> {end:?} at {:?}",p.position());
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--fence-trace") {
+        use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
+        let clock = world.clock.as_ref();
+        let (_,_,(start,end)) = scene.find_low_fence_fixture().ok_or_else(|| anyhow::anyhow!("no supported low fence in resident map"))?;
+        let spawn = Player { x: start.0 as f32+0.5, y:start.1 as f32+0.5,z:start.2 };
+        let mut p = DesktopPlayer::new(&root,&scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        let dir = IsoDirections::from_angle_xy((end.0-start.0) as f32,(end.1-start.1) as f32);
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        for _ in 0..90 { p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?; }
+        anyhow::ensure!(scene.player_low_fence_context(p.position(),dir).map_err(anyhow::Error::msg)?==Some((start,end)), "fixture context mismatch");
+        anyhow::ensure!(!p.update_context_key(&scene,true,true).map_err(anyhow::Error::msg)?,"unexpected door fallback");
+        anyhow::ensure!(!p.update_context_key(&scene,false,true).map_err(anyhow::Error::msg)?,"unexpected door fallback");
+        anyhow::ensure!(p.controller.fence_climb_pending_or_active(),"context did not initiate climb");
+        let mut saw_start=false; let mut saw_end=false;
+        let mut reached=false;
+        for tick in 0..300 {
+            p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(|e|anyhow::anyhow!("fence tick {tick}: {e}"))?;
+            let clips=p.controller.active_root_animations();
+            if !saw_start && clips.iter().any(|n| n=="Bob_VaultOver_Start") { println!("FENCE start tick={tick} at {:?}",p.position()); saw_start=true; }
+            if !saw_end && clips.iter().any(|n| n=="Bob_VaultOver_End") { println!("FENCE end tick={tick} at {:?}",p.position()); saw_end=true; }
+            reached |= p.collision.square()==Some(end);
+            anyhow::ensure!(matches!(p.collision.square(),Some(s) if s==start || s==end),"left fence span: {:?}",p.position());
+            if !p.controller.fence_climb_pending_or_active() { break; }
+        }
+        anyhow::ensure!(saw_start && saw_end && reached && !p.controller.fence_climb_pending_or_active() && p.collision.square()==Some(end) && p.controller.collision_ignore_span().is_none(),"fence traversal incomplete at {:?}",p.position());
+        println!("FENCE TRACE OK {start:?} -> {end:?} at {:?}",p.position());
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--aim-trace") {
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root, &scene, world.player, clock).map_err(anyhow::Error::msg)?;
+        let viewport = (1280,720);
+        for (label, keys, direction, crouch, sneaking, expected) in [
+            ("north", [false;4], Some((0.0,-4.0)), false, false, "aim"),
+            ("west-strafe", [true,false,true,false], Some((0.0,-4.0)), false, false, "strafe"),
+            ("turn-east", [false;4], Some((4.0,0.0)), false, false, "aim"),
+            ("sneak-aim", [false;4], Some((4.0,0.0)), true, true, "aim"),
+            ("sneak-strafe", [false,true,false,true], Some((4.0,0.0)), false, true, "strafe"),
+            ("release", [false;4], None, false, true, "idle"),
+            ("stand", [false;4], None, true, false, "idle"),
+        ] {
+            let before = p.position();
+            for tick in 0..90 {
+                let pos = p.position();
+                let feet = iso(pos.x, pos.y, 0);
+                let mut frame_cam = cam;
+                frame_cam.center = [feet[0], feet[1] - pos.z * LEVEL_PX as f32 - CAM_OVER_FEET];
+                let aim = direction.map(|(dx,dy)| {
+                    let target = iso(pos.x+dx, pos.y+dy, 0);
+                    let world = [target[0],target[1]-(pos.z+0.495)*LEVEL_PX as f32];
+                    let cursor = [(viewport.0 as f32*0.5+(world[0]-frame_cam.center[0])*frame_cam.zoom) as f64,
+                        (viewport.1 as f32*0.5+(world[1]-frame_cam.center[1])*frame_cam.zoom) as f64];
+                    desktop_aim_vector(frame_cam, viewport, cursor, pos)
+                });
+                p.tick_with_controls(&scene, keys, false, false, crouch, aim, clock, |_,_|{}).map_err(|e|anyhow::anyhow!("{label} tick {tick}: {e}"))?;
+                anyhow::ensure!(p.controller.player.sneaking == sneaking, "{label}: sneak toggle");
+                if tick >= 60 {
+                    anyhow::ensure!(p.controller.player.aiming == aim.is_some(), "{label}: aim state");
+                    if let Some(v) = aim {
+                        let f = p.controller.player.base.forward_direction;
+                        anyhow::ensure!(f.x*v.x+f.y*v.y > 0.999, "{label}: aim direction {f:?} != {v:?}");
+                    }
+                }
+            }
+            anyhow::ensure!(p.controller.action_state() == expected, "{label}: state {}",p.controller.action_state());
+            if expected == "strafe" {
+                anyhow::ensure!(p.controller.player.action_context.get_child_state_names().iter().any(|s|s.eq_ignore_ascii_case("aim-strafe")), "{label}: missing aim-strafe layer");
+            }
+            let pos = p.position();
+            let facing = p.controller.player.base.forward_direction;
+            println!("AIM {label}: root={expected} sneak={sneaking} facing=({:.6},{:.6}) delta=({:.6},{:.6}) clips={:?}", facing.x,facing.y,pos.x-before.x,pos.y-before.y,p.controller.active_root_animations());
+            anyhow::ensure!(p.palette().map_err(anyhow::Error::msg)?.len() == 35, "{label}: missing skin palette");
+        }
+        println!("AIM TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--sneak-trace") {
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root, &scene, world.player, clock).map_err(anyhow::Error::msg)?;
+        // Exercise the same raw keyboard sampler as the interactive window.
+        // Held C must not retrigger the toggle on each fixed step.
+        for (label, keys, run, crouch, expected_sneak, expected_state, clip) in [
+            ("press", [false;4], false, true, true, "idle", "idle"),
+            ("hold", [true,false,true,false], false, true, true, "movement", "walk"),
+            ("release", [true,false,true,false], true, false, true, "run", "run"),
+            ("stop", [false;4], false, false, true, "idle", "idle"),
+            ("toggle-off", [false;4], false, true, false, "idle", "idle"),
+            ("standing-walk", [true,false,true,false], false, false, false, "movement", "walk"),
+        ] {
+            let mut clips = std::collections::BTreeSet::new();
+            let before = p.position();
+            for _ in 0..90 {
+                p.tick_with_crouch(&scene, keys, run, false, crouch, clock, |_,_|{}).map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(p.controller.player.sneaking == expected_sneak, "{label}: incorrect crouch toggle");
+                clips.extend(p.controller.active_root_animations());
+            }
+            let actual = p.controller.active_root_animations();
+            anyhow::ensure!(p.controller.action_state() == expected_state, "{label}: state {}", p.controller.action_state());
+            anyhow::ensure!(actual.iter().any(|name| {
+                let name = name.to_ascii_lowercase();
+                name.contains(clip) && name.contains("sneak") == expected_sneak
+            }), "{label}: wrong active clips {actual:?}; seen {clips:?}");
+            let pos = p.position();
+            let covered = scene.player_near_wall_sneak_bonus(p.collision.square().ok_or_else(||anyhow::anyhow!("missing square"))?).map_err(anyhow::Error::msg)? > 1.0;
+            // The controller samples cover before resolving deferred movement;
+            // stationary phases must agree with the exact current square.
+            if keys == [false;4] {
+                anyhow::ensure!(p.controller.player.near_wall_crouching == (expected_sneak && covered), "{label}: cover state mismatch");
+            }
+            anyhow::ensure!(p.palette().map_err(anyhow::Error::msg)?.len() == 35, "{label}: missing Human skin palette");
+            println!("SNEAK {label}: state={expected_state} sneaking={expected_sneak} cover={} clips={actual:?} delta=({:.6},{:.6})",
+                p.controller.player.near_wall_crouching, pos.x-before.x, pos.y-before.y);
+        }
+        println!("SNEAK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--climb-trace") {
+        return player_climb_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--fall-trace") {
+        return player_fall_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--melee-trace") {
+        return player_melee_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--shove-trace") {
+        return player_shove_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--collision-trace") {
+        return player_collision_trace::run(&root,&scene,world.clock.as_ref());
+    }
+    if a.iter().any(|s|s=="--controls-trace") {
+        return desktop_controls_trace(&root,&scene,world.player,world.clock.as_ref());
+    }
+    if a.iter().any(|s| s == "--player-trace") {
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        for (name,keys,run,sprint) in [
+            ("idle",[false;4],false,false),
+            ("walk",[true,false,true,false],false,false),
+            ("run",[true,false,true,false],true,false),
+            ("sprint",[true,false,true,false],true,true),
+            ("turn",[true,false,false,false],false,false),
+            ("idle",[false;4],false,false),
+        ] {
+            for _ in 0..30 {
+                p.tick(&scene,keys,run,sprint,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?;
+            }
+            let pos = p.position();
+            use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType};
+            println!("PLAYER {name} state={} x={:.6} y={:.6} z={:.6} angle={:.6} bones={} collided={} endurance={:.6} endurance_moodle={} hunger={:.6} thirst={:.6} fatigue={:.6} needs_moodles={}/{}/{}",
+                p.controller.action_state(),pos.x,pos.y,pos.z,p.angle(),p.palette().map_err(anyhow::Error::msg)?.len(),p.collision.collided(),
+                p.controller.player.stats.get(CharacterStat::Endurance),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Endurance),
+                p.controller.player.stats.get(CharacterStat::Hunger),
+                p.controller.player.stats.get(CharacterStat::Thirst),
+                p.controller.player.stats.get(CharacterStat::Fatigue),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Hungry),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Thirst),
+                p.controller.player.moodles.get_moodle_level(MoodleType::Tired));
+        }
+        use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType};
+        for (stat, moodle, value) in [(CharacterStat::Hunger,MoodleType::Hungry,0.46),
+            (CharacterStat::Thirst,MoodleType::Thirst,0.71),
+            (CharacterStat::Fatigue,MoodleType::Tired,0.81)] {
+            anyhow::ensure!(p.controller.player.stats.get(stat)>0.0, "awake needs did not advance: {stat:?}");
+            p.controller.player.stats.set(stat,value);
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(moodle)<3, "unexpected initial moodle");
+        }
+        let capacity = p.controller.player.max_weight;
+        p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?;
+        for moodle in [MoodleType::Hungry,MoodleType::Thirst,MoodleType::Tired] {
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(moodle)==3, "awake needs moodle not updated: {moodle:?}");
+        }
+        anyhow::ensure!(p.controller.player.max_weight == (capacity-4).max(0), "hunger/thirst capacity reduction missing");
+        println!("PLAYER needs thresholds and carrying strength OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--inventory-trace") {
+        anyhow::ensure!(save_dir.is_none(), "inventory trace uses an explicit fresh-world fixture, not a save");
+        let mut p = DesktopPlayer::new(&root, &scene, world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None, true).map_err(anyhow::Error::msg)?;
+        p.refresh_inventory(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        use zomboid_engine::zombie::{characters::player_inventory::TransferOutcome, scripting::objects::moodle_type::MoodleType};
+        p.select_inventory_column(true);
+        for _ in 0..64 {
+            let result = p.transfer_inventory(&scene, world.clock.as_ref());
+            match result { Ok(TransferOutcome::Moved) => {}, _ => break }
+        }
+        for _ in 0..30 { p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?; }
+        let inventory = &p.controller.player.inventory;
+        let carried = inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        let count = inventory.containers()[inventory.root].items.len();
+        let level = p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad);
+        println!("INVENTORY take count={count} weight={carried} max={} heavy={level}", p.controller.player.max_weight);
+        anyhow::ensure!(count > 0 && level > 0, "fixture must exercise overburdened inventory");
+        p.select_inventory_column(false);
+        for _ in 0..count {
+            anyhow::ensure!(p.transfer_inventory(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)? == TransferOutcome::Moved, "return transfer did not move item");
+        }
+        for _ in 0..30 { p.tick(&scene,[false;4],false,false,world.clock.as_ref(),|_,_|{}).map_err(anyhow::Error::msg)?; }
+        let inventory = &p.controller.player.inventory;
+        anyhow::ensure!(inventory.containers()[inventory.root].items.is_empty() && inventory.current_carry_weight().map_err(anyhow::Error::msg)? == 0.0, "returned items still carried");
+        anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad) == 0, "heavy load did not clear");
+        println!("INVENTORY return count=0 weight=0 heavy=0");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--drink-trace") {
+        use zomboid_engine::zombie::{characters::stats::CharacterStat,lua::ui_runtime::DrawCommand};
+        anyhow::ensure!(save_dir.is_none(),"drink trace requires a fresh world");
+        let clock=world.clock.as_ref();
+        let mut p=DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.set_auto_drink(false);
+        p.seed_water_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.8);
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let initial=snapshot.items.iter().find(|i|i.full_type=="Base.CanteenMilitaryFull").cloned().ok_or_else(||anyhow::anyhow!("missing canteen"))?;
+        let handle=initial.handle;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels=|commands:&[DrawCommand]|->Vec<(String,[f32;2])>{
+            commands.iter().filter_map(|c|match c{
+                DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(text),*position)),
+                _=>None,
+            }).collect()
+        };
+        let select=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer,portion:&str|->anyhow::Result<()>{
+            let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=rows.iter().find(|(label,pos)|pos[0]<640.0 && label=="Water (Canteen)")
+                .ok_or_else(||anyhow::anyhow!("water row missing: {rows:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label=="Drink").ok_or_else(||anyhow::anyhow!("no Drink option: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            ui.mouse(LuaMouseEvent::Move{x,y},p,&scene,clock).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label==portion).ok_or_else(||anyhow::anyhow!("no {portion} option: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"Drink submenu did not start original action");
+            Ok(())
+        };
+        let amount=|p:&mut DesktopPlayer|->anyhow::Result<f32>{
+            let snap=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+            let it=snap.items.iter().find(|i|i.handle==handle).ok_or_else(||anyhow::anyhow!("canteen identity lost"))?;
+            Ok(it.fluid.as_ref().ok_or_else(||anyhow::anyhow!("canteen fluid lost"))?.amount)
+        };
+        let start=amount(&mut p)?;
+        select(&mut ui,&mut p,"1/2")?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        let partial=amount(&mut p)?;
+        anyhow::ensure!(ui.timed_action_active() && partial<start && partial>start*0.5,"drinking is not gradual or walking cancelled");
+        for _ in 0..2000{
+            if !ui.timed_action_active(){break;}
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let half=amount(&mut p)?;
+        anyhow::ensure!(!ui.timed_action_active() && (half-start*0.5).abs()<0.0001,"half amount {half}");
+        anyhow::ensure!((p.controller.player.stats.get(CharacterStat::Thirst)-(0.8-start*0.25)).abs()<0.0001,"half thirst mismatch");
+        println!("DRINK original half menu: {start} -> {half}, thirst={}",p.controller.player.stats.get(CharacterStat::Thirst));
+        select(&mut ui,&mut p,"1/4")?;
+        for _ in 0..20{ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;}
+        let before_run=amount(&mut p)?;
+        p.tick(&scene,[true,false,false,false],true,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && before_run<half && amount(&mut p)?==before_run,"run cancellation mismatch");
+        println!("DRINK partial running cancellation OK");
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.8);
+        ui.refresh(p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?).map_err(anyhow::Error::msg)?;
+        select(&mut ui,&mut p,"All")?;
+        for _ in 0..2000{
+            if !ui.timed_action_active(){break;}
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(!ui.timed_action_active() && amount(&mut p)?==0.0,"empty canteen not retained");
+        let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(rows.iter().any(|(label,_)|label=="Empty Canteen"),"empty name not updated: {rows:?}");
+        println!("DRINK empty container identity and UI name OK");
+        p.seed_water_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Thirst,0.2);
+        p.set_auto_drink(true);
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        let snap=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let remaining=snap.items.iter().find(|i|i.handle!=handle && i.full_type=="Base.CanteenMilitaryFull").and_then(|i|i.fluid.as_ref()).ok_or_else(||anyhow::anyhow!("auto drink fixture missing"))?.amount;
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Thirst)<0.0001 && remaining>0.49 && remaining<0.51,"autoDrink failed: {remaining}");
+        println!("DRINK original autoDrink after thirst: remaining={remaining}");
+        println!("DRINK TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--equipment-trace") {
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        anyhow::ensure!(save_dir.is_none(), "equipment trace requires a fresh world");
+        let clock=world.clock.as_ref();
+        let mut p=DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.seed_equipment_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        let snapshot=p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let item=|name:&str| snapshot.items.iter().find(|i|i.full_type==name).cloned().ok_or_else(||anyhow::anyhow!("missing {name}"));
+        let hammer=item("Base.Hammer")?;
+        let crowbar=item("Base.Crowbar")?;
+        let glasses=item("Base.Glasses_Aviators")?;
+        let weight=p.controller.player.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels=|commands:&[DrawCommand]|->Vec<(String,[f32;2])>{
+            commands.iter().filter_map(|cmd|match cmd{
+                DrawCommand::Text{text,position,..}=>Some((String::from_utf16_lossy(text),*position)),
+                _=>None,
+            }).collect()
+        };
+        let select=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer,name:&str,option:&str|->anyhow::Result<()>{
+            let rows=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=rows.iter().find(|(label,pos)|pos[0]<640.0 && label==name).ok_or_else(||anyhow::anyhow!("equipment row {name}: {rows:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.,f64::from(pos[1])+2.);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu=labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos)=menu.iter().find(|(label,_)|label.eq_ignore_ascii_case(option)).ok_or_else(||anyhow::anyhow!("missing option {option}: {menu:?}"))?;
+            let (x,y)=(f64::from(pos[0])+2.,f64::from(pos[1])+2.);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}]{
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"action {option} did not start");
+            Ok(())
+        };
+        let complete=|ui:&mut lua_inventory::LuaInventory,p:&mut DesktopPlayer|->anyhow::Result<()>{
+            for _ in 0..500{
+                if !ui.timed_action_active(){break;}
+                p.controller.set_inventory_action(ui.equipment_animation());
+                p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                ui.tick(p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+            }
+            p.controller.set_inventory_action(None);
+            anyhow::ensure!(!ui.timed_action_active(),"equipment action timed out");
+            Ok(())
+        };
+        // Exercise a held weapon while the glasses remain worn, as in the
+        // interactive equipment demo. The optional offscreen check uses the
+        // same GPU draw path as the desktop window.
+        select(&mut ui,&mut p,&glasses.name,"Wear")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().worn().iter().any(|w|w.item==glasses.handle),"wear mismatch");
+        println!("EQUIPMENT WEAR OK");
+        select(&mut ui,&mut p,&hammer.name,"Equip Primary")?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary().is_none(),"equip happened before completion");
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(hammer.handle),"primary mismatch");
+        let after=p.controller.player.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(after<weight,"equipped weight did not decrease");
+        println!("EQUIPMENT PRIMARY OK {weight} -> {after}");
+        if a.iter().any(|s|s=="--equipment-trace-render") {
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            println!("EQUIPMENT HAMMER RENDER OK");
+        }
+        select(&mut ui,&mut p,&crowbar.name,"Equip in Both Hands")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(crowbar.handle)&&p.controller.player.inventory.equipment().secondary()==Some(crowbar.handle),"both hands mismatch");
+        println!("EQUIPMENT BOTH HANDS OK");
+        if a.iter().any(|s|s=="--equipment-trace-render") {
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            println!("EQUIPMENT CROWBAR RENDER OK");
+        }
+        select(&mut ui,&mut p,&crowbar.name,"Unequip")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().primary().is_none()&&p.controller.player.inventory.equipment().secondary().is_none(),"unequip mismatch");
+        select(&mut ui,&mut p,&glasses.name,"Unequip")?;
+        complete(&mut ui,&mut p)?;
+        anyhow::ensure!(p.controller.player.inventory.equipment().worn().is_empty(),"remove mismatch");
+        println!("EQUIPMENT TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--food-trace") {
+        use zomboid_engine::zombie::{characters::stats::CharacterStat, scripting::objects::moodle_type::MoodleType, lua::ui_runtime::DrawCommand};
+        anyhow::ensure!(save_dir.is_none(), "food trace requires a fresh world");
+        let clock = world.clock.as_ref();
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,clock).map_err(anyhow::Error::msg)?;
+        p.seed_food_demo(&scene,clock).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Hunger, 0.8);
+        let snapshot = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let chocolate = snapshot.items.iter().find(|i| i.full_type == "Base.Chocolate").cloned().ok_or_else(|| anyhow::anyhow!("missing chocolate"))?;
+        let crisps = snapshot.items.iter().find(|i| i.full_type == "Base.Crisps").cloned().ok_or_else(|| anyhow::anyhow!("missing crisps"))?;
+        let granola = snapshot.items.iter().find(|i| i.full_type == "Base.GranolaBar").cloned().ok_or_else(|| anyhow::anyhow!("missing granola"))?;
+        let mut ui = lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let labels = |commands: &[DrawCommand]| -> Vec<(String,[f32;2])> {
+            commands.iter().filter_map(|cmd| match cmd {
+                DrawCommand::Text { text, position, .. } => Some((String::from_utf16_lossy(text), *position)),
+                _ => None,
+            }).collect()
+        };
+        let select = |ui: &mut lua_inventory::LuaInventory, p: &mut DesktopPlayer, name: &str, portion: &str| -> anyhow::Result<()> {
+            let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = rows.iter().find(|(label,pos)| pos[0] < 640.0 && label==name)
+                .ok_or_else(|| anyhow::anyhow!("food row {name}: {rows:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:1},LuaMouseEvent::Up{x,y,button:1}] {
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = menu.iter().find(|(label,_)| label=="Eat").ok_or_else(|| anyhow::anyhow!("no Eat option: {menu:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            ui.mouse(LuaMouseEvent::Move{x,y},p,&scene,clock).map_err(anyhow::Error::msg)?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+            let (_,pos) = menu.iter().find(|(label,_)| label==portion).ok_or_else(|| anyhow::anyhow!("no {portion} option: {menu:?}"))?;
+            let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+            for event in [LuaMouseEvent::Move{x,y},LuaMouseEvent::Down{x,y,button:0},LuaMouseEvent::Up{x,y,button:0}] {
+                ui.mouse(event,p,&scene,clock).map_err(anyhow::Error::msg)?;
+            }
+            anyhow::ensure!(ui.timed_action_active(),"original Eat submenu did not start action");
+            Ok(())
+        };
+        let before = p.controller.player.stats.get(CharacterStat::Hunger);
+        select(&mut ui,&mut p,&chocolate.name,"1/2")?;
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Hunger)==before, "consumed before action completed");
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(ui.timed_action_active(), "walking interrupted eating");
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let half = after.items.iter().find(|i| i.handle==chocolate.handle).ok_or_else(|| anyhow::anyhow!("half removed whole chocolate"))?;
+        anyhow::ensure!(!ui.timed_action_active() && half.food.as_ref().unwrap().hung_change==chocolate.food.as_ref().unwrap().hung_change*0.5 && half.weight<chocolate.weight, "half portion mismatch");
+        anyhow::ensure!(p.controller.player.stats.get(CharacterStat::Hunger)<before, "half did not reduce hunger");
+        println!("FOOD original half menu: hunger={} remaining_weight={}",p.controller.player.stats.get(CharacterStat::Hunger),half.weight);
+        select(&mut ui,&mut p,&crisps.name,"1/4")?;
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let quarter = after.items.iter().find(|i| i.handle==crisps.handle).unwrap();
+        anyhow::ensure!(!ui.timed_action_active() && quarter.food.as_ref().unwrap().hung_change==crisps.food.as_ref().unwrap().hung_change*0.75, "quarter portion mismatch");
+        println!("FOOD original quarter menu OK");
+        select(&mut ui,&mut p,&granola.name,"All")?;
+        for _ in 0..20 { ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?; }
+        // Use actual input sampling for a run cancellation.
+        p.tick(&scene,[true,false,false,false],true,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        ui.tick(&mut p,&scene,clock,true).map_err(anyhow::Error::msg)?;
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        let partial = after.items.iter().find(|i| i.handle==granola.handle).ok_or_else(|| anyhow::anyhow!("cancel removed granola"))?;
+        anyhow::ensure!(!ui.timed_action_active() && partial.weight < granola.weight && partial.weight>0.0,"run cancellation did not apply partial meal");
+        println!("FOOD run cancellation: weight={} -> {}",granola.weight,partial.weight);
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        p.controller.player.stats.set(CharacterStat::Hunger, 0.0);
+        select(&mut ui,&mut p,&chocolate.name,"All")?;
+        for _ in 0..2000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,clock,false).map_err(anyhow::Error::msg)?;
+        }
+        let after = p.inventory_snapshot(&scene,clock).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && !after.items.iter().any(|i| i.handle==chocolate.handle), "full remaining chocolate not removed");
+        let timer = p.controller.player.body_damage.health_from_food_timer;
+        anyhow::ensure!(timer>0.0, "satiated meal did not set food timer");
+        p.tick(&scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::FoodEaten)>0 && p.controller.player.body_damage.health_from_food_timer<timer, "food moodle/timer not updated");
+        let _ = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        println!("FOOD original full menu: consumed, food timer={}, moodle={}",timer,p.controller.player.moodles.get_moodle_level(MoodleType::FoodEaten));
+        println!("FOOD TRACE OK");
+        return Ok(());
+    }
+    if a.iter().any(|s| s == "--lua-inventory-trace") {
+        anyhow::ensure!(save_dir.is_none(), "Lua inventory trace uses an explicit fresh-world fixture");
+        let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None,true).map_err(anyhow::Error::msg)?;
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let snapshot=p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        println!("LUA INVENTORY snapshot containers={} items={}", snapshot.containers.len(),snapshot.items.len());
+        let expected = snapshot.items.clone();
+        let mut ui=lua_inventory::LuaInventory::new(&root,(1280,720),snapshot).map_err(anyhow::Error::msg)?;
+        let commands=ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!commands.is_empty(), "original Lua emitted no draw commands");
+        println!("LUA INVENTORY commands={}",commands.len());
+        use zomboid_engine::zombie::lua::ui_runtime::DrawCommand;
+        let labels = |commands: &[DrawCommand]| -> Vec<(String, [f32; 2])> {
+            commands.iter().filter_map(|cmd| match cmd {
+                DrawCommand::Text { text, position, .. } => Some((String::from_utf16_lossy(text), *position)),
+                _ => None,
+            }).collect()
+        };
+        let rows = labels(&commands);
+        println!("LUA INVENTORY labels={rows:?}");
+        for item in &expected {
+            anyhow::ensure!(rows.iter().any(|(label,pos)| pos[0] >= 640.0 && (label == &item.name || label.starts_with(&format!("{} (",item.name)))), "missing original loot row for {}",item.full_type);
+        }
+        let item = expected.iter().find(|item| item.full_type == "Base.Bandage").ok_or_else(|| anyhow::anyhow!("missing fixture bandage"))?;
+        let (_,pos) = rows.iter().find(|(label,pos)| pos[0] >= 640.0 && label == &item.name).ok_or_else(|| anyhow::anyhow!("missing selectable bandage row"))?;
+        let (x,y) = (f64::from(pos[0])+2.0, f64::from(pos[1])+2.0);
+        // Java UIElement schedules Lua updates every 100 ms, including
+        // ISToolTipInv creation. This is UI wall time, not simulation time.
+        ui.mouse(LuaMouseEvent::Move { x,y },&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        let hover = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(hover.iter().filter(|(label,_)| label == &item.name).count() >= 2, "original hover tooltip title missing");
+        println!("LUA INVENTORY tooltip {}", item.full_type);
+        // Exercise every distinct item type in both original panes. No
+        // tolerance for missing Java APIs or an empty/failed context menu.
+        let check_contexts = |ui: &mut lua_inventory::LuaInventory, p: &mut DesktopPlayer, in_player: bool| -> anyhow::Result<()> {
+            let mut tested = std::collections::HashSet::new();
+            for entry in &expected {
+                if !tested.insert(&entry.full_type) { continue; }
+                let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                let (_,pos) = rows.iter().find(|(label,pos)|
+                    (pos[0] < 640.0) == in_player && (label == &entry.name || label.starts_with(&format!("{} (",entry.name))))
+                    .ok_or_else(|| anyhow::anyhow!("missing context row {}", entry.full_type))?;
+                let (x,y) = (f64::from(pos[0])+2.0,f64::from(pos[1])+2.0);
+                for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:1}, LuaMouseEvent::Up {x,y,button:1}] {
+                    ui.mouse(event,p,&scene,world.clock.as_ref()).map_err(|e| anyhow::anyhow!("{} context: {e}",entry.full_type))?;
+                }
+                let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                anyhow::ensure!(menu.iter().any(|(name,_)| name=="More"), "missing rendered More option for {}: {menu:?}",entry.full_type);
+                if !in_player {
+                    anyhow::ensure!(menu.iter().any(|(name,_)| name.starts_with("Grab")), "missing Grab option for {}", entry.full_type);
+                }
+                for event in [LuaMouseEvent::Move {x:1200.0,y:650.0}, LuaMouseEvent::Down {x:1200.0,y:650.0,button:0}, LuaMouseEvent::Up {x:1200.0,y:650.0,button:0}] {
+                    ui.mouse(event,p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+                }
+                let closed = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+                anyhow::ensure!(!closed.iter().any(|(name,_)| name=="More") && ui.display_cursor(), "context failed to close");
+                println!("LUA INVENTORY context {} {} OK",if in_player {"player"} else {"loot"},entry.full_type);
+            }
+            Ok(())
+        };
+        check_contexts(&mut ui,&mut p,false)?;
+        for event in [LuaMouseEvent::Move { x,y }, LuaMouseEvent::Down { x,y,button:1 }, LuaMouseEvent::Up { x,y,button:1 }] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let menu = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        let (_,grab) = menu.iter().find(|(label,_)| label=="Grab").ok_or_else(|| anyhow::anyhow!("missing enabled Grab: {menu:?}"))?;
+        let (gx,gy) = (f64::from(grab[0])+2.0, f64::from(grab[1])+2.0);
+        for event in [LuaMouseEvent::Move { x:gx,y:gy }, LuaMouseEvent::Down { x:gx,y:gy,button:0 }, LuaMouseEvent::Up { x:gx,y:gy,button:0 }] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "original Grab did not start a timed action");
+        for _ in 0..3000 {
+            if !ui.timed_action_active() { break; }
+            ui.tick(&mut p,&scene,world.clock.as_ref(),false).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(!ui.timed_action_active(),"Grab did not complete");
+        ui.mouse(LuaMouseEvent::Move { x:1279.0,y:719.0 },&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        let after = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let carried = after.containers.iter().find(|c| c.handle == after.player).ok_or_else(|| anyhow::anyhow!("missing player inventory"))?;
+        anyhow::ensure!(carried.items == [item.handle], "original mouse selection did not transfer the exact bandage");
+        let rows = labels(&ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(rows.iter().any(|(label,pos)| pos[0] < 640.0 && label == &item.name), "transferred item missing from original player pane");
+        println!("LUA INVENTORY selected and transferred {}",item.full_type);
+        // Reopening after moving away must retain resident item identity,
+        // but the original loot window must no longer expose the crate.
+        let anchor = p.controller.player.current_square;
+        let (sx,sy,sz) = anchor.ok_or_else(|| anyhow::anyhow!("missing demo anchor"))?;
+        p.controller.player.current_square = Some((sx+1,sy,sz));
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let away = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(away.accessible.is_empty() && away.containers.len()==2 && away.items.len()==9, "resident crate must survive leaving reach");
+        ui.refresh(away).map_err(anyhow::Error::msg)?;
+        let away_rows = labels(&ui.draw_commands((1920,1080)).map_err(anyhow::Error::msg)?);
+        anyhow::ensure!(!away_rows.iter().any(|(label,_)| label=="Crate" || label.starts_with("Box of Nails")), "unreachable crate still displayed");
+        p.controller.player.current_square = anchor;
+        p.refresh_inventory(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let back = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(back.accessible.len()==1 && back.items.len()==9, "crate identity not restored");
+        ui.refresh(back).map_err(anyhow::Error::msg)?;
+        let _ = ui.draw_commands((1920,1080)).map_err(anyhow::Error::msg)?;
+        println!("LUA INVENTORY leave/reopen/resize/return OK");
+        // Exercise the actual original Take All button, not the host shortcut.
+        let commands = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+        let rows = labels(&commands);
+        let (_,pos) = rows.iter().find(|(label,_)| label=="Take All").ok_or_else(|| anyhow::anyhow!("missing Take All after returning"))?;
+        let (x,y) = (f64::from(pos[0])+4.0,f64::from(pos[1])+4.0);
+        for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:0}, LuaMouseEvent::Up {x,y,button:0}] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "Take All did not start timed action");
+        let before = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(before.containers.iter().find(|c| c.handle==before.player).unwrap().items.len()==1,"Take All moved items immediately");
+        ui.tick(&mut p,&scene,world.clock.as_ref(),true).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active(), "movement did not cancel Take All");
+        let cancelled = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(cancelled.containers == before.containers, "cancelled action changed item ownership");
+        println!("LUA INVENTORY movement cancellation OK");
+        for event in [LuaMouseEvent::Move {x,y}, LuaMouseEvent::Down {x,y,button:0}, LuaMouseEvent::Up {x,y,button:0}] {
+            ui.mouse(event,&mut p,&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        anyhow::ensure!(ui.timed_action_active(), "Take All did not restart after movement");
+        let mut ticks = 0;
+        while ui.timed_action_active() && ticks < 3000 {
+            ui.tick(&mut p,&scene,world.clock.as_ref(),false).map_err(anyhow::Error::msg)?;
+            let _ = ui.draw_commands((1280,720)).map_err(anyhow::Error::msg)?;
+            ticks += 1;
+        }
+        let taken = p.inventory_snapshot(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(!ui.timed_action_active() && taken.containers.iter().find(|c| c.handle==taken.player).unwrap().items.len()==9,"Take All did not finish all nine items");
+        println!("LUA INVENTORY Take All finished in {ticks} ticks");
+        check_contexts(&mut ui,&mut p,true)?;
+        return Ok(());
+    }
     if let Some(i) = a.iter().position(|s| s == "--headless-ticks") {
         let ticks: u32 = a
             .get(i + 1)
@@ -944,25 +3623,206 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    println!(
-        "world: seed 1, {} placeholder zombies, tick {} Hz",
-        world.zombies.len(),
-        TICK_HZ
-    );
+    if diagnostic_zombies {
+        println!("world: diagnostic seed 1, {} synthetic spawn positions, tick {} Hz",world.zombies.len(),TICK_HZ);
+    } else { println!("world: tick {} Hz",TICK_HZ); }
+    // When persisting new chunks, finish the foreground's initial save writes
+    // before starting the second loader. Two writers must never race on map/*.bin.
+    if streaming && persist_worldgen && !a.iter().any(|s| s == "--no-async-stream") {
+        async_stream = Some(AsyncWorldStreamer::spawn_with_metadata(
+            root.clone(), save_dir.clone(), stream_player, stream_radius,
+            persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
+        ).map_err(anyhow::Error::msg)?);
+    }
+    let stream_budget_ms=a.iter().position(|s|s=="--stream-budget-ms")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--stream-budget-ms requires a value"))?.parse::<f64>().map_err(anyhow::Error::from))
+        .transpose()?.unwrap_or(4.0);
+    anyhow::ensure!(stream_budget_ms.is_finite()&&stream_budget_ms>0.0,"invalid stream budget");
+    let depth_bundles=a.iter().any(|s|s=="--depth-bundles");
+    let fbo=!a.iter().any(|s|s=="--direct-depth");
+    if let Some(i)=a.iter().position(|s|s=="--stream-benchmark"){
+        anyhow::ensure!(save_dir.is_none()&&!persist_worldgen,"benchmark requires a fresh non-persistent world");
+        let frames=a.get(i+1).ok_or_else(||anyhow::anyhow!("--stream-benchmark requires frame count"))?.parse()?;
+        let path=a.iter().position(|s|s=="--profile-output")
+            .map(|i|a.get(i+1).map(String::as_str).ok_or_else(||anyhow::anyhow!("--profile-output requires a path")))
+            .transpose()?.unwrap_or("target/stream-benchmark.csv");
+        let worker=async_stream.as_mut().ok_or_else(||anyhow::anyhow!("benchmark requires async streaming"))?;
+        return stream_benchmark(&root,&mut scene,worker,world.player,cam,frames,stream_budget_ms,std::path::Path::new(path),depth_bundles,fbo);
+    }
+    // The worker's first full snapshot owns the authoritative initial atlas
+    // placements. Accept it before allocating GPU resources or constructing
+    // native actors, rather than uploading the foreground atlas and replacing
+    // it again on the first interactive redraw. No movement/mutation has been
+    // submitted to the worker yet; the initial response must be exactly one
+    // full snapshot. Keep the existing FIFO path for all subsequent updates.
+    if let Some(worker)=async_stream.as_mut(){
+        let started=std::time::Instant::now();
+        loop{
+            let mut completions=worker.poll();
+            if !completions.is_empty(){
+                anyhow::ensure!(completions.len()==1,"unexpected initial World Streamer responses");
+                match completions.pop().unwrap(){
+                    Completion::Prepared(snapshot)=>{
+                        anyhow::ensure!(snapshot.atlas.is_some(),"initial World Streamer snapshot has no full atlas");
+                        scene.accept_stream_snapshot(snapshot)?;
+                        scene.gpu_atlas_full=false;
+                        scene.gpu_atlas_patches.clear();
+                        break;
+                    }
+                    Completion::Failed(e)=>anyhow::bail!("initial World Streamer: {e}"),
+                    _=>anyhow::bail!("unexpected initial World Streamer mutation"),
+                }
+            }
+            anyhow::ensure!(started.elapsed().as_secs()<60,"initial World Streamer snapshot timed out");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        cam.max_level=((world.player.z-scene.min_level).max(0) as usize).min(scene.level_ranges.len().saturating_sub(2));
+        println!("World Streamer: initial authoritative snapshot accepted in {:.2}s",started.elapsed().as_secs_f64());
+    }
+    let water_demo=a.iter().any(|s|s=="--water-demo");
+    anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");
+    let equipment_demo=a.iter().any(|s|s=="--equipment-demo");
+    let cutting_demo=a.iter().any(|s|s=="--combat-demo");
+    let firearm_demo=a.iter().any(|s|s=="--firearm-demo");
+    anyhow::ensure!(!firearm_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"firearm demo requires a fresh world and real player");
+    anyhow::ensure!(!cutting_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"combat demo requires a fresh world and real player");
+    anyhow::ensure!(!equipment_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"equipment demo requires a fresh world and real player");
+    let food_demo = a.iter().any(|s| s == "--food-demo");
+    anyhow::ensure!(!food_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "food demo requires a fresh world and real player");
+    let inventory_demo = a.iter().any(|s| s == "--inventory-demo");
+    anyhow::ensure!(!inventory_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")), "inventory demo requires a fresh world and real player");
+    let real_player = if a.iter().any(|s| s == "--legacy-player") { None } else {
+        if saved.as_ref().is_some_and(|p| p.dead) {
+            anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
+        }
+        println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
+        let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
+        if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
+            let db=a.iter().position(|s|s=="--save").map(|j|std::path::PathBuf::from(&a[j+1]))
+                .filter(|p|p.is_file()).unwrap_or_else(||dir.join("players.db"));
+            match i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id|
+                player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())) {
+                Ok(n)=>println!("player: restored {n} supported saved inventory items (session only)"),
+                Err(e)=>log::warn!("player saved inventory restoration rejected: {e}"),
+            }
+        }
+        if water_demo {player.seed_water_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;}
+        if a.iter().any(|s|s=="--no-auto-drink"){player.set_auto_drink(false);}
+        if a.iter().any(|s|s=="--window-demo") {
+            anyhow::ensure!(save_dir.is_none(),"window demo requires a fresh world");
+            player.seed_window_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        }
+        if let Some(name)=player.configure_combat_demo(&scene,world.clock.as_ref(),equipment_demo,cutting_demo).map_err(anyhow::Error::msg)? {
+            println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
+        }
+        if firearm_demo {
+            player.seed_firearm_demo(&scene,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+            println!("firearm demo: unloaded original Pistol, magazine and three loose rounds. R reload, X rack, RMB/Ctrl aim + LMB fire. Same-level direct body-collider hits; no full ballistic physics.");
+        }
+        // Loading the original zombie graph, translations and script facts
+        // on the first impact stalls the entire simulation/render thread.
+        let started=std::time::Instant::now();
+        player.init_combat_world(&scene).map_err(anyhow::Error::msg)?;
+        if save_dir.is_none() && world.clock.is_none() {
+            world.clock=Some(player.fresh_world_clock().map_err(anyhow::Error::msg)?);
+        }
+        player.init_live_zombies(&scene,&mut world.zombies,world.clock.as_ref(),save_dir.as_deref()).map_err(anyhow::Error::msg)?;
+        if diagnostic_zombies {
+            println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
+        } else if !no_zombies && save_dir.is_none() {
+            player.start_population(&mut scene,&mut world.zombies,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        } else if !no_zombies {
+            eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
+        }
+
+        println!("combat: native reaction assets preloaded in {:.2}s",started.elapsed().as_secs_f64());
+        if food_demo { player.seed_food_demo(&scene, world.clock.as_ref()).map_err(anyhow::Error::msg)?; }
+        if a.iter().any(|s| s == "--diagnostic-inventory") {
+            println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
+        } else { println!("inventory: I opens original Lua inventory (experimental); short right click adjacent door/window opens context menu"); }
+        Some(player)
+    };
     let el = EventLoop::new()?;
+    let profile_frames=a.iter().position(|s|s=="--profile-frames")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--profile-frames requires a positive count"))?.parse::<u64>().map_err(anyhow::Error::from))
+        .transpose()?;
+    if let Some(n)=profile_frames{
+        anyhow::ensure!(n>0&&a.iter().any(|s|s=="--profile")&&native_export.is_none()&&save_dir.is_none()&&!persist_worldgen,
+            "--profile-frames requires --profile, a positive count and a fresh non-persistent world without native export");
+    }
+    // A sidecar must not truncate another profiler's open output.
+    let mut profile_outputs=std::collections::HashSet::new();
+    for (flag,default) in [("--profile-output",a.iter().any(|s|s=="--profile").then_some("target/frame-profile.csv")),
+        ("--gpu-profile-output",None),("--memory-profile-output",None)]{
+        let value=a.iter().position(|s|s==flag).map(|i|a.get(i+1).map(String::as_str)
+            .ok_or_else(||anyhow::anyhow!("{flag} requires a path"))).transpose()?.or(default);
+        if let Some(value)=value{
+            let path=std::path::Path::new(value);
+            let key=if path.exists(){path.canonicalize()?}else{
+                let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+                parent.canonicalize()?.join(path.file_name().ok_or_else(||anyhow::anyhow!("{flag} requires a filename"))?)
+            };
+            anyhow::ensure!(profile_outputs.insert(key),"CPU, GPU and memory profile outputs must be distinct");
+        }
+    }
+    let profiler=if a.iter().any(|s|s=="--profile"){
+        let path=a.iter().position(|s|s=="--profile-output")
+            .map(|i|a.get(i+1).map(String::as_str).ok_or_else(||anyhow::anyhow!("--profile-output requires a path")))
+            .transpose()?.unwrap_or("target/frame-profile.csv");
+        println!("frame profiler -> {path}");
+        Some(frame_profile::Profiler::new(std::path::Path::new(path))?)
+    }else{None};
+    let gpu_profile_path=a.iter().position(|s|s=="--gpu-profile-output")
+        .map(|i|a.get(i+1).map(std::path::PathBuf::from).ok_or_else(||anyhow::anyhow!("--gpu-profile-output requires a path"))).transpose()?;
+    anyhow::ensure!(gpu_profile_path.is_none()||(profiler.is_some()&&real_player.is_some()),"--gpu-profile-output requires --profile and the native player");
+    let resource_profiler=a.iter().position(|s|s=="--memory-profile-output")
+        .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--memory-profile-output requires a path"))
+            .and_then(|p|Ok(resource_profile::ResourceProfiler::new(std::path::Path::new(p))?))).transpose()?;
     el.set_control_flow(ControlFlow::Poll);
-    el.run_app(&mut App {
+    let hud_opts = hud_bridge::HudOptions {
+        enabled: a.iter().any(|s| s == "--hud"),
+        show_inventory: a.iter().any(|s| s == "--ui-inv"),
+        show_health: a.iter().any(|s| s == "--ui-health"),
+        show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
+    };
+    let mut app=App {
+        root,
+        save_dir,
+        hud_opts,
         scene,
+        async_stream,
+        native_export,
+        native_export_full,
         live: None,
         cam,
         world,
+        real_player,
+        player_failed: false,
+        diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         lua,
         acc: 0.0,
         keys: Default::default(),
         drag: None,
         last: std::time::Instant::now(),
         height: None,
-    })?;
+        stream_publication:StreamPublication::new(stream_budget_ms),
+        profiler,
+        gpu_profile_path,
+        resource_profiler,
+        world_metadata,
+        profile_frame_id:0,
+        interpolate_visuals:!a.iter().any(|s|s=="--no-interpolation"),
+        previous_visual:None,
+        depth_bundles,
+        fbo,
+        no_vsync:a.iter().any(|s|s=="--no-vsync"),
+        profile_frames,
+        submitted_frames:0,
+    };
+    el.run_app(&mut app)?;
+    if let Some(l)=&mut app.live{if let Some(gpu)=&mut l.gfx.gpu_profiler{gpu.shutdown(&l.gfx.device);}}
     Ok(())
 }
 
@@ -994,6 +3854,41 @@ fn advance_world(
 #[cfg(test)]
 mod event_integration_tests {
     use super::*;
+    #[test]
+    fn world_attack_click_survives_release_and_aim_entry() {
+        let mut attack=WorldAttackInput::default();
+        attack.press(true);
+        attack.release();
+        assert!(attack.sample(true)); // first tick enters Aim
+        assert!(attack.sample(true)); // second tick can start the swing
+        attack.accepted();
+        assert!(!attack.sample(true));
+        attack.press(true);
+        assert!(attack.sample(true));
+        attack.accepted();
+        assert!(attack.sample(true)); // held attack may repeat
+        attack.release();
+        assert!(!attack.sample(true));
+        attack.press(true);
+        attack.release();
+        for _ in 0..6 {assert!(attack.sample(true));}
+        assert!(!attack.sample(true));
+        attack.press(true);
+        assert!(!attack.sample(false)); // UI/focus/aim lost
+        assert!(!attack.sample(true));
+    }
+
+    #[test]
+    fn world_modifiers_accept_native_event_and_physical_keys() {
+        use winit::keyboard::ModifiersState as M;
+        let mut keys=std::collections::HashSet::new();
+        assert!(modifier_down(&keys,M::SHIFT,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        assert!(!modifier_down(&keys,M::empty(),KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        keys.insert(KeyCode::ShiftRight);
+        assert!(modifier_down(&keys,M::empty(),KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT));
+        assert!(modifier_down(&keys,M::CONTROL,KeyCode::ControlLeft,KeyCode::ControlRight,M::CONTROL));
+    }
+
     #[test]
     fn lua_chum_tracks_world_clock_and_expires() -> anyhow::Result<()> {
         let collision = sim::Collision::default();
@@ -1091,6 +3986,103 @@ mod event_integration_tests {
         assert_eq!(actual, format!("{events}|"));
         Ok(())
     }
+}
+
+/// Reproduce a released-before-tick LMB click and native Shift modifier
+/// on a collision-resolved clear corridor in the installed map.
+fn desktop_controls_trace(root:&std::path::Path,scene:&Scene,near:Player,clock:Option<&sim::GameClock>)->anyhow::Result<()>{
+    use zomboid_engine::zombie::iso::{iso_directions::IsoDirections as D,vector2::Vector2,iso_grid_square::GetSquare};
+    use winit::keyboard::ModifiersState as M;
+    let st=scene.state.as_ref().ok_or_else(||anyhow::anyhow!("no native scene"))?;
+    let (cx,cy)=(near.x.floor() as i32,near.y.floor() as i32);
+    let mut fixture=None;
+    'find: for r in 0..25i32{
+        for dy in -r..=r{for dx in -r..=r{
+            if dx.abs().max(dy.abs())!=r{continue;}
+            for (dir,keys) in [(D::N,[true,false,false,true]),(D::S,[false,true,true,false]),(D::E,[false,true,false,true]),(D::W,[true,false,true,false])]{
+                let mut previous=None;
+                let clear=(-1..=12).all(|i|{
+                    let (x,y)=(cx+dx+dir.dx()*i,cy+dy+dir.dy()*i);
+                    let pos=Mover{x:x as f32+0.5,y:y as f32+0.5,z:0.0};
+                    let ok=st.get_grid_square(x,y,0).is_some_and(|sq|!sq.has_stairs()&&sq.get_floor(&st.world.sprites).is_some())
+                        &&!scene.collision.blocked(x,y,0)
+                        &&scene.player_terrain((x,y,0)).is_some_and(|t|!t.in_trees)
+                        &&previous.is_none_or(|p|scene.ordinary_shove_path(p,pos));
+                    previous=Some(pos);
+                    ok
+                });
+                if clear{fixture=Some((Player{x:(cx+dx) as f32+0.5,y:(cy+dy) as f32+0.5,z:0},dir,keys));break 'find;}
+            }
+        }}
+    }
+    let (spawn,dir,keys)=fixture.ok_or_else(||anyhow::anyhow!("no clear corridor for controls trace"))?;
+    use zomboid_engine::zombie::scripting::objects::moodle_type::MoodleType;
+    for (equipment,combat) in [(false,false),(true,false),(false,true),(true,true)] {
+        let label=format!("equipment={equipment} combat={combat}");
+        let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.configure_inventory(None,false).map_err(anyhow::Error::msg)?;
+        p.configure_combat_demo(scene,clock,equipment,combat).map_err(anyhow::Error::msg)?;
+        let actor=&p.controller.player;
+        let carried=actor.inventory.current_carry_weight().map_err(anyhow::Error::msg)?;
+        println!("CONTROLS {label} weight={carried}/{} strength={} fitness={}",actor.max_weight,actor.perk_level("Strength"),actor.perk_level("Fitness"));
+        anyhow::ensure!(actor.perk_level("Strength")==5&&actor.perk_level("Fitness")==5&&actor.max_weight==12&&carried<=12.0,"invalid neutral profile: {label}");
+        if !equipment&&!combat {anyhow::ensure!(actor.inventory.containers()[actor.inventory.root].items.is_empty(),"normal session contains demo items");}
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        let physical=std::collections::HashSet::new();
+        let mut distances=[0.0f32;3];
+        for (index,mods) in [M::empty(),M::SHIFT,M::ALT].into_iter().enumerate(){
+            let run=modifier_down(&physical,mods,KeyCode::ShiftLeft,KeyCode::ShiftRight,M::SHIFT);
+            let sprint=modifier_down(&physical,mods,KeyCode::AltLeft,KeyCode::AltRight,M::ALT);
+            let expected=if sprint{"sprint"}else if run{"run"}else{"movement"};
+            let start=p.position();
+            let mut states=std::collections::BTreeMap::new();
+            for tick in 0..30{
+                p.tick(scene,keys,run,sprint,clock,|_,_|{}).map_err(anyhow::Error::msg)?;
+                let state=p.controller.action_state();
+                *states.entry(state.clone()).or_insert(0)+=1;
+                if tick>=12 {anyhow::ensure!(state==expected,"{label} unstable gait: {state}, expected {expected} at tick {tick}");}
+            }
+            let end=p.position();
+            distances[index]=(end.x-start.x).hypot(end.y-start.y);
+            println!("CONTROLS {label} {expected} displacement={} states={states:?}",distances[index]);
+            anyhow::ensure!(p.controller.player.is_running()==run&&p.controller.player.is_sprinting()==sprint,"{label} unexpected gait flag");
+            anyhow::ensure!(p.controller.player.moodles.get_moodle_level(MoodleType::HeavyLoad)==0,"{label} unexpectedly overloaded");
+        }
+        anyhow::ensure!(distances[0]>0.0&&distances[1]>distances[0]&&distances[2]>distances[1],"{label} invalid gait distances: {distances:?}");
+        for _ in 0..30{p.tick(scene,[false;4],false,false,clock,|_,_|{}).map_err(anyhow::Error::msg)?;}
+        anyhow::ensure!(!p.controller.player.is_running()&&!p.controller.player.is_sprinting(),"{label} failed to stop running");
+        // Independent stationary fixture: the sprint-to-stop root can take
+        // the actor beyond the checked corridor. Don't confuse wall/target
+        // admission at its end with an input regression.
+        let mut p=DesktopPlayer::new(root,scene,spawn,clock).map_err(anyhow::Error::msg)?;
+        p.configure_combat_demo(scene,clock,equipment,combat).map_err(anyhow::Error::msg)?;
+        p.controller.player.base.set_forward_iso_direction(dir).map_err(anyhow::Error::msg)?;
+        let aim=Vector2::new(dir.dx() as f32,dir.dy() as f32);
+        for run in [false,true] {
+            let pos=p.position();
+            let mut zombies=[sim::Zombie::new(pos.x+aim.x*0.85,pos.y+aim.y*0.85,0,0.0)];
+            anyhow::ensure!(scene.ordinary_shove_path(pos,Mover{x:zombies[0].x,y:zombies[0].y,z:0.0}),"{label} obstructed combat fixture at ({},{})",pos.x,pos.y);
+            let mut attack=WorldAttackInput::default();
+            // RMB aim and a complete LMB click arrive before the first tick.
+            attack.press(true);attack.release();
+            let mut clips=std::collections::BTreeSet::new();
+            let mut hits=0;
+            for _ in 0..150{
+                zombies[0].pending_move=Some([0.0,0.0]);
+                let before=zombies[0].combat_health;
+                let before_shove=zombies[0].last_shove;
+                p.tick_with_combat(scene,[false;4],run,false,false,Some(aim),false,attack.sample(true),clock,&mut zombies,|_,_|{})
+                    .map_err(anyhow::Error::msg)?;
+                if p.controller.melee_active()||p.controller.shove_active()||p.controller.stomp_active(){attack.accepted();}
+                clips.extend(p.controller.active_melee_animations());
+                hits+=usize::from(if combat {zombies[0].combat_health!=before}else{zombies[0].last_shove!=before_shove});
+            }
+            anyhow::ensure!(hits==1&&!p.controller.melee_active()&&!p.controller.shove_active(),"{label} short click failed: shift={run}, hits={hits}, clips={clips:?}");
+            anyhow::ensure!(if combat {!clips.is_empty()&&zombies[0].last_shove.is_none()}else{zombies[0].last_shove.is_some()},"{label} wrong attack category");
+            println!("CONTROLS OK {label} shift={run} hits={hits} health={:?} shove={:?} clips={clips:?}",zombies[0].combat_health,zombies[0].last_shove);
+        }
+    }
+    Ok(())
 }
 
 /// First unblocked square on a spiral around (gx, gy) at level 0.

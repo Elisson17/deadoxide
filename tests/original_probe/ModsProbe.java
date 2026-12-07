@@ -270,7 +270,10 @@ public class ModsProbe {
             case "abs" -> line("ABS " + p(a1) + " -> " + p(fs.getAbsolutePath(a1)));
             case "map" -> {
                 Set<String> all = (Set<String>) get(fs, ZomboidFileSystem.class, "allAbsolutePaths");
-                line("MAP size " + fs.activeFileMap.size() + " abs " + all.size());
+                // Finder drops .DS_Store files into the game copy on macOS; they are not game files, so neither side counts them
+                long files = fs.activeFileMap.keySet().stream().filter(k -> !k.endsWith(".ds_store")).count();
+                long abs = all.stream().filter(k -> !k.endsWith(".DS_Store")).count();
+                line("MAP size " + files + " abs " + abs);
                 for (Map.Entry<String, String> e : new TreeMap<>(fs.activeFileMap).entrySet()) {
                     if (e.getValue().startsWith(cache)) line(" " + p(e.getKey()) + " -> " + p(e.getValue()));
                 }

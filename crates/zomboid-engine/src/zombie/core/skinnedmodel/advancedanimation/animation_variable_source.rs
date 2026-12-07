@@ -42,9 +42,11 @@ pub enum SlotValue {
     String(Option<String>),
     /// zombie.core.skinnedmodel.advancedanimation.AnimationVariableSlotFloat
     Float(f32),
+    /// zombie.core.skinnedmodel.advancedanimation.AnimationVariableSlotCallbackInt (an int callback)
+    Int(i32),
 }
 
-/// zombie.core.skinnedmodel.advancedanimation.IAnimationVariableSlot as the Bool, String and Float slots implement it.
+/// zombie.core.skinnedmodel.advancedanimation.IAnimationVariableSlot as the Bool, String, Float and int callback slots implement it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationVariableSlot {
     pub key: String,
@@ -59,6 +61,7 @@ impl AnimationVariableSlot {
             SlotValue::Bool(b) => Some(if *b { "true" } else { "false" }.to_string()),
             SlotValue::String(s) => s.clone(),
             SlotValue::Float(f) => Some(java::float_to_string(*f)),
+            SlotValue::Int(i) => Some(i.to_string()),
         }
     }
 
@@ -74,6 +77,7 @@ impl AnimationVariableSlot {
             }
             SlotValue::String(s) => string_utils::try_parse_float(s.as_deref()),
             SlotValue::Float(f) => *f,
+            SlotValue::Int(i) => *i as f32,
         }
     }
 
@@ -84,6 +88,7 @@ impl AnimationVariableSlot {
             SlotValue::Bool(b) => *b,
             SlotValue::String(s) => string_utils::try_parse_boolean(s.as_deref()),
             SlotValue::Float(f) => *f != 0.0,
+            SlotValue::Int(i) => *i != 0,
         }
     }
 
@@ -96,6 +101,7 @@ impl AnimationVariableSlot {
             SlotValue::Bool(_) => SlotValue::Bool(false),
             SlotValue::String(_) => SlotValue::String(Some(String::new())),
             SlotValue::Float(_) => SlotValue::Float(0.0),
+            SlotValue::Int(_) => SlotValue::Int(0),
         };
     }
 
@@ -105,6 +111,7 @@ impl AnimationVariableSlot {
             SlotValue::Bool(_) => "Boolean",
             SlotValue::String(_) => "String",
             SlotValue::Float(_) => "Float",
+            SlotValue::Int(_) => "Int",
         }
     }
 
@@ -114,6 +121,7 @@ impl AnimationVariableSlot {
             SlotValue::Bool(_) => "AnimationVariableSlotBool",
             SlotValue::String(_) => "AnimationVariableSlotString",
             SlotValue::Float(_) => "AnimationVariableSlotFloat",
+            SlotValue::Int(_) => "AnimationVariableSlotCallbackInt",
         }
     }
 
@@ -133,6 +141,11 @@ impl AnimationVariableSlot {
                     java::parse_float(java::trim(val)).unwrap_or(0.0)
                 })
             }
+            // `PZMath.tryParseInt(val, 0)`
+            SlotValue::Int(_) => SlotValue::Int(crate::zombie::core::math::pz_math::try_parse_int(
+                Some(val),
+                0,
+            )),
         };
     }
 
@@ -147,6 +160,7 @@ impl AnimationVariableSlot {
                 SlotValue::String(Some(if val { "true" } else { "false" }.to_string()))
             }
             SlotValue::Float(_) => SlotValue::Float(if val { 1.0 } else { 0.0 }),
+            SlotValue::Int(_) => SlotValue::Int(i32::from(val)),
         };
     }
 
@@ -159,6 +173,8 @@ impl AnimationVariableSlot {
             SlotValue::Bool(_) => SlotValue::Bool(f64::from(val) != 0.0),
             SlotValue::String(_) => SlotValue::String(Some(java::float_to_string(val))),
             SlotValue::Float(_) => SlotValue::Float(val),
+            // Java `(int)val`
+            SlotValue::Int(_) => SlotValue::Int(val as i32),
         };
     }
 }

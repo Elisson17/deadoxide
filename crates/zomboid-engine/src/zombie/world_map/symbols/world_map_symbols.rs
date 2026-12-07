@@ -1,5 +1,5 @@
 //! zombie.worldMap.symbols.WorldMapSymbols: the symbols (notes and stamps) a player draws on a map item, as a save stores them.
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::math::pz_math;
 
 /// zombie.worldMap.symbols.WorldMapBaseSymbol, the saved fields.
@@ -115,6 +115,43 @@ impl WorldMapBaseSymbol {
         }
         Ok(s)
     }
+
+    /// zombie.worldMap.symbols.WorldMapBaseSymbol.save
+    fn save(&self, w: &mut ByteBufferWriter) {
+        w.put_float(self.x);
+        w.put_float(self.y);
+        w.put_float(self.anchor_x);
+        w.put_float(self.anchor_y);
+        w.put_float(self.scale);
+        w.put_float(self.rotation);
+        w.put((self.r * 255.0f32) as i32 as i8);
+        w.put((self.g * 255.0f32) as i32 as i8);
+        w.put((self.b * 255.0f32) as i32 as i8);
+        w.put((self.a * 255.0f32) as i32 as i8);
+        w.put(i8::from(self.collide));
+        let min_zoom = self.min_zoom.unwrap_or(0.0f32);
+        let max_zoom = self.max_zoom.unwrap_or(24.0f32);
+        let mut flags: i8 = 0;
+        if self.match_perspective {
+            flags |= 1;
+        }
+        if self.apply_zoom {
+            flags |= 2;
+        }
+        if min_zoom != 0.0f32 {
+            flags |= 4;
+        }
+        if max_zoom != 24.0f32 {
+            flags |= 8;
+        }
+        w.put(flags);
+        if min_zoom != 0.0f32 {
+            w.put_float(min_zoom);
+        }
+        if max_zoom != 24.0f32 {
+            w.put_float(max_zoom);
+        }
+    }
 }
 
 impl WorldMapSymbols {
@@ -123,6 +160,56 @@ impl WorldMapSymbols {
         let mut out = WorldMapSymbols::default();
         out.load_into(b)?;
         Ok(out)
+    }
+
+    /// zombie.worldMap.symbols.WorldMapSymbols.save (version 2 + `SymbolSaveData.save` font table).
+    pub fn save(&self, w: &mut ByteBufferWriter) {
+        w.put_short(2);
+        let mut unique_fonts: Vec<&str> = Vec::new();
+        for sym in &self.symbols {
+            if let WorldMapSymbol::Text { layer_id, .. } = sym {
+                let id = layer_id.as_deref().unwrap_or("text-note");
+                if !unique_fonts.contains(&id) {
+                    unique_fonts.push(id);
+                }
+            }
+        }
+        let ordered_indices = crate::java::hash_map_order(&unique_fonts);
+        let ordered_fonts: Vec<&str> = ordered_indices
+            .iter()
+            .map(|&i| unique_fonts[i])
+            .collect();
+        w.put(ordered_fonts.len() as i8);
+        for &font in &ordered_fonts {
+            write_string(w, Some(font));
+        }
+        w.put_int(self.symbols.len() as i32);
+        for sym in &self.symbols {
+            match sym {
+                WorldMapSymbol::Text {
+                    base,
+                    text,
+                    translated,
+                    layer_id,
+                } => {
+                    w.put(0);
+                    base.save(w);
+                    write_string(w, Some(text.as_str()));
+                    w.put(i8::from(*translated));
+                    let lid = layer_id.as_deref().unwrap_or("text-note");
+                    let idx = ordered_fonts
+                        .iter()
+                        .position(|&f| f == lid)
+                        .unwrap_or(0);
+                    w.put(idx as i8);
+                }
+                WorldMapSymbol::Texture { base, symbol_id } => {
+                    w.put(1);
+                    base.save(w);
+                    write_string(w, Some(symbol_id.as_str()));
+                }
+            }
+        }
     }
 
     /// zombie.worldMap.symbols.WorldMapSymbols.load: a version (1 or 2), the font table (version 2), then the

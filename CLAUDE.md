@@ -89,6 +89,10 @@ real library (as `ai_case` does). Installed on the desktop with Ghidra 12.2; usa
 - `iso()` of a fractional position is already the tile centre (feet); sprites use the tile's top vertex.
 - `.5`-style numbers occur in `objects.lua`; Kahlua accepts `0.0f` literals and Java String methods on Lua strings.
 - Lua `require` lookups and load order are case-insensitive in the real client.
+- Vineflower prints a float/double `v += c` or `v -= c` with `1 < c < 2` as `v++` / `v--` (`(int) c == 1`). Check `javap -c` before porting a float `++`/`--`.
+  The whole jar has 8 such methods (scan of 2026-12-01): `ClimbOverFenceState.execute` and `ClimbThroughWindowState.execute` (`+= 1.1F`, ported from the class file),
+  `GrappledThrownOutWindowState.execute`, `GrappledThrownOverFenceState.execute` (`+= 1.1F`), `VirtualZombieManager.AddBloodToMap`, `IsoChunk.AddCorpses`,
+  `IsoGridSquare.addCorpse` (`-= 1.5F`), `RandomizedVehicleStoryBase.callVehicleStorySpawner` (`+= (float) (Math.PI / 2)`); the last six were not ported then.
 
 ## Write tests with signal (from Horizon)
 

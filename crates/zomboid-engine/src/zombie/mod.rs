@@ -21,6 +21,7 @@ pub mod modding;
 pub mod network;
 pub mod pathfind;
 pub mod persistent_outfits;
+pub mod population_spawn;
 pub mod radio;
 pub mod sandbox_options;
 pub mod sandbox_options_table;

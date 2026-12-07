@@ -13,6 +13,10 @@ decompiled/
 # scratch
 *.tmp
 .claude/settings.local.json
+# Local perf output and one-off debugging captures (not source assets).
+/perf.data
+/screenshots/player-*.png
+/screenshots/lua-inventory-demo.png
 
 # large debug renders (the site uses 1280px thumbnails in site/assets/gallery)
 screenshots/port_zones_*.png
@@ -20,3 +24,4 @@ screenshots/port_all_levels.png
 screenshots/port_cpu_*.png
 screenshots/port_z0_before_alignment.png
 tests/golden/spawn_rosewood/port_*.png
+.DS_Store

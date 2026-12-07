@@ -91,6 +91,19 @@ impl Default for ZomboidGlobals {
 }
 
 impl ZomboidGlobals {
+    /// zombie.ZomboidGlobals.Load: evaluate the installed game's defines.lua
+    /// with the existing Lua runtime instead of duplicating tuning constants.
+    pub fn load_from_game(root: &std::path::Path) -> Result<Self, String> {
+        use crate::zombie::lua::lua_manager::{run_lua, LuaManager};
+        let mut lm = LuaManager::init(root).map_err(|e| format!("lua: {e:?}"))?;
+        let path = root.join("media/lua/shared/defines.lua");
+        run_lua(&lm.loader, &lm.platform, &lm.env, &mut lm.thread, &path.to_string_lossy())
+            .map_err(|e| format!("defines.lua: {e:?}"))?;
+        let mut globals = Self::default();
+        globals.load(&lm.env).map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
+        Ok(globals)
+    }
+
     /// zombie.ZomboidGlobals.Load: `(Double)globals.rawget(key)` for each field, in order. A missing table or
     /// value is a NullPointerException (the cast table, the unboxing), a value of another type a
     /// ClassCastException (their JDK messages are not reproduced: GameWindow.init stops the start there); the

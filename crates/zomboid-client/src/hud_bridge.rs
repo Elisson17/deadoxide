@@ -1,0 +1,385 @@
+//! Live interactive bridge between the native desktop client (`DesktopPlayer`, `GameClock`,
+//! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
+//! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events + 2D `SpatialMix`).
+use crate::desktop_player::DesktopPlayer;
+use std::path::{Path, PathBuf};
+use zomboid_audio::{AudioEngine, ResolvedSound};
+use zomboid_engine::zombie::{
+    characters::stats::CharacterStat,
+    scripting::objects::moodle_type::ALL_MOODLE_TYPES,
+};
+use zomboid_game::{
+    GameSession, GameSnapshot, ItemSnapshot, MoodleSnapshot, SoundEventSnapshot,
+};
+use zomboid_scene::sim::GameClock;
+use zomboid_ui::input::{handle_click_with_action, UiHitAction};
+use zomboid_ui::{UiRenderer, UiState};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HudOptions {
+    pub enabled: bool,
+    pub show_inventory: bool,
+    pub show_health: bool,
+    pub show_main_menu: bool,
+    pub audio_trace: bool,
+}
+
+/// Persistent 1:1 HUD renderer + FMOD spatial audio dispatcher for the interactive desktop
+/// window loop and offscreen renders. Loads all 46 PNG UI assets, `zomboidMedium.fnt`, and
+/// 3,490 FMOD event paths once on startup.
+pub struct LiveHud {
+    ui: UiRenderer,
+    pub state: UiState,
+    pub audio: AudioEngine,
+    base_session: GameSession,
+    save_dir: Option<PathBuf>,
+    pub enabled: bool,
+    pub speed: u8,
+    pub paused: bool,
+    pub audio_trace: bool,
+    last_step_pos: Option<(f32, f32)>,
+}
+
+impl LiveHud {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        root: &Path,
+        save_dir: Option<&Path>,
+        opts: HudOptions,
+    ) -> Self {
+        let base_session = save_dir
+            .and_then(|d| GameSession::from_save(d, root).ok())
+            .unwrap_or_else(|| GameSession::new(0.0, 0.0, 0));
+
+        let mut audio = AudioEngine::default();
+        if let Ok(n) = audio.load_banks(root) {
+            println!("audio: indexed {n} FMOD events");
+        }
+
+        let mut ui = UiRenderer::new(device, format);
+        if let Ok(n) = ui.load_game_assets(device, queue, root) {
+            println!("ui: loaded {n} original PZ UI/BMFont assets");
+        }
+
+        let state = UiState {
+            show_inventory: opts.show_inventory,
+            show_health: opts.show_health,
+            show_main_menu: opts.show_main_menu,
+        };
+
+        Self {
+            ui,
+            state,
+            audio,
+            base_session,
+            save_dir: save_dir.map(Path::to_path_buf),
+            enabled: opts.enabled,
+            speed: 1,
+            paused: false,
+            audio_trace: opts.audio_trace,
+            last_step_pos: None,
+        }
+    }
+
+    /// Dispatch a gameplay/UI sound event through the indexed FMOD banks and 2D spatial mixer.
+    pub fn dispatch_sound(
+        &mut self,
+        listener: (f32, f32, i32),
+        event: &str,
+        pos: (f32, f32, i32),
+        volume: f32,
+    ) -> Option<ResolvedSound> {
+        let ev = SoundEventSnapshot {
+            event: event.to_string(),
+            x: pos.0,
+            y: pos.1,
+            z: pos.2,
+            volume,
+        };
+        let resolved = self.audio.process_spatial(listener, &[ev]).into_iter().next();
+        if self.audio_trace {
+            if let Some(r) = &resolved {
+                println!(
+                    "audio-trace: event={} bank_hit={} len_ms={:?} L={:.2} R={:.2} dist={:.1} played={}",
+                    r.event, r.bank_hit, r.length_ms, r.mix.gain_left, r.mix.gain_right, r.mix.distance, self.audio.played_count
+                );
+            }
+        }
+        resolved
+    }
+
+    /// Simulation time scale driven by the HUD digital watch speed strip & pause menu.
+    pub fn sim_time_scale(&self) -> f32 {
+        if !self.enabled {
+            return 1.0;
+        }
+        if self.paused || self.state.show_main_menu || self.speed == 0 {
+            0.0
+        } else {
+            f32::from(self.speed)
+        }
+    }
+
+    /// Dispatch FMOD door open/close sound (`event:/Object/Door/Unlock`).
+    pub fn on_door_toggle(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Object/Door/Unlock", pos, 0.85)
+    }
+
+    /// Dispatch FMOD door lock/unlock sound (`event:/Object/Door/Lock` or `Unlock`).
+    #[allow(dead_code)]
+    pub fn on_door_lock(&mut self, pos: (f32, f32, i32), locked: bool) -> Option<ResolvedSound> {
+        let ev = if locked { "Object/Door/Lock" } else { "Object/Door/Unlock" };
+        self.dispatch_sound(pos, ev, pos, 0.8)
+    }
+
+    /// Dispatch FMOD melee weapon swing sound (`event:/Weapon/Melee/BluntShort/Hammer/Swing`).
+    pub fn on_melee_swing(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Weapon/Melee/BluntShort/Hammer/Swing", pos, 0.9)
+    }
+
+    /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
+    pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
+        let p = &real_player.controller.player;
+        let x = p.base.moving.x;
+        let y = p.base.moving.y;
+        let z = p.base.moving.z.floor() as i32;
+        let step_dist_sq = match self.last_step_pos {
+            Some((lx, ly)) => (x - lx).hypot(y - ly),
+            None => {
+                self.last_step_pos = Some((x, y));
+                return None;
+            }
+        };
+        if step_dist_sq >= 0.75 {
+            self.last_step_pos = Some((x, y));
+            let vol = if p.sprinting {
+                1.0
+            } else if p.sneaking {
+                0.35
+            } else {
+                0.65
+            };
+            return self.dispatch_sound((x, y, z), "Character/Foley/Footsteps", (x, y, z), vol);
+        }
+        None
+    }
+
+    /// Project real-time `DesktopPlayer`, `GameClock`, and world state onto the HUD `GameSnapshot`.
+    pub fn snapshot_from_desktop(
+        &self,
+        real_player: Option<&DesktopPlayer>,
+        clock: Option<&GameClock>,
+    ) -> GameSnapshot {
+        let mut snap = self.base_session.snapshot();
+        snap.speed = self.speed;
+        snap.paused = self.paused || self.state.show_main_menu;
+
+        if let Some(c) = clock {
+            snap.time.time_of_day = c.time;
+            snap.time.day = i32::from(c.day);
+            snap.time.month = i32::from(c.month);
+            snap.time.year = c.year;
+            snap.time.nights_survived = c.nights_survived;
+        }
+
+        if let Some(dp) = real_player {
+            let p = &dp.controller.player;
+            snap.player.x = p.base.moving.x;
+            snap.player.y = p.base.moving.y;
+            snap.player.z = p.base.moving.z.floor() as i32;
+            snap.player.moving = p.moving || p.player_moving;
+            snap.player.sprinting = p.sprinting;
+            snap.player.sneaking = p.sneaking;
+            snap.player.aiming = p.aiming;
+
+            snap.player.health = p.body_damage.overall_body_health.clamp(0.0, 100.0);
+            snap.player.dead = snap.player.health <= 0.0;
+            snap.player.endurance = p.stats.get(CharacterStat::Endurance).clamp(0.0, 1.0);
+            snap.player.fatigue = p.stats.get(CharacterStat::Fatigue).clamp(0.0, 1.0);
+            snap.player.hunger = p.stats.get(CharacterStat::Hunger).clamp(0.0, 1.0);
+            snap.player.thirst = p.stats.get(CharacterStat::Thirst).clamp(0.0, 1.0);
+            snap.player.panic = p.stats.get(CharacterStat::Panic).clamp(0.0, 100.0);
+            snap.player.stress = p.stats.get(CharacterStat::Stress).clamp(0.0, 1.0);
+            if let Some(temp) = p
+                .body_damage
+                .thermoregulator
+                .as_ref()
+                .map(|t| t.get_core_temperature())
+            {
+                if temp > 20.0 && temp < 50.0 {
+                    snap.player.body_temp_c = temp;
+                }
+            }
+
+            // Live moodles from `LocalPlayer.moodles`.
+            let mut live_moodles = Vec::new();
+            for mt in ALL_MOODLE_TYPES {
+                let lvl = p.moodles.get_moodle_level(mt);
+                if lvl > 0 {
+                    live_moodles.push(MoodleSnapshot {
+                        id: mt.translation_name().to_string(),
+                        level: lvl,
+                    });
+                }
+            }
+            if !live_moodles.is_empty() || snap.player.moodles.is_empty() {
+                snap.player.moodles = live_moodles;
+            }
+
+            // Live inventory items when `LocalPlayer.inventory` has populated runtime items;
+            // otherwise preserve the saved `players.db` inventory loaded by `base_session`.
+            let live_items = p.inventory.items();
+            if !live_items.is_empty() {
+                let primary_id = p.inventory.equipment().primary();
+                let mut items = Vec::with_capacity(live_items.len());
+                for (idx, it) in live_items.iter().enumerate() {
+                    let is_primary = primary_id == Some(idx);
+                    if is_primary {
+                        snap.player.equipped_primary = Some(it.name.clone());
+                    }
+                    items.push(ItemSnapshot {
+                        id: it.id,
+                        full_type: it.full_type.clone(),
+                        name: it.name.clone(),
+                        category: it.category().to_string(),
+                        weight: it.actual_weight,
+                        condition: it.condition,
+                        condition_max: it.condition_max.max(1),
+                        count: it.count.max(1),
+                        equipped: is_primary,
+                    });
+                }
+                if let Ok(w) = p.inventory.current_carry_weight() {
+                    snap.player.inventory.weight = w;
+                }
+                snap.player.inventory.capacity = f32::from(p.max_weight as i16).max(8.0);
+                snap.player.inventory.items = items;
+            }
+        }
+
+        snap
+    }
+
+    /// Handle a pointer click against the active 1:1 HUD. Returns the hit action so the
+    /// window loop knows whether the click was consumed by the HUD. When
+    /// `delegate_inventory_to_lua` is true, clicking the sidebar inventory button returns
+    /// `UiHitAction::ToggleInventory` without opening the fallback `zomboid-ui` inventory panel.
+    pub fn handle_click(
+        &mut self,
+        viewport: (u32, u32),
+        snap: &GameSnapshot,
+        x: f32,
+        y: f32,
+        right_button: bool,
+        delegate_inventory_to_lua: bool,
+    ) -> UiHitAction {
+        if !self.enabled {
+            return UiHitAction::None;
+        }
+        let prev_inv = self.state.show_inventory;
+        let (action, _cmds) =
+            handle_click_with_action(viewport, snap, &mut self.state, x, y, right_button);
+        if delegate_inventory_to_lua && action == UiHitAction::ToggleInventory {
+            self.state.show_inventory = prev_inv;
+        }
+        if action != UiHitAction::None {
+            let listener = (snap.player.x, snap.player.y, snap.player.z);
+            self.dispatch_sound(listener, "UI/Click", listener, 0.8);
+        }
+        match action {
+            UiHitAction::CycleSpeed => {
+                self.speed = match self.speed {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 0,
+                };
+                self.paused = self.speed == 0;
+            }
+            UiHitAction::MenuResume => {
+                self.state.show_main_menu = false;
+                self.paused = false;
+            }
+            UiHitAction::MenuSave => {
+                self.base_session.player_x = snap.player.x;
+                self.base_session.player_y = snap.player.y;
+                self.base_session.player_z = snap.player.z;
+                let out = self
+                    .save_dir
+                    .as_deref()
+                    .map(|d| d.join("session_snapshot.json"))
+                    .unwrap_or_else(|| PathBuf::from("session_snapshot.json"));
+                match self.base_session.save_snapshot_json(&out) {
+                    Ok(()) => println!("save: wrote HUD snapshot -> {}", out.display()),
+                    Err(e) => log::error!("save HUD snapshot {}: {e}", out.display()),
+                }
+            }
+            _ => {}
+        }
+        action
+    }
+
+    /// Draw the 1:1 HUD overlay on top of an already-rendered world frame (`LoadOp::Load`).
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        snap: &GameSnapshot,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("zomboid_ui_hud_overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.ui.draw(device, queue, &mut pass, size, snap, &self.state);
+        }
+        queue.submit([enc.finish()]);
+    }
+}
+
+/// Convenience one-shot overlay helper for offscreen screenshots.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hud_overlay(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    view: &wgpu::TextureView,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    root: &Path,
+    save_dir: Option<&Path>,
+    opts: HudOptions,
+    real_player: Option<&DesktopPlayer>,
+    clock: Option<&GameClock>,
+) -> anyhow::Result<()> {
+    let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
+    let snap = hud.snapshot_from_desktop(real_player, clock);
+    if opts.audio_trace {
+        let pos = (snap.player.x, snap.player.y, snap.player.z);
+        hud.dispatch_sound(pos, "Character/Foley/Footsteps", pos, if snap.player.sprinting { 1.0 } else { 0.65 });
+        hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
+        hud.on_door_toggle(pos);
+        hud.on_melee_swing(pos);
+    }
+    hud.draw(device, queue, view, size, &snap);
+    Ok(())
+}

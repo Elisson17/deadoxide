@@ -8,3 +8,4 @@ pub mod outfit;
 pub mod outfit_manager;
 pub mod outfit_rng;
 pub mod voice_styles;
+pub mod zombie_outfits;

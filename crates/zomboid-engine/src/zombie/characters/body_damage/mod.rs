@@ -11,3 +11,4 @@ pub mod fitness;
 pub mod metabolics;
 pub mod nutrition;
 pub mod thermoregulator;
+pub mod zombie_attack;
