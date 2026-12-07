@@ -480,6 +480,9 @@ sel gamestates && run_case gamestates GameStatesProbe "$HERE/tests/gamestates_ca
 # loadingqueue: the ORIGINAL LoadingQueueState over tests/loadingqueue_cases.txt (its network, joypad, keyboard, sound
 # and GL calls and LoadingQueueUI redirected to the probe)
 sel loadingqueue && run_case loadingqueue LoadingQueueProbe "$HERE/tests/loadingqueue_cases.txt"
+# gameloading: the ORIGINAL GameLoadingState and ScreenFader over tests/gameloading_cases.txt (every call out of them
+# redirected to the probe, the loading thread not started)
+sel gameloading && run_case gameloading GameLoadingProbe "$HERE/tests/gameloading_cases.txt"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step

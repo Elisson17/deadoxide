@@ -1,0 +1,149 @@
+# GameLoadingProbe / pz-dump gameloading. After reset: single player, save "save" that exists and has no map_ver.bin
+# (a new game), mode Apocalypse, world "w", clock 1000, every flag false.
+
+# new game: enter, the two asset waits, the load, the click and the exit
+reset
+useUiFbo true
+ui UI_other,UI_quick_tip1,UI_quick_tip_joke1,UI_quick_tip2,UI_quick_tips
+enter
+update
+set waitForAssetLoadingToFinish1 true
+flag clothing true
+update
+flag clothing false
+debug true
+update
+set waitForAssetLoadingToFinish2 true
+flag animations true
+update
+flag animations false
+flag fsWork true
+update
+flag fsWork false
+update
+clock 2500
+sendDone
+flag busy true
+update
+flag busy false
+flag animations true
+update
+flag animations false
+flag mouse true
+update
+set showedClickToSkip true
+flag mouse false
+update
+flag mouse true
+update
+flag mouse false
+flag pad true
+update
+redirect
+options 3
+exit
+
+# a saved world: the fade from black, no player UI; asleep player
+reset
+mapver
+player
+asleep 1
+enter
+exit
+
+# last stand, tutorial, server and Multiplayer write no latestSave.ini; noSave takes a missing directory
+reset
+flag lastStand true
+enter
+reset
+tutorial true
+enter
+reset
+server true
+enter
+reset
+gameMode Multiplayer
+enter
+reset
+flag noSave true
+flag saveMissing true
+world other
+enter
+
+# a missing save directory and an empty save name both ask the process to end
+reset
+flag saveMissing true
+enter
+reset
+saveName
+enter
+
+# each failing call is logged and skips the rest of its block
+reset
+fail images
+enter
+reset
+fail visited
+enter
+reset
+fail videos
+enter
+reset
+fail lua
+enter
+reset
+fail checksum
+enter
+reset
+flag cacheMissing true
+enter
+
+# client not yet connected: asks for an id, then makes its save
+reset
+client true
+id 3 -100
+flag saveMissing true
+flag noSave true
+enter
+clock 1500
+sendDone
+done
+
+# client already connected: a loaded game, safehouse trespass
+reset
+client true
+connected true
+player
+flag safehouse true
+enter
+exit
+reset
+client true
+connected true
+flag trepass true
+flag safehouse true
+enter
+exit
+reset
+client true
+connected true
+enter
+exit
+
+# errors show the error UI once; ESC quits
+reset
+enter
+set unexpectedError true
+player
+update
+update
+flag esc true
+update
+reset
+enter
+serverDisconnected true
+update
+reset
+enter
+set playerWrongIP true
+update
