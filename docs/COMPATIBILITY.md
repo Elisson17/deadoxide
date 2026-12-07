@@ -147,8 +147,31 @@ identical`: the ORIGINAL class over tests/loadingqueue_cases.txt (single player,
 held at enter, a request that throws, a lost connection), its calls redirected to the probe and LoadingQueueUI replaced
 by a stand-in, so what is compared is the fields and the order of the calls, not their effect. Not ported, behind the
 `LoadingQueueHost` trait with no client implementation yet: GameClient, its connection, ConnectionManager, the joypad,
-LoadingQueueUI, `ActiveMods.renderUI`; `redirectState` answers which state to make (GameLoadingState is not ported).
+LoadingQueueUI, `ActiveMods.renderUI`; `redirectState` answers which state to make (its GameLoadingState is below).
 `MenuSession` does not run this state: nothing in the port makes it yet.
+
+## GameLoadingState, without the loading thread (2026-12-07, Linux)
+
+`zombie::game_states::game_loading_state` ports enter, update, redirectState, exit, SendDone, Done, render, doQuickTips,
+getNewQuickTip, loadQuickTipList and renderProgressIndicator. `sh tools/oracle.sh gameloading` -> `OK   gameloading: 2225
+lines identical`: the ORIGINAL class and ScreenFader over tests/gameloading_cases.txt (a new game, a saved one, last
+stand, tutorial, server, Multiplayer, noSave, a missing save directory, an empty save name, each failing call of enter,
+a client getting its id, the safehouse push, the asleep player, the error screens, the conversion lines, the three intro
+texts, click to skip with mouse and joypad, quick tips with scripted Rand draws, the walking figure), one screen size
+(1280x720) and stand-in font heights and texture sizes. Every call out of the two classes is redirected to the probe, so
+what is compared is the fields, the statics, latestSave.ini and the order and arguments of the calls, not their effect.
+
+- Everything outside the state is the `GameLoadingHost` trait, which has no implementation but `pz-dump`'s: nothing in
+  the port makes this state yet (`MenuSession` does not run it).
+- NOT PORTED: the loading thread (`GameLoadingState$1`), IngameState, the two asset locks' notifyAll, the Lua thread's
+  `debugOwnerThread`.
+- UNKNOWN for the wiring: `Translator.getUI().keySet()` order (a Java HashMap's, which decides the tip a Rand draw
+  picks; the host must give the keys in that order), and the pixels of the loading screen.
+- The thread, what can be proven (not done): its own control flow (the two waits, the serverDisconnected,
+  playerWrongIP and worldVersionError branches, when it saves, the order of its 28 calls, unexpectedError on a throw) by
+  the same redirection, running the original `run` on the probe's thread with `Object.wait` answered by `update`. Its
+  effects are the callees': `IsoWorld.init` (not runnable on the server, so no `server_case` covers it whole),
+  `GameWindow.save`, ChatManager, Bullet's physics meshes, global object systems: UNKNOWN here.
 
 ## The menu in a window, with the mouse (2026-11-25)
 

@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 655 of 3432 classes touched, 2542 of 46318 method names cited (5.5%), 965313 decompiled lines.**
+**Total: 656 of 3432 classes touched, 2554 of 46318 method names cited (5.5%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -21,12 +21,12 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.randomizedWorld | 149 | 1 | 783 | 0 (0.0%) | 19518 |
 | zombie.pathfind | 90 | 30 | 823 | 136 (16.5%) | 18680 |
 | zombie.worldMap | 85 | 11 | 1328 | 16 (1.2%) | 18604 |
-| zombie.ui | 52 | 10 | 1026 | 91 (8.9%) | 16932 |
+| zombie.ui | 52 | 10 | 1026 | 92 (9.0%) | 16932 |
 | zombie.Lua | 8 | 4 | 875 | 19 (2.2%) | 14841 |
 | zombie.ai | 99 | 26 | 875 | 54 (6.2%) | 14312 |
 | zombie.erosion | 23 | 22 | 216 | 95 (44.0%) | 13296 |
 | se | 70 | 21 | 692 | 210 (30.3%) | 11221 |
-| zombie.gameStates | 19 | 9 | 429 | 66 (15.4%) | 9502 |
+| zombie.gameStates | 19 | 10 | 429 | 77 (17.9%) | 9502 |
 | zombie.debug | 67 | 4 | 473 | 6 (1.3%) | 9106 |
 | zombie.util | 70 | 10 | 520 | 28 (5.4%) | 8496 |
 | fmod | 102 | 3 | 652 | 0 (0.0%) | 7709 |
@@ -401,6 +401,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.fileSystem.TexturePackDevice | 1 / 20 | crates/zomboid-engine/src/zombie/core/textures/texture.rs |
 | zombie.gameStates.ChooseGameInfo | 10 / 76 | crates/zomboid-engine/src/zombie/game_states/choose_game_info.rs |
 | zombie.gameStates.ConnectToServerState | 2 / 42 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs |
+| zombie.gameStates.GameLoadingState | 11 / 13 | crates/zomboid-engine/src/zombie/game_states/game_loading_state.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.gameStates.GameState | 7 / 7 | crates/zomboid-engine/src/zombie/game_states/game_state_machine.rs |
 | zombie.gameStates.GameStateMachine | 3 / 3 | crates/zomboid-engine/src/zombie/game_states/game_state_machine.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
 | zombie.gameStates.IngameState | 1 / 39 | crates/zomboid-engine/src/native/population_bridge.rs |
@@ -680,7 +681,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.tileDepth.TileDepthModifier | 1 / 5 | crates/zomboid-scene/src/scene.rs |
 | zombie.ui.FontsFile | 2 / 2 | crates/zomboid-engine/src/zombie/ui/fonts_file.rs |
 | zombie.ui.FontsFileFont | 0 / 0 | crates/zomboid-engine/src/zombie/ui/fonts_file_font.rs |
-| zombie.ui.ScreenFader | 6 / 8 | crates/zomboid-engine/src/zombie/ui/screen_fader.rs |
+| zombie.ui.ScreenFader | 7 / 8 | crates/zomboid-engine/src/zombie/game_states/game_loading_state.rs, crates/zomboid-engine/src/zombie/ui/screen_fader.rs |
 | zombie.ui.TextManager | 18 / 27 | crates/zomboid-engine/src/zombie/ui/text_manager.rs |
 | zombie.ui.UI3DModel | 0 / 26 | crates/zomboid-engine/src/zombie/ui/ui_3d_model.rs |
 | zombie.ui.UIElement | 41 / 164 | crates/zomboid-engine/src/zombie/lua/exposed_ui.rs, crates/zomboid-engine/src/zombie/lua/ui_input.rs, crates/zomboid-engine/src/zombie/ui/ui_element.rs |
