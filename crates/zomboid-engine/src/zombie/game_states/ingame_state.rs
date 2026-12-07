@@ -6,6 +6,9 @@
 //!
 //! ponytail: members are strings; give the host typed methods when a real one implements it.
 //!
+//! The debug overhead draws are the host's `call`s too: `renderi`/`render`/`renderline null <rect> <colour>` for the
+//! SpriteRenderer and `DrawString <x> <y> <text> <colour>` for the TextManager.
+//!
 //! `createWorld`, `copyWorld`, `copyDirectory` and `countAllFiles` are real file operations.
 //!
 //! Not ported: what the calls do (the host's); `debugTimes`, a list of `System.nanoTime()` the class only writes.
@@ -13,6 +16,10 @@ use std::path::{Path, MAIN_SEPARATOR_STR};
 
 use crate::java::{double_to_string, float_to_string};
 use crate::zombie::game_states::game_state_machine::StateAction;
+use crate::zombie::iso::building_def::BuildingDef;
+use crate::zombie::iso::room_def::RoomDef;
+use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
+use crate::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 use crate::zombie::ui::screen_fader::ScreenFader;
 use crate::zombie::util::string_utils::is_null_or_whitespace;
 
@@ -39,6 +46,14 @@ pub trait IngameHost {
 
     /// UIManager.getUI(), each element's answers
     fn ui_elements(&mut self) -> Vec<UiElement>;
+
+    // debug overhead
+    /// cell.getGridSquare(x, y, z)
+    fn grid_square(&mut self, x: i32, y: i32, z: i32) -> Option<DebugSquare>;
+    /// IsoWorld.instance.metaGrid.getCell(x, y): its buildings with their rooms, None for a null cell
+    fn meta_cell(&mut self, x: i32, y: i32) -> Option<Vec<(BuildingDef, Vec<RoomDef>)>>;
+    /// currentCell.getGridSquare(x, y, 0).getBuilding().getDef(), None when any of them is null
+    fn building_at(&mut self, x: i32, y: i32) -> Option<BuildingDef>;
 
     // players
     /// IsoPlayer.players[i] != null
@@ -73,6 +88,189 @@ pub struct UiElement {
     pub visible: bool,
     pub follow_game_world: bool,
     pub render_this_player_only: i32,
+}
+
+/// What the debug overhead asks an IsoGridSquare.
+#[derive(Clone, Debug, Default)]
+pub struct DebugSquare {
+    /// the flags of its properties
+    pub flags: Vec<IsoFlagType>,
+    /// `hasTypes`, one bit per IsoObjectType
+    pub types: u64,
+}
+
+/// The statics `renderDebugOverhead2` leaves for the point translations: `draww`, `drawh`, `xPos`, `yPos`, `offx`,
+/// `offy`, `zoom`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DebugView {
+    pub draw_w: f32,
+    pub draw_h: f32,
+    pub x_pos: f32,
+    pub y_pos: f32,
+    pub off_x: f32,
+    pub off_y: f32,
+    pub zoom: f32,
+}
+
+impl DebugView {
+    /// zombie.gameStates.IngameState.translatePointX
+    pub fn translate_point_x(&self, x: f32, cam_x: f32, zoom: f32, off_x: f32) -> f32 {
+        (x - cam_x) * zoom + off_x + self.draw_w / 2.0
+    }
+
+    /// zombie.gameStates.IngameState.translatePointY
+    pub fn translate_point_y(&self, y: f32, cam_y: f32, zoom: f32, off_y: f32) -> f32 {
+        (y - cam_y) * zoom + off_y + self.draw_h / 2.0
+    }
+
+    /// zombie.gameStates.IngameState.invTranslatePointX
+    pub fn inv_translate_point_x(&self, x: f32, cam_x: f32, zoom: f32, off_x: f32) -> f32 {
+        (x - self.draw_w / 2.0 - off_x) / zoom + cam_x
+    }
+
+    /// zombie.gameStates.IngameState.invTranslatePointY
+    pub fn inv_translate_point_y(&self, y: f32, cam_y: f32, zoom: f32, off_y: f32) -> f32 {
+        (y - self.draw_h / 2.0 - off_y) / zoom + cam_y
+    }
+
+    /// zombie.gameStates.IngameState.renderRect: a world rectangle, culled to the screen.
+    fn render_rect(
+        &self,
+        h: &mut impl IngameHost,
+        [x, y, w, d]: [f32; 4],
+        colour: [f32; 4],
+    ) -> Result<(), String> {
+        let x1 = self.translate_point_x(x, self.x_pos, self.zoom, self.off_x);
+        let y1 = self.translate_point_y(y, self.y_pos, self.zoom, self.off_y);
+        let x2 = self.translate_point_x(x + w, self.x_pos, self.zoom, self.off_x);
+        let y2 = self.translate_point_y(y + d, self.y_pos, self.zoom, self.off_y);
+        let width = h.int("core.Core.getScreenWidth") as f32;
+        if x1 >= width || x2 < 0.0 {
+            return Ok(());
+        }
+        let height = h.int("core.Core.getScreenHeight") as f32;
+        if y1 >= height || y2 < 0.0 {
+            return Ok(());
+        }
+        let rect = [x1, y1, x2 - x1, y2 - y1].map(float_to_string).join(" ");
+        h.call(&format!("render null {rect} {}", rgba(colour)))
+    }
+
+    /// zombie.gameStates.IngameState.renderLine: a world line, dropped when both ends are past the same screen edge.
+    fn render_line(
+        &self,
+        h: &mut impl IngameHost,
+        [x1, y1, x2, y2]: [f32; 4],
+        colour: [f32; 4],
+    ) -> Result<(), String> {
+        let sx1 = self.translate_point_x(x1, self.x_pos, self.zoom, self.off_x);
+        let sy1 = self.translate_point_y(y1, self.y_pos, self.zoom, self.off_y);
+        let sx2 = self.translate_point_x(x2, self.x_pos, self.zoom, self.off_x);
+        let sy2 = self.translate_point_y(y2, self.y_pos, self.zoom, self.off_y);
+        let width = h.int("core.Core.getScreenWidth") as f32;
+        let height = h.int("core.Core.getScreenHeight") as f32;
+        if (sx1 >= width && sx2 >= width)
+            || (sy1 >= height && sy2 >= height)
+            || (sx1 < 0.0 && sx2 < 0.0)
+            || (sy1 < 0.0 && sy2 < 0.0)
+        {
+            return Ok(());
+        }
+        let ends = [sx1, sy1, sx2, sy2].map(|v| (v as i32).to_string());
+        h.call(&format!(
+            "renderline null {} {}",
+            ends.join(" "),
+            rgba(colour)
+        ))
+    }
+}
+
+fn rgba(colour: [f32; 4]) -> String {
+    colour.map(float_to_string).join(" ")
+}
+
+fn renderi(h: &mut impl IngameHost, rect: [i32; 4], colour: [f32; 4]) -> Result<(), String> {
+    let rect = rect.map(|v| v.to_string()).join(" ");
+    h.call(&format!("renderi null {rect} {}", rgba(colour)))
+}
+
+fn draw_string(
+    h: &mut impl IngameHost,
+    x: i32,
+    y: i32,
+    text: &str,
+    colour: [f64; 4],
+) -> Result<(), String> {
+    let at = [f64::from(x), f64::from(y)].map(double_to_string).join(" ");
+    let colour = colour.map(double_to_string).join(" ");
+    h.call(&format!("DrawString {at} {text} {colour}"))
+}
+
+/// zombie.gameStates.IngameState.renderDebugOverhead: the loaded cell from above, `tilew` pixels a square, with the
+/// flags and object types of the square under the mouse.
+pub fn render_debug_overhead(
+    h: &mut impl IngameHost,
+    draw_floor: i32,
+    tilew: i32,
+    off_x: i32,
+    off_y: i32,
+) -> Result<(), String> {
+    h.call("input.Mouse.update")?;
+    let mx = (h.int("input.Mouse.getX") - off_x) / tilew;
+    let my = (h.int("input.Mouse.getY") - off_y) / tilew;
+    let width = h.int("iso.IsoCell.getWidthInTiles");
+    let height = h.int("iso.IsoCell.getHeightInTiles");
+    let area = [off_x, off_y, tilew * width, tilew * height];
+    renderi(h, area, [0.7, 0.7, 0.7, 1.0])?;
+    let min_x = h.int("iso.IsoChunkMap.getWorldXMinTiles");
+    let min_y = h.int("iso.IsoChunkMap.getWorldYMinTiles");
+    if let Some(square) = h.grid_square(mx + min_x, my + min_y, 0) {
+        let (title, item) = ([1.0; 4], [0.6, 0.6, 0.8, 1.0]);
+        let mut y = 48;
+        draw_string(h, 48, y, "SQUARE FLAGS", title)?;
+        y += 20;
+        for n in 0..IsoFlagType::MAX.index() {
+            let flag = IsoFlagType::from_index(n);
+            if square.flags.contains(&flag) {
+                draw_string(h, 56, y, flag.name(), item)?;
+                y += 18;
+            }
+        }
+        y += 16;
+        draw_string(h, 48, y, "SQUARE OBJECT TYPES", title)?;
+        y += 20;
+        for n in 0..64 {
+            if square.types & (1u64 << n) != 0 {
+                draw_string(h, 56, y, IsoObjectType::from_index(n).name(), item)?;
+                y += 18;
+            }
+        }
+    }
+
+    for x in 0..width {
+        for y in 0..height {
+            let Some(square) = h.grid_square(x + min_x, y + min_y, draw_floor) else {
+                continue;
+            };
+            let has = |f| square.flags.contains(&f);
+            let (px, py) = (off_x + x * tilew, off_y + y * tilew);
+            if has(IsoFlagType::solid) || has(IsoFlagType::solidtrans) {
+                renderi(h, [px, py, tilew, tilew], [0.5, 0.5, 0.5, 255.0])?;
+            } else if !has(IsoFlagType::exterior) {
+                renderi(h, [px, py, tilew, tilew], [0.8, 0.8, 0.8, 1.0])?;
+            }
+            if square.types & (1u64 << IsoObjectType::tree.index()) != 0 {
+                renderi(h, [px, py, tilew, tilew], [0.4, 0.8, 0.4, 1.0])?;
+            }
+            if has(IsoFlagType::collideN) {
+                renderi(h, [px, py, tilew, 1], [0.2, 0.2, 0.2, 1.0])?;
+            }
+            if has(IsoFlagType::collideW) {
+                renderi(h, [px, py, 1, tilew], [0.2, 0.2, 0.2, 1.0])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The state `redirect_state` leaves for.
@@ -131,6 +329,7 @@ pub struct IngameState {
     pub show_world_map_editor: Option<String>,
     pub show_seam_editor: bool,
     pub loading: bool,
+    pub debug_view: DebugView,
 }
 
 /// `exit`'s stops, after the world streamer is idle.
@@ -282,6 +481,7 @@ impl Default for IngameState {
             show_world_map_editor: None,
             show_seam_editor: false,
             loading: false,
+            debug_view: DebugView::default(),
         }
     }
 }
@@ -1305,6 +1505,144 @@ impl IngameState {
         }
 
         h.call("core.Core.EndFrameUI")
+    }
+
+    /// zombie.gameStates.IngameState.renderDebugOverhead2: the zoomable overhead of the loaded squares, the meta cells
+    /// and their buildings (rooms past zoom 0.8).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_debug_overhead2(
+        &mut self,
+        h: &mut impl IngameHost,
+        draw_floor: i32,
+        zoom: f32,
+        off_x: i32,
+        off_y: i32,
+        x_pos: f32,
+        y_pos: f32,
+        draw_w: i32,
+        draw_h: i32,
+    ) -> Result<(), String> {
+        self.debug_view = DebugView {
+            draw_w: draw_w as f32,
+            draw_h: draw_h as f32,
+            x_pos,
+            y_pos,
+            off_x: off_x as f32,
+            off_y: off_y as f32,
+            zoom,
+        };
+        let view = self.debug_view;
+        let min_x = h.int("iso.IsoChunkMap.getWorldXMinTiles");
+        let min_y = h.int("iso.IsoChunkMap.getWorldYMinTiles");
+        let (start_x, start_y) = (min_x as f32, min_y as f32);
+        let width = h.int("iso.IsoCell.getWidthInTiles");
+        let height = h.int("iso.IsoCell.getHeightInTiles");
+        let area = [start_x, start_y, width as f32, width as f32];
+        view.render_rect(h, area, [0.7, 0.7, 0.7, 1.0])?;
+
+        for lx in 0..width {
+            for ly in 0..height {
+                let square = h.grid_square(lx + min_x, ly + min_y, draw_floor);
+                let (x, y) = (lx as f32 + start_x, ly as f32 + start_y);
+                let Some(square) = square else {
+                    continue;
+                };
+                let has = |f| square.flags.contains(&f);
+                let tile = [x, y, 1.0, 1.0];
+                if has(IsoFlagType::solid) || has(IsoFlagType::solidtrans) {
+                    view.render_rect(h, tile, [0.5, 0.5, 0.5, 1.0])?;
+                } else if !has(IsoFlagType::exterior) {
+                    view.render_rect(h, tile, [0.8, 0.8, 0.8, 1.0])?;
+                }
+                if square.types & (1u64 << IsoObjectType::tree.index()) != 0 {
+                    view.render_rect(h, tile, [0.4, 0.8, 0.4, 1.0])?;
+                }
+                if has(IsoFlagType::collideN) {
+                    view.render_rect(h, [x, y, 1.0, 0.2], [0.2, 0.2, 0.2, 1.0])?;
+                }
+                if has(IsoFlagType::collideW) {
+                    view.render_rect(h, [x, y, 0.2, 1.0], [0.2, 0.2, 0.2, 1.0])?;
+                }
+            }
+        }
+
+        let grid_min_x = h.int("iso.IsoMetaGrid.minX");
+        let grid_min_y = h.int("iso.IsoMetaGrid.minY");
+        let grid_max_x = h.int("iso.IsoMetaGrid.maxX");
+        let grid_max_y = h.int("iso.IsoMetaGrid.maxY");
+        let cells_x = h.int("iso.IsoMetaGrid.getWidth");
+        let cells_y = h.int("iso.IsoMetaGrid.getHeight");
+        let squares = |cells: i32| cells.wrapping_mul(256) as f32;
+        let area = [grid_min_x, grid_min_y, cells_x, cells_y].map(squares);
+        view.render_rect(h, area, [1.0, 1.0, 1.0, 0.05])?;
+        if zoom > 0.1 {
+            let faint = [1.0, 1.0, 1.0, 0.15];
+            for y in grid_min_y..=grid_max_y {
+                let ends = [grid_min_x, y, grid_max_x + 1, y].map(squares);
+                view.render_line(h, ends, faint)?;
+            }
+            for x in grid_min_x..=grid_max_x {
+                let ends = [x, grid_min_y, x, grid_max_y + 1].map(squares);
+                view.render_line(h, ends, faint)?;
+            }
+        }
+
+        for cx in 0..cells_x {
+            for cy in 0..cells_y {
+                if !h.flag(&format!("iso.IsoMetaGrid.hasCell({cx}, {cy})")) {
+                    continue;
+                }
+                let Some(buildings) = h.meta_cell(cx, cy) else {
+                    let at = [grid_min_x + cx, grid_min_y + cy]
+                        .map(|c| c.wrapping_mul(256).wrapping_add(1) as f32);
+                    view.render_rect(h, [at[0], at[1], 254.0, 254.0], [0.2, 0.0, 0.0, 0.3])?;
+                    continue;
+                };
+                for (building, rooms) in &buildings {
+                    let colour = if building.alarmed {
+                        [0.8, 0.8, 0.5, 0.3]
+                    } else {
+                        [0.5, 0.5, 0.8, 0.3]
+                    };
+                    if f64::from(zoom) <= 0.8 || zoom.is_nan() {
+                        let rect = [building.x, building.y, building.get_w(), building.get_h()];
+                        view.render_rect(h, rect.map(|v| v as f32), colour)?;
+                        continue;
+                    }
+                    for room in rooms.iter().filter(|r| r.level == draw_floor) {
+                        for rect in &room.rects {
+                            let rect = [rect.x, rect.y, rect.w, rect.h];
+                            view.render_rect(h, rect.map(|v| v as f32), colour)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// zombie.gameStates.IngameState.debugFullyStreamedIn: the chunks of the building at the square, green when all are
+    /// loaded.
+    pub fn debug_fully_streamed_in(
+        &self,
+        h: &mut impl IngameHost,
+        square_x: i32,
+        square_y: i32,
+    ) -> Result<(), String> {
+        let Some(building) = h.building_at(square_x, square_y) else {
+            return Ok(());
+        };
+        let colour = if h.flag("iso.BuildingDef.isFullyStreamedIn") {
+            [0.0, 1.0, 0.0, 0.5]
+        } else {
+            [1.0, 0.0, 0.0, 0.5]
+        };
+        for chunk in building.overlapped_chunks.chunks_exact(2) {
+            let (x, y) = (i32::from(chunk[0]) * 8, i32::from(chunk[1]) * 8);
+            let rect = [x as f32, y as f32, 8.0, 8.0];
+            self.debug_view.render_rect(h, rect, colour)?;
+        }
+        Ok(())
     }
 
     /// zombie.gameStates.IngameState.onDisplayFocusGained

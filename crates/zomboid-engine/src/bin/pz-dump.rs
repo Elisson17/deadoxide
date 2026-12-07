@@ -18963,7 +18963,12 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
 pub fn ingame(cases: &Path) -> Result<String, String> {
     use std::collections::{HashMap, HashSet};
     use zomboid_engine::java::float_to_string as fs;
-    use zomboid_engine::zombie::game_states::ingame_state::{IngameHost, IngameState, UiElement};
+    use zomboid_engine::zombie::game_states::ingame_state::{
+        render_debug_overhead, DebugSquare, IngameHost, IngameState, UiElement,
+    };
+    use zomboid_engine::zombie::iso::building_def::BuildingDef;
+    use zomboid_engine::zombie::iso::room_def::{RoomDef, RoomRect};
+    use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 
     #[derive(Default)]
     struct Host {
@@ -18976,6 +18981,10 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         fail: String,
         ui: Vec<UiElement>,
         start_frame_ui_false: bool,
+        squares: HashMap<(i32, i32, i32), (DebugSquare, bool)>,
+        cells: HashMap<(i32, i32), Option<Vec<(BuildingDef, Vec<RoomDef>)>>>,
+        building: Option<BuildingDef>,
+        last_cell: (i32, i32),
         clock: i64,
         clock_step: i64,
         updates_to_id: i32,
@@ -19074,6 +19083,16 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 fs(alpha)
             ));
         }
+        fn grid_square(&mut self, x: i32, y: i32, z: i32) -> Option<DebugSquare> {
+            self.squares.get(&(x, y, z)).map(|s| s.0.clone())
+        }
+        fn meta_cell(&mut self, x: i32, y: i32) -> Option<Vec<(BuildingDef, Vec<RoomDef>)>> {
+            self.cells.get(&(x, y)).cloned().flatten()
+        }
+        fn building_at(&mut self, x: i32, y: i32) -> Option<BuildingDef> {
+            let (_, built) = self.squares.get(&(x, y, 0))?;
+            built.then(|| self.building.clone()).flatten()
+        }
         fn ui_elements(&mut self) -> Vec<UiElement> {
             self.ui.clone()
         }
@@ -19129,6 +19148,8 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
             ("characters.IsoPlayer.numPlayers", 1),
             ("iso.IsoChunkMap.chunkGridWidth", 0),
             ("network.GameClient.port", 16261),
+            ("core.Core.getScreenWidth", 1280),
+            ("core.Core.getScreenHeight", 720),
         ];
         Ok(Host {
             out,
@@ -19290,6 +19311,110 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     follow_game_world: w.get(2) == Some(&"true"),
                     render_this_player_only: num(3)? as i32,
                 });
+                Ok(())
+            }
+            // square <x> <y> <z> <flags|-> <type bits> <built>
+            "square" => {
+                let flags = match w.get(3) {
+                    Some(&"-") | None => Vec::new(),
+                    Some(list) => list.split(',').map(IsoFlagType::from_string).collect(),
+                };
+                let square = DebugSquare {
+                    flags,
+                    types: num(4)? as u64,
+                };
+                let key = (num(0)? as i32, num(1)? as i32, num(2)? as i32);
+                h.squares.insert(key, (square, w.get(5) == Some(&"true")));
+                Ok(())
+            }
+            "noCell" => {
+                h.cells.insert((num(0)? as i32, num(1)? as i32), None);
+                h.flags
+                    .insert(format!("iso.IsoMetaGrid.hasCell({}, {})", w[0], w[1]));
+                Ok(())
+            }
+            // building <cell x> <cell y> <alarmed> <x> <y> <x2> <y2>
+            "building" => {
+                h.last_cell = (num(0)? as i32, num(1)? as i32);
+                h.flags
+                    .insert(format!("iso.IsoMetaGrid.hasCell({}, {})", w[0], w[1]));
+                let b = BuildingDef {
+                    alarmed: w.get(2) == Some(&"true"),
+                    x: num(3)? as i32,
+                    y: num(4)? as i32,
+                    x2: num(5)? as i32,
+                    y2: num(6)? as i32,
+                    ..Default::default()
+                };
+                h.building = Some(b.clone());
+                let cell = h.cells.entry(h.last_cell).or_default();
+                cell.get_or_insert_default().push((b, Vec::new()));
+                Ok(())
+            }
+            // room <level> <x> <y> <w> <h>, in the last building
+            "room" => {
+                let mut room = RoomDef::new(0, "room".to_string());
+                room.level = num(0)? as i32;
+                room.rects.push(RoomRect {
+                    x: num(1)? as i32,
+                    y: num(2)? as i32,
+                    w: num(3)? as i32,
+                    h: num(4)? as i32,
+                });
+                let cell = h.cells.get_mut(&h.last_cell).and_then(Option::as_mut);
+                let last = cell.and_then(|c| c.last_mut());
+                last.ok_or("room without building")?.1.push(room);
+                Ok(())
+            }
+            // overlap <chunk x> <chunk y>, of the last building
+            "overlap" => {
+                let b = h.building.as_mut().ok_or("overlap without building")?;
+                b.overlapped_chunks.push(num(0)? as i16);
+                b.overlapped_chunks.push(num(1)? as i16);
+                Ok(())
+            }
+            // overhead <floor> <tile> <off x> <off y>
+            "overhead" => render_debug_overhead(
+                &mut h,
+                num(0)? as i32,
+                num(1)? as i32,
+                num(2)? as i32,
+                num(3)? as i32,
+            ),
+            // overhead2 <floor> <zoom> <off x> <off y> <x> <y> <width> <height>
+            "overhead2" => {
+                let f = |i: usize| -> Result<f32, String> {
+                    w.get(i)
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| format!("bad float: {line}"))
+                };
+                s.render_debug_overhead2(
+                    &mut h,
+                    num(0)? as i32,
+                    f(1)?,
+                    num(2)? as i32,
+                    num(3)? as i32,
+                    f(4)?,
+                    f(5)?,
+                    num(6)? as i32,
+                    num(7)? as i32,
+                )
+            }
+            "streamed" => s.debug_fully_streamed_in(&mut h, num(0)? as i32, num(1)? as i32),
+            // translate <value> <camera> <zoom> <offset>
+            "translate" => {
+                let f: Vec<f32> = w.iter().filter_map(|v| v.parse().ok()).collect();
+                let [v, cam, zoom, off] = f[..] else {
+                    return Err(format!("bad line: {line}"));
+                };
+                let d = s.debug_view;
+                h.emit(&format!(
+                    "{} {} {} {}",
+                    fs(d.translate_point_x(v, cam, zoom, off)),
+                    fs(d.translate_point_y(v, cam, zoom, off)),
+                    fs(d.inv_translate_point_x(v, cam, zoom, off)),
+                    fs(d.inv_translate_point_y(v, cam, zoom, off))
+                ));
                 Ok(())
             }
             "noFrameUi" => {

@@ -56,6 +56,12 @@ public class IngameProbe {
     static Path dir;
     static final ArrayList<zombie.ui.UIElementInterface> ui = new ArrayList<>();
     static boolean noFrameUi;
+    // debug overhead
+    static final Map<String, zombie.iso.IsoGridSquare> squares = new HashMap<>();
+    static final Map<Object, String> squareData = new java.util.IdentityHashMap<>();
+    static final Map<String, zombie.iso.IsoMetaCell> cells = new HashMap<>();
+    static zombie.iso.BuildingDef building;
+    static String lastCell;
     static long clock, clockStep;
     static int updatesToId, busy, current;
     static final IsoPlayer[] allocated = new IsoPlayer[4];
@@ -200,6 +206,49 @@ public class IngameProbe {
     public static boolean asleep(IsoPlayer p) { return flag("players[" + index(p) + "].isAsleep"); }
     public static boolean dead(IsoPlayer p) { return flag("players[" + index(p) + "].isDead"); }
     public static zombie.core.skinnedmodel.advancedanimation.AdvancedAnimator animator(IsoPlayer p) { return null; }
+    // debug overhead
+    public static zombie.iso.IsoGridSquare gridSquare(zombie.iso.IsoCell c, int x, int y, int z) {
+        return squares.get(x + " " + y + " " + z);
+    }
+    static String[] data(Object square) { return squareData.get(square).split(" "); }
+    public static zombie.core.properties.PropertyContainer properties(zombie.iso.IsoGridSquare s) throws Exception {
+        var c = (zombie.core.properties.PropertyContainer) unsafe.allocateInstance(zombie.core.properties.PropertyContainer.class);
+        squareData.put(c, squareData.get(s));
+        return c;
+    }
+    static boolean has(Object square, zombie.iso.SpriteDetails.IsoFlagType flag) {
+        return java.util.Arrays.asList(data(square)[0].split(",")).contains(flag.toString());
+    }
+    public static boolean has(zombie.core.properties.PropertyContainer c, zombie.iso.SpriteDetails.IsoFlagType f) { return has((Object) c, f); }
+    public static boolean has(zombie.iso.IsoGridSquare s, zombie.iso.SpriteDetails.IsoFlagType f) { return has((Object) s, f); }
+    public static boolean has(zombie.iso.IsoGridSquare s, int type) { return (Long.parseLong(data(s)[1]) & 1L << type) != 0; }
+    public static boolean has(zombie.iso.IsoGridSquare s, zombie.iso.SpriteDetails.IsoObjectType t) { return has(s, t.index()); }
+    public static zombie.iso.areas.IsoBuilding building(zombie.iso.IsoGridSquare s) throws Exception {
+        return Boolean.parseBoolean(data(s)[2])
+            ? (zombie.iso.areas.IsoBuilding) unsafe.allocateInstance(zombie.iso.areas.IsoBuilding.class) : null;
+    }
+    public static zombie.iso.BuildingDef buildingDef(zombie.iso.areas.IsoBuilding b) { return building; }
+    public static boolean streamed(zombie.iso.BuildingDef d) { return flag("iso.BuildingDef.isFullyStreamedIn"); }
+    public static IsoChunkMap chunkMap(zombie.iso.IsoCell c, int i) { return chunkMaps[i]; }
+    public static boolean hasCell(zombie.iso.IsoMetaGrid g, int x, int y) { return flag("iso.IsoMetaGrid.hasCell(" + x + ", " + y + ")"); }
+    public static zombie.iso.IsoMetaCell cell(zombie.iso.IsoMetaGrid g, int x, int y) { return cells.get(x + " " + y); }
+    public static void render(SpriteRenderer s, Texture t, float x, float y, float w, float h, float r, float g, float b,
+            float a, java.util.function.Consumer<TextureDraw> m) {
+        call("render " + t + " " + x + " " + y + " " + w + " " + h + " " + r + " " + g + " " + b + " " + a);
+    }
+    public static void renderline(SpriteRenderer s, Texture t, int x1, int y1, int x2, int y2, float r, float g, float b, float a) {
+        call("renderline " + t + " " + x1 + " " + y1 + " " + x2 + " " + y2 + " " + r + " " + g + " " + b + " " + a);
+    }
+    public static void drawString(zombie.ui.TextManager t, double x, double y, String s, double r, double g, double b, double a) {
+        call("DrawString " + x + " " + y + " " + s + " " + r + " " + g + " " + b + " " + a);
+    }
+    static void set(Class<?> c, Object o, String name, Object v) throws Exception {
+        Field x = c.getDeclaredField(name);
+        unsafe.putObject(o, unsafe.objectFieldOffset(x), v);
+    }
+    static void setInt(Class<?> c, Object o, String name, int v) throws Exception {
+        unsafe.putInt(o, unsafe.objectFieldOffset(c.getDeclaredField(name)), v);
+    }
     // enter and exit
     public static UdpConnection connection() throws Exception {
         return flag("network.GameClient.connection") ? (UdpConnection) unsafe.allocateInstance(UdpConnection.class) : null;
@@ -250,7 +299,13 @@ public class IngameProbe {
             "ui/ActionProgressBar.isVisible", "visible", "ui/FPSGraph.isVisible", "visible",
             "input/GameKeyboard.isKeyPressed", "keyPressed", "input/GameKeyboard.isKeyDown", "keyDown",
             "characters/IsoPlayer.isAsleep", "asleep", "characters/IsoPlayer.isDead", "dead",
-            "characters/IsoPlayer.getAdvancedAnimator", "animator"};
+            "characters/IsoPlayer.getAdvancedAnimator", "animator", "iso/IsoCell.getGridSquare", "gridSquare",
+            "iso/IsoGridSquare.getProperties", "properties", "core/properties/PropertyContainer.has", "has",
+            "iso/IsoGridSquare.has", "has", "iso/IsoGridSquare.getBuilding", "building",
+            "iso/areas/IsoBuilding.getDef", "buildingDef", "iso/BuildingDef.isFullyStreamedIn", "streamed",
+            "iso/IsoCell.getChunkMap", "chunkMap", "iso/IsoMetaGrid.hasCell", "hasCell", "iso/IsoMetaGrid.getCell", "cell",
+            "core/SpriteRenderer.render", "render", "core/SpriteRenderer.renderline", "renderline",
+            "ui/TextManager.DrawString", "drawString"};
         for (int i = 0; i < pairs.length; i += 2) REDIRECT.put("zombie/" + pairs[i], pairs[i + 1]);
         REDIRECT.put("fmod/javafmod.FMOD_System_Update", "fmodUpdate");
         REDIRECT.put("java/lang/System.currentTimeMillis", "now");
@@ -269,7 +324,8 @@ public class IngameProbe {
     /** static objects the class only calls through: read as null */
     static final Set<String> NULL_STATICS = Set.of("zombie/iso/IsoCamera.frameState");
     /** fields read through those nulls: the null stays */
-    static final Set<String> SKIPPED_FIELDS = Set.of("zombie/iso/IsoWorld.currentCell", "zombie/core/Core.offscreenBuffer");
+    static final Set<String> SKIPPED_FIELDS = Set.of("zombie/iso/IsoWorld.currentCell",
+        "zombie/iso/IsoWorld.metaGrid", "zombie/core/Core.offscreenBuffer");
 
     static final ClassDesc PROBE = ClassDesc.of("IngameProbe");
 
@@ -285,7 +341,9 @@ public class IngameProbe {
     }
     static boolean game(String owner) {
         return owner.startsWith("zombie/") && !own(owner) && !owner.startsWith("zombie/util/")
-            && !owner.equals("zombie/ui/UIElementInterface")
+            && !owner.equals("zombie/ui/UIElementInterface") && !owner.startsWith("zombie/iso/SpriteDetails/")
+            && !owner.startsWith("zombie/iso/BuildingDef") && !owner.startsWith("zombie/iso/RoomDef")
+            && !owner.equals("zombie/iso/IsoMetaCell")
             && !owner.equals("zombie/core/BoxedStaticValues") || owner.startsWith("fmod/") || owner.startsWith("org/lwjglx/");
     }
     static String label(String owner, String member) {
@@ -412,6 +470,12 @@ public class IngameProbe {
             cb.pop();
             cb.ldc(label(owner, name));
             cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_String));
+            return true;
+        }
+        if (fi.opcode() == Opcode.GETFIELD && owner.equals("zombie/iso/IsoMetaGrid") && type.descriptorString().equals("I")) {
+            cb.pop();
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, "intOf", MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_String));
             return true;
         }
         if (fi.opcode() == Opcode.GETFIELD && type.descriptorString().equals("F")) {
@@ -589,6 +653,14 @@ public class IngameProbe {
         for (int i = 0; i < 4; i++) players[i] = null;
         ui.clear();
         noFrameUi = false;
+        squares.clear();
+        squareData.clear();
+        cells.clear();
+        building = null;
+        ints.put("core.Core.getScreenWidth", 1280);
+        ints.put("core.Core.getScreenHeight", 720);
+        // renderDebugOverhead2's statics
+        for (String s : new String[]{"draww", "drawh", "xPos", "yPos", "offx", "offy", "zoom"}) f(s).set(null, 0.0F);
         f("waitMul").set(null, 20);
         f("loading").set(null, false);
         state = cls.getConstructor().newInstance();
@@ -652,6 +724,72 @@ public class IngameProbe {
                     }
                 }
                 case "noFrameUi" -> noFrameUi = true;
+                // square <x> <y> <z> <flags|-> <type bits> <built>
+                case "square" -> {
+                    var s = (zombie.iso.IsoGridSquare) unsafe.allocateInstance(zombie.iso.IsoGridSquare.class);
+                    squares.put(n[0] + " " + n[1] + " " + n[2], s);
+                    squareData.put(s, n[3] + " " + n[4] + " " + (n.length > 5 ? n[5] : "false"));
+                }
+                case "noCell" -> {
+                    flags.put("iso.IsoMetaGrid.hasCell(" + n[0] + ", " + n[1] + ")", true);
+                    cells.remove(n[0] + " " + n[1]);
+                }
+                // building <cell x> <cell y> <alarmed> <x> <y> <x2> <y2>
+                case "building" -> {
+                    lastCell = n[0] + " " + n[1];
+                    flags.put("iso.IsoMetaGrid.hasCell(" + n[0] + ", " + n[1] + ")", true);
+                    var c = cells.get(lastCell);
+                    if (c == null) {
+                        c = (zombie.iso.IsoMetaCell) unsafe.allocateInstance(zombie.iso.IsoMetaCell.class);
+                        set(zombie.iso.IsoMetaCell.class, c, "buildings", new ArrayList<>());
+                        cells.put(lastCell, c);
+                    }
+                    var b = (zombie.iso.BuildingDef) unsafe.allocateInstance(zombie.iso.BuildingDef.class);
+                    unsafe.putBoolean(b, unsafe.objectFieldOffset(zombie.iso.BuildingDef.class.getDeclaredField("alarmed")),
+                        Boolean.parseBoolean(n[2]));
+                    String[] bounds = {"x", "y", "x2", "y2"};
+                    for (int i = 0; i < 4; i++) setInt(zombie.iso.BuildingDef.class, b, bounds[i], Integer.parseInt(n[3 + i]));
+                    set(zombie.iso.BuildingDef.class, b, "rooms", new ArrayList<>());
+                    set(zombie.iso.BuildingDef.class, b, "overlappedChunks", new gnu.trove.list.array.TShortArrayList());
+                    c.buildings.add(b);
+                    building = b;
+                }
+                // room <level> <x> <y> <w> <h>, in the last building
+                case "room" -> {
+                    var r = (zombie.iso.RoomDef) unsafe.allocateInstance(zombie.iso.RoomDef.class);
+                    setInt(zombie.iso.RoomDef.class, r, "level", Integer.parseInt(n[0]));
+                    var rects = new ArrayList<zombie.iso.RoomDef.RoomRect>();
+                    rects.add(new zombie.iso.RoomDef.RoomRect(Integer.parseInt(n[1]), Integer.parseInt(n[2]),
+                        Integer.parseInt(n[3]), Integer.parseInt(n[4])));
+                    set(zombie.iso.RoomDef.class, r, "rects", rects);
+                    building.rooms.add(r);
+                }
+                // overlap <chunk x> <chunk y>, of the last building
+                case "overlap" -> {
+                    building.overlappedChunks.add(Short.parseShort(n[0]));
+                    building.overlappedChunks.add(Short.parseShort(n[1]));
+                }
+                // overhead <floor> <tile> <off x> <off y>
+                case "overhead" -> cls.getMethod("renderDebugOverhead", zombie.iso.IsoCell.class, int.class, int.class,
+                    int.class, int.class).invoke(null, null, Integer.parseInt(n[0]), Integer.parseInt(n[1]),
+                    Integer.parseInt(n[2]), Integer.parseInt(n[3]));
+                // overhead2 <floor> <zoom> <off x> <off y> <x> <y> <width> <height>
+                case "overhead2" -> cls.getMethod("renderDebugOverhead2", zombie.iso.IsoCell.class, int.class, float.class,
+                    int.class, int.class, float.class, float.class, int.class, int.class).invoke(null, null,
+                    Integer.parseInt(n[0]), Float.parseFloat(n[1]), Integer.parseInt(n[2]), Integer.parseInt(n[3]),
+                    Float.parseFloat(n[4]), Float.parseFloat(n[5]), Integer.parseInt(n[6]), Integer.parseInt(n[7]));
+                case "streamed" -> cls.getMethod("debugFullyStreamedIn", int.class, int.class)
+                    .invoke(state, Integer.parseInt(n[0]), Integer.parseInt(n[1]));
+                // translate <value> <camera> <zoom> <offset>
+                case "translate" -> {
+                    StringBuilder s = new StringBuilder();
+                    for (String m : new String[]{"translatePointX", "translatePointY", "invTranslatePointX", "invTranslatePointY"}) {
+                        if (!s.isEmpty()) s.append(' ');
+                        s.append(cls.getMethod(m, float.class, float.class, float.class, float.class).invoke(null,
+                            Float.parseFloat(n[0]), Float.parseFloat(n[1]), Float.parseFloat(n[2]), Float.parseFloat(n[3])));
+                    }
+                    log(s.toString());
+                }
                 case "render" -> run("render");
                 case "renderframe", "renderframetext" -> run(w[0], Integer.parseInt(arg));
                 case "renderframeui" -> run("renderframeui");

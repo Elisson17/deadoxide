@@ -374,3 +374,56 @@ flag DebugOptions.animation.animRenderPicker true
 renderframeui
 noFrameUi
 renderframeui
+
+# debug: the overhead of a 3x2 cell, the square under the mouse
+reset
+int iso.IsoCell.getWidthInTiles 3
+int iso.IsoCell.getHeightInTiles 2
+int iso.IsoChunkMap.getWorldXMinTiles 100
+int iso.IsoChunkMap.getWorldYMinTiles 200
+int input.Mouse.getX 27
+int input.Mouse.getY 18
+square 101 200 0 solid,collideN,collideW 4
+square 100 200 1 solidtrans 0
+square 101 200 1 exterior 4
+square 102 200 1 - 0
+square 100 201 1 exterior,collideN 0
+square 102 201 1 collideW 5
+overhead 1 10 5 8
+int input.Mouse.getX 500
+overhead 0 10 5 8
+
+# debug: the zoomable overhead, zoomed out (buildings) and in (rooms of the floor), meta cells, culling
+int iso.IsoMetaGrid.minX 0
+int iso.IsoMetaGrid.minY 0
+int iso.IsoMetaGrid.maxX 1
+int iso.IsoMetaGrid.maxY 1
+int iso.IsoMetaGrid.getWidth 2
+int iso.IsoMetaGrid.getHeight 2
+noCell 0 1
+building 0 0 false 90 190 110 210
+room 1 90 190 5 6
+room 0 95 195 3 3
+building 0 0 true 120 220 130 232
+room 1 120 220 10 12
+building 1 1 false 400 400 420 430
+overhead2 1 0.8 10 20 100.5 200.25 640 480
+overhead2 1 1.5 10 20 100.5 200.25 640 480
+overhead2 1 0.05 0 0 5000 5000 640 480
+translate 123.25 100.5 1.5 10
+translate -7 3 0.3 -2.5
+
+# debug: the building under a square, streamed in and not
+reset
+overhead2 0 1.0 0 0 100 200 640 480
+streamed 100 200
+square 100 200 0 - 0
+streamed 100 200
+building 0 0 false 90 190 110 210
+square 100 200 0 - 0 true
+overlap 12 25
+overlap 13 25
+overlap 200 200
+streamed 100 200
+flag iso.BuildingDef.isFullyStreamedIn true
+streamed 100 200
