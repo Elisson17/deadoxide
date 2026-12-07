@@ -30,7 +30,7 @@ const average = (ids) => ids.reduce((sum, id) => sum + scores.get(id), 0) / (4 *
 const dated = "2026-11-25";
 const currentSource = "c9dfcb08b15acce39cbc3bbef27a525f47791945";
 const historic = previous.numbers;
-const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0)";
+const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235)";
 const historical = `Reference measurement from ${dated}; not rechecked in this audit`;
 const assertMeasured = (key) => {
   if (!Number.isFinite(historic[key])) throw new Error(`missing historic ${key}`);
@@ -69,9 +69,9 @@ const areas = [
     facts: ["Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
       "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
       "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"] },
-  { id: "ui", name: "Menus, interface, settings", weight: 5, score: 0.15,
-    how: "Author estimate for constrained original Lua inventory panes and contextual menus plus launcher. General HUD, options and startup-to-play interface are not complete.",
-    facts: ["The installed game's Lua inventory pages/selected menus and timed transfer actions run through native item handles", "Launcher and diagnostic controls exist", "Incomplete HUD, complete item menus, health/skills panels, configuration and general game menus"] },
+  { id: "ui", name: "Menus, interface, settings", weight: 5, score: 0.2,
+    how: "Author estimate for constrained original Lua inventory panes and contextual menus, the launcher and the menu client up to the loading screen. General HUD, options and startup-to-play interface are not complete.",
+    facts: ["The menu client runs the logos, terms and main menu with the original Lua; Continue reaches the loading screen, which loads no world (2026-12-07)", "The installed game's Lua inventory pages/selected menus and timed transfer actions run through native item handles", "Launcher and diagnostic controls exist", "Incomplete HUD, complete item menus, health/skills panels, configuration and general game menus"] },
   { id: "audio", name: "Audio", weight: 5, score: 0.03,
     how: "Author estimate credit only for source-derived gameplay sound/noise events and sound-bank parsing. There is no completed audible FMOD playback.",
     facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Music, audible effects, spatial playback and live FMOD emitter/listener are not integrated"] },
@@ -104,7 +104,7 @@ const engine = {
   oracleCases, source: "docs/CLASS_LEDGER.md (historical citation ledger, not method parity)",
 };
 const out = {
-  generated: "2026-12-03",
+  generated: "2026-12-07",
   game: "Project Zomboid 42.21.0 (Steam build 25485521)",
   overall,
   note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",

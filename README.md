@@ -7,7 +7,7 @@ It reads the files of your **own** copy of the game (Steam build 25485521, versi
 
 **Progress, comparison with the original and mod catalog:** https://deadoxide-rust.github.io/deadoxide/
 
-The latest published-in-tree weighted progress estimate is **34.7%** (2026-12-03). This is a subjective, area-weighted engineering estimate, **not** a percentage of faithfully reproduced Java methods or complete gameplay. The site, `docs/GLOBAL_COVERAGE.md`, and `tools/gen_progress.mjs` document the methodology.
+The latest published-in-tree weighted progress estimate is **35.0%** (2026-12-03 audit, partial review 2026-12-07). This is a subjective, area-weighted engineering estimate, **not** a percentage of faithfully reproduced Java methods or complete gameplay. The site, `docs/GLOBAL_COVERAGE.md`, and `tools/gen_progress.mjs` document the methodology.
 
 The Rust desktop client has a **limited playable prototype**, not a feature-complete replacement: streamed world rendering, animated player/zombies, a partial native combat and firearm loop, inventory interactions and Lua UI slices. Original behavior is still missing or intentionally rejected in many places, including full zombie population/corpses, complete wound/clothing effects, audio, mod interoperability, networking and much of the original user interface. The current limits are tracked in `docs/GLOBAL_COVERAGE.md`.
 

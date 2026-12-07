@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-03",
+  "generated": "2026-12-07",
   "game": "Project Zomboid 42.21.0 (Steam build 25485521)",
-  "overall": 34.7,
+  "overall": 35,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
-    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0)",
+    "auditSource": "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235)",
     "auditedCommit": "c9dfcb08b15acce39cbc3bbef27a525f47791945",
     "auditDomains": 50,
-    "auditedPoints": 60.5,
+    "auditedPoints": 61,
     "possiblePoints": 200,
-    "auditPercent": 30.25,
+    "auditPercent": 30.5,
     "historicalMeasurementsDate": "2026-11-25",
     "weightsPreservedFromPreviousPanel": true
   },
@@ -173,7 +173,7 @@
       "score": 0.8125,
       "how": "Historical format-family coverage: 13 of 16 enumerated families (incomplete even within each family). This is not an exact source-file compatibility measurement.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); historical measured inputs",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); historical measured inputs",
         "Reference measurement from 2026-11-25; not rechecked in this audit: format families recognized 13/16; room header 120687/123391 bytes",
         "Historical tile names found: 25981/26063; Muldraugh map zones: 37389",
         "Model/animation assets and FMOD banks have standalone parsers and real-asset tests, but their integration is incomplete; this category has not been re-benchmarked"
@@ -188,7 +188,7 @@
       "score": 0.19971326164874553,
       "how": "Historical Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); historical measured inputs",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); historical measured inputs",
         "Reference measurement from 2026-11-25; not rechecked in this audit: Lua files 1393/1395 executed without error under partial bindings",
         "Historical selected-client log matches 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
@@ -203,7 +203,7 @@
       "score": 0.47,
       "how": "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets. Old frame comparisons are historical and NOT the formula for this score.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
         "Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
         "Reference measurement from 2026-11-25; not rechecked in this audit: legacy frame differences 15.16 and 26.09 /255; not rerun on the current renderer",
         "Dynamic lighting, rooftops/cutaways, water, hair/beard, all clothing states and exact screen parity remain incomplete"
@@ -218,7 +218,7 @@
       "score": 0.26,
       "how": "Author estimate across gameplay scope, informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
         "Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection",
         "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
         "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
@@ -234,7 +234,7 @@
       "score": 0.35,
       "how": "Author estimate updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
         "Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
         "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
         "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"
@@ -246,16 +246,17 @@
       "id": "ui",
       "name": "Menus, interface, settings",
       "weight": 5,
-      "score": 0.15,
-      "how": "Author estimate for constrained original Lua inventory panes and contextual menus plus launcher. General HUD, options and startup-to-play interface are not complete.",
+      "score": 0.2,
+      "how": "Author estimate for constrained original Lua inventory panes and contextual menus, the launcher and the menu client up to the loading screen. General HUD, options and startup-to-play interface are not complete.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
+        "The menu client runs the logos, terms and main menu with the original Lua; Continue reaches the loading screen, which loads no world (2026-12-07)",
         "The installed game's Lua inventory pages/selected menus and timed transfer actions run through native item handles",
         "Launcher and diagnostic controls exist",
         "Incomplete HUD, complete item menus, health/skills panels, configuration and general game menus"
       ],
       "measured": false,
-      "percent": 15
+      "percent": 20
     },
     {
       "id": "audio",
@@ -264,7 +265,7 @@
       "score": 0.03,
       "how": "Author estimate credit only for source-derived gameplay sound/noise events and sound-bank parsing. There is no completed audible FMOD playback.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
         "Original sound data parsing, player footstep/world noise and bounded zombie hearing integration",
         "Music, audible effects, spatial playback and live FMOD emitter/listener are not integrated"
       ],
@@ -278,7 +279,7 @@
       "score": 0,
       "how": "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0); author estimate",
+        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235); author estimate",
         "Network data and code fragments exist, but no native multiplayer runtime has been validated"
       ],
       "measured": false,

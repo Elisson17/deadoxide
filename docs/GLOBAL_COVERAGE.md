@@ -4,7 +4,7 @@
 
 ## Resultado e interpretação
 
-**Índice global conservador de implementação executável: 60,5 / 200 = 30,25% (aproximadamente 30%).** A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
+**Índice global conservador de implementação executável: 61 / 200 = 30,5% (aproximadamente 30%).** Revisão parcial de 2026-12-07 (abaixo): só o domínio 50 mudou. A auditoria de 2026-12-03 dava 60,5 / 200 = 30,25%. A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
 
 Escala: **0** = nenhum fluxo jogável integrado; **0,5** = infraestrutura/dado/oráculo verificado mas essencialmente isolado, ou integração vestigial; **1** = fluxo jogável pequeno, incompleto; **2** = subfluxo controlado de ponta a ponta com regressões; **3** = fluxo principal já jogável e confrontado com original, ainda não completo; **4** = paridade funcional daquela área amplamente verificada, sem lacunas importantes. Meios pontos registram casos intermediários. Se há código de dados sem gameplay, o escore fica no máximo 0,5. Não foi atribuída nota 4 a nenhuma área.
 
@@ -61,7 +61,7 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 47 | Persistência de player, equipamentos e inventário | 2 | `client/saved_player_keys.rs`, runtime item/save: player v249, mãos, acessórios, chaves, bolsas e frames de seis armas/cinco magazines aceitos pelo Java original; roupas arbitrárias, estados e entidades não admitidos preservados opacos |
 | 48 | Multiplayer, rede, chat, servidor e administração | 0 | `zombie/network/` é essencialmente suporte/serialização isolado; nenhum multiplayer operacional equivalente |
 | 49 | Configuração, sandbox, traduções e modding | 0,5 | partes de Translator, Config e Lua; extensibilidade/mods live não compatíveis em geral |
-| 50 | Ciclo da aplicação, menus gerais e mapa UI | 0,5 | launcher/client/web experimentais; não é o fluxo completo de telas/sessão/mapa do original |
+| 50 | Ciclo da aplicação, menus gerais e mapa UI | 1 | `zomboid-client --menu`: logos, termos e menu principal com o Lua original e mouse; "Continuar" chega à tela de carregamento (`tests/menu_session.rs`, oráculos `tislogo`, `gamestates`, `ms*`, `loadingqueue`, `gameloading`, `saveinfo`); o mundo não é carregado, não há comparação de pixels, Tutorial, saves com mods, multiplayer e mapa UI faltam |
 
 ## Agregação, sem extrapolar os números
 
@@ -72,19 +72,23 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | Personagem e sobrevivência | 19–28 | 13,5 / 40 | 33,75% |
 | Itens, crafting e construção | 29–35 | 6,5 / 28 | 23,21% |
 | Agentes e atividades do mundo | 36–43 | 4,5 / 32 | 14,06% |
-| Lua, persistência, rede e plataforma | 44–50 | 9 / 28 | 32,14% |
-| **Total de 50 domínios** | **1–50** | **60,5 / 200** | **30,25%** |
+| Lua, persistência, rede e plataforma | 44–50 | 9,5 / 28 | 33,93% |
+| **Total de 50 domínios** | **1–50** | **61 / 200** | **30,5%** |
 
-São pesos iguais **por domínio funcional**; é impossível inferir a proporção de linhas de código, horas faltantes ou valor percebido pelo jogador desse índice. Um resultado 30,25% **não** autoriza dizer que 30% das interações do jogo são idênticas ao original. Se o requisito for contar **somente** funções inteiras que não tenham lacuna significativa de paridade, nenhum dos 50 domínios atualmente atinge a nota 4, portanto a porcentagem de sistemas *certificados integralmente completos* é zero. O projeto possui muitas partes reais funcionando, mas ainda é um port incompleto.
+São pesos iguais **por domínio funcional**; é impossível inferir a proporção de linhas de código, horas faltantes ou valor percebido pelo jogador desse índice. Um resultado 30,5% **não** autoriza dizer que 30% das interações do jogo são idênticas ao original. Se o requisito for contar **somente** funções inteiras que não tenham lacuna significativa de paridade, nenhum dos 50 domínios atualmente atinge a nota 4, portanto a porcentagem de sistemas *certificados integralmente completos* é zero. O projeto possui muitas partes reais funcionando, mas ainda é um port incompleto.
 
 ## Métricas estruturais independentes (não somar ao índice)
 
 - O inventário local contém **3.432 arquivos `.java` decompilados**, **1.395 scripts `.lua`** e **1.004 arquivos de scripts `.txt`** na instalação original, e **753 arquivos Rust** no workspace `crates/`. Essas quantidades **não são denominadores comparáveis**.
-- `docs/CLASS_LEDGER.md` registra na sua **última geração** **568/3.432 classes tocadas (16,55%)** e **2.180/46.318 nomes de métodos citados em comentários Rust (4,71%)**. É um **snapshot de rastreabilidade**, não uma medição corrente de métodos implementados ou de equivalência. Portes novos ainda não retratados no ledger não devem ser implicitamente classificados como ausentes.
+- `docs/CLASS_LEDGER.md` registra na sua **última geração** **660/3.432 classes tocadas (19,23%)** e **2.670/46.318 nomes de métodos citados em comentários Rust (5,76%)** (2026-12-07). É um **snapshot de rastreabilidade**, não uma medição corrente de métodos implementados ou de equivalência. Portes novos ainda não retratados no ledger não devem ser implicitamente classificados como ausentes.
 - Os **48/104 (46,2%)** de `docs/PLAYER_COVERAGE.md` referem-se apenas a **26 áreas do personagem local**, com escala e escopo diferentes; não são porcentagem global. O valor do painel ponderado do site usa pesos e critérios diferentes; não deve ser confundido com o índice global de 50 domínios.
 - Oráculos Java/Rust que reproduzem bytes (por exemplo tiles, Lua, modelos, propriedades, saves) demonstram **equivalência nos cenários medidos**, não cobertura de todos os branches nem integração jogável. Há oráculos diferenciais e testes registrados nas revisões anteriores, mas alguns hashes históricos continuam discrepantes em condições documentadas. A última rodada publicada de combate relatou 245 testes comuns de engine e 51 de client, além de fixtures específicas; esses resultados não foram reexecutados nesta atualização de estatísticas.
 
-## Alterações de nota nesta revisão
+## Revisão parcial de 2026-12-07
+
+Estado `0f71235`, Linux. Reavaliado apenas o que o port dos estados do jogo (`TISLogoState` a `IngameState`, `ChooseGameInfo`, o "Continuar") tocou: o domínio 50 foi de 0,5 para 1. O `IngameState` ainda não é criado pelo cliente e o `ChooseGameInfo` não está ligado ao Lua, então os domínios 45 e 49 ficam como estavam. Os demais commits desde `c9dfcb0`, incluindo o merge do upstream, **não** foram auditados.
+
+## Alterações de nota na revisão de 2026-12-03
 
 As 14 áreas com alteração (14, 16, 18, 20, 21, 22, 23, 25, 30, 36, 37, 38, 46, 47) foram reclassificadas por fluxos nativos já integrados e verificados em testes do fork. Exemplos: `docs/PLAYER_ROADMAP.md`, seções **Native live zombies, ordinary outfits and floor combat**, **Native firearm and melee-combat increment**, **Native detachable semiautomatic firearm families** e **Resident contextual locks and nested welding materials**. As demais 36 notas permaneceram iguais. Nenhuma nota recebeu 4/4. A escala exige paridade de uma área inteira antes de 4/4.
 
