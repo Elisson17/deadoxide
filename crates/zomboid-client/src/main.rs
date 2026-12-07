@@ -2554,6 +2554,9 @@ fn main() -> anyhow::Result<()> {
                 let c = iso(pos.x, pos.y, floor);
                 let elevation = pos.z - floor as f32;
                 cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
+                if p.inventory_ui.open {
+                    let _ = p.refresh_inventory(&scene, shot_clock.as_ref());
+                }
             }
         }
         return screenshot(
@@ -3670,8 +3673,14 @@ fn main() -> anyhow::Result<()> {
         if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
             let db=a.iter().position(|s|s=="--save").map(|j|std::path::PathBuf::from(&a[j+1]))
                 .filter(|p|p.is_file()).unwrap_or_else(||dir.join("players.db"));
-            match i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id|
-                player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())) {
+            let restore_res = i32::try_from(saved.id).map_err(|e|e.to_string()).and_then(|id| {
+                if native_export.is_some() {
+                    player.restore_saved_keys(&scene,dir,&db,id,world.clock.as_ref())
+                } else {
+                    player.restore_saved_full_inventory_readonly(&scene,dir,&db,id,world.clock.as_ref())
+                }
+            });
+            match restore_res {
                 Ok(n)=>println!("player: restored {n} supported saved inventory items (session only)"),
                 Err(e)=>log::warn!("player saved inventory restoration rejected: {e}"),
             }

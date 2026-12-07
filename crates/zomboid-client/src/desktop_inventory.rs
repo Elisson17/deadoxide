@@ -160,10 +160,23 @@ impl DesktopInventory {
             }
         } else if self.dictionary.is_some() {
             let scripts = self.scripts(scene)?;
-            let sources = scene.explored_world_containers_with_keys(square,&player.inventory.key_ids());
-            let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
-                c.wx == square.0.div_euclid(8) && c.wy == square.1.div_euclid(8)))
-                .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
+            let keys = player.inventory.key_ids();
+            // Match original ISInventoryPage loot discovery: inspect the player's
+            // square first, then the 8 adjacent squares on the same Z floor.
+            const NEIGHBORS: [(i32, i32); 9] = [
+                (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
+                (-1, -1), (1, -1), (-1, 1), (1, 1),
+            ];
+            let mut sources = Vec::new();
+            let mut seen = HashSet::new();
+            for (dx, dy) in NEIGHBORS {
+                let sq = (square.0 + dx, square.1 + dy, square.2);
+                for source in scene.explored_world_containers_with_keys(sq, &keys) {
+                    if seen.insert(source.key) {
+                        sources.push(source);
+                    }
+                }
+            }
             for source in sources {
                 let key = source.key;
                 if let Some(cached) = self.cached.get(&key) {
@@ -176,6 +189,9 @@ impl DesktopInventory {
                     }
                     continue;
                 }
+                let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
+                    c.wx == key.square.0.div_euclid(8) && c.wy == key.square.1.div_euclid(8)))
+                    .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
                 let mut native_baseline=None;
                 let result = if version == Some(WORLD_VERSION) {
                     player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {

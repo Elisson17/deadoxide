@@ -273,6 +273,17 @@ impl<'a> World<'a> {
     /// random id; a drainable starts full). `Ok(None)` is the original's null (no such script). A script that
     /// `InstanceItem` would give a class, component, `OnCreate` or ammo type this port does not model is an `Err`.
     pub fn create_item(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
+        self.create_item_inner(item_type, false)
+    }
+
+    /// Used by `InventoryItem.loadItem`: in original Java, deserializing a saved item
+    /// constructs the item instance without invoking `OnCreate` Lua callbacks (those only
+    /// run in `InventoryItemFactory.CreateItem`).
+    pub(crate) fn create_item_for_load(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
+        self.create_item_inner(item_type, true)
+    }
+
+    fn create_item_inner(&mut self, item_type: &str, allow_on_create: bool) -> Result<Option<ItemId>, String> {
         let mut empty_fluid = false;
         let si = if let Some(si) = self.scripts.find_item(item_type) {
             si
@@ -309,7 +320,7 @@ impl<'a> World<'a> {
             }
             Some(FluidContainer::validate_script(script)?)
         } else { None };
-        if script_str(script, "luaCreate").is_some() {
+        if !allow_on_create && script_str(script, "luaCreate").is_some() {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
         if let Some(accept) = script_str(script, "acceptItemFunction")
