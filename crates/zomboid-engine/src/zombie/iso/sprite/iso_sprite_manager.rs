@@ -13,7 +13,7 @@ pub struct SpriteRef(pub u32);
 pub struct GridRef(pub u32);
 
 /// zombie.iso.sprite.IsoSpriteManager: sprites by name and by numeric id. `IsoSpriteManager.instance` is a value here.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IsoSpriteManager {
     sprites: Vec<IsoSprite>,
     grids: Vec<IsoSpriteGrid>,

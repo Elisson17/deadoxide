@@ -379,6 +379,20 @@ pub fn write_string(w: &mut ByteBufferWriter, s: Option<&str>) {
     }
 }
 
+/// zombie.GameWindow.WriteString(DataOutputStream, String): an int UTF-16 code-unit count, then each `char` big-endian.
+pub fn write_string_stream(w: &mut ByteBufferWriter, s: Option<&str>) {
+    match s {
+        Some(s) if !s.is_empty() => {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            w.put_int(units.len() as i32);
+            for u in units {
+                w.put_short(u as i16);
+            }
+        }
+        _ => w.put_int(0),
+    }
+}
+
 /// zombie.util.io.BitHeaderWrite: a flag word that is reserved at the current position, filled with `add_flags` and
 /// written back by `write`.
 #[derive(Clone, Copy, Debug)]

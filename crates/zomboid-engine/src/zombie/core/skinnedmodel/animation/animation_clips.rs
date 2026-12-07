@@ -10,9 +10,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::animation_clip::AnimationClip;
 use crate::native::assimp;
+use crate::zombie::core::skinnedmodel::model::jassimp::imported_skinned_mesh::ImportedSkinnedMesh;
 use crate::zombie::core::skinnedmodel::model::jassimp::processed_ai_scene::{
     ProcessedAiScene, ProcessedAiSceneParams,
 };
@@ -299,7 +301,9 @@ pub struct AnimationClips {
 /// The `Human` animation mesh's skeleton and the files' clips loaded so far.
 #[derive(Debug)]
 struct KeyframeLoader {
-    skin: SkinningData,
+    skin: Arc<SkinningData>,
+    /// Retain the normal-mesh import for the future renderer instead of importing Human twice.
+    mesh: Option<ImportedSkinnedMesh>,
     files: RefCell<HashMap<PathBuf, HashMap<String, Rc<AnimationClip>>>>,
 }
 
@@ -312,6 +316,24 @@ impl AnimationClips {
     /// Whether `with_keyframes` was called: tracks then carry the deferred bone's keyframes.
     pub fn has_keyframes(&self) -> bool {
         self.loader.is_some()
+    }
+
+    /// The exact animation mesh skeleton used to number every full clip.
+    /// None for a metadata-only clip library.
+    pub fn skinning_data(&self) -> Option<&SkinningData> {
+        self.loader.as_ref().map(|l| l.skin.as_ref())
+    }
+
+    /// Shared immutable skeleton identity for AnimationPlayer's pose lifetime. Cloning the
+    /// library or this handle does not copy the skeleton or re-import the mesh.
+    pub fn shared_skinning_data(&self) -> Option<Arc<SkinningData>> {
+        self.loader.as_ref().map(|l| Arc::clone(&l.skin))
+    }
+
+    /// The skinned mesh already imported by with_keyframes, with the same bone indices as
+    /// skinning_data(). None if the import did not contain skinned geometry.
+    pub fn skinned_mesh(&self) -> Option<&ImportedSkinnedMesh> {
+        self.loader.as_ref().and_then(|l| l.mesh.as_ref())
     }
 
     /// `skinningData.getBone(name).index`: the bone of the animation mesh's skeleton (`None` without keyframes loaded,
@@ -337,7 +359,7 @@ impl AnimationClips {
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let mut params = ProcessedAiSceneParams::create(&scene);
             params.mode = LoadMode::AnimationOnly;
-            params.skinned_to = Some(&loader.skin);
+            params.skinned_to = Some(loader.skin.as_ref());
             let processed = ProcessedAiScene::process(&params)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let skeleton = processed
@@ -355,6 +377,21 @@ impl AnimationClips {
             .and_then(|f| f.get(name))
             .cloned()
             .or_else(|| self.clips.get(name).cloned()))
+    }
+
+    /// Strict visual playback query. Unlike get_full's legacy metadata fallback, a missing
+    /// asset or duration-only clip is an error, never an identity-pose substitute.
+    pub fn get_full_required(&self, name: &str) -> Result<Rc<AnimationClip>, String> {
+        if !self.has_keyframes() {
+            return Err("AnimationClips: load with_keyframes before visual playback".into());
+        }
+        let clip = self
+            .get_full(name)?
+            .ok_or_else(|| format!("AnimationClips: unknown clip {name}"))?;
+        if clip.get_keyframes().is_empty() {
+            return Err(format!("AnimationClips: no imported keyframes for {name}"));
+        }
+        Ok(clip)
     }
 
     /// Make `get_full` load keyframes: the skeleton of `animationsMesh <mesh>`'s `meshFile`, processed as a `Normal`
@@ -384,10 +421,21 @@ impl AnimationClips {
             sk.bone_indices,
         )?;
         self.loader = Some(Rc::new(KeyframeLoader {
-            skin,
+            skin: Arc::new(skin),
+            mesh: processed.skinned_mesh,
             files: RefCell::new(HashMap::new()),
         }));
         Ok(self)
+    }
+
+    /// Load clip metadata and the matching animation mesh in one call, retaining lazy
+    /// per-file keyframe loading and the duplicate-name diagnostic of load().
+    pub fn load_with_keyframes(
+        fs: &ZomboidFileSystem,
+        mesh: &str,
+    ) -> Result<(Self, Vec<String>), String> {
+        let (clips, duplicates) = Self::load(fs, mesh)?;
+        Ok((clips.with_keyframes(fs, mesh)?, duplicates))
     }
 
     /// The clips of `animationsMesh <mesh>`'s `animationDirectory` lines. Files are read in path order: the original
@@ -494,4 +542,83 @@ fn animation_directories(script: &str, mesh: &str) -> Result<Vec<String>, String
         return Err(format!("animations_meshes.txt: no animationsMesh {mesh}"));
     }
     Ok(dirs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::keyframe::Keyframe;
+    use super::super::{animation_player::AnimationPlayer, animation_track::AnimationTrack};
+    use super::*;
+    use crate::java::JavaHashMap;
+    use crate::org::lwjgl::util::vector::{
+        matrix4f::Matrix4f, quaternion::Quaternion, vector3f::Vector3f,
+    };
+
+    #[test]
+    fn visual_clip_queries_reject_metadata_and_missing_assets() {
+        let mut clips = AnimationClips::default();
+        let metadata = Rc::new(AnimationClip::new(1.0, &[], "idle", false));
+        clips.clips.insert("idle".into(), metadata.clone());
+        assert!(Rc::ptr_eq(
+            &clips.get_full("idle").unwrap().unwrap(),
+            &metadata
+        ));
+        assert!(clips.get_full_required("idle").is_err());
+        assert!(clips.skinning_data().is_none());
+        assert!(clips.shared_skinning_data().is_none());
+        assert!(clips.skinned_mesh().is_none());
+
+        let mut names = JavaHashMap::default();
+        names.put("root".into(), 0);
+        let skin = Arc::new(
+            SkinningData::new(
+                JavaHashMap::default(),
+                vec![Matrix4f::new()],
+                vec![Matrix4f::new()],
+                &[Matrix4f::new()],
+                vec![-1],
+                names,
+            )
+            .unwrap(),
+        );
+        let path = PathBuf::from("already-imported.x");
+        let mut key = Keyframe::with(
+            &Vector3f::of(5.0, 0.0, 0.0),
+            &Quaternion::new(),
+            &Vector3f::of(1.0, 1.0, 1.0),
+        );
+        key.time = 0.0;
+        let full = Rc::new(AnimationClip::new(1.0, &[key], "idle", false));
+        let mut cached = HashMap::new();
+        cached.insert("idle".to_string(), full.clone());
+        clips.sources.insert("idle".to_string(), path.clone());
+        clips.loader = Some(Rc::new(KeyframeLoader {
+            skin: skin.clone(),
+            mesh: None,
+            files: RefCell::new(HashMap::from([(path, cached)])),
+        }));
+        assert!(Arc::ptr_eq(
+            &clips.clone().shared_skinning_data().unwrap(),
+            &skin
+        ));
+        assert!(Rc::ptr_eq(&clips.get_full_required("idle").unwrap(), &full));
+        let mut track = AnimationTrack::alloc(0);
+        track.start_clip(clips.get_full_required("idle").unwrap(), true, 5.0);
+        track.set_blend_weight(0.5);
+        let mut player = AnimationPlayer::default();
+        let pose = player
+            .update_standard_pose_from_clips(&clips, &[track], true)
+            .unwrap();
+        assert_eq!(pose.model_transforms[0].m03, 5.0);
+        assert_eq!(
+            player
+                .standard_skin_transforms(clips.skinning_data().unwrap())
+                .unwrap()[0]
+                .m03,
+            5.0
+        );
+        assert!(clips.get_full_required("absent").is_err());
+        clips.clips.insert("metadata_only".into(), metadata);
+        assert!(clips.get_full_required("metadata_only").is_err());
+    }
 }

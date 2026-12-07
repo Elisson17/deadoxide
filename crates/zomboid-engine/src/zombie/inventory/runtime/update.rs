@@ -44,13 +44,56 @@ impl World<'_> {
     }
 
     /// `InventoryItem.update()` of the item's class: `Literature` does nothing, `Food` and `DrainableComboItem` have
-    /// their own and do not call the base one, every other class (ComboItem) runs the base one.
+    /// their own and do not call the base one, every other class (ComboItem, InventoryContainer) runs the base one.
     pub fn update_item(&mut self, id: ItemId) -> Result<(), String> {
         match &self.items[id].kind {
             Kind::Literature(_) => Ok(()),
+            // Clothing.update only deactivates activated clothing that is
+            // not worn. The admitted clean glasses cannot activate.
+            Kind::Clothing(_) if !self.items[id].activated => Ok(()),
+            Kind::Clothing(_) => Err("not ported: activated Clothing update".into()),
             Kind::Food(_) => self.food_update(id),
             Kind::Drainable(_) => self.drainable_update(id),
-            Kind::Combo => self.base_update(id),
+            Kind::Combo | Kind::Key{..} | Kind::KeyRing{..} | Kind::Bag{..} | Kind::WindowTool | Kind::BrokenGlass(_) => self.base_update(id),
+            Kind::AlarmClock(_) | Kind::AlarmClockClothing(_, _) => {
+                self.alarm_update(id);
+                Ok(())
+            }
+            Kind::GeneralClothing(_) => Err(unported("Clothing.update")),
+            Kind::HandWeapon(_) => Err(unported("HandWeapon.update")),
+            Kind::WeaponPart(_) => Err(unported("WeaponPart.update")),
+            Kind::Map(_) | Kind::RuntimeKeyRing | Kind::Moveable(_) | Kind::Radio(_, _) => {
+                self.base_update(id)
+            }
+        }
+    }
+
+    /// zombie.inventory.types.AlarmClock.update / AlarmClockClothing.update (single-player, no grid square).
+    fn alarm_update(&mut self, id: ItemId) {
+        let minutes = self.game_time.get_minutes();
+        let hour = self.game_time.get_hour();
+        let world_age_hours = self.game_time.get_world_age_hours();
+        let Some(ac) = self.items[id].alarm_data_mut() else {
+            return;
+        };
+        if ac.alarm_set {
+            if !ac.is_ringing()
+                && ac.force_dont_ring != minutes
+                && ac.alarm_hour == hour
+                && ac.alarm_minutes == minutes
+            {
+                ac.ring_since = world_age_hours;
+            }
+            if ac.is_ringing() {
+                ac.ring_since = ac.ring_since.min(world_age_hours);
+                // getAlarmSquare() is null without grid/world items -> stopRinging()
+                ac.ring_sound = -1;
+                ac.ring_since = -1.0;
+                ac.force_dont_ring = minutes / 10 * 10;
+            }
+            if ac.force_dont_ring != minutes {
+                ac.force_dont_ring = -1;
+            }
         }
     }
 

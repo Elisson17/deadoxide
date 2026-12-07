@@ -311,9 +311,15 @@ pub fn global(name: &str) -> Option<Imp> {
         // DummySoundBank with sound disabled, as in the `-nosound` client whose startup ran); null in a state
         // without that startup.
         // LuaManager.GlobalObject.getSoundManager: SoundManager.instance
-        "getSoundManager" => |s, _, cf, n| {
+        "getSoundManager" => |s, t, cf, n| {
             static_args(n, 0)?;
             let o = super::exposed_game::sound_manager(s);
+            if o.is_nil() && s.state.ui_runtime.borrow().viewport.is_some() {
+                // the live desktop UI (upstream's ui_runtime, a viewport set): its stand-in sound manager
+                if let Some(f) = super::ui_runtime::global_method("getSoundManager") {
+                    return f(s, t, cf, n);
+                }
+            }
             if o.is_nil() {
                 return Err(Fail::Lua(Throwable::runtime(
                     "not ported: zombie.Lua.LuaManager$GlobalObject.getSoundManager without a client's startup",
@@ -1157,12 +1163,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.Core", "getScreenWidth") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, CORE_WIDTH)
+            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_WIDTH, |v| v[0] as i32))
         },
         ("zombie.core.Core", "getScreenHeight") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, CORE_HEIGHT)
+            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_HEIGHT, |v| v[1] as i32))
         },
         ("zombie.gameStates.TermsOfServiceState", "fromLua0") => |_, _, cf, n| {
             want_args(n, true, 1)?;

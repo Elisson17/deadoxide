@@ -68,6 +68,11 @@ fn load_fixed(b: &mut ByteBuffer, arr: &mut [i8; BLOOD_BODY_PART_COUNT]) -> Resu
 }
 
 impl HumanVisual {
+    /// zombie.core.skinnedmodel.visual.HumanVisual.getBlood: `(blood[index] & 255) / 255.0F`.
+    pub fn get_blood(&self, index: usize) -> f32 {
+        f32::from(self.blood[index] as u8) / 255.0
+    }
+
     /// zombie.core.skinnedmodel.visual.HumanVisual.setBlood: `(byte)(clamp(amount, 0, 1) * 255.0F)` at the body part's
     /// index.
     pub fn set_blood(&mut self, index: usize, amount: f32) {

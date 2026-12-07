@@ -615,4 +615,47 @@ impl SandboxOptions {
         self.preset = string(&mut p)?;
         Ok(())
     }
+
+    /// zombie.SandboxOptions.save (ByteBuffer): `"SAND"`, world version 249, options version 6,
+    /// option count, `(name, value)` string pairs, and preset name.
+    pub fn save(&self) -> Vec<u8> {
+        use crate::java_nio::{write_string, ByteBufferWriter};
+        let mut w = ByteBufferWriter::new();
+        w.put_bytes(b"SAND");
+        w.put_int(249);
+        w.put_int(6);
+        let defs = self.defs();
+        w.put_int(defs.len() as i32);
+        for (i, def) in defs.iter().enumerate() {
+            write_string(&mut w, Some(def.name));
+            let val = self.value_as_string(i);
+            write_string(&mut w, Some(&val));
+        }
+        write_string(&mut w, Some(&self.preset));
+        w.bytes().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_options_save_load_roundtrip() {
+        let mut orig = SandboxOptions::new();
+        orig.preset = "Apocalypse".to_string();
+        if let Some(i) = orig.get_option_by_name("DayLength") {
+            orig.parse(i, "4");
+        }
+        if let Some(i) = orig.get_option_by_name("LockedHouses") {
+            orig.parse(i, "3");
+        }
+        let bytes1 = orig.save();
+        let mut loaded = SandboxOptions::new();
+        loaded.load(&bytes1).expect("load saved sandbox options");
+        assert_eq!(loaded.preset, orig.preset);
+        assert_eq!(loaded.get_int("DayLength"), Some(4));
+        assert_eq!(loaded.get_int("LockedHouses"), Some(3));
+        assert_eq!(loaded.save(), bytes1);
+    }
 }

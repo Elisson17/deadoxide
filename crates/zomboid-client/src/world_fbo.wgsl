@@ -1,0 +1,177 @@
+// Original IsoDepthHelper, IsoSprite.startTileDepthShader, tileWithDepth.frag,
+// opaqueWithDepth.frag and chunkShader.frag. Chunk raster depth is relative
+// to the chunk's two-level group; composition adds its camera-relative start.
+struct Camera {
+    center: vec2<f32>,
+    scale: vec2<f32>,
+    light: vec4<f32>,
+    origin: vec2<f32>,
+    _pad: vec2<f32>,
+};
+struct Chunk {
+    rect: vec4<f32>,
+    origin: vec4<f32>, // wx, wy, even min z, reserved
+};
+@group(0) @binding(0) var<uniform> cam: Camera;
+@group(0) @binding(1) var atlas: texture_2d_array<f32>;
+@group(0) @binding(2) var maps: texture_2d_array<f32>;
+@group(0) @binding(3) var samp: sampler;
+@group(0) @binding(4) var parent_maps: texture_2d_array<f32>;
+@group(0) @binding(5) var world_samp: sampler;
+@group(1) @binding(0) var<uniform> chunk: Chunk;
+
+fn chunk_start(origin: vec2<f32>, at: vec2<f32>, z: f32) -> f32 {
+    let indices = (origin + vec2<f32>(10.0) - at) * 8.0;
+    return (indices.x + indices.y) / 8.0 / 40.0 * 0.46187335 - z * 0.0028867084;
+}
+fn square_depth(p: vec3<f32>) -> f32 {
+    let c = floor(p.xy / 8.0);
+    let z = floor(p.z / 2.0) * 2.0;
+    let local = vec2<f32>(8.0) - (p.xy - c * 8.0);
+    return chunk_start(cam.origin,c,z) + ((local.x + local.y) / 16.0 * 0.023093667 + (2.0 - (p.z - z)) * 0.0028867084);
+}
+// Algebraic cancellation of camera-dependent chunkDepth in
+// IsoSprite.startTileDepthShader. Preserves adjacent-chunk/front-level terms.
+fn local_depth(p: vec3<f32>) -> f32 {
+    let c = floor(p.xy / 8.0);
+    let z = floor(p.z / 2.0) * 2.0;
+    let delta = chunk.origin.xy - c;
+    let start = (delta.x + delta.y) / 40.0 * 0.46187335 - (z-chunk.origin.z)*0.0028867084;
+    let local = vec2<f32>(8.0) - (p.xy - c*8.0);
+    return start + ((local.x+local.y)/16.0*0.023093667 + (2.0-(p.z-z))*0.0028867084);
+}
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) layer: i32,
+    @location(2) @interpolate(flat) bounds: vec2<f32>,
+    @location(3) @interpolate(flat) mode: u32,
+    @location(4) @interpolate(flat) alpha: f32,
+    @location(5) parent_uv: vec2<f32>,
+    @location(6) @interpolate(flat) parent_layer: i32,
+    @location(7) mask_px:vec2<f32>,
+    @location(8) @interpolate(flat) parent_origin:vec2<i32>,
+};
+fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
+    if (mode & 3u)==2u {return square+vec3<f32>(0.99,0.99,0.0);}
+    if (mode & 3u)==3u {return square+vec3<f32>(0.25,0.25,0.0);}
+    return square;
+}
+fn make_vertex(vi:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
+    parent_uv:vec4<f32>,parent_layer:u32,parent_origin:vec2<u32>,
+    seam_x:vec4<f32>,seam_y:vec4<f32>,seam_trim:vec2<f32>,mask_slot:u32)->VOut{
+    let corner=vec2<f32>(f32(vi&1u),f32((vi>>1u)&1u));
+    var out:VOut;
+    out.pos=vec4<f32>(rect.xy+corner*rect.zw,0.5,1.0);
+    out.uv=mix(uv.xy,uv.zw,corner);
+    out.layer=i32(layer+0.5);
+    out.mode=mode;
+    out.alpha=alpha;
+    out.parent_uv=mix(parent_uv.xy,parent_uv.zw,corner);
+    out.parent_layer=i32(parent_layer);
+    out.parent_origin=vec2<i32>(parent_origin);
+    out.mask_px=vec2<f32>(0.0);
+    if (mode&32u)!=0u{
+        // TileSeamManager's four corners are TL/TR/BR/BL; our strip
+        // vertices are TL/TR/BL/BR. Keep the original skew geometry.
+        let k=select(vi,5u-vi,vi>=2u);
+        let px=vec2<f32>(seam_x[k],seam_y[k]);
+        let offset=px-seam_trim;
+        out.pos=vec4<f32>(rect.xy+offset,0.5,1.0);
+        out.uv=uv.xy+offset/rect.zw*(uv.zw-uv.xy);
+        out.parent_uv=(vec2<f32>(parent_origin)+px)/1024.0;
+        out.mask_px=vec2<f32>(f32(mask_slot)*128.0+px.x,px.y);
+    }
+    return out;
+}
+@vertex
+fn vs_local(@builtin(vertex_index) vi:u32,@location(0) rect:vec4<f32>,
+    @location(1) uv:vec4<f32>,@location(2) layer:f32,@location(3) square:vec3<f32>,
+    @location(4) mode:u32,@location(5) alpha:f32,@location(6) parent_uv:vec4<f32>,
+    @location(7) parent_layer:u32,@location(8) parent_origin:vec2<u32>,
+    @location(9) seam_x:vec4<f32>,@location(10) seam_y:vec4<f32>,
+    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32)->VOut{
+    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot);
+    let local=(out.pos.xy-chunk.rect.xy)/chunk.rect.zw;
+    out.pos=vec4<f32>(local*vec2<f32>(2.0,-2.0)+vec2<f32>(-1.0,1.0),0.5,1.0);
+    let p=anchor(square,mode);
+    out.bounds=vec2<f32>(local_depth(p+vec3<f32>(1.0)),local_depth(p));
+    if (mode&3u)==0u{out.bounds+=vec2<f32>(depth_delta);}
+    return out;
+}
+@vertex
+fn vs_world(@builtin(vertex_index) vi:u32,@location(0) rect:vec4<f32>,
+    @location(1) uv:vec4<f32>,@location(2) layer:f32,@location(3) square:vec3<f32>,
+    @location(4) mode:u32,@location(5) alpha:f32,@location(6) parent_uv:vec4<f32>,
+    @location(7) parent_layer:u32,@location(8) parent_origin:vec2<u32>,
+    @location(9) seam_x:vec4<f32>,@location(10) seam_y:vec4<f32>,
+    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32)->VOut{
+    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot);
+    out.pos=vec4<f32>((out.pos.xy-cam.center)*cam.scale*vec2<f32>(1.0,-1.0),0.5,1.0);
+    let p=anchor(square,mode);
+    out.bounds=vec2<f32>(square_depth(p+vec3<f32>(1.0)),square_depth(p));
+    if (mode&3u)==0u{out.bounds+=vec2<f32>(depth_delta);}
+    return out;
+}
+struct Fragment { @location(0) color:vec4<f32>, @builtin(frag_depth) depth:f32 };
+fn wrap_px(p:vec2<i32>,size:vec2<i32>)->vec2<i32>{
+    return ((p%size)+size)%size;
+}
+fn full_depth(i:VOut)->f32{
+    // The full original map is GL_REPEAT nearest, not a color-aligned
+    // crop. Explicit wrapping prevents bleeding into adjacent packed slots.
+    let p=vec2<i32>(floor(i.parent_uv*1024.0))-i.parent_origin;
+    return textureLoad(parent_maps,i.parent_origin+wrap_px(p,vec2<i32>(128,256)),i.parent_layer,0).r;
+}
+fn mask_alpha(p:vec2<f32>)->f32{
+    // SEAMS_01 is a single 1024x256 PNG (first eight packed slots).
+    // Original texture has linear filtering and repeat; manually sample
+    // exactly that sheet, never the depth presets in the next row.
+    let q=p-vec2<f32>(0.5);
+    let xy=vec2<i32>(floor(q));
+    let f=fract(q);
+    let size=vec2<i32>(1024,256);
+    let a=textureLoad(parent_maps,wrap_px(xy,size),0,0).r;
+    let b=textureLoad(parent_maps,wrap_px(xy+vec2<i32>(1,0),size),0,0).r;
+    let c=textureLoad(parent_maps,wrap_px(xy+vec2<i32>(0,1),size),0,0).r;
+    let d=textureLoad(parent_maps,wrap_px(xy+vec2<i32>(1,1),size),0,0).r;
+    return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+fn fragment(i:VOut,c:vec4<f32>,light:f32)->Fragment{
+    // The original opaqueWithDepth is selected by sprite.depthFlags & 4,
+    // not by the owning object's opaque render layer.
+    if c.a<=0.0 || i.alpha<=0.0 || ((i.mode&3u)==0u && (i.mode&4u)!=0u && c.a<=0.8){discard;}
+    var depth=i.bounds.y;
+    if (i.mode&3u)==0u {
+        var d=textureSampleLevel(maps,samp,i.uv,i.layer,0.0).r;
+        if (i.mode&16u)!=0u {
+            d=full_depth(i);
+        }
+        if d<=0.0{discard;}
+        if (i.mode&32u)!=0u && mask_alpha(i.mask_px)<=0.0{discard;}
+        depth=(i.bounds.y-i.bounds.x)*d+i.bounds.x;
+    }
+    var out:Fragment;
+    let alpha=c.a*i.alpha;
+    // GameWindow enters with pack flag 64; TextureID uploads
+    // ImageData.performPreMultipliedAlpha's truncated RGBA bytes.
+    // Our source pages contain raw PNG bytes, so reproduce that conversion
+    // at the nearest base-level sample before the original blend.
+    var premult=c.rgb;
+    // Real source-page residency now uploads premultiplied bytes/mips.
+    // The diagnostic packed atlas remains straight RGBA.
+    if (i.mode&8u)==0u{
+        premult=vec3<f32>((vec3<u32>(round(c.rgb*255.0))*u32(round(c.a*255.0)))/255u)/255.0;
+    }
+    out.color=vec4<f32>(premult*light*i.alpha,alpha);
+    out.depth=clamp(depth,0.0,1.0);
+    return out;
+}
+@fragment fn fs_local(i:VOut)->Fragment{return fragment(i,textureSampleLevel(atlas,samp,i.uv,i.layer,0.0),1.0);}
+@fragment fn fs_world(i:VOut)->Fragment{
+    // TextureID.bind selects nearest magnification at min camera zoom.
+    // Client zoom is reciprocal; its upper endpoint is 4 (.25 original).
+    var c=textureSample(atlas,world_samp,i.uv,i.layer);
+    if cam._pad.x>0.0{c=textureSampleLevel(atlas,samp,i.uv,i.layer,0.0);}
+    return fragment(i,c,cam.light.x);
+}

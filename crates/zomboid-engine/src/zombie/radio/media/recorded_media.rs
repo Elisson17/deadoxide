@@ -1,5 +1,5 @@
 //! zombie.radio.media.RecordedMedia: the save's table of recorded media (CDs, VHS tapes) that items refer to by index.
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 
 /// zombie.radio.media.RecordedMedia, the part a save stores (`recorded_media.bin`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,5 +44,42 @@ impl RecordedMedia {
     ) -> Option<&str> {
         let id = self.indexes.get(usize::try_from(index).ok()?)?;
         registered(id).then_some(id.as_str())
+    }
+
+    /// zombie.radio.media.RecordedMedia.save: version 2, `indexes` strings, and `home_vhs_spawned` shorts.
+    pub fn save(&self) -> Vec<u8> {
+        let mut w = ByteBufferWriter::new();
+        w.put_int(2);
+        w.put_int(self.indexes.len() as i32);
+        for id in &self.indexes {
+            write_string(&mut w, Some(id));
+        }
+        w.put_int(self.home_vhs_spawned.len() as i32);
+        for &idx in &self.home_vhs_spawned {
+            w.put_short(idx);
+        }
+        w.bytes().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_media_save_load_roundtrip() {
+        let orig = RecordedMedia {
+            indexes: vec![
+                "RM_Woodcraft_Ep1".to_string(),
+                "RM_LifeAndLiving_Cooking".to_string(),
+                "RM_HomeVHS_01".to_string(),
+            ],
+            legacy_listened_lines: Vec::new(),
+            home_vhs_spawned: vec![2],
+        };
+        let bytes1 = orig.save();
+        let loaded = RecordedMedia::load(&bytes1).expect("load recorded_media.bin");
+        assert_eq!(loaded, orig);
+        assert_eq!(loaded.save(), bytes1);
     }
 }

@@ -5,16 +5,24 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use zomboid_engine::java::{self, float_to_string as f};
+use zomboid_engine::se::krka::kahlua::vm::object::Object;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
 use zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use zomboid_engine::zombie::iso::bent_fences::BentFences;
 use zomboid_engine::zombie::iso::cell_loader::{self, LoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
 use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use zomboid_engine::zombie::iso::iso_meta_grid::AlarmSettings;
 use zomboid_engine::zombie::iso::iso_world::IsoWorld;
+use zomboid_engine::zombie::lua::exposed_methods::singleton;
+use zomboid_engine::zombie::lua::exposed_world::BentFencesObject;
+use zomboid_engine::zombie::lua::exposer::class_named;
+use zomboid_engine::zombie::lua::lua_manager::{run_lua, LuaManager};
 use zomboid_engine::zombie::pathfind::line_clear_collide_main;
 use zomboid_engine::zombie::pathfind::path::{Mover, Path as PzPath};
-use zomboid_engine::zombie::pathfind::path_map::{BitsContext, ChunkUpdateTask};
+use zomboid_engine::zombie::pathfind::path_map::{
+    get_bits, get_bits_native, BitsContext, ChunkUpdateTask, NativeBitsContext,
+};
 use zomboid_engine::zombie::pathfind::polygonal_map2::PolygonalMap2;
 
 /// The chunks `PathProbe.loadChunks` loaded (each with `Rand` seeded 12345, `LoadCellBinaryChunk`,
@@ -28,6 +36,11 @@ struct PathWorld {
     order: Vec<(i32, i32)>,
     added: usize,
     pm: Option<PolygonalMap2>,
+    added_native: usize,
+    pm_native: Option<PolygonalMap2>,
+    root: std::path::PathBuf,
+    /// `BentFences.lua` run by the port's Lua (native mode only).
+    fences: Option<BentFences>,
 }
 
 impl GetSquare for PathWorld {
@@ -57,7 +70,36 @@ impl PathWorld {
             order: Vec::new(),
             added: 0,
             pm: None,
+            added_native: 0,
+            pm_native: None,
+            root: root.to_path_buf(),
+            fences: None,
         })
+    }
+
+    /// The fence table the game's server Lua builds: `media/lua/server/Items/BentFences.lua` run on the port's VM, read back
+    /// from the `BentFences` singleton.
+    fn ensure_fences(&mut self) -> Result<(), String> {
+        if self.fences.is_some() {
+            return Ok(());
+        }
+        let e = |e: zomboid_engine::se::krka::kahlua::vm::object::Throwable| format!("{e:?}");
+        let mut lm = LuaManager::init(&self.root).map_err(e)?;
+        let file = lm
+            .loader
+            .borrow()
+            .media_file("lua/server/Items/BentFences.lua");
+        run_lua(&lm.loader, &lm.platform, &lm.env, &mut lm.thread, &file).map_err(e)?;
+        let o = singleton(&lm.statics, class_named("zombie.iso.BentFences"));
+        let fences = match &o {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<BentFencesObject>()
+                .map(|b| b.0.borrow().clone()),
+            _ => None,
+        };
+        self.fences = Some(fences.ok_or("BentFences singleton")?);
+        Ok(())
     }
 
     /// PathProbe.loadChunks: the chunks of the rectangle that are not loaded yet.
@@ -95,37 +137,72 @@ impl PathWorld {
         }
     }
 
-    /// PathProbe.javaWorld: the Java-mode `PolygonalMap2` on the meta grid, with the chunks of the rectangle (plus a
-    /// one-chunk ring) loaded and added with `addChunkToWorld`.
-    fn java_world(&mut self, cx1: i32, cy1: i32, cx2: i32, cy2: i32) -> &mut PolygonalMap2 {
+    /// PathProbe.javaWorld (`native` false) and PathProbe.nativeWorld: the `PolygonalMap2` on the meta grid, with the chunks of
+    /// the rectangle (plus a one-chunk ring) loaded and added with `addChunkToWorld`; the native world has its own map and
+    /// the bits of `nativeCode.SquareUpdateTask`.
+    fn java_world(
+        &mut self,
+        cx1: i32,
+        cy1: i32,
+        cx2: i32,
+        cy2: i32,
+        native: bool,
+    ) -> Result<&mut PolygonalMap2, String> {
         self.load_chunks(cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
-        if self.pm.is_none() {
-            let mg = &self.world.meta_grid;
-            self.pm = Some(PolygonalMap2::new(
-                mg.min_x,
-                mg.min_y,
-                mg.max_x - mg.min_x + 1,
-                mg.max_y - mg.min_y + 1,
-            ));
+        if native {
+            self.ensure_fences()?;
         }
-        let cx = BitsContext {
-            sm: &self.world.sprites,
-            alias: &self.alias,
+        let mg = &self.world.meta_grid;
+        let dims = (
+            mg.min_x,
+            mg.min_y,
+            mg.max_x - mg.min_x + 1,
+            mg.max_y - mg.min_y + 1,
+        );
+        let start = if native {
+            self.added_native
+        } else {
+            self.added
         };
-        let pm = self
-            .pm
-            .get_or_insert_with(|| PolygonalMap2::new(0, 0, 0, 0));
-        while self.added < self.order.len() {
-            let key = self.order[self.added];
-            self.added += 1;
-            if let Some(ch) = self.chunks.get(&key) {
-                let task = ChunkUpdateTask::init(&cx, ch);
-                pm.map.execute_chunk_update(&task);
-                pm.mark_rebuild();
+        let mut tasks = Vec::new();
+        {
+            let cx = BitsContext {
+                sm: &self.world.sprites,
+                alias: &self.alias,
+            };
+            let empty = BentFences::default();
+            let nx = NativeBitsContext {
+                grid: &*self,
+                fences: self.fences.as_ref().unwrap_or(&empty),
+                bend_enabled: true,
+            };
+            for key in &self.order[start..] {
+                if let Some(ch) = self.chunks.get(key) {
+                    tasks.push(if native {
+                        ChunkUpdateTask::init_with(&cx, Some(&nx), ch)
+                    } else {
+                        ChunkUpdateTask::init(&cx, ch)
+                    });
+                }
             }
         }
+        if native {
+            self.added_native = self.order.len();
+        } else {
+            self.added = self.order.len();
+        }
+        let slot = if native {
+            &mut self.pm_native
+        } else {
+            &mut self.pm
+        };
+        let pm = slot.get_or_insert_with(|| PolygonalMap2::new(dims.0, dims.1, dims.2, dims.3));
+        for task in &tasks {
+            pm.map.execute_chunk_update(task);
+            pm.mark_rebuild();
+        }
         pm.update_thread();
-        pm
+        Ok(pm)
     }
 }
 
@@ -202,7 +279,7 @@ fn pgraph(sb: &mut String, spec: &str, w: &mut PathWorld) -> Result<(), String> 
     }
     let num = |i: usize| p[i].parse::<i32>().map_err(|e| format!("{spec}: {e}"));
     let (cx1, cy1, cx2, cy2) = (num(1)?, num(2)?, num(3)?, num(4)?);
-    let pm = w.java_world(cx1, cy1, cx2, cy2);
+    let pm = w.java_world(cx1, cy1, cx2, cy2, false)?;
     let _ = writeln!(sb, "SCENARIO {spec}");
     pm.high_level_store();
     let store = pm.store();
@@ -323,8 +400,7 @@ fn psearch(sb: &mut String, spec: &str, w: &mut PathWorld) -> Result<(), String>
         },
         _ => return Err(format!("{spec}: unknown mover {kind}")),
     };
-    let pm = w.java_world(cx1, cy1, cx2, cy2);
-    pm.native = native;
+    let pm = &*w.java_world(cx1, cy1, cx2, cy2, false)?;
     // the walkable squares of the rectangle (`:sq`): not solid, with a floor or stairs
     let mut walk: Vec<(i32, i32, i32)> = Vec::new();
     if on_squares {
@@ -350,6 +426,12 @@ fn psearch(sb: &mut String, spec: &str, w: &mut PathWorld) -> Result<(), String>
             }
         }
     }
+    let pm = if native {
+        w.java_world(cx1, cy1, cx2, cy2, true)?
+    } else {
+        w.pm.as_mut().ok_or("java world")?
+    };
+    pm.native = native;
     let _ = writeln!(sb, "SCENARIO {spec}");
     let mut r = java::Random::new(seed);
     let min_x = cx1 * 8;
@@ -446,7 +528,7 @@ fn preq(sb: &mut String, spec: &str, w: &mut PathWorld) -> Result<(), String> {
         },
         _ => return Err(format!("{spec}: unknown mover {kind}")),
     };
-    let pm = w.java_world(cx1, cy1, cx2, cy2);
+    let pm = w.java_world(cx1, cy1, cx2, cy2, native)?;
     pm.native = native;
     let _ = writeln!(sb, "SCENARIO {spec}");
     for (i, r) in p[p.len() - 1].split('/').enumerate() {
@@ -501,6 +583,52 @@ fn search_one(
     Ok(())
 }
 
+/// `PathProbe.nbits`: scenario `nbits:<cx1>:<cy1>:<cx2>:<cy2>`, the squares whose libPZPathFind bits differ from the
+/// Java world's.
+fn nbits(sb: &mut String, spec: &str, w: &mut PathWorld) -> Result<(), String> {
+    let p: Vec<&str> = spec.split(':').collect();
+    if p.len() != 5 {
+        return Err(format!("bad scenario {spec}"));
+    }
+    let num = |i: usize| p[i].parse::<i32>().map_err(|e| format!("{spec}: {e}"));
+    let (cx1, cy1, cx2, cy2) = (num(1)?, num(2)?, num(3)?, num(4)?);
+    w.load_chunks(cx1 - 1, cy1 - 1, cx2 + 1, cy2 + 1);
+    w.ensure_fences()?;
+    let _ = writeln!(sb, "SCENARIO {spec}");
+    let _ = writeln!(sb, "bent=true");
+    let cx = BitsContext {
+        sm: &w.world.sprites,
+        alias: &w.alias,
+    };
+    let nx = NativeBitsContext {
+        grid: &*w,
+        fences: w.fences.as_ref().ok_or("fences")?,
+        bend_enabled: true,
+    };
+    for key in &w.order {
+        if key.0 < cx1 || key.0 > cx2 || key.1 < cy1 || key.1 > cy2 {
+            continue;
+        }
+        let Some(ch) = w.chunks.get(key) else {
+            continue;
+        };
+        for z in ch.get_min_level()..=ch.get_max_level() {
+            for i in 0..64 {
+                let Some(sq) = ch.get_grid_square(i % 8, i / 8, z) else {
+                    continue;
+                };
+                let n = get_bits_native(&cx, &nx, sq);
+                let j = get_bits(&cx, sq);
+                if n != j {
+                    let _ = writeln!(sb, "N {},{},{} native={n} java={j}", sq.x, sq.y, sq.z);
+                }
+            }
+        }
+    }
+    let _ = writeln!(sb, "END {spec}");
+    Ok(())
+}
+
 /// The `pathfind` case: `PathProbe`'s scenarios, run by the port.
 pub fn pathfind(root: &Path, scenarios: &[String]) -> Result<String, String> {
     let mut sb = String::new();
@@ -514,6 +642,8 @@ pub fn pathfind(root: &Path, scenarios: &[String]) -> Result<String, String> {
             psearch(&mut sb, spec, &mut w)?;
         } else if spec.starts_with("preq:") {
             preq(&mut sb, spec, &mut w)?;
+        } else if spec.starts_with("nbits:") {
+            nbits(&mut sb, spec, &mut w)?;
         } else {
             return Err(format!("unknown scenario {spec}"));
         }

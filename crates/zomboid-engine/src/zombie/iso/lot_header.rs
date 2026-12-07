@@ -23,6 +23,17 @@ pub struct LotHeader {
 }
 
 impl LotHeader {
+    /// Allocated header payload, excluding allocator and Arc bookkeeping.
+    /// Includes Vec/String spare capacity; suitable for comparing duplicates.
+    pub fn allocated_payload_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.tiles_used.capacity() * std::mem::size_of::<String>()
+            + self.tiles_used.iter().map(String::capacity).sum::<usize>()
+            + self.zombie_intensity.capacity()
+            + self.file_name.capacity()
+            + self.absolute_file_path.capacity()
+    }
+
     pub fn new(cell_x: i32, cell_y: i32) -> Self {
         LotHeader {
             cell_x,

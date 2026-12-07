@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::lot_header::LotHeader;
 use crate::java;
@@ -15,7 +16,7 @@ pub struct MapFiles {
     pub min_y: i32,
     pub max_x: i32,
     pub max_y: i32,
-    pub info_headers: HashMap<String, LotHeader>,
+    pub info_headers: HashMap<String, Arc<LotHeader>>,
     pub info_header_names: Vec<String>,
     pub info_file_names: HashMap<String, PathBuf>,
     pub bg_has_cell: BooleanGrid,
@@ -103,7 +104,7 @@ impl MapFiles {
                 let info = self.create_lot_header(fixed2x, &file_name)?;
                 self.info_file_names
                     .insert(file_name.clone(), info.absolute_file_path.clone());
-                self.info_headers.insert(file_name.clone(), info);
+                self.info_headers.insert(file_name.clone(), Arc::new(info));
                 self.info_header_names.push(file_name);
             } else if file_name.ends_with(".lotpack") || file_name.starts_with("chunkdata_") {
                 self.info_file_names.insert(
@@ -168,6 +169,7 @@ impl MapFiles {
         if self.has_cell(cell_x, cell_y) {
             self.info_headers
                 .get(&format!("{cell_x}_{cell_y}.lotheader"))
+                .map(Arc::as_ref)
         } else {
             None
         }

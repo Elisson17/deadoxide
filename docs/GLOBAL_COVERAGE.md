@@ -1,0 +1,95 @@
+# Cobertura global do Deadoxide — auditoria de 2026-12-03
+
+**Referência:** Project Zomboid 42.21.0, world/save v249, decompilação local e arquivos Lua/scripts da instalação original. **Estado Rust auditado:** `c9dfcb08b15acce39cbc3bbef27a525f47791945`. O relatório anterior de 2026-12-01 avaliava o estado antes da integração de zumbis vivos, roupas e armas de fogo. A revisão atual usa os commits, os testes e os traces registrados em `docs/PLAYER_ROADMAP.md`; não houve novo teste manual de sessão gráfica. Esta é uma auditoria do jogo **inteiro**, não uma extrapolação do índice de personagem `48/104`.
+
+## Resultado e interpretação
+
+**Índice global conservador de implementação executável: 60,5 / 200 = 30,25% (aproximadamente 30%).** A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
+
+Escala: **0** = nenhum fluxo jogável integrado; **0,5** = infraestrutura/dado/oráculo verificado mas essencialmente isolado, ou integração vestigial; **1** = fluxo jogável pequeno, incompleto; **2** = subfluxo controlado de ponta a ponta com regressões; **3** = fluxo principal já jogável e confrontado com original, ainda não completo; **4** = paridade funcional daquela área amplamente verificada, sem lacunas importantes. Meios pontos registram casos intermediários. Se há código de dados sem gameplay, o escore fica no máximo 0,5. Não foi atribuída nota 4 a nenhuma área.
+
+Uma classe Rust, um carregador de asset, um método citado em comentário, um teste unitário, uma fixture Java/Rust e uma interação executada no desktop têm graus de evidência **diferentes**. Esta tabela privilegia o último. A classificação deve ser revisada após cada novo fluxo integrado real; não aumentar a nota pela quantidade de arquivos adicionados.
+
+| # | Domínio funcional global | Nota /4 | Evidência atual e limite decisivo |
+|---:|---|---:|---|
+| 1 | Mapas, lotheaders, tiles e propriedades | 3 | `iso/lot_header.rs`, `iso/map_files.rs`, tiledefs e oráculos de mapas; conteúdo real alimenta a cena; mods e todos os efeitos incompletos |
+| 2 | Carregamento de chunks e objetos nativos | 3 | `iso/cell_loader.rs`, `iso/iso_chunk.rs`, `scene.rs`; chunks reais e objetos com testes diferenciais; subclasses ainda limitadas |
+| 3 | Geração procedural de mundo novo | 0,5 | `iso/worldgen/` e oráculos `wg*` cobrem muitos cálculos; fluxo original completo de novo mundo jogável não demonstrado |
+| 4 | Erosão, vegetação dinâmica e estações aplicadas | 0 | `erosion/` tem lógica e probes isolados; simulação dinâmica completa na sessão do cliente não demonstrada |
+| 5 | Streaming e residência de chunks | 2,5 | `iso/streaming_window.rs`, `scene/async_stream.rs`, cache; unload/reload e snapshots reais; ciclo completo do mundo não idêntico |
+| 6 | Salas, edifícios, zonas e mapas internos | 2 | `iso/iso_meta_grid.rs`, `iso/map_zone.rs`; geometria e identidade de save; uso dinâmico de zonas incompleto |
+| 7 | Colisão, geometria e obstáculos residentes | 2 | `iso/iso_grid_square.rs`, `scene/context_path.rs`, mover; regressões reais e veículos estáticos; física/dinâmica incompletas |
+| 8 | Mutação física de objetos do mundo | 1,5 | Portas, janelas, móveis e barricadas com worker/stream/save; muitos objetos e ações especiais faltam |
+| 9 | Clima, tempestades e meteorologia em execução | 0 | `iso/weather/` e `map_t.bin` portam dados/formulações; ciclo meteorológico visual e gameplay não integrado |
+| 10 | Eventos aleatórios, histórias e mundo emergente | 0 | `randomizedWorld` e população de eventos não possuem loop equivalente jogável |
+| 11 | Renderização de sprites e câmera isométrica | 2,5 | `client/main.rs`, `shader.wgsl`, cena e fontes reais; paridade visual exata não demonstrada |
+| 12 | Profundidade GPU, páginas e FBO de chunks | 2,5 | `world_fbo.rs`, `gpu_pages.rs`, `world_depth.rs`; traces GPU reais; cutaways/água/iluminação diferem |
+| 13 | Importação de modelos e animações originais | 1,5 | `native/assimp/` e animações originais; oráculos de arquivos e uso do Human; não equivale à composição geral na cena |
+| 14 | Renderização de personagens e roupas visuais | 2 | `character_renderer.rs`, `equipment_visual.rs`, `desktop_zombies.rs`; composição real de máscaras, texturas e malhas de roupas com teste GPU de oito outfits; cabelo/barba e todos os tecidos/efeitos faltam |
+| 15 | Iluminação dinâmica, sombras, telhados e cutaways | 0,5 | `client/light.rs` e visibilidade parcial; componentes originais de lighting e cutaway ainda ausentes |
+| 16 | UI de gameplay, inventário, menus e HUD | 1,5 | `client/lua_inventory.rs`, `lua/ui_runtime.rs`; painéis e menus limitados do Lua original, ações cronometradas/tooltip; HUD, crafting, telas gerais e adaptação completa da API ausentes |
+| 17 | Entrada, opções e controle | 1,5 | Keyboard/mouse, WASD, aim/context e janela; remapeamento, gamepad e bloqueios completos faltam |
+| 18 | Música, FMOD, som espacial e ruído do mundo | 0,5 | `zombie/audio/`, scripts FMOD e eventos de ruído no mundo conectados a audição zumbi em escopo limitado; áudio audível, emitter espacial e música ainda não estão integrados |
+| 19 | Criação, identidade, profissão e personagem | 1 | `survivor_factory.rs`, `iso_player.rs`; instância controlada; criador completo e profissões não integrados |
+| 20 | Ciclo de player, componentes e estados | 2 | `player_runtime.rs`, `player_controller.rs` e `desktop_player.rs`; pre/update/post, estados de mira, movimentação, combate e ferimento reais em sessões limitadas; ECS, callbacks e ciclo geral ainda parciais |
+| 21 | Movimento, animação, sneak, mira e queda | 3 | WASD, Shift/Alt, aim/strafe, root motion, colisão, queda e ataques animados usando Human e AnimSets originais; testes de controle e mapa; grande parte dos estados/ramificações do jogo continua pendente |
+| 22 | Contexto, portas, janelas e travessias | 2,5 | `player_window.rs`, contexto de portas, locks, chaves, barricadas, travessias e aproximação real com cancelamento/validação; cobertura parcial, não todos os móveis, veículos ou estados especiais |
+| 23 | Equipamento, mãos, vestuário e aparência | 1,5 | `player_equipment.rs`, itens de mão/both-hand, armas, ferramentas, acessórios e IDs salvos; roupas gerais, armadura, anexos e bolsas arbitrárias ainda não completos |
+| 24 | Fome, sede, fadiga, endurance e moodles | 1,5 | `player_endurance.rs`, necessidades e mudanças originais; faltam todos os modificadores, HUD e lifecycle |
+| 25 | Lesões, doenças, tratamento e morte | 1 | `body_damage/` e testes vivos de vidro/queda/bite defendida, dano zumbi e reações fatais limitadas; medicina, doença, infecção e morte geral do jogador não equivalentes ao original |
+| 26 | Nutrição, temperatura, umidade e metabolismo | 0,5 | fórmulas e dados de `body_damage/`; integração metabólica/termal abrangente não demonstrada |
+| 27 | Descanso, dormir e acelerar o tempo | 0 | matemática de fatigue isolada; nenhum sono/descanso real com móveis, estados e despertar |
+| 28 | Skills, traits, XP, exercício e progressão | 0,5 | `skills/` e XP de soldagem restrito; evolução e exercícios completos não integrados |
+| 29 | Scripts de itens, classes e registries | 2 | `scripting/item.rs`, `inventory/runtime/item.rs`; scripts e subclasses selecionadas; muitas classes originais não instanciáveis |
+| 30 | Inventário, containers e transferências | 2 | `desktop_inventory.rs`, `runtime/container.rs`, `inventory_timed.rs`; Lua original, transferências cronometradas, bolsas limitadas e munição/magazine admitidos; loot, drop geral e classes amplas faltam |
+| 31 | Comer, beber, preparar e cozinhar | 1 | `player_consumption.rs`, `player_drink.rs`; comidas/bebidas admitidas; cozinha, deterioração, preparos e recipientes faltam |
+| 32 | Loot original, geração e distribuição de itens | 0 | scripts e tabelas são carregados; geração/rolagem original completa de loot no mundo não integrada |
+| 33 | Receitas, crafting e fabricação | 0 | parsers originais de CraftRecipe/TimedAction; execução genérica, consumo e produção em entidades não integrados |
+| 34 | Construção e desmonte de estruturas | 1,5 | janelas/portas/barricadas de madeira/metal verificadas, consumo/XP/save; sistema geral de construção ausente |
+| 35 | Eletricidade, água, aparelhos, fogo e sistemas de entidades | 0 | `entity/components/` e parsers parciais, sem loop geral demonstrado de aparelhos/infraestrutura |
+| 36 | Zumbis: AI, ataque, locomoção e morte em jogo | 2 | `desktop_zombies.rs` e IsoZombie residente: percepção limitada, perseguição/root motion, hits, defended bite, morte e roupas originais visíveis; população, crawlers, interiores, grapples, cadáveres e persistência zumbi incompletos |
+| 37 | População zumbi, spawn, migração e hordas | 0,5 | lista de spawn controlada e instâncias residentes reais de zumbis; `popman`, virtualização, migração, hordas e densidade original ainda não integrados |
+| 38 | Combate com armas, disparos, corpo a corpo | 2 | `desktop_combat.rs`, `desktop_firearm.rs`: blunt, blades, shove e stomp contra IsoZombie; seis armas de fogo com magazine/rack/reload/dry, colisão de corpo, wear e fixture Java v249; sem física completa, spread/penetração, auto fire, especiais e melee OnBreak |
+| 39 | Animais, criação, caça e reprodução | 0 | zonas e saves de animais são lidos; simulação/comportamento animal do jogo não integrado |
+| 40 | Veículos, dirigir, física e mecânica | 0 | save de veículos e obstrução estática; direção, física, peças dinâmicas e manutenção não integradas |
+| 41 | Agricultura, coleta e armadilhas | 0 | scripts/dados relacionados existem; gameplay completo dessas atividades não integrado |
+| 42 | Pesca e ecossistema aquático | 0 | API isolada de abundance/chum, sem ciclo completo de pesca jogável |
+| 43 | Rádio, TV, mídia e comunicação em gameplay | 0 | `radio/` lê scripts/saves e possui oráculos; aparelhos e transmissão ativa em cliente não integrados |
+| 44 | Compilador e VM Kahlua/Lua | 2,5 | `org/luaj/`, `se/krka/` e loader original, comparações byte-idênticas em escopos; API geral do jogo ainda parcial |
+| 45 | Lua do jogo, APIs expostas, eventos e mods ativos | 1,5 | `zombie/lua/` executa bootstrap shared/client/server e eventos limitados; amplo Java API e gameplay callbacks faltam |
+| 46 | Persistência de mundo e chunks | 2 | `scene/native_transaction.rs`, `native_export.rs`; snapshots transacionais de chunks/mundo com reinício e rejeição stale, oráculos Java de objetos/portas/barricadas; não serializa todo estado dinâmico |
+| 47 | Persistência de player, equipamentos e inventário | 2 | `client/saved_player_keys.rs`, runtime item/save: player v249, mãos, acessórios, chaves, bolsas e frames de seis armas/cinco magazines aceitos pelo Java original; roupas arbitrárias, estados e entidades não admitidos preservados opacos |
+| 48 | Multiplayer, rede, chat, servidor e administração | 0 | `zombie/network/` é essencialmente suporte/serialização isolado; nenhum multiplayer operacional equivalente |
+| 49 | Configuração, sandbox, traduções e modding | 0,5 | partes de Translator, Config e Lua; extensibilidade/mods live não compatíveis em geral |
+| 50 | Ciclo da aplicação, menus gerais e mapa UI | 0,5 | launcher/client/web experimentais; não é o fluxo completo de telas/sessão/mapa do original |
+
+## Agregação, sem extrapolar os números
+
+| Família | Áreas | Pontos | Índice interno |
+|---|---:|---:|---:|
+| Mundo, mapas e ambiente | 1–10 | 14,5 / 40 | 36,25% |
+| Renderização, UI e áudio | 11–18 | 12,5 / 32 | 39,06% |
+| Personagem e sobrevivência | 19–28 | 13,5 / 40 | 33,75% |
+| Itens, crafting e construção | 29–35 | 6,5 / 28 | 23,21% |
+| Agentes e atividades do mundo | 36–43 | 4,5 / 32 | 14,06% |
+| Lua, persistência, rede e plataforma | 44–50 | 9 / 28 | 32,14% |
+| **Total de 50 domínios** | **1–50** | **60,5 / 200** | **30,25%** |
+
+São pesos iguais **por domínio funcional**; é impossível inferir a proporção de linhas de código, horas faltantes ou valor percebido pelo jogador desse índice. Um resultado 30,25% **não** autoriza dizer que 30% das interações do jogo são idênticas ao original. Se o requisito for contar **somente** funções inteiras que não tenham lacuna significativa de paridade, nenhum dos 50 domínios atualmente atinge a nota 4, portanto a porcentagem de sistemas *certificados integralmente completos* é zero. O projeto possui muitas partes reais funcionando, mas ainda é um port incompleto.
+
+## Métricas estruturais independentes (não somar ao índice)
+
+- O inventário local contém **3.432 arquivos `.java` decompilados**, **1.395 scripts `.lua`** e **1.004 arquivos de scripts `.txt`** na instalação original, e **753 arquivos Rust** no workspace `crates/`. Essas quantidades **não são denominadores comparáveis**.
+- `docs/CLASS_LEDGER.md` registra na sua **última geração** **568/3.432 classes tocadas (16,55%)** e **2.180/46.318 nomes de métodos citados em comentários Rust (4,71%)**. É um **snapshot de rastreabilidade**, não uma medição corrente de métodos implementados ou de equivalência. Portes novos ainda não retratados no ledger não devem ser implicitamente classificados como ausentes.
+- Os **48/104 (46,2%)** de `docs/PLAYER_COVERAGE.md` referem-se apenas a **26 áreas do personagem local**, com escala e escopo diferentes; não são porcentagem global. O valor do painel ponderado do site usa pesos e critérios diferentes; não deve ser confundido com o índice global de 50 domínios.
+- Oráculos Java/Rust que reproduzem bytes (por exemplo tiles, Lua, modelos, propriedades, saves) demonstram **equivalência nos cenários medidos**, não cobertura de todos os branches nem integração jogável. Há oráculos diferenciais e testes registrados nas revisões anteriores, mas alguns hashes históricos continuam discrepantes em condições documentadas. A última rodada publicada de combate relatou 245 testes comuns de engine e 51 de client, além de fixtures específicas; esses resultados não foram reexecutados nesta atualização de estatísticas.
+
+## Alterações de nota nesta revisão
+
+As 14 áreas com alteração (14, 16, 18, 20, 21, 22, 23, 25, 30, 36, 37, 38, 46, 47) foram reclassificadas por fluxos nativos já integrados e verificados em testes do fork. Exemplos: `docs/PLAYER_ROADMAP.md`, seções **Native live zombies, ordinary outfits and floor combat**, **Native firearm and melee-combat increment**, **Native detachable semiautomatic firearm families** e **Resident contextual locks and nested welding materials**. As demais 36 notas permaneceram iguais. Nenhuma nota recebeu 4/4. A escala exige paridade de uma área inteira antes de 4/4.
+
+## Limites da auditoria
+
+Esta é uma **estimativa de engenharia rastreável baseada em inspeção estática, histórico de provas e traces existentes**, não uma instrumentação exaustiva das chamadas do Java em todos os cenários. Algumas evidências são limitadas a fixtures headless; a sessão completa do jogo original não foi iniciada interativamente. Não regravar goldens, não contar TODOs como concluídos, não confundir um arquivo com um subsistema completo. Faixas de interpretação como **aproximadamente 25–35%** são qualitativas, não intervalos de confiança calculados. Existem zumbis, combates e salvamentos vivos em escopos limitados, mas ainda faltam população original, física total, veículos, animais, crafting, áudio audível e multiplayer; nenhuma dessas áreas foi tratada como concluída.
+
+O script `tools/measure_global_coverage.py` recalcula as somas de cada família a partir desta tabela e verifica as contagens estruturais na árvore, sem editar os arquivos do projeto.

@@ -25,8 +25,10 @@ pub struct UIManager {
     pub ui_render_interval_ms: i64,
     /// UITransition's clock statics (UpdateAll runs inside render)
     pub transition_clock: super::ui_transition::TransitionClock,
-    // `toTop` is public: it is the ArrayList the exposer published as `UIManager.toTop` (see exposed_ui's
-    // bringToTop).
+    /// `toTop`, as the desktop Lua UI runtime (`lua::ui_runtime`, from upstream) keeps it. The menu path
+    /// (exposed_ui's bringToTop, `lua::ui_input`) reads the ArrayList the exposer published as `UIManager.toTop`
+    /// instead; the two are not unified yet.
+    pub to_top: Vec<Rc<dyn Userdata>>,
 }
 
 impl Default for UIManager {
@@ -42,6 +44,7 @@ impl Default for UIManager {
             ui_render_time_ms: 0,
             ui_render_interval_ms: 0,
             transition_clock: Default::default(),
+            to_top: Vec::new(),
         }
     }
 }

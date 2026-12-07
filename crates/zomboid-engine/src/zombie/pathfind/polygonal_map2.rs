@@ -63,6 +63,9 @@ pub struct PolygonalMap2 {
     shortest_path: Path,
     /// the search of `libPZPathFind` (`PathfindNative.useNativeCode`, the game's default) instead of the Java one
     pub native: bool,
+    /// `nativeCode.PathFindRequest.canClimbTallFences` of a player (`SandboxOptions.easyClimbing` or a climbing fail
+    /// chance of at least 1; the oracle's default player has neither).
+    pub native_climb_tall_fences: bool,
 }
 
 impl PolygonalMap2 {
@@ -82,6 +85,7 @@ impl PolygonalMap2 {
             hl_path: Path::default(),
             shortest_path: Path::default(),
             native: false,
+            native_climb_tall_fences: false,
         }
     }
 
@@ -110,6 +114,9 @@ impl PolygonalMap2 {
             id, mover, start_x, start_y, start_z, target_x, target_y, target_z,
         );
         request.target_xyz = target_xyz.to_vec();
+        // `BentFences.getInstance().isEnabled()` (ZombieLore.FenceThumpersRequired 50 by default)
+        request.can_bend = true;
+        request.climb_tall_fences = self.native_climb_tall_fences;
         self.request_task_queue.push(request);
         id
     }
@@ -243,6 +250,9 @@ impl PolygonalMap2 {
     ) -> Result<bool, String> {
         self.refresh_store();
         self.mover.set_request(request);
+        if self.native {
+            self.mover.set_native_request(request);
+        }
         let mut hl = HlResult::default();
         {
             let mut astar = HlAStar::new(&self.map, &self.store, &self.mover);
@@ -368,6 +378,10 @@ impl PolygonalMap2 {
         let mut flags = 16;
         if !matches!(request.mover, Mover::Zombie { .. }) {
             flags |= 4;
+        }
+        // libPZPathFind: `avoidFarmingPlants` of the request's mover (a player) adds LCC flag 32
+        if self.native && matches!(request.mover, Mover::Player { .. }) {
+            flags |= 32;
         }
         if pz_math::fastfloor(request_start_z) == pz_math::fastfloor(request_target_z)
             && !is_not_clear(
@@ -603,7 +617,11 @@ fn smooth_path(map: &PathMap, mover: &PmMover, path: &mut Path) {
                 node3.x,
                 node3.y,
                 pz_math::fastfloor(node1.z),
-                20,
+                if mover.native && mover.avoid_farming_plants {
+                    20 | 32
+                } else {
+                    20
+                },
             ) {
                 path.nodes.remove(index + 1);
             } else {

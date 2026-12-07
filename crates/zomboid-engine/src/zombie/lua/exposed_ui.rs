@@ -10,7 +10,7 @@ use super::exposed_methods::{
     float_arg, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg, this, type_error, ud,
     want_args,
 };
-use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
+use super::exposer::{Fail, Imp, JavaStatics, Ret, class_named};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -285,8 +285,69 @@ pub fn ui_manager(s: &Rc<JavaStatics>) -> &RefCell<crate::zombie::ui::ui_manager
     &s.state.ui_manager
 }
 
-/// UIElement's and UIManager's static methods this module owns.
+/// UIElement's and UIManager's static methods this module owns. UIManager's are shared with the desktop Lua UI
+/// runtime (`lua::ui_runtime`, from upstream): a name only it answers goes there; a name both answer is chosen per
+/// call (see `live_or_ported_static`).
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    let ported = ported_static_method(class, name);
+    if class != "zombie.ui.UIManager" {
+        return ported;
+    }
+    match (ported, super::ui_runtime::static_method(name)) {
+        (Some(p), Some(_)) => Some(live_or_ported_static(name).unwrap_or(p)),
+        (p, l) => p.or(l),
+    }
+}
+
+/// Defines `$fun(name)`: for each listed name both the ported table and ui_runtime's answer, an Imp that runs
+/// ui_runtime's while its live viewport is set (the desktop client's Lua UI) and the ported one otherwise (the
+/// headless probes and the menu, whose oracles hold the ported behaviour).
+macro_rules! live_or_ported {
+    ($fun:ident, $live:path, $ported:expr, [$($n:literal),* $(,)?]) => {
+        fn $fun(name: &str) -> Option<Imp> {
+            match name {
+                $($n => Some(|s, t, cf, n| {
+                    let live = s.state.ui_runtime.borrow().viewport.is_some();
+                    let f = if live { $live($n) } else { ($ported)($n) };
+                    match f {
+                        Some(f) => f(s, t, cf, n),
+                        None => Err(Fail::Lua(Throwable::runtime(concat!("not ported: ", $n)))),
+                    }
+                }),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+live_or_ported!(
+    live_or_ported_static,
+    super::ui_runtime::static_method,
+    |n| ported_static_method("zombie.ui.UIManager", n),
+    [
+        "getMillisSinceLastRender",
+        "getSecondsSinceLastRender",
+        "isShowPausedMessage",
+        "setShowPausedMessage",
+    ]
+);
+
+live_or_ported!(
+    live_or_ported_element,
+    super::ui_runtime::instance_method,
+    ported_element_method,
+    [
+        "DrawText",
+        "DrawTextCentre",
+        "DrawTextureColor",
+        "DrawTextureScaledCol",
+        "DrawTextureScaledColor",
+        "isMouseOver",
+        "isPointOver",
+    ]
+);
+
+fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
         // UIElement() and UIElement(KahluaTable) (a MultiLuaJavaInvoker: the table one for one argument).
         ("zombie.ui.UIElement", "new") => |_, _, cf, n| {
@@ -297,7 +358,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 _ => {
                     return Err(Fail::Lua(Throwable::runtime(
                         "not ported: UIElement.new with these arguments",
-                    )))
+                    )));
                 }
             };
             ret(
@@ -442,6 +503,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     {
         return None;
     }
+    match (ported_element_method(name), super::ui_runtime::instance_method(name)) {
+        (Some(p), Some(_)) => Some(live_or_ported_element(name).unwrap_or(p)),
+        (p, l) => p.or(l),
+    }
+}
+
+/// UIElement's ported instance methods (the menu's oracles: luagame, menudraw, menuinput).
+fn ported_element_method(name: &str) -> Option<Imp> {
     Some(match name {
         // ---- children ----
         "AddChild" => |_, _, cf, n| {

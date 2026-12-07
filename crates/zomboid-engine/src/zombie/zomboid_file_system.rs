@@ -347,8 +347,8 @@ impl ZomboidFileSystem {
     }
 
     /// The size of `allAbsolutePaths`.
-    pub fn all_absolute_paths_len(&self) -> usize {
-        self.all_absolute_paths.len()
+    pub fn all_absolute_paths(&self) -> impl Iterator<Item = &str> {
+        self.all_absolute_paths.iter().map(String::as_str)
     }
 
     /// `ZomboidFileSystem.getString(s)` as the String the original returns: the absolute path, else `s`.

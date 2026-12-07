@@ -1,0 +1,1333 @@
+//! Shared tile/model depth, using installed original tile depth maps.
+//! Original chunk color/depth FBO cache for the admitted static scene;
+//! direct diagnostic renderer remains available for comparison.
+use crate::{
+    gpu_pages::{GpuPages,PageHandle,PageRequest,PageDepthRequest,PageResidencyStats},
+    tile_depth::{DepthWorker, DepthRequest, DepthPreset},
+    texture_upload::{upload_rects,TextureRect},
+    Camera,
+};
+use std::{
+    collections::{BTreeMap, HashMap,HashSet},
+    path::Path,
+};
+use zomboid_content::atlas::{Atlas,Sprite};
+use zomboid_scene::scene::{Scene, SpriteDepthKind,Instance,StreamSnapshot,StaticRenderFlags,StaticRenderInfoCache,FboRenderChunk,FboSpriteIdentity,FboDepthUsage};
+#[path = "world_depth_cache.rs"]
+mod world_depth_cache;
+use world_depth_cache::{BandCommands,BufferPool,BUNDLE_BUILD_BUDGET};
+#[path = "world_fbo.rs"]
+mod world_fbo;
+#[path = "world_fbo_seams.rs"]
+mod world_fbo_seams;
+use world_fbo::{FboCache,SourceBindings,ParentDepth,FboInput,SeamDraw};
+use world_fbo_seams::{SeamAssets,seam_quad,STATIC_LAYERS};
+pub use world_fbo::FboCacheStats;
+
+/// zombie.iso.IsoDepthHelper.getSquareDepthData and FBORenderLevels.calculateMinLevel.
+pub fn square_depth(center: [f32; 2], p: [f32; 3]) -> f32 {
+    let cx = (center[0] / 8.0).floor();
+    let cy = (center[1] / 8.0).floor();
+    let wx = (p[0] / 8.0).floor();
+    let wy = (p[1] / 8.0).floor();
+    let min_level = (p[2].floor() / 2.0).floor() * 2.0;
+    let ix = (cx + 10.0 - wx) * 8.0;
+    let iy = (cy + 10.0 - wy) * 8.0;
+    let mut start = (ix + iy) / 8.0 / 40.0;
+    start *= 0.46187335;
+    start -= min_level * 0.0028867084;
+    let xm = 8.0 - (p[0] - wx * 8.0);
+    let ym = 8.0 - (p[1] - wy * 8.0);
+    start + ((xm + ym) / 16.0 * 0.023093667 + (2.0 - (p[2] - min_level)) * 0.0028867084)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Tile {
+    rect: [f32; 4],
+    uv: [f32; 4],
+    layer: f32,
+    square: [f32; 3],
+    mode: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniform {
+    center: [f32; 2],
+    scale: [f32; 2],
+    light: [f32; 4],
+    origin: [f32; 2],
+    pad: [f32; 2],
+}
+
+struct Band {
+    buf: wgpu::Buffer,
+    data: Vec<u8>,
+    capacity:usize,
+    count: u32,
+    bounds:Bounds,
+    runs:Vec<(std::ops::Range<u32>,Bounds)>,
+    commands:BandCommands,
+}
+/// Exact sprite rectangles, including trim offsets and tall overhangs.
+/// Invalid/uncertain bounds must not cause a cull.
+#[derive(Clone,Copy,Debug)]
+struct Bounds { min:[f32;2],max:[f32;2] }
+impl Bounds {
+    fn empty()->Self{Self{min:[f32::INFINITY;2],max:[f32::NEG_INFINITY;2]}}
+    fn add(&mut self,r:[f32;4]){
+        let end=[r[0]+r[2],r[1]+r[3]];
+        if r.iter().chain(end.iter()).any(|n|!n.is_finite()){
+            self.min=[f32::NEG_INFINITY;2];self.max=[f32::INFINITY;2];return;
+        }
+        for i in 0..2{
+            self.min[i]=self.min[i].min(r[i]).min(end[i]);
+            self.max[i]=self.max[i].max(r[i]).max(end[i]);
+        }
+    }
+    fn visible(&self,other:Self)->bool{
+        (0..2).all(|i|self.min[i]<=other.max[i] && self.max[i]>=other.min[i])
+    }
+    fn viewport(cam:Camera,size:(u32,u32))->Self{
+        if !cam.zoom.is_finite() || cam.zoom<=0. || cam.center.iter().any(|v|!v.is_finite()){
+            return Self{min:[f32::NEG_INFINITY;2],max:[f32::INFINITY;2]};
+        }
+        // One extra display pixel plus a conservative float-rounding margin.
+        let half=[(size.0 as f32*0.5+1.)/cam.zoom,(size.1 as f32*0.5+1.)/cam.zoom];
+        let pad=|i:usize|cam.center[i].abs()*f32::EPSILON*4.;
+        Self{min:[cam.center[0]-half[0]-pad(0),cam.center[1]-half[1]-pad(1)],
+             max:[cam.center[0]+half[0]+pad(0),cam.center[1]+half[1]+pad(1)]}
+    }
+}
+fn bounds_for(tiles:&[Tile])->Bounds{
+    let mut bounds=Bounds::empty();
+    for t in tiles{bounds.add(t.rect);}
+    bounds
+}
+fn visible_runs(runs:&[(std::ops::Range<u32>,Bounds)],view:Bounds)->Vec<std::ops::Range<u32>>{
+    let mut result:Vec<std::ops::Range<u32>>=Vec::new();
+    for (range,bounds) in runs{
+        if !bounds.visible(view){continue;}
+        if let Some(last)=result.last_mut().filter(|last|last.end==range.start){last.end=range.end;}
+        else{result.push(range.clone());}
+    }
+    result
+}
+struct Target {
+    size: (u32, u32),
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+pub struct WorldDepth {
+    loader: DepthWorker,
+    maps: Option<wgpu::Texture>,
+    known: HashMap<String, (Sprite, SpriteDepthKind, bool)>,
+    bands: BTreeMap<(i32, u8, i32), Band>,
+    buffer_pool:BufferPool,
+    bundle_cache_enabled:bool,
+    fbo_enabled:bool,
+    fbo_high_res:bool,
+    fbo:Option<FboCache>,
+    gpu_pages:Option<GpuPages>,
+    page_binds:HashMap<PageHandle,wgpu::BindGroup>,
+    parent_maps:wgpu::Texture,
+    parent_slots:HashMap<String,(u32,u32)>,
+    parent_generation:u32,
+    seam_assets:Option<SeamAssets>,
+    seams_uploaded:bool,
+    static_flags:StaticRenderFlags,
+    render_info_cache:StaticRenderInfoCache,
+    chunk_usage:HashMap<(i32,i32),ChunkUsage>,
+    depth_usage_index:DepthUsageIndex,
+    page_remap:HashMap<Placement,PageSpriteBinding>,
+    format:wgpu::TextureFormat,
+    uniform: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    world_sampler:wgpu::Sampler,
+    layout: wgpu::BindGroupLayout,
+    bind: Option<wgpu::BindGroup>,
+    bound_color:Option<wgpu::Texture>,
+    pipeline: wgpu::RenderPipeline,
+    target: Option<Target>,
+}
+
+type Placement=(u32,u32,u32);
+type ChunkKey=(i32,i32);
+struct PageSpriteBinding {
+    handle:PageHandle,
+    uv:[f32;4],
+    has:bool,
+    assigned:bool,
+    sprite:Sprite,
+    own_slot:Option<(u32,u32)>,
+    name:String,
+    kind:SpriteDepthKind,
+}
+type PainterOrder=(i32,i32,i32,usize);
+
+/// Per-placement first occurrence, independent of chunk traversal order.
+/// Every resident chunk contributes one candidate. Removing an earlier
+/// chunk reveals the next original fallback without rescanning the world.
+#[derive(Default)]
+struct DepthUsageIndex(HashMap<Placement,BTreeMap<PainterOrder,SpriteDepthKind>>);
+impl DepthUsageIndex {
+    fn add(&mut self,usage:&[FboDepthUsage]){
+        for u in usage {
+            self.0.entry(u.placement).or_default().insert(u.identity.painter_order(),u.kind);
+        }
+    }
+    fn remove(&mut self,usage:&[FboDepthUsage]){
+        for u in usage {
+            if let std::collections::hash_map::Entry::Occupied(mut e)=self.0.entry(u.placement){
+                e.get_mut().remove(&u.identity.painter_order());
+                if e.get().is_empty(){e.remove();}
+            }
+        }
+    }
+}
+
+/// Names and dependencies of a chunk, not its complete vertex list. Only
+/// changed scene revisions need to regenerate these summaries.
+#[derive(Default)]
+struct ChunkUsage {
+    depth_usage:std::sync::Arc<[FboDepthUsage]>,
+    parents:HashSet<(Placement,String,bool)>,
+    seams:HashSet<Placement>,
+    roofs:HashSet<ChunkKey>,
+}
+fn owner_chunk(id:FboSpriteIdentity)->ChunkKey {
+    (id.square.0.div_euclid(8),id.square.1.div_euclid(8))
+}
+impl ChunkUsage {
+    fn from_chunk(chunk:&FboRenderChunk,width:u32,height:u32)->Self {
+        let mut out=Self{depth_usage:chunk.depth_usage.clone(),..Self::default()};
+        for s in chunk.sprites.iter(){
+            if s.info.parent_depth.is_some()||s.info.seams!=0{
+                let k=instance_key(&s.instance,width,height);
+                if let Some(name)=&s.info.parent_depth{out.parents.insert((k,name.clone(),s.info.parent_depth_first));}
+                if s.info.seams!=0{out.seams.insert(k);}
+            }
+            out.roofs.extend(s.roof_joins.iter().map(|id|owner_chunk(*id)));
+        }
+        out
+    }
+}
+fn tex_layout(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+fn parent_texture(device:&wgpu::Device,layers:u32)->wgpu::Texture{
+    device.create_texture(&wgpu::TextureDescriptor{
+        label:Some("full assigned parent depth tiles"),
+        size:wgpu::Extent3d{width:1024,height:1024,depth_or_array_layers:layers.max(1)},
+        mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::R8Unorm,
+        usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::COPY_SRC,view_formats:&[],
+    })
+}
+const PARENT_SLOTS_PER_LAYER:u32=32;
+const PARENT_SLOT_CAP:u32=2048;
+fn parent_slot_origin(slot:u32)->(u32,u32,u32){
+    (slot/PARENT_SLOTS_PER_LAYER,(slot%8)*128,((slot%32)/8)*256)
+}
+fn parent_uv(s:&Sprite,slot:u32)->[f32;4]{
+    // TileDepthModifier.accept intersects the untrimmed child coordinates
+    // with the full 128x256 parent depth texture; it does not clip the quad.
+    let (_,x,y)=parent_slot_origin(slot);
+    [(x as f32+(s.off_x as f32).max(0.))/1024.,(y as f32+(s.off_y as f32).max(0.))/1024.,
+     (x as f32+((s.off_x+s.w) as f32).min(128.))/1024.,(y as f32+((s.off_y+s.h) as f32).min(256.))/1024.]
+}
+fn parent_depth(s:&Sprite,slot:u32,generation:u32)->ParentDepth{
+    let (layer,x,y)=parent_slot_origin(slot);
+    ParentDepth{uv:parent_uv(s,slot),layer,generation,origin:[x,y]}
+}
+fn whole_depth(slot:u32,generation:u32)->ParentDepth{
+    let (layer,x,y)=parent_slot_origin(slot);
+    ParentDepth{uv:[x as f32/1024.,y as f32/1024.,(x+128) as f32/1024.,(y+256) as f32/1024.],
+        layer,generation,origin:[x,y]}
+}
+/// Stable slots are retained for active names. Recycled slots carry a new
+/// identity so a changed parent cannot accidentally hit an old raster.
+fn parent_slot_plan(old:&HashMap<String,(u32,u32)>,names:&[String],generation:u32,cap:u32)
+    ->Result<(HashMap<String,(u32,u32)>,u32,Vec<String>),String>{
+    let wanted:HashSet<_>=names.iter().map(String::as_str).collect();
+    let mut next=old.iter().filter(|(name,_)|wanted.contains(name.as_str()))
+        .map(|(name,slot)|(name.clone(),*slot)).collect::<HashMap<_,_>>();
+    let occupied:HashSet<_>=next.values().map(|(slot,_)|*slot).collect();
+    let mut free=(STATIC_LAYERS..cap).filter(|s|!occupied.contains(s));
+    let mut generation=generation;
+    let mut added=Vec::new();
+    for name in names{
+        if next.contains_key(name){continue;}
+        let slot=free.next().ok_or("packed parent depth atlas exceeds 64 MiB/device budget")?;
+        generation=generation.checked_add(1).ok_or("parent depth generation overflow")?;
+        next.insert(name.clone(),(slot,generation));
+        added.push(name.clone());
+    }
+    Ok((next,generation,added))
+}
+fn array_view(t: &wgpu::Texture) -> wgpu::TextureView {
+    t.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}
+fn sprite_key(s: &Sprite) -> (u32, u32, u32) {
+    (s.layer, s.ax, s.ay)
+}
+fn instance_key(i:&Instance,width:u32,height:u32)->(u32,u32,u32){
+    (i.layer.round() as u32,(i.uv[0]*width as f32).round() as u32,(i.uv[1]*height as f32).round() as u32)
+}
+
+/// Prepare each encountered fallback kind, even when a placement is shared.
+/// Publication retains the renderer's existing first-occurrence kind rule.
+fn requests_for<'a>(
+    instances:impl Iterator<Item=(&'a Instance,SpriteDepthKind)>,
+    sprites:impl Iterator<Item=(&'a String,&'a Sprite)>,
+    width:u32,height:u32,
+)->Vec<DepthRequest>{
+    let mut kinds:HashMap<_,u8>=HashMap::new();
+    for (i,k) in instances{
+        if let Some(p)=preset(k){*kinds.entry(instance_key(i,width,height)).or_default() |= 1u8<<(p as u8);}
+    }
+    let mut requests=Vec::new();
+    for (name,sprite) in sprites{
+        if let Some(&ps)=kinds.get(&sprite_key(sprite)){
+            for p in DepthPreset::ALL{
+                if ps & (1u8<<(p as u8))!=0{requests.push(DepthRequest::new(name,*sprite,p));}
+            }
+        }
+    }
+    requests
+}
+
+fn preset(kind: SpriteDepthKind) -> Option<DepthPreset> {
+    use SpriteDepthKind::*;
+    Some(match kind {
+        Floor => DepthPreset::Floor,
+        WallN => DepthPreset::NWall,
+        WallW => DepthPreset::WWall,
+        WallNW => DepthPreset::NWWall,
+        WallSE => DepthPreset::SEWall,
+        NDoorFrame => DepthPreset::NDoorFrame,
+        WDoorFrame => DepthPreset::WDoorFrame,
+        Default => DepthPreset::WholeTile,
+        Tree | WorldItem => return None,
+    })
+}
+impl WorldDepth {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        root: &Path,
+    ) -> Result<Self, String> {
+        let loader = DepthWorker::new(root)?;
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shared depth camera"),
+            size: std::mem::size_of::<Uniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nearest tile depth"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let world_sampler=device.create_sampler(&wgpu::SamplerDescriptor{
+            label:Some("original source page world filtering"),
+            min_filter:wgpu::FilterMode::Linear,mag_filter:wgpu::FilterMode::Linear,
+            mipmap_filter:wgpu::MipmapFilterMode::Linear,..Default::default()
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tile depth bindings"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_layout(1),
+                tex_layout(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_layout(4),
+                wgpu::BindGroupLayoutEntry{
+                    binding:5,visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None,
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::include_wgsl!("world_depth.wgsl"));
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("world shared depth"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let attrs =
+            wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32,3=>Float32x3,4=>Uint32];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("world shared depth"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Tile>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Ok(Self {
+            loader,
+            maps: None,
+            known: HashMap::new(),
+            bands: BTreeMap::new(),
+            buffer_pool:BufferPool::default(),
+            bundle_cache_enabled:false,
+            fbo_enabled:false,
+            fbo_high_res:false,
+            fbo:None,
+            gpu_pages:None,
+            page_binds:HashMap::new(),
+            parent_maps:parent_texture(device,1),
+            parent_slots:HashMap::new(),
+            parent_generation:0,
+            seam_assets:None,
+            seams_uploaded:false,
+            static_flags:StaticRenderFlags::load(root)?,
+            render_info_cache:StaticRenderInfoCache::default(),
+            chunk_usage:HashMap::new(),
+            depth_usage_index:DepthUsageIndex::default(),
+            page_remap:HashMap::new(),
+            format,
+            uniform,
+            sampler,
+            world_sampler,
+            layout,
+            bind: None,
+            bound_color:None,
+            pipeline,
+            target: None,
+        })
+    }
+
+    /// Opt-in command replay, not a pixel/FBO cache. Both paths use the
+    /// same shaders, attachments, camera and exact ordered visible ranges.
+    pub fn set_render_bundle_cache_enabled(&mut self,enabled:bool){
+        self.bundle_cache_enabled=enabled;
+        if !enabled{
+            for band in self.bands.values_mut(){band.commands.clear();}
+        }
+    }
+
+    /// Set before initial sync, or sync again before drawing.
+    pub fn set_fbo_cache_enabled(&mut self,enabled:bool){
+        self.fbo_enabled=enabled;
+        if !enabled{
+            self.fbo=None;
+            self.page_binds.clear();
+            self.gpu_pages=None;
+            self.render_info_cache.clear();
+            self.chunk_usage.clear();
+            self.depth_usage_index.0.clear();
+            self.page_remap.clear();
+        }
+    }
+    pub fn set_fbo_high_res(&mut self,enabled:bool){
+        self.fbo_high_res=enabled;
+        if let Some(fbo)=&mut self.fbo{fbo.set_high_res(enabled);}
+    }
+    pub fn cache_stats(&self)->FboCacheStats{
+        self.fbo.as_ref().map_or_else(FboCacheStats::default,FboCache::stats)
+    }
+    pub fn is_cached_square(&self,square:(i32,i32,i32))->bool{
+        self.fbo.as_ref().is_some_and(|fbo|fbo.is_cached_square(square))
+    }
+    /// Original pack pages are optional for the FBO path. The legacy atlas
+    /// remains a diagnostic path, not a second GPU world texture dependency.
+    pub fn set_gpu_pages_enabled(&mut self,root:&Path,enabled:bool,shared:Option<zomboid_content::atlas::SharedDecodedPages>)->Result<(),String>{
+        if enabled && !self.fbo_enabled{return Err("GPU source pages require chunk FBO mode".into());}
+        self.page_binds.clear();
+        self.parent_slots.clear();
+        self.render_info_cache.clear();
+        self.chunk_usage.clear();
+        self.depth_usage_index.0.clear();
+        self.page_remap.clear();
+        self.seams_uploaded=false;
+        self.seam_assets=if enabled{Some(SeamAssets::load(root)?)}else{None};
+        self.gpu_pages=if enabled{
+            let mib=match std::env::var("DEADOXIDE_GPU_PAGE_MIB"){
+                Ok(v)=>v.parse::<usize>().map_err(|_|"DEADOXIDE_GPU_PAGE_MIB must be a positive integer")?,
+                Err(std::env::VarError::NotPresent)=>crate::gpu_pages::DEFAULT_GPU_PAGE_BUDGET/(1024*1024),
+                Err(e)=>return Err(format!("DEADOXIDE_GPU_PAGE_MIB: {e}")),
+            };
+            let budget=mib.checked_mul(1024*1024).filter(|&n|n>0)
+                .ok_or("DEADOXIDE_GPU_PAGE_MIB is zero or overflows bytes")?;
+            Some(GpuPages::new_with_cache(root,budget,shared)?)
+        }else{None};
+        self.fbo=None;
+        Ok(())
+    }
+    pub fn uses_gpu_pages(&self)->bool{self.gpu_pages.is_some()}
+    pub(crate) fn depth_cache_stats(&self)->[crate::byte_cache::CacheStats;6]{
+        let a=self.loader.cache_stats();
+        let b=self.gpu_pages.as_ref().map_or_else(Default::default,GpuPages::depth_cache_stats);
+        [a[0],a[1],a[2],b[0],b[1],b[2]]
+    }
+    pub(crate) fn depth_ready_bytes(&self)->usize{self.loader.ready_bytes()}
+    pub(crate) fn assigned_depth_bytes(&self)->usize{self.gpu_pages.as_ref().map_or(0,GpuPages::assigned_cpu_bytes)}
+    pub(crate) fn parent_depth_bytes(&self)->u64{
+        let s=self.parent_maps.size();u64::from(s.width)*u64::from(s.height)*u64::from(s.depth_or_array_layers)
+    }
+    pub fn page_stats(&self)->PageResidencyStats{
+        self.gpu_pages.as_ref().map_or_else(PageResidencyStats::default,GpuPages::stats)
+    }
+    fn scene_sprite_depths(scene:&Scene)->Result<Vec<(String,SpriteDepthKind)>,String>{
+        if scene.instances.len()!=scene.depth_kind.len(){return Err("misaligned page depth metadata".into());}
+        let atlas=&scene.atlas;
+        let names:HashMap<_,_>=atlas.sprites.iter().map(|(name,s)|(sprite_key(s),name)).collect();
+        let mut seen=HashSet::new();
+        let mut result=Vec::new();
+        for (i,&k) in scene.instances.iter().zip(&scene.depth_kind){
+            let key=instance_key(i,atlas.width,atlas.height);
+            if seen.insert(key){
+                result.push(((*names.get(&key).ok_or("unknown resident sprite placement")?).clone(),k));
+            }
+        }
+        Ok(result)
+    }
+    fn page_requests(pages:&GpuPages,names:&[(String,SpriteDepthKind)])->Result<Vec<PageRequest>,String>{
+        let mut requests:BTreeMap<_,Vec<PageDepthRequest>>=BTreeMap::new();
+        for (name,kind) in names{
+            let sprite=pages.sprite(name).ok_or_else(||format!("missing original source page for {name}"))?;
+            let depth=requests.entry(sprite.page.clone()).or_default();
+            if let Some(preset)=preset(*kind){
+                depth.push(PageDepthRequest{name:name.clone(),preset});
+            }
+        }
+        Ok(requests.into_iter().map(|(page,mut depth)|{
+            depth.sort_by(|a,b|a.name.cmp(&b.name));
+            PageRequest{page,depth}
+        }).collect())
+    }
+    pub fn prepare_gpu_snapshot(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,
+        snapshot:&StreamSnapshot,scene:&Scene)->Result<bool,String>{
+        let Some(pages)=self.gpu_pages.as_mut()else{return Ok(true);};
+        let names=scene.prospective_sprite_depths(snapshot)?;
+        let requests=Self::page_requests(pages,&names)?;
+        pages.prepare(device,queue,&requests)
+    }
+    /// Continue the exact request staged by the FIFO head without scanning
+    /// all unchanged chunk presentations again on each render frame.
+    pub fn prepare_gpu_pending(&mut self,device:&wgpu::Device,queue:&wgpu::Queue)->Result<bool,String>{
+        self.gpu_pages.as_mut().map_or(Ok(true),|pages|pages.prepare_pending(device,queue))
+    }
+
+    fn sync_page_scene(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,scene:&Scene)->Result<(),String>{
+        let timing=std::time::Instant::now();
+        let chunks=scene.fbo_chunks_cached(&self.static_flags,&mut self.render_info_cache)?;
+        let (hits,misses)=self.render_info_cache.last_counts();
+        let (updated,removed)=self.render_info_cache.last_changed_chunks();
+        let mut dirty:HashSet<ChunkKey>=updated.iter().chain(removed).copied().collect();
+        let atlas=&scene.atlas;
+        for key in removed {
+            if let Some(usage)=self.chunk_usage.remove(key){self.depth_usage_index.remove(&usage.depth_usage);}
+        }
+        for chunk in &chunks{
+            if dirty.contains(&chunk.key)||!self.chunk_usage.contains_key(&chunk.key){
+                let usage=ChunkUsage::from_chunk(chunk,atlas.width,atlas.height);
+                if let Some(old)=self.chunk_usage.insert(chunk.key,usage){
+                    self.depth_usage_index.remove(&old.depth_usage);
+                }
+                self.depth_usage_index.add(&chunk.depth_usage);
+                dirty.insert(chunk.key);
+            }
+        }
+        log::trace!("FBO classification squares: {hits} cached, {misses} classified");
+        let classify_ms=timing.elapsed().as_secs_f64()*1000.;
+        let timing=std::time::Instant::now();
+        // The index only changes for updated/removed chunks, while its
+        // first entry retains the same global painter fallback precedence.
+        let first=&self.depth_usage_index.0;
+        let names_by_key:HashMap<_,_>=atlas.sprites.iter().filter_map(|(name,s)|{
+            let key=sprite_key(s);first.contains_key(&key).then_some((key,name))
+        }).collect();
+        let names=first.iter().map(|(key,uses)|{
+            let kind=*uses.first_key_value().ok_or("empty depth usage entry")?.1;
+            Ok(((*names_by_key.get(key).ok_or("unknown resident sprite placement")?).clone(),kind))
+        }).collect::<Result<Vec<_>,String>>()?;
+        let pages=self.gpu_pages.as_mut().ok_or("GPU pages disabled")?;
+        let requests=Self::page_requests(pages,&names)?;
+        pages.commit(&requests)?;
+        let commit_ms=timing.elapsed().as_secs_f64()*1000.;
+        let timing=std::time::Instant::now();
+        self.page_binds.retain(|handle,_|pages.is_pinned(handle));
+        let assigned=|name:&str|{
+            let sprite=pages.sprite(name)?;
+            let handle=pages.handle(&sprite.page)?;
+            pages.views(&handle)?.assigned_depth(name)
+        };
+        // Resolve only distinct child/parent and seam requests; full maps
+        // stay resident for exactly the currently demanded names.
+        let mut parent_requests=HashSet::new();
+        let mut seam_requests=HashSet::new();
+        for usage in self.chunk_usage.values(){
+            parent_requests.extend(usage.parents.iter());
+            seam_requests.extend(usage.seams.iter().copied());
+        }
+        let mut parent_names=HashSet::<String>::new();
+        for (child,parent,parent_first) in parent_requests{
+            if (*parent_first||names_by_key.get(child).is_none_or(|name|assigned(name).is_none()))
+                && assigned(parent).is_some(){parent_names.insert(parent.clone());}
+        }
+        for child in seam_requests{
+            if let Some(name)=names_by_key.get(&child).filter(|name|assigned(name).is_some()){
+                parent_names.insert((*name).clone());
+            }
+        }
+        let mut parent_names:Vec<_>=parent_names.into_iter().collect();
+        parent_names.sort_unstable();
+        let cap=PARENT_SLOT_CAP.min(device.limits().max_texture_array_layers.saturating_mul(PARENT_SLOTS_PER_LAYER));
+        let (next,generation,added)=parent_slot_plan(&self.parent_slots,&parent_names,self.parent_generation,cap)?;
+        let layers=next.values().map(|(slot,_)|slot/PARENT_SLOTS_PER_LAYER+1).max().unwrap_or(1);
+        let old_extent=self.parent_maps.size();
+        if layers>old_extent.depth_or_array_layers{
+            let texture=parent_texture(device,layers.next_power_of_two().min(device.limits().max_texture_array_layers));
+            let mut encoder=device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_texture(self.parent_maps.as_image_copy(),texture.as_image_copy(),old_extent);
+            queue.submit([encoder.finish()]);
+            self.parent_maps=texture;
+            self.page_binds.clear();
+        }
+        let mut rects=Vec::with_capacity(added.len()+STATIC_LAYERS as usize);
+        if !self.seams_uploaded{
+            let seams=self.seam_assets.as_ref().ok_or("missing original seam assets")?;
+            for (slot,bytes) in seams.tiles.iter().enumerate(){
+                let (layer,x,y)=parent_slot_origin(slot as u32);
+                rects.push(TextureRect{layer,x,y,width:128,height:256,bytes});
+            }
+        }
+        for name in &added{
+            let bytes=assigned(name).ok_or("parent depth map disappeared")?;
+            if bytes.len()!=128*256{return Err("invalid full parent depth map size".into());}
+            let (layer,x,y)=parent_slot_origin(next[name].0);
+            rects.push(TextureRect{layer,x,y,width:128,height:256,bytes});
+        }
+        upload_rects(device,queue,&self.parent_maps,1,rects)?;
+        self.seams_uploaded=true;
+        // A page generation or parent slot may change although the native
+        // scene revision did not. Invalidate every referencing chunk, plus
+        // the explicit roof anchors below, before old binds can be evicted.
+        let changed_parents:HashSet<_>=self.parent_slots.keys().chain(next.keys())
+            .filter(|name|self.parent_slots.get(*name)!=next.get(*name)).cloned().collect();
+        self.parent_slots=next;
+        self.parent_generation=generation;
+        let parent_ms=timing.elapsed().as_secs_f64()*1000.;
+        let timing=std::time::Instant::now();
+        // Source page generations are immutable for already prepared
+        // regions. Build bindings once per active page and retain sprite UVs
+        // and depth metadata whenever the exact same generation and kind
+        // still apply. Parent texture growth recreates bindings, not geometry.
+        let mut active_generations=HashSet::new();
+        let parent_view=array_view(&self.parent_maps);
+        for handle in pages.active_handles(){
+            active_generations.insert(handle.generation);
+            let views=pages.views(handle).ok_or("missing active source page")?;
+            if !self.page_binds.contains_key(handle){
+                let bind=device.create_bind_group(&wgpu::BindGroupDescriptor{
+                    label:Some("resident source page color/depth"),layout:&self.layout,
+                    entries:&[
+                        wgpu::BindGroupEntry{binding:0,resource:self.uniform.as_entire_binding()},
+                        wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::TextureView(&views.color)},
+                        wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(&views.depth)},
+                        wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&self.sampler)},
+                        wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&parent_view)},
+                        wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(&self.world_sampler)},
+                    ],
+                });
+                self.page_binds.insert(handle.clone(),bind);
+            }
+        }
+        let mut changed_placements=HashSet::new();
+        let mut reused=0usize;
+        // Keep the map allocation and unchanged entries across publications.
+        // The usage index contains exactly the live placements, including
+        // aliases resolved by the same atlas lookup above.
+        self.page_remap.retain(|key,_|{
+            let keep=first.contains_key(key);
+            if !keep{changed_placements.insert(*key);}
+            keep
+        });
+        for (name,kind) in names{
+            let sprite=*atlas.sprites.get(&name).ok_or("missing scene sprite")?;
+            let key=sprite_key(&sprite);
+            let own_slot=self.parent_slots.get(&name).copied();
+            if let Some(old)=self.page_remap.get_mut(&key).filter(|old|old.name==name && old.kind==kind
+                && old.sprite==sprite && active_generations.contains(&old.handle.generation)){
+                if old.own_slot!=own_slot{changed_placements.insert(key);old.own_slot=own_slot;}
+                reused+=1;
+                continue;
+            }
+            let s=pages.sprite(&name).ok_or("missing source sprite")?;
+            let handle=pages.handle(&s.page).ok_or("missing active page handle")?;
+            let views=pages.views(&handle).ok_or("missing active source page")?;
+            let has=if let Some(p)=preset(kind){
+                if !views.depth_prepared(&name,p){return Err("unprepared resident depth region".into());}
+                views.has_depth(&name,p)
+            }else{false};
+            let uv=s.uv(views.width,views.height)?;
+            let assigned=views.has_assigned_depth(&name);
+            self.page_remap.insert(key,PageSpriteBinding{handle,uv,has,assigned,sprite,own_slot,name,kind});
+            changed_placements.insert(key);
+        }
+        if !changed_placements.is_empty()||!changed_parents.is_empty(){
+            for chunk in &chunks{
+                if dirty.contains(&chunk.key){continue;}
+                let usage=&self.chunk_usage[&chunk.key];
+                if (!changed_placements.is_empty()&&chunk.depth_usage.iter().any(|u|changed_placements.contains(&u.placement)))
+                    || (!changed_parents.is_empty()&&usage.parents.iter().any(|(_,name,_)|changed_parents.contains(name))){
+                    dirty.insert(chunk.key);
+                }
+            }
+        }
+        // Only joined roof sprites are duplicated across chunk boundaries.
+        // Invalidation is one hop: duplicates contain base sprite data,
+        // never another anchor's recursively expanded geometry.
+        let roof_dirty:Vec<_>=self.chunk_usage.iter().filter_map(|(&key,usage)|
+            usage.roofs.iter().any(|k|dirty.contains(k)).then_some(key)).collect();
+        dirty.extend(roof_dirty);
+        let remap=&self.page_remap;
+        let mut dependencies=HashSet::new();
+        for chunk in &chunks{
+            if dirty.contains(&chunk.key){
+                for s in chunk.sprites.iter(){dependencies.extend(s.roof_joins.iter().copied());}
+            }
+        }
+        let dependency_chunks:HashSet<_>=dependencies.iter().map(|id|owner_chunk(*id)).collect();
+        let mut tiles=Vec::new();
+        let mut indices=HashMap::new();
+        let mut links=Vec::new();
+        let mut rebuilt=0;
+        for chunk in &chunks{
+            let rebuild=dirty.contains(&chunk.key);
+            if !rebuild&&!dependency_chunks.contains(&chunk.key){continue;}
+            for source in chunk.sprites.iter(){
+                if !rebuild&&!dependencies.contains(&source.identity){continue;}
+                if rebuild{rebuilt+=1;}
+                let index=tiles.len();
+                if dependencies.contains(&source.identity){indices.insert(source.identity,index);}
+                if rebuild&&!source.roof_joins.is_empty(){links.push((index,&source.roof_joins));}
+                let v=&source.instance;
+                let m=source.square;
+                let kind=&source.depth_kind;
+                let info=source.info.clone();
+                let PageSpriteBinding{handle,uv,has,assigned:own_assigned,sprite,own_slot,..}=remap.get(&instance_key(v,atlas.width,atlas.height)).ok_or("missing page UV remap")?;
+                let mode=match kind{
+                    SpriteDepthKind::Tree=>2,SpriteDepthKind::WorldItem=>3,_ if *has=>0,_=>1,
+                };
+                let parent=if !own_assigned||info.parent_depth_first{
+                    info.parent_depth.as_ref().and_then(|name|self.parent_slots.get(name))
+                        .map(|&(slot,generation)|parent_depth(sprite,slot,generation))
+                }else{None};
+                let mut seams=Vec::new();
+                for index in 0..8u8{
+                    if info.seams & (1<<index)==0{continue;}
+                    let Some(quad)=seam_quad(index,sprite)else{continue;};
+                    // SeamFix2 uses the actual sprite map or the directional
+                    // preset, NOT the parent override or opaque pixel shader.
+                    let depth=if let Some((slot,generation))=own_slot{
+                        whole_depth(*slot,*generation)
+                    }else{
+                        let p=if index==2{if *kind==SpriteDepthKind::WDoorFrame{DepthPreset::WDoorFrame}else{DepthPreset::WWall}}
+                            else if index==3{if *kind==SpriteDepthKind::NDoorFrame{DepthPreset::NDoorFrame}else{DepthPreset::NWall}}
+                            else{DepthPreset::Floor};
+                        whole_depth(SeamAssets::preset_layer(p),0)
+                    };
+                    seams.push(SeamDraw{quad,depth});
+                }
+                tiles.push(FboInput{tile:Tile{rect:v.rect,uv:*uv,layer:0.,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode},
+                    info,page:Some(handle.clone()),parent,seams});
+            }
+        }
+        for (index,refs) in links{
+            tiles[index].info.roof_joins.extend(refs.iter().filter_map(|id|indices.get(id).copied()));
+        }
+        let remap_ms=timing.elapsed().as_secs_f64()*1000.;
+        let timing=std::time::Instant::now();
+        let fbo=self.fbo.get_or_insert_with(||FboCache::new(device,self.format,&self.layout));
+        fbo.set_high_res(self.fbo_high_res);
+        let count=tiles.len();
+        fbo.sync_chunks(device,queue,tiles,&dirty);
+        log::trace!("FBO sync classification={classify_ms:.2}ms commit={commit_ms:.2}ms parent={parent_ms:.2}ms remap={remap_ms:.2}ms geometry={:.2}ms parent_slots={} parent_uploaded={} dirty_chunks={} rebuilt_sprites={} source_sprites={} total_sprites={} remap_reused={reused}",timing.elapsed().as_secs_f64()*1000.,self.parent_slots.len(),added.len(),dirty.len(),rebuilt,count,scene.instances.len());
+        self.bind=None;self.bound_color=None;self.maps=None;self.known.clear();
+        for (_,mut band) in std::mem::take(&mut self.bands){
+            band.commands.clear();self.buffer_pool.release(band.buf,band.capacity);
+        }
+        Ok(())
+    }
+
+    /// Nonblocking preparation of the changed chunk presentations. Gate FIFO
+    /// acceptance before modifying the scene or color atlas. Existing resident
+    /// sprites have already been prepared by startup/previous publication.
+    pub fn prepare_snapshot(&mut self,snapshot:&StreamSnapshot,atlas:&Atlas)->Result<bool,String>{
+        if self.uses_gpu_pages(){return Ok(true);}
+        let instances=snapshot.presentations.iter().flat_map(|(_,part)|part.depth_instances());
+        let requests=if let Some(full)=snapshot.atlas.as_ref(){
+            requests_for(instances,full.sprites.iter(),full.width,full.height)
+        }else{
+            let delta=snapshot.atlas_delta.iter().flat_map(|d|d.sprites.iter().map(|(n,s)|(n,s)));
+            requests_for(instances,atlas.sprites.iter().chain(delta),atlas.width,atlas.height)
+        };
+        self.loader.prepare(&requests)
+    }
+
+    fn scene_requests(scene:&Scene)->Result<Vec<DepthRequest>,String>{
+        if scene.depth_kind.len()!=scene.instances.len() || scene.meta.len()!=scene.instances.len()
+            || scene.floor_pass.len()!=scene.instances.len(){
+            return Err("misaligned sprite depth metadata".into());
+        }
+        Ok(requests_for(scene.instances.iter().zip(scene.depth_kind.iter().copied()),
+            scene.atlas.sprites.iter(),scene.atlas.width,scene.atlas.height))
+    }
+    /// Align depth texels with the color atlas. Reuse existing rectangles and
+    /// GPU bands across streaming changes; repacks re-upload relocated sprites.
+    pub fn sync(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color: &wgpu::Texture,
+        scene: &Scene,
+    ) -> Result<(), String> {
+        if let Some(pages)=self.gpu_pages.as_mut(){
+            let names=Self::scene_sprite_depths(scene)?;
+            let requests=Self::page_requests(pages,&names)?;
+            pages.wait(device,queue,&requests)?;
+        }else{self.loader.wait(&Self::scene_requests(scene)?)?;}
+        self.sync_prepared(device,queue,color,scene)
+    }
+
+    /// Publish only fully prepared scene/color data. This path performs no
+    /// disk reads, decoding or blocking on the CPU worker.
+    pub fn sync_prepared(
+        &mut self,
+        device:&wgpu::Device,
+        queue:&wgpu::Queue,
+        color:&wgpu::Texture,
+        scene:&Scene,
+    )->Result<(),String>{
+        if scene.depth_kind.len() != scene.instances.len()
+            || scene.meta.len() != scene.instances.len()
+            || scene.floor_pass.len()!=scene.instances.len()
+        {
+            return Err("misaligned sprite depth metadata".into());
+        }
+        if self.uses_gpu_pages(){return self.sync_page_scene(device,queue,scene);}
+        self.loader.poll()?;
+        let atlas = &scene.atlas;
+        let fbo_info=if self.fbo_enabled{Some(scene.fbo_render_info_cached(&self.static_flags,&mut self.render_info_cache)?)}else{None};
+        let extent = color.size();
+        if extent.width!=atlas.width || extent.height!=atlas.height || extent.depth_or_array_layers!=atlas.layers{
+            return Err("color atlas not staged to scene extent".into());
+        }
+        let recreate_maps=self.maps.as_ref().is_none_or(|t| t.size() != extent);
+        let preserve_maps=self.maps.as_ref().is_some_and(|t|{
+            let s=t.size();
+            s.width<=extent.width && s.height<=extent.height && s.depth_or_array_layers<=extent.depth_or_array_layers
+        });
+        let key = |i: &zomboid_scene::scene::Instance| {
+            (
+                i.layer.round() as u32,
+                (i.uv[0] * atlas.width as f32).round() as u32,
+                (i.uv[1] * atlas.height as f32).round() as u32,
+            )
+        };
+        let mut kinds = HashMap::new();
+        for (i, k) in scene.instances.iter().zip(&scene.depth_kind) {
+            kinds.entry(key(i)).or_insert(*k);
+        }
+        let mut names: Vec<_> = atlas
+            .sprites
+            .iter()
+            .filter(|(_, s)| kinds.contains_key(&sprite_key(s)))
+            .collect();
+        names.sort_by_key(|(name, _)| name.as_str());
+        let mut map_available = HashMap::new();
+        let mut uploads = Vec::new();
+        let mut known_next=Vec::new();
+        let mut missing = 0usize;
+        let mut resident_requests=Vec::new();
+        for (name, sprite) in names {
+            let k = sprite_key(sprite);
+            let kind = kinds[&k];
+            if let Some(p)=preset(kind){resident_requests.push(DepthRequest::new(name,*sprite,p));}
+            let has = if let Some((old, old_kind, has)) = self
+                .known
+                .get(name)
+                .filter(|(old, old_kind, _)| preserve_maps && old == sprite && *old_kind == kind)
+            {
+                let _ = (old, old_kind);
+                *has
+            } else {
+                let data = if let Some(p) = preset(kind) {
+                    self.loader.get(&DepthRequest::new(name,*sprite,p))?
+                } else {
+                    None
+                };
+                let has = data.is_some();
+                if let Some(bytes) = data {
+                    let width = sprite.w as u32;
+                    let height = sprite.h as u32;
+                    if bytes.len() != width as usize * height as usize {
+                        return Err(format!("invalid depth map size {name}"));
+                    }
+                    uploads.push((*sprite,bytes));
+                }
+                known_next.push((name.clone(),(*sprite,kind,has)));
+                has
+            };
+            if !has {
+                missing += 1;
+            }
+            map_available.insert(k, has);
+        }
+        // Every map lookup above succeeded before touching the previous
+        // published texture/bands. A worker delay cannot publish partial data.
+        if recreate_maps {
+            let tex=device.create_texture(&wgpu::TextureDescriptor{
+                label:Some("aligned R8 tile depth maps"),size:extent,mip_level_count:1,sample_count:1,
+                dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::R8Unorm,
+                usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::COPY_SRC,
+                view_formats:&[],
+            });
+            if preserve_maps{
+                if let Some(old)=self.maps.as_ref(){
+                    let mut enc=device.create_command_encoder(&Default::default());
+                    enc.copy_texture_to_texture(old.as_image_copy(),tex.as_image_copy(),old.size());
+                    queue.submit([enc.finish()]);
+                }
+            }
+            self.maps=Some(tex);
+        }
+        let maps=self.maps.as_ref().ok_or("missing depth atlas")?;
+        upload_rects(device,queue,maps,1,uploads.iter().map(|(s,bytes)|TextureRect{
+            layer:s.layer,x:s.ax,y:s.ay,width:s.w as u32,height:s.h as u32,bytes:bytes.as_ref()
+        }))?;
+        self.known.retain(|name,(sprite,_,_)|preserve_maps && atlas.sprites.get(name)==Some(sprite));
+        self.known.extend(known_next);
+        self.loader.retain_resident(&resident_requests);
+        if recreate_maps || self.bound_color.as_ref()!=Some(color) || self.bind.is_none(){
+        // Render bundles retain the exact old atlas bind group. Never replay
+        // it after growth/repack replaced either texture.
+        for band in self.bands.values_mut(){band.commands.clear();}
+        self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("world depth atlas"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&array_view(color)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&array_view(maps)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&array_view(&self.parent_maps))},
+                wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(&self.sampler)},
+            ],
+        }));
+        self.bound_color=Some(color.clone());
+        }
+        if let Some(info)=fbo_info{
+            let changed=uploads.iter().map(|(s,_)|sprite_key(s)).collect();
+            let fbo=self.fbo.get_or_insert_with(||FboCache::new(device,self.format,&self.layout));
+            fbo.set_high_res(self.fbo_high_res);
+            let tiles=scene.instances.iter().zip(&scene.meta).zip(&scene.depth_kind).zip(info).map(|(((v,m),kind),info)|{
+                let mode=match kind{
+                    SpriteDepthKind::Tree=>2,
+                    SpriteDepthKind::WorldItem=>3,
+                    _ if map_available.get(&key(v)).copied().unwrap_or(false)=>0,
+                    _=>1,
+                };
+                FboInput{tile:Tile{rect:v.rect,uv:v.uv,layer:v.layer,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode},
+                    info,page:None,parent:None,seams:Vec::new()}
+            });
+            fbo.sync(device,queue,tiles,&changed,(atlas.width,atlas.height),!preserve_maps);
+            // FBO path owns its source buffers. Direct diagnostic path is
+            // rebuilt only when explicitly selected and synchronized again.
+            for (_,mut band) in std::mem::take(&mut self.bands){
+                band.commands.clear();
+                self.buffer_pool.release(band.buf,band.capacity);
+            }
+            return Ok(());
+        }
+        let mut next = BTreeMap::new();
+        let mut scratch = Vec::new();
+        // Scene is already in (z,y,x) order. Within each z, loop floor phase
+        // first, then its y bands exactly as painter_order + partition_bands,
+        // without allocating the two full ordered-index arrays.
+        let mut start=0;
+        while start<scene.meta.len(){
+          let z=scene.meta[start].2;
+          let end=start+scene.meta[start..].partition_point(|m|m.2==z);
+          for phase in 0..=1u8{
+           let mut band_start=start;
+           while band_start<end{
+            let y_band=scene.meta[band_start].1.div_euclid(8);
+            let band_end=band_start+scene.meta[band_start..end].partition_point(|m|m.1.div_euclid(8)==y_band);
+            scratch.clear();
+            for i in band_start..band_end {
+                if u8::from(!scene.floor_pass[i])!=phase{continue;}
+                let v = scene.instances[i];
+                let (x, y, z, _) = scene.meta[i];
+                let mode = match scene.depth_kind[i] {
+                    SpriteDepthKind::Tree => 2,
+                    SpriteDepthKind::WorldItem => 3,
+                    _ if map_available.get(&key(&v)).copied().unwrap_or(false) => 0,
+                    _ => 1,
+                };
+                scratch.push(Tile {
+                    rect: v.rect,
+                    uv: v.uv,
+                    layer: v.layer,
+                    square: [x as f32, y as f32, z as f32],
+                    mode,
+                });
+            }
+            band_start=band_end;
+            if scratch.is_empty(){continue;}
+            let bytes = bytemuck::cast_slice(&scratch);
+            let k = (z,phase,y_band);
+            let mut band=self.bands.remove(&k).unwrap_or_else(||{
+                let (buf,capacity)=self.buffer_pool.acquire(device,bytes.len());
+                Band{buf,data:Vec::new(),capacity,count:0,bounds:Bounds::empty(),runs:Vec::new(),commands:BandCommands::default()}
+            });
+            if bytes.len()>band.capacity{
+                band.commands.clear();
+                let (buf,capacity)=self.buffer_pool.acquire(device,bytes.len());
+                let old=std::mem::replace(&mut band.buf,buf);
+                self.buffer_pool.release(old,band.capacity);
+                band.capacity=capacity;
+                band.data.clear();
+            }
+            if band.data!=bytes{
+                queue.write_buffer(&band.buf,0,bytes);
+                band.data.clear();band.data.extend_from_slice(bytes);
+                if band.count!=scratch.len() as u32{band.commands.clear();}
+                band.count=scratch.len() as u32;
+                band.bounds=bounds_for(&scratch);
+                band.runs.clear();
+                for (i,tiles) in scratch.chunks(128).enumerate(){
+                    let start=(i*128) as u32;
+                    band.runs.push((start..start+tiles.len() as u32,bounds_for(tiles)));
+                }
+            }
+            next.insert(k, band);
+           }
+          }
+          start=end;
+        }
+        // As in the original FBO size store, retire resources instead of
+        // allocating new ones every time the residency window changes.
+        for (_,mut band) in std::mem::take(&mut self.bands){
+            band.commands.clear();
+            self.buffer_pool.release(band.buf,band.capacity);
+        }
+        self.bands = next;
+        log::debug!(
+            "shared tile depth: {} new map rectangles, {} constant-depth sprites",
+            uploads.len(),
+            missing
+        );
+        Ok(())
+    }
+
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        size: (u32, u32),
+        cam: Camera,
+        center: [f32; 2],
+        max_z: i32,
+        clear: [f64; 3],
+    ) -> Result<&wgpu::TextureView, String> {
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shared world/model depth"),
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.target = Some(Target {
+                size,
+                view: tex.create_view(&Default::default()),
+                _texture: tex,
+            });
+        }
+        let target = &self
+            .target
+            .as_ref()
+            .ok_or("missing world depth target")?
+            .view;
+        let u = Uniform {
+            center: cam.center,
+            scale: [
+                2.0 * cam.zoom / size.0 as f32,
+                2.0 * cam.zoom / size.1 as f32,
+            ],
+            light: [cam.ambient, 0., 0., 0.],
+            origin: [(center[0] / 8.).floor(), (center[1] / 8.).floor()],
+            pad: [if cam.zoom>=4.0{1.0}else{0.0},0.0],
+        };
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        let viewport=Bounds::viewport(cam,size);
+        if self.fbo_enabled{
+            let fbo=self.fbo.as_mut().ok_or("chunk FBO not synchronized")?;
+            let bindings=SourceBindings{atlas:self.bind.as_ref(),pages:&self.page_binds};
+            fbo.draw(device,enc,&bindings,color,target,viewport,cam.zoom,max_z,clear)?;
+            return Ok(target);
+        }
+        let bind=self.bind.as_ref().ok_or("missing world depth bindings")?;
+        // Cache only the exact visible contiguous instance ranges. Invisible
+        // bands are never replayed. Record at most a few bundles per frame.
+        let mut cached_plan=Vec::new();
+        if self.bundle_cache_enabled{
+            let mut budget=BUNDLE_BUILD_BUDGET;
+            for (&key,band) in &mut self.bands{
+                if key.0>max_z{break;}
+                if !band.bounds.visible(viewport){continue;}
+                let runs=visible_runs(&band.runs,viewport);
+                if runs.is_empty(){continue;}
+                band.commands.prepare(device,self.format,&self.pipeline,bind,&band.buf,&runs,&mut budget);
+                cached_plan.push((key,runs));
+            }
+        }
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("world depth tiles"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: clear[0],
+                            g: clear[1],
+                            b: clear[2],
+                            a: 1.,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: target,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if self.bundle_cache_enabled{
+                // Consecutive bundles can be executed together; direct
+                // fallback spans remain in their original painter positions.
+                // execute_bundles resets render state, so restore pipeline
+                // and binding before each following direct span.
+                let mut i=0;
+                let mut cached=0;
+                let mut direct=0;
+                let bundle_at=|index:usize|{
+                    let (key,ranges)=&cached_plan[index];
+                    self.bands[key].commands.get(ranges)
+                };
+                while i<cached_plan.len(){
+                    if bundle_at(i).is_some(){
+                        let start=i;
+                        while i<cached_plan.len() && bundle_at(i).is_some(){i+=1;}
+                        pass.execute_bundles((start..i).filter_map(bundle_at));
+                        cached+=i-start;
+                    }else{
+                        pass.set_pipeline(&self.pipeline);
+                        pass.set_bind_group(0,bind,&[]);
+                        while i<cached_plan.len() && bundle_at(i).is_none(){
+                            let (key,ranges)=&cached_plan[i];
+                            pass.set_vertex_buffer(0,self.bands[key].buf.slice(..));
+                            for range in ranges{pass.draw(0..4,range.clone());}
+                            i+=1;
+                            direct+=1;
+                        }
+                    }
+                }
+                log::trace!("world depth bundles: {cached} cached bands, {direct} direct");
+            }else{
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                for (&(z, _, _), b) in &self.bands {
+                    if z > max_z {break;}
+                    if !b.bounds.visible(viewport){continue;}
+                    let runs=visible_runs(&b.runs,viewport);
+                    if runs.is_empty(){continue;}
+                    pass.set_vertex_buffer(0, b.buf.slice(..));
+                    for range in runs{pass.draw(0..4,range);}
+                }
+            }
+        }
+        Ok(target)
+    }
+
+    /// Original separate world item / translucent floor and non-floor pass
+    /// after the model renderer. The character pass must STORE shared depth.
+    pub fn draw_translucent(&mut self,enc:&mut wgpu::CommandEncoder,color:&wgpu::TextureView)->Result<(),String>{
+        if !self.fbo_enabled{return Ok(());}
+        let fbo=self.fbo.as_ref().ok_or("chunk FBO not synchronized")?;
+        let depth=&self.target.as_ref().ok_or("missing world depth target")?.view;
+        let bindings=SourceBindings{atlas:self.bind.as_ref(),pages:&self.page_binds};
+        fbo.draw_translucent(enc,&bindings,color,depth)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn depth_usage_index_tracks_exact_earliest_painter_order_and_removal(){
+        let use_at=|x,y,z,ordinal,kind|FboDepthUsage{placement:(0,10,20),
+            identity:FboSpriteIdentity{square:(x,y,z),ordinal},kind};
+        let a=use_at(-20,8,0,0,SpriteDepthKind::Floor);
+        let b=use_at(8,0,0,2,SpriteDepthKind::WallW);
+        let c=use_at(0,0,1,0,SpriteDepthKind::Default);
+        let mut index=DepthUsageIndex::default();
+        index.add(&[a,c,b]);
+        assert_eq!(*index.0[&a.placement].first_key_value().unwrap().1,SpriteDepthKind::WallW);
+        index.remove(&[b]);
+        assert_eq!(*index.0[&a.placement].first_key_value().unwrap().1,SpriteDepthKind::Floor);
+        index.remove(&[a]);
+        assert_eq!(*index.0[&a.placement].first_key_value().unwrap().1,SpriteDepthKind::Default);
+        index.remove(&[c]);
+        assert!(index.0.is_empty());
+    }
+    #[test]
+    fn packed_parent_slots_retain_identity_and_recycle_generations(){
+        let names=vec!["a".to_owned(),"b".to_owned()];
+        let (first,generation,added)=parent_slot_plan(&HashMap::new(),&names,0,64).unwrap();
+        assert_eq!(added,names);
+        let (second,generation2,added)=parent_slot_plan(&first,&["b".into(),"c".into()],generation,64).unwrap();
+        assert_eq!(second["b"],first["b"]);
+        assert_eq!(second["c"].0,first["a"].0);
+        assert!(second["c"].1>first["a"].1);
+        assert!(generation2>generation);
+        assert_eq!(added,vec!["c".to_owned()]);
+        assert_eq!(parent_slot_origin(31),(0,896,768));
+        assert_eq!(parent_slot_origin(32),(1,0,0));
+        let s=Sprite{layer:0,ax:0,ay:0,w:10,h:20,off_x:5,off_y:10,orig_w:128,orig_h:256};
+        assert_eq!(parent_uv(&s,33),[133./1024.,10./1024.,143./1024.,30./1024.]);
+    }
+    #[test]
+    fn depth_is_continuous_across_chunks_and_levels() {
+        let c = [8303.5, 11689.5];
+        let a = square_depth(c, [8303.875, 11689.5, 0.]);
+        let b = square_depth(c, [8304.125, 11689.5, 0.]);
+        assert!(a > b && (a - b - 0.25 * 0.023093667 / 16.).abs() < 1e-6);
+        let p = [8303., 11689., 1.];
+        let far = square_depth(c, p);
+        let front = square_depth(c, [p[0] + 1., p[1] + 1., p[2] + 1.]);
+        assert!((far - front - 0.0057734168).abs() < 1e-6);
+        assert!((0.0..1.0).contains(&far));
+    }
+
+    #[test]
+    fn culling_respects_sprite_overhang_and_keeps_ordered_runs(){
+        let view=Bounds::viewport(Camera{center:[100.,200.],zoom:2.,max_level:0,ambient:1.},(100,100));
+        let mut tall=Bounds::empty();
+        // A tall sprite anchored below the viewport still extends into it.
+        tall.add([96.,180.,12.,200.]);
+        assert!(tall.visible(view));
+        let mut outside=Bounds::empty();
+        outside.add([150.,200.,10.,10.]);
+        assert!(!outside.visible(view));
+        let mut flipped=Bounds::empty();
+        flipped.add([150.,200.,-60.,10.]);
+        assert!(flipped.visible(view));
+        let mut uncertain=Bounds::empty();
+        uncertain.add([f32::NAN,0.,1.,1.]);
+        assert!(uncertain.visible(view));
+        let ranges=visible_runs(&[(0..128,tall),(128..256,flipped),(256..384,outside),(384..400,tall)],view);
+        assert_eq!(ranges,vec![0..256,384..400]);
+    }
+
+    #[test]
+    fn depth_requests_cover_each_kind_without_duplicating_placement(){
+        let s=Sprite{layer:0,ax:8,ay:16,w:2,h:2,off_x:0,off_y:0,orig_w:128,orig_h:256};
+        let i=Instance{rect:[0.,0.,2.,2.],uv:[0.125,0.25,0.15625,0.28125],layer:0.};
+        let name="fixture_0".to_owned();
+        let requests=requests_for([(&i,SpriteDepthKind::Floor),(&i,SpriteDepthKind::Floor),
+            (&i,SpriteDepthKind::WallW),(&i,SpriteDepthKind::Tree)].into_iter(),
+            std::iter::once((&name,&s)),64,64);
+        assert_eq!(requests.len(),2);
+    }
+}

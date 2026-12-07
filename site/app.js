@@ -34,14 +34,14 @@ async function progress() {
   const n = p.numbers;
   const e = p.engine;
   const stats = [
-    [`${e.methodPercent}%`, `of the game's Java methods ported directly from the decompiled code (${fmt(e.methodsCited)} of ${fmt(e.methods)}, in ${fmt(e.classesTouched)} of ${fmt(e.classes)} classes)`],
-    [fmt(e.oracleCases.length), "oracle cases where the port's output is byte-identical to the original game's own code"],
-    [`${fmt(n.luaOk)} / ${fmt(n.luaAll)}`, "Lua files run without error under placeholder APIs"],
-    [`${n.logKindsMatched} / ${n.goldenLogLines}`, "selected real-client log lines reproduced, sorted"],
-    [fmt(n.zones), "Muldraugh map zones checked against the real Lua"],
-    [`${n.frameDiff1} → ${n.frameDiffBeforeMask}`, "mean frame difference from the game out of 255: now → before the visibility mask"],
-    [fmt(n.tilesUsed - n.tilesMissing) + " / " + fmt(n.tilesUsed), "tile names found in texture packs"],
-    [fmt(n.testsPassed), "tests pass in the four core crates; launcher excluded"],
+    [`${p.methodology.auditPercent}%`, `independent functional audit: ${p.methodology.auditedPoints} of ${p.methodology.possiblePoints} points across 50 areas (subjective, differently weighted from this panel)`],
+    [`${e.methodPercent}%`, `historical Java-method names cited by Rust documentation (${fmt(e.methodsCited)} of ${fmt(e.methods)}); citations are NOT validated method implementations`],
+    [fmt(e.oracleCases.length), "registered engine golden-hash case names, not all revalidated at this revision"],
+    [`${fmt(n.luaOk)} / ${fmt(n.luaAll)}`, `Lua scripts executed under bounded APIs in the ${n.historicalDate} baseline, not rechecked here`],
+    [`${n.logKindsMatched} / ${n.goldenLogLines}`, `selected real-client log cases from the ${n.historicalDate} baseline`],
+    [fmt(n.zones), `Muldraugh map zones from the ${n.historicalDate} baseline`],
+    [`${n.frameDiff1} → ${n.frameDiffBeforeMask}`, `historical frame difference out of 255, compared with pre-visibility-mask; NOT measured on current renderer`],
+    [`${fmt(n.currentSelectedEngineTestsPassed)} + ${fmt(n.currentSelectedClientTestsPassed)}`, "latest recorded selected engine and client unit tests; not re-run for this documentation update"],
   ];
   $("#stats").append(...stats.map(([b, s]) => el("div", { class: "stat" }, el("b", {}, b), el("span", {}, s))));
 }

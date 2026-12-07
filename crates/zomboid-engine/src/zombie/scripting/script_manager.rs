@@ -55,6 +55,9 @@ pub struct ScriptModule {
 
 #[derive(Clone, Debug, Default)]
 pub struct ScriptManager {
+    /// Installed vanilla asset root used for lazy live item visuals.
+    /// Synthetic script fixtures have no asset root.
+    pub game_root: Option<std::path::PathBuf>,
     /// zombie.scripting.ScriptManager.moduleList
     pub module_list: Vec<ScriptModule>,
     /// Files in load order, relative lower-case paths.
@@ -228,6 +231,7 @@ impl ScriptManager {
         });
         game_files.dedup_by(|a, b| a.0 == b.0);
         let mut m = ScriptManager {
+            game_root: Some(root.to_path_buf()),
             translator: Translator::start(root, "EN").map_err(|e| e.to_string())?,
             ..ScriptManager::default()
         };

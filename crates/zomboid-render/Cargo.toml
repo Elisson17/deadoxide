@@ -1,0 +1,14 @@
+[package]
+name = "zomboid-render"
+version = "0.1.0"
+edition = "2021"
+description = "wgpu 2D isometric + 3D skinned character/zombie renderer for zomboid-rs."
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
+wgpu = "30"
+zomboid-engine = { path = "../zomboid-engine" }
+zomboid-game = { path = "../zomboid-game" }
+zomboid-scene = { path = "../zomboid-scene" }

@@ -9,6 +9,7 @@ use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, Lua
 use zomboid_engine::se::krka::kahlua::vm::object::Object;
 use zomboid_engine::zombie::inventory::inventory_item::ItemType;
 use zomboid_engine::zombie::inventory::runtime::item::Kind;
+use zomboid_engine::zombie::inventory::runtime::visual::Visual;
 use zomboid_engine::zombie::inventory::runtime::{
     ContainerId, ItemId, LiveItem, Pred, Scripts, World,
 };
@@ -59,6 +60,65 @@ fn orig_name(raw: &[u8], from: usize, to: usize) -> Option<String> {
 /// InventoryProbe.int32
 fn int32(r: &[u8], p: usize) -> usize {
     u32::from_be_bytes([r[p], r[p + 1], r[p + 2], r[p + 3]]) as usize
+}
+
+/// InventoryProbe.int32 as a signed int
+fn int32s(r: &[u8], p: usize) -> i64 {
+    i64::from(i32::from_be_bytes([r[p], r[p + 1], r[p + 2], r[p + 3]]))
+}
+
+/// InventoryProbe.containerEnd: the end of the ItemContainer.save that starts at `pos` (its bytes must lie inside
+/// `[pos, end)`), or `None` when the bytes are not one.
+fn container_end(r: &[u8], pos: usize, end: usize) -> Option<usize> {
+    if pos + 2 > end {
+        return None;
+    }
+    let len = (usize::from(r[pos]) << 8) | usize::from(r[pos + 1]);
+    if pos + 2 + len + 1 + 2 > end {
+        return None;
+    }
+    let mut pos = pos + 2 + len + 1;
+    let groups = (usize::from(r[pos]) << 8) | usize::from(r[pos + 1]);
+    pos += 2;
+    for _ in 0..groups {
+        if pos + 8 > end {
+            return None;
+        }
+        let (identical, blen) = (int32s(r, pos), int32s(r, pos + 4));
+        if identical < 1 || blen < 0 {
+            return None;
+        }
+        let next = pos as i64
+            + 8
+            + blen
+            + if identical > 1 {
+                (identical - 1) * 4
+            } else {
+                0
+            };
+        if next > end as i64 {
+            return None;
+        }
+        pos = next as usize;
+    }
+    (pos + 5 <= end).then_some(pos + 5)
+}
+
+/// InventoryProbe.findContainer: where the container of a bag starts in its block `[from, to)`: the place a container
+/// of the bag's type fills the rest of the block exactly (a bag's save ends with two ints and its container).
+fn find_container(r: &[u8], from: usize, to: usize, type_name: &str) -> Option<usize> {
+    let t = type_name.as_bytes();
+    let mut s = from + 8;
+    while s + 2 + t.len() <= to {
+        if ((usize::from(r[s]) << 8) | usize::from(r[s + 1])) == t.len()
+            && r[s + 2..s + 2 + t.len()] == *t
+            && container_end(r, s, to) == Some(to)
+        {
+            return Some(s);
+        }
+        s += 1;
+    }
+    None
 }
 
 /// InventoryProbe.bits
@@ -117,7 +177,7 @@ fn fields_text(it: &LiveItem) -> String {
         ),
     );
     put("itemCapacity", f(it.item_capacity));
-    put("keyId", it.key_id.to_string());
+    put("keyId", it.get_key_id().to_string());
     put("remoteControlId", it.remote_control_id.to_string());
     put("remoteRange", it.remote_range.to_string());
     put("colorRed", f(it.color_red));
@@ -218,6 +278,49 @@ fn fields_text(it: &LiveItem) -> String {
         }
         _ => {}
     }
+    if let Some(v)=it.visual() {
+        let _=write!(b," V={}",visual_text(&Visual::from_loaded(v)));
+    } else if it.visual.is_some() || matches!(it.kind, Kind::Bag{..}|Kind::KeyRing{..}) {
+        let _ = write!(
+            b,
+            " V={}",
+            it.visual.as_ref().map_or("null".into(), visual_text)
+        );
+    }
+    b
+}
+
+/// InventoryProbe.visualText
+fn visual_text(v: &Visual) -> String {
+    let mut b = format!(
+        "{{fullType={} alternateModelName={} clothingItemName={} hue={} tint={} base={} choice={} decal={}",
+        v.full_type,
+        v.alternate_model_name,
+        v.clothing_item_name,
+        f(v.hue),
+        v.tint.map_or("null".into(), |t| format!(
+            "{},{},{},{}",
+            hx(t.r),
+            hx(t.g),
+            hx(t.b),
+            hx(t.a)
+        )),
+        v.base_texture,
+        v.texture_choice,
+        opt_str(&v.decal)
+    );
+    for (n, a) in [
+        ("blood", &v.blood),
+        ("dirt", &v.dirt),
+        ("holes", &v.holes),
+        ("basicPatches", &v.basic_patches),
+        ("denimPatches", &v.denim_patches),
+        ("leatherPatches", &v.leather_patches),
+    ] {
+        let bytes: Option<Vec<u8>> = a.map(|a| a.iter().map(|&x| x as u8).collect());
+        let _ = write!(b, " {n}={}", bytes.map_or("null".into(), |x| hexs(&x)));
+    }
+    b.push('}');
     b
 }
 
@@ -242,7 +345,7 @@ fn equipped_multiplier(root: &Path) -> Result<f64, String> {
 pub fn inventory(root: &Path, cases: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let manager = ScriptManager::load(root)?;
-    let scripts = Scripts::new(&manager);
+    let scripts = Scripts::new_with_clothing(&manager, root)?;
     let multiplier = equipped_multiplier(root)?;
     let mut out = String::new();
     let mut sc: Option<Scenario> = None;
@@ -373,6 +476,79 @@ impl<'a> Scenario<'a> {
         }
     }
 
+    /// InventoryProbe.restoreName: the name a block held goes back into the item's modData `customName`.
+    fn restore_name(&mut self, id: ItemId, name: &Option<String>) {
+        if let Some(name) = name {
+            self.world.mod_data(id).rawset(
+                LuaValue::String("customName".into()),
+                LuaValue::String(name.clone()),
+            );
+        }
+    }
+
+    /// InventoryProbe.restoreContainer: the groups of CompressIdenticalItems in the ItemContainer.save at `pos`: the name
+    /// each block holds goes back to the items it made, and into the container of a bag block.
+    fn restore_container(&mut self, raw: &[u8], pos: usize, items: &[ItemId]) {
+        let mut pos = pos + 2 + ((usize::from(raw[pos]) << 8) | usize::from(raw[pos + 1])) + 1;
+        let groups = (usize::from(raw[pos]) << 8) | usize::from(raw[pos + 1]);
+        pos += 2;
+        let mut k = 0;
+        for _ in 0..groups {
+            let (identical, len) = (int32(raw, pos), int32(raw, pos + 4));
+            if k + identical <= items.len() {
+                self.restore_block(raw, pos + 8, pos + 8 + len, &items[k..k + identical]);
+            }
+            k += identical;
+            pos += 8
+                + len
+                + if identical > 1 {
+                    (identical - 1) * 4
+                } else {
+                    0
+                };
+        }
+    }
+
+    /// InventoryProbe.restoreBlock: one item block `[from, to)` and the items loaded from it: the name its own table
+    /// held (not that of an item inside it).
+    fn restore_block(&mut self, raw: &[u8], from: usize, to: usize, copies: &[ItemId]) {
+        let (mut own_end, mut inner) = (to, None);
+        if let Kind::Bag{container:Some(c),..} = &self.world.items[copies[0]].kind {
+            let type_name = self.world.containers[*c].type_name.clone();
+            inner = find_container(raw, from, to, &type_name);
+            if let Some(i) = inner {
+                own_end = i - 8;
+            }
+        }
+        let name = orig_name(raw, from, own_end);
+        for &c in copies {
+            self.restore_name(c, &name);
+        }
+        if let Some(i) = inner {
+            for &c in copies {
+                if let Kind::Bag{container:Some(inner),..} = &self.world.items[c].kind {
+                    let items = self.world.containers[*inner].items.clone();
+                    self.restore_container(raw, i, &items);
+                }
+            }
+        }
+    }
+
+    /// InventoryProbe.skipDeep (the part the port can know: an animal corpse, in a bag too).
+    fn corpse_deep(&self, id: ItemId) -> bool {
+        let it = &self.world.items[id];
+        if it.full_type == "Base.CorpseAnimal" {
+            return true;
+        }
+        match &it.kind {
+            Kind::Bag{container:Some(c),..} => self.world.containers[*c]
+                .items
+                .iter()
+                .any(|&i| self.corpse_deep(i)),
+            _ => false,
+        }
+    }
+
     /// InventoryProbe.name(ItemContainer)
     fn name(&self, c: Option<ContainerId>) -> &str {
         match c {
@@ -475,7 +651,135 @@ impl<'a> Scenario<'a> {
             Kind::Literature(l) => {
                 let _ = write!(b, " pages={}", l.number_of_pages);
             }
-            Kind::Combo => {}
+            Kind::Bag{container:Some(c),weight_reduction,..} => {
+                let ct = &w.containers[*c];
+                let _ = write!(
+                    b,
+                    " cap={} ecap={} wr={} ccap={}/{} cid={} ctype={} n={} cw={} maxsize={}",
+                    w.bag_capacity(id),
+                    w.bag_effective_capacity(id),
+                    weight_reduction,
+                    w.container_capacity(*c),
+                    ct.capacity,
+                    ct.id,
+                    ct.type_name,
+                    ct.items.len(),
+                    f(w.container_contents_weight(*c)),
+                    f(w.bag_max_item_size(id))
+                );
+            }
+            Kind::Clothing(c) => {
+                let _=write!(b," sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches=0",
+                    c.sprite_name.as_deref().unwrap_or("null"),f(c.dirtiness),f(c.blood_level),f(c.wetness),f(c.insulation),f(c.wind_resistance),f(c.water_resistance),f(c.bite_defense),f(c.scratch_defense),f(c.bullet_defense));
+            }
+            Kind::GeneralClothing(c) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len)
+                );
+            }
+            Kind::Map(mp) => {
+                let _ = write!(
+                    b,
+                    " mapId={} syms={}",
+                    mp.map_id.as_deref().unwrap_or("null"),
+                    mp.symbols.symbols.len()
+                );
+            }
+            Kind::RuntimeKeyRing => {}
+            Kind::Moveable(mv) => {
+                let _ = write!(
+                    b,
+                    " ws={} light={}",
+                    mv.world_sprite,
+                    if mv.is_light { 1 } else { 0 }
+                );
+            }
+            Kind::Radio(mv, dd) => {
+                let _ = write!(
+                    b,
+                    " ws={} ch={} on={}",
+                    mv.world_sprite,
+                    dd.channel,
+                    if dd.is_turned_on { 1 } else { 0 }
+                );
+            }
+            Kind::AlarmClockClothing(c, ac) => {
+                let _ = write!(
+                    b,
+                    " sprite={} dirty={} blood={} wet={} ins={} wind={} water={} bite={} scratch={} bullet={} patches={} alarm={}:{} set={} digital={} sound={} rad={}",
+                    c.sprite_name.as_deref().unwrap_or("null"),
+                    f(c.dirtyness),
+                    f(c.blood_level),
+                    f(c.wetness),
+                    f(c.insulation),
+                    f(c.windresistance),
+                    f(c.water_resistance),
+                    f(c.bite_defense),
+                    f(c.scratch_defense),
+                    f(c.bullet_defense),
+                    c.patches.as_ref().map_or(0, Vec::len),
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
+                );
+            }
+            Kind::HandWeapon(_) | Kind::WindowTool => {
+                let hw=it.hand_weapon_data(w.scripts.item(it.script)).expect("weapon class");
+                let _ = write!(
+                    b,
+                    " range={} minDmg={} maxDmg={} clipSize={} blood={} clip={} chamber={} jam={} sprite={} sight={}/{} fireMode={}",
+                    f(hw.max_range),
+                    f(hw.min_damage),
+                    f(hw.max_damage),
+                    hw.clip_size,
+                    f(hw.blood_level),
+                    i32::from(hw.contains_clip),
+                    i32::from(hw.round_chambered),
+                    i32::from(hw.is_jammed),
+                    hw.weapon_sprite(it.model_index).unwrap_or("null"),
+                    f(hw.min_sight_range),
+                    f(hw.max_sight_range),
+                    hw.fire_mode.as_deref().unwrap_or("null"),
+                );
+            }
+            Kind::Key{key_id,number_of_key,padlock,digital_padlock} => {
+                let _ = write!(
+                    b,
+                    " keyId={} numKey={} padlock={} digital={}",
+                    key_id,
+                    number_of_key,
+                    i32::from(*padlock),
+                    i32::from(*digital_padlock)
+                );
+            }
+            Kind::AlarmClock(ac) => {
+                let _ = write!(
+                    b,
+                    " alarm={}:{} set={} digital={} sound={} rad={}",
+                    ac.alarm_hour,
+                    ac.alarm_minutes,
+                    i32::from(ac.alarm_set),
+                    i32::from(ac.is_digital),
+                    ac.alarm_sound.as_deref().unwrap_or("null"),
+                    ac.sound_radius
+                );
+            }
+            Kind::Combo | Kind::WeaponPart(_) | Kind::KeyRing{..} | Kind::Bag{container:None,..} | Kind::BrokenGlass(_) => {}
         }
         b
     }
@@ -499,9 +803,9 @@ impl<'a> Scenario<'a> {
                 let i = item_arg()?;
                 w.containers[c].items.contains(&i).to_string()
             }
-            "has" => w.contains_type(c, arg()?, false).to_string(),
-            "hasr" => w.contains_type(c, arg()?, false).to_string(),
-            "hasnb" => w.contains_type(c, arg()?, true).to_string(),
+            "has" => w.contains_type(c, arg()?, false, false).to_string(),
+            "hasr" => w.contains_type(c, arg()?, true, false).to_string(),
+            "hasnb" => w.contains_type(c, arg()?, false, true).to_string(),
             "count" => w.get_count(c, &Pred::Type(arg()?.to_string())).to_string(),
             "alltype" => {
                 let l = w.get_all(c, &Pred::Type(arg()?.to_string()));
@@ -538,7 +842,7 @@ impl<'a> Scenario<'a> {
                 self.refer(i)
             }
             "find" => {
-                let i = w.find_item(c, arg()?, false);
+                let i = w.find_item(c, arg()?, false, false);
                 self.refer(i)
             }
             "numberof" => w.number_of_item(c, arg()?, false).to_string(),
@@ -635,6 +939,19 @@ impl<'a> Scenario<'a> {
             }
             "off" => w.items[id].off_age = int(v)?,
             "offmax" => w.items[id].off_age_max = int(v)?,
+            "wr" => {
+                let Kind::Bag{weight_reduction,..} = &mut w.items[id].kind else {
+                    return Err("ClassCastException: not an InventoryContainer".to_string());
+                };
+                *weight_reduction = int(v)?.clamp(0, 100);
+            }
+            "cap" => {
+                let Kind::Bag{container:Some(c),..} = &w.items[id].kind else {
+                    return Err("ClassCastException: not an InventoryContainer".to_string());
+                };
+                let c = *c;
+                w.containers[c].capacity = int(v)?;
+            }
             _ => return Err(format!("field {}", p[2])),
         }
         Ok(())
@@ -750,6 +1067,68 @@ impl<'a> Scenario<'a> {
     }
 
     /// InventoryProbe.list
+    /// InventoryProbe.vset: a field of the item's visual (a null string is the empty one here).
+    fn vset(&mut self, p: &[&str]) -> Result<(), String> {
+        let id = self.item(p[1])?;
+        let v = self.world.items[id]
+            .visual
+            .as_mut()
+            .ok_or("java.lang.IllegalStateException: no visual")?;
+        let value = *p.get(3).ok_or("vset needs a value")?;
+        let text = || {
+            if value == "null" {
+                String::new()
+            } else {
+                value.to_string()
+            }
+        };
+        match p[2] {
+            "hue" => v.hue = float(value)?,
+            "tint" => {
+                v.tint = if value.starts_with("null") {
+                    None
+                } else {
+                    let x: Vec<&str> = value.split(',').collect();
+                    let c = |i: usize| -> Result<f32, String> {
+                        Ok(int(x.get(i).ok_or("tint needs r,g,b")?)? as f32 / 255.0f32)
+                    };
+                    Some(
+                        zomboid_engine::zombie::core::immutable_color::ImmutableColor {
+                            r: c(0)?,
+                            g: c(1)?,
+                            b: c(2)?,
+                            a: 1.0,
+                        },
+                    )
+                }
+            }
+            "base" => v.base_texture = int(value)?,
+            "choice" => v.texture_choice = int(value)?,
+            "decal" => v.decal = (value != "null").then(|| value.to_string()),
+            "fullType" => v.full_type = text(),
+            "alternateModelName" => v.alternate_model_name = text(),
+            "clothingItemName" => v.clothing_item_name = text(),
+            "blood" | "dirt" | "holes" | "basicPatches" | "denimPatches" | "leatherPatches" => {
+                let a = match p[2] {
+                    "blood" => &mut v.blood,
+                    "dirt" => &mut v.dirt,
+                    "holes" => &mut v.holes,
+                    "basicPatches" => &mut v.basic_patches,
+                    "denimPatches" => &mut v.denim_patches,
+                    _ => &mut v.leather_patches,
+                };
+                let index =
+                    usize::try_from(int(value)?).map_err(|_| "ArrayIndexOutOfBoundsException")?;
+                let byte = int(p.get(4).ok_or("vset needs a byte")?)? as i8;
+                let arr = a.get_or_insert([0; 18]);
+                *arr.get_mut(index)
+                    .ok_or("java.lang.ArrayIndexOutOfBoundsException")? = byte;
+            }
+            _ => return Err(format!("visual field {}", p[2])),
+        }
+        Ok(())
+    }
+
     fn list(&mut self, p: &[&str]) -> Result<(), String> {
         let id = self.item(p[1])?;
         let x: Option<Vec<String>> = match p[3] {
@@ -908,7 +1287,7 @@ impl<'a> Scenario<'a> {
             }
             "removeone" => {
                 let c = self.cont(p[1])?;
-                let i = self.world.remove_one_of(c, p[2])?;
+                let i = self.world.remove_one_of(c, p[2], true)?;
                 let _ = writeln!(out, "REMOVEONE {} {} = {}", p[1], p[2], self.refer(i));
             }
             "removetype" => {
@@ -1158,16 +1537,11 @@ impl<'a> Scenario<'a> {
                     let _ = writeln!(out, "RAWITEM {} null", p[1]);
                     return Ok(());
                 };
-                if self.world.items[back].full_type == "Base.CorpseAnimal" {
+                if self.corpse_deep(back) {
                     let _ = writeln!(out, "SKIPPED {}", p[1]);
                     return Ok(());
                 }
-                if let Some(name) = orig_name(&raw, 0, raw.len()) {
-                    self.world.mod_data(back).rawset(
-                        LuaValue::String("customName".into()),
-                        LuaValue::String(name),
-                    );
-                }
+                self.restore_block(&raw, 4, raw.len(), &[back]);
                 let mut again = ByteBufferWriter::new();
                 self.world.save_item_with_size(back, &mut again)?;
                 let same = again.bytes() == &raw[..];
@@ -1201,38 +1575,12 @@ impl<'a> Scenario<'a> {
                     r => r?,
                 };
                 let items: Vec<ItemId> = self.world.containers[n].items.clone();
-                if items
-                    .iter()
-                    .any(|&i| self.world.items[i].full_type == "Base.CorpseAnimal")
-                {
+                if items.iter().any(|&i| self.corpse_deep(i)) {
                     let _ = writeln!(out, "SKIPPED {}", p[1]);
                     return Ok(());
                 }
-                // the groups of CompressIdenticalItems: the name each block holds goes back to the items it made
-                let mut pos = 2 + ((usize::from(raw[0]) << 8) | usize::from(raw[1])) + 1;
-                let groups = (usize::from(raw[pos]) << 8) | usize::from(raw[pos + 1]);
-                pos += 2;
-                let mut k = 0;
-                for _ in 0..groups {
-                    let (identical, len) = (int32(&raw, pos), int32(&raw, pos + 4));
-                    let name = orig_name(&raw, pos + 8, pos + 8 + len);
-                    for j in 0..identical {
-                        if let (Some(Some(id)), Some(name)) = (saved_items.get(k + j), &name) {
-                            self.world.mod_data(*id).rawset(
-                                LuaValue::String("customName".into()),
-                                LuaValue::String(name.clone()),
-                            );
-                        }
-                    }
-                    k += identical;
-                    pos += 8
-                        + len
-                        + if identical > 1 {
-                            (identical - 1) * 4
-                        } else {
-                            0
-                        };
-                }
+                let flat: Vec<ItemId> = saved_items.iter().flatten().copied().collect();
+                self.restore_container(&raw, 0, &flat);
                 let mut again = ByteBufferWriter::new();
                 self.world.container_save(n, &mut again)?;
                 let same = again.bytes() == &raw[..];
@@ -1265,6 +1613,35 @@ impl<'a> Scenario<'a> {
                     );
                 }
             }
+            "inner" => {
+                let id = self.item(p[2])?;
+                let Kind::Bag{container:Some(c),..} = &self.world.items[id].kind else {
+                    return Err("ClassCastException: not an InventoryContainer".to_string());
+                };
+                let c = *c;
+                match self.containers.iter_mut().find(|(x, _)| x == p[1]) {
+                    Some(e) => e.1 = c,
+                    None => self.containers.push((p[1].to_string(), c)),
+                }
+                let _ = writeln!(
+                    out,
+                    "INNER {} {} type={} capacity={} id={}",
+                    p[1],
+                    p[2],
+                    self.world.containers[c].type_name,
+                    self.world.container_capacity(c),
+                    self.world.containers[c].id
+                );
+            }
+            "vset" => {
+                self.vset(p)?;
+                let id = self.item(p[1])?;
+                let v = self.world.items[id]
+                    .visual
+                    .as_ref()
+                    .map_or("null".into(), visual_text);
+                let _ = writeln!(out, "VSET {} -> {v}", p.join(" "));
+            }
             "createsave" => {
                 let mut all = self.world.scripts.manager.all_items();
                 all.sort_by_key(|&i| {
@@ -1282,6 +1659,7 @@ impl<'a> Scenario<'a> {
                     if !modelled(class)
                         || script.has_components()
                         || matches!(script.get("luaCreate"), Some(Value::Str(Some(_))))
+                        || accept_function(script)
                     {
                         continue;
                     }
@@ -1339,8 +1717,27 @@ impl<'a> Scenario<'a> {
 fn modelled(t: ItemType) -> bool {
     matches!(
         t,
-        ItemType::Normal | ItemType::Drainable | ItemType::Food | ItemType::Literature
+        ItemType::Normal
+            | ItemType::Drainable
+            | ItemType::Food
+            | ItemType::Literature
+            | ItemType::Container
+            | ItemType::Clothing
+            | ItemType::Weapon
+            | ItemType::WeaponPart
+            | ItemType::Key
+            | ItemType::AlarmClock
+            | ItemType::AlarmClockClothing
+            | ItemType::Map
+            | ItemType::KeyRing
+            | ItemType::Moveable
     )
+}
+
+/// A script of a class the probe models that it still does not create: an `AcceptItemFunction` is a Lua function the
+/// container's `isItemAllowed` calls.
+fn accept_function(script: &zomboid_engine::zombie::scripting::item::Item) -> bool {
+    matches!(script.get("acceptItemFunction"), Some(Value::Str(Some(s))) if !s.trim().is_empty())
 }
 
 /// InventoryProbe.create
@@ -1368,6 +1765,10 @@ fn create(out: &mut String, scripts: &Scripts, multiplier: f64) -> Result<(), St
         }
         if matches!(script.get("luaCreate"), Some(Value::Str(Some(_)))) {
             let _ = writeln!(out, "SKIP {full} oncreate");
+            continue;
+        }
+        if accept_function(script) {
+            let _ = writeln!(out, "SKIP {full} acceptitemfunction");
             continue;
         }
         let Some(id) = world.create_item(&full)? else {
