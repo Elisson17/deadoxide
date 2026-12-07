@@ -80,6 +80,27 @@ pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`JENV` in `t
 real-content tests of `zomboid-lua` (6 of 7) and `zomboid-scene` (5 of 5) pass, `isolated_original_save_matches_java_load`
 fails for want of the isolated save.
 
+## MainScreenState on Linux (2026-12-07)
+
+Ubuntu x86-64, JDK 25.0.5 probes, game build 25485521, `PZ_ROOT` = the Steam `projectzomboid` folder, repo outside it.
+`sh tools/oracle.sh <case>`: `msstate` 514, `msrender` 1274, `msstartup` 117, `msmain` 654, `tislogo` 1492, `menudraw`
+445, `menuinput` 137, `luagame` 340482 lines identical.
+- `msmain` now runs the ORIGINAL `MainScreenState.main` (its bytecode reloaded with the window, native and
+  outside-the-scratch-folder calls redirected to the probe). Corrects the earlier note that the argument loops were a
+  hand transcription in the probe. New: `LimitSizeFileOutputStream` (main's console.txt) at 1 KB over 11 writes.
+- `msrender` also runs the original `NinePatchTexture.render`/`renderPatch` (the four media/ui files, nearest and linear
+  filters, 5 rectangles, 3 colours; inner Texture/TextureID allocated by the probe). The port keeps only the inner
+  image's size, not its pixels: nothing draws a nine-patch on screen yet.
+- `UIManager.getBlack`/`setBlack` ported and passed to render's fade quad (`menudraw` and `luagame` unchanged). Not
+  oracle-checked beyond `msrender`'s fade arguments: the menu never sets fadeAlpha.
+- `msstartup` runs with `LC_ALL=C.UTF-8` (the Linux error reason is strerror in the process locale), so its Linux hash
+  does not depend on the system language. It prints the repo path (as `luagame` does): both Linux hashes hold for this
+  clone's location only. The `luagame` Linux hash was stale (from 2026-11-27, before the menu grew) and is refreshed.
+- Not ported from `main`, each with its reason: `Display.init`/`setIcon`, `RenderThread`, `GameWindow.InitGameThread`
+  (need a GL window; boot slice), `Bullet.init`/JAssImp (natives), DebugLog/LoggerManager setup and `ProxyPrintStream`
+  (the port has no Java console to tee), the asset managers. `ConnectToServerState`: multiplayer, out of scope. Bink:
+  decoded on Linux (`bink` case); on Windows the SDK tables' offsets in `bink64.dll` are UNKNOWN.
+
 ## The menu in a window, with the mouse (2026-11-25)
 
 The logos before the terms (2026-11-28, Windows 11): `zombie::game_states::tis_logo_state` ports TISLogoState (enter,

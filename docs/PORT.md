@@ -105,6 +105,12 @@ Upstream added direct Java-derived `Clothing`/`ClothingPatch`/`BloodClothingType
 ### WorldGen follow-up audit (2026-11-29)
 
 The later chunk-building and streaming work covers `WorldGenChunk`, `WorldGenTile`, `ChunksCache`, biome rasters, blending, attachments, prefabs and a partial native chunk writer. The 2026-11-29 source audit corrected the biome inheritance regression, procedural chunk bounds and the scene's streaming/cache integration. See `COMPATIBILITY.md` for the re-run oracle evidence and the remaining UNKNOWN cases. `ZoneGenerator` (foraging, animal paths and tree counts) is still not ported; the existing special-zone oracle covers `WorldGenZone`/Rocks geometry only. Object identity/pool reuse, road overlap iteration, exact streaming scheduling and complete native writeback remain open.
+## MainScreenState closed on Linux — 2026-12-07
+
+24/24 method names cited; the ms* and menu oracle cases pass on Linux (docs/COMPATIBILITY.md, with what stays out of
+`main`). Next, in the agreed order: boot (GameStateMachine, TermsOfServiceState, TISLogoState), GameLoadingState,
+IngameState.
+
 ## Mode / assumptions
 - Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).
 - Goal stated by user: full working game. This is a multi-year-scale scope; work proceeds in measured slices.
