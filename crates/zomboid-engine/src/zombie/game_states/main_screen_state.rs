@@ -377,19 +377,15 @@ impl MainScreenState {
 
     /// zombie.gameStates.MainScreenState.exit, one pass of its fade loop, with the wall clock taken out: `elapsed_ms`
     /// is `Calendar.getTimeInMillis() - startTime` of this pass. fadeAlpha = min(1, (float) elapsed / 250); the caller
-    /// then renders (render draws the black overlay at fadeAlpha). Returns true when fadeAlpha reached 1: the video
-    /// texture is dropped (closeAndDestroy: the port's VideoTexture holds no GL objects) and the caller stops the
+    /// then renders (render draws the black overlay at fadeAlpha). Returns true when fadeAlpha reached 1: after that
+    /// render the caller drops `video_tex` (closeAndDestroy: the port's VideoTexture holds no GL objects), stops the
     /// music and restores the volume (exit_music_volume, read before the loop). Otherwise the caller sleeps 33 ms,
     /// runs SoundManager.Update and calls this again. Before the loop (caller): the "LOADED UP A TOTAL OF n TEXTURES"
     /// log line and ServerBrowser.Release in Steam mode (not ported). Not oracle-checked (exit renders, which needs
     /// the render thread).
     pub fn exit_fade_step(&mut self, elapsed_ms: i64) -> bool {
         self.fade_alpha = 1.0f32.min(elapsed_ms as f32 / 250.0);
-        if self.fade_alpha >= 1.0 {
-            self.video_tex = None;
-            return true;
-        }
-        false
+        self.fade_alpha >= 1.0
     }
 
     /// zombie.gameStates.MainScreenState.exit's `musicVolume`: `Core.getOptionMusicVolume() / 10.0F`

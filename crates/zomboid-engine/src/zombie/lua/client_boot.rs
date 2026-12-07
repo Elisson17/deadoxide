@@ -16,6 +16,7 @@ use std::rc::Rc;
 use super::exposed_boot::TermsOfServiceStateObject;
 use super::lua_manager::LuaManager;
 use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::core::core_options::{CoreOptions, Opt};
 use crate::zombie::core::sprite_renderer::{GenericSpriteRenderState, SpriteRenderer};
 use crate::zombie::core::textures::video_texture::VideoTexture;
 use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
@@ -41,6 +42,18 @@ for k, v in pairs(wrapped) do
   end)
 end
 "#;
+
+/// OperatingSystemMXBean.getTotalMemorySize: /proc/meminfo's MemTotal. None where there is no such file (Windows:
+/// std has no call for it), which MainScreenState.enter treats as the MXBean throwing: nothing changes.
+fn total_memory_size() -> Option<i64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    line.split_whitespace()
+        .next()?
+        .parse::<i64>()
+        .ok()
+        .map(|kb| kb * 1024)
+}
 
 /// GameWindow.init's states, as the GameStateMachine's handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +233,89 @@ impl MenuSession {
         Ok(())
     }
 
+    /// Core.getInstance()'s object (None without a client's startup)
+    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> Option<R> {
+        match super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.core.Core"),
+        ) {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_methods::CoreObject>()
+                .map(|c| f(&mut c.options.borrow_mut())),
+            _ => None,
+        }
+    }
+
+    /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
+    /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
+    /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).
+    fn main_screen_enter(&mut self) -> Result<(), String> {
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let s = self.lm.statics.clone();
+        let (mut logo_w, mut logo_h) = (0, 0);
+        s.state.use_texture_filtering.set(true);
+        if let Some(c) = s.state.client.borrow().as_ref() {
+            let mut textures = c.textures.borrow_mut();
+            if let Some(t) = textures.get_shared_texture(&c.fs, Some("media/ui/PZ_Logo.png")) {
+                let root = textures.root().to_path_buf();
+                let mut t = t.borrow_mut();
+                logo_w = t.get_width(&root, &mut textures.png_size);
+                logo_h = t.get_height(&root, &mut textures.png_size);
+            }
+        }
+        s.state.use_texture_filtering.set(false);
+        let no_video_effects = self.main_screen_state.enter(
+            CORE_WIDTH,
+            CORE_HEIGHT,
+            logo_w,
+            logo_h,
+            total_memory_size(),
+        );
+        if no_video_effects {
+            self.core_options(|o| {
+                if let Opt::Bool(x) = o.get_mut("optionDoVideoEffects") {
+                    x.value = false;
+                }
+            });
+        }
+        self.fire("OnMainMenuEnter", &[])?;
+        *s.main_screen_state.borrow_mut() =
+            Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
+        Ok(())
+    }
+
+    /// zombie.gameStates.MainScreenState.update (zombie::game_states::main_screen_state) with the client's OnFETick.
+    /// Left out: DebugFileWatcher.update, ZomboidFileSystem.update and Core.CheckDelayResetLua.
+    fn main_screen_update(&mut self) -> Result<StateAction, String> {
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let mut state = std::mem::take(&mut self.main_screen_state);
+        let mut fired = Ok(());
+        let action = state.update(CORE_WIDTH, CORE_HEIGHT, || {
+            fired = self.fire("OnFETick", &[Object::Number(0.0)]);
+        });
+        self.main_screen_state = state;
+        fired.map(|()| action)
+    }
+
+    /// zombie.gameStates.MainScreenState.exit: renders while fadeAlpha runs to 1 over 250 ms, then drops the video.
+    /// The passes are 33 ms apart on a counted clock (the original sleeps and reads the wall clock) and the host does
+    /// not present them. Left out: the textures log line, ServerBrowser (no Steam) and the music calls (the
+    /// DummySoundManager's do nothing).
+    fn main_screen_exit(&mut self) -> Result<(), String> {
+        let env = self.lm.env.clone();
+        let mut elapsed = 0;
+        loop {
+            let done = self.main_screen_state.exit_fade_step(elapsed);
+            self.main_screen_render(&env)?;
+            if done {
+                self.main_screen_state.video_tex = None;
+                return Ok(());
+            }
+            elapsed += 33;
+        }
+    }
+
     /// zombie.gameStates.MainScreenState.render: the background, UIManager.render, the screen fader
     /// (zombie::game_states::main_screen_state).
     fn main_screen_render(
@@ -245,6 +341,9 @@ impl MenuSession {
                 .map_or(1.0, |g| g.0.borrow().get_multiplier()),
             _ => 1.0,
         };
+        let do_video_effects = self
+            .core_options(|o| matches!(o.get("optionDoVideoEffects"), Opt::Bool(x) if x.value))
+            .unwrap_or(true);
         {
             let mut textures = client.textures.borrow_mut();
             let tex = BACKGROUND.map(|n| textures.get_shared_texture(&client.fs, Some(n)));
@@ -253,7 +352,7 @@ impl MenuSession {
                 screen_w: CORE_WIDTH,
                 screen_h: CORE_HEIGHT,
                 multiplier,
-                do_video_effects: true,
+                do_video_effects,
                 textures: tex,
                 root: &root,
                 png: &mut textures.png_size,
@@ -419,8 +518,7 @@ impl MenuSession {
     }
 }
 
-/// GameWindow.init's three states. Of MainScreenState.enter only `triggerEvent("OnMainMenuEnter")` and
-/// `instance = this` run here (not the PZ_Logo screen element, the music state, the memory check).
+/// GameWindow.init's three states.
 impl GameStates<MenuState> for MenuSession {
     fn class_name(&self, state: MenuState) -> String {
         let name = match state {
@@ -457,9 +555,7 @@ impl GameStates<MenuState> for MenuSession {
                 if self.preview {
                     self.run_preview_shim()?;
                 }
-                self.fire("OnMainMenuEnter", &[])?;
-                *self.lm.statics.main_screen_state.borrow_mut() =
-                    Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
+                self.main_screen_enter()?;
                 if self.preview {
                     self.collect_preview_errors();
                 }
@@ -487,7 +583,7 @@ impl GameStates<MenuState> for MenuSession {
             MenuState::TermsOfService => TermsOfServiceState::exit(
                 &mut super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut(),
             ),
-            MenuState::MainScreen => {}
+            MenuState::MainScreen => self.main_screen_exit()?,
         }
         Ok(())
     }
@@ -508,13 +604,7 @@ impl GameStates<MenuState> for MenuSession {
                 }
             }
             MenuState::TermsOfService => self.tos.0.borrow().update(),
-            // MainScreenState.update: `triggerEvent("OnFETick", 0.0)` (no connectToServerState in the menu; the
-            // restart debounce timer, the logo ScreenElement, DebugFileWatcher, ZomboidFileSystem.update and
-            // CheckDelayResetLua are not ported: nothing in the menu reads them)
-            MenuState::MainScreen => {
-                self.fire("OnFETick", &[Object::Number(0.0)])?;
-                StateAction::Remain
-            }
+            MenuState::MainScreen => self.main_screen_update()?,
         })
     }
 
