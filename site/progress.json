@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 656,
+    "classesTouched": 658,
     "classes": 3432,
-    "methodsCited": 2594,
+    "methodsCited": 2662,
     "methods": 46318,
-    "methodPercent": 5.6,
+    "methodPercent": 5.75,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -34,6 +34,7 @@
       "bink.linux",
       "body.linux",
       "body.windows",
+      "choosegameinfo.linux",
       "chunkobjects.linux",
       "chunkobjects.windows",
       "climate.linux",
