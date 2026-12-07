@@ -477,6 +477,10 @@ sel tislogo && run_case tislogo TISLogoProbe
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
 sel msstate && run_case msstate MainScreenStateProbe
+# msmain: MainScreenState.main past its mainHasRan guard (the original throws), then the two argument passes (a transcription
+# of the loops calling the ORIGINAL callees and statics: Core, LoggerManager, DebugLog/DebugType, ZomboidFileSystem, System
+# properties) and the property listing filter over tests/msmain_cases.txt
+sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases.txt"
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe

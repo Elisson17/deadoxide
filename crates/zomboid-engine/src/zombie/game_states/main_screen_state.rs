@@ -575,3 +575,391 @@ impl MainScreenState {
         sr.indie_gl_blend_func(770, 771);
     }
 }
+
+// ==== msmain ====
+//
+// zombie.gameStates.MainScreenState.main(String[]): the self-contained parts, ported as explicit values instead of
+// the statics main writes. NOT PORTED (out of scope here: window, natives, threads, files, logging streams):
+// System.setProperty("slf4j.provider"), Display.init, LocaleManager.initialise, ZipLogs.addZipFile, the console.txt
+// redirection (LimitSizeFileOutputStream + ProxyPrintStream), RandStandard/RandLua.init, DebugLog.init,
+// LoggerManager.init, JAssImpImporter.Init, the date line, the cachedir/LogFileDir traces, printSpecs (msstartup),
+// the property listing's walk over System.getProperties() (its per-entry filter is `main_listing_property_line`),
+// Bullet.init, writeOutCurrentVersion (msstartup), Display.setIcon(loadIcons()) (msstartup), the effect of
+// ZomboidFileSystem.setCacheDir (it creates the folder: `MainArgs::cache_dir` keeps the string; apply it with
+// `ZomboidFileSystem::set_cache_dir`), the ZLogger.recreateLogFile calls of the LoggerManager setters, DebugLog.log's
+// console format (the "unknown option" text is kept), DebugLog.loadDebugConfig and Attribute.init (only whether main
+// calls them), DebugLog.printLogLevels, StatisticManager.init, UnitTests.runIfEnabled, RenderThread.init, the twelve
+// asset managers' create, GameWindow.InitGameThread, RenderThread.renderLoop, onExceptionThrown_TryDeleteOptionsFile
+// (msstartup).
+
+/// zombie.debug.DebugType: the enum's constants in declaration order (what `DebugType.valueOf` resolves; `Default` is a
+/// static field, not a constant).
+pub const DEBUG_TYPE_NAMES: [&str; 76] = [
+    "General",
+    "Packet",
+    "NetworkFileDebug",
+    "Network",
+    "ZNet",
+    "DetailedInfo",
+    "Lua",
+    "LuaObject",
+    "GameOption",
+    "Mod",
+    "Sound",
+    "Zombie",
+    "Combat",
+    "Objects",
+    "Fireplace",
+    "Radio",
+    "MapLoading",
+    "Clothing",
+    "Animation",
+    "AnimationDetailed",
+    "AnimationLayers",
+    "Asset",
+    "Script",
+    "Shader",
+    "Sprite",
+    "Input",
+    "Recipe",
+    "ActionSystem",
+    "ActionSystemEvents",
+    "IsoRegion",
+    "FileIO",
+    "Multiplayer",
+    "Damage",
+    "Death",
+    "Discord",
+    "Statistic",
+    "Vehicle",
+    "VehicleHit",
+    "Voice",
+    "Checksum",
+    "Animal",
+    "ItemPicker",
+    "CraftLogic",
+    "Action",
+    "Entity",
+    "Lightning",
+    "Grapple",
+    "ExitDebug",
+    "BodyDamage",
+    "Xml",
+    "Physics",
+    "Ballistics",
+    "Ragdoll",
+    "PZBullet",
+    "ModelManager",
+    "LoadAnimation",
+    "Zone",
+    "WorldGen",
+    "Foraging",
+    "Saving",
+    "Fluid",
+    "Energy",
+    "Translation",
+    "Moveable",
+    "Basement",
+    "FallDamage",
+    "ImGui",
+    "CharacterTrait",
+    "ISUI",
+    "ISUIStackTrace",
+    "FaceLocationFix",
+    "Context",
+    "ClientCommand",
+    "VehicleClientCommand",
+    "UnitTest",
+    "AnimationRecorder",
+];
+
+/// What zombie.gameStates.MainScreenState.main's two argument passes leave behind: the statics it writes, as fields.
+/// `Default` is the state before main (the statics' initialisers: Core.consoleDotTxtSizeKb 5120,
+/// LoggerManager.useTimeStampedLogFileNames true and debugLogFilePrefix "", the booleans false).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MainArgs {
+    /// main's local `consoleDotTxtSizeString`: the property zomboid.ConsoleDotTxtSizeKB, then each
+    /// `-console_dot_txt_size_kb=` value.
+    pub console_dot_txt_size_string: Option<String>,
+    /// Core.consoleDotTxtSizeKb
+    pub console_dot_txt_size_kb: i32,
+    /// the string main passes to ZomboidFileSystem.setCacheDir (the last `-cachedir=`); not applied here.
+    pub cache_dir: Option<String>,
+    /// LoggerManager.useTimeStampedLogFileNames
+    pub use_time_stamped_log_file_names: bool,
+    /// LoggerManager.debugLogFilePrefix (`None` is Java null)
+    pub debug_log_file_prefix: Option<String>,
+    /// Core.safeMode
+    pub safe_mode: bool,
+    /// Core.safeModeForced
+    pub safe_mode_forced: bool,
+    /// Core.soundDisabled
+    pub sound_disabled: bool,
+    /// IsoPlayer.isTestAIMode
+    pub is_test_ai_mode: bool,
+    /// VoiceManager.voipDisabled
+    pub voip_disabled: bool,
+    /// Core.antiCheats
+    pub anti_cheats: bool,
+    /// Core.debug
+    pub debug: bool,
+    /// Core.useViewports
+    pub use_viewports: bool,
+    /// Core.imGui
+    pub im_gui: bool,
+    /// Translator.debug
+    pub translator_debug: bool,
+    /// the System.setProperty calls of the second pass, in order (args.server.connect, args.server.password,
+    /// zomboid.steam).
+    pub system_properties: Vec<(String, String)>,
+    /// ZomboidFileSystem.modFoldersOrder (`-modfolders`); `None` until set.
+    pub mod_folders_order: Option<Vec<String>>,
+    /// the DebugType.setLogSeverity calls of DebugLog.setLogEnabledFromCommandLine, in order: (index into
+    /// `DEBUG_TYPE_NAMES`, enabled: LogSeverity.General, else Off).
+    pub debug_log: Vec<(usize, bool)>,
+    /// main's local `debugcfg` (`-debugcfg=`)
+    pub debugcfg: Option<String>,
+    /// whether main goes on to DebugLog.loadDebugConfig(debugcfg) and Attribute.init (`Core.debug ||
+    /// System.getProperty("debug") != null`).
+    pub load_debug_config: bool,
+    /// the DebugLog.log messages ("unknown option \"...\"")
+    pub logged: Vec<String>,
+    /// the exception that ends main (a null after +connect, +password or -modfolders: System.setProperty or
+    /// String.split throw NullPointerException); the passes stop there and nothing after them runs.
+    pub exception: Option<&'static str>,
+}
+
+impl Default for MainArgs {
+    fn default() -> Self {
+        MainArgs {
+            console_dot_txt_size_string: None,
+            console_dot_txt_size_kb: 5120,
+            cache_dir: None,
+            use_time_stamped_log_file_names: true,
+            debug_log_file_prefix: Some(String::new()),
+            safe_mode: false,
+            safe_mode_forced: false,
+            sound_disabled: false,
+            is_test_ai_mode: false,
+            voip_disabled: false,
+            anti_cheats: false,
+            debug: false,
+            use_viewports: false,
+            im_gui: false,
+            translator_debug: false,
+            system_properties: Vec::new(),
+            mod_folders_order: None,
+            debug_log: Vec::new(),
+            debugcfg: None,
+            load_debug_config: false,
+            logged: Vec::new(),
+            exception: None,
+        }
+    }
+}
+
+impl MainArgs {
+    /// zombie.core.Core.setConsoleDotTxtSizeKB(String): `PZMath.tryParseInt(s, -1)`; a positive value is clamped to
+    /// 512..102400 (setConsoleDotTxtSizeKB(int)), anything else ignored.
+    pub fn set_console_dot_txt_size_kb_str(&mut self, kilobytes_string: Option<&str>) {
+        let kilobytes = crate::zombie::core::math::pz_math::try_parse_int(kilobytes_string, -1);
+        if kilobytes > 0 {
+            self.console_dot_txt_size_kb =
+                crate::zombie::core::math::pz_math::clamp_i32(kilobytes, 512, 102400);
+        }
+    }
+
+    /// zombie.core.logger.LoggerManager.setUseTimeStampedLogFileNames (the loggers' recreateLogFile is not ported).
+    pub fn set_use_time_stamped_log_file_names(&mut self, use_: bool) {
+        if self.use_time_stamped_log_file_names != use_ {
+            self.use_time_stamped_log_file_names = use_;
+        }
+    }
+
+    /// zombie.core.logger.LoggerManager.setLogFilePrefixRaw: null for blank text, else
+    /// ZomboidFileSystem.processStringToValidFileName (the loggers' recreateLogFile is not ported).
+    pub fn set_log_file_prefix_raw(&mut self, log_file_name_raw: Option<&str>) {
+        let prefix = if !crate::zombie::util::string_utils::is_null_or_whitespace(log_file_name_raw)
+        {
+            crate::zombie::zomboid_file_system::process_string_to_valid_file_name(log_file_name_raw)
+        } else {
+            None
+        };
+        // StringUtils.equals
+        if self.debug_log_file_prefix != prefix {
+            self.debug_log_file_prefix = prefix;
+        }
+    }
+
+    /// zombie.debug.DebugLog.setLogEnabledFromCommandLine: "[+|-]Name"; '-' turns the type Off (never General), else
+    /// LogSeverity.General; an empty token or a name `DebugType.valueOf` rejects is ignored.
+    pub fn set_log_enabled_from_command_line(&mut self, token: &str) {
+        let Some(first) = token.chars().next() else {
+            return;
+        };
+        let is_enabled = first != '-';
+        let type_name = if first != '+' && first != '-' {
+            token
+        } else {
+            &token[1..]
+        };
+        let Some(t) = DEBUG_TYPE_NAMES.iter().position(|&n| n == type_name) else {
+            return; // IllegalArgumentException
+        };
+        if t == 0 && !is_enabled {
+            return;
+        }
+        self.debug_log.push((t, is_enabled));
+    }
+
+    /// The last value main set for a system property in its second pass, `None` if it set none.
+    pub fn system_property(&self, key: &str) -> Option<&str> {
+        self.system_properties
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// zombie.gameStates.MainScreenState.main: the `mainHasRan` guard. A second call is the original's
+/// RuntimeException("main likes to be ran once.").
+pub fn main_guard(main_has_ran: &mut bool) -> Result<(), &'static str> {
+    if *main_has_ran {
+        return Err("main likes to be ran once.");
+    }
+    *main_has_ran = true;
+    Ok(())
+}
+
+/// zombie.gameStates.MainScreenState.main: one entry of the "-- listing properties --" loop. A value longer than 40
+/// UTF-16 units becomes its first 37 and "..."; a key containing "user", "path" or "dir" goes to
+/// DebugType.DetailedInfo.trace (returns true), any other to DebugType.General.println. Returns the line `key=val`.
+/// (A cut through a surrogate pair is the original's lone surrogate; here it becomes U+FFFD.)
+pub fn main_listing_property_line(key: &str, val: &str) -> (bool, String) {
+    let units: Vec<u16> = val.encode_utf16().collect();
+    let val = if units.len() > 40 {
+        format!("{}...", String::from_utf16_lossy(&units[..37]))
+    } else {
+        val.to_string()
+    };
+    let trace = key.contains("user") || key.contains("path") || key.contains("dir");
+    (trace, format!("{key}={val}"))
+}
+
+/// zombie.gameStates.MainScreenState.main: the two argument passes. `args` are main's (`None` is a null entry);
+/// `console_property` is System.getProperty("zomboid.ConsoleDotTxtSizeKB") and `debug_property`
+/// System.getProperty("debug") as main reads them. Starts from `MainArgs::default()`.
+pub fn main_args(
+    args: &[Option<&str>],
+    console_property: Option<&str>,
+    debug_property: Option<&str>,
+) -> MainArgs {
+    let mut m = MainArgs {
+        console_dot_txt_size_string: console_property.map(str::to_string),
+        ..MainArgs::default()
+    };
+    m.set_console_dot_txt_size_kb_str(console_property);
+    // first pass
+    for a in args.iter().flatten() {
+        if a.starts_with("-cachedir=") {
+            m.cache_dir = Some(crate::java::trim(&a.replace("-cachedir=", "")).to_string());
+        } else if a.starts_with("-console_dot_txt_size_kb=") {
+            let s = crate::java::trim(&a.replace("-console_dot_txt_size_kb=", "")).to_string();
+            m.set_console_dot_txt_size_kb_str(Some(&s));
+            m.console_dot_txt_size_string = Some(s);
+        } else if a.starts_with("-useTimeStampedLogFileNames=") {
+            let v = a.replace("-useTimeStampedLogFileNames=", "");
+            let b =
+                crate::zombie::util::string_utils::try_parse_boolean(Some(crate::java::trim(&v)));
+            m.set_use_time_stamped_log_file_names(b);
+        } else if a.starts_with("-debugLogFile=") {
+            let v = a.replace("-debugLogFile=", "");
+            m.set_log_file_prefix_raw(Some(crate::java::trim(&v)));
+        }
+    }
+    // second pass
+    let mut nx = 0usize;
+    while nx < args.len() {
+        if let Some(a) = args[nx] {
+            if !a.starts_with("-cachedir=")
+                && !a.starts_with("-useTimeStampedLogFileNames=")
+                && !a.starts_with("-debugLogFile=")
+            {
+                let next = if nx + 1 < args.len() {
+                    Some(args[nx + 1])
+                } else {
+                    None
+                };
+                if a.contains("safemode") {
+                    m.safe_mode = true;
+                    m.safe_mode_forced = true;
+                } else if a == "-nosound" {
+                    m.sound_disabled = true;
+                } else if a == "-aitest" {
+                    m.is_test_ai_mode = true;
+                } else if a == "-novoip" {
+                    m.voip_disabled = true;
+                } else if a == "-anti-cheats" {
+                    m.anti_cheats = true;
+                } else if a == "-debug" {
+                    m.debug = true;
+                } else if a == "-imguidebugviewports" {
+                    m.use_viewports = true;
+                    m.debug = true;
+                    m.im_gui = true;
+                } else if a == "-imgui" {
+                    m.im_gui = true;
+                    m.debug = true;
+                } else if a.starts_with("-debuglog=") {
+                    let v = a.replace("-debuglog=", "");
+                    for t in crate::java::split_char(&v, ',') {
+                        m.set_log_enabled_from_command_line(t);
+                    }
+                } else if a == "+connect" || a == "+password" {
+                    if let Some(next) = next {
+                        let Some(value) = next else {
+                            m.exception = Some("NullPointerException");
+                            return m;
+                        };
+                        let key = if a == "+connect" {
+                            "args.server.connect"
+                        } else {
+                            "args.server.password"
+                        };
+                        m.system_properties
+                            .push((key.to_string(), value.to_string()));
+                    }
+                    nx += 1;
+                } else if a.contains("-debugtranslation") {
+                    m.translator_debug = true;
+                } else if a == "-modfolders" {
+                    if let Some(next) = next {
+                        let Some(value) = next else {
+                            m.exception = Some("NullPointerException");
+                            return m;
+                        };
+                        // ZomboidFileSystem.setModFoldersOrder: s.split(",")
+                        m.mod_folders_order = Some(
+                            crate::java::split_char(value, ',')
+                                .into_iter()
+                                .map(str::to_string)
+                                .collect(),
+                        );
+                    }
+                    nx += 1;
+                } else if a == "-nosteam" {
+                    m.system_properties
+                        .push(("zomboid.steam".to_string(), "0".to_string()));
+                } else if a.starts_with("-debugcfg=") {
+                    m.debugcfg = Some(a.replace("-debugcfg=", ""));
+                } else {
+                    m.logged.push(format!("unknown option \"{a}\""));
+                }
+            }
+        }
+        nx += 1;
+    }
+    m.load_debug_config = m.debug || debug_property.is_some();
+    m
+}
