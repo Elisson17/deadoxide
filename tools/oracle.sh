@@ -473,6 +473,10 @@ sel javachars && jre_case javachars JavaCharsProbe
 # tislogo: TISLogoState.enter and update, the original class allocated without its constructor, over scripted runs
 # (fpsMultiplier, one click or key on one frame): stage, screen, alpha, targetAlpha, logoDisplayTime per frame
 sel tislogo && run_case tislogo TISLogoProbe
+# msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
+# class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
+# change): the state's fields and every element's after each step
+sel msstate && run_case msstate MainScreenStateProbe
 # zombie.core.Translator: Languages.init + loadFiles for every language, getText & co., the formatter and org.json
 sel translator && game_case translator TranslatorProbe "$HERE/tests/translator_cases.txt"
 sel fdlibm && jre_case fdlibm FdLibmProbe
