@@ -37,6 +37,9 @@ pub trait IngameHost {
     /// SpriteRenderer.instance.renderi(null, 0, 0, w, h, 0, 0, 0, a): ScreenFader.render's quad
     fn render_fader(&mut self, alpha: f32);
 
+    /// UIManager.getUI(), each element's answers
+    fn ui_elements(&mut self) -> Vec<UiElement>;
+
     // players
     /// IsoPlayer.players[i] != null
     fn has_player(&mut self, i: usize) -> bool;
@@ -58,6 +61,18 @@ pub trait IngameHost {
     fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize>;
     /// The chunk's `refs`: the chunk maps holding it
     fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<usize>;
+}
+
+/// What `renderframetext` asks an element of UIManager.getUI().
+#[derive(Clone, Copy, Debug)]
+pub struct UiElement {
+    /// the host's name for it
+    pub id: usize,
+    /// `instanceof ActionProgressBar`
+    pub progress_bar: bool,
+    pub visible: bool,
+    pub follow_game_world: bool,
+    pub render_this_player_only: i32,
 }
 
 /// The state `redirect_state` leaves for.
@@ -1078,6 +1093,218 @@ impl IngameState {
             h.call("network.GameClient.doDisconnect(crash)")?;
         }
         Ok(())
+    }
+
+    /// zombie.gameStates.IngameState.render (renderInternal): every player's world, then every player's text, then
+    /// the UI.
+    pub fn render(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        let mut clear = true;
+        let mut n = 0;
+        while n < h.int("characters.IsoPlayer.numPlayers") {
+            if h.has_player(n as usize) {
+                h.set_player_instance(n as usize);
+                h.set_camera_character(n as usize);
+                h.start_frame(n, clear);
+                h.call(&format!("iso.IsoCamera$FrameState.set({n})"))?;
+                clear = false;
+                h.call("iso.sprite.IsoSprite.globalOffsetX=-1.0")?;
+                self.render_frame(h, n)?;
+            } else if n == 0 {
+                h.call("core.SpriteRenderer.prePopulating")?;
+            }
+            n += 1;
+        }
+
+        if h.flag("core.PerformanceSettings.fboRenderChunk") {
+            h.call("iso.fboRenderChunk.FBORenderObjectHighlight.clearHighlightOnceFlag")?;
+        }
+
+        if h.flag("DebugOptions.offscreenBuffer.render") {
+            h.call("core.Core.RenderOffScreenBuffer")?;
+        }
+
+        let mut n = 0;
+        while n < h.int("characters.IsoPlayer.numPlayers") {
+            if h.has_player(n as usize) {
+                h.set_player_instance(n as usize);
+                h.set_camera_character(n as usize);
+                h.call(&format!("iso.IsoCamera$FrameState.set({n})"))?;
+                h.call(&format!("core.Core.StartFrameText({n})"))?;
+                self.render_frame_text(h, n)?;
+            }
+            n += 1;
+        }
+
+        h.call("ui.UIManager.resize")?;
+        self.render_frame_ui(h)
+    }
+
+    /// zombie.gameStates.IngameState.renderframetext (renderFrameTextInternal): the UI that follows the world.
+    pub fn render_frame_text(
+        &mut self,
+        h: &mut impl IngameHost,
+        player: i32,
+    ) -> Result<(), String> {
+        h.call("IndieGL.disableAlphaTest")?;
+        h.call("IndieGL.disableDepthTest")?;
+        for ui in h.ui_elements() {
+            if !ui.progress_bar
+                && ui.visible
+                && ui.follow_game_world
+                && (ui.render_this_player_only == -1 || ui.render_this_player_only == player)
+            {
+                h.call(&format!("ui.UIElementInterface.render {}", ui.id))?;
+            }
+        }
+
+        if h.flag(&format!("ui.UIManager.getProgressBar({player})"))
+            && h.flag("ui.ActionProgressBar.isVisible")
+        {
+            h.call("ui.ActionProgressBar.render")?;
+        }
+
+        h.call("iso.WorldMarkers.render")?;
+        h.call("iso.IsoMarkers.render")?;
+        h.call(&format!("ui.TextDrawObject.RenderBatch({player})"))?;
+        h.call(&format!("chat.ChatElement.RenderBatch({player})"))?;
+        if h.flag("DebugOptions.character.debug.render.fmodRoomType") {
+            h.call("audio.parameters.ParameterRoomTypeEx.renderRoomTones")?;
+        }
+
+        if h.flag("DebugOptions.zombieRenderThump") {
+            h.call("characters.ThumpDamageRender.render")?;
+        }
+
+        // `catch (Exception var5) {}`
+        let _ = h.call(&format!("core.Core.EndFrameText({player})"));
+        Ok(())
+    }
+
+    /// zombie.gameStates.IngameState.renderframe (renderFrameInternal): one player's view of the world.
+    pub fn render_frame(&mut self, h: &mut impl IngameHost, player: i32) -> Result<(), String> {
+        if !h.flag("characters.IsoPlayer.getInstance") {
+            h.set_player_instance(0);
+            h.set_camera_character(0);
+        }
+
+        h.call(&format!(
+            "core.opengl.RenderSettings.applyRenderSettings({player})"
+        ))?;
+        if h.flag(&format!("ui.UIManager.getProgressBar({player})")) {
+            h.call(&format!("ui.ActionProgressBar.update({player})"))?;
+        }
+
+        h.call("IndieGL.disableAlphaTest")?;
+        h.call("IndieGL.disableDepthTest")?;
+        if h.flag("characters.IsoPlayer.getInstance") && !h.flag("characters.IsoPlayer.isAsleep")
+            || h.float(&format!("ui.UIManager.getFadeAlpha({player})")) < 1.0
+        {
+            h.call(&format!(
+                "core.skinnedmodel.model.ModelOutlines.startFrameMain({player})"
+            ))?;
+            h.call("iso.IsoWorld.render")?;
+            h.call(&format!(
+                "core.skinnedmodel.model.ModelOutlines.endFrameMain({player})"
+            ))?;
+            h.call(&format!(
+                "core.opengl.RenderSettings.legacyPostRender({player})"
+            ))?;
+            h.call("Lua.LuaEventManager.triggerEvent(OnPostRender)")?;
+        }
+
+        h.call("debug.LineDrawer.clear")?;
+        if h.flag("core.Core.debug")
+            && h.flag("input.GameKeyboard.isKeyPressed(TOGGLE_ANIMATION_TEXT)")
+        {
+            let shown = h.flag("DebugOptions.animation.debug");
+            h.call(&format!("DebugOptions.animation.debug={}", !shown))?;
+        }
+
+        // `catch (Exception var4) {}`
+        let _ = h.call(&format!("core.Core.EndFrame({player})"));
+        Ok(())
+    }
+
+    /// zombie.gameStates.IngameState.renderframeui (renderFrameUI): the screen UI, the FPS graph's key and the sleeping
+    /// players' tick.
+    pub fn render_frame_ui(&mut self, h: &mut impl IngameHost) -> Result<(), String> {
+        if h.start_frame_ui() {
+            calls(
+                h,
+                &[
+                    "ui.TextManager.DrawTextFromGameWorld",
+                    "iso.sprite.SkyBox.draw",
+                    "ui.UIManager.render",
+                    "radio.ZomboidRadio.render",
+                ],
+            )?;
+            if h.flag("core.Core.debug")
+                && h.flag("characters.IsoPlayer.getInstance")
+                && h.flag("characters.IsoPlayer.isGhostMode")
+            {
+                h.call("iso.IsoChunkMap.drawDebugChunkMap")?;
+            }
+
+            h.call("core.skinnedmodel.DeadBodyAtlas.renderUI")?;
+            h.call("core.skinnedmodel.model.WorldItemAtlas.renderUI")?;
+            if h.flag("input.GameKeyboard.isKeyDown(DISPLAY_FPS)") {
+                if !self.fps_key_down {
+                    self.fps_key_down = true;
+                    if !h.flag("ui.FPSGraph.instance") {
+                        h.call("new ui.FPSGraph")?;
+                        h.call("ui.FPSGraph.instance=true")?;
+                    }
+
+                    let visible = h.flag("ui.FPSGraph.isVisible");
+                    h.call(&format!("ui.FPSGraph.setVisible({})", !visible))?;
+                }
+            } else {
+                self.fps_key_down = false;
+            }
+
+            if h.flag("ui.FPSGraph.instance") {
+                h.call("ui.FPSGraph.render")?;
+            }
+
+            if !h.flag("network.GameServer.server") {
+                let mut i = 0;
+                while i < h.int("characters.IsoPlayer.numPlayers") {
+                    let p = i as usize;
+                    if h.has_player(p)
+                        && !h.flag(&format!("players[{p}].isDead"))
+                        && h.flag(&format!("players[{p}].isAsleep"))
+                    {
+                        let hours = if h.flag("network.GameClient.fastForward") {
+                            h.float("GameTime.serverTimeOfDay")
+                        } else {
+                            h.float("GameTime.getTimeOfDay")
+                        };
+                        h.call(&format!(
+                            "Lua.LuaEventManager.triggerEvent(OnSleepingTick, {}, {})",
+                            double_to_string(f64::from(i)),
+                            double_to_string(f64::from(hours))
+                        ))?;
+                    }
+                    i += 1;
+                }
+            }
+
+            h.call("modding.ActiveMods.renderUI")?;
+            h.call("input.JoypadManager.renderUI")?;
+        }
+
+        if h.flag("core.Core.debug")
+            && h.flag("DebugOptions.animation.animRenderPicker")
+            && h.has_player(0)
+        {
+            h.call("core.skinnedmodel.advancedanimation.AdvancedAnimator.render")?;
+        }
+
+        if h.flag("core.Core.debug") {
+            h.call("core.skinnedmodel.model.ModelOutlines.renderDebug")?;
+        }
+
+        h.call("core.Core.EndFrameUI")
     }
 
     /// zombie.gameStates.IngameState.onDisplayFocusGained

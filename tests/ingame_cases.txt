@@ -301,3 +301,76 @@ flag input.GameKeyboard.isKeyPressed(66) false
 flag input.GameKeyboard.isKeyPressed(67) true
 update
 redirect
+
+# render: one player, nothing special
+reset
+player 0
+float ui.UIManager.getFadeAlpha(0) 0.5
+render
+
+# render: split screen with a hole at player 0, UI elements, progress bars, markers, debug renders
+reset
+int characters.IsoPlayer.numPlayers 3
+player 1
+player 2
+ui false true true -1
+ui false true true 1
+ui false false true -1
+ui false true false -1
+ui true true true -1
+ui false true true 2
+flag ui.UIManager.getProgressBar(1) true
+flag ui.UIManager.getProgressBar(2) true
+flag ui.ActionProgressBar.isVisible true
+flag core.PerformanceSettings.fboRenderChunk true
+flag DebugOptions.offscreenBuffer.render true
+flag DebugOptions.character.debug.render.fmodRoomType true
+flag DebugOptions.zombieRenderThump true
+float ui.UIManager.getFadeAlpha(1) 1.0
+float ui.UIManager.getFadeAlpha(2) 1.0
+flag players[1].isAsleep true
+float GameTime.getTimeOfDay 3.25
+render
+flag players[1].isDead true
+flag players[2].isAsleep true
+flag network.GameClient.fastForward true
+float GameTime.serverTimeOfDay 4.5
+flag ui.ActionProgressBar.isVisible false
+render
+flag network.GameServer.server true
+render
+
+# render: EndFrame and EndFrameText throwing are swallowed
+reset
+player 0
+fail core.Core.EndFrame(0)
+render
+fail core.Core.EndFrameText(0)
+render
+
+# renderframe: no instance, the toggled animation text
+reset
+player 0
+flag core.Core.debug true
+flag input.GameKeyboard.isKeyPressed(TOGGLE_ANIMATION_TEXT) true
+renderframe 0
+renderframe 0
+renderframetext 0
+
+# renderframeui: the FPS graph's key held and released, the debug draws
+reset
+player 0
+flag input.GameKeyboard.isKeyDown(DISPLAY_FPS) true
+renderframeui
+renderframeui
+flag input.GameKeyboard.isKeyDown(DISPLAY_FPS) false
+renderframeui
+flag ui.FPSGraph.isVisible true
+flag input.GameKeyboard.isKeyDown(DISPLAY_FPS) true
+renderframeui
+flag core.Core.debug true
+flag characters.IsoPlayer.isGhostMode true
+flag DebugOptions.animation.animRenderPicker true
+renderframeui
+noFrameUi
+renderframeui

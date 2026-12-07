@@ -54,6 +54,8 @@ public class IngameProbe {
     static final Map<String, Float> floats = new HashMap<>();
     static final Map<String, String> strings = new HashMap<>();
     static Path dir;
+    static final ArrayList<zombie.ui.UIElementInterface> ui = new ArrayList<>();
+    static boolean noFrameUi;
     static long clock, clockStep;
     static int updatesToId, busy, current;
     static final IsoPlayer[] allocated = new IsoPlayer[4];
@@ -111,7 +113,6 @@ public class IngameProbe {
         return flags.getOrDefault(name, false);
     }
     public static boolean flag(Object path) { return flag(String.valueOf(path)); }
-    public static boolean flag(int v, String name) { return flag(name + "(" + v + ")"); }
     public static int intOf(String name) { return ints.getOrDefault(name, 0); }
     public static float floatOf(String name) { return floats.getOrDefault(name, 0.0F); }
     public static String stringOf(String name) { return strings.getOrDefault(name, ""); }
@@ -135,7 +136,7 @@ public class IngameProbe {
     }
     public static boolean camera(IsoGameCharacter c) { log("camera " + index(c)); return true; }
     public static void startFrame(Core c, int n, boolean clear) { log("StartFrame " + n + " " + clear); }
-    public static boolean startFrameUi(Core c) { log("StartFrameUI"); return true; }
+    public static boolean startFrameUi(Core c) { log("StartFrameUI"); return !noFrameUi; }
     public static void dirty(IsoGameCharacter p, boolean v) { call("players[" + index(p) + "].dirtyRecalcGridStack=" + v); }
     public static void dirtyTime(IsoGameCharacter p, float v) { call("players[" + index(p) + "].dirtyRecalcGridStackTime=" + v); }
     // update
@@ -183,6 +184,22 @@ public class IngameProbe {
         call(name + ".checkInstance");
         return unsafe.allocateInstance(Class.forName("zombie." + name));
     }
+    // render
+    public static ArrayList<zombie.ui.UIElementInterface> getUI() { return ui; }
+    public static zombie.ui.ActionProgressBar progressBar(int n) throws Exception {
+        return flag("ui.UIManager.getProgressBar(" + n + ")")
+            ? (zombie.ui.ActionProgressBar) unsafe.allocateInstance(zombie.ui.ActionProgressBar.class) : null;
+    }
+    public static Boolean visible(zombie.ui.ActionProgressBar b) { return flag("ui.ActionProgressBar.isVisible"); }
+    public static Boolean visible(zombie.ui.FPSGraph g) { return flag("ui.FPSGraph.isVisible"); }
+    public static float fadeAlpha(double n) { return floatOf("ui.UIManager.getFadeAlpha(" + (int) n + ")"); }
+    public static boolean keyPressed(int k) { return flag("input.GameKeyboard.isKeyPressed(" + k + ")"); }
+    public static boolean keyDown(int k) { return flag("input.GameKeyboard.isKeyDown(" + k + ")"); }
+    public static boolean keyPressed(Object k) { return flag("input.GameKeyboard.isKeyPressed(" + k + ")"); }
+    public static boolean keyDown(Object k) { return flag("input.GameKeyboard.isKeyDown(" + k + ")"); }
+    public static boolean asleep(IsoPlayer p) { return flag("players[" + index(p) + "].isAsleep"); }
+    public static boolean dead(IsoPlayer p) { return flag("players[" + index(p) + "].isDead"); }
+    public static zombie.core.skinnedmodel.advancedanimation.AdvancedAnimator animator(IsoPlayer p) { return null; }
     // enter and exit
     public static UdpConnection connection() throws Exception {
         return flag("network.GameClient.connection") ? (UdpConnection) unsafe.allocateInstance(UdpConnection.class) : null;
@@ -228,7 +245,12 @@ public class IngameProbe {
             "ui/UIManager.getFadeAlpha", "fadeAlpha", "iso/IsoCamera.getCameraCharacter", "cameraCharacter",
             "audio/ObjectAmbientEmitters.getInstance", "emitters", "core/PZForkJoinPool.commonPool", "pool",
             "core/profiling/PerformanceProfileProbe.profile", "profile", "GameProfiler.profile", "profile",
-            "core/raknet/UdpConnection.getIP", "getIP", "savefile/SavefileThumbnail.createForMP", "createForMP"};
+            "core/raknet/UdpConnection.getIP", "getIP", "savefile/SavefileThumbnail.createForMP", "createForMP",
+            "ui/UIManager.getUI", "getUI", "ui/UIManager.getProgressBar", "progressBar",
+            "ui/ActionProgressBar.isVisible", "visible", "ui/FPSGraph.isVisible", "visible",
+            "input/GameKeyboard.isKeyPressed", "keyPressed", "input/GameKeyboard.isKeyDown", "keyDown",
+            "characters/IsoPlayer.isAsleep", "asleep", "characters/IsoPlayer.isDead", "dead",
+            "characters/IsoPlayer.getAdvancedAnimator", "animator"};
         for (int i = 0; i < pairs.length; i += 2) REDIRECT.put("zombie/" + pairs[i], pairs[i + 1]);
         REDIRECT.put("fmod/javafmod.FMOD_System_Update", "fmodUpdate");
         REDIRECT.put("java/lang/System.currentTimeMillis", "now");
@@ -263,6 +285,7 @@ public class IngameProbe {
     }
     static boolean game(String owner) {
         return owner.startsWith("zombie/") && !own(owner) && !owner.startsWith("zombie/util/")
+            && !owner.equals("zombie/ui/UIElementInterface")
             && !owner.equals("zombie/core/BoxedStaticValues") || owner.startsWith("fmod/") || owner.startsWith("org/lwjglx/");
     }
     static String label(String owner, String member) {
@@ -287,6 +310,10 @@ public class IngameProbe {
         String to = REDIRECT.get(key);
         if (to != null) {
             if (receiver) t = t.insertParameterTypes(0, ii.owner().asSymbol());
+            // a KeybindId is its field's name here (the class's registry stays unloaded)
+            if (t.parameterCount() == 1 && t.parameterType(0).descriptorString().equals("Lzombie/input/KeybindId;")) {
+                t = t.changeParameterType(0, ConstantDescs.CD_Object);
+            }
             cb.invokestatic(PROBE, to, t);
             return true;
         }
@@ -317,11 +344,6 @@ public class IngameProbe {
             }
             cb.ldc(label(owner, name));
             cb.invokestatic(PROBE, "call", MethodTypeDesc.of(ConstantDescs.CD_void, a, ConstantDescs.CD_String));
-            return true;
-        }
-        if (ret.equals("Z") && args.size() == 1 && !receiver && args.get(0).descriptorString().equals("I")) {
-            cb.ldc(label(owner, name));
-            cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_int, ConstantDescs.CD_String));
             return true;
         }
         if (ret.equals("Z") && args.size() <= 1) {
@@ -365,6 +387,10 @@ public class IngameProbe {
                 ClassDesc.of("zombie.characters.IsoGameCharacter"), type));
             return true;
         }
+        if (owner.equals("zombie/input/KeybindId")) {
+            cb.ldc(name);
+            return true;
+        }
         if (!game(owner)) return false;
         if (key.equals("zombie/iso/IsoChunkMap.ignore")) {
             cb.invokestatic(PROBE, "ignore", MethodTypeDesc.of(ConstantDescs.CD_boolean, fi.owner().asSymbol()));
@@ -388,6 +414,12 @@ public class IngameProbe {
             cb.invokestatic(PROBE, "flag", MethodTypeDesc.of(ConstantDescs.CD_boolean, ConstantDescs.CD_String));
             return true;
         }
+        if (fi.opcode() == Opcode.GETFIELD && type.descriptorString().equals("F")) {
+            cb.pop();
+            cb.ldc(label(owner, name));
+            cb.invokestatic(PROBE, "floatOf", MethodTypeDesc.of(ConstantDescs.CD_float, ConstantDescs.CD_String));
+            return true;
+        }
         if (fi.opcode() == Opcode.GETFIELD) {
             if (key.equals("zombie/iso/IsoCell.chunkMap")) {
                 cb.pop();
@@ -404,6 +436,12 @@ public class IngameProbe {
             return true;
         }
         boolean instance = name.equals("instance") || name.equals("INSTANCE") || name.equals("Instance");
+        if (fi.opcode() == Opcode.PUTSTATIC && key.equals("zombie/ui/FPSGraph.instance")) {
+            cb.pop();
+            cb.ldc("ui.FPSGraph.instance=true");
+            cb.invokestatic(PROBE, "call", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String));
+            return true;
+        }
         if (fi.opcode() == Opcode.PUTSTATIC) {
             if (instance) cb.pop();
             else {
@@ -451,6 +489,14 @@ public class IngameProbe {
                     }
                 } else if (ce instanceof InvokeInstruction ii && invoke(cb, ii)) return;
                 if (ce instanceof FieldInstruction fi && field(cb, fi)) return;
+                // whatever is left of the game would run for real: say so
+                if (ce instanceof InvokeInstruction ii && game(ii.owner().asInternalName())) {
+                    System.err.println("UNHANDLED " + ii.owner().asInternalName() + "." + ii.name().stringValue()
+                        + ii.type().stringValue());
+                }
+                if (ce instanceof FieldInstruction fi && game(fi.owner().asInternalName())) {
+                    System.err.println("UNHANDLED " + fi.owner().asInternalName() + "." + fi.name().stringValue());
+                }
                 cb.with(ce);
             })));
     }
@@ -479,11 +525,11 @@ public class IngameProbe {
         x.setAccessible(true);
         return x;
     }
-    static Object run(String name) throws Throwable {
-        Method m = cls.getDeclaredMethod(name);
+    static Object run(String name, Object... args) throws Throwable {
+        Method m = args.length == 0 ? cls.getDeclaredMethod(name) : cls.getDeclaredMethod(name, int.class);
         m.setAccessible(true);
         try {
-            return m.invoke(state);
+            return m.invoke(state, args);
         } catch (java.lang.reflect.InvocationTargetException e) {
             log("threw " + e.getCause().getMessage());
             if (!fail.equals(e.getCause().getMessage())) throw e.getCause();
@@ -541,6 +587,8 @@ public class IngameProbe {
         chunkGridWidth = 0;
         numPlayers = 1;
         for (int i = 0; i < 4; i++) players[i] = null;
+        ui.clear();
+        noFrameUi = false;
         f("waitMul").set(null, 20);
         f("loading").set(null, false);
         state = cls.getConstructor().newInstance();
@@ -586,6 +634,27 @@ public class IngameProbe {
                     else if (x.getType() == float.class) x.set(state, Float.parseFloat(n[1]));
                     else x.set(state, n[1].equals("null") ? null : n[1].replace('_', ' '));
                 }
+                // ui <progress bar> <visible> <follows the world> <this player only>
+                case "ui" -> {
+                    int id = ui.size();
+                    if (Boolean.parseBoolean(n[0])) {
+                        ui.add((zombie.ui.UIElementInterface) unsafe.allocateInstance(zombie.ui.ActionProgressBar.class));
+                    } else {
+                        ui.add((zombie.ui.UIElementInterface) java.lang.reflect.Proxy.newProxyInstance(
+                            IngameProbe.class.getClassLoader(), new Class<?>[]{zombie.ui.UIElementInterface.class},
+                            (p, m, args) -> switch (m.getName()) {
+                                case "isVisible" -> Boolean.valueOf(n[1]);
+                                case "isFollowGameWorld" -> Boolean.valueOf(n[2]);
+                                case "getRenderThisPlayerOnly" -> Integer.valueOf(n[3]);
+                                case "render" -> { call("ui.UIElementInterface.render " + id); yield null; }
+                                default -> throw new AssertionError(m.getName());
+                            }));
+                    }
+                }
+                case "noFrameUi" -> noFrameUi = true;
+                case "render" -> run("render");
+                case "renderframe", "renderframetext" -> run(w[0], Integer.parseInt(arg));
+                case "renderframeui" -> run("renderframeui");
                 case "update" -> {
                     Object action = run("update");
                     if (action != null) log("action " + action);

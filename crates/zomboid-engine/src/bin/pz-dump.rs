@@ -18963,7 +18963,7 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
 pub fn ingame(cases: &Path) -> Result<String, String> {
     use std::collections::{HashMap, HashSet};
     use zomboid_engine::java::float_to_string as fs;
-    use zomboid_engine::zombie::game_states::ingame_state::{IngameHost, IngameState};
+    use zomboid_engine::zombie::game_states::ingame_state::{IngameHost, IngameState, UiElement};
 
     #[derive(Default)]
     struct Host {
@@ -18974,6 +18974,8 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         strings: HashMap<String, String>,
         dir: String,
         fail: String,
+        ui: Vec<UiElement>,
+        start_frame_ui_false: bool,
         clock: i64,
         clock_step: i64,
         updates_to_id: i32,
@@ -19032,6 +19034,9 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
             }
             match member {
                 "characters.IsoPlayer.getInstance" => self.players[self.current],
+                "characters.IsoPlayer.isAsleep" => {
+                    self.flags.contains(&format!("players[{}].isAsleep", self.current))
+                }
                 "iso.IsoCamera.getCameraCharacter" => self.players[0],
                 _ => self.flags.contains(member),
             }
@@ -19069,6 +19074,9 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                 fs(alpha)
             ));
         }
+        fn ui_elements(&mut self) -> Vec<UiElement> {
+            self.ui.clone()
+        }
         fn has_player(&mut self, i: usize) -> bool {
             self.players[i]
         }
@@ -19084,7 +19092,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         }
         fn start_frame_ui(&mut self) -> bool {
             self.emit("StartFrameUI");
-            true
+            !self.start_frame_ui_false
         }
         fn rich_presence(&mut self, status: &str, connect: &str) {
             self.emit(&format!("richPresence [{status}] [{connect}]"));
@@ -19273,6 +19281,25 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
             "update" => s.update(&mut h).map(|a| {
                 h.emit(&format!("action {}", a.name()));
             }),
+            // ui <progress bar> <visible> <follows the world> <this player only>
+            "ui" => {
+                h.ui.push(UiElement {
+                    id: h.ui.len(),
+                    progress_bar: w[0] == "true",
+                    visible: w.get(1) == Some(&"true"),
+                    follow_game_world: w.get(2) == Some(&"true"),
+                    render_this_player_only: num(3)? as i32,
+                });
+                Ok(())
+            }
+            "noFrameUi" => {
+                h.start_frame_ui_false = true;
+                Ok(())
+            }
+            "render" => s.render(&mut h),
+            "renderframe" => s.render_frame(&mut h, num(0)? as i32),
+            "renderframetext" => s.render_frame_text(&mut h, num(0)? as i32),
+            "renderframeui" => s.render_frame_ui(&mut h),
             "enter" => s.enter(&mut h),
             "exit" => s.exit(&mut h),
             "yield" => s.yield_(&mut h),
