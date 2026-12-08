@@ -24,7 +24,11 @@ use zomboid_engine::zombie::iso::iso_world::{
 };
 use zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use zomboid_engine::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
+use zomboid_engine::zombie::radio::channel_category::{ChannelCategory, GameMode};
 use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
+use zomboid_engine::zombie::radio::radio_data::RadioText;
+use zomboid_engine::zombie::radio::scripting::radio_channel::RadioChannel;
+use zomboid_engine::zombie::radio::zomboid_radio::{ChannelNames, InitInputs, ZomboidRadio};
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::scripting::sprite_config::init_scripts_post_tile_def;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
@@ -262,12 +266,15 @@ pub fn chunkload(root: &Path, save: &Path, args: &[String]) -> Result<String, St
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
     )?;
     let lua_path = media.join("lua/shared/RecordedMedia/recorded_media.lua");
-    let factory = InventoryItemFactory::new(
+    let mut factory = InventoryItemFactory::new(
         &dictionary,
         &scripts,
         recorded_media,
         &std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?,
     );
+    // what the item creation draws read: the flatpack sprites and the oracle server's radio channels
+    factory.set_flatpack_sprites(&sm, &alias);
+    factory.set_radio_channels(&oracle_radio_channels(root)?);
     let mut rand = RandAbstract::new(java::Random::new(12345));
 
     // the port's job order: CellLoader.LoadCellBinaryChunk's chunk map jobs, then WorldStreamer.threadLoop
@@ -311,4 +318,175 @@ pub fn chunkload(root: &Path, save: &Path, args: &[String]) -> Result<String, St
         eprintln!("logged: {l}");
     }
     Ok(h.out)
+}
+
+/// A `java.util.Random` that counts its `next(bits)` calls (the probe's CountingRandom).
+struct CountingRandom {
+    r: java::Random,
+    n: u32,
+}
+
+impl CountingRandom {
+    fn next(&mut self, bits: u32) -> i32 {
+        self.n += 1;
+        self.r.next(bits)
+    }
+}
+
+impl java::JavaRandom for CountingRandom {
+    /// java.util.Random.nextInt(int bound)
+    fn next_int_bound(&mut self, bound: i32) -> i32 {
+        let mut r = self.next(31);
+        let m = bound.wrapping_sub(1);
+        if bound & m == 0 {
+            ((bound as i64).wrapping_mul(r as i64) >> 31) as i32
+        } else {
+            let mut u = r;
+            loop {
+                r = u % bound;
+                if u.wrapping_sub(r).wrapping_add(m) >= 0 {
+                    break;
+                }
+                u = self.next(31);
+            }
+            r
+        }
+    }
+    /// java.util.Random.nextFloat()
+    fn next_float(&mut self) -> f32 {
+        self.next(24) as f32 / (1 << 24) as f32
+    }
+}
+
+struct KeyText;
+
+impl RadioText for KeyText {
+    fn text(&mut self, key: &str) -> Result<String, String> {
+        Ok(key.to_string())
+    }
+}
+
+const EBS_NAME: &str = "Automated Emergency Broadcast System";
+
+/// The oracle server's radio channel tables: ZomboidRadio.Init of a new game (RadioData.xml), with the Lua
+/// `DynamicRadio.OnLoadRadioScripts` channel at a random frequency in 88000..108000 (each server start draws its own;
+/// every radio script's range holds that whole band, so the creation draws do not depend on which).
+pub fn oracle_radio_channels(root: &Path) -> Result<ChannelNames, String> {
+    let mut zr = ZomboidRadio::new(GameMode::Server, 0);
+    let inp = InitInputs {
+        saved_world_version: -1,
+        time_since_apo: 1,
+        nights_survived: 0,
+        hour: 0,
+        game_mode: "Multiplayer",
+        radio_save: None,
+    };
+    let mut rand = RandAbstract::new(java::Random::new(0));
+    let mut handler =
+        |radio: &mut ZomboidRadio, _new: bool, rand: &mut RandAbstract<java::Random>| {
+            let f = radio.names.get_random_frequency(88000, 108000, rand);
+            let mut ch =
+                RadioChannel::new_dynamic(EBS_NAME, f, ChannelCategory::Emergency, "EMRG-711984");
+            ch.set_air_counter_multiplier(1.0);
+            radio.add_channel(ch, false);
+        };
+    zr.init(root, &inp, &mut KeyText, &mut rand, &mut handler)?;
+    Ok(zr.names)
+}
+
+/// `pz-dump itemcreate <root> <save>`: what tests/original_probe/ItemCreateProbe.java prints, from the port: the radio
+/// channel lists, then per registry id of the save's WorldDictionary.bin the next() calls of the creation draws
+/// (`InventoryItemFactory::create_draws`, a counting java.util.Random(id) per id) and what they set.
+pub fn itemcreate(root: &Path, save: &Path) -> Result<String, String> {
+    let scripts = ScriptManager::load(root)?;
+    let (sm, alias, _defs) = tile_definitions(root, &scripts)?;
+    let dict_path = save.join("WorldDictionary.bin");
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
+    )?;
+    let media_path = save.join("recorded_media.bin");
+    let recorded_media = RecordedMedia::load(
+        &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
+    )?;
+    let lua_path = root.join("media/lua/shared/RecordedMedia/recorded_media.lua");
+    let mut factory = InventoryItemFactory::new(
+        &dictionary,
+        &scripts,
+        recorded_media,
+        &std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?,
+    );
+    factory.set_flatpack_sprites(&sm, &alias);
+    let names = oracle_radio_channels(root)?;
+    factory.set_radio_channels(&names);
+    let mut out = String::new();
+    for cat in [
+        "Undefined",
+        "Radio",
+        "Television",
+        "Military",
+        "Amateur",
+        "Bandit",
+        "Emergency",
+        "Other",
+    ] {
+        let mut keys: Vec<(i32, &String)> = names
+            .get_channel_list(cat)
+            .map(|m| m.iter().map(|(k, v)| (*k, v)).collect())
+            .unwrap_or_default();
+        keys.sort();
+        let fs: Vec<String> = keys
+            .iter()
+            .map(|(k, v)| {
+                if v.as_str() == EBS_NAME {
+                    "EBS".to_string()
+                } else {
+                    k.to_string()
+                }
+            })
+            .collect();
+        let _ = writeln!(out, "R\t{cat}\t{}\t{}", fs.len(), fs.join(","));
+    }
+    for (&id, info) in &dictionary.items {
+        if id < 0 {
+            continue;
+        }
+        let valid = if info.obsolete || info.removed {
+            "invalid"
+        } else {
+            "valid"
+        };
+        let _ = write!(out, "{id}\t{}\t{valid}\t", info.full_type);
+        let mut rand = RandAbstract::new(CountingRandom {
+            r: java::Random::new(i64::from(id)),
+            n: 0,
+        });
+        let d = factory.create_draws(id, &mut rand)?;
+        let n = rand.rand.n;
+        let Some(d) = d else {
+            let _ = writeln!(out, "null\t{n}");
+            continue;
+        };
+        let class = d.class.class_name().unwrap_or("null");
+        let extra = if let Some((h, m)) = d.alarm {
+            format!("{h}:{m}")
+        } else if let Some(p) = &d.palette {
+            p.clone()
+        } else if let Some((presets, channel)) = d.radio {
+            if presets > 0 {
+                format!("p{presets}")
+            } else {
+                channel.to_string()
+            }
+        } else if let Some(m) = &d.map_id {
+            m.clone()
+        } else {
+            "-".to_string()
+        };
+        let _ = writeln!(
+            out,
+            "{class}\t{n}\t{}\t{}\t{}\t{extra}",
+            d.id, d.key_id, d.model_index
+        );
+    }
+    Ok(out)
 }

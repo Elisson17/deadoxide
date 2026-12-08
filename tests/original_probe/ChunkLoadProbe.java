@@ -107,6 +107,8 @@ public class ChunkLoadProbe {
             rf.set(RandStandard.INSTANCE, new java.util.Random(12345L));
             var gp = IsoChunk.class.getDeclaredMethod("getFromPool");
             gp.setAccessible(true);
+            // the loads run on a worker thread, as the real game's World Streamer runs them (ChunkSaveProbe.onStreamerThread)
+            ChunkSaveProbe.onStreamerThread(() -> {
             for (int[] j : jobs) {
                 StringBuilder sb = new StringBuilder();
                 IsoChunk ch = (IsoChunk) gp.invoke(null);
@@ -129,6 +131,7 @@ public class ChunkLoadProbe {
                 squares(sb, ch);
                 out.print(sb);
             }
+            });
         }, true);
     }
 }
