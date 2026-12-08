@@ -195,12 +195,16 @@ impl ZomboidFileSystem {
             mod_folders_order: None,
         };
         let mut load_list = Vec::new();
-        search_folders(&canonical.join("media"), &mut load_list);
-        for entry in load_list {
-            let rel = fs.get_relative_file(&entry);
+        let media = canonical.join("media");
+        let media_is_dir = media.is_dir();
+        search_folders(&media, media_is_dir, &mut load_list);
+        // each entry's isDirectory as the walk read it (the original asks the disk again in getRelativeFile and
+        // here: the same answer, ~3 stats per file fewer over ~49000 files)
+        for (entry, is_dir) in load_list {
+            let rel = fs.get_relative_file_known(&fs.base_lower_uri, &entry, is_dir);
             let file = crate::java::file_normalize(&entry);
             let mut abs = fs.absolute(&file);
-            if Path::new(&abs).is_dir() {
+            if is_dir {
                 abs.push('/');
             }
             fs.active_file_map.insert(rel.to_lowercase(), abs.clone());
@@ -294,7 +298,18 @@ impl ZomboidFileSystem {
     /// which gives ""), with a '/' kept from `string`; `string` itself when it is not inside the root.
     pub fn get_relative_file_to(&self, root_uri_path: &str, string: &str) -> String {
         let absolute_path = self.absolute(&java::file_normalize(string));
-        let cp = normalize_uri_path(&uri_path(&absolute_path.to_lowercase()));
+        let is_dir = Path::new(&absolute_path.to_lowercase()).is_dir();
+        self.get_relative_file_known(root_uri_path, string, is_dir)
+    }
+
+    /// `get_relative_file_to` with `new File(string).isDirectory()` already known.
+    fn get_relative_file_known(&self, root_uri_path: &str, string: &str, is_dir: bool) -> String {
+        let absolute_path = self.absolute(&java::file_normalize(string));
+        let mut cp = absolute_path.to_lowercase();
+        if is_dir && !cp.ends_with('/') {
+            cp.push('/');
+        }
+        let cp = normalize_uri_path(&cp);
         let mut bp = normalize_uri_path(root_uri_path);
         if bp != cp {
             if !bp.ends_with('/') {
@@ -665,10 +680,11 @@ impl ZomboidFileSystem {
             let mod_pathbase_uri =
                 uri_path(&self.absolute(&java::file_normalize(&sub.to_lowercase())));
             let mut load_list = Vec::new();
-            search_folders(Path::new(&sub), &mut load_list);
-            for entry in load_list {
+            let sub_path = Path::new(&sub);
+            search_folders(sub_path, sub_path.is_dir(), &mut load_list);
+            for (entry, is_dir) in load_list {
                 let rel = self
-                    .get_relative_file_to(&mod_pathbase_uri, &entry)
+                    .get_relative_file_known(&mod_pathbase_uri, &entry, is_dir)
                     .to_lowercase();
                 // DebugType.Mod.println("mod \"<id>\" overrides <rel>") for a known path other than mod.info/poster.png
                 let abs_path = self.absolute(&java::file_normalize(&entry));
@@ -825,19 +841,26 @@ fn uri_path(abs: &str) -> String {
 
 /// zombie.ZomboidFileSystem.searchFolders: every file under `fo`, and the folders whose path contains `media/maps/`,
 /// as `getAbsolutePath()` with "./" removed, in `File.list` order.
-fn search_folders(fo: &Path, load_list: &mut Vec<String>) {
+/// Each entry with its `isDirectory()`, `is_dir` being `fo`'s: read from the folder listing (a link is followed, as
+/// File.isDirectory does), not asked of the disk again.
+fn search_folders(fo: &Path, is_dir: bool, load_list: &mut Vec<(String, bool)>) {
     let path = slashes(fo).replace("./", "");
-    if fo.is_dir() {
+    if is_dir {
         if path.contains("media/maps/") {
-            load_list.push(path);
+            load_list.push((path, true));
         }
         if let Ok(rd) = std::fs::read_dir(fo) {
             for e in rd.flatten() {
-                search_folders(&fo.join(e.file_name()), load_list);
+                let child = fo.join(e.file_name());
+                let child_is_dir = match e.file_type() {
+                    Ok(t) if !t.is_symlink() => t.is_dir(),
+                    _ => child.is_dir(),
+                };
+                search_folders(&child, child_is_dir, load_list);
             }
         }
     } else {
-        load_list.push(path);
+        load_list.push((path, false));
     }
 }
 

@@ -380,9 +380,22 @@ was already proven by the `ingame` oracle (every call redirected).
   (1 MiB on Windows by default, overflowed by the scene made inside the window handler: `zomboid-client/build.rs` reserves
   64 MiB), the scene's first redraw (an adopted window gets none from the system), and the World Streamer snapshot of a
   chunk holding an `IsoWorldInventoryObject` (its unnamed sprite now travels as such; the standalone `--save` scene
-  failed on it too). The scene takes about 45 s to make (cell, combat assets, Lua inventory UI), as it does alone.
-- UNKNOWN: some textures flicker in that run (the user's report); whether the standalone scene does the same on this save
-  was not compared. The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
+  failed on it too).
+- Load time (2026-12-08, Windows 11, Kaspersky on, the game under `Program Files (x86)`): the scene took about 45 s to
+  make, as it does alone, and now about 13 s (the cell 8.8 s, the combat assets 0.8 s, the Lua inventory UI 3.4 s; the
+  `load timing:` log lines of `scene.rs`). Most of it was `ZomboidFileSystem.init`'s walk of the ~49k `media` entries,
+  which stat'ed each entry two or three times (Java's `File.isDirectory` per child, then `getRelativeFile`'s own check):
+  the port now takes each child's type from the directory listing and stats only what it did not list. Same results:
+  `oracle_hashes` (148 pass; `msmain`, `msrender`, `tislogo` fail as they did before), `menu_session` 4/4,
+  `lua_require_parity` IDENTICAL. Left: the WorldGen runtime (~3 s) is built twice, by the scene and by the streamer,
+  and the scene reads the save the menu session already loaded.
+- Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
+  (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
+  walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
+  sprite's edge moves by a pixel at a different frame), with no sprite missing. UNKNOWN: whether the `--menu` run flickers
+  in a way the standalone scene does not (its frames not captured yet; `--menu` passes `--capture-frames` and
+  `--hold-keys` on to the scene), and whether the real game snaps the camera to whole pixels.
+- The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
 

@@ -1136,6 +1136,39 @@ struct App {
     submitted_frames:u64,
     /// The window to draw in instead of making one (the menu's, after its loading screen: menu::run)
     adopt_window:Option<Arc<Window>>,
+    /// `--capture-frames <dir> <first> <count>`: presented frames `first..first+count` written as PNGs (a diagnostic)
+    capture:Option<(std::path::PathBuf,u64,u64)>,
+    /// Frames presented so far
+    presented:u64,
+}
+
+/// One presented surface texture into `out` as RGBA8 PNG (`bgra`: the surface's channel order). A diagnostic of
+/// `--capture-frames`; the surface must have been configured with COPY_SRC.
+fn capture_surface(device:&wgpu::Device,queue:&wgpu::Queue,tex:&wgpu::Texture,size:(u32,u32),bgra:bool,
+    out:&std::path::Path)->anyhow::Result<()>{
+    let bpr=(size.0*4).div_ceil(256)*256;
+    let buf=device.create_buffer(&wgpu::BufferDescriptor{label:None,size:u64::from(bpr*size.1),
+        usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+    let mut enc=device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(tex.as_image_copy(),wgpu::TexelCopyBufferInfo{buffer:&buf,
+        layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(bpr),rows_per_image:Some(size.1)}},
+        wgpu::Extent3d{width:size.0,height:size.1,depth_or_array_layers:1});
+    queue.submit([enc.finish()]);
+    let slice=buf.slice(..);
+    slice.map_async(wgpu::MapMode::Read,|_|{});
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let data=slice.get_mapped_range()?;
+    let mut rgba=Vec::with_capacity((size.0*size.1*4) as usize);
+    for row in 0..size.1{
+        let line=&data[(row*bpr) as usize..(row*bpr+size.0*4) as usize];
+        if bgra{for px in line.chunks_exact(4){rgba.extend_from_slice(&[px[2],px[1],px[0],px[3]]);}}
+        else{rgba.extend_from_slice(line);}
+    }
+    let mut png=png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(out)?),size.0,size.1);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()?.write_image_data(&rgba)?;
+    Ok(())
 }
 
 /// Prefer truly unsynchronized presentation; never silently fall back to FIFO.
@@ -1204,8 +1237,10 @@ impl ApplicationHandler for App {
             Err(e)=>{log::error!("{e}");el.exit();return;}
         };
         println!("presentation: {present_mode:?} (adapter: {})",adapter.get_info().name);
+        let copy_src=self.capture.is_some()&&caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: if copy_src{wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC}
+                else{wgpu::TextureUsages::RENDER_ATTACHMENT},
             format,
             width: sz.width.max(1),
             height: sz.height.max(1),
@@ -2236,6 +2271,18 @@ impl ApplicationHandler for App {
                             l.window.set_cursor_visible(ui.display_cursor());
                         }
                         profile.ui=frame_profile::ms(ui_start);
+                        if let Some((dir,first,count))=&self.capture{
+                            let n=self.presented;
+                            if n>=*first&&n<first+count&&l.config.usage.contains(wgpu::TextureUsages::COPY_SRC){
+                                let bgra=matches!(l.config.format,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Bgra8UnormSrgb);
+                                let out=dir.join(format!("frame_{n:05}.png"));
+                                if let Err(e)=capture_surface(&l.gfx.device,&l.gfx.queue,&f.texture,size,bgra,&out){
+                                    log::error!("capture {}: {e}",out.display());
+                                }
+                                if n+1==first+count{println!("captured frames {first}..{} into {}",first+count,dir.display());}
+                            }
+                        }
+                        self.presented+=1;
                         let present_start=std::time::Instant::now();
                         l.gfx.queue.present(f);
                         profile.present=frame_profile::ms(present_start);
@@ -2305,6 +2352,13 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
         // read, in the menu's window
         let exe = a.first().cloned().unwrap_or_default();
         let world_root = root.clone();
+        // the scene's diagnostics given to `--menu` go on to the world scene
+        let mut forward = Vec::new();
+        for (flag, n) in [("--capture-frames", 3), ("--hold-keys", 1)] {
+            if let Some(i) = a.iter().position(|s| s == flag) {
+                forward.extend(a.iter().skip(i).take(n + 1).cloned());
+            }
+        }
         let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
                               window: std::sync::Arc<Window>|
               -> anyhow::Result<Box<dyn ApplicationHandler>> {
@@ -2317,6 +2371,8 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
                 start.x.to_string(),
                 start.y.to_string(),
             ];
+            let mut args = args;
+            args.extend(forward.iter().cloned());
             let mut slot = None;
             run_main(args, Some(&mut slot))?;
             let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
@@ -3977,7 +4033,10 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         lua,
         acc: 0.0,
-        keys: Default::default(),
+        // `--hold-keys WD`: those keys held from the start (a diagnostic of the moving scene, as `--capture-frames`)
+        keys: a.iter().position(|s|s=="--hold-keys").and_then(|i|a.get(i+1)).map(|k|k.chars().filter_map(|c|match c.to_ascii_uppercase(){
+            'W'=>Some(KeyCode::KeyW),'A'=>Some(KeyCode::KeyA),'S'=>Some(KeyCode::KeyS),'D'=>Some(KeyCode::KeyD),_=>None}).collect())
+            .unwrap_or_default(),
         drag: None,
         last: std::time::Instant::now(),
         height: None,
@@ -3995,6 +4054,13 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
         profile_frames,
         submitted_frames:0,
         adopt_window:None,
+        capture:a.iter().position(|s|s=="--capture-frames").map(|i|{
+            let dir=std::path::PathBuf::from(a.get(i+1).ok_or_else(||anyhow::anyhow!("--capture-frames <dir> <first> <count>"))?);
+            let n=|k:usize|a.get(i+k).and_then(|v|v.parse::<u64>().ok()).ok_or_else(||anyhow::anyhow!("--capture-frames <dir> <first> <count>"));
+            std::fs::create_dir_all(&dir)?;
+            Ok::<_,anyhow::Error>((dir,n(2)?,n(3)?))
+        }).transpose()?,
+        presented:0,
     };
     if let Some(sink)=sink{
         *sink=Some(app);
