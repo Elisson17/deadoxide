@@ -11,7 +11,7 @@ use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::core::translator::Translator;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::util::string_utils::is_null_or_whitespace;
-use crate::zombie::zomboid_file_system::{PzModFolder, ZomboidFileSystem};
+use crate::zombie::zomboid_file_system::{path_resolve_native, PzModFolder, ZomboidFileSystem};
 
 /// What `ChooseGameInfo` reaches that the port does not have: the textures' load state and the game mode registry.
 pub trait ChooseGameInfoHost {
@@ -333,20 +333,12 @@ pub struct Mod {
     pub valid: bool,
 }
 
-/// java.nio.file.Path.resolve(String) of a normalized Unix path.
+/// java.nio.file.Path.resolve(String) of a path normalized for this platform (`\` on Windows).
 fn path_resolve(base: &str, other: &str) -> String {
-    if other.starts_with('/') || base.is_empty() {
-        other.to_string()
-    } else if other.is_empty() {
-        base.to_string()
-    } else if base.ends_with('/') {
-        format!("{base}{other}")
-    } else {
-        format!("{base}/{other}")
-    }
+    path_resolve_native(base, other)
 }
 
-/// `new File(parent, child)` where `parent` may be null (the canonical file of a folder whose canonicalization
+/// `new File(parent, child)` (this platform's separator) where `parent` may be null (the canonical file of a folder whose canonicalization
 /// failed): the child alone then.
 fn file_child(parent: Option<&str>, child: &str) -> String {
     match parent {
@@ -356,10 +348,22 @@ fn file_child(parent: Option<&str>, child: &str) -> String {
 }
 
 /// `Paths.get(dir, "..", "..").normalize().getFileName()`: the name two levels up from `dir` (syntactically: a `..`
-/// drops the name before it, and is dropped itself right after the root).
+/// drops the name before it, and is dropped itself right after the root). On Windows both separators split names and
+/// a drive (`c:`) is the root, not a name.
 fn grandparent_name(dir_path: &str) -> Option<String> {
-    let absolute = dir_path.starts_with('/');
-    let mut names: Vec<&str> = dir_path.split('/').filter(|n| !n.is_empty()).collect();
+    let mut absolute = dir_path.starts_with('/') || dir_path.starts_with('\\');
+    let mut names: Vec<&str> = dir_path
+        .split(|c| c == '/' || (cfg!(windows) && c == '\\'))
+        .filter(|n| !n.is_empty())
+        .collect();
+    if cfg!(windows)
+        && names
+            .first()
+            .is_some_and(|n| n.len() == 2 && n.ends_with(':'))
+    {
+        names.remove(0);
+        absolute = true;
+    }
     names.extend(["..", ".."]);
     let mut out: Vec<&str> = Vec::new();
     for n in names {
@@ -422,7 +426,8 @@ impl Mod {
     /// when the folder two levels up is named `Contents` (any letter case), "Steam" (with that name as the workshop
     /// id) when it is a Steam id, else "Mods".
     pub fn new(dir: &str, fs: &ZomboidFileSystem) -> Mod {
-        let dir_path = java::file_normalize(dir);
+        // Paths.get(dir): this platform's normalization (WindowsPath reads both separators and writes '\')
+        let dir_path = java::file_normalize_native(dir);
         let common_path = path_resolve(&dir_path, "common");
         let version_path = path_resolve(&dir_path, &fs.get_mod_version_dir_name(&dir_path));
         let mut base_file = PzModFolder::default();
@@ -452,8 +457,8 @@ impl Mod {
         }
         Mod {
             dir: dir.to_string(),
-            common_dir: fs.to_absolute_path(&common_path),
-            version_dir: fs.to_absolute_path(&version_path),
+            common_dir: fs.to_absolute_path_native(&common_path),
+            version_dir: fs.to_absolute_path_native(&version_path),
             base_file,
             media_file,
             action_groups_file,
@@ -707,11 +712,11 @@ impl Mod {
         common_subdir: &str,
     ) -> Result<(), ()> {
         let in_mod = |tex: &str| {
-            let name = format!("{version_subdir}/{tex}");
+            let name = format!("{version_subdir}{}{tex}", java::FILE_SEPARATOR);
             if Path::new(&name).exists() {
                 name
             } else {
-                format!("{common_subdir}/{tex}")
+                format!("{common_subdir}{}{tex}", java::FILE_SEPARATOR)
             }
         };
         for input_line in java::buffered_reader_lines(text) {
@@ -829,7 +834,12 @@ impl Mod {
 fn read_mod_info_text(fs: &ZomboidFileSystem, path: &str) -> Option<String> {
     let bytes = match std::fs::read(fs.get_string_or(path)) {
         Ok(b) => b,
-        Err(_) => std::fs::read(format!("{}/mods/{path}", fs.get_cache_dir()?)).ok()?,
+        Err(_) => std::fs::read(format!(
+            "{}{sep}mods{sep}{path}",
+            fs.get_cache_dir()?,
+            sep = java::FILE_SEPARATOR
+        ))
+        .ok()?,
     };
     Some(String::from_utf16_lossy(&java::utf8_decode_jdk(&bytes)))
 }
@@ -1036,9 +1046,9 @@ impl ChooseGameInfo {
         fs.mod_info_mut(m).read = true;
         let version_subdir = fs.mod_info(m).version_dir.clone();
         let common_subdir = fs.mod_info(m).common_dir.clone();
-        let mut file_name = format!("{version_subdir}/mod.info");
+        let mut file_name = format!("{version_subdir}{}mod.info", java::FILE_SEPARATOR);
         if !Path::new(&file_name).exists() {
-            file_name = format!("{common_subdir}/mod.info");
+            file_name = format!("{common_subdir}{}mod.info", java::FILE_SEPARATOR);
             if !Path::new(&file_name).exists() {
                 // DebugType.Mod.warn("can't find mod.info in mod dir: \"" + modDir + "\"")
                 return None;

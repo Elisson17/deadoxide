@@ -3810,7 +3810,7 @@ pub fn mods(root: &Path, scratch: &Path, commands: &Path) -> Result<String, Stri
         ActiveMods, ActiveModsError, ActiveModsState,
     };
     use zomboid_engine::zombie::zomboid_file_system::{
-        canonical_path, PzFolder, PzModFolder, ZomboidFileSystem, CORE_OPTION_MODS_ENABLED,
+        canonical_path_native, PzFolder, PzModFolder, ZomboidFileSystem, CORE_OPTION_MODS_ENABLED,
     };
 
     struct Out {
@@ -3833,6 +3833,8 @@ pub fn mods(root: &Path, scratch: &Path, commands: &Path) -> Result<String, Stri
                 s = s.replace(&self.cache_canon, "$S");
             }
             let s = s.replace(&self.base, "$G");
+            // ModsProbe.p: File.separatorChar ('\' on Windows) printed as '/'
+            let s = s.replace(java::FILE_SEPARATOR_CHAR, "/");
             let mut b = String::from("\"");
             for c in s.encode_utf16() {
                 if (0x20..0x7f).contains(&c) && c != 0x22 && c != 0x5c {
@@ -4003,7 +4005,7 @@ pub fn mods(root: &Path, scratch: &Path, commands: &Path) -> Result<String, Stri
     let cache = fs.get_cache_dir().unwrap_or_default().to_string();
     let mut o = Out {
         sb: String::new(),
-        cache_canon: canonical_path(&cache).unwrap_or_else(|| cache.clone()),
+        cache_canon: canonical_path_native(&cache).unwrap_or_else(|| cache.clone()),
         cache,
         base: base_path.to_string_lossy().into_owned(),
     };

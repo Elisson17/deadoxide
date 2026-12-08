@@ -64,6 +64,27 @@ Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, JDK
     keys hash differently) and the file map has 47,448 entries against 47,454. Fixing it means porting
     `java.io.File` path building (separator, `File.getPath` normalisation) through `ZomboidFileSystem` and `ChooseGameInfo`
     for Windows: the family "mod loading" is not proven on Windows until then.
+    FIXED 2026-12-08 (branch `mods-windows`): the cause was the port, not the probe. On Windows `java.io.File` and
+    `java.nio.file.Path` read both `\` and `/` as separators and write `\` (`WinNTFileSystem.normalize`/`resolve`), while
+    a string built with `+ "/"` keeps its `/`: `setCacheDir` gives `<scratch>\java`, `getAllModFolders` lists
+    `<cache>\mods\ModA`, and the probe's `read $S/mods/ModA` passes `<cache>/mods/ModA`, a second `modDirToMod` key. The
+    port read `\` as an ordinary character, so its cache dir (`<scratch>/pz-oracle-mods\rust` from `Path::join`) never
+    matched the '/' entries `searchFolders` returns: `loadMod`'s `getRelativeFile` gave the full path as the key (no mod
+    file shadowed a game file) and the two key spellings collapsed into one. Ported: `java::file_normalize_win`
+    (WinNTFileSystem.normalize, normalizePrefix), `java::file_absolute_win` (WinNTFileSystem.resolve, prefixLength,
+    slashify; a `d:x` path on another drive taken against that drive's root: UNKNOWN), `java::FILE_SEPARATOR`;
+    `ZomboidFileSystem.absolute_native`, `canonical_path_native`, `path_resolve_native`, and through them the mod side
+    in the platform's form: `setCacheDir` (with its `replace("/", File.separator)`), `getCacheDirSub`, `getAllModFolders`
+    and `getAllModFoldersAux` (`dir.resolve(name).toAbsolutePath()`), `getRelativeFile` (`new File(s).getAbsolutePath()`
+    then `toURI`), `loadMod` (the file map's values `new File(entry).getAbsolutePath()`), `readDefaultModsTxt`,
+    `PZFolder.setWithCatch`, `ChooseGameInfo.Mod` (`Paths.get(dir)`, `resolve`, `toAbsolutePath`, the
+    `Paths.get(dir, "..", "..")` source name), `readModInfoAux`'s `mod.info`/poster/icon names and IndieFileLoader's
+    `<cacheDir>\mods\<path>` fallback. `pz-dump mods` prints `File.separatorChar` as `/`, as `ModsProbe.p` does.
+    `sh tools/oracle.sh mods` → `OK   mods: 1655 lines identical` (Windows 11, hashed in `mods.windows.sha256`); `fonts`,
+    `luagame`, `msstartup`, `metagrid`, `translator` still identical. Still a port difference, not measured as behaviour:
+    the game folder's own file map (`init`) keeps '/' in its values where the Windows original writes `\` (only the mod
+    side was ported). The Linux output of the changed code is UNKNOWN until `mods` runs there again (every new path
+    function is the old one off Windows).
   - `fdlibm`: `Math.exp`, `log`, `log10`, `pow`, `tan`, `tanh` differ in the last bit for some inputs (863 of the 64016 lines;
     `asin`/`acos`/`atan`/`sinh`/`cosh`/`expm1`/`scalb`/`atan2` and `StrictMath.sin`/`cos` match). Likely the x86-64 HotSpot libm
     intrinsics against the ported fdlibm (not measured: `-XX:-UseLibmIntrinsic` crashes this JRE with an access violation).
@@ -2054,7 +2075,9 @@ range holds that band, so the draw counts do not depend on it.
 `sh tools/measure_formats.sh` runs, for each of the 16 format families of `tools/gen_progress.mjs`, the oracle cases
 (original Java vs the port, byte for byte) or real-file tests listed in the script, and writes `docs/formats_measure.json`
 (gen_progress reads it: the area is `measured: true`). A family counts only if all of its checks pass on that run.
-Result on Windows 11, the isolated profile's save `2026-11-28_18-31-51`: **14/16 families** (87.5%).
+Result on Windows 11, the isolated profile's save `2026-11-28_18-31-51`: **15/16 families** (93.75%): 14/16 on the first run, then family 16 re-measured
+after the Windows path fix (`FAMILIES="16" sh tools/measure_formats.sh`, branch `mods-windows`; families 1-15 keep the
+first run's result).
 
 | # | Family | Checks | Windows |
 |---:|---|---|---|
@@ -2073,7 +2096,7 @@ Result on Windows 11, the isolated profile's save `2026-11-28_18-31-51`: **14/16
 | 13 | other save files | `mapmeta`, `worlddictionary`, `sandbox`, `mapver`, `erosionini`, `gos`, `savemeta`, `visited`, `isoregion`, `animalzones`, `gametime` | OK |
 | 14 | cell header tail | `lotheaders`, `pz-dump lotbytes` | OK |
 | 15 | UI layout and UI textures | `xui`, `texturepacks` | OK |
-| 16 | mod loading | `mods` | NO: Windows path keys (see above) |
+| 16 | mod loading | `mods` | OK (the mod side's paths built as Windows' `java.io.File` builds them, see above) |
 
 New this run:
 - `texturepacks`: every `media/texturepacks/*.pack` (24 packs, versions 0 and 1) through the original
