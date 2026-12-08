@@ -4,12 +4,12 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 601 of 3432 classes touched, 2324 of 46318 method names cited (5.0%), 965313 decompiled lines.**
+**Total: 719 of 3432 classes touched, 2486 of 46318 method names cited (5.4%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
 | generation | 145 | 0 | 2113 | 0 (0.0%) | 193849 |
-| zombie.iso | 346 | 138 | 7277 | 569 (7.8%) | 144530 |
+| zombie.iso | 346 | 138 | 7277 | 570 (7.8%) | 144530 |
 | zombie.core | 450 | 99 | 5920 | 246 (4.2%) | 93574 |
 | zombie.characters | 200 | 58 | 5028 | 244 (4.9%) | 77144 |
 | zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
@@ -30,7 +30,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.debug | 67 | 0 | 473 | 0 (0.0%) | 9106 |
 | zombie.util | 70 | 9 | 520 | 23 (4.4%) | 8496 |
 | fmod | 102 | 3 | 652 | 0 (0.0%) | 7709 |
-| zombie.audio | 106 | 4 | 486 | 16 (3.3%) | 7002 |
+| zombie.audio | 106 | 106 | 486 | 143 (29.4%) | 7002 |
 | zombie.radio | 27 | 15 | 445 | 12 (2.7%) | 6029 |
 | zombie.commands | 77 | 0 | 170 | 0 (0.0%) | 4689 |
 | zombie.popman | 22 | 2 | 214 | 8 (3.7%) | 4137 |
@@ -60,9 +60,9 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.text | 10 | 0 | 39 | 0 (0.0%) | 519 |
 | astar | 11 | 4 | 49 | 6 (12.2%) | 488 |
 | zombie.spriteModel | 2 | 0 | 23 | 0 (0.0%) | 448 |
-| zombie.combat | 9 | 0 | 24 | 0 (0.0%) | 413 |
+| zombie.combat | 9 | 9 | 24 | 21 (87.5%) | 413 |
 | zombie.modding | 3 | 2 | 27 | 20 (74.1%) | 369 |
-| zombie.sandbox | 7 | 0 | 21 | 0 (0.0%) | 325 |
+| zombie.sandbox | 7 | 7 | 21 | 13 (61.9%) | 325 |
 | zombie.statistics | 7 | 5 | 23 | 1 (4.3%) | 263 |
 | zombie.viewCone | 3 | 0 | 14 | 0 (0.0%) | 158 |
 | zombie.fireFighting | 1 | 0 | 6 | 0 (0.0%) | 149 |
@@ -155,10 +155,112 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.ai.states.ZombieSittingState | 0 / 5 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
 | zombie.ai.states.ZombieTurnAlerted | 0 / 5 | crates/zomboid-engine/src/zombie/ai/states/zombie_turn_alerted.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
 | zombie.asset.AssetManager | 1 / 21 | crates/zomboid-engine/src/zombie/core/skinnedmodel/advancedanimation/anim_node_asset_manager.rs |
+| zombie.audio.BaseSoundBank | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.BaseSoundEmitter | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.DummySoundBank | 2 / 4 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.DummySoundEmitter | 5 / 33 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODAmbientWallLevelData | 0 / 13 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODAmbientWalls | 1 / 24 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODGlobalParameter | 4 / 4 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODLocalParameter | 5 / 5 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODParameter | 6 / 7 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODParameterId | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODParameterList | 3 / 3 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.FMODParameterUtils | 1 / 3 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.GameSound | 5 / 10 | crates/zomboid-engine/src/zombie/audio/game_sound.rs |
 | zombie.audio.GameSoundClip | 4 / 16 | crates/zomboid-engine/src/zombie/audio/game_sound.rs |
+| zombie.audio.LoopedRangedWeaponSounds | 0 / 14 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.MusicIntensityConfig | 1 / 6 | crates/zomboid-engine/src/zombie/audio/music_intensity_config.rs |
+| zombie.audio.MusicIntensityEvent | 5 / 6 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.MusicIntensityEvents | 4 / 8 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.MusicThreatConfig | 6 / 9 | crates/zomboid-engine/src/zombie/audio/music_threat_config.rs |
+| zombie.audio.MusicThreatStatus | 4 / 4 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.MusicThreatStatuses | 3 / 9 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.ObjectAmbientEmitters | 1 / 26 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.SoundInstanceLimiter | 2 / 9 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.SoundLimiterParams | 0 / 1 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.TreeSoundManager | 1 / 9 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
+| zombie.audio.parameters.ParameterActionProgressPercent | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterBroadcastGenre | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterBroadcastVoiceType | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterBulletHitSurface | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCameraZoom | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterElevation | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterInside | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterMovementSpeed | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterMoving | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterOnFire | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterVoicePitch | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCharacterVoiceType | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterClosestExteriorWallDistance | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterClosestWallDistance | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterCurrentZone | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterDeaf | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterDeviceVolume | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterDragMaterial | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterElevation | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterEquippedBaggageContainer | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterExercising | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFenceTypeHigh | 0 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFenceTypeLow | 0 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFireSize | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFirearmDistance | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFirearmInside | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFirearmRoomSize | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFogIntensity | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFootstepMaterial | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterFootstepMaterial2 | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterHardOfHearing | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterInside | 1 / 14 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterIsStashTile | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterLocalPlayer | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMeleeHitSurface | 1 / 6 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMoodlePanic | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMoodles | 3 / 7 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicActionStyle | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicIntensity | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicLibrary | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicState | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicThreat | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicToggleMute | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicWakeState | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicZombiesTargeting | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterMusicZombiesVisible | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterOcclusion | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterOverlapFoliageType | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterPlayerDistance | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterPlayerHealth | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterPowerSupply | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterRainIntensity | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterRoomSize | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterRoomType | 1 / 6 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterRoomTypeEx | 1 / 7 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterSeason | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterShoeType | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterSinkType | 0 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterSnowIntensity | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterStorm | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterStreamerMode | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterTemperature | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterTimeOfDay | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterTripObstacleType | 0 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleBrake | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleEngineCondition | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleGear | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleHitLocation | 1 / 6 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleLoad | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleRPM | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleRoadMaterial | 1 / 4 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleSkid | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleSpeed | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleSteer | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterVehicleTireMissing | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterWaterSupply | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterWeatherEvent | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterWindIntensity | 1 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterZombieState | 1 / 5 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterZone | 2 / 2 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
+| zombie.audio.parameters.ParameterZoneWaterSide | 1 / 3 | crates/zomboid-engine/src/zombie/audio/parameters.rs |
 | zombie.basements.BasementDefinition | 0 / 0 | crates/zomboid-engine/src/zombie/basements/mod.rs |
 | zombie.basements.BasementPlacement | 0 / 0 | crates/zomboid-engine/src/zombie/basements/mod.rs |
 | zombie.basements.BasementSpawnLocation | 0 / 0 | crates/zomboid-engine/src/zombie/basements/mod.rs |
@@ -225,6 +327,15 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.traits.CharacterTraitDefinition | 0 / 30 | crates/zomboid-engine/src/zombie/characters/traits/character_trait_definition.rs |
 | zombie.characters.traits.CharacterTraits | 1 / 15 | crates/zomboid-engine/src/zombie/characters/traits/character_traits.rs |
 | zombie.characters.traits.ObservationFactory | 3 / 14 | crates/zomboid-engine/src/zombie/characters/traits/observation_factory.rs |
+| zombie.combat.CombatConfig | 4 / 4 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.CombatConfigCategory | 0 / 0 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.CombatConfigKey | 4 / 5 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.HitReaction | 2 / 3 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.MeleeTargetComparator | 1 / 1 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.RangeTargetComparator | 1 / 1 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.Rect3D | 6 / 6 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.ShotDirection | 1 / 2 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.combat.TargetComparator | 2 / 2 | crates/zomboid-engine/src/zombie/combat/mod.rs |
 | zombie.config.ArrayConfigOption | 0 / 22 | crates/zomboid-engine/src/zombie/core/core_options.rs |
 | zombie.config.BooleanConfigOption | 2 / 14 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs |
 | zombie.config.ConfigFile | 4 / 7 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs |
@@ -412,7 +523,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.IsoDepthHelper | 1 / 4 | crates/zomboid-client/src/world_depth.rs |
 | zombie.iso.IsoDirections | 17 / 19 | crates/zomboid-engine/src/zombie/iso/iso_directions.rs |
 | zombie.iso.IsoFloorBloodSplat | 0 / 3 | crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
-| zombie.iso.IsoGridSquare | 71 / 581 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
+| zombie.iso.IsoGridSquare | 72 / 581 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
 | zombie.iso.IsoLot | 4 / 9 | crates/zomboid-engine/src/zombie/iso/iso_lot.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.IsoMetaCell | 7 / 28 | crates/zomboid-engine/src/zombie/iso/iso_meta_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_meta_grid.rs |
 | zombie.iso.IsoMetaChunk | 11 / 27 | crates/zomboid-engine/src/zombie/iso/iso_meta_chunk.rs |
@@ -588,6 +699,13 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.radio.scripting.RadioScript | 1 / 25 | crates/zomboid-engine/src/zombie/radio/scripting/radio_script.rs |
 | zombie.radio.scripting.RadioScriptManager | 0 / 18 | crates/zomboid-engine/src/zombie/radio/scripting/radio_script_manager.rs |
 | zombie.randomizedWorld.randomizedBuilding.RBBasic | 0 / 33 | crates/zomboid-engine/src/zombie/iso/map_meta.rs |
+| zombie.sandbox.CustomBooleanSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomDoubleSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomEnumSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomIntegerSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomSandboxOption | 5 / 5 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomSandboxOptions | 3 / 6 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
+| zombie.sandbox.CustomStringSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.savefile.PlayerDB | 0 / 33 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/characters/iso_player.rs |
 | zombie.scripting.ScriptBucket | 1 / 17 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
 | zombie.scripting.ScriptBucketCollection | 1 / 20 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
