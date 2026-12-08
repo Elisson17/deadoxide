@@ -38,7 +38,9 @@ powershell -File project_zomboid_rust\tools\pzdrive.ps1 shot project_zomboid_rus
 ```
 
 Measured click points at 1920x1050: Continue (277,553), start (960,500), guide Close (1527,839), info-panel X (308,108), inventory X (328,8), loot X (968,8).
-Actions available: `rect key <hex-vk> click <x> <y> wheel <x> <y> shot <path>`. Set `$env:PZ_PID` first.
+Actions available: `rect key <hex-vk> hold <hex-vk> <ms> click <x> <y> wheel <x> <y> shot <path> walkshots <hex-vk|none> <dir>`
+(`walkshots`: 40 client-area shots back to back while the key is held, ~40-60 ms apart; used for the camera shimmer
+measurement). Set `$env:PZ_PID` first. Back up the save before Continue: the game rewrites it while it runs.
 
 ## Read facts without pixels
 

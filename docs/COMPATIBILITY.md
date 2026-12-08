@@ -472,8 +472,16 @@ was already proven by the `ingame` oracle (every call redirected).
   149 pairs were identical after a shift (the frames before the walk); after, 89 of 149, and the pairs within one world
   pixel are now byte-identical while walking. The other 60 pairs are a camera step of one world pixel, which at zoom 0.5
   is half a display pixel: the 2:1 downscale changes phase and fine textures still differ (mean 7.5-12 per pixel).
-  UNKNOWN whether the game shows the same at its 200% zoom (it scales its offscreen buffer too; no capture from the game
-  made).
+  The game does the same (measured 2026-12-09, real game, isolated profile, Continue on the same save, window 1280x720,
+  `pzdrive.ps1 walkshots`: 40 client-area shots back to back, best whole-pixel shift per region, HUD and player left
+  out): at the zoom it opened the save with (100%: the trash can 55 px wide) a walking step is a whole display pixel and
+  the scenery residual stays near the at-rest noise (roof 0.59 walking, 0.40 at rest; grass and fence 1.41 / 0.36);
+  zoomed out two wheel steps (the trash can 22 px, about 2.5x) the residual while walking is 3.9 (roof) and 4.6 (fence
+  and grass) against 0.2 at rest. So the shimmer left at a zoomed-out view is the original's too; the magnitudes are not
+  comparable (night lighting in the game, another zoom, other regions). Also measured: the game opened this save at
+  100%, the port's window starts at the equivalent of 200% (`zoom: 0.5`, the trash can 28 px): the port's start zoom
+  is not the game's (PLACEHOLDER, which zoom the game restores is UNKNOWN). The game rewrote the save while running; it
+  was restored from a copy afterwards (`chunk*`, `*meta*`, `sandbox` golden tests pass).
 - The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
