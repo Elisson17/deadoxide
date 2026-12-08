@@ -1,5 +1,6 @@
 //! zombie.iso.IsoChunkMap: a player's window of chunks around its position. So far what the first cell load uses:
-//! the constructor, setInitialPos, LoadChunk, setChunkDirect and the statics they share (`ChunkStatics`).
+//! the constructor, setInitialPos, LoadChunk, setChunkDirect, getChunk, calculateZExtentsForChunkMap and the statics
+//! they share (`ChunkStatics`).
 use std::collections::{HashMap, VecDeque};
 
 use super::iso_chunk::{IsoChunk, JobType};
@@ -115,6 +116,9 @@ pub struct IsoChunkMap {
     pub y_min_tiles: i32,
     pub x_max_tiles: i32,
     pub y_max_tiles: i32,
+    /// IsoChunkMap.maxHeight / minHeight: the highest and lowest level of the map's chunks (calculateZExtentsForChunkMap)
+    pub max_height: i32,
+    pub min_height: i32,
 }
 
 impl IsoChunkMap {
@@ -135,6 +139,8 @@ impl IsoChunkMap {
             y_min_tiles: -1,
             x_max_tiles: -1,
             y_max_tiles: -1,
+            max_height: 0,
+            min_height: 0,
         }
     }
 
@@ -156,6 +162,50 @@ impl IsoChunkMap {
         } else {
             self.chunks_swap_b[i] = c;
         }
+    }
+
+    /// zombie.iso.IsoChunkMap.getChunk(int, int): the read buffer's chunk at chunk-map position (x, y), None outside
+    /// the static `chunkGridWidth` square. An index past the array (the static width grew after the map was made) is
+    /// Java's ArrayIndexOutOfBoundsException, an error here.
+    pub fn get_chunk(&self, st: &ChunkStatics, x: i32, y: i32) -> Result<Option<usize>, String> {
+        let w = st.chunk_grid_width;
+        if x < 0 || x >= w || y < 0 || y >= w {
+            return Ok(None);
+        }
+        let i = w * y + x;
+        let chunks = if self.read_buffer_a {
+            &self.chunks_swap_a
+        } else {
+            &self.chunks_swap_b
+        };
+        match usize::try_from(i).ok().and_then(|i| chunks.get(i)) {
+            Some(&c) => Ok(c),
+            None => Err(format!(
+                "java.lang.ArrayIndexOutOfBoundsException: Index {i} out of bounds for length {}",
+                chunks.len()
+            )),
+        }
+    }
+
+    /// zombie.iso.IsoChunkMap.calculateZExtentsForChunkMap: `maxHeight` / `minHeight` from the chunks' maxLevel /
+    /// minLevel, both starting at 0. As in the original both loops run to `chunksSwapA.length` (the square of the
+    /// width the map was made with) and getChunk drops what lies outside the static `chunkGridWidth`. An error (see
+    /// `get_chunk`) leaves both fields unchanged, as the original's exception does.
+    pub fn calculate_z_extents_for_chunk_map(&mut self, st: &ChunkStatics) -> Result<(), String> {
+        let mut max = 0;
+        let mut min = 0;
+        let n = self.chunks_swap_a.len() as i32;
+        for xx in 0..n {
+            for yy in 0..n {
+                if let Some(c) = self.get_chunk(st, xx, yy)? {
+                    max = st.chunks[c].get_max_level().max(max);
+                    min = min.min(st.chunks[c].get_min_level());
+                }
+            }
+        }
+        self.max_height = max;
+        self.min_height = min;
+        Ok(())
     }
 
     /// zombie.iso.IsoChunkMap.LoadChunk: a chunk another map already shares goes straight into this map (setCache,

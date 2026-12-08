@@ -34,6 +34,10 @@ impl IsoCell {
             chunk_map,
         }
     }
+
+    /// zombie.iso.IsoCell.setCacheChunk(IsoChunk): reads GameServer.server and returns on both branches (bytecode
+    /// `getstatic server; ifeq 7; return; return` in 42.21.0), so it changes nothing.
+    pub fn set_cache_chunk(&mut self, _chunk: &IsoChunk) {}
 }
 
 /// zombie.iso.IsoCell.PlaceLot (IsoLot, int, int, int, IsoChunk, int, int, boolean[]): creates the squares and objects

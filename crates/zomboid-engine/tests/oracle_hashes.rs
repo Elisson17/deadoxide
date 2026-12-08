@@ -349,6 +349,15 @@ fn cell_load_matches_original() {
     );
 }
 
+/// zombie.iso.IsoChunkMap.calculateZExtentsForChunkMap over tests/zextents_cases.txt, then IsoCell.setCacheChunk and
+/// IsoChunk.updateBuildings (tools/oracle.sh zextents). `vehload` has no test here: its scratch db is written by the
+/// Java probe.
+#[test]
+fn zextents_matches_original() {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/zextents_cases.txt");
+    check("zextents", &[cases.to_str().expect("utf-8 path")]);
+}
+
 #[test]
 fn map_meta_matches_original() {
     let Some(save) = profile_save() else {

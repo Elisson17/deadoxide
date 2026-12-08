@@ -496,6 +496,14 @@ sel worldinit && run_case worldinit WorldInitProbe "$HERE/tests/worldinit_cases.
 sel cellload && run_case cellload CellLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
 # the map's corners: invalid chunks are skipped, chunks the save never wrote are brand new (chunkGridWidth 13)
 sel cellload-edge && run_case cellload-edge CellLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
+# zextents: the ORIGINAL IsoChunkMap.calculateZExtentsForChunkMap (and getChunk) over the scripted chunk maps of
+# tests/zextents_cases.txt (array widths vs the static chunkGridWidth, both read buffers, an index past the array), then
+# IsoCell.setCacheChunk and IsoChunk.updateBuildings (no effect in 42.21.0)
+sel zextents && run_case zextents ZExtentsProbe "$HERE/tests/zextents_cases.txt"
+# vehload: the ORIGINAL VehiclesDB2.loadChunk(IsoChunk) (WorldStreamerThread.loadChunk, SQLStore.loadChunk's query and
+# row loop, vehicleLoaded up to getGridSquare: the BaseVehicle part is not ported) over the save's vehicles.db (every
+# chunk with a row, and 0,0) and a scratch db the probe writes with edge rows; then no connection, a null chunk
+sel vehload && run_case vehload VehicleLoadProbe "$PZ_SAVE" "$HERE_J/target/oracle/vehload-scratch.db"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
