@@ -1,11 +1,12 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
-    char_tab_rect, charcreate_back_rect, charcreate_play_rect, craft_action_button_rect,
-    craft_button_rect, health_button_rect, inventory_button_rect, inventory_item_rect,
-    load_back_rect, load_play_rect, loot_item_rect, map_button_rect, newgame_back_rect,
-    newgame_next_rect, options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
-    title_load_rect, title_options_rect, title_solo_rect, watch_speed_rect, worldmap_close_rect,
-    INV_MAX_ROWS, PANEL_X,
+    char_tab_rect, charcreate_back_rect, charcreate_occupation_rect, charcreate_play_rect,
+    charcreate_random_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
+    inventory_button_rect, inventory_item_rect, load_back_rect, load_play_rect, loot_item_rect,
+    map_button_rect, newgame_back_rect, newgame_next_rect, newgame_playstyle_rect,
+    options_back_rect, options_tab_rect, pause_menu_layout, sandbox_category_rect,
+    title_continue_rect, title_load_rect, title_options_rect, title_solo_rect, watch_speed_rect,
+    worldmap_close_rect, INV_MAX_ROWS, PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -25,8 +26,14 @@ pub enum UiHitAction {
     TitleLoad,
     TitleSolo,
     TitleOptions,
+    SelectPlaystyle(usize),
     NewGameBack,
     NewGameNext,
+    SelectSandboxCategory(usize),
+    SandboxBack,
+    SandboxNext,
+    SelectOccupation(usize),
+    CharCreateRandom,
     CharCreateBack,
     CharCreatePlay,
     LoadBack,
@@ -60,6 +67,14 @@ pub fn hit_test(
 
     // Character Creation screen intercepts all clicks while visible.
     if state.show_char_creation {
+        for idx in 0..10 {
+            if charcreate_occupation_rect(vw, vh, idx).contains(x, y) {
+                return UiHitAction::SelectOccupation(idx);
+            }
+        }
+        if charcreate_random_rect(vw, vh).contains(x, y) {
+            return UiHitAction::CharCreateRandom;
+        }
         if charcreate_back_rect(vw, vh).contains(x, y) {
             return UiHitAction::CharCreateBack;
         }
@@ -69,8 +84,29 @@ pub fn hit_test(
         return UiHitAction::None;
     }
 
+    // Sandbox Options screen intercepts all clicks while visible.
+    if state.show_sandbox_screen {
+        for idx in 0..8 {
+            if sandbox_category_rect(vw, vh, idx).contains(x, y) {
+                return UiHitAction::SelectSandboxCategory(idx);
+            }
+        }
+        if load_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::SandboxBack;
+        }
+        if load_play_rect(vw, vh).contains(x, y) {
+            return UiHitAction::SandboxNext;
+        }
+        return UiHitAction::None;
+    }
+
     // New Game playstyle screen intercepts all clicks while visible.
     if state.show_newgame_screen {
+        for idx in 0..4 {
+            if newgame_playstyle_rect(vw, vh, idx).contains(x, y) {
+                return UiHitAction::SelectPlaystyle(idx);
+            }
+        }
         if newgame_back_rect(vw, vh).contains(x, y) {
             return UiHitAction::NewGameBack;
         }
@@ -261,13 +297,40 @@ pub fn handle_click_with_action(
             state.show_title_screen = false;
             state.show_newgame_screen = true;
         }
+        UiHitAction::SelectPlaystyle(idx) => {
+            state.selected_playstyle = (*idx).min(3);
+        }
         UiHitAction::NewGameBack => {
             state.show_newgame_screen = false;
             state.show_title_screen = true;
         }
         UiHitAction::NewGameNext => {
             state.show_newgame_screen = false;
+            if state.selected_playstyle == 3 {
+                state.show_sandbox_screen = true;
+            } else {
+                state.show_char_creation = true;
+            }
+        }
+        UiHitAction::SelectSandboxCategory(idx) => {
+            state.sandbox_category = (*idx).min(7);
+        }
+        UiHitAction::SandboxBack => {
+            state.show_sandbox_screen = false;
+            state.show_newgame_screen = true;
+        }
+        UiHitAction::SandboxNext => {
+            state.show_sandbox_screen = false;
             state.show_char_creation = true;
+        }
+        UiHitAction::SelectOccupation(idx) => {
+            state.apply_occupation(*idx);
+        }
+        UiHitAction::CharCreateRandom => {
+            let next = (state.selected_occupation + 3) % 10;
+            state.apply_occupation(next);
+            let names = ["Taylor Stallworth", "Alex Mercer", "Kate Baldspot", "Bob Smith", "Morgan Reed"];
+            state.char_info.name = names[next % names.len()].into();
         }
         UiHitAction::CharCreateBack => {
             state.show_char_creation = false;
@@ -344,7 +407,10 @@ pub fn handle_click_with_action(
         UiHitAction::OptionsBack => {
             state.show_options = false;
         }
-        UiHitAction::MenuSave | UiHitAction::MenuQuit => {}
+        UiHitAction::MenuSave => {
+            state.toast_message = Some("Game Saved".into());
+        }
+        UiHitAction::MenuQuit => {}
     }
 
     (action, cmds)

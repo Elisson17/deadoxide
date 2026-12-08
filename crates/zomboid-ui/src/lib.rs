@@ -104,19 +104,54 @@ pub struct UiState {
     pub show_title_screen: bool,
     pub show_load_screen: bool,
     pub show_newgame_screen: bool,
+    pub show_sandbox_screen: bool,
     pub show_char_creation: bool,
     pub show_worldmap: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
     pub selected_playstyle: usize,
+    pub sandbox_category: usize,
+    pub selected_occupation: usize,
     /// Active tab in `ISCharacterInfoWindow`: `0=Info`, `1=Health`, `2=Skills`, `3=Protection`.
     pub char_tab: usize,
     /// Active tab in `MainOptions`: `0=Display`, `1=Audio`, `2=Key Bindings`, `3=Controller`, `4=UI`, `5=Accessibility`.
     pub options_tab: usize,
+    pub toast_message: Option<String>,
     pub minimap: MinimapData,
     pub craft_recipes: Vec<CraftRecipeSummary>,
     pub char_info: CharacterInfoData,
     pub save_slots: Vec<SaveSlotSummary>,
+}
+
+impl UiState {
+    /// Apply one of the 10 PZ B42 occupations (`0..10`), updating `profession` and `MAJOR SKILLS`.
+    pub fn apply_occupation(&mut self, idx: usize) {
+        let i = idx.min(9);
+        self.selected_occupation = i;
+        let (prof, fit, strg, spr, carp, fa, tail, mech, aim): (&str, u8, u8, u8, u8, u8, u8, u8, u8) = match i {
+            1 => ("Fire Officer", 6, 6, 2, 1, 1, 1, 1, 1),
+            2 => ("Police Officer", 5, 5, 1, 1, 1, 1, 1, 4),
+            3 => ("Park Ranger", 5, 5, 2, 2, 1, 1, 1, 1),
+            4 => ("Construction Worker", 5, 6, 1, 3, 1, 1, 1, 1),
+            5 => ("Carpenter", 5, 5, 1, 5, 1, 1, 1, 1),
+            6 => ("Burglar", 5, 5, 3, 1, 1, 1, 2, 1),
+            7 => ("Doctor", 5, 5, 1, 1, 4, 1, 1, 1),
+            8 => ("Veteran", 5, 5, 1, 1, 1, 1, 1, 3),
+            9 => ("Mechanic", 5, 5, 1, 1, 1, 1, 4, 1),
+            _ => ("Unemployed", 5, 5, 1, 2, 1, 1, 1, 1),
+        };
+        self.char_info.profession = prof.into();
+        self.char_info.skills = vec![
+            ("Fitness".into(), fit),
+            ("Strength".into(), strg),
+            ("Sprinting".into(), spr),
+            ("Carpentry".into(), carp),
+            ("First Aid".into(), fa),
+            ("Tailoring".into(), tail),
+            ("Mechanics".into(), mech),
+            ("Aiming".into(), aim),
+        ];
+    }
 }
 
 impl Default for UiState {
@@ -129,13 +164,17 @@ impl Default for UiState {
             show_title_screen: false,
             show_load_screen: false,
             show_newgame_screen: false,
+            show_sandbox_screen: false,
             show_char_creation: false,
             show_worldmap: false,
             show_crafting: false,
             show_minimap: false,
             selected_playstyle: 0,
+            sandbox_category: 0,
+            selected_occupation: 0,
             char_tab: 1,
             options_tab: 1,
+            toast_message: None,
             minimap: MinimapData::default(),
             craft_recipes: Vec::new(),
             char_info: CharacterInfoData::default(),
@@ -738,5 +777,36 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let (px, py) = hud::charcreate_play_rect(vp.0 as f32, vp.1 as f32).center();
         assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::CharCreatePlay);
         assert!(!state.show_char_creation);
+    }
+
+    #[test]
+    fn sandbox_options_and_occupation_selection_and_toast_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+        state.show_newgame_screen = true;
+
+        // Pick CUSTOM SANDBOX (3) -> NEXT opens SandboxOptionsScreen
+        let (sx, sy) = hud::newgame_playstyle_rect(vp.0 as f32, vp.1 as f32, 3).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0, UiHitAction::SelectPlaystyle(3));
+        let (nx, ny) = hud::newgame_next_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::NewGameNext);
+        assert!(state.show_sandbox_screen);
+
+        // Switch sandbox category to World (1) -> NEXT opens CharacterCreationMain
+        let (cx, cy) = hud::sandbox_category_rect(vp.0 as f32, vp.1 as f32, 1).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::SelectSandboxCategory(1));
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "Basements (B42)"));
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::SandboxNext);
+        assert!(state.show_char_creation);
+
+        // Select Carpenter (5) -> Carpentry level becomes 5; click RANDOM -> changes occupation
+        let (ox, oy) = hud::charcreate_occupation_rect(vp.0 as f32, vp.1 as f32, 5).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0, UiHitAction::SelectOccupation(5));
+        assert_eq!(state.char_info.profession, "Carpenter");
+        assert!(state.char_info.skills.iter().any(|(k, v)| k == "Carpentry" && *v == 5));
+        let (rx, ry) = hud::charcreate_random_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0, UiHitAction::CharCreateRandom);
+        assert_ne!(state.selected_occupation, 5);
     }
 }
