@@ -34,16 +34,36 @@ Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, JDK
   `isoregion`, `invbytes`, `worlddictionary`; `radio`: pz-dump stops at `@real`, the save's `RADIO_SAVE.txt`), and `loot`
   (its argument list is longer than Windows' command line). `gos`, `savemeta`, `isoregion` and `animalzones` sort `File[]`
   with `File.compareTo` too: UNKNOWN whether that changes their order on Windows (only names differing by case would).
+  UPDATE 2026-12-08: the Windows isolated profile now has a save (`2026-11-28_18-31-51`); `sandbox`, `chunksave`, `mapmeta`,
+  `mapzone`, `animalzones`, `gametime`, `items` (after `tools/oracle.sh` falls back from the Microsoft Store `python3` stub
+  to `python`), `gos`, `savemeta`, `visited`, `worlddictionary` and `isoregion` are identical and hashed on Windows. That
+  save has no `isoregiondata/`: `IsoRegionProbe` and `pz-dump` now read a missing folder as empty (the `real` scenario is
+  then the same as `none`; the crafted scenarios, written by the ORIGINAL writer, carry the measure), and the probe uses
+  one work folder per scenario (after an exception `IsoRegionWorker.loadSaveMap` leaves `RegionHeader.bin` open, and
+  Windows does not delete an open file).
 - Probe not portable: `fmodsamples` (`FmodBanksProbe.createSoundQuiet` looks up the POSIX `dup`/`dup2`/`open` in the C
   library: `NoSuchElementException`, no such symbols on Windows).
+  FIXED 2026-12-08: on Windows the probe no longer redirects fd 1 (ucrtbase's `_dup2` onto fd 1 closes the OS handle the
+  JVM took for `System.out`, and the rest of the report was lost); `tools/oracle.sh` deletes the shim's digit-only lines
+  instead (`java_filter`). `fmodsamples` is identical and hashed on Windows (37,366 lines).
 - Different output on Windows, a real difference (first lines read; not fixed here):
   - `fonts`: the original's paths are Windows paths (`FONT media\fonts\CH\1x\...`, `FONTSFILE media\fonts\CH\fonts.txt`:
     `File.getPath` with `\`) where the port writes `/`; the probe's `$/` substitution (`base` = canonical path + `/`) never
     matches there, so `FILE`/`TEX`/`U` show absolute `E:\...` paths. Both need a decision (port the separator, or make the
     probe print `/`).
+    DECIDED 2026-12-08: the probe prints `/` (`FontsProbe.slash`: `File.separatorChar` to `/` in the paths it collects and
+    prints; Linux output unchanged). With that every line is identical on Windows (1,023,561 lines, hashed): the font data
+    match, and the only difference was the separator in path TEXT. Still a port difference, not measured as behaviour:
+    the port's path strings use `/` where the Windows original's use `\` (no code compares them here).
   - `mods`: the same separator in every mod path, and more: with `\` mapped to `/` the original's `modDirToMod` list and its
     file map (`MAP size 47448 abs 47454`, the mod files overriding game files; the port: `47454 abs 47454`, `GET ... unchanged`)
     still differ (1655 lines against 1568). UNKNOWN why.
+    MEASURED 2026-12-08 (cause found, not fixed): `ModsProbe.p` now prints `/` too, which leaves 809 differing lines, all
+    from path strings used as keys. The Windows original builds some mod paths with `\` and some with `/`, so `modDirToMod`
+    holds the same folder under two keys (40 entries against the port's 38, in a different `HashMap` order because the
+    keys hash differently) and the file map has 47,448 entries against 47,454. Fixing it means porting
+    `java.io.File` path building (separator, `File.getPath` normalisation) through `ZomboidFileSystem` and `ChooseGameInfo`
+    for Windows: the family "mod loading" is not proven on Windows until then.
   - `fdlibm`: `Math.exp`, `log`, `log10`, `pow`, `tan`, `tanh` differ in the last bit for some inputs (863 of the 64016 lines;
     `asin`/`acos`/`atan`/`sinh`/`cosh`/`expm1`/`scalb`/`atan2` and `StrictMath.sin`/`cos` match). Likely the x86-64 HotSpot libm
     intrinsics against the ported fdlibm (not measured: `-XX:-UseLibmIntrinsic` crashes this JRE with an access violation).
@@ -52,6 +72,9 @@ Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, JDK
     `fbxmodels` (57 `elements`, 3 `keyframes`), `fbxanims` (2 `keyframes`), `glbscene`/`glbmodelscene`/`glbanimscene`
     (66 `channels` each): section digests, equal line counts. The port follows the macOS x86-64 library (libc++ container
     order, see the glTF notes); UNKNOWN which of the DLL's differences (MSVC's STL order, its floating point) each is.
+    UPDATE 2026-12-08 (`sh tools/measure_formats.sh`): `fbxanimscene` and `fbxanims` are now identical on Windows (hashed);
+    `xmodelscene`, `xmodels`, `fbxscene`, `fbxmodelscene`, `fbxmodels`, `glbscene`, `glbmodelscene` and `glbanimscene`
+    still differ. Left for later (noted in the planning doc "Zomboid-rs: próximo estado a portar").
 Linux (2026-11-27, Ubuntu x86-64, Steam install, JDK 25.0.5 for the probes, the game's `jre64` (25.0.1) as `PZ_JRE`, rustc
 1.98.1, `sh tools/oracle.sh` with no argument): 65 cases identical and hashed: `tiledefs`, `fonts`, `lotheaders`, `lotpack`,
 `metagrid`, `chunkobjects`, `collide`, `entitysprites`, `specialcollide`, `basements`, `climate`, `erosion`, `zombie`,
@@ -1250,6 +1273,7 @@ UNKNOWN:
 - Lua compile coverage: 1395/1395 installed files (100%), `cargo run -q --release -p zomboid-lua -- .. compile`. Compile and execution share a narrow numeric-suffix retry; it preserves strings and comments. This measures syntax coverage, not game compatibility; full Kahlua lexing remains UNKNOWN.
 - Lua warning oracle: 22/22 recorded normalized lines (100%) as a sorted multiset, compared with `tests/golden/lua_real/client_lua_warnings.txt` using the equivalent PowerShell filter and sort. This covers only the logged warning categories in that fixture, not their order or all Lua behavior.
 - Texture names resolved: 25981/26063 (99.69%) in `zomboid-ctl resolve ..`; 82 remain unresolved and their rendering behavior is UNKNOWN.
+  CORRECTED 2026-12-08: that measure compared the names with pack textures, which is not how the game looks them up. IsoCell.PlaceLot looks a name up in `IsoSpriteManager.namedMap`; measured with the oracle case `tilenames` (original vs port, 26,064 lines identical): 25,927/26,063 names are sprites the original game can place, the other 136 are missing in the original too (it logs `Missing tile definition` and places nothing). 76 of the 82 pack-less names are sprites the game does place; only 6 are in neither. See "Format families measured (2026-12-08)" at the end.
 - Overall game parity percentage: UNKNOWN. Scope and weighting have not been measured; these percentages cannot be averaged into a 1:1 completion figure.
 - Full Windows check passed on 2026-11-11: `pwsh -NoProfile -File tools/check.ps1` ran fmt, workspace Clippy, 38 workspace tests and the Lua warning diff: `require + map-objects + Mannequin warnings IDENTICAL (22 lines)` / `ALL CHECKS PASSED`. One real-content scene test was ignored in this run and passed when explicitly run separately. The PowerShell equivalent uses a local fxc wrapper because this host's Git Bash cannot initialize MSYS and fxc cannot resolve GPUI's include in the Cargo cache. The original `sh tools/check.sh` itself remains unavailable on this host.
 - Current headless port screenshot: `screenshots/port_adjacent_2026-11-11.png`, Rosewood x=8303.5, y=11689.5, z=0, zoom 1, 1920x1050, experimental `--lit-room`. `cargo run -q --release -p zomboid-ctl -- imgdiff .. screenshots/game_clean2.png screenshots/port_adjacent_2026-11-11.png 650 300 1280 600` reports mean luma difference 12.55/255 at shift (0,0), on the specified crop and existing paused-night oracle. This is not whole-frame parity; player rendering, lighting and visibility remain incomplete, and the still does not test movement or windows.
@@ -1321,8 +1345,8 @@ For absent squares, `MissingSquareProbe` observes that `CalculateCollide` with t
 | LOTP index / LOTH tile names | hexdump of 0_18.lotheader, world_0_18.lotpack | zomboid-content::lot | yes | zomboid-ctl lots | yes, 8130/8130 files parse (structure only) | none | decode LOTH tail + chunk payload |
 | LOTP chunk payload (z,x,y squares, skip runs) | IsoLot.load control flow (javap hint) + bytes | zomboid-content::lot::parse_chunk | yes | zomboid-ctl lots | yes: 4162560/4162560 chunks consume exactly to next offset | none (no oracle dump yet) | S2 tile defs; oracle dump of a chunk from real game |
 | Chunk tile ids = index into lotheader tile_names | min/max tile id vs name count on cells 0_18/0_20/30_20 | zomboid-ctl hist | observed | n/a | 3 cells only | none | check all cells |
-| PZPK texture packs v0/v1 | TexturePackDevice.initMetaData/readPage control flow (javap hint) + bytes | zomboid-content::pack | yes | zomboid-ctl packs | yes: 24/24 parse to exact EOF, 65,236 subtextures (no PNG decode yet; no unit test yet) | none | PNG decode, atlas lookup |
-| Tile name → pack texture resolution | resolve over Muldraugh headers | zomboid-ctl resolve | partial | – | 26063 used, 82 unresolved (camping_*) | none | find where those sprites come from |
+| PZPK texture packs v0/v1 | TexturePackDevice.initMetaData/readPage control flow (javap hint) + bytes | zomboid-content::pack; since 2026-12-08 the direct port `zombie/file_system/texture_pack_device.rs` | yes | zomboid-ctl packs; oracle `texturepacks`, `texturepacks-all` | yes: 24/24 packs, every page's metadata and every page's PNG decoded (ImageData + PNGDecoder mask) byte-identical to the original (68,062 lines) | oracle | atlas lookup |
+| Tile name → sprite (IsoSpriteManager.namedMap, as IsoCell.PlaceLot) | every Muldraugh header's tilesUsed vs the vanilla sprites | pz-dump tilenames | yes | oracle `tilenames` | 26,063 distinct: 25,927 found, 136 missing in the original too; port identical (2026-12-08). The old row ("82 unresolved" vs pack textures) measured the wrong lookup | oracle | – |
 | Isometric tile placement (128x64 2x tiles, orig/off rect) | visual check only | zomboid-ctl::render | yes | zomboid-ctl render | by eye: cell 41_39 window, 1982 sprites, 3 unresolved | none (no game screenshot diff) | screenshot comparison against real game
 | wgpu sprite renderer, offscreen shot path | – | zomboid-client | yes | zomboid-client [--shot] | cell 41_39 by eye only | none | stream neighbouring cells; diff vs real game
 | Multi-cell region + layered atlas | – | zomboid-client::scene::load_region | yes | zomboid-client | 3x3 cells by eye (tests/out/region.png) | none | verify missing sprites vs real game; streaming
@@ -1422,6 +1446,7 @@ NOT adapted: Horizon's `tools/port_ledger.py` (a method-level ledger needs the d
 
 ## UPDATE: rooms parsed from the .lotheader; visibility mask WORKS on the spawn sample
 Header layout after the 4 dimension ints (bytes of real 32_45.lotheader, parsed to byte 120,687 of 123,391; the remaining ~2.7 KB is NOT decoded):
+(CORRECTED 2026-12-08: that byte count was `zomboid-ctl rooms`, the old zomboid-content reader, which stops after the rooms. The direct port of `IsoMetaGrid.MetaGridLoaderThread.loadCell` reads the buildings and the 1,024 zombie-intensity bytes too: `pz-dump lotbytes .. "Muldraugh, KY"` → all 4,065 headers read to the last byte, 31,749,022/31,749,022 bytes; the decoded values equal the original's in oracle case `lotheaders`, 1,037,796 lines.)
 `u32 room_count`, then per room: `name\n`, `i32 level (= floor z, observed -2..2)`, `u32 rect_count`, rect_count x (x,y,w,h as i32, cell-local),
 `u32 object_count`, object_count x (type,x,y as i32; type meaning UNKNOWN). (My first reading called the level a "tag" and the object count a "trailer" — wrong, corrected here.)
 Per-square `room_id` in the lotpack is NOT the room (earlier hypothesis confirmed wrong for the purpose of visibility).
@@ -1430,7 +1455,8 @@ Visibility mask (`zomboid-client --lit-room`, Scene::retain_room): keep the play
 (screenshots/game_clean2.png, 1 sample, paused, player indoors): whole-frame mean|luma diff| 79.7 -> 18.1 /255 and the best shift is now exactly (0,0) (independent confirmation of the camera alignment).
 Still different: the lit road cone (game 131.9 vs port 0), room brightness (56.9 vs 67.8), a strip of outer wall/bench and grass patches the game hides, the room's left neighbour. Day-time, other rooms, upper floors: not measured.
 
-## Header tail after the rooms (32_45.lotheader, 2,704 bytes from byte 120,687) — first look, NOT decoded
+## Header tail after the rooms (32_45.lotheader, 2,704 bytes from byte 120,687) — DECODED (corrected 2026-12-08)
+CORRECTION: the tail is the building table (`i32 count`, per building `i32 room count` and that many room indices) and then 1,024 bytes of zombie intensity (column-major 32x32), as `IsoMetaGrid.MetaGridLoaderThread.loadCell` reads it. Ported in `iso/iso_meta_grid.rs` and proven by oracle `lotheaders` (B and Z lines). The "first look" below is kept as the history of the guess.
 It starts `57, 9, 1, 0, 2, 3, 6, 9, 5, 7, 8, 1, 4, 11, 10, 11, 14, 252, 253, 254, 255, 12, 257, 256, ...` as i32: a count (57?) followed by id-like numbers, some 252..257.
 No strings seen in the first 200 bytes. Not building data as far as can be told; meaning UNKNOWN. Do not build on it.
 
@@ -1502,6 +1528,7 @@ Sweep of the flat multiplier (`--ambient k`, whole-frame mean|luma diff| of 255)
 Honest limits: ~1 point of 255 gained; the factor was picked from frame 1's median and the frame 2 sweep agrees, so frame 2 is no longer fully held out for lighting. Still UNKNOWN: how the real game computes per-square light (lamp, door cone, vision cone), time of day, daytime ambient. Reproduce frame 2: camera centre = iso(8305.8252, 11691.6582) - (0, 56), `--player 8305.8252 11691.6582`.
 
 ## The 82 unresolved tile names — checked, cause still UNKNOWN
+CORRECTED 2026-12-08: the cause was the measure itself (name vs pack textures). The game resolves map tile names in `IsoSpriteManager.namedMap`; 76 of these 82 are sprites there (the game places them), 6 (`furniture_seating_indoor_03FIX_48/68`, `lighting_outdoor_01_off_17/18/34/41`) are missing in the original too. Oracle `tilenames`. What texture the game draws for a sprite with no pack texture is still UNKNOWN (rendering, not file reading).
 
 `zomboid-ctl resolve ..` lists them: `vegetation_trees_01_*` (13), `vegetation_groundcover_01_*` (about 28), `lighting_outdoor_01_off_*`, `rooftop_furniture_56/57`, `street_decoration_01_17`.
 Raw check (`grep -a` over every `media/texturepacks/*.pack`): `rooftop_furniture_55` occurs in Tiles2x.pack, `rooftop_furniture_56` and `_57` occur in no pack, so those names are really absent (not a reader bug). `vegetation_trees_01_0` occurs in no pack and only as a comment in `media/newtiledefinitions.tiles.txt`; the jumbo tree packs name their pages `JumboTrees2x<N>`. A name that `resolve` does resolve, `vegetation_groundcover_01_9`, also gives no raw grep hit, so raw grep is not a reliable test for names stored in another form; do not read this as proof for groundcover.
@@ -2021,3 +2048,45 @@ channel lists, so a radio item created by a real Continue's chunk load misses it
 session's `ZomboidRadio` state); the map definitions count of a real SP game (client Lua `LootMaps.Init`, UNKNOWN).
 The oracle server's dynamic emergency channel takes a random frequency in 88000..108000 per start; every radio script's
 range holds that band, so the draw counts do not depend on it.
+
+## Format families measured (2026-12-08, Windows) — the site's "Reading the game's files"
+
+`sh tools/measure_formats.sh` runs, for each of the 16 format families of `tools/gen_progress.mjs`, the oracle cases
+(original Java vs the port, byte for byte) or real-file tests listed in the script, and writes `docs/formats_measure.json`
+(gen_progress reads it: the area is `measured: true`). A family counts only if all of its checks pass on that run.
+Result on Windows 11, the isolated profile's save `2026-11-28_18-31-51`: **14/16 families** (87.5%).
+
+| # | Family | Checks | Windows |
+|---:|---|---|---|
+| 1 | lotheader (with rooms) | `lotheaders` (1,037,796 lines) | OK |
+| 2 | lotpack | `lotpack` | OK |
+| 3 | texture packs (.pack) | `texturepacks` (NEW: `TexturePacksProbe`, port `zombie/file_system/texture_pack_device.rs`) | OK |
+| 4 | tile definitions | `tiledefs`, `tilenames` (NEW) | OK |
+| 5 | item scripts and blocks | `scriptparser`, `items` | OK |
+| 6 | translations | `translator` | OK |
+| 7 | map zones (objects.lua) | `zomboid-lua` test `objects_lua` (NEW), `mapzone` | OK |
+| 8 | save: players.db | `chunksave` | OK |
+| 9 | 3D models and animations | `txtmodels`, `xscene`, `animscene`, `xmodelscene`, `xmodels`, `animclips`, the five `fbx*`, the five `glb*` | NO: 8 cases differ on the Windows assimp DLL (see the Windows list above) |
+| 10 | FMOD sound banks | `fmodbanks`, `fmodstrings`, `fmodevents`, `fmodsamples` | OK |
+| 11 | fonts (.fnt) | `fonts` | OK (paths printed with `/`, see above) |
+| 12 | recipe and vehicle scripts | `recipes`, `vehicles` | OK |
+| 13 | other save files | `mapmeta`, `worlddictionary`, `sandbox`, `mapver`, `erosionini`, `gos`, `savemeta`, `visited`, `isoregion`, `animalzones`, `gametime` | OK |
+| 14 | cell header tail | `lotheaders`, `pz-dump lotbytes` | OK |
+| 15 | UI layout and UI textures | `xui`, `texturepacks` | OK |
+| 16 | mod loading | `mods` | NO: Windows path keys (see above) |
+
+New this run:
+- `texturepacks`: every `media/texturepacks/*.pack` (24 packs, versions 0 and 1) through the original
+  `TexturePackDevice.initMetaData` (pages, sub-textures, `pngStart`), every page of the seven UI packs `GameWindow.init`
+  loads decoded as `FileTask_LoadPackImage` decodes it (`new ImageData(stream, true)`: pixels and the PNGDecoder mask), and
+  every `media/ui/**/*.png` (1,567 images in all): 67,459 lines identical. `texturepacks-all` decodes every page of every
+  pack: 68,062 lines identical. Ported for it: the mask (`ImageData.from_png_mask`) and the animated-PNG case (the three
+  APNGs of `media/ui/Progress` leave `data` null in the original, so `getData()` is a zeroed buffer; frames NOT PORTED).
+- `tilenames`: 26,063 distinct tile names in the 4,065 Muldraugh headers, looked up in `IsoSpriteManager.namedMap` as
+  `IsoCell.PlaceLot` does: 25,927 found, 136 missing in the original too; 26,064 lines identical.
+- `pz-dump lotbytes .. "Muldraugh, KY"`: the port's LotHeader reader consumes 31,749,022 of 31,749,022 bytes, all 4,065
+  files to the last byte (test `lotheaders_read_to_the_last_byte`).
+- `objects_lua`: the real Lua 5.1 (mlua) runs `media/maps/Muldraugh, KY/objects.lua`; all 37,389 entries, 256,920
+  top-level fields, equal the `zomboid_content::zones` value tree key by key.
+Not measured: the families on Linux this time (the 2026-11-27 Linux run is listed above), mods' own files, and code
+paths the installed files never reach.

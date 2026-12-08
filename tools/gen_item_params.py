@@ -65,9 +65,9 @@ out += ["];", "", "/// Script parameter (lower case) -> (index into FIELDS, how 
 out += ['    ("%s", %d, Op::%s),' % (n, order.index(f), op) for n, f, op in params]
 out += ["];", "", "/// Parameters whose DoParam branch does more than a single assignment; not handled by this table.", "#[rustfmt::skip]", "pub const COMPLEX: [&str; %d] = [" % len(complex_)]
 out += ['    "%s",' % c.lower() for c in complex_] + ["];", ""]
-(root / "crates/zomboid-engine/src/zombie/scripting/item_params_table.rs").write_text("\n".join(out))
+(root / "crates/zomboid-engine/src/zombie/scripting/item_params_table.rs").write_text("\n".join(out), newline="\n")
 (root / "target/oracle").mkdir(parents=True, exist_ok=True)
 # The fields the oracle compares. aimingMod is left out: Item.InstanceItem writes HandWeapon's constant 1.0 back into
 # the script, and the server's Lua (forageSystem.isItemScriptValid) instances every forage item before the probe runs.
-(root / "target/oracle/item_fields.txt").write_text("\n".join(f for f in order if f != "aimingMod") + "\n")
+(root / "target/oracle/item_fields.txt").write_text("\n".join(f for f in order if f != "aimingMod") + "\n", newline="\n")
 print(len(params), "params,", len(order), "fields,", len(complex_), "complex")

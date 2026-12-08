@@ -173,8 +173,8 @@ pub struct Zone {
     pub has_properties: bool,
 }
 
-/// Parse an `objects.lua`; returns every zone in file order.
-pub fn parse_objects(src: &[u8]) -> Result<Vec<Zone>, String> {
+/// Every entry of an `objects.lua`'s `objects` table, as the whole value tree, in file order.
+pub fn parse_objects_values(src: &[u8]) -> Result<Vec<Val>, String> {
     let mut p = P { b: src, i: 0 };
     p.ws();
     if p.ident() != "objects" {
@@ -185,6 +185,40 @@ pub fn parse_objects(src: &[u8]) -> Result<Vec<Zone>, String> {
     let Val::Table(arr, _) = p.value()? else {
         return Err("objects is not a table".into());
     };
+    Ok(arr)
+}
+
+/// A value as text with every table's entries sorted by key (array items keyed by their 1-based position, number keys
+/// as Rust prints the f64, nil entries left out as Lua leaves them out): the form `real_muldraugh_matches_real_lua`
+/// compares with the real Lua's evaluation of the same file.
+pub fn canonical(v: &Val) -> String {
+    match v {
+        Val::Nil => "nil".into(),
+        Val::Bool(b) => b.to_string(),
+        Val::Num(n) => n.to_string(),
+        Val::Str(s) => format!("{s:?}"),
+        Val::Table(arr, map) => {
+            let mut e: Vec<(String, String)> = arr
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| **v != Val::Nil)
+                .map(|(i, v)| (((i + 1) as f64).to_string(), canonical(v)))
+                .collect();
+            e.extend(
+                map.iter()
+                    .filter(|(_, v)| **v != Val::Nil)
+                    .map(|(k, v)| (k.clone(), canonical(v))),
+            );
+            e.sort();
+            let body: Vec<String> = e.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!("{{{}}}", body.join(","))
+        }
+    }
+}
+
+/// Parse an `objects.lua`; returns every zone in file order.
+pub fn parse_objects(src: &[u8]) -> Result<Vec<Zone>, String> {
+    let arr = parse_objects_values(src)?;
     let mut out = Vec::with_capacity(arr.len());
     for v in &arr {
         let pts = match v.get("points") {

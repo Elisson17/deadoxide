@@ -216,8 +216,11 @@ public class FmodBanksProbe {
     static String scratch;
 
     // FMOD_System_CreateSound of the game's native shim prints the sound's address with C printf (a line of digits, different
-    // every run) on file descriptor 1: that descriptor is pointed at /dev/null around the call so the report stays the report
+    // every run) on file descriptor 1: that descriptor is pointed at /dev/null around the call so the report stays the report.
+    // Not on Windows: there `_dup2` onto fd 1 closes the OS handle the JVM took for System.out at startup, and everything
+    // printed after it is lost; the shim's digit lines are removed by tools/oracle.sh instead (java_filter).
     static long createSoundQuiet(String path, long mode) throws Throwable {
+        if (File.separatorChar == '\\') return javafmodJNI.FMOD_System_CreateSound(path, mode);
         java.lang.foreign.Linker l = java.lang.foreign.Linker.nativeLinker();
         java.lang.foreign.SymbolLookup lk = l.defaultLookup();
         java.lang.invoke.MethodHandle dup = l.downcallHandle(lk.find("dup").get(), java.lang.foreign.FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));

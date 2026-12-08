@@ -104,6 +104,11 @@ fn main() {
         Some("fonts") if a.len() == 4 => fonts(Path::new(&a[2])),
         Some("translator") if a.len() == 5 => translator(Path::new(&a[2]), Path::new(&a[4])),
         Some("lotheaders") if a.len() == 4 => lotheaders(Path::new(&a[2]), &a[3]),
+        Some("tilenames") if a.len() == 4 => tilenames(Path::new(&a[2]), &a[3]),
+        Some("lotbytes") if a.len() == 4 => lotbytes(Path::new(&a[2]), &a[3]),
+        Some("texturepacks" | "texturepacks-all") if a.len() == 6 => {
+            texturepacks(Path::new(&a[2]), &a[4], &a[5])
+        }
         Some("lotpack") if a.len() == 8 => lotpack(Path::new(&a[2]), &a[3], &a[4..8]),
         Some("metagrid") if a.len() == 8 => metagrid(Path::new(&a[2]), &a[3], &a[4..8]),
         Some("chunkobjects") if a.len() == 7 => chunkobjects(Path::new(&a[2]), &a[3..7]),
@@ -560,6 +565,13 @@ pub fn mapmeta(root: &Path, save: &Path) -> Result<String, String> {
 
 /// The loading sequence of IsoWorld.init without mods and without entity scripts, then one line per sprite.
 pub fn tiledefs(root: &Path) -> Result<String, String> {
+    let (sm, alias) = vanilla_sprite_manager(root)?;
+    tiledefs_dump(&sm, &alias)
+}
+
+/// The vanilla tile-definition sequence of IsoWorld.init (TileDefsProbe's): property strings of the seven files,
+/// SetCustomPropertyValues, GenerateTilePropertyLookupTables, LoadTileDefinitions, registerFakeJumboTree.
+fn vanilla_sprite_manager(root: &Path) -> Result<(IsoSpriteManager, TilePropertyAliasMap), String> {
     let mut files = Vec::new();
     for (f, n) in VANILLA_TILE_DEFINITION_FILES {
         let p = root.join("media").join(f);
@@ -585,7 +597,10 @@ pub fn tiledefs(root: &Path) -> Result<String, String> {
         }
     }
     iso_world::register_fake_jumbo_tree(&mut sm, &alias, 7);
+    Ok((sm, alias))
+}
 
+fn tiledefs_dump(sm: &IsoSpriteManager, alias: &TilePropertyAliasMap) -> Result<String, String> {
     let mut names: Vec<&String> = sm.named_map.keys().collect();
     names.sort_unstable();
     let mut sb = String::new();
@@ -602,8 +617,8 @@ pub fn tiledefs(root: &Path) -> Result<String, String> {
             s.tile_type.name(),
             flags.join(",")
         );
-        for k in p.get_property_names(&alias) {
-            let _ = write!(sb, "{k}={};", null(p.get(&alias, k)));
+        for k in p.get_property_names(alias) {
+            let _ = write!(sb, "{k}={};", null(p.get(alias, k)));
         }
         sb.push('\t');
         for x in [
@@ -655,7 +670,7 @@ pub fn tiledefs(root: &Path) -> Result<String, String> {
                 );
             }
         }
-        let u = p.init_surface(&alias);
+        let u = p.init_surface(alias);
         let b = |x: bool| if x { 1 } else { 0 };
         let _ = writeln!(
             sb,
@@ -6197,7 +6212,8 @@ pub fn isoregion(save: &Path, crafted: &Path) -> Result<String, String> {
     fn scenario(sb: &mut String, label: &str, dir: Option<&Path>) -> Result<(), String> {
         let mut header = None;
         let mut chunk_files: Vec<(String, Vec<u8>)> = Vec::new();
-        if let Some(dir) = dir {
+        // a save without isoregiondata (none on the Windows isolated profile) reads as an empty folder
+        if let Some(dir) = dir.filter(|d| d.is_dir()) {
             for e in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
                 let e = e.map_err(|e| e.to_string())?;
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -20026,6 +20042,230 @@ pub fn save_info_dump(scratch: &Path, cases: &Path) -> Result<String, String> {
             }
             other => return Err(format!("unknown case {other}")),
         }
+    }
+    Ok(sb)
+}
+
+/// The map's lot headers loaded as `lotheaders` loads them (IsoMetaGrid.MetaGridLoaderThread.loadCell, x then y), for
+/// the headers' tile names and for the bytes the reader consumes.
+fn load_all_headers(
+    root: &Path,
+    dir: &str,
+    mut each: impl FnMut(&IsoMetaGrid, i32, i32, usize, usize),
+) -> Result<(), String> {
+    let media = root.join("media");
+    let mut g = IsoMetaGrid::default();
+    g.create_step1(&media, &[dir.to_string()], NO_WORLD_GEN)?;
+    let (x1, y1, x2, y2) = (
+        g.map_files[0].min_x,
+        g.map_files[0].min_y,
+        g.map_files[0].max_x,
+        g.map_files[0].max_y,
+    );
+    for x in x1..=x2 {
+        for y in y1..=y2 {
+            if !g.map_files[0].has_cell(x, y) {
+                continue;
+            }
+            let path = g.map_files[0]
+                .get_lot_header(x, y)
+                .ok_or("header missing")?
+                .absolute_file_path
+                .clone();
+            let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let consumed = g
+                .load_cell(0, &data, x, y, &mut |_| 1, &[])
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            each(&g, x, y, consumed, data.len());
+        }
+    }
+    Ok(())
+}
+
+/// Pairs with TileNamesProbe.java: every distinct tile name of the map's lot headers, sorted as Java's TreeSet sorts
+/// them, with 1 if IsoSpriteManager.namedMap has it (IsoCell.PlaceLot places it) and 0 if not ("Missing tile
+/// definition"), then the totals.
+fn tilenames(root: &Path, dir: &str) -> Result<String, String> {
+    let (sm, _) = vanilla_sprite_manager(root)?;
+    let mut used = std::collections::HashSet::new();
+    let mut headers = 0;
+    load_all_headers(root, dir, |g, x, y, _, _| {
+        if let Some(h) = g.map_files[0].get_lot_header(x, y) {
+            used.extend(h.tiles_used.iter().cloned());
+        }
+        headers += 1;
+    })?;
+    let mut used: Vec<String> = used.into_iter().collect();
+    used.sort_by(|a, b| java::string_compare_to(a, b));
+    let mut sb = String::new();
+    let mut found = 0;
+    for t in &used {
+        let f = sm.named_map.contains_key(t);
+        if f {
+            found += 1;
+        }
+        let _ = writeln!(sb, "{} {t}", if f { 1 } else { 0 });
+    }
+    let _ = writeln!(
+        sb,
+        "headers {headers} distinct {} found {found} missing {} sprites {}",
+        used.len(),
+        used.len() - found,
+        sm.named_map.len()
+    );
+    Ok(sb)
+}
+
+/// Not an oracle case: how many bytes of every lot header of the map the port's LotHeader reader
+/// (IsoMetaGrid.MetaGridLoaderThread.loadCell) consumes, per file where it stops short, then the totals.
+fn lotbytes(root: &Path, dir: &str) -> Result<String, String> {
+    let mut sb = String::new();
+    let (mut files, mut read, mut total, mut short) = (0usize, 0usize, 0usize, 0usize);
+    load_all_headers(root, dir, |_, x, y, consumed, len| {
+        files += 1;
+        read += consumed;
+        total += len;
+        if consumed != len {
+            short += 1;
+            let _ = writeln!(sb, "short {x}_{y}.lotheader {consumed} of {len}");
+        }
+    })?;
+    let _ = writeln!(
+        sb,
+        "lotheaders {files} bytes read {read} of {total}; files read to the end {} of {files}",
+        files - short
+    );
+    Ok(sb)
+}
+
+/// One decoded image as TexturePacksProbe prints it: size, power-of-two size, CRC32 of the w x h RGBA pixels and the
+/// mask (cells set, CRC32 of the 0/1 cells row by row).
+fn texture_line(sb: &mut String, tag: &str, name: &str, bytes: &[u8]) {
+    use zomboid_engine::zombie::core::textures::image_data::ImageData;
+    let _ = write!(sb, "{tag} {name}");
+    match ImageData::from_png_mask(bytes, true) {
+        Ok(d) => {
+            let (w, h, whw) = (d.width as usize, d.height as usize, d.width_hw as usize);
+            let mut rows = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                rows.extend_from_slice(&d.data[y * whw * 4..y * whw * 4 + w * 4]);
+            }
+            let _ = write!(
+                sb,
+                " {} {} {} {} {:x}",
+                d.width,
+                d.height,
+                d.width_hw,
+                d.height_hw,
+                java::crc32(&rows)
+            );
+            match &d.mask {
+                None => sb.push_str(" -"),
+                Some(m) => {
+                    let cells: Vec<u8> = m.iter().map(|&v| v as u8).collect();
+                    let set = m.iter().filter(|&&v| v).count();
+                    let _ = write!(sb, " {set} {:x}", java::crc32(&cells));
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("{tag} {name}: {e}");
+            sb.push_str(" ERROR");
+        }
+    }
+    sb.push('\n');
+}
+
+/// Pairs with TexturePacksProbe.java: every media/texturepacks/*.pack through TexturePackDevice.initMetaData, the
+/// pages of the packs named in `decode` ("all" or a comma list) decoded as FileTask_LoadPackImage decodes them, then
+/// every .png under `png_dir` as FileTask_LoadImageData decodes it.
+fn texturepacks(root: &Path, decode: &str, png_dir: &str) -> Result<String, String> {
+    use zomboid_engine::zombie::file_system::texture_pack_device::TexturePackDevice;
+    let all = decode == "all";
+    let wanted: std::collections::HashSet<&str> = decode.split(',').collect();
+    let pack_dir = root.join("media/texturepacks");
+    let mut packs: Vec<String> = std::fs::read_dir(&pack_dir)
+        .map_err(|e| format!("{}: {e}", pack_dir.display()))?
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_suffix(".pack")
+                .map(str::to_string)
+        })
+        .collect();
+    packs.sort_by(|a, b| java::string_compare_to(a, b));
+    let mut sb = String::new();
+    for name in &packs {
+        let p = pack_dir.join(format!("{name}.pack"));
+        let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let d = match TexturePackDevice::init_meta_data(name, &bytes) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                let _ = writeln!(sb, "P {name} ERROR");
+                continue;
+            }
+        };
+        if d.end as usize != bytes.len() {
+            eprintln!("{name}: read to {} of {}", d.end, bytes.len());
+        }
+        let _ = writeln!(
+            sb,
+            "P {name} {} {} {}",
+            d.version,
+            d.pages.len(),
+            d.submap.len()
+        );
+        for page in &d.pages {
+            let _ = writeln!(
+                sb,
+                "G {} {} {} {}",
+                page.name,
+                page.has_alpha as u8,
+                page.png_start,
+                page.sub.len()
+            );
+            for s in &page.sub {
+                let _ = writeln!(
+                    sb,
+                    "S {} {} {} {} {} {} {} {} {}",
+                    s.name, s.x, s.y, s.w, s.h, s.ox, s.oy, s.fx, s.fy
+                );
+            }
+            if all || wanted.contains(name.as_str()) {
+                let stream = d.create_stream(&bytes, &page.name).unwrap_or(&[]);
+                texture_line(&mut sb, "I", &page.name, stream);
+            }
+        }
+    }
+    let base = root.join(png_dir);
+    let mut pngs = Vec::new();
+    let mut stack = vec![(base.clone(), String::new())];
+    while let Some((dir, rel)) = stack.pop() {
+        for e in std::fs::read_dir(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+        {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let r = if rel.is_empty() {
+                n.clone()
+            } else {
+                format!("{rel}/{n}")
+            };
+            if e.path().is_dir() {
+                stack.push((e.path(), r));
+            } else if n.ends_with(".png") {
+                pngs.push(r);
+            }
+        }
+    }
+    pngs.sort_by(|a, b| java::string_compare_to(a, b));
+    for r in &pngs {
+        let p = base.join(r);
+        let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        texture_line(&mut sb, "F", r, &bytes);
     }
     Ok(sb)
 }

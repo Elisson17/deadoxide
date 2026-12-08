@@ -124,6 +124,8 @@ game_case() {
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
   (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
+  # java_filter: a sed script for output the probe cannot keep out of its stdout (set per case below)
+  [ -n "$java_filter" ] && sed -i "$java_filter" "target/oracle/$name.java.txt"
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
@@ -172,6 +174,13 @@ sel tiledefs && run_case tiledefs TileDefsProbe
 sel fonts && game_case fonts FontsProbe
 sel sandbox && run_case sandbox SandboxProbe "$PZ_SAVE/map_sand.bin"
 sel lotheaders && run_case lotheaders LotHeadersProbe "Muldraugh, KY"
+# the distinct tile names of the map's lot headers looked up in the vanilla IsoSpriteManager.namedMap (IsoCell.PlaceLot)
+sel tilenames && run_case tilenames TileNamesProbe "Muldraugh, KY"
+# every media/texturepacks/*.pack through TexturePackDevice.initMetaData; the pages of the seven UI packs GameWindow.init
+# loads decoded as FileTask_LoadPackImage decodes them (ImageData with the PNGDecoder mask), then every media/ui/**/*.png
+sel texturepacks && game_case texturepacks TexturePacksProbe UI,UI2,IconsMoveables,RadioIcons,ApComUI,Mechanics,WeatherFx media/ui
+# the same with every page of every pack decoded (560 MB of packs, minutes): sh tools/oracle.sh texturepacks-all
+[ "$want" = texturepacks-all ] && game_case texturepacks-all TexturePacksProbe all media/ui
 sel worlddictionary && run_case worlddictionary WorldDictionaryProbe "$PZ_SAVE/WorldDictionary.bin"
 sel lotpack && run_case lotpack LotPackProbe "Muldraugh, KY" 30 43 34 47
 # the whole map (4.2 GB of lotpacks, minutes): sh tools/oracle.sh lotpack-all
@@ -655,7 +664,9 @@ movercollide_case() {
 }
 sel movercollide && movercollide_case "129 182" "32 45" 8303.5 11689.5 0.0697 0.0070 80 8303.5 11689.5 0.0617 0.0331 80 8303.5 11689.5 0.0443 0.0542 80 8303.5 11689.5 0.0202 0.0670 80 8303.5 11689.5 -0.0070 0.0697 80 8303.5 11689.5 -0.0331 0.0617 80 8303.5 11689.5 -0.0542 0.0443 80 8303.5 11689.5 -0.0670 0.0202 80 8303.5 11689.5 -0.0697 -0.0070 80 8303.5 11689.5 -0.0617 -0.0331 80 8303.5 11689.5 -0.0443 -0.0542 80 8303.5 11689.5 -0.0202 -0.0670 80 8303.5 11689.5 0.0070 -0.0697 80 8303.5 11689.5 0.0331 -0.0617 80 8303.5 11689.5 0.0542 -0.0443 80 8303.5 11689.5 0.0670 -0.0202 80 8288.5 11702.5 -0.05 0.01 40 8290.3 11698.2 0.06 0.06 80
 sel movercollide && movercollide_case "126 181" "31 45" 8118.5 11615.5 0.001 -0.08 70
-sel items && { python3 tools/gen_item_params.py >/dev/null; server_case items ItemsProbe "$HERE/target/oracle/item_fields.txt"; }
+# python3 is the Microsoft Store stub on a Windows without it; fall back to python
+PY=python3; $PY -c '' 2>/dev/null || PY=python
+sel items && { $PY tools/gen_item_params.py >/dev/null; server_case items ItemsProbe "$HERE/target/oracle/item_fields.txt"; }
 # every craftRecipe script (ScriptManager craftRecipe buckets: CraftRecipe.Load, OnScriptsLoaded, the ported part of
 # OnPostWorldDictionaryInit) as the booted server holds it
 sel recipes && server_case recipes RecipesProbe
@@ -771,7 +782,8 @@ sel fmodstrings && { ./target/release/pz-dump fmodcandidates "$ROOT" >target/ora
 sel fmodevents && game_case fmodevents FmodBanksProbe events
 # the sample data: the FSB5 inside the SND chunk of each data bank: header numbers and names read by the probe, stream count, frequency, channels,
 # length (PCM and ms) and format of every stream from FMOD core opening the same head (sparse file in the scratch dir); the Vorbis decoder is not ported
-sel fmodsamples && game_case fmodsamples FmodBanksProbe samples
+# on Windows the native shim's printf of each sound's address (a line of digits) reaches stdout (FmodBanksProbe.createSoundQuiet)
+if sel fmodsamples; then [ "$OS" = windows ] && java_filter='/^[0-9][0-9]*\r\{0,1\}$/d'; game_case fmodsamples FmodBanksProbe samples; java_filter=; fi
 # the same for every .glb of media/models_X (59 files, glTF 2.0 binary): the port of assimp's glTF2 importer (the accessors with the
 # vertex remapping table, skins, materials, animations in libc++ unordered_map order). glbscene: the importer alone (+mat also prints
 # every material property); glbmodelscene/glbanimscene: after the flags of FileTask_LoadMesh.loadGLTF / FileTask_LoadAnimation.loadGLTF
