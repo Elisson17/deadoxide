@@ -26,6 +26,21 @@ pub struct IsoChunk {
     /// IsoChunk.isNewChunk / addZombies: true for brand-new map generation,
     /// independent of whether worldgen has initialized save metadata.
     pub population_new: bool,
+    /// zombie.iso.IsoChunk.loadId: -1 until `assignLoadID` (IsoChunk::new sets -1)
+    pub load_id: i16,
+    /// zombie.iso.IsoChunk.refs: the chunk maps holding the chunk, by player index (one IsoCell at a time)
+    pub refs: Vec<i32>,
+    /// zombie.iso.IsoChunk.jobType
+    pub job_type: JobType,
+}
+
+/// zombie.iso.IsoChunk.JobType
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum JobType {
+    #[default]
+    None,
+    Convert,
+    SoftReset,
 }
 
 impl IsoChunk {
@@ -34,6 +49,7 @@ impl IsoChunk {
             wx,
             wy,
             erosion: erosion_data::Chunk::new(),
+            load_id: -1,
             ..Default::default()
         }
     }

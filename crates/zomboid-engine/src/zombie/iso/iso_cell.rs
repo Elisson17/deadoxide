@@ -1,10 +1,40 @@
-//! zombie.iso.IsoCell: so far placing a chunk's tile data as squares and objects.
+//! zombie.iso.IsoCell: so far its constructor (the four chunk maps) and placing a chunk's tile data as squares and
+//! objects.
 use super::cell_loader::{self, LoadContext};
 use super::iso_chunk::IsoChunk;
+use super::iso_chunk_map::{ChunkStatics, IsoChunkMap};
 use super::iso_grid_square::IsoGridSquare;
 use super::iso_lot::IsoLot;
 use super::lot_header::LotHeader;
 use crate::java::JavaRandom;
+
+/// zombie.iso.IsoCell: so far its size and chunk maps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IsoCell {
+    pub width: i32,
+    pub height: i32,
+    /// IsoCell.chunkMap: one per player slot
+    pub chunk_map: [IsoChunkMap; 4],
+}
+
+impl IsoCell {
+    /// zombie.iso.IsoCell(int, int): four chunk maps, player n's with `playerId = n` and `ignore = n > 0`. The caller
+    /// makes it IsoWorld.currentCell and IsoCell.instance. NOT PORTED: the cutaway and occluder lists (empty) and
+    /// `WorldReuserThread.instance.run()`, which starts the chunk-reuse thread.
+    pub fn new(width: i32, height: i32, st: &ChunkStatics) -> Self {
+        let chunk_map = std::array::from_fn(|n| {
+            let mut m = IsoChunkMap::new(st);
+            m.player_id = n as i32;
+            m.ignore = n > 0;
+            m
+        });
+        IsoCell {
+            width,
+            height,
+            chunk_map,
+        }
+    }
+}
 
 /// zombie.iso.IsoCell.PlaceLot (IsoLot, int, int, int, IsoChunk, int, int, boolean[]): creates the squares and objects
 /// of one chunk from its tile data. `b_done_squares` marks columns already filled by a higher-priority map folder.

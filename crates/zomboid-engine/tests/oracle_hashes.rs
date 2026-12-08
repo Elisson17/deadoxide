@@ -331,6 +331,24 @@ fn chunk_save_matches_original() {
     check("chunksave", &[&save]);
 }
 
+/// zombie.iso.CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int), the World Streamer's job order and
+/// IsoWorld.init's setChunkDirect pass, at the save's player and at the map's corner (tools/oracle.sh cellload).
+#[test]
+fn cell_load_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED cellload: the isolated profile's save is not present");
+        return;
+    };
+    check(
+        "cellload",
+        &[&save, "8036", "11561", "19", "0", "0", "77", "62"],
+    );
+    check(
+        "cellload-edge",
+        &[&save, "20", "15990", "13", "0", "0", "77", "62"],
+    );
+}
+
 #[test]
 fn map_meta_matches_original() {
     let Some(save) = profile_save() else {

@@ -4,7 +4,10 @@
 //! `SandboxVars`, `map_t.bin` through `GameTime.load`, `map_meta.bin` through `IsoMetaGrid.load`), the meta grid of the
 //! save's map (`IsoMetaGrid.CreateStep1` with every cell's lot header, `CreateStep2` with the loaded sandbox settings),
 //! `PlayerDBHelper.isPlayerAlive`, `LoadPlayerForInfo` (`map_p.bin`, else the player's row of `players.db`) with
-//! IsoChunkMap's statics it writes, translations, media paths, the clock.
+//! IsoChunkMap's statics it writes, translations, media paths, the clock; `CellLoader.LoadCellBinaryChunk` (the new
+//! cell, its chunk maps, the chunk jobs of the World Streamer, run to the end at `WorldStreamer.isBusy`) and
+//! `setChunkDirect` for each loaded chunk after `IsoChunk.loadGridSquare.copyTo`. The chunks' data (squares,
+//! objects, vehicles) is NOT PORTED there: each chunk load is recorded in `WorldLoad::chunk_loads` and reported.
 //! Every other member `init` reaches does nothing, answers false / 0 / "" / null, and is reported once as
 //! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world).
 use std::collections::HashMap;
@@ -16,12 +19,17 @@ use crate::zombie::characters::iso_player::{player_db, PlayerData};
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime};
+use crate::zombie::iso::cell_loader;
+use crate::zombie::iso::iso_cell::IsoCell;
+use crate::zombie::iso::iso_chunk::IsoChunk;
+use crate::zombie::iso::iso_chunk_map::ChunkStatics;
 use crate::zombie::iso::iso_meta_grid::{AlarmSettings, IsoMetaGrid};
 use crate::zombie::iso::map_animals::MapAnimals;
 use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
 use crate::zombie::iso::map_zone::MapZone;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
+use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
 use crate::zombie::savefile::player_db_helper;
 
@@ -60,6 +68,66 @@ pub struct WorldLoad {
     pub s_world: Option<(i32, i32)>,
     /// The exceptions the original logs and goes on (`ExceptionLogger.logException`)
     pub logged: Vec<String>,
+    /// The statics of the chunk load (IsoChunkMap's, IsoChunk's, WorldStreamer.instance) and the chunks it made;
+    /// `chunkGridWidth` from GameLoadingState's `IsoChunkMap.CalcChunkWidth`
+    pub chunks: ChunkStatics,
+    /// IsoWorld.currentCell after `CellLoader.LoadCellBinaryChunk`
+    pub cell: Option<IsoCell>,
+    /// Each `IsoChunk.LoadChunk` the World Streamer ran, in order: wx, wy, and whether the save has the chunk's
+    /// `map/<wx>/<wy>.bin` (else the original makes it brand new from the map)
+    pub chunk_loads: Vec<(i32, i32, bool)>,
+}
+
+/// The chunk load's calls out, for the session: what is not ported is collected for `not_ported`.
+struct ChunkHost<'a> {
+    save_dir: std::path::PathBuf,
+    loads: &'a mut Vec<(i32, i32, bool)>,
+    not_ported: Vec<&'static str>,
+    log: Vec<String>,
+}
+
+impl ChunkHost<'_> {
+    fn not_ported(&mut self, m: &'static str) {
+        if !self.not_ported.contains(&m) {
+            self.not_ported.push(m);
+        }
+    }
+}
+
+impl ChunkLoadHost for ChunkHost<'_> {
+    fn load_chunk(&mut self, _chunk: &mut IsoChunk, wx: i32, wy: i32) -> bool {
+        let disk = self
+            .save_dir
+            .join("map")
+            .join(wx.to_string())
+            .join(format!("{wy}.bin"))
+            .exists();
+        self.loads.push((wx, wy, disk));
+        // the squares stay empty: the chunk is taken as loaded, as the original's LoadChunk answers for a good file
+        self.not_ported("iso.IsoChunk.LoadChunk");
+        true
+    }
+    fn vehicles_load_chunk(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("vehicles.VehiclesDB2.loadChunk");
+    }
+    fn load_in_world_streamer_thread(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("iso.IsoChunk.loadInWorldStreamerThread");
+    }
+    fn do_load_gridsquare(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("iso.IsoChunk.doLoadGridsquare");
+    }
+    fn set_cache(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("iso.IsoChunk.setCache");
+    }
+    fn update_buildings(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("iso.IsoChunk.updateBuildings");
+    }
+    fn debug_log(&mut self, line: &str) {
+        self.log.push(line.to_string());
+    }
+    fn on_post_map_load(&mut self, _wx: i32, _wy: i32) {
+        self.not_ported("Lua.LuaEventManager.triggerEvent(OnPostMapLoad)");
+    }
 }
 
 struct Session<'a> {
@@ -373,6 +441,113 @@ impl Session<'_> {
     }
 }
 
+impl Session<'_> {
+    fn chunk_host(&mut self) -> ChunkHost<'_> {
+        ChunkHost {
+            save_dir: GameLoadingHost::current_save_dir(self.s).into(),
+            loads: &mut self.load.chunk_loads,
+            not_ported: Vec::new(),
+            log: Vec::new(),
+        }
+    }
+    fn chunk_host_done(&mut self, not_ported: Vec<&'static str>, log: Vec<String>) {
+        for m in not_ported {
+            self.s.not_ported(m);
+        }
+        for line in log {
+            GameLoadingHost::debug_general(self.s, &line);
+        }
+    }
+
+    /// zombie.iso.CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int) on a single-player load: IsoChunkMap's
+    /// worldXa/worldYa are what init wrote.
+    fn load_cell_binary_chunk(&mut self, label: &str) -> Result<bool, String> {
+        let args = label
+            .find('(')
+            .map_or("", |i| &label[i + 1..label.len() - 1]);
+        let n: Vec<i32> = args
+            .split(", ")
+            .skip(1)
+            .filter_map(|a| a.parse().ok())
+            .collect();
+        let [wx, wy] = n[..] else {
+            return Err(format!("LoadCellBinaryChunk: {label}"));
+        };
+        let mut st = std::mem::take(&mut self.load.chunks);
+        st.world_xa = self
+            .load
+            .chunk_map
+            .get("worldXa")
+            .copied()
+            .unwrap_or(st.world_xa);
+        st.world_ya = self
+            .load
+            .chunk_map
+            .get("worldYa")
+            .copied()
+            .unwrap_or(st.world_ya);
+        let grid = self.load.meta_grid.take();
+        let mut h = self.chunk_host();
+        let r = cell_loader::load_cell_binary_chunk_cell(
+            &mut st,
+            &mut h,
+            |x, y| grid.as_ref().is_some_and(|g| g.is_valid_chunk(x, y)),
+            false,
+            false,
+            wx,
+            wy,
+        );
+        let (np, log) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+        );
+        self.load.meta_grid = grid;
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+        self.load.cell = Some(r?);
+        Ok(true)
+    }
+
+    /// The World Streamer thread, run until it has no job (the main thread's `isBusy` loop then ends).
+    fn world_streamer_run(&mut self) -> Result<(), String> {
+        let mut st = std::mem::take(&mut self.load.chunks);
+        let mut h = self.chunk_host();
+        let mut r = Ok(());
+        while r.is_ok() && st.streamer.is_busy() {
+            // IsoPlayer.players: none yet
+            r = WorldStreamer::thread_loop(&mut st, &[None; 4], &mut h);
+        }
+        let (np, log) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+        );
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+        r
+    }
+
+    /// IsoWorld.init: `IsoChunk.loadGridSquare.copyTo(loaded)`, then `currentCell.chunkMap[0].setChunkDirect(chunk,
+    /// false)` for each.
+    fn take_loaded_chunks(&mut self) {
+        let mut st = std::mem::take(&mut self.load.chunks);
+        let loaded: Vec<usize> = st.load_grid_square.iter().copied().collect();
+        let mut cell = self.load.cell.take();
+        let mut h = self.chunk_host();
+        if let Some(cell) = cell.as_mut() {
+            for c in loaded {
+                cell.chunk_map[0].set_chunk_direct(&mut st, &mut h, c);
+            }
+        }
+        let (np, log) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+        );
+        self.load.cell = cell;
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+    }
+}
+
 impl WorldInitHost for Session<'_> {
     fn call(&mut self, label: &str) -> Result<(), String> {
         if let Some(text) = label.strip_prefix("debug.DebugType.println(") {
@@ -393,6 +568,10 @@ impl WorldInitHost for Session<'_> {
             "iso.IsoMetaGrid.load(map_animals.bin, _)" => return self.zones_load(true),
             "GameTime.load" => {
                 self.game_time_load();
+                return Ok(());
+            }
+            "util.CappedConcurrentQueue.copyTo(_)" => {
+                self.take_loaded_chunks();
                 return Ok(());
             }
             "core.logger.ExceptionLogger.logException(_)" => {
@@ -434,8 +613,13 @@ impl WorldInitHost for Session<'_> {
             "savefile.PlayerDBHelper.isPlayerAlive" => {
                 player_db_helper::is_player_alive(&GameLoadingHost::current_save_dir(self.s), 1)
             }
-            // reads the original answers false for here (single player, no Lua debug scenario, an idle streamer)
-            "iso.WorldStreamer.isBusy" | "iso.IsoCell.initWeatherFx" => false,
+            // the streamer's jobs all run before the main thread looks (it sleeps while the thread works)
+            "iso.WorldStreamer.isBusy" => {
+                self.world_streamer_run()?;
+                false
+            }
+            // what the original answers here (no weather effects object yet)
+            "iso.IsoCell.initWeatherFx" => false,
             "iso.IsoWorld.LoadPlayerForInfo" => self.load_player_for_info()?,
             m => {
                 self.s.not_ported(m);
@@ -483,8 +667,9 @@ impl WorldInitHost for Session<'_> {
     }
     fn object(&mut self, label: &str) -> Result<bool, String> {
         match base(label) {
-            // no Lua debug scenario, and the cell is not loaded
+            // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
+            "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
             m => self.s.not_ported(m),
         }
         Ok(false)

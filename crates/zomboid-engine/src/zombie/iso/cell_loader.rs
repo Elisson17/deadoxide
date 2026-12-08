@@ -704,3 +704,49 @@ pub fn load_cell_binary_chunk<R: JavaRandom>(
     }
     true
 }
+
+/// zombie.iso.CellLoader.LoadCellBinaryChunk (IsoSpriteManager, int, int): the first cell of a world load, `new
+/// IsoCell(256, 256)` with player 0's chunk map centred on chunk (`wx`, `wy`); every valid chunk of its
+/// `chunkGridWidth + 1` square goes to `IsoChunkMap.LoadChunk` (column by column), then OnPostMapLoad and
+/// ConnectMultitileObjects. `is_valid_chunk` is `IsoWorld.instance.getMetaGrid().isValidChunk`. The sprite manager
+/// argument is not read by the original. NOT PORTED: a client's `LoadChunkForLater` (an error here) and
+/// ConnectMultitileObjects over a non-empty object list (the new cell has none: its objects arrive once the main
+/// thread takes the chunks).
+// the original's `for (int n = 0; n < 1; n++)` over chunkMap[n], kept as written
+#[allow(clippy::needless_range_loop)]
+pub fn load_cell_binary_chunk_cell(
+    st: &mut super::iso_chunk_map::ChunkStatics,
+    host: &mut impl super::world_streamer::ChunkLoadHost,
+    is_valid_chunk: impl Fn(i32, i32) -> bool,
+    server: bool,
+    client: bool,
+    wx: i32,
+    wy: i32,
+) -> Result<iso_cell::IsoCell, String> {
+    let mut cell = iso_cell::IsoCell::new(256, 256, st);
+    if !server {
+        if client {
+            st.do_server_requests = false;
+            return Err("not ported: IsoChunkMap.LoadChunkForLater (a client's first cell)".into());
+        }
+        for n in 0..1 {
+            cell.chunk_map[n].set_initial_pos(wx, wy);
+            st.assumed_player = n as i32;
+            let w = st.chunk_grid_width;
+            let minwx = wx - w / 2;
+            let minwy = wy - w / 2;
+            let maxwx = wx + w / 2 + 1;
+            let maxwy = wy + w / 2 + 1;
+            for x in minwx..maxwx {
+                for y in minwy..maxwy {
+                    if is_valid_chunk(x, y) {
+                        cell.chunk_map[n].load_chunk(st, host, x, y, x - minwx, y - minwy)?;
+                    }
+                }
+            }
+        }
+    }
+    st.assumed_player = 0;
+    host.on_post_map_load(wx, wy);
+    Ok(cell)
+}

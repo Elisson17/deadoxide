@@ -262,8 +262,9 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   and `map_animals.bin` (121 animal zones) go through `IsoMetaGrid.load(name, loadZone / loadAnimalZones)` and
   `loadCells` (added 2026-12-08); `LoadPlayerForInfo` reads player 1's row of `players.db`
   (`PlayerDB.loadLocalPlayerInfo`, or `map_p.bin` when present), and IsoChunkMap.worldXa/Ya/Za and IsoWorld.worldX/Y
-  equal the floored position and chunk the test reads from `players.db` itself. The load then goes on to
-  `CellLoader.LoadCellBinaryChunk`, not ported (as a new game does).
+  equal the floored position and chunk the test reads from `players.db` itself. The load then goes on through
+  `CellLoader.LoadCellBinaryChunk` (ported 2026-12-08, see "The first cell of a load" below; until then it stopped
+  there, as a new game did).
   (Corrected: this note said the load stopped at `LoadPlayerForInfo` and that `map_sand.bin` and `map_meta.bin` were
   not read; the sandbox defaults were a PLACEHOLDER until this change.)
 - Measured against the real game (2026-12-08, Windows 11, 2560x1440): the game run with the isolated profile
@@ -280,14 +281,56 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
   `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
   (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
-  (`player_buildings.bin`), the Lua world events, tile definitions, the cell load, the world generator's Voronoi values
-  in `CreateStep1`.
-- UNKNOWN: the debug scenario (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false;
+  (`player_buildings.bin`), the Lua world events, tile definitions, the chunks' data in the cell load (see below), the
+  world generator's Voronoi values in `CreateStep1`.
+- UNKNOWN: the debug scenario (`KahluaTable.rawget`) and `initWeatherFx` are answered false (`WorldStreamer.isBusy`
+  runs the ported streamer since 2026-12-08);
   the poisonous-food strings of GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order
   on one thread; the cells' id maps are not `compact()`ed after `IsoMetaGrid.load` (no observable effect here).
 - Seen on this PC (2026-12-07): the golden hashes of `msmain`, `msrender` and `tislogo` no longer match, while
   `sh tools/oracle.sh` reports original and port identical for all three (654, 1274, 2275 lines): the output of both
   sides changed on this machine. Cause UNKNOWN; the goldens were left as committed.
+
+## The first cell of a load: CellLoader.LoadCellBinaryChunk (2026-12-08, Windows 11)
+
+Ported literally: `CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int)` (`cell_loader::load_cell_binary_chunk_cell`),
+`new IsoCell(256, 256)` (its four chunk maps), `IsoChunkMap`'s constructor, `CalcChunkWidth`, `setInitialPos`,
+`LoadChunk`, `setChunkDirect` (`iso_chunk_map.rs`, with the statics `SharedChunks`, `chunkStore`, `worldXa/Ya`,
+`chunkGridWidth`, `IsoChunk.nextLoadID`, `assignLoadID`, `IsoChunk.loadGridSquare` in `ChunkStatics`), and
+`WorldStreamer.addJob`, `isBusy`, the single-player `threadLoop` (jobQueue to jobList, the `ChunkComparator` sort,
+the pick from the end) and `DoChunkAlways` (`world_streamer.rs`). The calls out to a chunk's data go through the
+`ChunkLoadHost` trait.
+
+- Measured: `sh tools/oracle.sh cellload` -> `OK   cellload: 2898 lines identical`, and `cellload-edge` -> `946
+  lines identical`. `CellLoadProbe` runs the ORIGINAL classes from the jar (child-first class loader) with only the
+  chunk data calls redirected and logged (`IsoChunk.LoadChunk` answering true, `VehiclesDB2.loadChunk`,
+  `loadInWorldStreamerThread`, `setCache`, `updateBuildings`, the `OnPostMapLoad` event) and `Thread.sleep`,
+  `ChunkSaveWorker.Update`, `WorldReuserThread.run`, `PlayerDB`/`VehiclesDB2` updates made no-ops; then it runs the
+  private `threadLoop` until `isBusy` is false, and IsoWorld.init's `loadGridSquare.copyTo` + `setChunkDirect` pass.
+  Compared: the cell and its four chunk maps (player, ignore, world position, tile bounds, slot count), every job in
+  the streamer's order (chunk, load id, `disk` when the save has `map/<wx>/<wy>.bin` else `new`), every
+  `setChunkDirect` result, the filled slots of chunk map 0, `SharedChunks`, `nextLoadID`. Case `cellload`: the save
+  `2026-11-28_18-31-51`'s player (squares 8036,11561, chunk 1004,1445), `chunkGridWidth` 19 (a 1920x1080 screen):
+  361 chunks, all from the save, loaded from the last queued (1013,1454) back to the first, all 361 slots filled.
+  Case `cellload-edge`: squares 20,15990 (the map's south-west corner), width 13: 117 valid chunks, all brand new,
+  117 of 169 slots. The map bounds (cells 0,0 to 77,62) are arguments on both sides, from the lot header names.
+- Measured: `continue_reads_a_save_the_game_wrote` now goes through the ported load on the real save: the 13x13
+  window around the player (the session's 1280x720 screen gives `CalcChunkWidth` 13), each chunk once, all from the
+  save's files, every slot of chunk map 0 filled with its chunk and marked loaded.
+- ASSUMED (not measured): the World Streamer thread first looks at its queue after the main thread has queued every
+  job (it sleeps 140 ms while its list is empty; queueing 361 jobs takes far less). If it woke in the middle, the
+  original's load order would differ (the comparator gives every chunk the same score while `IsoPlayer.players` is
+  empty, so the order is the reverse of the queue's order at the time of the pick). The final slots do not depend on
+  the order; anything a chunk load draws from `Rand` would.
+- NOT PORTED: the chunks' data (`IsoChunk.LoadChunk`: `LoadFromDisk` / `LoadBrandNew`; the session reports it and
+  leaves the squares empty; the readers themselves are ported and proven by `chunksave` and `chunkobjects`, but they
+  need the tile definitions, item scripts and world dictionary, which the session does not hand them yet), `VehiclesDB2.loadChunk`,
+  `loadInWorldStreamerThread` in the load, `setCache`, `updateBuildings`, `calculateZExtentsForChunkMap`, the
+  `OnPostMapLoad` Lua event, `ConnectMultitileObjects` over a non-empty object list (the new cell has none),
+  `WorldReuserThread`, `IsoChunk.resetForStore` (a job whose chunk lost its maps: an error), a client's
+  `LoadChunkForLater`, `processAllLoadGridSquare` (the per-frame path; the load takes the chunks with
+  `setChunkDirect` itself). `CalcChunkWidth`'s `World.ChunkMap.*` debug options are taken as false (debug-only).
+- UNKNOWN: the Linux hashes of `cellload` and `cellload-edge` (not run; the Linux save differs).
 
 ## From the loading screen to the world scene (2026-12-08, Windows 11)
 

@@ -489,6 +489,13 @@ sel ingame && run_case ingame IngameProbe "$HERE/tests/ingame_cases.txt"
 # worldinit: the ORIGINAL IsoWorld.init and readWorldVersion over tests/worldinit_cases.txt (every other call out of
 # them redirected to the probe and logged with its arguments; the save's files are real, in a scratch folder)
 sel worldinit && run_case worldinit WorldInitProbe "$HERE/tests/worldinit_cases.txt"
+# cellload: the ORIGINAL CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int) (new IsoCell, IsoChunkMap.setInitialPos
+# and LoadChunk, WorldStreamer.addJob, its threadLoop's job order, DoChunkAlways) and IsoWorld.init's setChunkDirect pass,
+# the chunk data loads redirected and logged (disk: the save has map/<wx>/<wy>.bin). Args: the save, IsoChunkMap.worldXa
+# and worldYa (the save's player at 8036,11561), chunkGridWidth (19: a 1920x1080 screen), the map's cell bounds.
+sel cellload && run_case cellload CellLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
+# the map's corners: invalid chunks are skipped, chunks the save never wrote are brand new (chunkGridWidth 13)
+sel cellload-edge && run_case cellload-edge CellLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step

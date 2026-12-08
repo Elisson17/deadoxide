@@ -52,12 +52,15 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
     assert!(!s.loading.game.unexpected_error);
     // the loading thread ran to its end over the stubs
     assert!(s.loading.game.done && s.loading.game.player_created);
-    // IsoWorld.init ran on a save folder with no files: no world version, and on to the cell load, which is not ported
+    // IsoWorld.init ran on a save folder with no files: no world version, and on through the cell load to the
+    // chunks' data, which is not ported; with no map/ folder every chunk would be brand new
     assert_eq!(s.world_load.world.saved_world_version, -1);
-    assert!(s
+    assert!(!s
         .loading
         .not_ported
         .contains("iso.CellLoader.LoadCellBinaryChunk"));
+    assert!(s.loading.not_ported.contains("iso.IsoChunk.LoadChunk"));
+    assert!(s.world_load.chunk_loads.iter().all(|&(_, _, disk)| !disk));
     // the loading screen queues the black quad and text
     assert!(s.sprites().num_sprites > 1);
 
@@ -235,6 +238,20 @@ fn continue_reads_a_save_the_game_wrote() {
             std::fs::copy(e.path(), save.join("metagrid").join(e.file_name())).expect("copy cell");
         }
     }
+    // the chunk files (map/<wx>/<wy>.bin): the cell load asks for them
+    if let Ok(columns) = std::fs::read_dir(real.join("map")) {
+        for col in columns.flatten() {
+            let to = save.join("map").join(col.file_name());
+            std::fs::create_dir_all(&to).expect("map dir");
+            for e in std::fs::read_dir(col.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                std::fs::copy(e.path(), to.join(e.file_name())).expect("copy chunk");
+            }
+        }
+    }
     std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
 
     let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
@@ -307,6 +324,50 @@ fn continue_reads_a_save_the_game_wrote() {
         .loading
         .not_ported
         .contains("iso.IsoWorld.LoadPlayerForInfo"));
+
+    // CellLoader.LoadCellBinaryChunk made the cell around the player's chunk: chunkGridWidth from CalcChunkWidth on
+    // the session's 1280x720 screen is 13 (13 * 1280/1920 * 1.5), every chunk of the 13x13 window around the player
+    // went through the World Streamer once and into chunk map 0's slot (the save's corner is far from the map's edge)
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.CellLoader.LoadCellBinaryChunk"));
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.IsoChunkMap.CalcChunkWidth"));
+    let cell = w.cell.as_ref().expect("IsoWorld.currentCell");
+    assert_eq!((cell.width, cell.height), (256, 256));
+    let (wx, wy) = (w.world.world_x, w.world.world_y);
+    assert_eq!(w.chunks.chunk_grid_width, 13);
+    let mut asked: Vec<(i32, i32)> = w.chunk_loads.iter().map(|&(x, y, _)| (x, y)).collect();
+    asked.sort();
+    let window: Vec<(i32, i32)> = (wx - 6..=wx + 6)
+        .flat_map(|x| (wy - 6..=wy + 6).map(move |y| (x, y)))
+        .collect();
+    assert_eq!(asked, window);
+    // each chunk the save holds is read from its map/<wx>/<wy>.bin
+    for &(x, y, disk) in &w.chunk_loads {
+        assert_eq!(
+            disk,
+            real.join(format!("map/{x}/{y}.bin")).is_file(),
+            "{x},{y}"
+        );
+    }
+    if real.ends_with("2026-11-28_18-31-51") {
+        // that save holds the 19x19 chunks the game loaded around its player on a 1920x1080 screen
+        assert!(w.chunk_loads.iter().all(|&(_, _, disk)| disk));
+    }
+    let map0 = &cell.chunk_map[0];
+    assert_eq!((map0.world_x, map0.world_y), (wx, wy));
+    for (i, slot) in map0.chunks_swap_a.iter().enumerate() {
+        let c = &w.chunks.chunks[slot.expect("every slot filled")];
+        assert_eq!(
+            (c.wx - wx + 6, c.wy - wy + 6),
+            ((i % 13) as i32, (i / 13) as i32)
+        );
+        assert!(c.loaded);
+    }
 
     // no world start before the loading screen is clicked through
     assert!(s.world_start.is_none());
