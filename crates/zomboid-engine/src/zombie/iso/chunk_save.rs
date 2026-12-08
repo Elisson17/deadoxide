@@ -408,7 +408,8 @@ fn optional_sprite(
     })
 }
 
-/// The load's item factory with the load's `Rand` (`Rand.Next` from an item load: Key.setKeyId(-1)).
+/// The load's item factory with the load's `Rand`: an item load's `InventoryItemFactory.CreateItem(short)` draws
+/// (`ItemFactory::load_create_item`), and so does `Key.setKeyId(-1)` (`rand_next`).
 struct RandItems<'a, R: JavaRandom> {
     items: &'a dyn ItemFactory,
     rand: std::cell::RefCell<&'a mut RandAbstract<R>>,
@@ -435,6 +436,21 @@ impl<R: JavaRandom> ItemFactory for RandItems<'_, R> {
     }
     fn rand_next(&self, max: i32) -> Option<i32> {
         Some(self.rand.borrow_mut().next(max))
+    }
+    fn create_item_drawing(
+        &self,
+        registry_id: i16,
+        rand: &mut dyn crate::zombie::inventory::inventory_item_factory::ItemRand,
+    ) -> Result<Option<crate::zombie::inventory::inventory_item::ItemTemplate>, String> {
+        self.items.create_item_drawing(registry_id, rand)
+    }
+    /// The creation draws of an item the chunk load reads, from the load's `Rand`.
+    fn load_create_item(
+        &self,
+        registry_id: i16,
+    ) -> Result<Option<crate::zombie::inventory::inventory_item::ItemTemplate>, String> {
+        let mut rand = self.rand.borrow_mut();
+        self.items.create_item_drawing(registry_id, &mut **rand)
     }
 }
 

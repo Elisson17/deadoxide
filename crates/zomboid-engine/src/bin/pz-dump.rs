@@ -242,6 +242,7 @@ fn main() {
         Some("vehload") if a.len() == 5 => {
             chunkrest_dump::vehload(Path::new(&a[3]), Path::new(&a[4]))
         }
+        Some("itemcreate") if a.len() == 4 => chunkload_dump::itemcreate(Path::new(&a[2]), Path::new(&a[3])),
         Some("chunkload" | "chunkload-edge") if a.len() == 11 => {
             chunkload_dump::chunkload(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
         }
@@ -7992,12 +7993,15 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
     )?;
     let lua_path = media.join("lua/shared/RecordedMedia/recorded_media.lua");
-    let factory = InventoryItemFactory::new(
+    let mut factory = InventoryItemFactory::new(
         &dictionary,
         &scripts,
         recorded_media,
         &std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?,
     );
+    // what the item creation draws read: the flatpack sprites and the oracle server's radio channels
+    factory.set_flatpack_sprites(&sm, &alias);
+    factory.set_radio_channels(&crate::chunkload_dump::oracle_radio_channels(root)?);
     let mut files = std::collections::BTreeMap::new();
     let map = save.join("map");
     for xd in std::fs::read_dir(&map).map_err(|e| format!("{}: {e}", map.display()))? {

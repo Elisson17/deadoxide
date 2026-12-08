@@ -790,13 +790,18 @@ impl Session<'_> {
                     recorded_media_lua,
                     lotpack_cache,
                 } = &mut **t;
+                let mut items = InventoryItemFactory::new(
+                    dictionary,
+                    scripts,
+                    recorded_media.clone(),
+                    recorded_media_lua,
+                );
+                // the sprites Moveable.ReadFromWorldSprite draws a flatpack colour for. NOT WIRED: the session's
+                // ZomboidRadio channel lists (`set_radio_channels`): a radio item a chunk load creates misses its
+                // DeviceData.generatePresets draws here.
+                items.set_flatpack_sprites(sprites, alias);
                 Some(ChunkData {
-                    items: InventoryItemFactory::new(
-                        dictionary,
-                        scripts,
-                        recorded_media.clone(),
-                        recorded_media_lua,
-                    ),
+                    items,
                     sprites,
                     alias,
                     tile_definitions,

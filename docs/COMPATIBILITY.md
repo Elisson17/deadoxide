@@ -1942,3 +1942,35 @@ used; SP takes the save's sandbox); the world seed (worldgen of brand-new chunks
 `chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line as expected while the INTEGRATION
 stand-in has no `LoadBrandNew` beyond `CellLoader`: the original's `WorldGenChunk.generateChunks` sets
 `blendingDoneFull`/`attachmentsState` and plants trees (275 objects in Java, 0 in the port).
+
+## Item creation Rand draws in chunk loads (itemrand slice, 2026-12-08)
+
+`InventoryItemFactory.CreateItem(short)` (the start of every `InventoryItem.loadItem` and of a weapon's saved parts) draws
+`Rand`; the port now draws the same in chunk loads: `InventoryItemFactory::create_draws` (inventory_item_factory.rs),
+reached through `ItemFactory::load_create_item` / `create_item_drawing` (defaults draw nothing; the chunk loads'
+`RandItems` passes the load's `Rand`; vehicles, players and the inventory oracles keep the non-drawing default). Order as
+in `Item.InstanceItem` + `createItemInternal`: the class branch (padlock key id; clothing palette + `Clothing`'s 3 colour
+draws; `AlarmClock`/`AlarmClockClothing.randomizeAlarm`; `DeviceData.generatePresets` (one `Next(1000)` per in-range
+channel of Emergency/Radio, + Amateur when two-way, + Military when high tier) + `setRandomChannel`;
+`Moveable.ReadFromWorldSprite` flatpack colour (3 `Next(F,F)` for an `IsMoveAble` sprite-grid sprite without
+`CustomItem`); `MapDefinitions.pickRandom`), `FluidContainer.readFromScript` (`getInitialAmount` twice, random fluid
+pick), `OutfitRNG.setSeed(Rand.Next(MAX))`, `synchWithVisual`'s model index, then `item.id`, then a
+`Moveables.<sprite>` type's `ReadFromWorldSprite`. Inputs from the game: `set_flatpack_sprites`, `set_radio_channels`,
+`set_map_definitions` (0 = "Default", no draw, as on the oracle server).
+
+Thread: `Item.InstanceItem` runs `initialiseItem` (the script's Lua `OnCreate`, which draws) only on the game, loader or
+server main thread. The real game's chunk loads run on the "World Streamer" thread, so it never runs there; the
+`chunkload` and `chunksave` probes now load on a worker thread (`ChunkSaveProbe.onStreamerThread`). Before, they ran on
+the server main thread and the newspapers' OnCreate drew (264 vs 3 draws before the CombinationPadlock).
+`ChunkSaveProbe` now seeds `RandStandard` with `java.util.Random(0)` (as `pz-dump chunksave`), so its key ids are fixed.
+
+Measured (Windows, save 2026-11-28_18-31-51): `itemcreate` OK 5100 lines (every registry id, next() count and the drawn
+id / key id / model index / palette / alarm / radio presets / map id, plus the server's radio channel lists);
+`chunkload` OK 164985 lines; `chunksave` OK 122723 lines.
+NOT PORTED: `ItemConfigurator.ConfigureItemOnCreate` randomizers (no vanilla item has an `ItemConfig`; such a script is an
+`Err`); which preset a radio tunes to and which `MapDefinitions` id a map picks (the draws are made, the values not
+modelled); the Lua `OnCreate` (never on the streamer thread). NOT WIRED: the Continue session's (`world_init_host`) radio
+channel lists, so a radio item created by a real Continue's chunk load misses its preset draws there (UNKNOWN: the
+session's `ZomboidRadio` state); the map definitions count of a real SP game (client Lua `LootMaps.Init`, UNKNOWN).
+The oracle server's dynamic emergency channel takes a random frequency in 88000..108000 per start; every radio script's
+range holds that band, so the draw counts do not depend on it.

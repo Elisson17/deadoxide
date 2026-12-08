@@ -687,9 +687,35 @@ public class ChunkSaveProbe {
         }
     }
 
+    interface Body { void run() throws Exception; }
+
+    // Runs body on a worker thread (joined), as the real game's chunk loads run on the "World Streamer" thread
+    // (WorldStreamer.threadLoop -> DoChunkAlways -> IsoChunk.LoadChunk): Item.InstanceItem calls
+    // InventoryItem.initialiseItem (the item script's Lua OnCreate, which draws Rand) only on GameWindow.gameThread,
+    // GameLoadingState.loader or GameServer.mainThread, so an item a chunk load creates never runs it.
+    static void onStreamerThread(Body body) throws Exception {
+        Throwable[] err = new Throwable[1];
+        Thread t = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                err[0] = e;
+            }
+        }, "World Streamer");
+        t.start();
+        t.join();
+        if (err[0] instanceof Exception e) throw e;
+        if (err[0] != null) throw new RuntimeException(err[0]);
+    }
+
     public static void main(String[] a) throws Exception {
         ServerHarness.run(a[0], out -> {
             setUp(new File(a[1]));
+            // Rand: RandStandard's generator is java.util.Random(0) before the loads (pz-dump chunksave seeds the same):
+            // an item load draws (InventoryItemFactory.CreateItem(short), Key.setKeyId(-1)).
+            java.lang.reflect.Field rf = zombie.core.random.RandAbstract.class.getDeclaredField("rand");
+            rf.setAccessible(true);
+            rf.set(zombie.core.random.RandStandard.INSTANCE, new java.util.Random(0L));
             var gp = IsoChunk.class.getDeclaredMethod("getFromPool");
             gp.setAccessible(true);
             var ld = IsoChunk.class.getDeclaredMethod("LoadFromDiskOrBuffer", ByteBuffer.class);
@@ -699,6 +725,7 @@ public class ChunkSaveProbe {
                 long wx = Integer.parseInt(xd.getName()), wy = Integer.parseInt(yf.getName().replace(".bin", ""));
                 files.put(wx << 32 | wy, yf);
             }
+            onStreamerThread(() -> {
             for (var e : files.entrySet()) {
                 int wx = (int) (e.getKey() >> 32), wy = (int) (long) e.getKey();
                 StringBuilder sb = new StringBuilder();
@@ -714,6 +741,7 @@ public class ChunkSaveProbe {
                 dumpChunk(sb, ch);
                 out.print(sb);
             }
+            });
             vehicles(out, new File(a[1]));
             players(out, new File(a[1]));
         });
