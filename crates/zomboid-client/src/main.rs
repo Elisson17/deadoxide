@@ -893,6 +893,8 @@ struct Live {
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
     live_hud: Option<hud_bridge::LiveHud>,
+    live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<zomboid_engine::java::Random>,
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
@@ -1306,6 +1308,30 @@ impl ApplicationHandler for App {
         } else {
             None
         };
+        let mut climate_rng = zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
+            zomboid_engine::java::Random::new(12345),
+        );
+        let live_climate = if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
+            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+            if let Some(dir) = self.save_dir.as_deref() {
+                if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
+                    let _ = sb.load(&bytes);
+                }
+            }
+            desktop_climate::init_desktop_climate(
+                &self.root,
+                st,
+                Some(clk),
+                &sb,
+                self.save_dir.as_deref(),
+                "Sandbox",
+                0,
+                true,
+                &mut climate_rng,
+            ).ok()
+        } else {
+            None
+        };
         self.live = Some(Live {
             window,
             surface,
@@ -1317,6 +1343,8 @@ impl ApplicationHandler for App {
             lua_inventory,
             lua_ui_renderer,
             live_hud,
+            live_climate,
+            climate_rng,
             cursor: [0.0; 2],
             world_aim_button: false,
             world_attack: WorldAttackInput::default(),
@@ -1563,7 +1591,7 @@ impl ApplicationHandler for App {
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
-                            None,
+                            l.live_climate.as_ref(),
                         );
                         let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
                         let action = hud.handle_click(
@@ -2194,6 +2222,19 @@ impl ApplicationHandler for App {
                             profile.zombie_pending=z.pending_visuals();
                         }
                         let ui_start=std::time::Instant::now();
+                        if let (Some(cl), Some(clk)) = (l.live_climate.as_mut(), self.world.clock.as_ref()) {
+                            let _ = desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
+                            if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
+                                self.cam.light_rgb = [
+                                    (rgb[0] * 1.9).clamp(0.18, 1.0),
+                                    (rgb[1] * 1.9).clamp(0.20, 1.0),
+                                    (rgb[2] * 1.9).clamp(0.26, 1.0),
+                                ];
+                            }
+                            self.cam.fog = cl.manager
+                                .get_climate_float(zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY)
+                                .get_final_value();
+                        }
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);
@@ -2201,7 +2242,7 @@ impl ApplicationHandler for App {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),
-                                None,
+                                l.live_climate.as_ref(),
                             );
                             hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
@@ -2601,6 +2642,15 @@ fn main() -> anyhow::Result<()> {
                     println!("save: dropped {dropped} item(s) onto Ground (floor)");
                 }
                 player.inventory_ui.open = true;
+            }
+            if a.iter().any(|s| s == "--live-zombies") {
+                player.init_combat_world(&scene).map_err(anyhow::Error::msg)?;
+                let mut shot_zombies = sim::World::new(1, Player { x, y, z }, &scene.collision, 8, 12).zombies;
+                player.init_live_zombies(&scene, &mut shot_zombies, shot_clock.as_ref(), save_dir.as_deref()).map_err(anyhow::Error::msg)?;
+                println!(
+                    "zombies: {} live dressed 3D IsoZombie actors ready in shot",
+                    player.live_zombie_actors().count()
+                );
             }
             Some(player)
         } else { None };

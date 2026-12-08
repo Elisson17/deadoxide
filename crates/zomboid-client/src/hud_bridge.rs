@@ -144,6 +144,11 @@ impl LiveHud {
         self.dispatch_sound(pos, "Character/Foley/Containers/Bag/StoreItem", pos, 0.75)
     }
 
+    /// Dispatch spatial FMOD zombie vocal groan (`event:/Zombie/Voice/FemaleA`).
+    pub fn on_zombie_groan(&mut self, listener: (f32, f32, i32), zombie_pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(listener, "Zombie/Voice/FemaleA", zombie_pos, 0.85)
+    }
+
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
     pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
         let p = &real_player.controller.player;
@@ -399,6 +404,7 @@ pub fn draw_hud_overlay(
         hud.on_door_toggle(pos);
         hud.on_melee_swing(pos);
         hud.on_item_transfer(pos);
+        hud.on_zombie_groan(pos, (pos.0 + 3.0, pos.1, pos.2));
         let pctx = AudioParameterContext {
             player_health: snap.player.health,
             rain_intensity: snap.climate.rain_intensity,
