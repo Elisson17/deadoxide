@@ -264,10 +264,16 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   `CellLoader.LoadCellBinaryChunk`, not ported (as a new game does).
   (Corrected: this note said the load stopped at `LoadPlayerForInfo` and that `map_sand.bin` and `map_meta.bin` were
   not read; the sandbox defaults were a PLACEHOLDER until this change.)
-- UNKNOWN: on that save `IsoMetaGrid.load` names 4 rooms the grid does not have (`invalid room metaID #231`,
-  `#327911`, `#327914`, `#655594` in grid cell 25,33; before the basements were merged: 1321 rooms and buildings,
-  1028 of them on level -1, the basements). Whether the game logs the same 4 is not measured: the profile's
-  log is of the session that created the save, not of a Continue. A measurement needs the real game run on Continue.
+- Measured against the real game (2026-12-08, Windows 11, 2560x1440): the game run with the isolated profile
+  (`-cachedir=<repo>/profile`), Continue on a copy of that save (`profile/Saves/Sandbox/medida_2026-12-08`; the
+  original save untouched). Its `console.txt` between `SandboxOptions.load` and `OnLoadedMapZones`:
+  `duplicate RoomDef.metaID for room at 10707,9484,0` (Basements.mergeRoomsOntoMetaCell), the 4 `invalid room metaID`
+  lines of grid cell 25,33 (`#231`, `#327914`, `#327911`, `#655594`), `loading 5632 zones from map_zone.bin`,
+  `loading 121 zones from map_animals.bin`. The port gives the same 7 lines in the same order
+  (`continue_reads_a_save_the_game_wrote` checks them for that save). Before: the port did not print
+  mergeRoomsOntoMetaCell's two `DebugType.General.error` lines (duplicate id / meta id); they are ported now, and the
+  `basements` (5098 lines) and `mapmeta` (4953) oracles are still identical. (Corrected: this note said whether the
+  game logs the same 4 rooms was UNKNOWN.) Not compared: `Max #ZONES on one chunk is 27` (`processZones`, not ported).
 - NOT PORTED: `SandboxOptions.applySettings` (GameTime's start date, day length, start time), `updateFromLua` (no
   `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
   `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`

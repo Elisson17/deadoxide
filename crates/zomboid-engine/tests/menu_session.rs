@@ -251,18 +251,23 @@ fn continue_reads_a_save_the_game_wrote() {
     assert!(!s.loading.game.unexpected_error);
     let w = &s.world_load;
     assert_eq!(w.world.saved_world_version, 249);
-    // nothing threw; IsoMetaGrid.load may name a few rooms the grid does not have (the original's
-    // `DebugType.General.error`; whether the game names the same ones for this save is not measured), and the zone
-    // loads say how many zones they read (`DebugLog.log`)
-    assert!(
-        w.logged
-            .iter()
-            .all(|e| (e.starts_with("invalid room metaID #")
-                && e.ends_with(" while reading map_meta.bin"))
-                || e.starts_with("loading ") && e.contains(" zones from map_")),
-        "{:?}",
-        w.logged
-    );
+    // nothing threw. The save measured on 2026-12-08: the real game's console.txt on Continue had these lines, in
+    // this order, between SandboxOptions.load and OnLoadedMapZones (Basements.mergeRoomsOntoMetaCell, then
+    // IsoMetaGrid.load's DebugType.General.error, then the zone loads' DebugLog.log)
+    if real.ends_with("2026-11-28_18-31-51") {
+        assert_eq!(
+            w.logged,
+            [
+                "duplicate RoomDef.metaID for room at 10707,9484,0",
+                "invalid room metaID #231 in cell 25,33 while reading map_meta.bin",
+                "invalid room metaID #327914 in cell 25,33 while reading map_meta.bin",
+                "invalid room metaID #327911 in cell 25,33 while reading map_meta.bin",
+                "invalid room metaID #655594 in cell 25,33 while reading map_meta.bin",
+                "loading 5632 zones from map_zone.bin",
+                "loading 121 zones from map_animals.bin",
+            ]
+        );
+    }
 
     // map_sand.bin: SandboxOptions.instance writes back the same bytes the game wrote
     let sand = std::fs::read(save.join("map_sand.bin")).expect("map_sand.bin");

@@ -642,12 +642,14 @@ impl Basements {
         }
     }
 
-    /// zombie.basements.Basements.mergeRoomsOntoMetaCell: appends rooms to a cell's list with fresh ids and meta ids.
+    /// zombie.basements.Basements.mergeRoomsOntoMetaCell: appends rooms to a cell's list with fresh ids and meta ids;
+    /// an id or meta id the cell already has is logged (`DebugType.General.error`) and the new room replaces it in the map.
     fn merge_rooms_onto_meta_cell(
         grid: &mut IsoMetaGrid,
         rooms: &[RoomRef],
         cell_x: i32,
         cell_y: i32,
+        log: &mut Vec<String>,
     ) {
         for &r in rooms {
             let Some(n) = grid
@@ -660,9 +662,16 @@ impl Basements {
             room.id = room_id::make_id(cell_x, cell_y, n as i32);
             room.meta_id = room.calculate_meta_id(cell_x, cell_y);
             let (id, meta_id) = (room.id, room.meta_id);
+            let at = format!("{},{},{}", room.x, room.y, room.level);
             if let Some(cell) = grid.get_cell_data_mut(cell_x, cell_y) {
+                if cell.rooms.contains_key(&id) {
+                    log.push(format!("duplicate RoomDef.ID for room at {at}"));
+                }
                 cell.rooms.insert(id, r);
                 cell.room_list.push(r);
+                if cell.room_by_meta_id.contains_key(&meta_id) {
+                    log.push(format!("duplicate RoomDef.metaID for room at {at}"));
+                }
                 cell.room_by_meta_id.insert(meta_id, r);
             }
         }
@@ -675,6 +684,7 @@ impl Basements {
         b: BuildingRef,
         merge: BuildingRef,
         merged: &mut Vec<(BuildingRef, Vec<RoomRef>, Vec<RoomRef>)>,
+        log: &mut Vec<String>,
     ) {
         let (bd, md) = (grid.building(b), grid.building(merge));
         let (cell_x2, cell_y2) = (md.x / 256, md.y / 256);
@@ -713,8 +723,8 @@ impl Basements {
             Self::recalculate_building_and_room_ids(grid, cell_x, cell_y);
         }
         let bd = grid.building(b).clone();
-        Self::merge_rooms_onto_meta_cell(grid, &bd.rooms, cell_x, cell_y);
-        Self::merge_rooms_onto_meta_cell(grid, &bd.emptyoutside, cell_x, cell_y);
+        Self::merge_rooms_onto_meta_cell(grid, &bd.rooms, cell_x, cell_y, log);
+        Self::merge_rooms_onto_meta_cell(grid, &bd.emptyoutside, cell_x, cell_y, log);
         match merged.iter_mut().find(|m| m.0 == merge) {
             Some(m) => {
                 m.1.extend(&bd.rooms);
@@ -757,7 +767,7 @@ impl Basements {
                 continue;
             }
             if let Some(merge) = Self::get_building_to_merge_with(grid, b) {
-                Self::merge_buildings(grid, b, merge, &mut merged);
+                Self::merge_buildings(grid, b, merge, &mut merged, &mut self.log);
                 self.building_defs.remove(i);
                 continue;
             }
@@ -770,7 +780,7 @@ impl Basements {
             let (meta, rooms) = (def.meta_id, def.rooms.clone());
             grid.building_defs[b.0 as usize] = def;
             // Only the proper rooms get ids here, as in the original.
-            Self::merge_rooms_onto_meta_cell(grid, &rooms, cell_x, cell_y);
+            Self::merge_rooms_onto_meta_cell(grid, &rooms, cell_x, cell_y, &mut self.log);
             if let Some(c) = grid.get_cell_data_mut(cell_x, cell_y) {
                 c.buildings.push(b);
                 c.building_by_meta_id.insert(meta, b);
