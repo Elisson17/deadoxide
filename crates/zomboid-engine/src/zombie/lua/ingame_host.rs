@@ -15,9 +15,7 @@
 //! IsoPlayer; `setInstance` and `setCameraCharacter` are not ported).
 use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::game_states::game_state_machine::StateAction;
-use crate::zombie::game_states::ingame_state::{
-    DebugSquare, IngameHost, IngameState, UiElement,
-};
+use crate::zombie::game_states::ingame_state::{DebugSquare, IngameHost, IngameState, UiElement};
 use crate::zombie::iso::building_def::BuildingDef;
 use crate::zombie::iso::room_def::RoomDef;
 
@@ -146,14 +144,22 @@ impl IngameHost for MenuSession {
             }
             "ui.UIManager.render" => {
                 let env = self.lm.env.clone();
-                return super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
-                    .map_err(|e| format!("UIManager.render: {e:?}"));
+                return super::exposed_ui::ui_manager_render(
+                    &self.lm.statics,
+                    &env,
+                    &mut self.lm.thread,
+                )
+                .map_err(|e| format!("UIManager.render: {e:?}"));
             }
             _ => {}
         }
         // a static write `a.b=c` or a call with arguments: named without its value
         let key = member.split('=').next().unwrap_or(member);
-        let key = if key.len() < member.len() { format!("{key}=") } else { name.to_string() };
+        let key = if key.len() < member.len() {
+            format!("{key}=")
+        } else {
+            name.to_string()
+        };
         self.not_ported(&key);
         Ok(())
     }
@@ -164,8 +170,11 @@ impl IngameHost for MenuSession {
                 self.world_load.player.is_some()
             }
             // single player, no server: answered as the original's statics are in a local game
-            "network.GameServer.server" | "network.GameClient.client" | "core.Core.debug"
-            | "core.Core.exiting" | "GameWindow.serverDisconnected" => false,
+            "network.GameServer.server"
+            | "network.GameClient.client"
+            | "core.Core.debug"
+            | "core.Core.exiting"
+            | "GameWindow.serverDisconnected" => false,
             _ => {
                 self.not_ported(&format!("flag {member}"));
                 false
@@ -192,7 +201,9 @@ impl IngameHost for MenuSession {
     fn string(&mut self, member: &str) -> String {
         match member {
             "core.Core.getGameMode" => self.lm.statics.state.game.borrow().game_mode.clone(),
-            "core.Core.gameSaveWorld" => self.lm.statics.state.game.borrow().game_save_world.clone(),
+            "core.Core.gameSaveWorld" => {
+                self.lm.statics.state.game.borrow().game_save_world.clone()
+            }
             _ => {
                 self.not_ported(&format!("string {member}"));
                 String::new()
@@ -264,7 +275,10 @@ impl IngameHost for MenuSession {
     fn rich_presence(&mut self, _status: &str, _connect: &str) {}
 
     fn chunk_maps(&mut self) -> usize {
-        self.world_load.cell.as_ref().map_or(0, |c| c.chunk_map.len())
+        self.world_load
+            .cell
+            .as_ref()
+            .map_or(0, |c| c.chunk_map.len())
     }
 
     fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
@@ -291,7 +305,10 @@ mod tests {
             split_call("Lua.LuaEventManager.triggerEvent(OnTick, 3.0)"),
             ("Lua.LuaEventManager.triggerEvent", vec!["OnTick", "3.0"])
         );
-        assert_eq!(split_call("iso.IsoWorld.update"), ("iso.IsoWorld.update", vec![]));
+        assert_eq!(
+            split_call("iso.IsoWorld.update"),
+            ("iso.IsoWorld.update", vec![])
+        );
         assert_eq!(split_call("a.b()"), ("a.b", vec![]));
     }
 }

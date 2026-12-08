@@ -74,9 +74,14 @@ impl App {
         if do_tick {
             self.last_tick_ms = now;
         }
-        self.session.mouse(self.cursor.0, self.cursor.1, [false; 8], now);
+        self.session
+            .mouse(self.cursor.0, self.cursor.1, [false; 8], now);
         self.session.keyboard(&[]);
-        drop(self.session.frame(do_tick).map_err(|e| anyhow::anyhow!(e))?);
+        drop(
+            self.session
+                .frame(do_tick)
+                .map_err(|e| anyhow::anyhow!(e))?,
+        );
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
@@ -411,7 +416,10 @@ impl ApplicationHandler for Flow<'_, '_> {
                 let errors = &self.menu.session.ingame_errors;
                 if errors.len() > self.printed {
                     self.printed = errors.len();
-                    eprintln!("ingame: {} distinct Lua errors or exceptions so far", errors.len());
+                    eprintln!(
+                        "ingame: {} distinct Lua errors or exceptions so far",
+                        errors.len()
+                    );
                 }
             }
             w.window_event(el, id, ev);

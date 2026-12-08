@@ -342,21 +342,41 @@ the pick from the end) and `DoChunkAlways` (`world_streamer.rs`). The calls out 
 
 ## From the loading screen to the world scene (2026-12-08, Windows 11)
 
-When the loading screen is clicked through after a load whose `LoadPlayerForInfo` read a player, `MenuSession` sets
-`world_start` (the save folder and the position from `players.db`); `zomboid-client --menu` closes its window and runs
-itself again as `zomboid-client <root> --save <save> --player <x> <y>`: the existing world scene (zomboid-scene: chunks
-from the save's `map/*.bin` through `IsoChunk.LoadOrCreate`, the rest from the map, streamed around the player).
-A new process because winit allows one event loop per process.
-Measured: `continue_reads_a_save_the_game_wrote` (the world start after the click equals the save copy and player 1's
-position in `players.db`); `zomboid-client .. --save profile/Saves/Sandbox/medida_2026-12-08 --player 8036.52
-11561.73 --shot screenshots/menu_to_scene.png` (283 chunks from the save, the player in the house at cell 31_45).
-- PLACEHOLDER: this is not the original's path. The original makes the IngameState with the world `IsoWorld.init`
-  loaded (the cell from `CellLoader.LoadCellBinaryChunk`, the WorldStreamer's chunks); the scene loads the world again
-  on its own, and the IngameState port is not used. The window closes and reopens between the two.
-- NOT PORTED: a new game (no player read) still stays on the loading screen; a `map_p.bin` save gives no world start
-  (its position goes only to IsoChunkMap's statics).
-- UNKNOWN: the whole flow in a window (menu, Continue, click, scene) was not run here; only its two halves (the test and
-  the scene shot). No pixel comparison with the game.
+When the loading screen is clicked through, the GameStateMachine leaves GameLoadingState (`GameLoadingState.exit`:
+its fade to black, `UIManager.init`, ...) and enters the IngameState its `redirectState` names
+(`zombie::lua::ingame_host`, over the port of IngameState's control flow in `game_states::ingame_state`). `MenuSession`
+then runs `IngameState.update` and `render` each frame on the world `IsoWorld.init` loaded (`WorldLoad`).
+`MenuSession::world_start` is still set when the load read a player (the save folder and the position from
+`players.db`): `zomboid-client --menu` then makes the world scene on that save (`zomboid-client <root> --save <save>
+--player <x> <y>`'s scene, built in the same process) and shows it in the menu's window, in the same event loop (a
+handler that holds the menu until the click, then the scene); each world frame also runs one session frame.
+(Corrected: until 2026-12-08 the IngameState was not made and the client ran itself again in a second process, the
+window closing and reopening.)
+
+What the host does for real: the cell's chunk maps and the chunks' `refs` (exit's), `IsoChunkMap.processAllLoadGridSquare`
+(each chunk polled from `loadGridSquare` through `setChunkDirect` on the players' maps), `LuaEventManager.triggerEvent`
+with its number arguments through the session's Lua (`OnGameStart`, `OnLoad`, `OnTickEvenPaused`, `OnTick`,
+`OnPostRender`, ...), `UIManager.render`, `Thread.sleep` (moves the session's `System.currentTimeMillis()` on, so
+GameLoadingState.exit's fade ends) and the ScreenFader quad. `UIManager.init` clears the UI list and sets
+`showPausedMessage`.
+Measured: `menu_session` (a new game: the click reaches the IngameState, the UI is cleared, renders draw no player's world;
+Continue on a save the game wrote: `processAllLoadGridSquare` drains `loadGridSquare`, 3 frames give 3 updates and
+player 0's `IsoWorld.render` each frame, the cell's map 0 still holds 169 chunks); the IngameState's own control flow
+was already proven by the `ingame` oracle (every call redirected).
+- PLACEHOLDER: `IsoPlayer.players[0]` is taken to exist when `LoadPlayerForInfo` read a player (the port makes no
+  IsoPlayer: `setInstance` and `setCameraCharacter` are only recorded). Every other read of the host answers as a local
+  single-player game with no debug mode and no option set (false, 0, "") and is named once in `Loading::not_ported`
+  (`flag <member>`, `int <member>`, ...).
+- PLACEHOLDER: the world scene still loads the save's chunks again on its own (zomboid-scene: `map/*.bin` through
+  `IsoChunk.LoadOrCreate`, the rest from the map); the chunks the World Streamer loaded are not drawn. The session's UI
+  (`UIManager.render`'s sprites) is not drawn over the world, and the window's input goes to the scene only.
+- NOT PORTED: what nearly all of IngameState's calls do (`IsoWorld.update`, the managers, `IsoChunk.doLoadGridsquare`,
+  `WorldReuserThread`, the rest of `UIManager.init`: SpeedControls, Clock, MoodlesUI, ...); `OnCreatePlayer`
+  (GameLoadingState.exit); the UI elements that follow the game world (`renderframetext`). A `map_p.bin` save gives no
+  world start (its position goes only to IsoChunkMap's statics).
+- UNKNOWN: the whole flow in a window (menu, Continue, click, scene in the same window) was not driven here; only the
+  test and the build. The Lua errors the in-game events raise (kept once each in `MenuSession::ingame_errors`) were not
+  compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
