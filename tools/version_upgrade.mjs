@@ -1,4 +1,5 @@
 // Version upgrade report: what changed between two decompiled game versions, and which Rust code and oracle cases it touches.
+// Use ONLY once the port of the pinned build is at 100%: see docs/VERSION_UPGRADE.md.
 // Meant for moving the port to a newer build (e.g. 42.21 -> 42.22) without starting over: the port mirrors the Java
 // class by class and every ported fn cites its Java symbol (see tools/class_ledger.mjs), so a Java diff maps straight
 // onto the Rust items to review. The proof is still the oracle: re-run the listed cases against the new jar.
