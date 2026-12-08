@@ -1,9 +1,10 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
     char_tab_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
-    inventory_button_rect, inventory_item_rect, loot_item_rect, map_button_rect,
-    options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
-    title_options_rect, watch_speed_rect, INV_MAX_ROWS, PANEL_X,
+    inventory_button_rect, inventory_item_rect, load_back_rect, load_play_rect, loot_item_rect,
+    map_button_rect, options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
+    title_load_rect, title_options_rect, watch_speed_rect, worldmap_close_rect, INV_MAX_ROWS,
+    PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -20,7 +21,11 @@ pub enum UiHitAction {
     SelectOptionsTab(usize),
     CraftSelected,
     TitleContinue,
+    TitleLoad,
     TitleOptions,
+    LoadBack,
+    LoadPlay,
+    CloseWorldMap,
     CycleSpeed,
     InventoryItem {
         slot: usize,
@@ -47,10 +52,32 @@ pub fn hit_test(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    // Load Game screen intercepts all clicks while visible.
+    if state.show_load_screen {
+        if load_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::LoadBack;
+        }
+        if load_play_rect(vw, vh).contains(x, y) {
+            return UiHitAction::LoadPlay;
+        }
+        return UiHitAction::None;
+    }
+
+    // Fullscreen WorldMap intercepts all clicks while visible.
+    if state.show_worldmap {
+        if worldmap_close_rect(vw, vh).contains(x, y) {
+            return UiHitAction::CloseWorldMap;
+        }
+        return UiHitAction::None;
+    }
+
     // Title screen intercepts all clicks while visible.
     if state.show_title_screen {
         if title_continue_rect().contains(x, y) {
             return UiHitAction::TitleContinue;
+        }
+        if title_load_rect().contains(x, y) {
+            return UiHitAction::TitleLoad;
         }
         if title_options_rect().contains(x, y) {
             return UiHitAction::TitleOptions;
@@ -195,9 +222,24 @@ pub fn handle_click_with_action(
         UiHitAction::TitleContinue => {
             state.show_title_screen = false;
         }
+        UiHitAction::TitleLoad => {
+            state.show_title_screen = false;
+            state.show_load_screen = true;
+        }
         UiHitAction::TitleOptions => {
             state.show_title_screen = false;
             state.show_options = true;
+        }
+        UiHitAction::LoadBack => {
+            state.show_load_screen = false;
+            state.show_title_screen = true;
+        }
+        UiHitAction::LoadPlay => {
+            state.show_load_screen = false;
+            state.show_title_screen = false;
+        }
+        UiHitAction::CloseWorldMap => {
+            state.show_worldmap = false;
         }
         UiHitAction::CraftSelected => {}
         UiHitAction::CycleSpeed => {

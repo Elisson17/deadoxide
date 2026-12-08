@@ -84,6 +84,16 @@ impl Default for CharacterInfoData {
     }
 }
 
+/// Summary of a saved game folder on disk for 1:1 `LoadGameScreen.lua`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveSlotSummary {
+    pub folder: String,
+    pub mode: String,
+    pub survivor_name: String,
+    pub map_name: String,
+    pub version: String,
+}
+
 /// UI visibility state owned by the client shell.
 #[derive(Clone, Debug)]
 pub struct UiState {
@@ -92,6 +102,8 @@ pub struct UiState {
     pub show_main_menu: bool,
     pub show_options: bool,
     pub show_title_screen: bool,
+    pub show_load_screen: bool,
+    pub show_worldmap: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
     /// Active tab in `ISCharacterInfoWindow`: `0=Info`, `1=Health`, `2=Skills`, `3=Protection`.
@@ -101,6 +113,7 @@ pub struct UiState {
     pub minimap: MinimapData,
     pub craft_recipes: Vec<CraftRecipeSummary>,
     pub char_info: CharacterInfoData,
+    pub save_slots: Vec<SaveSlotSummary>,
 }
 
 impl Default for UiState {
@@ -111,6 +124,8 @@ impl Default for UiState {
             show_main_menu: false,
             show_options: false,
             show_title_screen: false,
+            show_load_screen: false,
+            show_worldmap: false,
             show_crafting: false,
             show_minimap: false,
             char_tab: 1,
@@ -118,6 +133,7 @@ impl Default for UiState {
             minimap: MinimapData::default(),
             craft_recipes: Vec::new(),
             char_info: CharacterInfoData::default(),
+            save_slots: Vec::new(),
         }
     }
 }
@@ -664,5 +680,32 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let (kx, ky) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 2).center();
         assert_eq!(handle_click_with_action(vp, &snap, &mut state, kx, ky, false).0, UiHitAction::SelectOptionsTab(2));
         assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "B42 Crafting"));
+    }
+
+    #[test]
+    fn worldmap_fullscreen_and_load_game_screen_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+
+        // Title -> LOAD -> LoadGameScreen -> PLAY
+        state.show_title_screen = true;
+        let (lx, ly) = hud::title_load_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, lx, ly, false).0, UiHitAction::TitleLoad);
+        assert!(state.show_load_screen);
+        let dl_load = build_hud(vp, &snap, &state);
+        assert!(dl_load.texts.iter().any(|t| t == "LOAD GAME"));
+        assert!(dl_load.texts.iter().any(|t| t == "PLAY"));
+        let (px, py) = hud::load_play_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::LoadPlay);
+        assert!(!state.show_load_screen);
+
+        // Fullscreen ISWorldMap -> CLOSE (M)
+        state.show_worldmap = true;
+        let dl_map = build_hud(vp, &snap, &state);
+        assert!(dl_map.texts.iter().any(|t| t.contains("WORLD MAP")));
+        let (cx, cy) = hud::worldmap_close_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::CloseWorldMap);
+        assert!(!state.show_worldmap);
     }
 }

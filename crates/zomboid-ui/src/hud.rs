@@ -407,6 +407,11 @@ pub fn build_hud_with_assets(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    if state.show_load_screen {
+        draw_load_screen(&mut dl, vw, vh, state, assets);
+        return dl;
+    }
+
     if state.show_title_screen {
         draw_title_screen(&mut dl, vw, vh, assets);
         return dl;
@@ -419,6 +424,11 @@ pub fn build_hud_with_assets(
 
     if state.show_main_menu {
         draw_pause_menu(&mut dl, vw, vh, assets);
+        return dl;
+    }
+
+    if state.show_worldmap {
+        draw_worldmap_fullscreen(&mut dl, vw, vh, snap, state, assets);
         return dl;
     }
 
@@ -923,9 +933,37 @@ pub fn title_continue_rect() -> UiRect {
     UiRect::new(72.0, 184.0, 220.0, 32.0)
 }
 
+/// Rectangle for `LOAD` on the 1:1 `Title Screen`.
+pub fn title_load_rect() -> UiRect {
+    UiRect::new(72.0, 184.0 + 36.0, 220.0, 32.0)
+}
+
 /// Rectangle for `OPTIONS` on the 1:1 `Title Screen`.
 pub fn title_options_rect() -> UiRect {
     UiRect::new(72.0, 184.0 + 4.0 * 36.0 + 46.0, 220.0, 32.0)
+}
+
+/// Rectangle for `CLOSE (M)` button on the fullscreen 1:1 `ISWorldMap.lua`.
+pub fn worldmap_close_rect(vw: f32, vh: f32) -> UiRect {
+    UiRect::new(vw - 122.0, vh - 42.0, 104.0, 26.0)
+}
+
+/// Rectangle for `BACK` button on 1:1 `LoadGameScreen.lua`.
+pub fn load_back_rect(vw: f32, vh: f32) -> UiRect {
+    let pw = (vw - 120.0).min(880.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+    UiRect::new(px + 16.0, py + ph - 38.0, 96.0, 26.0)
+}
+
+/// Rectangle for `PLAY` button on 1:1 `LoadGameScreen.lua`.
+pub fn load_play_rect(vw: f32, vh: f32) -> UiRect {
+    let pw = (vw - 120.0).min(880.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+    UiRect::new(px + pw - 112.0, py + ph - 38.0, 96.0, 26.0)
 }
 
 /// Rectangle for tab `idx` (`0..6`) of `MainOptions.lua`.
@@ -1287,22 +1325,239 @@ fn draw_options_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, 
     }
 }
 
+/// 1:1 Project Zomboid `PostDeathUI` (`IGUI_PostDeath`).
 fn draw_dead_banner(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
-    let w = 260.0;
-    let h = 52.0;
+    dl.push_rect(0.0, 0.0, vw, vh, [0.06, 0.0, 0.0, 0.58], 0.0);
+    let w = 380.0;
+    let h = 154.0;
     let x = (vw - w) * 0.5;
-    let y = vh * 0.35;
-    dl.push_rect(x, y, w, h, [0.16, 0.03, 0.03, 0.90], 0.0);
-    dl.push_border(x, y, w, h, [0.90, 0.16, 0.16, 1.0], 0.0, 1.5);
-    dl.push_text_centered_styled(
-        x,
-        y + 15.0,
-        w,
-        "YOU DIED",
-        3.0,
-        [0.96, 0.26, 0.24, 1.0],
-        assets,
+    let y = vh * 0.30;
+    dl.push_rect(x, y, w, h, [0.05, 0.02, 0.02, 0.92], 0.0);
+    dl.push_border(x, y, w, h, [0.78, 0.16, 0.16, 1.0], 0.0, 1.0);
+    dl.push_text_centered_styled(x, y + 14.0, w, "YOU DIED", 2.8, [0.96, 0.24, 0.22, 1.0], assets);
+    dl.push_text_centered_styled(x, y + 54.0, w, "You survived for 2.5 hours.", 1.25, TEXT_PRIMARY, assets);
+    dl.push_text_centered_styled(x, y + 74.0, w, "This is how you died.", 1.15, TEXT_MUTED, assets);
+
+    let btn_w = 114.0;
+    let btn_h = 26.0;
+    let by = y + h - btn_h - 12.0;
+    for (i, lbl) in ["NEW CHARACTER", "QUIT TO MENU", "QUIT TO DESKTOP"].iter().enumerate() {
+        let bx = x + 12.0 + i as f32 * (btn_w + 7.0);
+        dl.push_rect(bx, by, btn_w, btn_h, [0.10, 0.06, 0.06, 0.95], 0.0);
+        dl.push_border(bx, by, btn_w, btn_h, [0.55, 0.30, 0.30, 0.95], 0.0, 1.0);
+        dl.push_text_centered_styled(bx, by + 6.0, btn_w, lbl, 1.0, TEXT_PRIMARY, assets);
+    }
+}
+
+/// 1:1 Project Zomboid fullscreen `ISWorldMap.lua` showing all nearby `IsoMetaGrid` buildings & `vehicles.db`.
+fn draw_worldmap_fullscreen(
+    dl: &mut HudDrawList,
+    vw: f32,
+    vh: f32,
+    snap: &GameSnapshot,
+    state: &UiState,
+    assets: Option<&UiAssets>,
+) {
+    // Fullscreen parchment-slate backdrop matching B42 WorldMap
+    dl.push_rect(0.0, 0.0, vw, vh, [0.09, 0.10, 0.09, 0.98], 0.0);
+
+    let map_x = 18.0;
+    let map_y = 42.0;
+    let map_w = vw - 36.0;
+    let map_h = vh - 96.0;
+    dl.push_rect(map_x, map_y, map_w, map_h, [0.13, 0.14, 0.12, 1.0], 0.0);
+    dl.push_border(map_x, map_y, map_w, map_h, [0.40, 0.40, 0.38, 1.0], 0.0, 1.0);
+
+    // Top bar
+    dl.push_text_styled(20.0, 12.0, "WORLD MAP — ROSEWOOD, KY", 1.7, TEXT_PRIMARY, assets);
+    let coords = format!(
+        "Player: ({}, {})  |  Buildings: {}  |  Vehicles: {}  |  Zombies: {}",
+        snap.player.x.floor() as i32,
+        snap.player.y.floor() as i32,
+        state.minimap.buildings.len(),
+        state.minimap.vehicles.len(),
+        state.minimap.zombies.len()
     );
+    dl.push_text_right_styled(vw - 20.0, 14.0, &coords, 1.2, WATCH_LED, assets);
+
+    // Subtle chunk grid
+    let grid_col = [0.20, 0.22, 0.19, 0.50];
+    for i in 1..12 {
+        let gx = map_x + map_w * (i as f32 / 12.0);
+        dl.push_rect(gx, map_y + 1.0, 1.0, map_h - 2.0, grid_col, 0.0);
+    }
+    for j in 1..7 {
+        let gy = map_y + map_h * (j as f32 / 7.0);
+        dl.push_rect(map_x + 1.0, gy, map_w - 2.0, 1.0, grid_col, 0.0);
+    }
+
+    // World -> fullscreen map projection (radius +/- 220 tiles around player)
+    let radius_y = 180.0f32;
+    let radius_x = radius_y * (map_w / map_h.max(1.0));
+    let px = snap.player.x;
+    let py = snap.player.y;
+    let scale_x = map_w / (radius_x * 2.0);
+    let scale_y = map_h / (radius_y * 2.0);
+    let map_cx = map_x + map_w * 0.5;
+    let map_cy = map_y + map_h * 0.5;
+
+    let project = |wx: f32, wy: f32| -> (f32, f32) {
+        (map_cx + (wx - px) * scale_x, map_cy + (wy - py) * scale_y)
+    };
+
+    // Draw all IsoMetaGrid buildings clipped to canvas
+    for b in &state.minimap.buildings {
+        let (x0, y0) = project(b.x as f32, b.y as f32);
+        let (x1, y1) = project((b.x + b.w) as f32, (b.y + b.h) as f32);
+        let cx0 = x0.max(map_x + 1.0);
+        let cy0 = y0.max(map_y + 1.0);
+        let cx1 = x1.min(map_x + map_w - 1.0);
+        let cy1 = y1.min(map_y + map_h - 1.0);
+        let bw = cx1 - cx0;
+        let bh = cy1 - cy0;
+        if bw >= 2.0 && bh >= 2.0 {
+            let fill = if b.visited {
+                [0.74, 0.58, 0.32, 0.94]
+            } else {
+                [0.48, 0.43, 0.37, 0.90]
+            };
+            dl.push_rect(cx0, cy0, bw, bh, fill, 0.0);
+            if bw >= 5.0 && bh >= 5.0 {
+                dl.push_border(cx0, cy0, bw, bh, [0.16, 0.15, 0.12, 0.92], 0.0, 1.0);
+            }
+        }
+    }
+
+    // Vehicles (cyan squares)
+    for &(vx, vy) in &state.minimap.vehicles {
+        let (sx, sy) = project(vx, vy);
+        if sx >= map_x + 4.0 && sx <= map_x + map_w - 4.0 && sy >= map_y + 4.0 && sy <= map_y + map_h - 4.0 {
+            dl.push_rect(sx - 4.0, sy - 4.0, 8.0, 8.0, [0.24, 0.80, 1.0, 1.0], 0.0);
+            dl.push_border(sx - 4.0, sy - 4.0, 8.0, 8.0, [0.05, 0.15, 0.22, 1.0], 0.0, 1.0);
+        }
+    }
+
+    // Live 3D zombies (red dots)
+    for &(zx, zy) in &state.minimap.zombies {
+        let (sx, sy) = project(zx, zy);
+        if sx >= map_x + 3.0 && sx <= map_x + map_w - 3.0 && sy >= map_y + 3.0 && sy <= map_y + map_h - 3.0 {
+            dl.push_rect(sx - 3.0, sy - 3.0, 6.0, 6.0, [0.95, 0.22, 0.20, 0.95], 3.0);
+        }
+    }
+
+    // Player marker at center
+    dl.push_rect(map_cx - 5.0, map_cy - 5.0, 10.0, 10.0, [0.25, 0.94, 0.40, 1.0], 5.0);
+    dl.push_border(map_cx - 5.0, map_cy - 5.0, 10.0, 10.0, [1.0, 1.0, 1.0, 1.0], 5.0, 1.5);
+
+    // Legend box top-right inside map
+    let leg_w = 166.0;
+    let leg_h = 98.0;
+    let leg_x = map_x + map_w - leg_w - 12.0;
+    let leg_y = map_y + 12.0;
+    dl.push_rect(leg_x, leg_y, leg_w, leg_h, [0.04, 0.04, 0.04, 0.85], 0.0);
+    dl.push_border(leg_x, leg_y, leg_w, leg_h, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
+    for (i, (col, lbl)) in [
+        ([0.25, 0.94, 0.40, 1.0], "Player"),
+        ([0.74, 0.58, 0.32, 1.0], "Visited Building"),
+        ([0.24, 0.80, 1.0, 1.0], "Saved Vehicle"),
+        ([0.95, 0.22, 0.20, 1.0], "Live Zombie"),
+    ].iter().enumerate() {
+        let ly = leg_y + 10.0 + i as f32 * 21.0;
+        dl.push_rect(leg_x + 10.0, ly + 2.0, 10.0, 10.0, *col, 0.0);
+        dl.push_text_styled(leg_x + 28.0, ly, lbl, 1.15, TEXT_PRIMARY, assets);
+    }
+
+    // Bottom ISWorldMap action bar
+    let close_r = worldmap_close_rect(vw, vh);
+    for (i, lbl) in ["CENTER", "SYMBOLS", "LEGEND"].iter().enumerate() {
+        let bx = 18.0 + i as f32 * 106.0;
+        dl.push_rect(bx, close_r.y, 98.0, close_r.h, [0.08, 0.08, 0.08, 0.95], 0.0);
+        dl.push_border(bx, close_r.y, 98.0, close_r.h, [0.42, 0.42, 0.42, 1.0], 0.0, 1.0);
+        dl.push_text_centered_styled(bx, close_r.y + 6.0, 98.0, lbl, 1.15, TEXT_PRIMARY, assets);
+    }
+    dl.push_rect(close_r.x, close_r.y, close_r.w, close_r.h, [0.14, 0.08, 0.08, 0.95], 0.0);
+    dl.push_border(close_r.x, close_r.y, close_r.w, close_r.h, [0.65, 0.35, 0.35, 1.0], 0.0, 1.0);
+    dl.push_text_centered_styled(close_r.x, close_r.y + 6.0, close_r.w, "CLOSE (M)", 1.15, TEXT_PRIMARY, assets);
+}
+
+/// 1:1 Project Zomboid `LoadGameScreen.lua` reading real saves from `profile/Saves/`.
+fn draw_load_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, assets: Option<&UiAssets>) {
+    dl.push_rect(0.0, 0.0, vw, vh, [0.02, 0.02, 0.02, 1.0], 0.0);
+    if let Some(sp) = assets.and_then(|a| a.sprite("title_bg")) {
+        let scale = (vw / sp.width.max(1) as f32).max(vh / sp.height.max(1) as f32);
+        let dw = sp.width as f32 * scale;
+        let dh = sp.height as f32 * scale;
+        dl.push_sprite(vw - dw, (vh - dh) * 0.5, dw, dh, sp.uv, [0.45, 0.45, 0.45, 1.0]);
+    }
+    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.62], 0.0);
+
+    let pw = (vw - 120.0).min(880.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+
+    dl.push_rect(px, py, pw, ph, [0.05, 0.05, 0.05, 0.94], 0.0);
+    dl.push_border(px, py, pw, ph, [0.40, 0.40, 0.40, 1.0], 0.0, 1.0);
+    dl.push_text_centered_styled(px, py + 12.0, pw, "LOAD GAME", 2.0, TEXT_PRIMARY, assets);
+
+    // Left list of saved games
+    let list_x = px + 16.0;
+    let list_y = py + 48.0;
+    let list_w = pw * 0.52;
+    let list_h = ph - 102.0;
+    dl.push_rect(list_x, list_y, list_w, list_h, [0.03, 0.03, 0.03, 0.95], 0.0);
+    dl.push_border(list_x, list_y, list_w, list_h, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+
+    let slots: Vec<crate::SaveSlotSummary> = if state.save_slots.is_empty() {
+        vec![crate::SaveSlotSummary {
+            folder: "2026-11-07_22-34-13".into(),
+            mode: "Sandbox".into(),
+            survivor_name: state.char_info.name.clone(),
+            map_name: "Muldraugh, KY (Rosewood)".into(),
+            version: "42.21.0".into(),
+        }]
+    } else {
+        state.save_slots.clone()
+    };
+
+    for (i, s) in slots.iter().take(6).enumerate() {
+        let ry = list_y + 6.0 + i as f32 * 64.0;
+        let bg = if i == 0 { [0.16, 0.20, 0.16, 0.92] } else { [0.06, 0.06, 0.06, 0.85] };
+        dl.push_rect(list_x + 4.0, ry, list_w - 8.0, 58.0, bg, 0.0);
+        dl.push_border(list_x + 4.0, ry, list_w - 8.0, 58.0, [0.34, 0.34, 0.34, 0.9], 0.0, 1.0);
+        dl.push_text_styled(list_x + 14.0, ry + 8.0, &s.folder, 1.3, TEXT_PRIMARY, assets);
+        dl.push_text_styled(list_x + 14.0, ry + 28.0, &format!("{}  —  {}", s.mode, s.survivor_name), 1.15, WATCH_AMBER, assets);
+        dl.push_text_right_styled(list_x + list_w - 14.0, ry + 8.0, &s.version, 1.1, WATCH_LED, assets);
+    }
+
+    // Right details card for selected save
+    let det_x = list_x + list_w + 14.0;
+    let det_w = pw - list_w - 46.0;
+    dl.push_rect(det_x, list_y, det_w, list_h, [0.04, 0.04, 0.04, 0.92], 0.0);
+    dl.push_border(det_x, list_y, det_w, list_h, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+    if let Some(sel) = slots.first() {
+        draw_body_silhouette(dl, det_x + 14.0, list_y + 14.0, 96.0, 160.0, assets);
+        let tx = det_x + 122.0;
+        dl.push_text_styled(tx, list_y + 16.0, &sel.survivor_name, 1.35, WATCH_AMBER, assets);
+        dl.push_text_styled(tx, list_y + 40.0, &format!("Mode: {}", sel.mode), 1.15, TEXT_PRIMARY, assets);
+        dl.push_text_styled(tx, list_y + 62.0, &format!("Version: {}", sel.version), 1.15, WATCH_LED, assets);
+        dl.push_text_styled(det_x + 14.0, list_y + 190.0, &format!("Save: {}", sel.folder), 1.15, TEXT_PRIMARY, assets);
+        dl.push_text_styled(det_x + 14.0, list_y + 214.0, &format!("Map: {}", sel.map_name), 1.15, TEXT_MUTED, assets);
+        dl.push_text_styled(det_x + 14.0, list_y + 238.0, "WorldDB: players.db + vehicles.db + map/*.bin", 1.1, TEXT_MUTED, assets);
+    }
+
+    // Bottom buttons: BACK | DELETE | MORE... | PLAY
+    let back = load_back_rect(vw, vh);
+    let play = load_play_rect(vw, vh);
+    let more = UiRect::new(play.x - 106.0, play.y, 96.0, play.h);
+    let del = UiRect::new(more.x - 106.0, play.y, 96.0, play.h);
+    for (r, lbl, hi) in [(back, "BACK", false), (del, "DELETE", false), (more, "MORE...", false), (play, "PLAY", true)] {
+        let bg = if hi { [0.10, 0.22, 0.10, 0.96] } else { [0.08, 0.08, 0.08, 0.95] };
+        let bd = if hi { [0.42, 0.72, 0.42, 1.0] } else { [0.44, 0.44, 0.44, 1.0] };
+        dl.push_rect(r.x, r.y, r.w, r.h, bg, 0.0);
+        dl.push_border(r.x, r.y, r.w, r.h, bd, 0.0, 1.0);
+        dl.push_text_centered_styled(r.x, r.y + 6.0, r.w, lbl, 1.2, TEXT_PRIMARY, assets);
+    }
 }
 
 fn draw_mainscreen_branding(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {

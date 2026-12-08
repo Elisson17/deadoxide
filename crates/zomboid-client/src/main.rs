@@ -2298,7 +2298,7 @@ impl ApplicationHandler for App {
                                 self.world.clock.as_ref(),
                                 l.live_climate.as_ref(),
                             );
-                            if hud.state.show_minimap {
+                            if hud.state.show_minimap || hud.state.show_worldmap {
                                 hud.populate_minimap(&self.scene, self.real_player.as_ref(), snap.player.x, snap.player.y);
                             }
                             if hud.state.show_crafting {
@@ -2759,6 +2759,8 @@ fn main() -> anyhow::Result<()> {
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
             show_options: a.iter().any(|s| s == "--ui-options"),
             show_title_screen: a.iter().any(|s| s == "--ui-title"),
+            show_load_screen: a.iter().any(|s| s == "--ui-load"),
+            show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
             show_crafting: a.iter().any(|s| s == "--ui-craft"),
             show_minimap: a.iter().any(|s| s == "--ui-map"),
             char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {
@@ -4055,6 +4057,8 @@ fn main() -> anyhow::Result<()> {
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
         show_options: a.iter().any(|s| s == "--ui-options"),
         show_title_screen: a.iter().any(|s| s == "--ui-title"),
+        show_load_screen: a.iter().any(|s| s == "--ui-load"),
+        show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
         show_crafting: a.iter().any(|s| s == "--ui-craft"),
         show_minimap: a.iter().any(|s| s == "--ui-map"),
         char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {

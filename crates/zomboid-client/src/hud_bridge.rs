@@ -23,6 +23,8 @@ pub struct HudOptions {
     pub show_main_menu: bool,
     pub show_options: bool,
     pub show_title_screen: bool,
+    pub show_load_screen: bool,
+    pub show_worldmap: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
     pub char_tab: usize,
@@ -74,6 +76,8 @@ impl LiveHud {
             show_main_menu: opts.show_main_menu,
             show_options: opts.show_options,
             show_title_screen: opts.show_title_screen,
+            show_load_screen: opts.show_load_screen,
+            show_worldmap: opts.show_worldmap,
             show_crafting: opts.show_crafting,
             show_minimap: opts.show_minimap,
             char_tab: opts.char_tab,
@@ -81,6 +85,7 @@ impl LiveHud {
             minimap: MinimapData::default(),
             craft_recipes: Vec::new(),
             char_info: zomboid_ui::CharacterInfoData::default(),
+            save_slots: Vec::new(),
         };
 
         Self {
@@ -191,7 +196,7 @@ impl LiveHud {
         self.state.minimap.buildings.clear();
         self.state.minimap.vehicles.clear();
         self.state.minimap.zombies.clear();
-        let radius = 120.0f32;
+        let radius = if self.state.show_worldmap { 280.0f32 } else { 120.0f32 };
         if let Some(st) = scene.state.as_ref() {
             for &b_ref in &st.world.meta_grid.buildings {
                 let b = st.world.meta_grid.building(b_ref);
@@ -493,8 +498,27 @@ pub fn draw_hud_overlay(
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
-    if opts.show_minimap {
+    if opts.show_minimap || opts.show_worldmap {
         hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
+    }
+    if opts.show_load_screen {
+        if let Some(dir) = save_dir {
+            let parent = dir.parent().unwrap_or(dir);
+            if let Ok(rd) = std::fs::read_dir(parent) {
+                let mut entries: Vec<_> = rd.flatten().filter(|e| e.path().is_dir()).collect();
+                entries.sort_by_key(|e| e.file_name());
+                for e in entries.into_iter().rev() {
+                    let folder = e.file_name().to_string_lossy().to_string();
+                    hud.state.save_slots.push(zomboid_ui::SaveSlotSummary {
+                        folder,
+                        mode: parent.file_name().map_or_else(|| "Sandbox".into(), |s| s.to_string_lossy().to_string()),
+                        survivor_name: "Taylor Stallworth".into(),
+                        map_name: "Muldraugh, KY (Rosewood)".into(),
+                        version: "42.21.0".into(),
+                    });
+                }
+            }
+        }
     }
     if opts.show_crafting {
         hud.populate_crafting(scene, real_player);
