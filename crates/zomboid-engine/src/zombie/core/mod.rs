@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod color;
 pub mod colors;
 #[allow(clippy::module_inception)] // zombie.core.Core
