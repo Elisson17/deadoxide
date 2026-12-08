@@ -65,7 +65,11 @@ fn readonly_storage_type(name: &str) -> bool {
             | "officedrawers" | "postbox" | "cashregister" | "displaycase"
             | "icecream" | "mannequin" | "logs" | "vendingsnack"
             | "vendingpop" | "vendingGt" | "shelvesmag" | "bookshelf"
-            | "garagestorage" | "all" | "inventoryfemale" | "inventorymale")
+            | "garagestorage" | "all" | "inventoryfemale" | "inventorymale"
+            | "TruckBed" | "TruckBedOpen" | "GloveBox"
+            | "SeatFrontLeft" | "SeatFrontRight" | "SeatRearLeft" | "SeatRearRight"
+            | "SeatMiddleLeft" | "SeatMiddleRight" | "TrailerTrunk"
+            | "TrailerAnimalFood" | "TrailerAnimalEggs")
 }
 
 pub(crate) fn square_identity(square:&IsoGridSquare, sprites:&zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager)->Vec<(String,Option<i32>)>{
@@ -231,6 +235,36 @@ impl Scene {
                 }
             }
         }
+        if include_readonly_appliances {
+            for (veh_idx, (_veh_id, veh)) in state.vehicles.iter().enumerate() {
+                let vx = veh.moving.x;
+                let vy = veh.moving.y;
+                let vz = veh.moving.z.floor() as i32;
+                if vz != square.2
+                    || (vx - square.0 as f32).abs() > 3.5
+                    || (vy - square.1 as f32).abs() > 3.5
+                {
+                    continue;
+                }
+                for (part_idx, part) in veh.parts.parts.iter().enumerate() {
+                    let Some(c) = part.container.as_ref() else { continue; };
+                    if c.raw.is_empty() || c.capacity < 0 {
+                        continue;
+                    }
+                    out.push(SavedWorldContainer {
+                        key: WorldContainerKey {
+                            square: (vx.floor() as i32, vy.floor() as i32, vz),
+                            object_ordinal: usize::MAX.saturating_sub(10_000 + veh_idx),
+                            container_ordinal: part_idx,
+                        },
+                        type_name: c.r#type.clone(),
+                        capacity: c.capacity,
+                        raw: c.raw.clone(),
+                        square_identity: Vec::new(),
+                    });
+                }
+            }
+        }
         out
     }
 
@@ -338,5 +372,10 @@ mod tests {
         assert!(!ordinary_storage_type("inventorymale"));
         assert!(readonly_storage_type("inventoryfemale"));
         assert!(readonly_storage_type("inventorymale"));
+        assert!(!ordinary_storage_type("TruckBed"));
+        assert!(!ordinary_storage_type("GloveBox"));
+        assert!(readonly_storage_type("TruckBed"));
+        assert!(readonly_storage_type("GloveBox"));
+        assert!(readonly_storage_type("SeatFrontLeft"));
     }
 }

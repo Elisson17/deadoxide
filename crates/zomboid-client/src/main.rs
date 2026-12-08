@@ -2506,7 +2506,7 @@ fn main() -> anyhow::Result<()> {
         if let Some(j) = a.iter().position(|s| s == "--level") {
             cam.max_level = a[j + 1].parse().unwrap();
         }
-        let pl: Option<(f32, f32, i32)> = a
+        let mut pl: Option<(f32, f32, i32)> = a
             .iter()
             .position(|s| s == "--player")
             .map(|j| {
@@ -2582,6 +2582,27 @@ fn main() -> anyhow::Result<()> {
         });
         if let (Some(c), Some(tod)) = (shot_clock.as_mut(), explicit_tod) {
             c.time = tod;
+        }
+        if let Some(st) = scene.state.as_ref() {
+            if !st.vehicles.is_empty() {
+                println!("save vehicles: {} loaded from vehicles.db", st.vehicles.len());
+            }
+            if let Some(j) = a.iter().position(|s| s == "--at-vehicle") {
+                let idx: usize = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                if let Some((vid, veh)) = st.vehicles.get(idx) {
+                    let vx = veh.moving.x;
+                    let vy = veh.moving.y;
+                    let vz = veh.moving.z.floor() as i32;
+                    pl = Some((vx - 1.0, vy, vz));
+                    let c = iso(vx - 1.0, vy, vz);
+                    cam.center = [c[0], c[1] - CAM_OVER_FEET];
+                    println!(
+                        "vehicle: #{vid} {} at ({vx:.1},{vy:.1},{vz}) parts={}",
+                        veh.script_name,
+                        veh.parts.parts.len()
+                    );
+                }
+            }
         }
         let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;

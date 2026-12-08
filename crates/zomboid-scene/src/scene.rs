@@ -819,6 +819,37 @@ fn load_region_from_save_internal(
     });
     let chunk_index = chunks.iter().enumerate()
         .map(|(i, ch)| ((ch.wx, ch.wy), i)).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let vehicles = {
+        let mut loaded = Vec::new();
+        if let Some(sf) = save.as_ref() {
+            let db_path = sf.dir.join("vehicles.db");
+            if db_path.is_file() {
+                if let Ok(store) = zomboid_engine::zombie::vehicles::vehicles_db2::SqlStore::open(&db_path) {
+                    let wx0 = x0 * 32;
+                    let wy0 = y0 * 32;
+                    let wx1 = (x1 + 1) * 32 - 1;
+                    let wy1 = (y1 + 1) * 32 - 1;
+                    if let Ok(rows) = store.load_rect(wx0, wy0, wx1, wy1) {
+                        let factory = InventoryItemFactory::new(
+                            &sf.dictionary,
+                            &sf.scripts,
+                            sf.recorded_media.clone(),
+                            &sf.recorded_media_lua,
+                        );
+                        for row in rows {
+                            if let Ok(veh) = row.load_vehicle(&factory) {
+                                loaded.push((row.id, veh));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        loaded
+    };
+    #[cfg(target_arch = "wasm32")]
+    let vehicles = Vec::new();
     let state = SceneState {
         world,
         chunks,
@@ -831,6 +862,7 @@ fn load_region_from_save_internal(
         stream,
         fixed_save: save,
         vehicle_obstruction,
+        vehicles,
     };
     let mut scene = Scene {
         atlas,
@@ -872,6 +904,8 @@ pub struct SceneState {
     stream: Option<WorldStreamState>,
     fixed_save: Option<SaveFiles>,
     vehicle_obstruction: vehicle_obstruction::VehicleObstruction,
+    /// Saved vehicles loaded from `<save_dir>/vehicles.db` within the loaded cell bounds.
+    pub vehicles: Vec<(i32, zomboid_engine::zombie::vehicles::base_vehicle::BaseVehicle)>,
 }
 
 /// Bounded resident chunks, backed by the same IsoWorld/WorldGen/RNG for the entire session.
@@ -6800,7 +6834,7 @@ mod low_fence_tests {
         chunk.set_loaded();
         let state = SceneState {
             world:IsoWorld{sprites,alias:Default::default(),tile_definitions:Default::default(),meta_grid:Default::default(),scripts:Default::default(),log:Vec::new()},
-            chunks:vec![chunk],chunk_index:HashMap::from([((0,0),0)]),bounds:(0,0,0,0),levels:(0,0),missing:0,loaded_from_save:0,worldgen:None,stream:None,fixed_save:None,vehicle_obstruction:Default::default(),
+            chunks:vec![chunk],chunk_index:HashMap::from([((0,0),0)]),bounds:(0,0,0,0),levels:(0,0),missing:0,loaded_from_save:0,worldgen:None,stream:None,fixed_save:None,vehicle_obstruction:Default::default(),vehicles:Vec::new(),
         };
         let mut collision=Collision::default();
         for y in 1..=3 { for x in 1..=3 {

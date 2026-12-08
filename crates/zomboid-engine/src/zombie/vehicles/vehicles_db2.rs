@@ -96,4 +96,39 @@ impl SqlStore {
             .map_err(|e| e.to_string())?;
         rows.map(|r| r.map_err(|e| e.to_string())).collect()
     }
+
+    /// Load all valid serialized vehicle rows within chunk rectangle `[wx0..=wx1, wy0..=wy1]`.
+    pub fn load_rect(&self, wx0: i32, wy0: i32, wx1: i32, wy1: i32) -> Result<Vec<VehicleBuffer>, String> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT id, wx, wy, x, y, data, worldversion, inMeta FROM vehicles \
+                 WHERE wx BETWEEN ?1 AND ?2 AND wy BETWEEN ?3 AND ?4 ORDER BY id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([wx0, wx1, wy0, wy1], |r| {
+                Ok(VehicleBuffer {
+                    id: r.get(0)?,
+                    wx: r.get(1)?,
+                    wy: r.get(2)?,
+                    x: r.get::<_, f64>(3)? as f32,
+                    y: r.get::<_, f64>(4)? as f32,
+                    bb: r.get(5)?,
+                    world_version: r.get(6)?,
+                    in_meta: r.get::<_, Option<i64>>(7)?.unwrap_or(0) != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let v = row.map_err(|e| e.to_string())?;
+            let serialise = v.bb.first().is_some_and(|&s| s != 0);
+            let class_id = v.bb.get(1).map(|&c| c as i8);
+            if class_id == Some(FACTORY_VEHICLE_CLASS_ID) && serialise {
+                out.push(v);
+            }
+        }
+        Ok(out)
+    }
 }

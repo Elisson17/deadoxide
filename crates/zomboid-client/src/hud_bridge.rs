@@ -149,6 +149,11 @@ impl LiveHud {
         self.dispatch_sound(listener, "Zombie/Voice/FemaleA", zombie_pos, 0.85)
     }
 
+    /// Dispatch spatial FMOD vehicle door/trunk open sound (`event:/Vehicle/Van/Door/Open`).
+    pub fn on_vehicle_door(&mut self, listener: (f32, f32, i32), veh_pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(listener, "Vehicle/Van/Door/Open", veh_pos, 0.9)
+    }
+
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
     pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
         let p = &real_player.controller.player;
@@ -405,6 +410,7 @@ pub fn draw_hud_overlay(
         hud.on_melee_swing(pos);
         hud.on_item_transfer(pos);
         hud.on_zombie_groan(pos, (pos.0 + 3.0, pos.1, pos.2));
+        hud.on_vehicle_door(pos, (pos.0 - 2.0, pos.1, pos.2));
         let pctx = AudioParameterContext {
             player_health: snap.player.health,
             rain_intensity: snap.climate.rain_intensity,
