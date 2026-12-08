@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 2846 of 3432 classes touched, 4446 of 46318 method names cited (9.6%), 965313 decompiled lines.**
+**Total: 2846 of 3432 classes touched, 4449 of 46318 method names cited (9.6%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -48,7 +48,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.buildingRooms | 6 | 0 | 72 | 0 (0.0%) | 1359 |
 | zombie.vehicleNetworkSound | 10 | 0 | 96 | 0 (0.0%) | 1263 |
 | zombie.basements | 7 | 6 | 43 | 12 (27.9%) | 1224 |
-| zombie.fileSystem | 13 | 2 | 87 | 2 (2.3%) | 1205 |
+| zombie.fileSystem | 13 | 2 | 87 | 5 (5.7%) | 1205 |
 | zombie.seating | 3 | 0 | 79 | 0 (0.0%) | 1062 |
 | zombie.characterTextures | 4 | 2 | 36 | 4 (11.1%) | 1002 |
 | zombie.vehicleSound | 19 | 0 | 107 | 0 (0.0%) | 987 |
@@ -1316,7 +1316,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.core.textures.TextureIDAssetManager | 0 / 6 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.textures.TextureNameAlreadyInUseException | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.textures.TextureNotFoundException | 0 / 1 | crates/zomboid-engine/src/zombie/core/catalog.rs |
-| zombie.core.textures.TexturePackPage | 4 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs |
+| zombie.core.textures.TexturePackPage | 4 / 8 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/file_system/texture_pack_device.rs |
 | zombie.core.textures.VideoTexture | 3 / 8 | crates/zomboid-engine/src/native/bink/mod.rs, crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/textures/video_texture.rs, crates/zomboid-engine/src/zombie/lua/exposed_io.rs, crates/zomboid-engine/src/zombie/lua/exposed_table.rs |
 | zombie.core.utils.Bits | 3 / 11 | crates/zomboid-engine/src/java_nio.rs, crates/zomboid-engine/src/zombie/core/catalog.rs |
 | zombie.core.utils.BooleanGrid | 7 / 13 | crates/zomboid-engine/src/zombie/core/catalog.rs, crates/zomboid-engine/src/zombie/core/utils/boolean_grid.rs |
@@ -1536,7 +1536,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.erosion.season.ErosionSeason | 16 / 49 | crates/zomboid-engine/src/zombie/erosion/season/erosion_season.rs |
 | zombie.erosion.utils.Noise2D | 7 / 7 | crates/zomboid-engine/src/zombie/erosion/utils/noise2d.rs |
 | zombie.fileSystem.FileSystem | 1 / 1 | crates/zomboid-engine/src/zombie/core/textures/texture.rs |
-| zombie.fileSystem.TexturePackDevice | 1 / 20 | crates/zomboid-engine/src/zombie/core/textures/texture.rs |
+| zombie.fileSystem.TexturePackDevice | 4 / 20 | crates/zomboid-engine/src/zombie/core/textures/texture.rs, crates/zomboid-engine/src/zombie/file_system/texture_pack_device.rs |
 | zombie.gameStates.ChooseGameInfo | 76 / 76 | crates/zomboid-engine/src/zombie/game_states/choose_game_info.rs |
 | zombie.gameStates.ConnectToServerState | 2 / 42 | crates/zomboid-engine/src/zombie/game_states/main_screen_state.rs |
 | zombie.gameStates.GameLoadingState | 13 / 13 | crates/zomboid-engine/src/zombie/game_states/game_loading_state.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
@@ -2925,6 +2925,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 ## Citations that match no decompiled class or method (fix the comment)
 
 - zombie.CombatManager.ConnectSwing (crates/zomboid-engine/src/zombie/characters/player_combat.rs)
+- zombie.fileSystem (crates/zomboid-engine/src/zombie/file_system/mod.rs)
 - zombie.iso.ChunkMapFilenames.getFilename (crates/zomboid-engine/src/zombie/iso/iso_chunk_load.rs)
 - zombie.iso.IsoGameCharacter.getShovingMod (crates/zomboid-engine/src/zombie/characters/player_combat.rs)
 - zombie.iso.IsoWindow.isSheetRopeHere (crates/zomboid-engine/src/zombie/pathfind/path_map.rs)
