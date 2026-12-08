@@ -112,8 +112,11 @@ The later chunk-building and streaming work covers `WorldGenChunk`, `WorldGenTil
 IngameState. All three have their control flow ported behind hosts (2026-12-07); `MenuSession` hosts
 GameLoadingState with the world load stubbed (`--menu --loading`). (2026-12-08) A real host now makes the IngameState
 after the loading screen (`lua::ingame_host`) on the world IsoWorld.init loaded, and the client shows the world scene in
-the menu's window. Next: the scene drawing the chunks the World Streamer loaded, the session's UI over the world, an
-IsoPlayer for players[0].
+the menu's window. The scene now takes about 13 s to make instead of 45 s (`ZomboidFileSystem.init` no longer stats each
+media entry two or three times). The reported flicker is the camera's fractional offset while it moves (the original
+truncates it in `PlayerCamera.getOffX`); `--capture-frames` and `--hold-keys` measure it. Next: that truncation in the
+scene's draw, the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
+session's UI over the world, an IsoPlayer for players[0].
 
 ## Mode / assumptions
 - Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).
