@@ -7882,6 +7882,7 @@ dependencies = [
  "bytemuck",
  "png 0.17.16",
  "wgpu",
+ "zomboid-content",
  "zomboid-game",
 ]
 
