@@ -117,12 +117,23 @@ impl IsoChunk {
 }
 
 impl IsoChunk {
-    /// zombie.iso.IsoChunk.assignRoom: a square without a room takes the id of the meta grid's room at its position.
-    fn assign_room(sq: &mut IsoGridSquare, meta_grid: &IsoMetaGrid) {
+    /// zombie.iso.IsoChunk.assignRoom: a square without a room takes the id of the meta grid's room at its position
+    /// (IsoGridSquare.setRoomID: a room id other than -1 unsets `exterior` and links the room,
+    /// `IsoChunk.getRoom` = IsoMetaGrid.getRoomByID, which may create the room's building and draw `Rand`).
+    fn assign_room(
+        sq: &mut IsoGridSquare,
+        meta_grid: &mut IsoMetaGrid,
+        rand_next: &mut dyn FnMut(i32) -> i32,
+    ) {
         if sq.room.is_none() {
-            sq.room_id = meta_grid
+            let room_id = meta_grid
                 .get_room_at(sq.x, sq.y, sq.z)
                 .map_or(-1, |r| meta_grid.room(r).id);
+            sq.room_id = room_id;
+            if room_id != -1 {
+                sq.properties.unset(IsoFlagType::exterior);
+                sq.room = meta_grid.get_room_by_id(room_id, rand_next);
+            }
         }
     }
 
@@ -134,13 +145,14 @@ impl IsoChunk {
         z: i32,
         dx: i32,
         dy: i32,
-        meta_grid: &IsoMetaGrid,
+        meta_grid: &mut IsoMetaGrid,
+        rand_next: &mut dyn FnMut(i32) -> i32,
     ) {
         if lx + dx >= 0 && lx + dx < 8 && ly + dy >= 0 && ly + dy < 8 {
             let (x, y) = (lx + dx, ly + dy);
             if self.get_grid_square(x, y, z).is_none() {
                 let mut sq = IsoGridSquare::new(self.wx * 8 + x, self.wy * 8 + y, z);
-                Self::assign_room(&mut sq, meta_grid);
+                Self::assign_room(&mut sq, meta_grid, rand_next);
                 self.set_square(x, y, z, Some(sq));
             }
         }
@@ -148,10 +160,17 @@ impl IsoChunk {
 
     /// zombie.iso.IsoChunk.ensureNotNull3x3: the square and its eight neighbours inside the chunk exist (DIRECTIONS
     /// is the eight directions in `IsoDirections` order).
-    fn ensure_not_null_3x3(&mut self, lx: i32, ly: i32, z: i32, meta_grid: &IsoMetaGrid) {
-        self.ensure_not_null(lx, ly, z, 0, 0, meta_grid);
+    fn ensure_not_null_3x3(
+        &mut self,
+        lx: i32,
+        ly: i32,
+        z: i32,
+        meta_grid: &mut IsoMetaGrid,
+        rand_next: &mut dyn FnMut(i32) -> i32,
+    ) {
+        self.ensure_not_null(lx, ly, z, 0, 0, meta_grid, rand_next);
         for d in super::iso_directions::VALUES {
-            self.ensure_not_null(lx, ly, z, d.dx(), d.dy(), meta_grid);
+            self.ensure_not_null(lx, ly, z, d.dx(), d.dy(), meta_grid, rand_next);
         }
     }
 
@@ -159,14 +178,15 @@ impl IsoChunk {
     /// are built (with the chunk not loaded, so no square is left dirty by them), the squares under a rain blocking
     /// tile get `haveRoof` (and lose `exterior`), `RecalcAllWithNeighbours(true, chunkGetter)` builds the properties
     /// of the squares that are still dirty (those `ensureNotNull` made after their level had been passed) and every
-    /// square is marked dirty. The same pass leaves each square's collide, path and vision matrices (the chunk getter
+    /// square is marked dirty (`rand_next`: the `Rand` of a building that a new square's room creates). The same pass leaves each square's collide, path and vision matrices (the chunk getter
     /// sees only this chunk's squares, so the bits towards a neighbouring chunk stay as `getNew` made them; the
     /// border recalculation of `IsoChunk`'s main-thread pass is not part of this method).
     pub fn load_in_world_streamer_thread(
         &mut self,
         sm: &IsoSpriteManager,
-        meta_grid: &IsoMetaGrid,
+        meta_grid: &mut IsoMetaGrid,
         alias: &TilePropertyAliasMap,
+        rand_next: &mut dyn FnMut(i32) -> i32,
     ) {
         for z in self.min_level..=self.max_level {
             for y in 0..8 {
@@ -179,10 +199,10 @@ impl IsoChunk {
                         continue;
                     };
                     if !sq.objects.is_empty() {
-                        self.ensure_not_null_3x3(x, y, z, meta_grid);
+                        self.ensure_not_null_3x3(x, y, z, meta_grid, rand_next);
                         let mut zz = z - 1;
                         while zz > self.min_level {
-                            self.ensure_not_null_3x3(x, y, zz, meta_grid);
+                            self.ensure_not_null_3x3(x, y, zz, meta_grid, rand_next);
                             zz -= 1;
                         }
                     }

@@ -1863,3 +1863,40 @@ E65j, a hit on a zombie that eats (2026-12-02; `sh tools/oracle.sh zombieattack`
 E65k, a sprinter's slow factor (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 22201 lines identical`, 25 scenarios; the 19 sibling cases and `zombieattackx` 3710 unchanged; `zombie` hash-test filter 11 passed). `AttackState.execute` for `speedType == 1` on the "start" and "success" outcomes: `slowTimer` 30 when the factor is not above 0, `+= getMultiplier()`, capped at 60, `slowFactor += 0.03`, capped at 0.5 (`attack_state.rs`; the fields are in `PlayerCombat`; `GameServer.server` is false, so no `sendSlowFactor`). Probe `speed=<n>` sets the lore option Speed (1 = every zombie a sprinter) on both sides, and the player line prints ` slow=<factor bits>,<timer bits>`. Measured (all identical): sprinter bites from the front, behind and the side (`slow` grows 0.03 per bite step, the timer 30 up to 60), a sprinter that kills a hurt player, a hit on an eating sprinter. NOT PORTED / UNKNOWN: the player's own update that lets the slow run down (`IsoPlayer.update` is not run for the stand-in), and a hit on a walking sprinter (`AnimLayer.startRagdollTrack: sprinterTripping_RAG`, `Err`: ragdoll).
 
 E65l, drag-down death and lethal hit while eating (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 24468 lines identical`, 28 scenarios; `zombieattackx` 3710 identical). `BodyDamage.AddRandomDamageFromZombie`: when `dragDownZeds >= neededZedToDragDown` with `ZombieLore.ZombiesDragDown` and not sitting, sets `baseChance`/`biteChance`/`lacerationChance` to 0, `hitReaction = "EndDeath"`, `deathDragDown = true` (`iso_player_combat.rs`); `surrounding_attacking` counts extra attacking zombies in the 3x3 square neighborhood within `distSq < 0.80999994F`. Probe `attackers=<n>,<x>,<y>` places `n` non-ticked attacking zombies targeting the player on that square, and `PL` prints `dragDown=<0|1>`. Measured: 3 attackers at strength 2 (`zai:374`) and 2 attackers at strength 1 (`zai:375`) both trigger `EndDeath` / `dragDown=1` and `AttackOutcome=enddeath`; a lethal hit on an eating zombie (`zai:376`) kills it and spawns the corpse (`CORPSE T ...`). NOT PORTED / UNKNOWN: the player's own `EndDeath` animation state and `playDeadSound`, `HumanVisual.copyFrom` hair/beard `OutfitRNG` draws when a killed zombie becomes a corpse (`zai:376` runs without `see=1`).
+
+## Continue chunk data oracle: `chunkload` (2026-12-08)
+
+`sh tools/oracle.sh chunkload` (args as `cellload`: the save, 8036 11561, chunkGridWidth 19, cells 0 0 77 62) compares the
+chunk DATA a single-player Continue loads. Java (`tests/original_probe/ChunkLoadProbe.java`, server harness): the ORIGINAL
+`IsoChunk.LoadChunk(wx, wy, null)` then `loadInWorldStreamerThread`, in the World Streamer's order taken from
+`CellLoadProbe.run` (the original `CellLoader.LoadCellBinaryChunk` + `WorldStreamer.threadLoop`, run in the same JVM
+before the server boots), the window's `map/*.bin` copied into the scratch save, `Rand` = `java.util.Random(12345)`,
+`GameServer.server = false` around each call, the probe run before the game's own `OnServerStarted` Lua handlers.
+Output: the `chunksave` dump per chunk plus one `M` line per square (property flags and properties, hasTypes,
+collide/path/vision matrices). Rust (`pz-dump chunkload`, `src/bin/pz-dump-chunkload.rs`): the ported order
+(`load_cell_binary_chunk_cell` + `WorldStreamer::thread_loop`) with a `ChunkLoadHost` whose per-chunk load is the stand-in
+`load_chunk` marked `INTEGRATION: replace with iso_chunk_load::load_chunk` (disk: `IsoChunk::load_from_disk_or_buffer`;
+brand new: the 2x2 `CellLoader` block only).
+
+Result (2026-12-08, Windows, save `2026-11-28_18-31-51`): 361 chunks, Java 164,981 lines, Rust 164,339; FAIL with exactly
+three differences, everything else byte-identical:
+- `Key.setKeyId(-1)` draws `Rand.Next(10000000)` on load (Base.CombinationPadlock 128196194: 7662126); the port's item load
+  has no `Rand` (`KeySave.key_id: None`, printed -1). NOT PORTED.
+- chunks 1004,1443 and 1003,1443 hold an `IsoCompost` (object class id 23): `loading saved objects of class id 23 is not
+  ported`. The same two gaps make `chunksave` fail on this save (pre-existing; checked with the unrefactored probe).
+Fixed on the way: `IsoChunk.assignRoom` (ensureNotNull squares) now follows `IsoGridSquare.setRoomID` (links the room via
+`getRoomByID`, which may draw `Rand`, and unsets `exterior`); `load_in_world_streamer_thread` takes `&mut IsoMetaGrid` and a
+`Rand` closure. `pathfind`, `erosion`, `zombieai`, `cellload`, `cellload-edge` still OK after it.
+
+Server vs single player (the harness is a dedicated server): reads of `GameServer.server` / `GameClient.client` reached
+from `LoadChunk` and `loadInWorldStreamerThread` are listed in the probe's header. The ones that change printed state:
+`Food.load` (server: `lastAged` -1 becomes the world age; `save_dump` prints that as `W`, so a food with -1 would differ in
+SP mode; none in this window) and `IsoGridSquare.load` (`setIsSeen` only when neither; not printed). The probe flips
+`GameServer.server` to false, so its outputs are the single-player branches. `CustomTileProps.lua` (sprite flags such as
+`waterPiped`) runs on `OnServerStarted` and on SP `OnGameStart`, i.e. AFTER the first chunk load of a Continue; the probe
+therefore runs first. Still UNKNOWN: the real game's `Rand` state at that point; `lockedHouses` (the server preset's 6 is
+used; SP takes the save's sandbox); the world seed (worldgen of brand-new chunks uses the server's `DeadOxideOracle`).
+
+`chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line as expected while the INTEGRATION
+stand-in has no `LoadBrandNew` beyond `CellLoader`: the original's `WorldGenChunk.generateChunks` sets
+`blendingDoneFull`/`attachmentsState` and plants trees (275 objects in Java, 0 in the port).
