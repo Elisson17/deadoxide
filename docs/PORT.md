@@ -116,7 +116,8 @@ the menu's window. The scene now takes about 13 s to make instead of 45 s (`Zomb
 media entry two or three times). The reported flicker is the camera's fractional offset while it moves (the original
 truncates it in `PlayerCamera.getOffX`); `--capture-frames` and `--hold-keys` measure it. (2026-12-09) That truncation
 is ported in the scene's draw (`Camera::player_camera`); at zoom 0.5 a one-world-pixel step still changes the 2:1
-downscale's phase, as it does in the game zoomed out (measured 2026-12-09); at 100% the game steps by whole pixels. Next: the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
+downscale's phase, as it does in the game zoomed out (measured 2026-12-09); at 100% the game steps by whole pixels. (2026-12-09) The render-side scene no longer builds its own WorldGen when the
+save covers the window (one WorldGen, in the streamer). Next: the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
 session's UI over the world, an IsoPlayer for players[0].
 
 ## Mode / assumptions

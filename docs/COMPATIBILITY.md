@@ -456,6 +456,15 @@ was already proven by the `ingame` oracle (every call redirected).
   `oracle_hashes` (148 pass; `msmain`, `msrender`, `tislogo` fail as they did before), `menu_session` 4/4,
   `lua_require_parity` IDENTICAL. Left: the WorldGen runtime (~3 s) is built twice, by the scene and by the streamer,
   and the scene reads the save the menu session already loaded.
+  UPDATE 2026-12-09: with the async World Streamer (no `--persist-worldgen`) the render-side scene is a mirror the
+  worker's first snapshot replaces, so it now makes WorldGen only when a chunk of its window must be generated
+  (`scene::load_streaming_mirror`). Save `2026-11-28_18-31-51` at the player (81 of 81 chunks in the save, `RUST_LOG=info`):
+  one `WorldGen runtime` (3.47 s, in the worker) instead of two; the scene's load 6.43 s instead of 9.36 s; the window
+  still opens after the worker (9.44 s, the snapshot waited 3.16 s), so the time to the first frame did not change;
+  memory 2.08 GB instead of 2.32 GB. Frames 30-43 of the same `--hold-keys S --capture-frames` run are byte-identical
+  to the earlier capture (later ones differ by the walk's frame timing). Without a save both loaders still make it
+  (every chunk generated). Left: the scene still loads the save itself instead of taking the worker's snapshot alone,
+  and the menu session's IsoWorld.init world is not reused.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

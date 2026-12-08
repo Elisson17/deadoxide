@@ -462,7 +462,37 @@ pub fn load_streaming_with_metadata(
     }
     let window = ChunkWindow::for_player(player_x, player_y, radius).map_err(|e| anyhow!(e))?;
     let (x0, y0, x1, y1) = window.cells();
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata,false)
+}
+
+/// The render-side copy of a world an `AsyncWorldStreamer` owns (no `--persist-worldgen`): the same load, but the
+/// WorldGen runtime (about 4 s) is made only if a chunk of the window is not in the save and must be generated. The
+/// worker's first snapshot, which the client waits for before its first frame, replaces these chunks and the atlas,
+/// so the original's single loader (zombie.iso.WorldStreamer) keeps one WorldGen when the save covers the window.
+pub fn load_streaming_mirror(
+    root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,
+    shared:Option<SharedDecodedPages>,
+    metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+)->Result<Scene>{
+    if cfg!(target_arch = "wasm32") {
+        return Err(anyhow!("native streaming requires disk-backed WorldGen (not wasm32)"));
+    }
+    let window = ChunkWindow::for_player(player_x, player_y, radius).map_err(|e| anyhow!(e))?;
+    let (x0, y0, x1, y1) = window.cells();
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, Some(window),shared,metadata,true)
+}
+
+/// zombie.iso.worldgen: the WorldGen runtime of a world (IsoChunk.LoadBrandNew's generator), made once per loader.
+fn make_worldgen(
+    root: &Path, params: &WorldGenParams, sandbox: &SandboxOptions, bounds: (i32, i32, i32, i32),
+    sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+) -> Result<WorldGenRuntime> {
+    let stage = std::time::Instant::now();
+    let runtime = WorldGenRuntime::from_game(root, "Muldraugh, KY", params.clone(), sandbox, bounds, sprites, alias)
+        .map_err(|e| anyhow!("initialising WorldGen: {e}"))?;
+    log::info!("load timing: WorldGen runtime {:.2}s", stage.elapsed().as_secs_f64());
+    Ok(runtime)
 }
 
 /// Like `load_region`, but as the game opens a save: chunks that the save's `map/<wx>/<wy>.bin` holds are read from it
@@ -478,7 +508,7 @@ pub fn load_region_from_save(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None,None,None)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None,None,None,false)
 }
 
 /// Generate, save and load a region from an existing native save directory.
@@ -494,7 +524,7 @@ pub fn load_region_from_save_persist(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None,None,None)
+    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None,None,None,false)
 }
 
 fn load_region_from_save_internal(
@@ -508,6 +538,7 @@ fn load_region_from_save_internal(
     stream_window: Option<ChunkWindow>,
     shared:Option<SharedDecodedPages>,
     metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    lazy_worldgen: bool,
 ) -> Result<Scene> {
     let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
     if persist_worldgen && save.is_none() {
@@ -578,18 +609,16 @@ fn load_region_from_save_internal(
     }
     // IsoChunk.LoadBrandNew: initialise WorldGen once per world, not once per chunk.
     // The browser's VFS currently cannot supply BiomeMap's file-backed PNG loader.
-    let stage = std::time::Instant::now();
-    let mut worldgen = if cfg!(target_arch = "wasm32") {
-        None
+    // `lazy_worldgen` (a render-side mirror): made on the first chunk that needs it.
+    let worldgen_bounds = (
+        world.meta_grid.min_x, world.meta_grid.max_x,
+        world.meta_grid.min_y, world.meta_grid.max_y,
+    );
+    let can_generate = !cfg!(target_arch = "wasm32");
+    let mut worldgen = if can_generate && !lazy_worldgen {
+        Some(make_worldgen(root, &params, &sandbox, worldgen_bounds, &world.sprites, &world.alias)?)
     } else {
-        let bounds = (
-            world.meta_grid.min_x, world.meta_grid.max_x,
-            world.meta_grid.min_y, world.meta_grid.max_y,
-        );
-        Some(WorldGenRuntime::from_game(
-            root, "Muldraugh, KY", params, &sandbox, bounds,
-            &world.sprites, &world.alias,
-        ).map_err(|e| anyhow!("initialising WorldGen: {e}"))?)
+        None
     };
     let IsoWorld {
         sprites,
@@ -609,7 +638,6 @@ fn load_region_from_save_internal(
         missing_tiles: Vec::new(),
         lotpack_cache: None,
     };
-    log::info!("load timing: WorldGen runtime {:.2}s", stage.elapsed().as_secs_f64());
     let stage = std::time::Instant::now();
     let mut special_zones = load_worldgen_zones(root, "Muldraugh, KY")?;
     log::info!("load timing: WorldGen zones {:.2}s", stage.elapsed().as_secs_f64());
@@ -620,9 +648,19 @@ fn load_region_from_save_internal(
     let (mut zmin, mut zmax) = (i32::MAX, i32::MIN);
     for cx in x0..=x1 {
         for cy in y0..=y1 {
-            if !ctx.meta_grid.is_valid_chunk(cx * 32, cy * 32)
-                || (worldgen.is_none() && ctx.meta_grid.get_header(cx, cy).is_none()) {
+            if !ctx.meta_grid.is_valid_chunk(cx * 32, cy * 32) {
                 continue;
+            }
+            if worldgen.is_none() && ctx.meta_grid.get_header(cx, cy).is_none() {
+                if !(can_generate && lazy_worldgen) {
+                    continue;
+                }
+                // a cell without lot header is WorldGen land: the mirror needs the generator after all
+                let mut runtime = make_worldgen(root, &params, &sandbox, worldgen_bounds, &*ctx.sprites, ctx.alias)?;
+                for ch in &chunks {
+                    runtime.register_saved_chunk(ch);
+                }
+                worldgen = Some(runtime);
             }
             for wx in cx * 32..cx * 32 + 32 {
                 for wy in cy * 32..cy * 32 + 32 {
@@ -664,6 +702,15 @@ fn load_region_from_save_internal(
                         }
                         None => {
                             generated_chunks.insert((wx, wy));
+                            if worldgen.is_none() && can_generate && lazy_worldgen {
+                                // every chunk before this one came from the save: register them as the eager
+                                // runtime would have while they loaded
+                                let mut runtime = make_worldgen(root, &params, &sandbox, worldgen_bounds, &*ctx.sprites, ctx.alias)?;
+                                for ch in &chunks {
+                                    runtime.register_saved_chunk(ch);
+                                }
+                                worldgen = Some(runtime);
+                            }
                             let mut errors = Vec::new();
                             let mut ch = match worldgen.as_mut() {
                                 Some(runtime) => runtime.load_brand_new(

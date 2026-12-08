@@ -2685,7 +2685,11 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
         ).map_err(anyhow::Error::msg)?)
     } else { None };
-    let mut scene = if streaming {
+    let mut scene = if streaming && async_stream.is_some() {
+        // the worker owns the world; this copy is replaced by its first snapshot before the first frame
+        scene::load_streaming_mirror(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
+            stream_radius,decoded_pages.clone(),world_metadata.clone())?
+    } else if streaming {
         scene::load_streaming_with_metadata(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
             stream_radius, persist_worldgen,decoded_pages.clone(),world_metadata.clone())?
     } else if persist_worldgen {
