@@ -10,7 +10,9 @@
 //! `IsoChunk.LoadChunk` (`iso_chunk_load`: the save's `map/<wx>/<wy>.bin`, else a brand-new chunk from the map) and
 //! `loadInWorldStreamerThread`, over tables loaded once per Continue (`ChunkTables`: tile definitions, the save's
 //! WorldDictionary and recorded media) and the session's `Rand`; every load is also recorded in
-//! `WorldLoad::chunk_loads`. The chunks' vehicles are NOT PORTED there.
+//! `WorldLoad::chunk_loads`. `VehiclesDB2.loadChunk` takes each chunk's rows of the save's `vehicles.db`
+//! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `updateBuildings`, `setCache` (no
+//! effect in 42.21.0) and `calculateZExtentsForChunkMap` are ported.
 //! Every other member `init` reaches does nothing, answers false / 0 / "" / null, and is reported once as
 //! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world).
 use std::collections::HashMap;
