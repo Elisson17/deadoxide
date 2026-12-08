@@ -1200,7 +1200,9 @@ pub struct StreamSnapshot {
     pub report: StreamReport,
     pub chunks: Vec<IsoChunk>,
     pub removed: Vec<(i32, i32)>,
-    pub sprite_names: Vec<(SpriteRef, String)>,
+    /// The worker's sprites by name; None: an unnamed sprite (IsoWorldInventoryObject.load's `IsoSprite.CreateSprite`
+    /// with no texture), made anew in the foreground manager
+    pub sprite_names: Vec<(SpriteRef, Option<String>)>,
     pub atlas: Option<Atlas>,
     pub atlas_delta: Option<AtlasDelta>,
     pub presentations: Vec<((i32, i32), ChunkPresentation)>,
@@ -1459,11 +1461,9 @@ impl Scene {
                 }
             }
         }
-        let sprite_names = refs.into_iter().map(|spr| {
-            state.world.sprites.sprite(spr).name.as_ref()
-                .map(|name| (spr, name.clone()))
-                .ok_or_else(|| anyhow!("worker sprite {:?} without a name", spr))
-        }).collect::<Result<Vec<_>>>()?;
+        let sprite_names: Vec<_> = refs.into_iter()
+            .map(|spr| (spr, state.world.sprites.sprite(spr).name.clone()))
+            .collect();
         let bounds = state.bounds;
         let rooms_changed = cache.previous_bounds != Some(bounds);
         cache.previous_bounds = Some(bounds);
@@ -1501,7 +1501,12 @@ impl Scene {
         }
         let mut sprite_map = HashMap::new();
         for (remote, name) in snapshot.sprite_names {
-            sprite_map.insert(remote, state.world.sprites.get_sprite(&name));
+            let local = match name {
+                Some(name) => state.world.sprites.get_sprite(&name),
+                // zombie.iso.objects.IsoWorldInventoryObject.load: a sprite of its own, no name, no texture
+                None => state.world.sprites.create_sprite(None),
+            };
+            sprite_map.insert(remote, local);
         }
         let translate = |value: &mut Option<SpriteRef>| -> Result<()> {
             if let Some(reference) = value {

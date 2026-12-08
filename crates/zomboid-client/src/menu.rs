@@ -397,6 +397,9 @@ struct Flow<'a, 'b> {
     build: &'a mut WorldBuilder<'b>,
     /// The session's IngameState errors already printed
     printed: usize,
+    /// The session frames under the scene and their time, printed every 300
+    ticks: u32,
+    tick_time: std::time::Duration,
 }
 
 impl ApplicationHandler for Flow<'_, '_> {
@@ -410,8 +413,18 @@ impl ApplicationHandler for Flow<'_, '_> {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         if let Some(w) = &mut self.world {
             if matches!(ev, WindowEvent::RedrawRequested) {
+                let t = std::time::Instant::now();
                 if let Err(e) = self.menu.tick() {
                     eprintln!("ingame: {e}");
+                }
+                self.tick_time += t.elapsed();
+                self.ticks += 1;
+                if self.ticks % 300 == 1 {
+                    println!(
+                        "ingame: {} session frames, {:.2} ms each on average",
+                        self.ticks,
+                        self.tick_time.as_secs_f64() * 1000.0 / f64::from(self.ticks)
+                    );
                 }
                 let errors = &self.menu.session.ingame_errors;
                 if errors.len() > self.printed {
@@ -443,10 +456,13 @@ impl ApplicationHandler for Flow<'_, '_> {
             start.y,
             start.z
         );
-        match (self.build)(&start, window) {
+        match (self.build)(&start, window.clone()) {
             Ok(mut w) => {
                 w.resumed(el);
                 self.world = Some(w);
+                // the menu's last redraw asked for no next one, and a window already shown gets no first redraw from
+                // the system: the scene's frames start here
+                window.request_redraw();
             }
             Err(e) => {
                 eprintln!("world scene: {e}");
@@ -548,6 +564,8 @@ pub fn run(
         world: None,
         build,
         printed: 0,
+        ticks: 0,
+        tick_time: Default::default(),
     };
     el.run_app(&mut flow)?;
     Ok(())

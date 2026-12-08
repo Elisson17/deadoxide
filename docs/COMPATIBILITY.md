@@ -374,9 +374,15 @@ was already proven by the `ingame` oracle (every call redirected).
   `WorldReuserThread`, the rest of `UIManager.init`: SpeedControls, Clock, MoodlesUI, ...); `OnCreatePlayer`
   (GameLoadingState.exit); the UI elements that follow the game world (`renderframetext`). A `map_p.bin` save gives no
   world start (its position goes only to IsoChunkMap's statics).
-- UNKNOWN: the whole flow in a window (menu, Continue, click, scene in the same window) was not driven here; only the
-  test and the build. The Lua errors the in-game events raise (kept once each in `MenuSession::ingame_errors`) were not
-  compared with the real client log. No pixel comparison with the game.
+- Driven in a window (2026-12-08, Windows 11, the user's clicks, save `2026-11-28_18-31-51`): menu, Continue, the
+  loading screen's click, then the scene in the same window (over 1200 frames; one session frame under it 0.20 ms on
+  average; 12 distinct Lua errors or exceptions from the in-game events). Three fixes it took: the main thread's stack
+  (1 MiB on Windows by default, overflowed by the scene made inside the window handler: `zomboid-client/build.rs` reserves
+  64 MiB), the scene's first redraw (an adopted window gets none from the system), and the World Streamer snapshot of a
+  chunk holding an `IsoWorldInventoryObject` (its unnamed sprite now travels as such; the standalone `--save` scene
+  failed on it too). The scene takes about 45 s to make (cell, combat assets, Lua inventory UI), as it does alone.
+- UNKNOWN: some textures flicker in that run (the user's report); whether the standalone scene does the same on this save
+  was not compared. The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
