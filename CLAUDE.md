@@ -70,6 +70,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 sh tools/decompile.sh        # once per jar: Vineflower -> ./decompiled (checks the jar hash against reference.lock.json)
 sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux)
 node tools/class_ledger.mjs  # docs/CLASS_LEDGER.md: which Java classes/methods the Rust code cites
+node tools/version_upgrade.mjs decompiled-42.21 decompiled-42.22  # ONLY once 42.21 is 100% ported: docs/VERSION_UPGRADE.md
 cargo test -q --release
 sh tests/lua_require_parity.sh
 cargo run -q --release -p zomboid-lua -- .. run
