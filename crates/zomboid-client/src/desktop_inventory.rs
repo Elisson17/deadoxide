@@ -808,6 +808,146 @@ impl DesktopInventory {
         })
     }
 
+    fn collect_craft_refs(&self, scene: &Scene, player: &LocalPlayer) -> (Vec<ContainerId>, Vec<ItemId>, Vec<zomboid_engine::zombie::entity::components::crafting::recipe::craft_recipe_runner::CraftItemRef>) {
+        use zomboid_engine::zombie::entity::components::crafting::recipe::craft_recipe_runner::CraftItemRef;
+        let mut containers = vec![player.inventory.root];
+        for v in &self.visible {
+            if !containers.contains(&v.handle) {
+                containers.push(v.handle);
+            }
+        }
+        if let Some(f) = self.floor_handle {
+            if !containers.contains(&f) {
+                containers.push(f);
+            }
+        }
+        let mut item_ids = Vec::new();
+        let mut refs = Vec::new();
+        let Some(state) = scene.state.as_ref() else {
+            return (containers, item_ids, refs);
+        };
+        let scripts = &state.world.scripts;
+        for (ci, &cid) in containers.iter().enumerate() {
+            let Some(c) = player.inventory.containers().get(cid) else { continue };
+            for (ii, &id) in c.items.iter().enumerate() {
+                if cid == player.inventory.root && player.inventory.equipment().is_equipped(id) {
+                    continue;
+                }
+                let Some(it) = player.inventory.items().get(id) else { continue };
+                if it.favorite {
+                    continue;
+                }
+                let tags = scripts
+                    .items
+                    .iter()
+                    .find(|s| s.full_name().eq_ignore_ascii_case(&it.full_type))
+                    .map(|s| s.tags.iter().map(|t| t.to_string()).collect())
+                    .unwrap_or_default();
+                item_ids.push(id);
+                refs.push(CraftItemRef {
+                    container_idx: ci,
+                    item_idx: ii,
+                    full_type: it.full_type.clone(),
+                    tags,
+                    category: it.category().to_ascii_lowercase(),
+                });
+            }
+        }
+        (containers, item_ids, refs)
+    }
+
+    /// Lists names of B42 `CraftRecipe`s from `ScriptManager::craft_recipes` that
+    /// can currently be performed with items in the player's inventory and reachable containers.
+    pub fn available_craft_recipes(&self, scene: &Scene, player: &LocalPlayer) -> Vec<String> {
+        use zomboid_engine::zombie::entity::components::crafting::recipe::craft_recipe_runner;
+        let Some(state) = scene.state.as_ref() else { return Vec::new(); };
+        let (_, _, refs) = self.collect_craft_refs(scene, player);
+        let recipes = &state.world.scripts.craft_recipes;
+        craft_recipe_runner::available_recipes(recipes, &refs, &[])
+            .into_iter()
+            .map(|(idx, _)| recipes[idx].script_object_name.clone())
+            .collect()
+    }
+
+    /// Executes a real B42 `CraftRecipe` in read-only sessions: consumes input items,
+    /// creates output items via `World::create_item_for_load` into the player's root inventory,
+    /// and updates `status`. Returns `(recipe_name, consumed_types, created_types)`.
+    pub fn perform_craft_recipe(
+        &mut self,
+        scene: &Scene,
+        player: &mut LocalPlayer,
+        rng: &mut RandAbstract<Random>,
+        sandbox: &SandboxOptions,
+        clock: &GameTime,
+        multiplier: f64,
+        recipe_query: Option<&str>,
+    ) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+        use zomboid_engine::zombie::entity::components::crafting::recipe::craft_recipe_runner;
+        if !self.readonly_fallback {
+            return Err("B42 crafting requires readonly_fallback".into());
+        }
+        self.refresh(scene, player, rng, sandbox, clock, multiplier)?;
+        let Some(state) = scene.state.as_ref() else { return Ok(None); };
+        let (containers, item_ids, refs) = self.collect_craft_refs(scene, player);
+        let recipes = &state.world.scripts.craft_recipes;
+        let avail = craft_recipe_runner::available_recipes(recipes, &refs, &[]);
+        if avail.is_empty() {
+            self.status = "No B42 craft recipes available".into();
+            return Ok(None);
+        }
+        let chosen = match recipe_query {
+            Some(q) if !q.is_empty() && !q.eq_ignore_ascii_case("first") => {
+                let q_lc = q.to_ascii_lowercase();
+                avail
+                    .into_iter()
+                    .find(|(idx, _)| {
+                        recipes[*idx].script_object_name.eq_ignore_ascii_case(q)
+                            || recipes[*idx]
+                                .name
+                                .as_deref()
+                                .is_some_and(|n| n.eq_ignore_ascii_case(q))
+                            || recipes[*idx]
+                                .script_object_name
+                                .to_ascii_lowercase()
+                                .contains(&q_lc)
+                    })
+            }
+            _ => avail.into_iter().next(),
+        };
+        let Some((ridx, plan)) = chosen else {
+            self.status = format!("Craft recipe not available: {}", recipe_query.unwrap_or(""));
+            return Ok(None);
+        };
+        let recipe_name = recipes[ridx].script_object_name.clone();
+        let consumed_targets: Vec<(ContainerId, ItemId, String)> = plan
+            .consumed_items
+            .iter()
+            .map(|&ri| (containers[refs[ri].container_idx], item_ids[ri], refs[ri].full_type.clone()))
+            .collect();
+        let outputs = plan.outputs.clone();
+        let root = player.inventory.root;
+        let scripts = self.scripts(scene)?;
+        let mut created = Vec::new();
+        player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w, _| {
+            for &(cid, item_id, _) in &consumed_targets {
+                w.remove_item(cid, item_id)?;
+            }
+            for (full_type, count) in &outputs {
+                for _ in 0..*count {
+                    if let Some(new_id) = w.create_item_for_load(full_type)? {
+                        w.add_item(root, new_id)?;
+                        created.push(full_type.clone());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        let consumed: Vec<String> = consumed_targets.into_iter().map(|(_, _, t)| t).collect();
+        self.status = format!("Crafted {recipe_name} -> {}", created.join(", "));
+        self.clamp_selection(player);
+        Ok(Some((recipe_name, consumed, created)))
+    }
+
     pub fn rows(&self, player: &LocalPlayer) -> InventoryRows {
         let rows = |c: ContainerId| {
             player.inventory.containers().get(c).into_iter().flat_map(|c| &c.items)

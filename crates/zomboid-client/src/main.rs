@@ -1441,6 +1441,25 @@ impl ApplicationHandler for App {
                             }
                         }
                         if let Some(p) = self.real_player.as_mut() {
+                            if k == KeyCode::KeyB && !event.repeat && !p.window_action_busy() {
+                                match p.perform_craft_recipe(&self.scene, self.world.clock.as_ref(), None) {
+                                    Ok(Some((name, consumed, created))) => {
+                                        log::info!("B42 craft: {name} ({consumed:?} -> {created:?})");
+                                        if let Some(hud) = &mut l.live_hud {
+                                            let bp = &p.controller.player.base.moving;
+                                            hud.on_craft_complete((bp.x, bp.y, bp.z.floor() as i32));
+                                        }
+                                        if let Some(ui) = &mut l.lua_inventory {
+                                            if let Ok(snap) = p.inventory_snapshot(&self.scene, self.world.clock.as_ref()) {
+                                                let _ = ui.refresh(snap);
+                                            }
+                                        }
+                                    }
+                                    Ok(None) => log::info!("B42 craft: no recipe available"),
+                                    Err(e) => log::warn!("B42 craft: {e}"),
+                                }
+                                return;
+                            }
                             if k == KeyCode::KeyI && !event.repeat {
                                 if p.window_action_busy(){return;}
                                 if l.inventory_panel.is_some() || l.lua_ui_renderer.is_some() {
@@ -2661,6 +2680,23 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                     println!("save: dropped {dropped} item(s) onto Ground (floor)");
+                }
+                if let Some(j) = a.iter().position(|s| s == "--lua-craft") {
+                    let query = a.get(j + 1).map(String::as_str);
+                    let avail = player.available_craft_recipes(&scene);
+                    println!(
+                        "craft: {} available B42 recipe(s) from {} loaded CraftRecipes (sample: {:?})",
+                        avail.len(),
+                        scene.state.as_ref().map_or(0, |s| s.world.scripts.craft_recipes.len()),
+                        avail.iter().take(8).collect::<Vec<_>>()
+                    );
+                    match player.perform_craft_recipe(&scene, shot_clock.as_ref(), query) {
+                        Ok(Some((name, consumed, created))) => {
+                            println!("craft: performed {name} ({consumed:?} -> {created:?})");
+                        }
+                        Ok(None) => println!("craft: no matching recipe available"),
+                        Err(e) => log::warn!("craft error: {e}"),
+                    }
                 }
                 player.inventory_ui.open = true;
             }

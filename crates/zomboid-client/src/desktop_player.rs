@@ -453,6 +453,28 @@ impl DesktopPlayer {
             self.assets.inventory_sandbox(), &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier())
     }
 
+    pub fn available_craft_recipes(&self, scene: &Scene) -> Vec<String> {
+        self.inventory_ui.available_craft_recipes(scene, &self.controller.player)
+    }
+
+    pub fn perform_craft_recipe(
+        &mut self,
+        scene: &Scene,
+        clock: Option<&GameClock>,
+        recipe_query: Option<&str>,
+    ) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+        if self.window_action_busy() {return Err("window action owns inventory materials".into());}
+        self.inventory_ui.perform_craft_recipe(
+            scene,
+            &mut self.controller.player,
+            &mut self.rng,
+            self.assets.inventory_sandbox(),
+            &Self::inventory_clock(clock),
+            self.assets.equipped_encumbrance_multiplier(),
+            recipe_query,
+        )
+    }
+
     pub fn inventory_snapshot(&mut self, scene: &Scene, clock: Option<&GameClock>) -> Result<zomboid_engine::zombie::lua::inventory_ui::InventorySnapshot, String> {
         self.inventory_ui.lua_snapshot(scene, &mut self.controller.player,
             self.assets.inventory_sandbox(), &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier())

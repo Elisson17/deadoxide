@@ -154,6 +154,11 @@ impl LiveHud {
         self.dispatch_sound(listener, "Vehicle/Van/Door/Open", veh_pos, 0.9)
     }
 
+    /// Dispatch FMOD B42 crafting sound (`event:/Character/Survival/Crafting/Tailoring/RipCloth`).
+    pub fn on_craft_complete(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
+        self.dispatch_sound(pos, "Character/Survival/Crafting/Tailoring/RipCloth", pos, 0.85)
+    }
+
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
     pub fn poll_player_audio(&mut self, real_player: &DesktopPlayer) -> Option<ResolvedSound> {
         let p = &real_player.controller.player;
@@ -411,6 +416,7 @@ pub fn draw_hud_overlay(
         hud.on_item_transfer(pos);
         hud.on_zombie_groan(pos, (pos.0 + 3.0, pos.1, pos.2));
         hud.on_vehicle_door(pos, (pos.0 - 2.0, pos.1, pos.2));
+        hud.on_craft_complete(pos);
         let pctx = AudioParameterContext {
             player_health: snap.player.health,
             rain_intensity: snap.climate.rain_intensity,

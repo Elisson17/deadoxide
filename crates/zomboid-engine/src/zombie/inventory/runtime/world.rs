@@ -279,7 +279,7 @@ impl<'a> World<'a> {
     /// Used by `InventoryItem.loadItem`: in original Java, deserializing a saved item
     /// constructs the item instance without invoking `OnCreate` Lua callbacks (those only
     /// run in `InventoryItemFactory.CreateItem`).
-    pub(crate) fn create_item_for_load(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
+    pub fn create_item_for_load(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
         self.create_item_inner(item_type, true)
     }
 
