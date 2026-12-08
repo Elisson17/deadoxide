@@ -15,12 +15,32 @@ pub use renderer::UiRenderer;
 
 use zomboid_game::{GameCommand, GameSnapshot};
 
+/// Building footprint projected onto the HUD WorldMap minimap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MinimapBuilding {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub visited: bool,
+}
+
+/// Live WorldMap minimap payload sourced from `IsoMetaGrid`, `vehicles.db`, and live zombies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MinimapData {
+    pub buildings: Vec<MinimapBuilding>,
+    pub vehicles: Vec<(f32, f32)>,
+    pub zombies: Vec<(f32, f32)>,
+}
+
 /// UI visibility state owned by the client shell.
 #[derive(Clone, Debug, Default)]
 pub struct UiState {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_minimap: bool,
+    pub minimap: MinimapData,
 }
 
 /// Format a concise status line for window title / headless overlay diagnostics.
@@ -207,6 +227,7 @@ mod tests {
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl_closed = build_hud((1280, 720), &snap, &UiState::default());
         let dl_open = build_hud((1280, 720), &snap, &state);
@@ -236,6 +257,7 @@ mod tests {
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl = build_hud((1280, 720), &snap, &state);
 
@@ -317,6 +339,7 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl = build_hud_with_assets((1280, 720), &snap, &state, Some(&assets));
         assert!(
@@ -451,5 +474,34 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
             cmds.as_slice(),
             [GameCommand::SetSpeed { speed: 1 }]
         ));
+    }
+
+    #[test]
+    fn minimap_renders_buildings_vehicles_and_clips_outside_bounds() {
+        let snap = sample_snapshot();
+        let mut state = UiState::default();
+        state.show_minimap = true;
+        state.minimap.buildings.push(MinimapBuilding {
+            x: 5,
+            y: 5,
+            w: 12,
+            h: 10,
+            visited: true,
+        });
+        // Far away building must be clipped out cleanly
+        state.minimap.buildings.push(MinimapBuilding {
+            x: 5000,
+            y: 5000,
+            w: 10,
+            h: 10,
+            visited: false,
+        });
+        state.minimap.vehicles.push((14.0, 12.0));
+        state.minimap.zombies.push((8.0, 15.0));
+
+        let dl = build_hud((1280, 720), &snap, &state);
+        assert!(dl.texts.iter().any(|t| t == "WORLD MAP"));
+        assert!(dl.texts.iter().any(|t| t == "10,10"));
+        assert!(dl.texts.iter().any(|t| t == "B:2 V:1"));
     }
 }

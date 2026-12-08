@@ -732,6 +732,7 @@ fn screenshot(
                 root,
                 save_dir,
                 hud,
+                scene,
                 Some(p),
                 clock,
                 climate,
@@ -768,6 +769,7 @@ fn screenshot(
                 root,
                 save_dir,
                 hud,
+                scene,
                 None,
                 clock,
                 climate,
@@ -1430,6 +1432,15 @@ impl ApplicationHandler for App {
                             if let Some(hud) = &mut l.live_hud {
                                 if k == KeyCode::KeyH {
                                     hud.state.show_health = !hud.state.show_health;
+                                    return;
+                                }
+                                if k == KeyCode::KeyM {
+                                    hud.state.show_minimap = !hud.state.show_minimap;
+                                    let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
+                                        let m = &p.controller.player.base.moving;
+                                        (m.x, m.y, m.z.floor() as i32)
+                                    });
+                                    hud.on_map_toggle(pos, hud.state.show_minimap);
                                     return;
                                 }
                                 let inv_open = self.real_player.as_ref().is_some_and(|p| p.inventory_ui.open);
@@ -2263,6 +2274,9 @@ impl ApplicationHandler for App {
                                 self.world.clock.as_ref(),
                                 l.live_climate.as_ref(),
                             );
+                            if hud.state.show_minimap {
+                                hud.populate_minimap(&self.scene, self.real_player.as_ref(), snap.player.x, snap.player.y);
+                            }
                             hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
@@ -2716,6 +2730,7 @@ fn main() -> anyhow::Result<()> {
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            show_minimap: a.iter().any(|s| s == "--ui-map"),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
@@ -4001,6 +4016,7 @@ fn main() -> anyhow::Result<()> {
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        show_minimap: a.iter().any(|s| s == "--ui-map"),
         audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };
     let mut app=App {

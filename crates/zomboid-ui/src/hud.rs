@@ -423,6 +423,10 @@ pub fn build_hud_with_assets(
         draw_health_panel(&mut dl, PANEL_X, health_y, snap, assets);
     }
 
+    if state.show_minimap {
+        draw_minimap(&mut dl, vw, vh, snap, state, assets);
+    }
+
     if snap.player.dead {
         draw_dead_banner(&mut dl, vw, vh, assets);
     }
@@ -1083,6 +1087,110 @@ fn draw_pause_menu(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAss
             assets,
         );
     }
+}
+
+fn draw_minimap(
+    dl: &mut HudDrawList,
+    vw: f32,
+    vh: f32,
+    snap: &GameSnapshot,
+    state: &UiState,
+    assets: Option<&UiAssets>,
+) {
+    let w = 224.0;
+    let h = 216.0;
+    let x = vw - w - 14.0;
+    let y = vh - h - 14.0;
+    let header_h = 22.0;
+    let footer_h = 20.0;
+    let pad = 6.0;
+    let map_x = x + pad;
+    let map_y = y + header_h + 2.0;
+    let map_w = w - pad * 2.0;
+    let map_h = h - header_h - footer_h - 4.0;
+
+    // Outer frame & header
+    dl.push_rect(x, y, w, h, PANEL_BG, 6.0);
+    dl.push_border(x, y, w, h, PANEL_BORDER, 6.0, 1.5);
+    dl.push_rect(x + 1.0, y + 1.0, w - 2.0, header_h, PANEL_HEADER_BG, 5.0);
+    dl.push_text_styled(x + 8.0, y + 5.0, "WORLD MAP", 1.5, TEXT_PRIMARY, assets);
+    dl.push_text_right_styled(x + w - 8.0, y + 5.0, "N", 1.5, WATCH_AMBER, assets);
+
+    // Parchment-dark map canvas
+    dl.push_rect(map_x, map_y, map_w, map_h, [0.11, 0.12, 0.11, 0.96], 3.0);
+    dl.push_border(map_x, map_y, map_w, map_h, [0.30, 0.32, 0.28, 0.85], 3.0, 1.0);
+
+    // Subtle 4x4 grid lines
+    let grid_col = [0.20, 0.22, 0.20, 0.45];
+    for i in 1..4 {
+        let gx = map_x + map_w * (i as f32 / 4.0);
+        let gy = map_y + map_h * (i as f32 / 4.0);
+        dl.push_rect(gx, map_y + 1.0, 1.0, map_h - 2.0, grid_col, 0.0);
+        dl.push_rect(map_x + 1.0, gy, map_w - 2.0, 1.0, grid_col, 0.0);
+    }
+
+    // World -> minimap projection (radius +/- 90 tiles around player)
+    let radius = 90.0f32;
+    let px = snap.player.x;
+    let py = snap.player.y;
+    let scale_x = map_w / (radius * 2.0);
+    let scale_y = map_h / (radius * 2.0);
+    let map_cx = map_x + map_w * 0.5;
+    let map_cy = map_y + map_h * 0.5;
+
+    let project = |wx: f32, wy: f32| -> (f32, f32) {
+        (map_cx + (wx - px) * scale_x, map_cy + (wy - py) * scale_y)
+    };
+
+    // Draw IsoMetaGrid buildings clipped to map canvas
+    for b in &state.minimap.buildings {
+        let (x0, y0) = project(b.x as f32, b.y as f32);
+        let (x1, y1) = project((b.x + b.w) as f32, (b.y + b.h) as f32);
+        let cx0 = x0.max(map_x + 1.0);
+        let cy0 = y0.max(map_y + 1.0);
+        let cx1 = x1.min(map_x + map_w - 1.0);
+        let cy1 = y1.min(map_y + map_h - 1.0);
+        let bw = cx1 - cx0;
+        let bh = cy1 - cy0;
+        if bw >= 1.5 && bh >= 1.5 {
+            let fill = if b.visited {
+                [0.72, 0.58, 0.34, 0.92]
+            } else {
+                [0.44, 0.40, 0.36, 0.86]
+            };
+            dl.push_rect(cx0, cy0, bw, bh, fill, 0.0);
+            if bw >= 4.0 && bh >= 4.0 {
+                dl.push_border(cx0, cy0, bw, bh, [0.16, 0.15, 0.13, 0.90], 0.0, 1.0);
+            }
+        }
+    }
+
+    // Draw saved vehicles from vehicles.db (cyan markers)
+    for &(vx, vy) in &state.minimap.vehicles {
+        let (sx, sy) = project(vx, vy);
+        if sx >= map_x + 3.0 && sx <= map_x + map_w - 3.0 && sy >= map_y + 3.0 && sy <= map_y + map_h - 3.0 {
+            dl.push_rect(sx - 2.5, sy - 2.5, 5.0, 5.0, [0.24, 0.78, 0.98, 1.0], 1.0);
+        }
+    }
+
+    // Draw live 3D zombies (red dots)
+    for &(zx, zy) in &state.minimap.zombies {
+        let (sx, sy) = project(zx, zy);
+        if sx >= map_x + 2.0 && sx <= map_x + map_w - 2.0 && sy >= map_y + 2.0 && sy <= map_y + map_h - 2.0 {
+            dl.push_rect(sx - 2.0, sy - 2.0, 4.0, 4.0, [0.94, 0.24, 0.22, 0.95], 2.0);
+        }
+    }
+
+    // Draw player marker at center (green dot with white border)
+    dl.push_rect(map_cx - 3.5, map_cy - 3.5, 7.0, 7.0, [0.25, 0.92, 0.38, 1.0], 3.5);
+    dl.push_border(map_cx - 3.5, map_cy - 3.5, 7.0, 7.0, [1.0, 1.0, 1.0, 0.95], 3.5, 1.2);
+
+    // Footer coordinates & counts
+    let footer_y = y + h - footer_h + 4.0;
+    let coords = format!("{},{}", px.floor() as i32, py.floor() as i32);
+    let counts = format!("B:{} V:{}", state.minimap.buildings.len(), state.minimap.vehicles.len());
+    dl.push_text_styled(x + 8.0, footer_y, &coords, 1.3, TEXT_MUTED, assets);
+    dl.push_text_right_styled(x + w - 8.0, footer_y, &counts, 1.3, WATCH_LED, assets);
 }
 
 fn truncate_label(s: &str, max_chars: usize) -> String {
