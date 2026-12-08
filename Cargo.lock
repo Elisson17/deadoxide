@@ -7800,7 +7800,6 @@ version = "0.1.0"
 dependencies = [
  "png 0.17.16",
  "rusqlite",
- "sha2",
  "zip",
 ]
 
@@ -7842,7 +7841,6 @@ dependencies = [
 name = "zomboid-lua"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "mlua",
  "serde_json",
  "zomboid-content",
