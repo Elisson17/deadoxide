@@ -176,8 +176,116 @@ fn clicking_continue_reaches_the_loading_screen() {
     assert!(!g.buildings.is_empty());
     // no map_t.bin in this save: GameTime.load reads nothing, as the original's FileNotFoundException branch
     assert!(w.game_time.is_none());
-    // a live player: the load stops at LoadPlayerForInfo, which is not ported
-    assert!(s
+    // a live player, but this made-up players.db has no position columns: LoadPlayerForInfo's query fails, is
+    // logged, and the load stops there
+    assert!(w.player.is_none());
+    assert!(
+        w.logged.iter().any(|e| e.contains("worldversion")),
+        "{:?}",
+        w.logged
+    );
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// The first save the real game wrote into the isolated profile (`profile/Saves/Sandbox/<name>`), if there is one.
+fn real_save(root: &Path) -> Option<std::path::PathBuf> {
+    let dir = root.join("project_zomboid_rust/profile/Saves/Sandbox");
+    let mut saves: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("map_ver.bin").is_file() && p.join("players.db").is_file())
+        .collect();
+    saves.sort();
+    saves.into_iter().next()
+}
+
+#[test]
+fn continue_reads_a_save_the_game_wrote() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    // a copy of the files the load reads, so the real save is never touched
+    let cache = std::env::temp_dir().join(format!("pz-real-save-{}", std::process::id()));
+    let save = cache.join("Saves/Sandbox/R");
+    std::fs::create_dir_all(&save).expect("save dir");
+    for name in [
+        "map_ver.bin",
+        "map_sand.bin",
+        "map_t.bin",
+        "map_worldgen.bin",
+        "map_meta.bin",
+        "map_basements.bin",
+        "players.db",
+        "mods.txt",
+    ] {
+        if real.join(name).is_file() {
+            std::fs::copy(real.join(name), save.join(name)).expect("copy");
+        }
+    }
+    std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
+
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    // what the menu's Continue sets before it starts the load (Core.gameMode, Core.gameSaveWorld)
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..4 {
+        s.frame(false).expect("queue, then loading");
+    }
+    assert!(!s.loading.game.unexpected_error);
+    let w = &s.world_load;
+    assert_eq!(w.world.saved_world_version, 249);
+    // nothing threw; IsoMetaGrid.load may name a few rooms the grid does not have (the original's
+    // `DebugType.General.error`). Whether the game names the same ones for this save is not measured.
+    assert!(
+        w.logged
+            .iter()
+            .all(|e| e.starts_with("invalid room metaID #")
+                && e.ends_with(" while reading map_meta.bin")),
+        "{:?}",
+        w.logged
+    );
+
+    // map_sand.bin: SandboxOptions.instance writes back the same bytes the game wrote
+    let sand = std::fs::read(save.join("map_sand.bin")).expect("map_sand.bin");
+    let options =
+        s.lm.statics
+            .state
+            .sandbox_options
+            .borrow()
+            .clone()
+            .expect("SandboxOptions.instance");
+    assert_eq!(options.0.borrow().save(), sand);
+
+    // map_t.bin and map_meta.bin were read; the meta grid has the size the save was made with
+    assert!(w.game_time.is_some());
+    assert!(w.map_meta.is_some());
+
+    // the player's position, from players.db as the game stored it: IsoChunkMap.worldXa/Ya/Za are the floored
+    // squares, IsoWorld.worldX/worldY the chunk (8 squares)
+    let (x, y, z): (f64, f64, f64) = rusqlite::Connection::open(save.join("players.db"))
+        .and_then(|db| {
+            db.query_row("SELECT x, y, z FROM localPlayers WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+        })
+        .expect("player 1");
+    assert_eq!(w.chunk_map.get("worldXa"), Some(&(x.floor() as i32)));
+    assert_eq!(w.chunk_map.get("worldYa"), Some(&(y.floor() as i32)));
+    assert_eq!(w.chunk_map.get("worldZa"), Some(&(z.floor() as i32)));
+    assert_eq!(
+        (w.world.world_x, w.world.world_y),
+        ((x / 8.0).floor() as i32, (y / 8.0).floor() as i32)
+    );
+    assert!(!s
         .loading
         .not_ported
         .contains("iso.IsoWorld.LoadPlayerForInfo"));

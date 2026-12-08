@@ -251,14 +251,30 @@ map's meta grid (`IsoMetaGrid.CreateStep1` over every lot header, widened by the
 Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue_reaches_the_loading_screen`: version
 249, the map, the generator's cells, the grid bounds against the map folder's lot header names, buildings loaded).
 
-- The load stops at `LoadPlayerForInfo` (not ported) for a save with a live player, as a failed player read does in
-  the original. A new game (no files) goes on to `CellLoader.LoadCellBinaryChunk`, not ported.
-- PLACEHOLDER: the meta grid reads SandboxOptions' defaults (Alarm 4, AlarmDecay 2, power on): `map_sand.bin` is
-  not read. NOT PORTED: `IsoMetaGrid.load` (`map_meta.bin`), the Lua world events, tile definitions, the cell load,
-  the Voronoi values of the world generator in `CreateStep1`.
-- UNKNOWN: a save written by the game was not tried (the test's save is made up); the debug scenario
-  (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false; the poisonous-food strings of
-  GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order on one thread.
+- A save the real game wrote (2026-12-07, `continue_reads_a_save_the_game_wrote`, over a copy of the first
+  `profile/Saves/Sandbox/<name>`; skipped without one): `map_sand.bin` goes through `SandboxOptions.load` into
+  `SandboxOptions.instance` and `SandboxVars` (`toLua`), and `SandboxOptions.save` gives back the game's file byte for
+  byte; the meta grid's alarm settings come from it (Alarm, AlarmDecay, and the power grid from GameTime's world age
+  against ElecShutModifier); `map_basements.bin` is merged into the grid (`Basements.beforeLoadMetaGrid` for a saved
+  world); `map_meta.bin` goes through `IsoMetaGrid.load`; `LoadPlayerForInfo` reads player 1's row of `players.db`
+  (`PlayerDB.loadLocalPlayerInfo`, or `map_p.bin` when present), and IsoChunkMap.worldXa/Ya/Za and IsoWorld.worldX/Y
+  equal the floored position and chunk the test reads from `players.db` itself. The load then goes on to
+  `CellLoader.LoadCellBinaryChunk`, not ported (as a new game does).
+  (Corrected: this note said the load stopped at `LoadPlayerForInfo` and that `map_sand.bin` and `map_meta.bin` were
+  not read; the sandbox defaults were a PLACEHOLDER until this change.)
+- UNKNOWN: on that save `IsoMetaGrid.load` names 4 rooms the grid does not have (`invalid room metaID #231`,
+  `#327911`, `#327914`, `#655594` in grid cell 25,33; before the basements were merged: 1321 rooms and buildings,
+  1028 of them on level -1, the basements). Whether the game logs the same 4 is not measured: the profile's
+  log is of the session that created the save, not of a Continue. A measurement needs the real game run on Continue.
+- NOT PORTED: `SandboxOptions.applySettings` (GameTime's start date, day length, start time), `updateFromLua` (no
+  `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
+  `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `map_zone.bin`, the metagrid
+  cells and `map_animals.bin` (`IsoMetaGrid.load(...)`/`loadCells`: readers exist, not wired), `BuildingRoomsEditor.load`
+  (`player_buildings.bin`), the Lua world events, tile definitions, the cell load, the world generator's Voronoi values
+  in `CreateStep1`.
+- UNKNOWN: the debug scenario (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false;
+  the poisonous-food strings of GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order
+  on one thread; the cells' id maps are not `compact()`ed after `IsoMetaGrid.load` (no observable effect here).
 - Seen on this PC (2026-12-07): the golden hashes of `msmain`, `msrender` and `tislogo` no longer match, while
   `sh tools/oracle.sh` reports original and port identical for all three (654, 1274, 2275 lines): the output of both
   sides changed on this machine. Cause UNKNOWN; the goldens were left as committed.

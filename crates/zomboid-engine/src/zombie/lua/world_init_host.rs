@@ -1,17 +1,23 @@
 //! The MenuSession as the host of `IsoWorld.init` (single player), for the loading thread's `iso_world_init`.
 //! Real: the save's files (`map_ver.bin` → `Core.gameMap`, the world version, `map_worldgen.bin` through
-//! `WorldGenParams.load`, `map_t.bin` through `GameTime.load`), the meta grid of the save's map (`IsoMetaGrid.CreateStep1`
-//! with every cell's lot header, `CreateStep2`), `PlayerDBHelper.isPlayerAlive`, translations, media paths, the clock.
+//! `WorldGenParams.load`, `map_sand.bin` through `SandboxOptions.load` into `SandboxOptions.instance` and Lua's
+//! `SandboxVars`, `map_t.bin` through `GameTime.load`, `map_meta.bin` through `IsoMetaGrid.load`), the meta grid of the
+//! save's map (`IsoMetaGrid.CreateStep1` with every cell's lot header, `CreateStep2` with the loaded sandbox settings),
+//! `PlayerDBHelper.isPlayerAlive`, `LoadPlayerForInfo` (`map_p.bin`, else the player's row of `players.db`) with
+//! IsoChunkMap's statics it writes, translations, media paths, the clock.
 //! Every other member `init` reaches does nothing, answers false / 0 / "" / null, and is reported once as
-//! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world) and
-//! `LoadPlayerForInfo`, so a save with a live player stops the load there, as a failed player read does in the original.
+//! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world).
+use std::collections::HashMap;
 use std::path::Path;
 
 use super::client_boot::MenuSession;
+use crate::java_nio::{read_string, ByteBuffer};
+use crate::zombie::characters::iso_player::{player_db, PlayerData};
+use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime};
 use crate::zombie::iso::iso_meta_grid::{AlarmSettings, IsoMetaGrid};
-use crate::zombie::iso::map_meta::MetaSide;
+use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
@@ -28,20 +34,16 @@ pub struct WorldLoad {
     pub world_gen: WorldGenParams,
     /// GameTime.instance and ClimateManager after `GameTime.load` (None: no `map_t.bin`)
     pub game_time: Option<(GameTime, ClimateManager)>,
+    /// What `IsoMetaGrid.load` read from `map_meta.bin` besides the grid's rooms and buildings (None: no file)
+    pub map_meta: Option<MapMeta>,
+    /// The player `LoadPlayerForInfo` read: `players.db`'s row (no data), or None
+    pub player: Option<PlayerData>,
+    /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
+    pub chunk_map: HashMap<String, i32>,
+    /// IsoChunkMap.SWorldX[0] / SWorldY[0] after `LoadPlayerForInfo`
+    pub s_world: Option<(i32, i32)>,
     /// The exceptions the original logs and goes on (`ExceptionLogger.logException`)
     pub logged: Vec<String>,
-}
-
-/// SandboxOptions' defaults the meta grid reads: `alarm` (`newEnumOption("Alarm", 6, 4)`), `alarmDecay`
-/// (`newEnumOption("AlarmDecay", 6, 2)`), and a power grid. PLACEHOLDER until `SandboxOptions.load` (`map_sand.bin`)
-/// is ported: a save's own sandbox settings are not read.
-fn default_alarm(game_mode: &str) -> AlarmSettings {
-    AlarmSettings {
-        last_stand: game_mode == "LastStand",
-        power_grid_exists: true,
-        alarm: 4,
-        alarm_decay: 2,
-    }
 }
 
 struct Session<'a> {
@@ -62,6 +64,184 @@ impl Session<'_> {
     }
     fn game_map(&self) -> String {
         self.s.lm.statics.state.game.borrow().game_map.clone()
+    }
+
+    /// SandboxOptions.instance (made on first use, as the Lua sees it).
+    fn sandbox(
+        &mut self,
+    ) -> Result<std::rc::Rc<super::exposed_methods::SandboxOptionsObject>, String> {
+        let lm = &mut self.s.lm;
+        super::exposed_methods::sandbox_options_instance(&lm.statics, &mut lm.thread)
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// zombie.SandboxOptions.load(): `map_sand.bin` into SandboxOptions.instance, then handleOldZombiesFile1,
+    /// applySettings and toLua; no file, or an exception (logged), resets it to the defaults and runs updateFromLua.
+    fn sandbox_load(&mut self) -> Result<(), String> {
+        let o = self.sandbox()?;
+        if let Some(data) = self.read_save_file("map_sand.bin") {
+            let r = o.0.borrow_mut().load(&data);
+            match r {
+                Ok(()) => {
+                    let log = std::mem::take(&mut o.0.borrow_mut().log);
+                    self.load.logged.extend(log);
+                    if Path::new(&GameLoadingHost::file_in_current_save(
+                        self.s,
+                        "zombies.ini",
+                    ))
+                    .exists()
+                    {
+                        self.s.not_ported("SandboxOptions.handleOldZombiesFile1");
+                    }
+                    // GameTime.instance's start date, day length and start time of day
+                    self.s.not_ported("SandboxOptions.applySettings");
+                    return self.sandbox_to_lua(&o);
+                }
+                Err(e) => self.load.logged.push(e),
+            }
+        }
+        o.0.borrow_mut().reset_to_default();
+        // reads SandboxVars back and sets GameTime.multiplierBias
+        self.s.not_ported("SandboxOptions.updateFromLua");
+        Ok(())
+    }
+
+    /// zombie.SandboxOptions.toLua: every option writes its value to the Lua global `SandboxVars`.
+    fn sandbox_to_lua(
+        &mut self,
+        o: &super::exposed_methods::SandboxOptionsObject,
+    ) -> Result<(), String> {
+        use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+        use crate::se::krka::kahlua::vm::object::Object;
+        let env = self.s.lm.statics.env().map_err(|e| format!("{e:?}"))?;
+        let vars = match KahluaTableImpl::rawget(&env, &Object::str("SandboxVars"))
+            .map_err(|e| format!("{e:?}"))?
+        {
+            Object::Table(t) => t,
+            _ => return Err("java.lang.NullPointerException: SandboxVars".into()),
+        };
+        let o = o.0.borrow();
+        (0..o.get_num_options())
+            .try_for_each(|i| o.to_table(i, &vars))
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// The meta grid's sandbox inputs from SandboxOptions.instance: `alarm`, `alarmDecay`, and `doesPowerGridExist()`
+    /// (`IsoWorld.getWorldAgeDays()`, GameTime's world age in days as a float, at most `elecShutModifier`).
+    fn alarm_settings(&mut self) -> Result<AlarmSettings, String> {
+        let o = self.sandbox()?;
+        let o = o.0.borrow();
+        let int = |name: &str| {
+            o.get_int(name)
+                .ok_or_else(|| format!("no sandbox option {name}"))
+        };
+        let gt = self.load.game_time.as_ref().map(|(g, _)| g);
+        let hours = gt.map_or_else(
+            || GameTime::default().get_world_age_hours(),
+            |g| g.get_world_age_hours(),
+        );
+        // GameTime.getWorldAgeDaysSinceBegin: hours / 24 + (timeSinceApo - 1) * 30
+        let days = (hours / 24.0 + f64::from((int("TimeSinceApo")? - 1) * 30)) as f32;
+        Ok(AlarmSettings {
+            last_stand: GameLoadingHost::game_mode(self.s) == "LastStand",
+            power_grid_exists: days <= int("ElecShutModifier")? as f32,
+            alarm: int("Alarm")?,
+            alarm_decay: int("AlarmDecay")?,
+        })
+    }
+
+    /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: the placements and basement buildings of
+    /// `map_basements.bin` merged into the meta grid (they are part of the ids `map_meta.bin` names). A new world
+    /// (no file: placements from the seed, then `writeSavefile`) is not ported here.
+    fn basements_before_load(&mut self) -> Result<(), String> {
+        let Some(saved) = self.read_save_file("map_basements.bin") else {
+            self.s
+                .not_ported("basements.Basements.beforeLoadMetaGrid (a new world)");
+            return Ok(());
+        };
+        let media = self.media();
+        let dirs = IsoMetaGrid::lot_directories(&media, &self.game_map());
+        let Some(g) = self.load.meta_grid.as_mut() else {
+            return Err("java.lang.NullPointerException: Basements before CreateStep1".into());
+        };
+        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save(
+            &media, g, &dirs, &saved,
+        )?;
+        self.load.logged.extend(b.log);
+        Ok(())
+    }
+
+    /// zombie.iso.IsoMetaGrid.load(): `map_meta.bin` into the meta grid; no file is nothing, an exception is logged.
+    /// The `compact()` of the cells' id maps has no counterpart here.
+    fn meta_grid_load(&mut self) -> Result<(), String> {
+        let Some(data) = self.read_save_file("map_meta.bin") else {
+            return Ok(());
+        };
+        let Some(g) = self.load.meta_grid.as_mut() else {
+            return Err(
+                "java.lang.NullPointerException: IsoMetaGrid.load before CreateStep1".into(),
+            );
+        };
+        match g.load(
+            &mut ByteBuffer::wrap_slice_buffer(&data),
+            MetaSide::SinglePlayer,
+        ) {
+            Ok(m) => {
+                self.load.logged.extend(m.log.iter().cloned());
+                self.load.map_meta = Some(m);
+            }
+            Err(e) => self.load.logged.push(e),
+        }
+        Ok(())
+    }
+
+    /// zombie.iso.IsoWorld.LoadPlayerForInfo (single player): `map_p.bin` when it exists ("PLYR" and the server
+    /// player id optional, the id string, then worldX, worldY and IsoChunkMap.worldXa/Ya/Za); otherwise
+    /// PlayerDB.importPlayersFromVehiclesDB and `loadLocalPlayerInfo(1)`. `IsoWorld.saveoffsetx/y` are 0.
+    fn load_player_for_info(&mut self) -> Result<bool, String> {
+        if let Some(data) = self.read_save_file("map_p.bin") {
+            let mut b = ByteBuffer::wrap_slice_buffer(&data);
+            if b.get_bytes(4)? == b"PLYR" {
+                b.get_int()?;
+            } else {
+                b.set_position(0)?;
+            }
+            read_string(&mut b)?;
+            let world = (b.get_int()?, b.get_int()?);
+            for name in ["worldXa", "worldYa", "worldZa"] {
+                let v = b.get_int()?;
+                self.load.chunk_map.insert(name.into(), v);
+            }
+            self.load.s_world = Some(world);
+            return Ok(true);
+        }
+        let dir = GameLoadingHost::current_save_dir(self.s);
+        // VehiclesDB2.importPlayersFromOldDB: only a vehicles.db of the old format has a `localPlayers` table
+        let vehicles = Path::new(&dir).join("vehicles.db");
+        if vehicles.exists() && player_db::load_local_players(&vehicles).is_ok() {
+            self.s
+                .not_ported("savefile.PlayerDB.importPlayersFromVehiclesDB");
+        }
+        self.load_local_player_info(&Path::new(&dir).join("players.db"), 1)
+    }
+
+    /// zombie.savefile.PlayerDB.loadLocalPlayerInfo: the row without its data; worldXa/Ya/Za are the floored
+    /// position, SWorldX/Y[0] its chunk (8 squares). A failed read is logged and gives false.
+    fn load_local_player_info(&mut self, db: &Path, sql_id: i32) -> Result<bool, String> {
+        let p = match player_db::load_everything_except_bytes(db, sql_id) {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(false),
+            Err(e) => {
+                self.load.logged.push(e);
+                return Ok(false);
+            }
+        };
+        for (name, v) in [("worldXa", p.x), ("worldYa", p.y), ("worldZa", p.z)] {
+            self.load.chunk_map.insert(name.into(), fastfloor(v));
+        }
+        self.load.s_world = Some((fastfloor(p.x / 8.0), fastfloor(p.y / 8.0)));
+        self.load.player = Some(p);
+        Ok(true)
     }
 
     /// IsoMetaGrid.CreateStep1: the map folders of `Core.gameMap`, then (the loader threads) every cell's lot header.
@@ -92,7 +272,7 @@ impl Session<'_> {
                 "java.lang.NullPointerException: IsoMetaGrid.CreateStep2 before CreateStep1".into(),
             );
         };
-        let alarm = default_alarm(&GameLoadingHost::game_mode(self.s));
+        let alarm = self.alarm_settings()?;
         let rand = std::cell::RefCell::new(&mut *self.s);
         g.create_step2(
             &alarm,
@@ -141,6 +321,9 @@ impl WorldInitHost for Session<'_> {
         match label {
             "iso.IsoMetaGrid.CreateStep1" => return self.create_step1(),
             "iso.IsoMetaGrid.CreateStep2" => return self.create_step2(),
+            "SandboxOptions.load" => return self.sandbox_load(),
+            "iso.IsoMetaGrid.load" => return self.meta_grid_load(),
+            "basements.Basements.beforeLoadMetaGrid" => return self.basements_before_load(),
             "GameTime.load" => {
                 self.game_time_load();
                 return Ok(());
@@ -152,6 +335,15 @@ impl WorldInitHost for Session<'_> {
                 return Ok(());
             }
             _ => {}
+        }
+        if let Some((name, v)) = label
+            .strip_prefix("iso.IsoChunkMap.")
+            .and_then(|l| l.split_once('='))
+        {
+            if let Ok(v) = v.parse() {
+                self.load.chunk_map.insert(name.to_string(), v);
+                return Ok(());
+            }
         }
         // writes, constructors and the rest: not ported (statics the port keeps elsewhere are not written back)
         let member = if label.starts_with("new ") {
@@ -174,6 +366,7 @@ impl WorldInitHost for Session<'_> {
             }
             // reads the original answers false for here (single player, no Lua debug scenario, an idle streamer)
             "iso.WorldStreamer.isBusy" | "iso.IsoCell.initWeatherFx" => false,
+            "iso.IsoWorld.LoadPlayerForInfo" => self.load_player_for_info()?,
             m => {
                 self.s.not_ported(m);
                 false
@@ -181,8 +374,17 @@ impl WorldInitHost for Session<'_> {
         })
     }
     fn int(&mut self, label: &str) -> Result<i32, String> {
-        self.s.not_ported(base(label));
-        Ok(0)
+        if let Some(name) = label.strip_prefix("iso.IsoChunkMap.") {
+            return Ok(self.load.chunk_map.get(name).copied().unwrap_or(0));
+        }
+        match base(label) {
+            // IsoPlayer.assumedPlayer: no player made yet, so 0
+            "characters.IsoPlayer.getPlayerIndex" => Ok(0),
+            m => {
+                self.s.not_ported(m);
+                Ok(0)
+            }
+        }
     }
     fn float(&mut self, label: &str) -> Result<f32, String> {
         self.s.not_ported(base(label));
@@ -253,6 +455,9 @@ impl WorldInitHost for Session<'_> {
         GameLoadingHost::current_time_millis(self.s)
     }
     fn sleep(&mut self, _millis: i64) {}
+    fn loaded_player_chunk(&mut self) -> Option<(i32, i32)> {
+        self.load.s_world
+    }
 }
 
 /// GameLoadingState's `IsoWorld.instance.init()` on the session.

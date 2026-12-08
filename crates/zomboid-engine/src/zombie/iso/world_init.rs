@@ -44,6 +44,11 @@ pub trait WorldInitHost {
     fn file_exists(&mut self, path: &str) -> bool;
     fn current_time_millis(&mut self) -> i64;
     fn sleep(&mut self, millis: i64);
+    /// `IsoChunkMap.SWorldX[0]` / `SWorldY[0]` as the last `LoadPlayerForInfo` wrote them (the probe's statics are
+    /// untouched: `None`, the arrays keep what they held). Not a call: nothing is logged.
+    fn loaded_player_chunk(&mut self) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 /// The fields and statics of IsoWorld that `init` writes (explicit values instead of the singleton).
@@ -645,6 +650,10 @@ impl IsoWorldInit {
             load_character = true;
             if !h.flag("iso.IsoWorld.LoadPlayerForInfo")? {
                 return Ok(());
+            }
+            if let Some((x, y)) = h.loaded_player_chunk() {
+                self.s_world_x[0] = x;
+                self.s_world_y[0] = y;
             }
             let i = h.int("characters.IsoPlayer.getPlayerIndex")?;
             self.world_x = index(&self.s_world_x, i)?;

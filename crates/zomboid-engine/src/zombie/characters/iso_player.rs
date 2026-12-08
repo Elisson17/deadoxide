@@ -223,6 +223,48 @@ pub mod player_db {
         }
         Ok(out)
     }
+    /// zombie.savefile.PlayerDB.SQLPlayerStore.loadEverythingExceptBytes: the row `sqlId` of `localPlayers` without its
+    /// data (`SELECT worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?`); None when there is no such row.
+    /// Opened read-only.
+    pub fn load_everything_except_bytes(
+        db: &std::path::Path,
+        sql_id: i32,
+    ) -> Result<Option<PlayerData>, String> {
+        let conn = rusqlite::Connection::open_with_flags(
+            db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("{}: {e}", db.display()))?;
+        let mut st = conn
+            .prepare("SELECT worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?")
+            .map_err(|e| e.to_string())?;
+        let mut rows = st.query([sql_id]).map_err(|e| e.to_string())?;
+        let Some(r) = rows.next().map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        // ResultSet.getInt / getFloat / getBoolean: SQL NULL reads as 0
+        let f = |i: usize| -> Result<f32, String> {
+            Ok(r.get::<_, Option<f64>>(i).map_err(|e| e.to_string())?.unwrap_or(0.0) as f32)
+        };
+        Ok(Some(PlayerData {
+            sql_id,
+            world_version: r
+                .get::<_, Option<i32>>(0)
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0),
+            x: f(1)?,
+            y: f(2)?,
+            z: f(3)?,
+            is_dead: r
+                .get::<_, Option<i64>>(4)
+                .map_err(|e| e.to_string())?
+                .unwrap_or(0)
+                != 0,
+            name: r.get(5).map_err(|e| e.to_string())?,
+            data: Vec::new(),
+        }))
+    }
+
     /// PlayerDB.SQLPlayerStore.update, scoped to a privately staged database.
     /// Compare the entire selected row before changing anything. The caller
     /// must own the copy; this is not an in-place save editing API.
