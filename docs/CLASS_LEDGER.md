@@ -1782,7 +1782,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.objects.IsoWheelieBin | 1 / 4 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoWindow | 10 / 78 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/cell_loader.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.objects.IsoWindowFrame | 2 / 27 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
-| zombie.iso.objects.IsoWorldInventoryObject | 4 / 60 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs |
+| zombie.iso.objects.IsoWorldInventoryObject | 4 / 60 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/iso_object.rs, crates/zomboid-scene/src/scene.rs |
 | zombie.iso.objects.IsoZombieGiblets | 2 / 5 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.IsoZombieHead | 2 / 5 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.objects.ObjectRenderEffects | 0 / 14 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
