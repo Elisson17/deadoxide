@@ -463,8 +463,17 @@ was already proven by the `ingame` oracle (every call redirected).
   frames from the scene's 30th, `--menu` passes `--capture-frames` and `--hold-keys` on to the scene) is the same: at rest
   identical frames, while the camera moves fine textures (leaves, grass, siding) shimmer inside the sprites, no sprite
   missing. The likely cause: the port draws at the camera's fractional position (`CamU.center`), where the original
-  truncates it, `PlayerCamera.getOffX`/`getOffY` returning `(int) (offX + rightClickX)`. NOT PORTED: that truncation in
-  the scene's draw (no pixel comparison with the game made).
+  truncates it, `PlayerCamera.getOffX`/`getOffY` returning `(int) (offX + rightClickX)`.
+  PORTED 2026-12-09 (`Camera::player_camera` in `zomboid-client/src/main.rs`): the world and the characters are drawn
+  at the camera's top-left offset truncated toward zero to whole world pixels (`rightClickX/Y`, panning, still 0), and
+  a right click picks through the same offset (`XToIso`). Measured with the same capture as above (save
+  `2026-11-28_18-31-51`, player 8036.5215 11561.731, `--hold-keys S`, frames 30-179, zoom 0.5 display px per world px)
+  and the best whole-pixel shift between consecutive frames (scratch script, edges and player masked): before, 64 of
+  149 pairs were identical after a shift (the frames before the walk); after, 89 of 149, and the pairs within one world
+  pixel are now byte-identical while walking. The other 60 pairs are a camera step of one world pixel, which at zoom 0.5
+  is half a display pixel: the 2:1 downscale changes phase and fine textures still differ (mean 7.5-12 per pixel).
+  UNKNOWN whether the game shows the same at its 200% zoom (it scales its offscreen buffer too; no capture from the game
+  made).
 - The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)

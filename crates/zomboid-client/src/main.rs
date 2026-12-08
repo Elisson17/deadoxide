@@ -75,6 +75,20 @@ struct Camera {
 }
 
 impl Camera {
+    /// zombie.iso.PlayerCamera.getOffX/getOffY: the world is drawn at the camera's top-left offset truncated to whole
+    /// world pixels (`(int)(offX + rightClickX)`, toward zero), so a camera that moves by fractions of a pixel moves
+    /// the picture by whole pixels only. `center` is the fractional camera centre; the offscreen buffer is
+    /// `size / zoom` world pixels wide (this renderer's `zoom` is display pixels per world pixel). `rightClickX/Y`
+    /// (panning) is not ported here: 0.
+    fn player_camera(mut self, size: (u32, u32)) -> Camera {
+        let half_w = size.0 as f32 * 0.5 / self.zoom;
+        let half_h = size.1 as f32 * 0.5 / self.zoom;
+        let off_x = (self.center[0] - half_w) as i32 as f32;
+        let off_y = (self.center[1] - half_h) as i32 as f32;
+        self.center = [off_x + half_w, off_y + half_h];
+        self
+    }
+
     fn light_vec4(self) -> [f32; 4] {
         [
             self.light_rgb[0] * self.ambient,
@@ -91,6 +105,25 @@ impl Camera {
 /// Keep existing zoom-in and continuous scrolling; diagnostic shots are free.
 fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
     (zoom * 1.1f32.powf(delta)).clamp(1.0 / 2.0, 4.0)
+}
+
+#[cfg(test)]
+mod player_camera_tests {
+    use super::Camera;
+
+    fn cam(center: [f32; 2], zoom: f32) -> Camera {
+        Camera { center, zoom, max_level: 0, ambient: 1.0, light_rgb: [1.0; 3], fog: 0.0 }
+    }
+
+    #[test]
+    fn offset_is_truncated_toward_zero_to_whole_world_pixels() {
+        // 1000x600 at zoom 1: off = (1500.75 - 500, 900.25 - 300) = (1000.75, 600.25) -> (1000, 600)
+        assert_eq!(cam([1500.75, 900.25], 1.0).player_camera((1000, 600)).center, [1500.0, 900.0]);
+        // negative offsets truncate toward zero, as Java's (int): -399.3 -> -399
+        assert_eq!(cam([100.7, 0.0], 1.0).player_camera((1000, 600)).center[0], 101.0);
+        // zoom 2 (display px per world px): the buffer is 500 world px wide, off = 1000.75 - 250 -> 750
+        assert_eq!(cam([1000.75, 0.0], 2.0).player_camera((1000, 600)).center[0], 1000.0);
+    }
 }
 
 #[cfg(test)]
@@ -525,6 +558,7 @@ impl Gfx {
     }
 
     fn draw(&self, view: &wgpu::TextureView, size: (u32, u32), cam: Camera, markers: &[Instance]) {
+        let cam = cam.player_camera(size);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.draw_tiles(&mut enc, view, size, cam, markers, 0..usize::MAX, true);
         self.queue.submit([enc.finish()]);
@@ -602,6 +636,7 @@ impl Gfx {
         scene:&Scene,markers:&[Instance],player:&DesktopPlayer,renderer:&mut CharacterRenderer,
         sample:Option<&visual_interpolation::VisualSample>,zombie_renderers:Option<&mut desktop_zombies::ZombieRenderers>)->Result<(),String>{
         if let Some(e)=&self.depth_error { return Err(e.clone()); }
+        let cam = cam.player_camera(size);
         let p = sample.map_or_else(||player.position(),|s|s.position);
         let z = p.z.floor() as i32;
         let max_z = self.min_level.saturating_add(cam.max_level as i32);
@@ -1809,9 +1844,11 @@ impl ApplicationHandler for App {
                         let moved=(l.cursor[0]-origin[0]).hypot(l.cursor[1]-origin[1]);
                         if pressed.elapsed().as_secs_f32()<0.25 && moved<=6.0 {
                             if let (Some(p),Some(ui))=(&self.real_player,&mut l.lua_inventory) {
+                                // PlayerCamera.XToIso adds the truncated getOffX/getOffY: the picture as drawn
+                                let drawn=self.cam.player_camera((l.config.width,l.config.height));
                                 let world_pixel=[
-                                    self.cam.center[0]+(l.cursor[0] as f32-l.config.width as f32*0.5)/self.cam.zoom,
-                                    self.cam.center[1]+(l.cursor[1] as f32-l.config.height as f32*0.5)/self.cam.zoom,
+                                    drawn.center[0]+(l.cursor[0] as f32-l.config.width as f32*0.5)/drawn.zoom,
+                                    drawn.center[1]+(l.cursor[1] as f32-l.config.height as f32*0.5)/drawn.zoom,
                                 ];
                                 match (p.pick_adjacent_window(&self.scene,world_pixel),p.pick_adjacent_floor_glass(&self.scene,world_pixel),p.pick_adjacent_door(&self.scene,world_pixel),p.pick_lock_target(&self.scene,world_pixel)) {
                                     (Some(target),None,None,None)=>if let Err(e)=ui.open_window_menu(p,&self.scene,target,l.cursor[0],l.cursor[1]){log::error!("window menu: {e}");},

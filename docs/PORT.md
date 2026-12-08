@@ -114,8 +114,9 @@ GameLoadingState with the world load stubbed (`--menu --loading`). (2026-12-08) 
 after the loading screen (`lua::ingame_host`) on the world IsoWorld.init loaded, and the client shows the world scene in
 the menu's window. The scene now takes about 13 s to make instead of 45 s (`ZomboidFileSystem.init` no longer stats each
 media entry two or three times). The reported flicker is the camera's fractional offset while it moves (the original
-truncates it in `PlayerCamera.getOffX`); `--capture-frames` and `--hold-keys` measure it. Next: that truncation in the
-scene's draw, the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
+truncates it in `PlayerCamera.getOffX`); `--capture-frames` and `--hold-keys` measure it. (2026-12-09) That truncation
+is ported in the scene's draw (`Camera::player_camera`); at zoom 0.5 a one-world-pixel step still changes the 2:1
+downscale's phase (UNKNOWN against the game). Next: the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
 session's UI over the world, an IsoPlayer for players[0].
 
 ## Mode / assumptions

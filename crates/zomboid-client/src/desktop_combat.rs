@@ -1380,9 +1380,9 @@ mod live_tests {
             println!("OUTFIT {id}: {} garments={} meshes={} omitted={:?}",o.name,items.len(),visual.equipment.len(),visual.omitted);
         }
         let center=zomboid_scene::scene::iso(8282.5,11670.5,0);
-        let cam=crate::Camera{center:[center[0],center[1]-48.0],zoom:1.6,max_level:(0-scene.min_level) as usize,ambient:1.0};
+        let cam=crate::Camera{center:[center[0],center[1]-48.0],zoom:1.6,max_level:(0-scene.min_level) as usize,ambient:1.0,light_rgb:[1.0;3],fog:0.0};
         let output=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/live-zombie-outfits.png");
-        crate::screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,crate::hud_bridge::HudOptions::default(),None,Vec::new(),&output.to_string_lossy(),true).map_err(|e|format!("outfit screenshot: {e:#}"))
+        crate::screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,crate::hud_bridge::HudOptions::default(),None,None,Vec::new(),&output.to_string_lossy(),true).map_err(|e|format!("outfit screenshot: {e:#}"))
     }
 
     #[test]
