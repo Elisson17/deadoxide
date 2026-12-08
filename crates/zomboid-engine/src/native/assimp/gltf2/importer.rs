@@ -4,7 +4,12 @@
 //! of a primitive are renumbered by first use in its index buffer (`ImportMeshes` builds a per-primitive remapping table
 //! that `ExtractData` and the skin weights use), and the faces that point outside the vertex range are dropped.
 use super::asset::{self as g, num_components, Asset, Interpolation, Path, Primitive, R};
+// the STL of the platform's native library: libc++ for the Linux `libjassimp64.so`, MSVC's (linked statically) for
+// the Windows `jassimp64.dll`
+#[cfg(not(windows))]
 use super::libcxx_map::UintMap;
+#[cfg(windows)]
+use crate::native::assimp::msvc_map::UintMap;
 use crate::native::assimp::scene::{
     Animation, Bone, Mat3, Mat4, Material, MaterialProperty, Mesh, Node, NodeAnim, Quat, QuatKey,
     Scene, Vec3, VectorKey, VertexWeight, PRIMITIVE_LINE, PRIMITIVE_POINT, PRIMITIVE_TRIANGLE,
@@ -744,7 +749,8 @@ struct Samplers {
     weights: Option<usize>,
 }
 
-/// `GatherSamplers(glTF2::Animation&)`: the samplers by animated node, in the order of libc++'s `unordered_map`.
+/// `GatherSamplers(glTF2::Animation&)`: the samplers by animated node, in the order of the native library's
+/// `unordered_map` (libc++ on Linux, MSVC on Windows).
 fn gather_samplers(asset: &Asset, anim: &g::Animation) -> UintMap<Samplers> {
     let mut map: UintMap<Samplers> = UintMap::default();
     for ch in &anim.channels {
@@ -900,7 +906,7 @@ fn import_animations(asset: &Asset) -> R<Vec<Animation>> {
                 channels.push(create_node_anim(
                     asset,
                     anim,
-                    &asset.nodes[node as usize],
+                    &asset.nodes[*node as usize],
                     s,
                 )?);
             }
