@@ -281,8 +281,9 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
   `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
   (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
-  (`player_buildings.bin`), the Lua world events, tile definitions, the chunks' data in the cell load (see below), the
-  world generator's Voronoi values in `CreateStep1`.
+  (`player_buildings.bin`), the Lua world events, the parts of a chunk's data listed under "The first cell of a load"
+  below, the world generator's Voronoi values in `CreateStep1`. (Corrected 2026-12-08: this note listed the tile
+  definitions and all of the chunks' data as not ported.)
 - UNKNOWN: the debug scenario (`KahluaTable.rawget`) and `initWeatherFx` are answered false (`WorldStreamer.isBusy`
   runs the ported streamer since 2026-12-08);
   the poisonous-food strings of GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order
@@ -322,11 +323,18 @@ the pick from the end) and `DoChunkAlways` (`world_streamer.rs`). The calls out 
   original's load order would differ (the comparator gives every chunk the same score while `IsoPlayer.players` is
   empty, so the order is the reverse of the queue's order at the time of the pick). The final slots do not depend on
   the order; anything a chunk load draws from `Rand` would.
-- NOT PORTED: the chunks' data (`IsoChunk.LoadChunk`: `LoadFromDisk` / `LoadBrandNew`; the session reports it and
-  leaves the squares empty; the readers themselves are ported and proven by `chunksave` and `chunkobjects`, but they
-  need the tile definitions, item scripts and world dictionary, which the session does not hand them yet), `VehiclesDB2.loadChunk`,
-  `loadInWorldStreamerThread` in the load, `setCache`, `updateBuildings`, `calculateZExtentsForChunkMap`, the
-  `OnPostMapLoad` Lua event, `ConnectMultitileObjects` over a non-empty object list (the new cell has none),
+- Ported since (2026-12-08, the sections "Chunk data on Continue", "Continue chunk data oracle" and "Item creation Rand
+  draws" at the end): the chunks' data (`IsoChunk.LoadChunk` -> `LoadOrCreate`: `LoadFromDiskOrBuffer` / `LoadBrandNew`
+  through `CellLoader`), `loadInWorldStreamerThread`, `setCache`, `updateBuildings` (both no-ops in 42.21.0),
+  `calculateZExtentsForChunkMap` and `VehiclesDB2.loadChunk`'s query and rows; the session hands the host the tile
+  definitions, item scripts, `WorldDictionary.bin` and its `Rand`. Proven by `chunkload` (the original `LoadChunk` +
+  `loadInWorldStreamerThread` over the 361 chunks of `cellload`: identical), `chunksave`, `itemcreate`, `zextents`,
+  `vehload`. (Corrected: this bullet listed all of them as NOT PORTED.)
+- NOT PORTED: in a chunk load, `WorldGenChunk.generateChunks` and `ZoneGenerator.genForaging` for brand-new chunks
+  (so `chunkload-edge`, 117 brand-new chunks, differs from its first line: trees and blending flags),
+  `NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam`, the `BaseVehicle` made from a vehicle row
+  (`vehicleLoaded` from `new BaseVehicle` on: the session reports it), the Lua `OnCreate` and `ItemConfigurator`;
+  outside it, the `OnPostMapLoad` Lua event, `doLoadGridsquare`, `ConnectMultitileObjects` over a non-empty object list (the new cell has none),
   `WorldReuserThread`, `IsoChunk.resetForStore` (a job whose chunk lost its maps: an error), a client's
   `LoadChunkForLater`, `processAllLoadGridSquare` (the per-frame path; the load takes the chunks with
   `setChunkDirect` itself). `CalcChunkWidth`'s `World.ChunkMap.*` debug options are taken as false (debug-only).
@@ -1894,10 +1902,10 @@ to `IsoChunkMap.chunkStore` after `resetForStore`), `Basements.chunkOverlaps`, `
 runs it on every chunk job (`ChunkLoadHost::load_chunk_in`, which also hands over IsoChunkMap's statics) and
 `IsoChunk.loadInWorldStreamerThread`, with tables loaded once per Continue (tile definitions over the session's
 ScriptManager, the save's `WorldDictionary.bin` / `recorded_media.bin`), the meta grid of the load and the session's `Rand`.
-Measured: `cargo test --release -p zomboid-engine --test menu_session` (the save 2026-11-28_18-31-51: 167 of the 169
-chunks of the 13x13 window hold every square and the object sprite names, in order, that an independent read of their
-`map/<wx>/<wy>.bin` gives; the other two, 1003,1443 and 1004,1443, hold an `IsoCompost` (class id 23) the chunk reader does
-not load: they are listed in `WorldLoad::chunk_gaps`, not in the original's log, and made brand new from the map).
+Measured: `cargo test --release -p zomboid-engine --test menu_session` (the save 2026-11-28_18-31-51: all 169 chunks of
+the 13x13 window hold every square and the object sprite names, in order, that an independent read of their
+`map/<wx>/<wy>.bin` gives, no chunk gap; the vehicle rows the session reads equal an independent `vehicles.db` query of
+the window). (Corrected: this said 167 of 169, the two others holding an `IsoCompost` the reader did not load; it does now.)
 UNKNOWN: the real game's `Rand` state when the first chunk loads (draws of room/building creation and brand-new tints are
 made in the original order, from the session's RandStandard); no oracle diff of the whole Continue's chunks.
 NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGenerator.genForaging` (`doForaging`),
@@ -1916,16 +1924,13 @@ before the server boots), the window's `map/*.bin` copied into the scratch save,
 `GameServer.server = false` around each call, the probe run before the game's own `OnServerStarted` Lua handlers.
 Output: the `chunksave` dump per chunk plus one `M` line per square (property flags and properties, hasTypes,
 collide/path/vision matrices). Rust (`pz-dump chunkload`, `src/bin/pz-dump-chunkload.rs`): the ported order
-(`load_cell_binary_chunk_cell` + `WorldStreamer::thread_loop`) with a `ChunkLoadHost` whose per-chunk load is the stand-in
-`load_chunk` marked `INTEGRATION: replace with iso_chunk_load::load_chunk` (disk: `IsoChunk::load_from_disk_or_buffer`;
-brand new: the 2x2 `CellLoader` block only).
+(`load_cell_binary_chunk_cell` + `WorldStreamer::thread_loop`) with a `ChunkLoadHost` whose per-chunk load is
+`iso_chunk_load::load_chunk` (the same function the Continue session runs), then `loadInWorldStreamerThread`.
 
-Result (2026-12-08, Windows, save `2026-11-28_18-31-51`): 361 chunks, Java 164,981 lines, Rust 164,339; FAIL with exactly
-three differences, everything else byte-identical:
-- `Key.setKeyId(-1)` draws `Rand.Next(10000000)` on load (Base.CombinationPadlock 128196194: 7662126); the port's item load
-  has no `Rand` (`KeySave.key_id: None`, printed -1). NOT PORTED.
-- chunks 1004,1443 and 1003,1443 hold an `IsoCompost` (object class id 23): `loading saved objects of class id 23 is not
-  ported`. The same two gaps make `chunksave` fail on this save (pre-existing; checked with the unrefactored probe).
+Result (2026-12-08, Windows, save `2026-11-28_18-31-51`, after the integration of feat/cell-load): `OK chunkload: 164985
+lines identical` (361 chunks). (Corrected: a first run, with a stand-in for `load_chunk`, failed on three lines: the
+`Key.setKeyId(-1)` draw and two `IsoCompost` chunks; both are ported now, see "Item creation Rand draws" and the
+`IsoCompost` reader in `chunk_save.rs`, class id 23.)
 Fixed on the way: `IsoChunk.assignRoom` (ensureNotNull squares) now follows `IsoGridSquare.setRoomID` (links the room via
 `getRoomByID`, which may draw `Rand`, and unsets `exterior`); `load_in_world_streamer_thread` takes `&mut IsoMetaGrid` and a
 `Rand` closure. `pathfind`, `erosion`, `zombieai`, `cellload`, `cellload-edge` still OK after it.
@@ -1939,8 +1944,8 @@ SP mode; none in this window) and `IsoGridSquare.load` (`setIsSeen` only when ne
 therefore runs first. Still UNKNOWN: the real game's `Rand` state at that point; `lockedHouses` (the server preset's 6 is
 used; SP takes the save's sandbox); the world seed (worldgen of brand-new chunks uses the server's `DeadOxideOracle`).
 
-`chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line as expected while the INTEGRATION
-stand-in has no `LoadBrandNew` beyond `CellLoader`: the original's `WorldGenChunk.generateChunks` sets
+`chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line, as expected while
+`WorldGenChunk.generateChunks` is not ported: the original's `WorldGenChunk.generateChunks` sets
 `blendingDoneFull`/`attachmentsState` and plants trees (275 objects in Java, 0 in the port).
 
 ## Item creation Rand draws in chunk loads (itemrand slice, 2026-12-08)
