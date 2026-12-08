@@ -34,7 +34,10 @@ struct Fragment { @location(0) color:vec4<f32>,@builtin(frag_depth) depth:f32 };
     // edge of a sprite when the nearest depth texel is clear.
     if c.a<=0.0 && d>=1.0{discard;}
     var o:Fragment;
-    o.color=vec4<f32>(c.rgb*cam.light.x,c.a);
+    let lit=c.rgb*cam.light.rgb;
+    let lum=max(max(cam.light.r,cam.light.g),cam.light.b);
+    let fog_col=vec3<f32>(0.68,0.72,0.76)*lum;
+    o.color=vec4<f32>(mix(lit,fog_col,clamp(cam.light.a*0.35,0.0,0.45)),c.a);
     o.depth=clamp(i.depth_start+d,0.0,1.0);
     return o;
 }

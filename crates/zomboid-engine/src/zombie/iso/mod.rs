@@ -3,6 +3,7 @@ pub mod bent_fences;
 pub mod broken_fences;
 pub mod building_def;
 pub mod building_id;
+pub mod catalog;
 pub mod cell_loader;
 pub mod chunk_save;
 pub mod chunk_save_writer;

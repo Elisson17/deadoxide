@@ -212,6 +212,7 @@ pub struct WorldInventorySave {
     pub offset_x: f32,
     pub offset_y: f32,
     pub item: Option<InventoryItem>,
+    pub raw_item: Vec<u8>,
     pub drop_time: f64,
     pub ignore_remove_sandbox: bool,
     pub extended_placement: bool,
@@ -1003,11 +1004,18 @@ impl IsoObject {
         let offset_x = b.get_float()?;
         let offset_y = b.get_float()?;
         self.sprite = Some(ctx.sprites.create_sprite(None));
+        let item_start = b.position();
         let item = InventoryItem::load_item(
             b,
             world_version,
             &RandItems::new(ctx.items, &mut *ctx.rand),
         )?;
+        let item_end = b.position();
+        let raw_item = if item.is_some() && item_end > item_start {
+            b.array()[item_start..item_end].to_vec()
+        } else {
+            Vec::new()
+        };
         let mut w = WorldInventorySave {
             xoff,
             yoff,
@@ -1015,6 +1023,7 @@ impl IsoObject {
             offset_x,
             offset_y,
             item,
+            raw_item,
             drop_time: 0.0,
             ignore_remove_sandbox: false,
             extended_placement: false,

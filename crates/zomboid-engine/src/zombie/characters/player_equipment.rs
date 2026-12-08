@@ -430,6 +430,15 @@ impl PlayerEquipment {
         super::player_inventory::transfer_item_with_equipment(world, root, src, dest, item, traits, Some(self))
     }
 
+    /// Session-only transfer permitting `"floor"` (`Ground`) as source or destination.
+    pub fn transfer_item_with_floor(&self, world: &mut World<'_>, root: ContainerId, src: ContainerId,
+        dest: ContainerId, item: ItemId, traits: &CharacterTraits) -> Result<TransferOutcome, String> {
+        if self.is_equipped(item) && src != dest {
+            return Err("equipped item must be unequipped before transfer".into());
+        }
+        super::player_inventory::transfer_item_with_equipment_and_floor(world, root, src, dest, item, traits, Some(self))
+    }
+
     /// IsoGameCharacter.updateSpeedModifiers / updateDiscomfortModifiers,
     /// ordinary Clothing only. The separate calcRunSpeedModByClothing
     /// method is not used by updateSpeedModifiers in this version.

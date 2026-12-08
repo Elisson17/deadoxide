@@ -23,6 +23,8 @@ use crate::se::krka::kahlua::{
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InventorySnapshot {
     pub player: usize,
+    /// Optional live `"floor"` (`Ground`) container handle for read-only sessions.
+    pub floor: Option<usize>,
     pub containers: Vec<InventoryContainer>,
     /// Resident containers may outlive their current interaction range.
     /// Only these external handles are exposed by the current square.
@@ -1312,9 +1314,14 @@ impl InventoryUi {
         let pages = self.pages().ok_or_else(|| unsupported("select before boot"))?;
         let (container,on_character) = {
             let state = self.state.borrow();
-            state.container(handle)?;
-            if !state.snapshot()?.accessible.contains(&handle) { return Err(unsupported("inaccessible loot container")); }
-            (state.proxy(Kind::Container(handle))?,state.outermost_container(handle)?==state.snapshot()?.player)
+            let snap = state.snapshot()?;
+            if snap.floor == Some(handle) || handle == FLOOR {
+                (state.proxy(Kind::Container(FLOOR))?, false)
+            } else {
+                state.container(handle)?;
+                if !snap.accessible.contains(&handle) { return Err(unsupported("inaccessible loot container")); }
+                (state.proxy(Kind::Container(handle))?,state.outermost_container(handle)?==snap.player)
+            }
         };
         invoke(&mut manager.thread, &pages[usize::from(!on_character)], "selectButtonForContainer", &[container])?;
         Ok(())
@@ -1438,7 +1445,18 @@ impl InventoryUi {
         let (Some(Kind::Container(source)), Some(Kind::Container(destination))) = (proxy_kind(&source), proxy_kind(&dest)) else {
             return Err(unsupported("selection container"));
         };
-        if source == FLOOR || destination == FLOOR || source == destination {
+        let floor_id = self.state.borrow().snapshot()?.floor;
+        let source = if source == FLOOR {
+            floor_id.ok_or_else(|| unsupported("ground or same-container transfer"))?
+        } else {
+            source
+        };
+        let destination = if destination == FLOOR {
+            floor_id.ok_or_else(|| unsupported("ground or same-container transfer"))?
+        } else {
+            destination
+        };
+        if source == destination {
             return Err(unsupported("ground or same-container transfer"));
         }
         let selected = manager.thread.tableget(&pane, &Object::str("selected"))?;
@@ -1667,7 +1685,11 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                     let name = registry_id(&cf.get(1))?;
                     Object::Boolean(i.tags.iter().any(|tag| tag == &name || tag.strip_prefix("base:") == Some(name.as_str())))
                 }
-                "getContainer" => s.proxy(Kind::Container(s.owner(id)?))?,
+                "getContainer" => {
+                    let o = s.owner(id)?;
+                    let cid = if snapshot.floor == Some(o) { FLOOR } else { o };
+                    s.proxy(Kind::Container(cid))?
+                }
                 "getTex" | "getTexture" | "getIcon" => {
                     let icon = i.icon.clone();
                     drop(s);
@@ -1714,7 +1736,11 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
         }
         Kind::Container(id) => {
             let floor = id == FLOOR;
-            let c = if floor { None } else { Some(s.container(id)?) };
+            let resolved_id = if floor { snapshot.floor } else { Some(id) };
+            let c = match resolved_id {
+                Some(cid) => Some(s.container(cid)?),
+                None => None,
+            };
             let items = c.map_or(&[][..], |c| c.items.as_slice());
             match method {
                 "getItems" => list(items.iter().map(|id| s.proxy(Kind::Item(*id))).collect::<R<_>>()?),
@@ -1734,9 +1760,9 @@ fn dispatch(state: &Rc<RefCell<State>>, statics: &Rc<super::exposer::JavaStatics
                 "getEffectiveCapacity" => number(c.map_or(50, |c| c.effective_capacity)),
                 "getMaxWeight" => number(if id == snapshot.player { snapshot.max_weight } else { c.map_or(50, |c| c.capacity) }),
                 "getParent" => if floor || s.containing_item(id)?.is_some() { Object::Nil } else if id == snapshot.player { s.proxy(Kind::Player)? } else { s.proxy(Kind::Parent(id))? },
-                "getContainingItem" => hand(s.containing_item(id)?)?,
+                "getContainingItem" => if floor { Object::Nil } else { hand(s.containing_item(id)?)? },
                 "getCustomName" | "getOpenSound" | "getCloseSound" | "getVehiclePart" => Object::Nil,
-                "getOutermostContainer" => s.proxy(Kind::Container(s.outermost_container(id)?))?,
+                "getOutermostContainer" => s.proxy(Kind::Container(if floor { FLOOR } else { s.outermost_container(id)? }))?,
                 "isInside" => {
                     let target=proxy_kind(&cf.get(1));let mut c=id;let mut found=false;let mut seen=HashSet::new();
                     while let Some(i)=s.containing_item(c)? {

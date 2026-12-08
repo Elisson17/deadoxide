@@ -58,7 +58,10 @@ fn fs_main(i: VOut) -> Fragment {
         depth = (i.bounds.y - i.bounds.x) * d + i.bounds.x;
     }
     var o: Fragment;
-    o.color = vec4<f32>(c.rgb * cam.light.x, c.a);
+    let lit = c.rgb * cam.light.rgb;
+    let lum = max(max(cam.light.r, cam.light.g), cam.light.b);
+    let fog_col = vec3<f32>(0.68, 0.72, 0.76) * lum;
+    o.color = vec4<f32>(mix(lit, fog_col, clamp(cam.light.a * 0.35, 0.0, 0.45)), c.a);
     o.depth = clamp(depth, 0.0, 1.0);
     return o;
 }

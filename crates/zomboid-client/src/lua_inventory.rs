@@ -73,6 +73,10 @@ impl LuaInventory {
         Ok(Self { manager, ui, viewport, square, food_eaten, max_weight, carried_weight, window_menu:None, code_dialog:None, keys:None })
     }
 
+    pub fn select_container(&mut self, handle: usize) -> Result<(), String> {
+        self.ui.select_container(&mut self.manager, handle).map_err(lua_error)
+    }
+
     pub fn refresh(&mut self, snapshot: InventorySnapshot) -> Result<(), String> {
         let square = snapshot.square;
         self.food_eaten = snapshot.context.food_eaten;

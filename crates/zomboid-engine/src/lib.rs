@@ -4,6 +4,7 @@
 //! Singletons of the original (`IsoSpriteManager.instance`, `TilePropertyAliasMap.instance`) are explicit values here.
 #![forbid(unsafe_code)]
 pub mod fmod;
+pub mod generation;
 pub mod java;
 pub mod java_calendar;
 pub mod java_chars;
