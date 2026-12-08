@@ -1486,6 +1486,15 @@ impl ApplicationHandler for App {
                                     hud.on_map_toggle(pos, hud.state.show_minimap);
                                     return;
                                 }
+                                if k == KeyCode::F5 {
+                                    hud.state.toast_message = Some("Game Saved".into());
+                                    let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
+                                        let m = &p.controller.player.base.moving;
+                                        (m.x, m.y, m.z.floor() as i32)
+                                    });
+                                    hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
+                                    return;
+                                }
                                 let inv_open = self.real_player.as_ref().is_some_and(|p| p.inventory_ui.open);
                                 if k == KeyCode::Escape && !inv_open {
                                     hud.state.show_main_menu = !hud.state.show_main_menu;
@@ -2883,6 +2892,9 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             show_options: a.iter().any(|s| s == "--ui-options"),
             show_title_screen: a.iter().any(|s| s == "--ui-title"),
             show_load_screen: a.iter().any(|s| s == "--ui-load"),
+            show_newgame_screen: a.iter().any(|s| s == "--ui-newgame"),
+            show_sandbox_screen: a.iter().any(|s| s == "--ui-sandbox"),
+            show_char_creation: a.iter().any(|s| s == "--ui-charcreate"),
             show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
             show_crafting: a.iter().any(|s| s == "--ui-craft"),
             show_minimap: a.iter().any(|s| s == "--ui-map"),
@@ -4179,6 +4191,9 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
         show_options: a.iter().any(|s| s == "--ui-options"),
         show_title_screen: a.iter().any(|s| s == "--ui-title"),
         show_load_screen: a.iter().any(|s| s == "--ui-load"),
+        show_newgame_screen: a.iter().any(|s| s == "--ui-newgame"),
+        show_sandbox_screen: a.iter().any(|s| s == "--ui-sandbox"),
+        show_char_creation: a.iter().any(|s| s == "--ui-charcreate"),
         show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
         show_crafting: a.iter().any(|s| s == "--ui-craft"),
         show_minimap: a.iter().any(|s| s == "--ui-map"),
