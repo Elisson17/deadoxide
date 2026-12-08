@@ -7647,6 +7647,22 @@ mod save_dump {
             }
             (
                 _,
+                ClassSave::Compost {
+                    compost,
+                    last_updated,
+                    health,
+                    max_health,
+                },
+            ) => {
+                let _ = write!(
+                    x,
+                    "\t{}\t{}\t{health}\t{max_health}",
+                    fh(*compost),
+                    fh(*last_updated)
+                );
+            }
+            (
+                _,
                 ClassSave::WasherDryer {
                     dryer,
                     washer_activated,

@@ -132,6 +132,11 @@ pub trait ItemFactory {
     fn is_obsolete(&self, full_type: &str) -> bool;
     /// `ZomboidRadio.getInstance().getRecordedMedia().getMediaDataFromIndex(index)`: the media id, `None` for null.
     fn media_data_from_index(&self, index: i16) -> Option<String>;
+    /// `Rand.Next(max)` for a load that draws (Key.setKeyId(-1)); `None` where the caller has no Rand to give (the
+    /// draw is not modelled there and the id stays -1).
+    fn rand_next(&self, _max: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// Errors of features this port does not read yet: unlike the original's exceptions (which make the item null) they
@@ -369,7 +374,11 @@ impl InventoryItem {
         self.kind = match self.item_type {
             ItemType::Normal | ItemType::Drainable | ItemType::WeaponPart => ItemKind::Plain,
             ItemType::Key => {
-                let k = KeySave::load(b)?;
+                let mut k = KeySave::load(b)?;
+                // zombie.inventory.types.Key.setKeyId: -1 draws Rand.Next(10000000)
+                if k.key_id.is_none() {
+                    k.key_id = factory.rand_next(10_000_000);
+                }
                 self.key_id = k.key_id.unwrap_or(-1);
                 ItemKind::Key(k)
             }

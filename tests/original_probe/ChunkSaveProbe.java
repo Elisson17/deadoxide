@@ -304,6 +304,8 @@ public class ChunkSaveProbe {
                 x.append('\t').append(b(g(l, "activated"))).append('\t').append(fh(g(l, "lastUpdate")));
             }
             case "IsoClothingDryer" -> x.append('\t').append(b(g(g(o, "logic"), "activated")));
+            case "IsoCompost" -> x.append('\t').append(fh(g(o, "compost"))).append('\t').append(fh(g(o, "lastUpdated"))).append('\t').append(g(o, "health"))
+                .append('\t').append(g(o, "maxHealth"));
             case "IsoCombinationWasherDryer" -> {
                 Object w = g(o, "washer"), d = g(o, "dryer");
                 x.append('\t').append(g(o, "logic") == d ? 1 : 0).append('\t').append(b(g(w, "activated"))).append('\t').append(fh(g(w, "lastUpdate"))).append('\t')

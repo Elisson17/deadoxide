@@ -92,6 +92,7 @@ fn write_object(
         ObjectKind::IsoDoor(_) => 17,
         ObjectKind::IsoThumpable(_) => 18,
         ObjectKind::IsoBrokenGlass => 20,
+        ObjectKind::IsoCompost => 23,
         ObjectKind::IsoWindow(_) => 26,
         ObjectKind::IsoTree(_) => 28,
         ObjectKind::IsoLightSwitch => 29,
@@ -337,6 +338,15 @@ fn write_object(
                 _ => return Err("stove saved class is incompatible".into()),
             };
             w.put(byte(on)); w.put_int(timer); w.put_float(temp); w.put(byte(first)); w.put(byte(broken));
+        }
+        // zombie.iso.objects.IsoCompost.save
+        ObjectKind::IsoCompost => {
+            let (compost, last, health, max) = match &s.class {
+                ClassSave::Compost { compost, last_updated, health, max_health } => (*compost, *last_updated, *health, *max_health),
+                ClassSave::None => (0.0, -1.0, 100, 100),
+                _ => return Err("compost saved class is incompatible".into()),
+            };
+            w.put_float(compost); w.put_float(last); w.put_int(health); w.put_int(max);
         }
         ObjectKind::IsoFireplace => {
             let (fuel, lit, time, extinguished) = match &s.class {

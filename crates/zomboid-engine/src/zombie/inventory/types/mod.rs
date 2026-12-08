@@ -16,7 +16,8 @@ use crate::zombie::world_map::symbols::world_map_symbols::WorldMapSymbols;
 /// zombie.inventory.types.Key, the saved fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySave {
-    /// `None` where the save holds -1: `Key.setKeyId(-1)` draws a new id from `Rand` (not modelled).
+    /// `None` where the save holds -1 (`Key.setKeyId(-1)` then draws a new id from `Rand`: `InventoryItem::load` does
+    /// when its factory gives a Rand, see `ItemFactory::rand_next`).
     pub key_id: Option<i32>,
     pub number_of_key: i8,
 }
