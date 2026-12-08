@@ -171,12 +171,16 @@ impl LiveHud {
         None
     }
 
-    /// Project real-time `DesktopPlayer`, `GameClock`, and world state onto the HUD `GameSnapshot`.
+    /// Project real-time `DesktopPlayer`, `GameClock`, and `LiveClimate` onto the HUD `GameSnapshot`.
     pub fn snapshot_from_desktop(
         &self,
         real_player: Option<&DesktopPlayer>,
         clock: Option<&GameClock>,
+        climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     ) -> GameSnapshot {
+        use zomboid_engine::zombie::iso::weather::climate_manager::{
+            FLOAT_AMBIENT, FLOAT_FOG_INTENSITY, FLOAT_PRECIPITATION_INTENSITY, FLOAT_WIND_INTENSITY,
+        };
         let mut snap = self.base_session.snapshot();
         snap.speed = self.speed;
         snap.paused = self.paused || self.state.show_main_menu;
@@ -187,6 +191,14 @@ impl LiveHud {
             snap.time.month = i32::from(c.month);
             snap.time.year = c.year;
             snap.time.nights_survived = c.nights_survived;
+        }
+        if let Some(cl) = climate {
+            let cm = &cl.manager;
+            snap.climate.temperature_c = cm.get_temperature();
+            snap.climate.ambient_light = cm.get_climate_float(FLOAT_AMBIENT).get_final_value();
+            snap.climate.rain_intensity = cm.get_climate_float(FLOAT_PRECIPITATION_INTENSITY).get_final_value();
+            snap.climate.fog_intensity = cm.get_climate_float(FLOAT_FOG_INTENSITY).get_final_value();
+            snap.climate.wind_intensity = cm.get_climate_float(FLOAT_WIND_INTENSITY).get_final_value();
         }
 
         if let Some(dp) = real_player {
@@ -375,16 +387,36 @@ pub fn draw_hud_overlay(
     opts: HudOptions,
     real_player: Option<&DesktopPlayer>,
     clock: Option<&GameClock>,
+    climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
-    let snap = hud.snapshot_from_desktop(real_player, clock);
+    let snap = hud.snapshot_from_desktop(real_player, clock, climate);
     if opts.audio_trace {
+        use zomboid_engine::zombie::audio::parameters::{AudioParameterContext, AudioParameterKind};
         let pos = (snap.player.x, snap.player.y, snap.player.z);
         hud.dispatch_sound(pos, "Character/Foley/Footsteps", pos, if snap.player.sprinting { 1.0 } else { 0.65 });
         hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
         hud.on_door_toggle(pos);
         hud.on_melee_swing(pos);
         hud.on_item_transfer(pos);
+        let pctx = AudioParameterContext {
+            player_health: snap.player.health,
+            rain_intensity: snap.climate.rain_intensity,
+            wind_intensity: snap.climate.wind_intensity,
+            fog_intensity: snap.climate.fog_intensity,
+            time_of_day: snap.time.time_of_day,
+            temperature_c: snap.climate.temperature_c,
+            ..Default::default()
+        };
+        println!(
+            "climate-audio-params: TimeOfDay={:.2} Temp={:.1}C Rain={:.2} Wind={:.2} Fog={:.2} Health={:.2}",
+            AudioParameterKind::ParameterTimeOfDay.calculate_current_value(&pctx),
+            AudioParameterKind::ParameterTemperature.calculate_current_value(&pctx),
+            AudioParameterKind::ParameterRainIntensity.calculate_current_value(&pctx),
+            AudioParameterKind::ParameterWindIntensity.calculate_current_value(&pctx),
+            AudioParameterKind::ParameterFogIntensity.calculate_current_value(&pctx),
+            AudioParameterKind::ParameterPlayerHealth.calculate_current_value(&pctx),
+        );
     }
     hud.draw(device, queue, view, size, &snap);
     Ok(())

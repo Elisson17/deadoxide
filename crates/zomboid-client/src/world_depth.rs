@@ -1136,7 +1136,7 @@ impl WorldDepth {
                 2.0 * cam.zoom / size.0 as f32,
                 2.0 * cam.zoom / size.1 as f32,
             ],
-            light: [cam.ambient, 0., 0., 0.],
+            light: cam.light_vec4(),
             origin: [(center[0] / 8.).floor(), (center[1] / 8.).floor()],
             pad: [if cam.zoom>=4.0{1.0}else{0.0},0.0],
         };
@@ -1302,7 +1302,7 @@ mod tests {
 
     #[test]
     fn culling_respects_sprite_overhang_and_keeps_ordered_runs(){
-        let view=Bounds::viewport(Camera{center:[100.,200.],zoom:2.,max_level:0,ambient:1.},(100,100));
+        let view=Bounds::viewport(Camera{center:[100.,200.],zoom:2.,max_level:0,ambient:1.,light_rgb:[1.,1.,1.],fog:0.},(100,100));
         let mut tall=Bounds::empty();
         // A tall sprite anchored below the viewport still extends into it.
         tall.add([96.,180.,12.,200.]);

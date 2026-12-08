@@ -67,6 +67,19 @@ struct Camera {
     zoom: f32,
     max_level: usize,
     ambient: f32,
+    light_rgb: [f32; 3],
+    fog: f32,
+}
+
+impl Camera {
+    fn light_vec4(self) -> [f32; 4] {
+        [
+            self.light_rgb[0] * self.ambient,
+            self.light_rgb[1] * self.ambient,
+            self.light_rgb[2] * self.ambient,
+            self.fog,
+        ]
+    }
 }
 
 /// Core.initOptionsINI / MultiTextureFBO2.getMaxZoom: the default 2x
@@ -529,7 +542,7 @@ impl Gfx {
                 2.0 * cam.zoom / size.0 as f32,
                 2.0 * cam.zoom / size.1 as f32,
             ],
-            light: [cam.ambient, 0.0, 0.0, 0.0],
+            light: cam.light_vec4(),
         };
         self.queue
             .write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&u));
@@ -676,6 +689,7 @@ fn screenshot(
     diagnostic_inventory: bool,
     hud: hud_bridge::HudOptions,
     clock: Option<&zomboid_scene::sim::GameClock>,
+    climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     extra: Vec<Instance>,
     out: &str,
     fbo:bool,
@@ -720,6 +734,7 @@ fn screenshot(
                 hud,
                 Some(p),
                 clock,
+                climate,
             )?;
         }
         if p.inventory_ui.open {
@@ -755,6 +770,7 @@ fn screenshot(
                 hud,
                 None,
                 clock,
+                climate,
             )?;
         }
     }
@@ -1547,6 +1563,7 @@ impl ApplicationHandler for App {
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
+                            None,
                         );
                         let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
                         let action = hud.handle_click(
@@ -2184,6 +2201,7 @@ impl ApplicationHandler for App {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),
+                                None,
                             );
                             hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
@@ -2432,6 +2450,8 @@ fn main() -> anyhow::Result<()> {
         zoom: 0.5,
         max_level: top,
         ambient: 1.0,
+        light_rgb: [1.0, 1.0, 1.0],
+        fog: 0.0,
     };
     if let Some(p) = &saved {
         let position = iso(p.x as f32, p.y as f32, p.z);
@@ -2509,6 +2529,19 @@ fn main() -> anyhow::Result<()> {
             .as_ref()
             .zip(saved_day.as_ref())
             .and_then(|(t, d)| zomboid_scene::sim::GameClock::from_save(t, d));
+        let explicit_tod = a.iter().position(|s| s == "--time-of-day").and_then(|j| {
+            let s = a.get(j + 1)?;
+            if let Some((hh, mm)) = s.split_once(':') {
+                let h: f32 = hh.parse().ok()?;
+                let m: f32 = mm.parse().ok()?;
+                Some((h + m / 60.0).rem_euclid(24.0))
+            } else {
+                s.parse::<f32>().ok().map(|v| v.rem_euclid(24.0))
+            }
+        });
+        if let (Some(c), Some(tod)) = (shot_clock.as_mut(), explicit_tod) {
+            c.time = tod;
+        }
         let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x,y,z) = pl.ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
             let mut player = DesktopPlayer::new(&root,&scene,Player{x,y,z},shot_clock.as_ref()).map_err(anyhow::Error::msg)?;
@@ -2597,6 +2630,64 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        let shot_climate = if let (Some(st), Some(clk)) = (scene.state.as_ref(), shot_clock.as_ref()) {
+            use zomboid_engine::zombie::{
+                core::random::rand_abstract::RandAbstract,
+                iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
+                sandbox_options::SandboxOptions,
+            };
+            let mut sb = SandboxOptions::new();
+            if let Some(dir) = save_dir.as_deref() {
+                if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
+                    let _ = sb.load(&bytes);
+                }
+            }
+            let mut rng = RandAbstract::new(zomboid_engine::java::Random::new(12345));
+            match desktop_climate::init_desktop_climate(
+                &root,
+                st,
+                Some(clk),
+                &sb,
+                save_dir.as_deref(),
+                "Sandbox",
+                0,
+                true,
+                &mut rng,
+            ) {
+                Ok(mut cl) => {
+                    let _ = desktop_climate::tick_desktop_climate(&mut cl, clk, &mut rng);
+                    if explicit_tod.is_some() || a.iter().any(|s| s == "--climate-light") {
+                        if let Some(rgb) = desktop_climate::exterior_light_proxy(&cl, true) {
+                            // `exterior_light_proxy` multiplies `exterior * global_light_intensity` (~0.52 at noon);
+                            // scale to match the original PZ screen shader's ~1.0 midday exposure while keeping
+                            // authentic dawn/dusk tints and deep-blue night visibility.
+                            cam.light_rgb = [
+                                (rgb[0] * 1.9).clamp(0.18, 1.0),
+                                (rgb[1] * 1.9).clamp(0.20, 1.0),
+                                (rgb[2] * 1.9).clamp(0.26, 1.0),
+                            ];
+                        }
+                        cam.fog = cl.manager.get_climate_float(FLOAT_FOG_INTENSITY).get_final_value();
+                        println!(
+                            "climate: time={:.2} temp={:.1}C rgb=({:.2},{:.2},{:.2}) fog={:.2}",
+                            clk.time,
+                            cl.manager.get_temperature(),
+                            cam.light_rgb[0],
+                            cam.light_rgb[1],
+                            cam.light_rgb[2],
+                            cam.fog
+                        );
+                    }
+                    Some(cl)
+                }
+                Err(e) => {
+                    log::warn!("climate init skipped: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         return screenshot(
             &root,
             save_dir.as_deref(),
@@ -2608,6 +2699,7 @@ fn main() -> anyhow::Result<()> {
             a.iter().any(|s| s == "--diagnostic-inventory"),
             hud,
             shot_clock.as_ref(),
+            shot_climate.as_ref(),
             extra,
             a.get(i + 1).map(String::as_str).unwrap_or("shot.png"),
             !a.iter().any(|s|s=="--direct-depth"),
@@ -3357,7 +3449,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(after<weight,"equipped weight did not decrease");
         println!("EQUIPMENT PRIMARY OK {weight} -> {after}");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,None,Vec::new(),"target/equipment-hammer-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT HAMMER RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Equip in Both Hands")?;
@@ -3365,7 +3457,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(p.controller.player.inventory.equipment().primary()==Some(crowbar.handle)&&p.controller.player.inventory.equipment().secondary()==Some(crowbar.handle),"both hands mismatch");
         println!("EQUIPMENT BOTH HANDS OK");
         if a.iter().any(|s|s=="--equipment-trace-render") {
-            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
+            screenshot(&root,None,&scene,cam,(1280,720),None,Some(&mut p),false,hud_bridge::HudOptions::default(),None,None,Vec::new(),"target/equipment-crowbar-glasses.png",!a.iter().any(|s|s=="--direct-depth"))?;
             println!("EQUIPMENT CROWBAR RENDER OK");
         }
         select(&mut ui,&mut p,&crowbar.name,"Unequip")?;
