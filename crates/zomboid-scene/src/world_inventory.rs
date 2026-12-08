@@ -36,6 +36,13 @@ pub struct NativeContainerEdit {
     pub replacement: Vec<u8>,
 }
 
+/// Saved `IsoWorldInventoryObject` item lying on the ground within reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedWorldFloorItem {
+    pub key: WorldContainerKey,
+    pub raw_item: Vec<u8>,
+}
+
 /// Deliberately allowlist ordinary non-temperature storage types observed in
 /// media/newtiledefinitions.tiles.txt. Unknown/modded types and appliances,
 /// special racks, ground, corpses, vending etc. are excluded for native export.
@@ -202,6 +209,43 @@ impl Scene {
                         raw: c.raw.clone(),
                         square_identity: square_identity(sq, &state.world.sprites),
                     });
+                }
+            }
+        }
+        out
+    }
+
+    /// Discover saved `IsoWorldInventoryObject` items lying on the floor on `square`
+    /// and its reachable 3×3 neighbors (`IsoGridSquare.canReachTo`).
+    pub fn reachable_floor_items(&self, square: (i32, i32, i32)) -> Vec<SavedWorldFloorItem> {
+        const NEIGHBORS: [(i32, i32); 9] = [
+            (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
+            (-1, -1), (1, -1), (-1, 1), (1, 1),
+        ];
+        let Some(state) = self.state.as_ref() else { return Vec::new(); };
+        let mut out = Vec::new();
+        for (dx, dy) in NEIGHBORS {
+            let sq_pos = (square.0 + dx, square.1 + dy, square.2);
+            if !self.can_reach_square(square, sq_pos) {
+                continue;
+            }
+            let Some(sq) = state.get_grid_square(sq_pos.0, sq_pos.1, sq_pos.2) else { continue; };
+            for (object_ordinal, object) in sq.objects.iter().enumerate() {
+                if !matches!(object.kind, ObjectKind::IsoWorldInventoryObject) {
+                    continue;
+                }
+                let Some(save) = object.save.as_deref() else { continue; };
+                if let ClassSave::WorldInventory(w) = &save.class {
+                    if !w.raw_item.is_empty() {
+                        out.push(SavedWorldFloorItem {
+                            key: WorldContainerKey {
+                                square: (sq.x, sq.y, sq.z),
+                                object_ordinal,
+                                container_ordinal: 0,
+                            },
+                            raw_item: w.raw_item.clone(),
+                        });
+                    }
                 }
             }
         }

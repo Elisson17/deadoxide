@@ -25,5 +25,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @location(0) rect: vec4<f32>, @locati
 fn fs_main(i: VOut) -> @location(0) vec4<f32> {
     let c = textureSample(atlas, samp, i.uv, i.layer);
     if (c.a < 0.004) { discard; }
-    return vec4<f32>(c.rgb * cam.light.x, c.a);
+    let lit = c.rgb * cam.light.rgb;
+    let lum = max(max(cam.light.r, cam.light.g), cam.light.b);
+    let fog_col = vec3<f32>(0.68, 0.72, 0.76) * lum;
+    return vec4<f32>(mix(lit, fog_col, clamp(cam.light.a * 0.35, 0.0, 0.45)), c.a);
 }

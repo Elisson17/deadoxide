@@ -447,6 +447,12 @@ impl DesktopPlayer {
             self.assets.inventory_sandbox(), &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier())
     }
 
+    pub fn drop_inventory_to_floor(&mut self, scene: &Scene, clock: Option<&GameClock>) -> Result<zomboid_engine::zombie::characters::player_inventory::TransferOutcome, String> {
+        if self.window_action_busy() {return Err("window action owns inventory materials".into());}
+        self.inventory_ui.drop_one_to_floor(scene, &mut self.controller.player, &mut self.rng,
+            self.assets.inventory_sandbox(), &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier())
+    }
+
     pub fn inventory_snapshot(&mut self, scene: &Scene, clock: Option<&GameClock>) -> Result<zomboid_engine::zombie::lua::inventory_ui::InventorySnapshot, String> {
         self.inventory_ui.lua_snapshot(scene, &mut self.controller.player,
             self.assets.inventory_sandbox(), &Self::inventory_clock(clock), self.assets.equipped_encumbrance_multiplier())
