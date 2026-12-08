@@ -1423,6 +1423,21 @@ pub fn file_normalize_native(s: &str) -> String {
     }
 }
 
+/// java.io.File.getParent of a path normalized for this platform: on Windows the text before the last '\' (the
+/// prefix itself, `c:\` or `\`, when that separator is part of it; `None` for a bare prefix or no separator), elsewhere
+/// [`file_parent`].
+pub fn file_parent_native(path: &str) -> Option<&str> {
+    if !cfg!(windows) {
+        return file_parent(path);
+    }
+    let prefix = win_prefix_length(path);
+    match path.rfind('\\') {
+        Some(i) if i >= prefix => Some(&path[..i]),
+        _ if prefix > 0 && path.len() > prefix => Some(&path[..prefix]),
+        _ => None,
+    }
+}
+
 /// java.io.File.getParent of a normalized path: the text before the last '/', `None` (Java null) without one.
 pub fn file_parent(path: &str) -> Option<&str> {
     let i = path.rfind('/')?;

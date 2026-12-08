@@ -215,10 +215,10 @@ impl ZomboidFileSystem {
         // here: the same answer, ~3 stats per file fewer over ~49000 files)
         for (entry, is_dir) in load_list {
             let rel = fs.get_relative_file_known(&fs.base_lower_uri, &entry, is_dir);
-            let file = crate::java::file_normalize(&entry);
-            let mut abs = fs.absolute(&file);
+            // new File(entry).getAbsoluteFile().getAbsolutePath(), + File.separator for a folder
+            let mut abs = fs.absolute_native(&entry);
             if is_dir {
-                abs.push('/');
+                abs.push(java::FILE_SEPARATOR_CHAR);
             }
             fs.active_file_map.insert(rel.to_lowercase(), abs.clone());
             fs.all_absolute_paths.insert(abs);
@@ -414,7 +414,7 @@ impl ZomboidFileSystem {
 
     /// Where `new FileInputStream(name)` / `new FileReader(name)` open `name`: relative to the game folder.
     pub fn open_path(&self, name: &str) -> PathBuf {
-        PathBuf::from(self.absolute(&crate::java::file_normalize(name)))
+        PathBuf::from(self.absolute_native(name))
     }
 
     /// zombie.ZomboidFileSystem.resolveRelativePath: `relative_path` against the folder of `src_file_path`

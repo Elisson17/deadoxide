@@ -813,7 +813,9 @@ pub fn fonts(root: &Path) -> Result<String, String> {
 
     let fs = ZomboidFileSystem::init(root)?;
     let base = format!("{}/", fs.base().to_string_lossy());
+    // FontsProbe.slash: File.separatorChar printed as '/' before the base is cut
     let rel = |abs: &str| -> String {
+        let abs = abs.replace(java::FILE_SEPARATOR_CHAR, "/");
         match abs.strip_prefix(&base) {
             Some(r) => format!("$/{r}"),
             None => abs.to_string(),
@@ -3541,7 +3543,10 @@ pub fn choose_game_info(root: &Path, scratch: &Path, commands: &Path) -> Result<
     let mut o = Out {
         sb: String::new(),
         cache: fs.get_cache_dir().unwrap_or_default().to_string(),
-        base: base_path.to_string_lossy().into_owned(),
+        // ChooseGameInfoProbe's base: base.canonicalFile.getPath(), this platform's separator
+        base: base_path
+            .to_string_lossy()
+            .replace('/', zomboid_engine::java::FILE_SEPARATOR),
     };
 
     macro_rules! map {
@@ -4007,7 +4012,10 @@ pub fn mods(root: &Path, scratch: &Path, commands: &Path) -> Result<String, Stri
         sb: String::new(),
         cache_canon: canonical_path_native(&cache).unwrap_or_else(|| cache.clone()),
         cache,
-        base: base_path.to_string_lossy().into_owned(),
+        // ModsProbe's base: base.canonicalFile.getPath(), this platform's separator
+        base: base_path
+            .to_string_lossy()
+            .replace('/', java::FILE_SEPARATOR),
     };
     let header = format!(
         "GAME version {} min {} compression {} modsEnabled {}",

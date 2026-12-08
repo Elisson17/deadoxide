@@ -81,10 +81,21 @@ Windows 11 (JDK 27 for the probes, the game's `jre64` (Zulu 25) as `PZ_JRE`, JDK
     `Paths.get(dir, "..", "..")` source name), `readModInfoAux`'s `mod.info`/poster/icon names and IndieFileLoader's
     `<cacheDir>\mods\<path>` fallback. `pz-dump mods` prints `File.separatorChar` as `/`, as `ModsProbe.p` does.
     `sh tools/oracle.sh mods` → `OK   mods: 1655 lines identical` (Windows 11, hashed in `mods.windows.sha256`); `fonts`,
-    `luagame`, `msstartup`, `metagrid`, `translator` still identical. Still a port difference, not measured as behaviour:
-    the game folder's own file map (`init`) keeps '/' in its values where the Windows original writes `\` (only the mod
-    side was ported). The Linux output of the changed code is UNKNOWN until `mods` runs there again (every new path
-    function is the old one off Windows).
+    `luagame`, `msstartup`, `metagrid`, `translator` still identical. The Linux output of the changed code is UNKNOWN
+    until `mods` runs there again (every new path function is the old one off Windows).
+    THEN the game folder's side (same day, same branch): `init` writes the file map's values as
+    `new File(entry).getAbsolutePath()` (+ `File.separator` for a `media/maps/` folder), so `\` on Windows as in the
+    original; `open_path` reads both separators; `ChooseGameInfo.getMapDetails`' `map.dir` is
+    `new File(file.getParent()).getAbsolutePath()` (`java::file_parent_native`, WinNTFileSystem's `getParent` with its
+    prefix rule); `AngelCodeFont.parseFnt`'s page name is `fntFile.getParent() + File.separatorChar + file` then
+    `replace("\\", "/")`. `pz-dump` prints paths as each probe does: `choosegameinfo` and `mods` cut the base in its
+    native form (`base.canonicalFile.getPath()`), `fonts` maps the separator to `/` first (`FontsProbe.slash`).
+    `choosegameinfo` (ChooseGameInfoProbe prints `\` as `\`: no mapping) failed in pz-dump before (`mapset: no map`:
+    the crafted mod maps never reached the file map) and is now identical: `OK   choosegameinfo: 588 lines identical`
+    (hashed in `choosegameinfo.windows.sha256`); `mods` 1655, `fonts` 1,023,561, `msstartup` 123, `metagrid` 1548,
+    `translator` 119,451, `sounds` 160,014 lines identical after it. UNKNOWN on that run: `luagame` and `menuinput`, whose
+    ORIGINAL side (the game probe) stopped at `VoiceManager.InitVMClient` with no output in that session (it ran to the
+    end, identical, earlier the same day before this change; the Java side does not use the port).
   - `fdlibm`: `Math.exp`, `log`, `log10`, `pow`, `tan`, `tanh` differ in the last bit for some inputs (863 of the 64016 lines;
     `asin`/`acos`/`atan`/`sinh`/`cosh`/`expm1`/`scalb`/`atan2` and `StrictMath.sin`/`cos` match). Likely the x86-64 HotSpot libm
     intrinsics against the ported fdlibm (not measured: `-XX:-UseLibmIntrinsic` crashes this JRE with an access violation).

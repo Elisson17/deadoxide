@@ -895,13 +895,15 @@ impl ChooseGameInfo {
         host: &mut dyn ChooseGameInfoHost,
         dir: &str,
     ) -> Option<Map> {
-        let file = java::file_normalize(fs.get_string_or(&format!("media/maps/{dir}/map.info")));
+        let file =
+            java::file_normalize_native(fs.get_string_or(&format!("media/maps/{dir}/map.info")));
         let path = fs.open_path(&file);
         if !crate::vfs::exists(&path) {
             return None;
         }
         let mut map = Map {
-            dir: fs.to_absolute_path(java::file_parent(&file).unwrap_or("")),
+            // new File(file.getParent()).getAbsolutePath(): this platform's separator
+            dir: fs.to_absolute_path_native(java::file_parent_native(&file).unwrap_or("")),
             title: dir.to_string(),
             ..Map::default()
         };

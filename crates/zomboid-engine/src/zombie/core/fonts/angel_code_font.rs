@@ -95,7 +95,7 @@ impl AngelCodeFont {
         let path = fnt_file.strip_prefix('/').unwrap_or(fnt_file);
         let path = path.replace('\\', "/");
         let resolved = fs.get_string_or(&path);
-        font.fnt_file = Some(java::file_normalize(resolved));
+        font.fnt_file = Some(java::file_normalize_native(resolved));
         let open = fs.open_path(resolved);
         let bytes = std::fs::read(&open).map_err(|e| {
             format!(
@@ -296,9 +296,11 @@ impl AngelCodeFont {
                 let parent = self
                     .fnt_file
                     .as_deref()
-                    .and_then(java::file_parent)
+                    .and_then(java::file_parent_native)
                     .unwrap_or("null");
-                let file = format!("{parent}/{file}").replace('\\', "/");
+                // fntFile.getParent() + File.separatorChar + file, then replace("\\", "/")
+                let file =
+                    format!("{parent}{}{file}", java::FILE_SEPARATOR_CHAR).replace('\\', "/");
                 // Texture.getSharedTexture(file, flags): no renderer, so null; the original logs it and keeps no page.
                 self.log.push(format!(
                     "AngelCodeFont failed to load page {id} texture {file}"
