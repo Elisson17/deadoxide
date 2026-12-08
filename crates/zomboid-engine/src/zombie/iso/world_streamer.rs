@@ -14,6 +14,13 @@ pub trait ChunkLoadHost {
     /// zombie.iso.IsoChunk.LoadChunk(int, int, ByteBuffer) with no buffer: the chunk's squares from the save's
     /// `map/<wx>/<wy>.bin`, else a brand-new chunk from the map. `false`: not loaded.
     fn load_chunk(&mut self, chunk: &mut IsoChunk, wx: i32, wy: i32) -> bool;
+    /// `load_chunk` for the job's chunk `st.chunks[c]` at its own `wx`, `wy`, with the statics it may use
+    /// (IsoChunkMap.chunkStore and IsoChunk.nextLoadID, which LoadBrandNew's pooled neighbours change). While it
+    /// runs, `st.chunks[c]` holds an empty placeholder.
+    fn load_chunk_in(&mut self, _st: &mut ChunkStatics, chunk: &mut IsoChunk) -> bool {
+        let (wx, wy) = (chunk.wx, chunk.wy);
+        self.load_chunk(chunk, wx, wy)
+    }
     /// zombie.vehicles.VehiclesDB2.loadChunk
     fn vehicles_load_chunk(&mut self, chunk: &mut IsoChunk);
     /// zombie.iso.IsoChunk.loadInWorldStreamerThread
@@ -161,8 +168,10 @@ impl WorldStreamer {
 
     /// zombie.iso.WorldStreamer.DoChunkAlways (no buffer from a server; the debug slow-load sleep is not modelled)
     pub fn do_chunk_always(st: &mut ChunkStatics, c: usize, host: &mut impl ChunkLoadHost) {
-        let (wx, wy) = (st.chunks[c].wx, st.chunks[c].wy);
-        if host.load_chunk(&mut st.chunks[c], wx, wy) {
+        let mut chunk = std::mem::take(&mut st.chunks[c]);
+        let loaded = host.load_chunk_in(st, &mut chunk);
+        st.chunks[c] = chunk;
+        if loaded {
             host.vehicles_load_chunk(&mut st.chunks[c]);
             let chunk = &mut st.chunks[c];
             if chunk.job_type != JobType::Convert && chunk.job_type != JobType::SoftReset {

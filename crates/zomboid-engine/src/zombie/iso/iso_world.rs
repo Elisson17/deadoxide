@@ -1035,6 +1035,63 @@ impl IsoWorld {
         Ok((sprites, alias))
     }
 
+    /// The tile-definition part of zombie.iso.IsoWorld.init (the same sequence as `init_with_worldgen_bounds`, without
+    /// the meta grid): property strings, `SetCustomPropertyValues`, the lookup tables (entity names of the already
+    /// loaded `scripts`), every file's sprites, the fake jumbo tree, the missing-tile sprite,
+    /// `ScriptManager.PostTileDefinitions` and `loadedTileDefinitions`. Returns what the original would log too.
+    pub fn load_tile_definition_tables(
+        root: &std::path::Path,
+        scripts: &crate::zombie::scripting::script_manager::ScriptManager,
+        has_texture: &dyn Fn(&str) -> bool,
+    ) -> Result<(IsoSpriteManager, TilePropertyAliasMap, TileDefinitions, Vec<String>), String> {
+        let media = root.join("media");
+        let mut log = Vec::new();
+        let mut files = Vec::new();
+        for (f, n) in VANILLA_TILE_DEFINITION_FILES {
+            let p = media.join(f);
+            files.push((
+                f,
+                n,
+                crate::vfs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?,
+            ));
+        }
+        let mut tile_definitions = TileDefinitions::default();
+        let mut alias = TilePropertyAliasMap::default();
+        let mut sprites = IsoSpriteManager::new();
+        for (f, n, data) in &files {
+            if let Err(e) = tile_definitions.load_tile_definitions_property_strings(data, f, *n) {
+                log.push(format!("{f}: {e}"));
+            }
+        }
+        tile_definitions.set_custom_property_values()?;
+        let entity_names: Vec<String> = scripts.entities.iter().map(|e| e.name.clone()).collect();
+        tile_definitions.generate_tile_property_lookup_tables(&mut alias, &entity_names);
+        for (f, n, data) in &files {
+            if let Err(e) = load_tile_definitions(&mut sprites, &alias, data, f, *n) {
+                log.push(format!("{f}: {e}"));
+            }
+        }
+        register_fake_jumbo_tree(&mut sprites, &alias, 7);
+        sprites.add_sprite("media/ui/missing-tile.png");
+        let entities: Vec<(
+            String,
+            Option<crate::zombie::scripting::sprite_config::SpriteConfigScript>,
+        )> = scripts
+            .entities
+            .iter()
+            .map(|e| (e.name.clone(), e.sprite_config.clone()))
+            .collect();
+        for name in crate::zombie::scripting::sprite_config::init_scripts_post_tile_def(
+            &mut sprites,
+            &alias,
+            &entities,
+        ) {
+            log.push(format!("SpriteConfig of entity {name} not applied"));
+        }
+        tile_definitions.loaded_tile_definitions(&mut sprites, &alias, has_texture)?;
+        Ok((sprites, alias, tile_definitions, log))
+    }
+
     /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams.
     pub fn init_with_worldgen_bounds<R: crate::java::JavaRandom>(
         root: &std::path::Path,

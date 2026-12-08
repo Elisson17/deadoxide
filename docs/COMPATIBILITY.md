@@ -1863,3 +1863,26 @@ E65j, a hit on a zombie that eats (2026-12-02; `sh tools/oracle.sh zombieattack`
 E65k, a sprinter's slow factor (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 22201 lines identical`, 25 scenarios; the 19 sibling cases and `zombieattackx` 3710 unchanged; `zombie` hash-test filter 11 passed). `AttackState.execute` for `speedType == 1` on the "start" and "success" outcomes: `slowTimer` 30 when the factor is not above 0, `+= getMultiplier()`, capped at 60, `slowFactor += 0.03`, capped at 0.5 (`attack_state.rs`; the fields are in `PlayerCombat`; `GameServer.server` is false, so no `sendSlowFactor`). Probe `speed=<n>` sets the lore option Speed (1 = every zombie a sprinter) on both sides, and the player line prints ` slow=<factor bits>,<timer bits>`. Measured (all identical): sprinter bites from the front, behind and the side (`slow` grows 0.03 per bite step, the timer 30 up to 60), a sprinter that kills a hurt player, a hit on an eating sprinter. NOT PORTED / UNKNOWN: the player's own update that lets the slow run down (`IsoPlayer.update` is not run for the stand-in), and a hit on a walking sprinter (`AnimLayer.startRagdollTrack: sprinterTripping_RAG`, `Err`: ragdoll).
 
 E65l, drag-down death and lethal hit while eating (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 24468 lines identical`, 28 scenarios; `zombieattackx` 3710 identical). `BodyDamage.AddRandomDamageFromZombie`: when `dragDownZeds >= neededZedToDragDown` with `ZombieLore.ZombiesDragDown` and not sitting, sets `baseChance`/`biteChance`/`lacerationChance` to 0, `hitReaction = "EndDeath"`, `deathDragDown = true` (`iso_player_combat.rs`); `surrounding_attacking` counts extra attacking zombies in the 3x3 square neighborhood within `distSq < 0.80999994F`. Probe `attackers=<n>,<x>,<y>` places `n` non-ticked attacking zombies targeting the player on that square, and `PL` prints `dragDown=<0|1>`. Measured: 3 attackers at strength 2 (`zai:374`) and 2 attackers at strength 1 (`zai:375`) both trigger `EndDeath` / `dragDown=1` and `AttackOutcome=enddeath`; a lethal hit on an eating zombie (`zai:376`) kills it and spawns the corpse (`CORPSE T ...`). NOT PORTED / UNKNOWN: the player's own `EndDeath` animation state and `playDeadSound`, `HumanVisual.copyFrom` hair/beard `OutfitRNG` draws when a killed zombie becomes a corpse (`zai:376` runs without `see=1`).
+
+### Chunk data on Continue: IsoChunk.LoadChunk on the World Streamer (slice chunkload, 2026-12-08)
+
+`iso_chunk_load.rs` ports `IsoChunk.LoadChunk` (no server buffer), `LoadOrCreate`, `LoadFromDisk`/`LoadFromDiskOrBuffer`
+(over the `chunksave` reader; the "black chunk" case is read twice and thrown, as the original does), `Blam` (levels
+0..maxLevel-1, as written), `LoadBrandNew` (2x2 block from `WorldGenUtils.getCornerOfGeneration`, filled through the
+`chunkobjects` `CellLoader.LoadCellBinaryChunk`; the three neighbours come from `getFromPool` with `assignLoadID` and go back
+to `IsoChunkMap.chunkStore` after `resetForStore`), `Basements.chunkOverlaps`, `Core.addZombieOnCellLoad` → `addZombies`.
+`ChunkChecksum.setChecksum` only fills a cache the network code reads: nothing kept. The MenuSession's World Streamer now
+runs it on every chunk job (`ChunkLoadHost::load_chunk_in`, which also hands over IsoChunkMap's statics) and
+`IsoChunk.loadInWorldStreamerThread`, with tables loaded once per Continue (tile definitions over the session's
+ScriptManager, the save's `WorldDictionary.bin` / `recorded_media.bin`), the meta grid of the load and the session's `Rand`.
+Measured: `cargo test --release -p zomboid-engine --test menu_session` (the save 2026-11-28_18-31-51: 167 of the 169
+chunks of the 13x13 window hold every square and the object sprite names, in order, that an independent read of their
+`map/<wx>/<wy>.bin` gives; the other two, 1003,1443 and 1004,1443, hold an `IsoCompost` (class id 23) the chunk reader does
+not load: they are listed in `WorldLoad::chunk_gaps`, not in the original's log, and made brand new from the map).
+UNKNOWN: the real game's `Rand` state when the first chunk loads (draws of room/building creation and brand-new tints are
+made in the original order, from the session's RandStandard); no oracle diff of the whole Continue's chunks.
+NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGenerator.genForaging` (`doForaging`),
+`NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam` (never writes into the save), the chunk save's own gaps
+(saved vehicles and a few object classes: the chunk is then logged, blammed and made brand new, as an exception would),
+`HasLightOnSprite` (no texture lookup when the session loads the tile definitions). An exception in the middle of a chunk
+file leaves the chunk empty before `Blam` (the original keeps the squares read so far).

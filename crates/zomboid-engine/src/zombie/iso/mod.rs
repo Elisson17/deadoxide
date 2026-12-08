@@ -10,6 +10,7 @@ pub mod container_overlays;
 pub mod instance_tracker;
 pub mod iso_cell;
 pub mod iso_chunk;
+pub mod iso_chunk_load;
 pub mod iso_chunk_map;
 pub mod iso_directions;
 pub mod iso_grid_square;
