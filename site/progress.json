@@ -1,7 +1,7 @@
 {
   "generated": "2026-12-07",
   "game": "Project Zomboid 42.21.0 (Steam build 25485521)",
-  "overall": 35.9,
+  "overall": 36.9,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
@@ -38,6 +38,7 @@
       "cellload-edge.windows",
       "cellload.windows",
       "choosegameinfo.linux",
+      "choosegameinfo.windows",
       "chunkload.windows",
       "chunkobjects.linux",
       "chunkobjects.windows",
@@ -127,6 +128,7 @@
       "metagrid.linux",
       "metagrid.windows",
       "mods.linux",
+      "mods.windows",
       "msmain.linux",
       "msmain.windows",
       "msrender.linux",
@@ -193,16 +195,16 @@
       "id": "formats",
       "name": "Reading the game's files",
       "weight": 15,
-      "score": 0.875,
+      "score": 0.9375,
       "measured": true,
-      "how": "Measured 2026-12-08 on windows at aeb0ad5 + feat/formats (the commit that adds this file) by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
+      "how": "Measured 2026-12-08 on windows at 47b1945 + mods-windows (families 1-15 from the earlier run of the same day; family 16 re-measured) by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
       "facts": [
-        "Format families read and proven: 14/16; not proven: 3D models and animations, mod loading",
+        "Format families read and proven: 15/16; not proven: 3D models and animations",
         "Lot headers (Muldraugh, KY): 31749022/31749022 bytes read by the port's LotHeader reader, 4065/4065 files to the last byte",
         "Tile names of the Muldraugh, KY lot headers: 25927/26063 are sprites the original game can place (IsoSpriteManager.namedMap); the other 136 are missing in the original too (\"Missing tile definition\"); the port's answer is identical for all 26063",
         "Checks per family: 1 lotheaders; 2 lotpack; 3 texturepacks; 4 tiledefs+tilenames; 5 scriptparser+items; 6 translator; 7 test:zomboid-lua:objects_lua+mapzone; 8 chunksave; 9 txtmodels+xscene+animscene+xmodelscene+xmodels+animclips+fbxscene+fbxmodelscene+fbxanimscene+fbxmodels+fbxanims+glbscene+glbmodelscene+glbanimscene+glbmodels+glbanims; 10 fmodbanks+fmodstrings+fmodevents+fmodsamples; 11 fonts; 12 recipes+vehicles; 13 mapmeta+worlddictionary+sandbox+mapver+erosionini+gos+savemeta+visited+isoregion+animalzones+gametime; 14 lotheaders+lotbytes; 15 xui+texturepacks; 16 mods"
       ],
-      "percent": 87.5
+      "percent": 93.8
     },
     {
       "id": "lua",
@@ -331,8 +333,8 @@
     "currentTestEvidence": "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit",
     "formatsMeasured": {
       "date": "2026-12-08",
-      "commit": "aeb0ad5 + feat/formats (the commit that adds this file)",
-      "familiesRead": 14,
+      "commit": "47b1945 + mods-windows (families 1-15 from the earlier run of the same day; family 16 re-measured)",
+      "familiesRead": 15,
       "families": 16,
       "lotheaderBytesRead": 31749022,
       "lotheaderBytesTotal": 31749022,

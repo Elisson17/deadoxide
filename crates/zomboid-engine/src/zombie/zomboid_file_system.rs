@@ -3,7 +3,8 @@
 //! `mods`, the `42`/`42.x`/`common` version folders), `modIdToDir`/`modDirToMod`, `loadMods` (the load order with the
 //! required mods first) and `loadMod` (a mod's files in the file map, shadowing the game's). One value per game
 //! folder instead of the `instance` singleton; it owns the `ChooseGameInfo.Mod` objects (`modDirToMod`), which the
-//! rest refers to by handle. Paths are '/'-separated; the process working directory is the game folder, as when the
+//! rest refers to by handle. The game folder's paths are '/'-separated, the mod side's use the platform's separator
+//! as java.io.File writes it (see `absolute_native`); the process working directory is the game folder, as when the
 //! game runs. Directory listings are in the file system's own order, like `File.list`/`File.listFiles`.
 //! Not ported: Steam (the `workshop`/`steam` mod folders need Steam mode, off here as in the standalone oracle), the
 //! file watchers, `loadModPackFiles`/`loadModTileDefs`, the client's translation-only mods, `ActiveModsFile.write`.
@@ -61,9 +62,10 @@ pub struct PzFolder {
 impl PzFolder {
     /// zombie.ZomboidFileSystem.PZFolder.setWithCatch: `file.getAbsoluteFile()`, then its `getCanonicalFile()`
     /// (`None`, with the original's logged IOException, when that fails).
+    /// The paths are this platform's (`\` on Windows).
     pub fn set_with_catch(&mut self, fs: &ZomboidFileSystem, file: &str) {
-        let absolute = fs.absolute(&java::file_normalize(file));
-        self.canonical_file = canonical_path(&absolute);
+        let absolute = fs.absolute_native(file);
+        self.canonical_file = canonical_path_native(&absolute);
         self.absolute_file = Some(absolute);
     }
 }
@@ -126,6 +128,17 @@ pub fn canonical_path(abs: &str) -> Option<String> {
         }
     }
     Some(collapse(abs))
+}
+
+/// java.io.File.getCanonicalPath with this platform's separator: [`canonical_path`] (which reads '/'), its result
+/// written with `\` on Windows. Windows' own canonicalize (`WinNTFileSystem.canonicalize`) is taken to agree with
+/// it on paths without links (measured by the `mods` oracle case only).
+pub fn canonical_path_native(abs: &str) -> Option<String> {
+    if cfg!(windows) {
+        canonical_path(&abs.replace('\\', "/")).map(|c| c.replace('/', "\\"))
+    } else {
+        canonical_path(abs)
+    }
 }
 
 /// The `collapse` of `JDK_Canonicalize`: `.` names dropped, a `..` name drops itself and the name before it.
@@ -202,10 +215,10 @@ impl ZomboidFileSystem {
         // here: the same answer, ~3 stats per file fewer over ~49000 files)
         for (entry, is_dir) in load_list {
             let rel = fs.get_relative_file_known(&fs.base_lower_uri, &entry, is_dir);
-            let file = crate::java::file_normalize(&entry);
-            let mut abs = fs.absolute(&file);
+            // new File(entry).getAbsoluteFile().getAbsolutePath(), + File.separator for a folder
+            let mut abs = fs.absolute_native(&entry);
             if is_dir {
-                abs.push('/');
+                abs.push(java::FILE_SEPARATOR_CHAR);
             }
             fs.active_file_map.insert(rel.to_lowercase(), abs.clone());
             fs.all_absolute_paths.insert(abs);
@@ -215,8 +228,9 @@ impl ZomboidFileSystem {
 
     /// zombie.ZomboidFileSystem.setCacheDir: `new File(dir).getAbsoluteFile()`, created when missing
     /// (`ensureFolderExists`, whose failure the original ignores).
+    /// The path is this platform's (`\` on Windows: `dir.replace("/", File.separator)` first).
     pub fn set_cache_dir(&mut self, dir: &str) {
-        let abs = self.absolute(&java::file_normalize(dir));
+        let abs = self.absolute_native(&dir.replace('/', java::FILE_SEPARATOR));
         let _ = std::fs::create_dir_all(&abs);
         self.cache_dir = Some(abs);
     }
@@ -226,9 +240,13 @@ impl ZomboidFileSystem {
         self.cache_dir.as_deref()
     }
 
-    /// zombie.ZomboidFileSystem.getCacheDirSub: `<cacheDir>/<sub_path>`.
+    /// zombie.ZomboidFileSystem.getCacheDirSub: `<cacheDir><File.separator><sub_path>`.
     pub fn get_cache_dir_sub(&self, sub_path: &str) -> Option<String> {
-        Some(format!("{}/{sub_path}", self.cache_dir.as_deref()?))
+        Some(format!(
+            "{}{}{sub_path}",
+            self.cache_dir.as_deref()?,
+            java::FILE_SEPARATOR
+        ))
     }
 
     /// zombie.ZomboidFileSystem.Reset: the file map, `allAbsolutePaths`, the mod tables and folders forgotten, and
@@ -259,6 +277,29 @@ impl ZomboidFileSystem {
             self.base.clone()
         } else {
             format!("{}/{normalized}", self.base)
+        }
+    }
+
+    /// java.io.File.getAbsolutePath of `new File(path)` on this platform, the working directory being the game folder
+    /// (`user.dir`): on Windows `WinNTFileSystem` (both separators read, `\` written), elsewhere [`Self::absolute`].
+    pub fn absolute_native(&self, path: &str) -> String {
+        if cfg!(windows) {
+            java::file_absolute_win(
+                &java::file_normalize_win(path),
+                &self.base.replace('/', "\\"),
+            )
+        } else {
+            self.absolute(&java::file_normalize(path))
+        }
+    }
+
+    /// `new File(path).getAbsolutePath()` as the '/'-separated text a URI path is made of (`File.toURI` turns the
+    /// platform separator into '/').
+    fn absolute_uri_text(&self, path: &str) -> String {
+        if cfg!(windows) {
+            self.absolute_native(path).replace('\\', "/")
+        } else {
+            self.absolute(&java::file_normalize(path))
         }
     }
 
@@ -297,14 +338,14 @@ impl ZomboidFileSystem {
     /// the root the way `URI.relativize` does (both paths normalized; the root gets a '/' unless the two are equal,
     /// which gives ""), with a '/' kept from `string`; `string` itself when it is not inside the root.
     pub fn get_relative_file_to(&self, root_uri_path: &str, string: &str) -> String {
-        let absolute_path = self.absolute(&java::file_normalize(string));
+        let absolute_path = self.absolute_uri_text(string);
         let is_dir = Path::new(&absolute_path.to_lowercase()).is_dir();
         self.get_relative_file_known(root_uri_path, string, is_dir)
     }
 
     /// `get_relative_file_to` with `new File(string).isDirectory()` already known.
     fn get_relative_file_known(&self, root_uri_path: &str, string: &str, is_dir: bool) -> String {
-        let absolute_path = self.absolute(&java::file_normalize(string));
+        let absolute_path = self.absolute_uri_text(string);
         let mut cp = absolute_path.to_lowercase();
         if is_dir && !cp.ends_with('/') {
             cp.push('/');
@@ -373,7 +414,7 @@ impl ZomboidFileSystem {
 
     /// Where `new FileInputStream(name)` / `new FileReader(name)` open `name`: relative to the game folder.
     pub fn open_path(&self, name: &str) -> PathBuf {
-        PathBuf::from(self.absolute(&crate::java::file_normalize(name)))
+        PathBuf::from(self.absolute_native(name))
     }
 
     /// zombie.ZomboidFileSystem.resolveRelativePath: `relative_path` against the folder of `src_file_path`
@@ -468,6 +509,12 @@ impl ZomboidFileSystem {
         self.absolute(normalized)
     }
 
+    /// java.nio.file.Path.toAbsolutePath().toString() (and java.io.File.getAbsolutePath) on this platform: see
+    /// [`Self::absolute_native`].
+    pub fn to_absolute_path_native(&self, path: &str) -> String {
+        self.absolute_native(path)
+    }
+
     /// zombie.ZomboidFileSystem.resetModFolders: the mod folders are listed again on next use.
     pub fn reset_mod_folders(&mut self) {
         self.mod_folders = None;
@@ -529,12 +576,13 @@ impl ZomboidFileSystem {
                 // DebugType.Mod.println("refusing to list " + name)
                 continue;
             }
-            let path_str = format!("{}/{name}", java::file_normalize(folder));
+            // dir.resolve(name): the platform's separator
+            let path_str = path_resolve_native(&java::file_normalize_native(folder), &name);
             let version_dir_name = self.get_mod_version_dir_name(&path_str);
             if path.join("common").join("mod.info").exists()
                 || path.join(&version_dir_name).join("mod.info").exists()
             {
-                out.push(self.absolute(&path_str));
+                out.push(self.absolute_native(&path_str));
             }
         }
     }
@@ -587,7 +635,7 @@ impl ZomboidFileSystem {
                 // "workshop": getStagedItemModsFolders, "steam": getInstalledItemModsFolders (Steam mode only)
                 if s == "mods" {
                     if let Some(sub) = self.get_cache_dir_sub("mods") {
-                        let file = self.absolute(&java::file_normalize(&sub));
+                        let file = self.absolute_native(&sub);
                         if !Path::new(&file).exists() {
                             let _ = std::fs::create_dir_all(&file);
                         }
@@ -677,8 +725,7 @@ impl ZomboidFileSystem {
         ];
         for sub in subdirs {
             // new File(dir.toLowerCase(Locale.ENGLISH)).toURI()
-            let mod_pathbase_uri =
-                uri_path(&self.absolute(&java::file_normalize(&sub.to_lowercase())));
+            let mod_pathbase_uri = uri_path(&self.absolute_uri_text(&sub.to_lowercase()));
             let mut load_list = Vec::new();
             let sub_path = Path::new(&sub);
             search_folders(sub_path, sub_path.is_dir(), &mut load_list);
@@ -687,7 +734,7 @@ impl ZomboidFileSystem {
                     .get_relative_file_known(&mod_pathbase_uri, &entry, is_dir)
                     .to_lowercase();
                 // DebugType.Mod.println("mod \"<id>\" overrides <rel>") for a known path other than mod.info/poster.png
-                let abs_path = self.absolute(&java::file_normalize(&entry));
+                let abs_path = self.absolute_native(&entry);
                 self.active_file_map.insert(rel, abs_path.clone());
                 self.all_absolute_paths.insert(abs_path);
             }
@@ -806,17 +853,38 @@ impl ZomboidFileSystem {
                 "the default cache dir (~/Zomboid)",
             ));
         };
-        if Path::new(&format!("{dir}/loaded.txt")).exists() {
+        if Path::new(&format!("{dir}{}loaded.txt", java::FILE_SEPARATOR)).exists() {
             return Err(ActiveModsError::not_ported(
                 "readLoadedDotTxt/saveModsFile (ActiveModsFile.write)",
             ));
         }
         active_mods.get_mut(list).clear();
         crate::zombie::modding::active_mods_file::read(
-            &format!("{dir}/default.txt"),
+            &format!("{dir}{}default.txt", java::FILE_SEPARATOR),
             active_mods.get_mut(list),
         );
         Ok(list)
+    }
+}
+
+/// java.nio.file.Path.resolve(String) of a path normalized for this platform: `other` itself when absolute or
+/// `base` is empty, `base` when `other` is empty, else the two joined by the platform's separator (none added
+/// after a root that ends with one).
+pub fn path_resolve_native(base: &str, other: &str) -> String {
+    let sep = java::FILE_SEPARATOR_CHAR;
+    let other_absolute = if cfg!(windows) {
+        other.starts_with('\\') || other.starts_with('/') || other.as_bytes().get(1) == Some(&b':')
+    } else {
+        other.starts_with('/')
+    };
+    if other_absolute || base.is_empty() {
+        other.to_string()
+    } else if other.is_empty() {
+        base.to_string()
+    } else if base.ends_with(sep) {
+        format!("{base}{other}")
+    } else {
+        format!("{base}{sep}{other}")
     }
 }
 
