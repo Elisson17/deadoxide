@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 1081 of 3432 classes touched, 2632 of 46318 method names cited (5.7%), 965313 decompiled lines.**
+**Total: 1832 of 3432 classes touched, 3719 of 46318 method names cited (8.0%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -12,18 +12,18 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso | 346 | 138 | 7277 | 570 (7.8%) | 144530 |
 | zombie.core | 450 | 99 | 5920 | 246 (4.2%) | 93574 |
 | zombie.characters | 200 | 58 | 5028 | 244 (4.9%) | 77144 |
-| zombie.network | 436 | 4 | 3229 | 4 (0.1%) | 60679 |
-| zombie.scripting | 205 | 37 | 2713 | 177 (6.5%) | 52509 |
+| zombie.network | 436 | 436 | 3229 | 844 (26.1%) | 60679 |
+| zombie.scripting | 205 | 205 | 2713 | 208 (7.7%) | 52509 |
 | zombie.entity | 156 | 13 | 2517 | 18 (0.7%) | 36294 |
 | zombie.inventory | 40 | 20 | 2100 | 44 (2.1%) | 28391 |
 | zombie.vehicles | 42 | 13 | 1411 | 14 (1.0%) | 28275 |
 | zombie | 60 | 15 | 1192 | 122 (10.2%) | 22185 |
 | zombie.randomizedWorld | 149 | 149 | 783 | 55 (7.0%) | 19518 |
 | zombie.pathfind | 90 | 30 | 823 | 136 (16.5%) | 18680 |
-| zombie.worldMap | 85 | 7 | 1328 | 7 (0.5%) | 18604 |
+| zombie.worldMap | 85 | 85 | 1328 | 38 (2.9%) | 18604 |
 | zombie.ui | 52 | 7 | 1026 | 53 (5.2%) | 16932 |
 | zombie.Lua | 8 | 4 | 875 | 19 (2.2%) | 14841 |
-| zombie.ai | 99 | 26 | 875 | 54 (6.2%) | 14312 |
+| zombie.ai | 99 | 99 | 875 | 239 (27.3%) | 14312 |
 | zombie.erosion | 23 | 22 | 216 | 95 (44.0%) | 13296 |
 | se | 70 | 21 | 692 | 210 (30.3%) | 11221 |
 | zombie.gameStates | 19 | 3 | 429 | 13 (3.0%) | 9502 |
@@ -227,32 +227,105 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.SystemDisabler | 1 / 16 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/system_disabler.rs |
 | zombie.ZomboidFileSystem | 35 / 114 | crates/zomboid-engine/src/zombie/file_guid_table.rs, crates/zomboid-engine/src/zombie/lua/exposer.rs, crates/zomboid-engine/src/zombie/lua/lua_manager.rs, crates/zomboid-engine/src/zombie/zomboid_file_system.rs |
 | zombie.ZomboidGlobals | 1 / 2 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/zomboid_globals.rs |
-| zombie.ai.StateMachine | 1 / 26 | crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs |
-| zombie.ai.WalkingOnTheSpot | 2 / 2 | crates/zomboid-engine/src/zombie/ai/walking_on_the_spot.rs |
-| zombie.ai.astar.AStarPathFinder | 0 / 0 | crates/zomboid-engine/src/zombie/pathfind/path_find_behavior2.rs |
-| zombie.ai.states.AttackState | 5 / 9 | crates/zomboid-engine/src/zombie/ai/states/attack_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.BumpedState | 0 / 11 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ClimbOverFenceState | 0 / 32 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ClimbOverWallState | 7 / 16 | crates/zomboid-engine/src/zombie/characters/player_wall_climb.rs |
-| zombie.ai.states.ClimbSheetRopeState | 2 / 18 | crates/zomboid-engine/src/zombie/characters/player_rope.rs |
-| zombie.ai.states.ClimbThroughWindowState | 0 / 27 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/player_window.rs, crates/zomboid-scene/src/scene.rs |
-| zombie.ai.states.CrawlingZombieTurnState | 1 / 6 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs |
-| zombie.ai.states.LungeState | 2 / 7 | crates/zomboid-engine/src/zombie/ai/states/lunge_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.OpenWindowState | 3 / 13 | crates/zomboid-engine/src/zombie/characters/player_window.rs |
-| zombie.ai.states.PathFindState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states/path_find_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.StaggerBackState | 4 / 8 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-scene/src/sim.rs |
-| zombie.ai.states.ThumpState | 3 / 15 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs |
-| zombie.ai.states.WalkTowardState | 5 / 9 | crates/zomboid-engine/src/zombie/ai/states/walk_toward_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieEatBodyState | 3 / 5 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_eat.rs |
-| zombie.ai.states.ZombieFaceTargetState | 1 / 5 | crates/zomboid-engine/src/zombie/ai/states/zombie_face_target_state.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieFallDownState | 2 / 6 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
-| zombie.ai.states.ZombieGetUpState | 2 / 4 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
-| zombie.ai.states.ZombieHitReactionState | 0 / 7 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieIdleState | 3 / 7 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieOnGroundState | 5 / 8 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
-| zombie.ai.states.ZombieReanimateState | 0 / 5 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieSittingState | 0 / 5 | crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
-| zombie.ai.states.ZombieTurnAlerted | 0 / 5 | crates/zomboid-engine/src/zombie/ai/states/zombie_turn_alerted.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.AIBrainPlayerControlVars | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.IStateCharacter | 0 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.IStateFlagsSource | 0 / 11 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.KnownBlockedEdges | 0 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.MapKnowledge | 0 / 10 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.State | 3 / 36 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.StateMachine | 1 / 26 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs |
+| zombie.ai.WalkingOnTheSpot | 2 / 2 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/ai/walking_on_the_spot.rs |
+| zombie.ai.ZombieGroupManager | 0 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.astar.AStarPathFinder | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/pathfind/path_find_behavior2.rs |
+| zombie.ai.astar.AStarPathFinderResult | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.astar.IPathfinder | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.astar.Mover | 0 / 0 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.astar.Path | 0 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.sadisticAIDirector.SleepingEvent | 0 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.sadisticAIDirector.SleepingEventData | 0 / 2 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.AttackNetworkState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.AttackState | 5 / 9 | crates/zomboid-engine/src/zombie/ai/states/attack_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.BumpedState | 3 / 11 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.BurntToDeath | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ClimbDownSheetRopeState | 3 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ClimbOverFenceState | 3 / 32 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ClimbOverWallState | 7 / 16 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/player_wall_climb.rs |
+| zombie.ai.states.ClimbSheetRopeState | 5 / 18 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/player_rope.rs |
+| zombie.ai.states.ClimbThroughWindowPositioningParams | 0 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ClimbThroughWindowState | 3 / 27 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/player_window.rs, crates/zomboid-scene/src/scene.rs |
+| zombie.ai.states.CloseWindowState | 3 / 12 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.CollideWithWallState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.CrawlingZombieTurnState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_sp.rs |
+| zombie.ai.states.FakeDeadAttackState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.FakeDeadZombieState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.FishingState | 3 / 10 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.FitnessState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ForecastBeatenPlayerState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.GenericDefaultState | 0 / 2 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.GrappledThrownIntoContainerState | 3 / 11 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.GrappledThrownOutWindowState | 3 / 23 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.GrappledThrownOverFenceState | 3 / 14 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.IdleState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.LungeNetworkState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.LungeState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states/lunge_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.OpenWindowState | 6 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/player_window.rs |
+| zombie.ai.states.PathFindState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states/path_find_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.PlayerActionsState | 2 / 9 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerAimState | 2 / 10 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerDraggingCorpse | 3 / 21 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerEmoteState | 3 / 11 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerExtState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerFallDownState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerFallingState | 3 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerGetUpState | 3 / 9 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerHitReactionPVPState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerHitReactionState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerKnockedDown | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerOnBedState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerOnGroundState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerSitOnFurnitureState | 3 / 15 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerSitOnGroundState | 3 / 12 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.PlayerStrafeState | 2 / 10 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.SmashWindowState | 3 / 9 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.StaggerBackState | 4 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_hit.rs, crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-scene/src/sim.rs |
+| zombie.ai.states.StateManager | 0 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.SwipeStatePlayer | 3 / 34 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ThumpState | 3 / 15 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs |
+| zombie.ai.states.VehicleCollisionMinorStaggerState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.VehicleCollisionOnGroundState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.VehicleCollisionState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.WalkTowardNetworkState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.WalkTowardState | 5 / 9 | crates/zomboid-engine/src/zombie/ai/states/walk_toward_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieEatBodyState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_eat.rs |
+| zombie.ai.states.ZombieFaceTargetState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states/zombie_face_target_state.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieFallDownState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
+| zombie.ai.states.ZombieFallingState | 2 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ZombieGetDownState | 3 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ZombieGetUpFromCrawlState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ZombieGetUpState | 2 / 4 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
+| zombie.ai.states.ZombieHitReactionState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieIdleState | 4 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieOnGroundState | 6 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie_fall.rs |
+| zombie.ai.states.ZombieRagdollOnGroundState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.ZombieReanimateState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieSittingState | 3 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.ZombieTurnAlerted | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states/zombie_turn_alerted.rs, crates/zomboid-engine/src/zombie/ai/states_catalog.rs, crates/zomboid-engine/src/zombie/characters/iso_zombie.rs |
+| zombie.ai.states.animals.AnimalAlertedState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalAttackState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalClimbOverFenceState | 3 / 13 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalEatState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalFalldownState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalFollowWallState | 3 / 14 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalHitReactionState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalIdleState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalOnGroundState | 3 / 6 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalPathFindState | 3 / 7 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalWalkState | 3 / 8 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.animals.AnimalZoneState | 3 / 20 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.player.PlayerMilkAnimalState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.player.PlayerMovementState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.player.PlayerPetAnimalState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
+| zombie.ai.states.player.PlayerShearAnimalState | 2 / 5 | crates/zomboid-engine/src/zombie/ai/states_catalog.rs |
 | zombie.asset.AssetManager | 1 / 21 | crates/zomboid-engine/src/zombie/core/skinnedmodel/advancedanimation/anim_node_asset_manager.rs |
 | zombie.audio.BaseSoundBank | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
 | zombie.audio.BaseSoundEmitter | 0 / 0 | crates/zomboid-engine/src/zombie/audio/fmod_parameter.rs |
@@ -845,10 +918,442 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.zones.ZoneGeometryType | 0 / 0 | crates/zomboid-engine/src/zombie/iso/zones/zone_geometry_type.rs |
 | zombie.modding.ActiveMods | 18 / 21 | crates/zomboid-engine/src/zombie/modding/active_mods.rs |
 | zombie.modding.ActiveModsFile | 2 / 4 | crates/zomboid-engine/src/zombie/modding/active_mods_file.rs |
-| zombie.network.GameServer | 1 / 171 | crates/zomboid-engine/src/zombie/core/translator.rs |
-| zombie.network.ServerMap | 2 / 49 | crates/zomboid-engine/src/zombie/iso/server_map.rs |
-| zombie.network.ServerOptions | 0 / 36 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/network/server_options.rs |
-| zombie.network.id.ObjectID | 1 / 17 | crates/zomboid-engine/src/zombie/iso/objects/iso_dead_body.rs |
+| zombie.network.Account | 0 / 22 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.BanSystem | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.BodyDamageSync | 0 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ChunkChecksum | 0 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ClientChunkRequest | 0 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ClientServerMap | 0 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ConnectionDetails | 0 / 15 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ConnectionManager | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.CoopMaster | 0 / 28 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.CoopSlave | 0 / 15 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DBBannedIP | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DBBannedSteamID | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DBResult | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DBTicket | 0 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DesktopBrowser | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DevGameServer | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DiscordBot | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.DiscordSender | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.FakeClientManager | 0 / 139 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.GameClient | 0 / 156 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.GameServer | 1 / 171 | crates/zomboid-engine/src/zombie/core/translator.rs, crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.GameServerWorkshopItems | 0 / 23 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.IConnection | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ICoopServerMessageListener | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.IZomboidPacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.IsoObjectID | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.JSONField | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.LoginQueue | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.MD5Checksum | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.NetChecksum | 0 / 14 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.NetworkAIParams | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.NetworkPlayerManager | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.NetworkVariables | 0 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PVPLogTool | 0 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PZNetKahluaNull | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PZNetKahluaTableImpl | 0 / 38 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PacketSetting | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PacketTypes | 0 / 15 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PacketsCache | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PassengerMap | 0 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.PlayerDownloadServer | 0 / 28 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.RCONClient | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.RCONServer | 0 / 14 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.RequestDataManager | 0 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.Server | 0 / 81 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerChunkLoader | 0 / 33 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerGUI | 0 / 17 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerLOS | 0 / 30 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerMap | 2 / 49 | crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerOptions | 0 / 36 | crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/network/packets.rs, crates/zomboid-engine/src/zombie/network/server_options.rs |
+| zombie.network.ServerPlayersVehicles | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerSettings | 0 / 21 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerSettingsManager | 0 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ServerWorldDatabase | 0 / 60 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.SpawnRegions | 0 / 15 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.StackBot | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.TableNetworkUtils | 0 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.Userlog | 1 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.WarManager | 0 / 26 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.WorldItemTypes | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ZomboidNetData | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.ZomboidNetDataPool | 0 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AbstractAntiCheat | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheat | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatCapability | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatChecksumUpdate | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatHitDamage | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatHitLongDistance | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatHitShortDistance | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatHitVehicle | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatHitWeapon | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatNoClip | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatNone | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPacketException | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPacketRakNet | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPacketType | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPlayer | 0 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPlayerUpdate | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatPower | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatSafeHouseMember | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatSafeHouseNotMember | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatSafeHouseOwner | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatSafety | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatSpeed | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatTarget | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.AntiCheatXPUpdate | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.PacketValidator | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.anticheats.SuspiciousActivity | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.characters.AttackRateChecker | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.chat.ChatServer | 0 / 30 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.chat.ChatType | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.constants.PredictionTypes | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.ContainerID | 2 / 24 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.FactionId | 1 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.FactionPlayer | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.FactionTag | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.GameEntityID | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Group | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.IDInteger | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.IDShort | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.IDString | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.IMovable | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.INetworkPacketField | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.IPositional | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Invite | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.LongField | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.MovingObject | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.NetObject | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Perk | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.PlayerItem | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Position | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.ResourceID | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.SafeHousePlayer | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.SafeHouseTitle | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.SafehouseID | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.SafehouseInvite | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Square | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.StateID | 1 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Trading | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.Variables | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.AnimalID | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.AnimalStateVariables | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.CharacterID | 2 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.PFBData | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.PlayerID | 2 / 14 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.PlayerVariables | 2 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.Prediction | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.character.ZombieID | 2 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.AttackVars | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Bite | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Character | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Damage | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Fall | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Hit | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.HitInfo | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Player | 2 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Thumpable | 2 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.TracerInfo | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.VehicleHitField | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Weapon | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.WeaponHit | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.hit.Zombie | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleAuthorization | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleEngine | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleField | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleID | 2 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleLights | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartCondition | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartDoor | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartItem | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartModData | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartModels | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartUsedDelta | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePartWindow | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehiclePassengers | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleProperties | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.fields.vehicle.VehicleSounds | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.id.IIdentifiable | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.id.ObjectID | 3 / 17 | crates/zomboid-engine/src/zombie/iso/objects/iso_dead_body.rs, crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.id.ObjectIDManager | 0 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.id.ObjectIDType | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddBrokenGlassPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddExplosiveTrapPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddInventoryItemToContainerPacket | 3 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddItemInInventoryPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddItemToMapPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddObjectToMapPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddTicketPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddTrackPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddUserlogPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddWarningPointPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.AddXPMultiplierPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.BanUnbanUserActionPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.BodyDamageUpdatePacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.BodyPartSyncPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.BuildActionPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ChunkNotReadyPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ChunkObjectStateRequestPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.CustomColorPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.EquipPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ExtraInfoPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.FishingActionPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.GameCharacterAttachedItemPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.GeneralActionPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.GetModDataPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.GlobalObjectsPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.HaloTextPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.HiddenAuthorsPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.HumanVisualPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.IDescriptor | 0 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.INetworkPacket | 0 / 20 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ItemStatsPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ItemTransactionPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.KickedPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ManageAnimalTrackOnWorldMapPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.MessageForAdminPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.MetaGridPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.NetTimedActionPacket | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.NetworkUserActionPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.NetworkUsersPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.NotRequiredInZipPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ObjectChangePacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ObjectModDataPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.PVPEventsPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.PlayerXpPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ReadAnnotedMapPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RegisterZonePacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ReloadOptionsPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RemoveContestedItemsFromInventoryPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RemoveInventoryItemFromContainerPacket | 4 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RemoveItemFromSquarePacket | 3 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RemoveTicketPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RemoveUserlogPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ReplaceInventoryItemInContainerPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestDataPacket | 4 / 22 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestItemsForContainerPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestMedicalCheckPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestNetworkUsersPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestRolesPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestTradingPacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RequestZipListPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RolesEditPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.RolesPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SafetyPacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SentChunkPacket | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ServerMapPacket | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SledgehammerDestroyPacket | 1 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SlowFactorPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.StartFirePacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.StopFirePacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncClothingPacket | 4 / 12 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncCustomLightSettingsPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncEntityResourcePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncExtendedPlacementPacket | 4 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncHandWeaponFieldsPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncItemActivatedPacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncItemDeletePacket | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncItemFieldsPacket | 4 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncItemModDataPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncNonPvpZonePacket | 4 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncPlayerAlarmClockPacket | 4 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncPlayerFieldsPacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncPlayerStatsPacket | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncPuddlesPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncThumpablePacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncVisualsPacket | 4 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncWorldAlarmClockPacket | 4 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.SyncZonePacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TeleportPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TeleportToHimUserActionPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TeleportUserActionPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TradingUIAddItemPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TradingUIRemoveItemPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.TradingUIUpdateStatePacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.UpdateOverlaySpritePacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.VariableSyncPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ViewTicketsPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ViewedTicketPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.WarStateSyncPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.WarSyncPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.WaveSignalPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.WeatherPacket | 2 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.WorldMessagePacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.ZombieHelmetFallingPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.AddBloodPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.AddCorpseToMapPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.AnimalEventPacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.BurnCorpsePacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.EatFoodPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.HelicopterPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.RemoveBloodPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.SmashWindowPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.SneezeCoughPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.StatePacket | 4 / 15 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.actions.WakeUpPlayerPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalCommandPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalOwnershipPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalPacket | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalTracksPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalUpdatePacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalUpdateReliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.AnimalUpdateUnreliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ClothingWetnessPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.CreatePlayerPacket | 4 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.DeadAnimalPacket | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.DeadCharacterPacket | 3 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.DeadPlayerPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.DeadZombiePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ForageItemFoundPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerDamagePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerDataRequestPacket | 1 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerDropHeldItemsPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerEffectsPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerEmptyShotPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerHealthPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerInjuriesPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerPacket | 4 / 17 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerPacketReliable | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerPacketUnreliable | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerStatsPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.PlayerSteppedOnGlassPacket | 1 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.RemoveCorpseFromMapPacket | 4 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ThumpPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieControlPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieDeleteOnClientPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieFallPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieListPacket | 2 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombiePacket | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieRequestPacket | 2 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSimulationPacket | 2 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSimulationReliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSimulationUnreliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieStaggerPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSynchronizationPacket | 2 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSynchronizationReliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.character.ZombieSynchronizationUnreliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.ConnectCoopPacket | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.ConnectPacket | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.ConnectedCoopPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.ConnectedPacket | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.GoogleAuthKeyPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.GoogleAuthPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.GoogleAuthRequestPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.LoadPlayerProfilePacket | 4 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.LoginPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.LoginQueueDonePacket | 1 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.MetaDataPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.connection.QueuePacket | 3 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionAcceptPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionChangeOwnerPacket | 1 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionChangeTagPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionChangeTitlePacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionCreatePacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionDisbandPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionInvitePacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionRemoveMemberPacket | 1 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionStatsPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.faction.FactionSyncPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.foraging.ForagePoolPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.foraging.ForageRequestZonePacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.foraging.ForageSpotPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.AnimalHit | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.AnimalHitAnimalPacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.AnimalHitPlayerPacket | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.AnimalHitThumpablePacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.AttackCollisionCheckPacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.HitCharacter | 0 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHit | 2 / 14 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitAnimalPacket | 2 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitCharacter | 2 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitObjectPacket | 2 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitPlayerPacket | 2 / 16 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitSquarePacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitVehiclePacket | 2 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.PlayerHitZombiePacket | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.VehicleHit | 2 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.VehicleHitAnimalPacket | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.VehicleHitPlayerPacket | 2 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.VehicleHitZombiePacket | 2 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.ZombieHit | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.ZombieHitPlayerPacket | 2 / 12 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.hit.ZombieHitThumpablePacket | 2 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseAcceptPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseChangeMemberPacket | 1 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseChangeOwnerPacket | 1 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseChangeRespawnPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseChangeTitlePacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseClaimPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseInvitePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseReleasePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafehouseSyncPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.safehouse.SafezoneClaimPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.AccessDeniedPacket | 2 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ChecksumPacket | 2 / 14 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.GlobalModDataPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.GlobalModDataRequestPacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.PlayerInventoryPacket | 3 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.PlayerTimeoutPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.PopmanDebugCommandPacket | 4 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ReceiveContainerModDataPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ReceiveModDataPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.RequestUserLogPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ScoreboardUpdatePacket | 4 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ServerDebugInfo | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ServerLOSPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.ServerQuitPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.SetMultiplierPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.StartPausePacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.StatisticsPacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.StopPausePacket | 3 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.SyncClockPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.service.TimeSyncPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.LoopedRangedWeaponSoundPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.PlaySoundPacket | 4 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.PlayWorldSoundPacket | 4 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.RangedWeaponSoundPacket | 4 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.StopSoundPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.sound.WorldSoundPacket | 4 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleCollidePacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleEnterPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleExitPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleFullUpdatePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleImpulsePacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePacket | 2 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePassengerPositionPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePassengerRequestPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePassengerResponsePacket | 3 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePhysicsPacket | 4 / 13 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePhysicsReliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehiclePhysicsUnreliablePacket | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleRemovePacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleRequestPacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleSwitchSeatPacket | 4 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleTowingAttachPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleTowingDetachPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleTowingStatePacket | 3 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.vehicle.VehicleUpdatePacket | 2 / 3 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.packets.world.DebugStoryPacket | 3 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.server.AnimEventEmulator | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.server.EventManager | 0 / 4 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.server.IEventController | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.PingManager | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.StatisticManager | 0 / 8 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.StatusManager | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.counters.Counter | 0 / 9 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.counters.ICounter | 0 / 0 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.counters.ObjectPoolCounter | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.counters.PoolCounter | 0 / 7 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.ConnectionQueueStatistic | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.GameStatistic | 0 / 5 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.IStatistic | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.NetworkStatistic | 0 / 6 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.PerformanceStatistic | 0 / 11 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.PoolStatistic | 0 / 2 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.data.Statistic | 0 / 10 | crates/zomboid-engine/src/zombie/network/packets.rs |
+| zombie.network.statistics.tools.WiresharkPluginUpdater | 0 / 1 | crates/zomboid-engine/src/zombie/network/packets.rs |
 | zombie.pathfind.Chunk | 5 / 20 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.ChunkLevel | 1 / 10 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.pathfind.ChunkUpdateTask | 2 / 6 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
@@ -1059,43 +1564,211 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.sandbox.CustomSandboxOptions | 3 / 6 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.sandbox.CustomStringSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.savefile.PlayerDB | 0 / 33 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/characters/iso_player.rs |
-| zombie.scripting.ScriptBucket | 1 / 17 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.ScriptBucketCollection | 1 / 20 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.ScriptManager | 21 / 134 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.ScriptParser | 4 / 17 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/modding/active_mods_file.rs, crates/zomboid-engine/src/zombie/scripting/script_parser.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
-| zombie.scripting.entity.GameEntityScript | 4 / 26 | crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.entity.components.crafting.CraftRecipe | 19 / 125 | crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs |
-| zombie.scripting.entity.components.crafting.InputScript | 5 / 105 | crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/input_script.rs |
-| zombie.scripting.entity.components.crafting.OutputScript | 4 / 42 | crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/output_script.rs |
-| zombie.scripting.entity.components.fluids.FluidContainerScript | 0 / 29 | crates/zomboid-engine/src/zombie/scripting/item.rs |
-| zombie.scripting.entity.components.spriteconfig.SpriteConfigScript | 4 / 52 | crates/zomboid-engine/src/zombie/scripting/sprite_config.rs |
-| zombie.scripting.objects.ActionSoundTime | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/objects/timed_action_script.rs |
-| zombie.scripting.objects.BaseScriptObject | 5 / 31 | crates/zomboid-engine/src/zombie/scripting/objects/base_script_object.rs |
-| zombie.scripting.objects.CraftRecipeGroup | 1 / 5 | crates/zomboid-engine/src/zombie/scripting/objects/craft_recipe_group.rs |
-| zombie.scripting.objects.CraftRecipeTag | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/objects/craft_recipe_tag.rs |
-| zombie.scripting.objects.GameSoundScript | 3 / 4 | crates/zomboid-engine/src/zombie/scripting/objects/game_sound_script.rs |
-| zombie.scripting.objects.Item | 5 / 336 | crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.objects.ItemTag | 1 / 6 | crates/zomboid-engine/src/zombie/scripting/objects/item_tag.rs |
-| zombie.scripting.objects.ItemType | 1 / 6 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs |
-| zombie.scripting.objects.ModelAttachment | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/objects/model_attachment.rs |
-| zombie.scripting.objects.ModelScript | 4 / 28 | crates/zomboid-engine/src/zombie/scripting/model_script.rs |
-| zombie.scripting.objects.MoodleType | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/objects/moodle_type.rs |
-| zombie.scripting.objects.ResourceLocation | 1 / 7 | crates/zomboid-engine/src/zombie/scripting/objects/resource_location.rs |
-| zombie.scripting.objects.ScriptModule | 2 / 50 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
-| zombie.scripting.objects.SoundTimelineScript | 3 / 5 | crates/zomboid-engine/src/zombie/scripting/objects/sound_timeline_script.rs |
-| zombie.scripting.objects.TimedActionScript | 1 / 19 | crates/zomboid-engine/src/zombie/scripting/objects/timed_action_script.rs |
-| zombie.scripting.objects.VehicleScript | 35 / 181 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_script.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
-| zombie.scripting.objects.VehicleTemplate | 1 / 2 | crates/zomboid-engine/src/zombie/scripting/objects/vehicle_template.rs |
-| zombie.scripting.objects.XuiColorsScript | 2 / 5 | crates/zomboid-engine/src/zombie/scripting/objects/xui_colors_script.rs |
-| zombie.scripting.objects.XuiConfigScript | 4 / 6 | crates/zomboid-engine/src/zombie/scripting/objects/xui_config_script.rs |
-| zombie.scripting.objects.XuiLayoutScript | 3 / 7 | crates/zomboid-engine/src/zombie/scripting/objects/xui_layout_script.rs |
-| zombie.scripting.objects.XuiSkinScript | 7 / 30 | crates/zomboid-engine/src/zombie/scripting/objects/xui_skin_script.rs |
-| zombie.scripting.ui.XuiAutoApply | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/ui/xui_auto_apply.rs |
-| zombie.scripting.ui.XuiLuaStyle | 9 / 52 | crates/zomboid-engine/src/zombie/scripting/ui/xui_lua_style.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_manager.rs |
-| zombie.scripting.ui.XuiManager | 11 / 18 | crates/zomboid-engine/src/zombie/scripting/script_manager.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_manager.rs |
-| zombie.scripting.ui.XuiScriptType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/ui/xui_script_type.rs |
-| zombie.scripting.ui.XuiSkin | 14 / 41 | crates/zomboid-engine/src/zombie/scripting/ui/xui_skin.rs |
-| zombie.scripting.ui.XuiVarType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/ui/xui_var_type.rs |
+| zombie.scripting.FileName | 0 / 4 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.IScriptObjectStore | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ScriptBucket | 2 / 17 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.ScriptBucketCollection | 2 / 20 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.ScriptLoadMode | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ScriptManager | 21 / 134 | crates/zomboid-engine/src/zombie/lua/exposed_methods.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.ScriptParser | 4 / 17 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/modding/active_mods_file.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_parser.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
+| zombie.scripting.ScriptType | 0 / 9 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.ComponentScript | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.GameEntityScript | 4 / 26 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.entity.GameEntityTemplate | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.attributes.AttributesScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.contextmenuconfig.ContextMenuConfigScript | 0 / 14 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.CraftBenchScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.CraftLogicScript | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.CraftRecipe | 19 / 125 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs |
+| zombie.scripting.entity.components.crafting.CraftRecipeComponentScript | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.DryingCraftLogicScript | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.DryingLogicScript | 0 / 13 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.FurnaceLogicScript | 0 / 12 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.InputScript | 5 / 105 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/input_script.rs |
+| zombie.scripting.entity.components.crafting.MashingLogicScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.crafting.OutputScript | 4 / 42 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/craft_recipe.rs, crates/zomboid-engine/src/zombie/scripting/entity/components/crafting/output_script.rs |
+| zombie.scripting.entity.components.crafting.WallCoveringConfigScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.fluids.FluidContainerScript | 0 / 29 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs |
+| zombie.scripting.entity.components.lua.LuaComponentScript | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.parts.PartsScript | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.resources.ResourcesScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.signals.SignalsScript | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.sound.CraftBenchSoundsScript | 0 / 4 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.spriteconfig.SpriteConfigScript | 4 / 52 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/sprite_config.rs |
+| zombie.scripting.entity.components.spriteconfig.SpriteOverlayConfigScript | 0 / 35 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.test.TestComponentScript | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.entity.components.ui.UiConfigScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.BucketRoot | 0 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.ItemConfig | 1 / 23 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.RandomGenerator | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.Randomizer | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.SelectorBucket | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.VariableBuilder | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.enums.RootType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.enums.SelectorType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.enums.SituatedType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorBoolAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorEnumAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorEnumSetAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorEnumStringSetAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorFluidContainer | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorLuaFunc | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorNumericAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.generators.GeneratorStringAttribute | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.script.BucketRootScript | 0 / 10 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.itemConfig.script.SelectorBucketScript | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.ItemCodeOnCreate | 0 / 69 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.ItemCodeOnTest | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.RecipeCodeHelper | 0 / 11 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.RecipeCodeOnCooked | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.RecipeCodeOnCreate | 0 / 89 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.RecipeCodeOnEat | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.logic.RecipeCodeOnTest | 0 / 14 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ActionSoundTime | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/timed_action_script.rs |
+| zombie.scripting.objects.AmmoType | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.AnimalFeedType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.AnimationsMesh | 2 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.AttachmentType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.BaseScriptObject | 7 / 31 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/base_script_object.rs |
+| zombie.scripting.objects.Book | 0 / 9 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.BookSubject | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Brochure | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Business | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Catalogue | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CharacterProfession | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CharacterProfessionDefinitionScript | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CharacterTrait | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CharacterTraitDefinitionScript | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ClockScript | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ComicBook | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ContainerType | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CoverType | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CraftRecipeCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CraftRecipeGroup | 1 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/craft_recipe_group.rs |
+| zombie.scripting.objects.CraftRecipeKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CraftRecipeTag | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/craft_recipe_tag.rs |
+| zombie.scripting.objects.CullFace | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.CustomContextMenu | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.DamageCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.DigType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Doodle | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.DoodleKids | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EatType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EnergyDefinitionScript | 1 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EntityCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EntityKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EvolvedRecipe | 1 / 29 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EvolvedRecipeKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.EvolvedRecipeTemplateKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FaceType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Fixing | 1 / 25 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Flier | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FluidDefinitionScript | 2 / 44 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FluidFilterScript | 1 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FluidKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.FoodType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.GameSoundScript | 3 / 4 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/game_sound_script.rs |
+| zombie.scripting.objects.IModelAttachmentOwner | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Item | 5 / 336 | crates/zomboid-engine/src/zombie/characters/player_combat.rs, crates/zomboid-engine/src/zombie/inventory/runtime/clothing.rs, crates/zomboid-engine/src/zombie/inventory/runtime/item.rs, crates/zomboid-engine/src/zombie/lua/exposed_game.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/item.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.objects.ItemBodyLocation | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemDisplayCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemFabricType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemFilterScript | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemKey | 0 / 19 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemRecipe | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemReplacement | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ItemTag | 1 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/item_tag.rs |
+| zombie.scripting.objects.ItemType | 1 / 6 | crates/zomboid-engine/src/zombie/inventory/inventory_item.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Job | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.LearnedRecipeConstantKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Letter | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Locket | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Magazine | 0 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.MagazineSubject | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.MannequinScript | 2 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.MetaRecipe | 0 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ModRegistries | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ModelAttachment | 1 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/model_attachment.rs |
+| zombie.scripting.objects.ModelAttachmentId | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ModelKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ModelScript | 4 / 28 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/model_script.rs |
+| zombie.scripting.objects.ModelWeaponPart | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.MoodleType | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/moodle_type.rs |
+| zombie.scripting.objects.MovableRecipe | 0 / 16 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Newspaper | 0 / 10 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.OldNewspaper | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.PetName | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Photo | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.PhysicsHitReaction | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.PhysicsHitReactionScript | 1 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.PhysicsShapeScript | 1 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Postcard | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.PourType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RagdollAnchor | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RagdollBodyDynamics | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RagdollBodyPartInfo | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RagdollConstraint | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RagdollScript | 1 / 24 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ReadType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Recipe | 1 / 43 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RecipeKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Registries | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.Registry | 0 / 10 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.RegistryReset | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ResourceLocation | 1 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/resource_location.rs |
+| zombie.scripting.objects.RpgManual | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.ScriptModule | 3 / 50 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs |
+| zombie.scripting.objects.SeasonRecipe | 0 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SignType | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SoundCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SoundKey | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SoundMapKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SoundMasters | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SoundTimelineScript | 3 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/sound_timeline_script.rs |
+| zombie.scripting.objects.SpriteOverlayConfigKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.StringListScript | 2 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.SwingAnim | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.TimedActionKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.TimedActionScript | 1 / 19 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/timed_action_script.rs |
+| zombie.scripting.objects.UniqueRecipe | 1 / 13 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleArea | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleAttachment | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleEngineRpmType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleItemEquip | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleKey | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleMechanicArea | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehiclePart | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehiclePartModel | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehiclePassenger | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehiclePosition | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleScript | 35 / 181 | crates/zomboid-engine/src/bin/pz-dump.rs, crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_script.rs, crates/zomboid-engine/tests/oracle_hashes.rs |
+| zombie.scripting.objects.VehicleSwitchSeat | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleTable | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleTemplate | 1 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/vehicle_template.rs |
+| zombie.scripting.objects.VehicleTemplateKey | 0 / 1 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.VehicleWheel | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WallCoveringType | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WeaponCategory | 0 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WeaponFireMode | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WeaponPartType | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WeaponReloadType | 0 / 3 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.WeaponSubCategory | 0 / 2 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.objects.XuiColorsScript | 2 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/xui_colors_script.rs |
+| zombie.scripting.objects.XuiConfigScript | 4 / 6 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/xui_config_script.rs |
+| zombie.scripting.objects.XuiLayoutScript | 3 / 7 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/xui_layout_script.rs |
+| zombie.scripting.objects.XuiSkinScript | 7 / 30 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/objects/xui_skin_script.rs |
+| zombie.scripting.ui.TextAlign | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ui.VectorPosAlign | 0 / 5 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ui.XuiAutoApply | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_auto_apply.rs |
+| zombie.scripting.ui.XuiLuaStyle | 9 / 52 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_lua_style.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_manager.rs |
+| zombie.scripting.ui.XuiManager | 11 / 18 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/script_manager.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_manager.rs |
+| zombie.scripting.ui.XuiReference | 1 / 8 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ui.XuiScript | 1 / 162 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ui.XuiScriptType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_script_type.rs |
+| zombie.scripting.ui.XuiSkin | 14 / 41 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_skin.rs |
+| zombie.scripting.ui.XuiTableScript | 1 / 20 | crates/zomboid-engine/src/zombie/scripting/catalog.rs |
+| zombie.scripting.ui.XuiVarType | 0 / 0 | crates/zomboid-engine/src/zombie/scripting/catalog.rs, crates/zomboid-engine/src/zombie/scripting/ui/xui_var_type.rs |
 | zombie.statistics.Achievement | 0 / 7 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.Statistic | 0 / 7 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.StatisticCategory | 0 / 0 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
@@ -1149,13 +1822,91 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.world.StringDictionary | 2 / 24 | crates/zomboid-engine/src/zombie/world/dictionary_data.rs |
 | zombie.world.WorldDictionary | 3 / 35 | crates/zomboid-engine/src/zombie/inventory/runtime/world.rs, crates/zomboid-engine/src/zombie/world/dictionary_data.rs |
 | zombie.world.moddata.GlobalModData | 5 / 17 | crates/zomboid-engine/src/zombie/world/moddata/global_mod_data.rs |
-| zombie.worldMap.WorldMapVisited | 0 / 50 | crates/zomboid-engine/src/zombie/world_map/world_map_visited.rs |
-| zombie.worldMap.symbols.MapSymbolDefinitions | 2 / 11 | crates/zomboid-engine/src/zombie/world_map/symbols/map_symbol_definitions.rs |
-| zombie.worldMap.symbols.SymbolSaveData | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapBaseSymbol | 2 / 45 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapSymbols | 2 / 23 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapTextSymbol | 0 / 23 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
-| zombie.worldMap.symbols.WorldMapTextureSymbol | 0 / 12 | crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.FileTask_LoadImagePyramidTexture | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.FileTask_LoadWorldMapBinary | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.FileTask_LoadWorldMapXML | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.ImagePyramid | 0 / 53 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.MapDefinitions | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.MapProjection | 0 / 10 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.Rasterize | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.StrokeGeometry | 0 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.UIWorldMap | 1 / 28 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.UIWorldMapV1 | 0 / 62 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.UIWorldMapV2 | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.UIWorldMapV3 | 0 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMap | 0 / 49 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapBinary | 0 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapCell | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapData | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapDataAssetManager | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapFeature | 0 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapGeometry | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapImages | 0 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapJNI | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapPoint | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapPoints | 0 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapProperties | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRemotePlayer | 0 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRemotePlayers | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRenderCell | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRenderLayer | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapRenderer | 1 / 111 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapSettings | 2 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapVBOs | 0 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapVisited | 3 / 50 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/world_map_visited.rs |
+| zombie.worldMap.WorldMapVisitedServer | 1 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.WorldMapXML | 0 / 10 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.editor.WorldMapEditorState | 3 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapGridSquareMarker | 0 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapMarker | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapMarkers | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.markers.WorldMapMarkersV1 | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.network.HiddenAuthors | 0 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.network.WorldMapClient | 0 / 21 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.network.WorldMapServer | 0 / 20 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.network.WorldMapSymbolNetworkInfo | 2 / 18 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.CharLayout | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.ClosestPoint | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.EditStreetV1 | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.EditStreetsV1 | 1 / 27 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.IWorldMapStreetListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.Intersection | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.PointOn | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.StreetLookup | 0 / 17 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.StreetPoints | 0 / 14 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.StreetRenderData | 1 / 5 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreet | 1 / 62 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreetV1 | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreets | 1 / 33 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreetsV1 | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.streets.WorldMapStreetsXML | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.IWorldMapStyleListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapLineStyleLayer | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapPolygonStyleLayer | 1 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapPyramidStyleLayer | 1 / 8 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapStyle | 0 / 16 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapStyleLayer | 0 / 15 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapStyleV1 | 0 / 76 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapStyleV2 | 0 / 33 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapTextStyleLayer | 1 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.styles.WorldMapTextureStyleLayer | 1 / 7 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.DoublePoint | 0 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.DoublePointPool | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.IWorldMapSymbolListener | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.MapSymbolDefinitions | 2 / 11 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/map_symbol_definitions.rs |
+| zombie.worldMap.symbols.SymbolLayout | 0 / 1 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.SymbolSaveData | 2 / 4 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.SymbolsLayoutData | 0 / 6 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.SymbolsRenderData | 1 / 3 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.TextLayout | 0 / 9 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapBaseSymbol | 2 / 45 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapSymbolCollisions | 0 / 2 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapSymbols | 2 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapSymbolsAPI | 0 / 0 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapSymbolsV1 | 0 / 44 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapSymbolsV2 | 0 / 93 | crates/zomboid-engine/src/zombie/world_map/catalog.rs |
+| zombie.worldMap.symbols.WorldMapTextSymbol | 3 / 23 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
+| zombie.worldMap.symbols.WorldMapTextureSymbol | 3 / 12 | crates/zomboid-engine/src/zombie/world_map/catalog.rs, crates/zomboid-engine/src/zombie/world_map/symbols/world_map_symbols.rs |
 
 ## Citations that match no decompiled class or method (fix the comment)
 
