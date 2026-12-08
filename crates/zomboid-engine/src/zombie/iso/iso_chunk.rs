@@ -138,6 +138,7 @@ impl IsoChunk {
     }
 
     /// zombie.iso.IsoChunk.ensureNotNull
+    #[allow(clippy::too_many_arguments)]
     fn ensure_not_null(
         &mut self,
         lx: i32,
