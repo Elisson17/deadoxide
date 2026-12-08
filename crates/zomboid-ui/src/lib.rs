@@ -40,8 +40,52 @@ pub struct CraftRecipeSummary {
     pub detail: String,
 }
 
+/// Real survivor profile, skills, and clothing protection data for `ISCharacterInfoWindow`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharacterInfoData {
+    pub name: String,
+    pub profession: String,
+    pub weight_kg: f32,
+    pub hours_survived: f32,
+    pub zombie_kills: u32,
+    /// `(perk_name, level 0..=10)`
+    pub skills: Vec<(String, u8)>,
+    /// `(body_part, bite_pct, scratch_pct)`
+    pub protection: Vec<(String, u8, u8)>,
+}
+
+impl Default for CharacterInfoData {
+    fn default() -> Self {
+        Self {
+            name: "Taylor Stallworth".into(),
+            profession: "Unemployed".into(),
+            weight_kg: 80.0,
+            hours_survived: 2.5,
+            zombie_kills: 0,
+            skills: vec![
+                ("Fitness".into(), 5),
+                ("Strength".into(), 5),
+                ("Sprinting".into(), 1),
+                ("Carpentry".into(), 2),
+                ("First Aid".into(), 1),
+                ("Tailoring".into(), 1),
+                ("Mechanics".into(), 1),
+                ("Aiming".into(), 1),
+            ],
+            protection: vec![
+                ("Head".into(), 0, 0),
+                ("Neck".into(), 0, 0),
+                ("Torso".into(), 10, 20),
+                ("Hands".into(), 0, 0),
+                ("Legs".into(), 15, 25),
+                ("Feet".into(), 20, 35),
+            ],
+        }
+    }
+}
+
 /// UI visibility state owned by the client shell.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UiState {
     pub show_inventory: bool,
     pub show_health: bool,
@@ -50,8 +94,32 @@ pub struct UiState {
     pub show_title_screen: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
+    /// Active tab in `ISCharacterInfoWindow`: `0=Info`, `1=Health`, `2=Skills`, `3=Protection`.
+    pub char_tab: usize,
+    /// Active tab in `MainOptions`: `0=Display`, `1=Audio`, `2=Key Bindings`, `3=Controller`, `4=UI`, `5=Accessibility`.
+    pub options_tab: usize,
     pub minimap: MinimapData,
     pub craft_recipes: Vec<CraftRecipeSummary>,
+    pub char_info: CharacterInfoData,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            show_inventory: false,
+            show_health: false,
+            show_main_menu: false,
+            show_options: false,
+            show_title_screen: false,
+            show_crafting: false,
+            show_minimap: false,
+            char_tab: 1,
+            options_tab: 1,
+            minimap: MinimapData::default(),
+            craft_recipes: Vec::new(),
+            char_info: CharacterInfoData::default(),
+        }
+    }
 }
 
 /// Format a concise status line for window title / headless overlay diagnostics.
@@ -560,5 +628,41 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let (bx, by) = hud::options_back_rect(vp.0 as f32, vp.1 as f32).center();
         assert_eq!(handle_click_with_action(vp, &snap, &mut state, bx, by, false).0, UiHitAction::OptionsBack);
         assert!(!state.show_options);
+    }
+
+    #[test]
+    fn char_tabs_options_tabs_craft_button_and_title_continue_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+        state.show_title_screen = true;
+
+        // Title CONTINUE dismisses title screen
+        let (tx, ty) = hud::title_continue_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, tx, ty, false).0, UiHitAction::TitleContinue);
+        assert!(!state.show_title_screen);
+
+        // Character Info tabs: Info (0), Health (1), Skills (2), Protection (3)
+        state.show_health = true;
+        for (idx, expected) in [(0, "CHARACTER INFO"), (2, "SKILLS"), (3, "PROTECTION")] {
+            let (rx, ry) = hud::char_tab_rect(hud::PANEL_X, 256.0, idx).center();
+            assert_eq!(handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0, UiHitAction::SelectCharTab(idx));
+            let dl = build_hud(vp, &snap, &state);
+            assert!(dl.texts.iter().any(|t| t == expected), "missing {expected}");
+        }
+
+        // Crafting CRAFT (B) button hit-test
+        state.show_crafting = true;
+        let (cx, cy) = hud::craft_action_button_rect(&state).center();
+        assert_eq!(hit_test(vp, &snap, &state, cx, cy), UiHitAction::CraftSelected);
+
+        // MainOptions DISPLAY (0) and KEY BINDINGS (2) tabs
+        state.show_options = true;
+        let (dx, dy) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 0).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, dx, dy, false).0, UiHitAction::SelectOptionsTab(0));
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "Resolution"));
+        let (kx, ky) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 2).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, kx, ky, false).0, UiHitAction::SelectOptionsTab(2));
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "B42 Crafting"));
     }
 }

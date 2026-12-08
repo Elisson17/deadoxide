@@ -25,6 +25,7 @@ pub struct HudOptions {
     pub show_title_screen: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
+    pub char_tab: usize,
     pub audio_trace: bool,
 }
 
@@ -75,8 +76,11 @@ impl LiveHud {
             show_title_screen: opts.show_title_screen,
             show_crafting: opts.show_crafting,
             show_minimap: opts.show_minimap,
+            char_tab: opts.char_tab,
+            options_tab: 1,
             minimap: MinimapData::default(),
             craft_recipes: Vec::new(),
+            char_info: zomboid_ui::CharacterInfoData::default(),
         };
 
         Self {

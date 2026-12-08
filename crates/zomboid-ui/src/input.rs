@@ -1,8 +1,9 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
-    craft_button_rect, health_button_rect, inventory_button_rect, inventory_item_rect,
-    loot_item_rect, map_button_rect, options_back_rect, pause_menu_layout, watch_speed_rect,
-    INV_MAX_ROWS,
+    char_tab_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
+    inventory_button_rect, inventory_item_rect, loot_item_rect, map_button_rect,
+    options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
+    title_options_rect, watch_speed_rect, INV_MAX_ROWS, PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -15,6 +16,11 @@ pub enum UiHitAction {
     ToggleInventory,
     ToggleCrafting,
     ToggleMap,
+    SelectCharTab(usize),
+    SelectOptionsTab(usize),
+    CraftSelected,
+    TitleContinue,
+    TitleOptions,
     CycleSpeed,
     InventoryItem {
         slot: usize,
@@ -41,8 +47,24 @@ pub fn hit_test(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    // Title screen intercepts all clicks while visible.
+    if state.show_title_screen {
+        if title_continue_rect().contains(x, y) {
+            return UiHitAction::TitleContinue;
+        }
+        if title_options_rect().contains(x, y) {
+            return UiHitAction::TitleOptions;
+        }
+        return UiHitAction::None;
+    }
+
     // Options modal intercepts all clicks while visible.
     if state.show_options {
+        for idx in 0..6 {
+            if options_tab_rect(vw, vh, idx).contains(x, y) {
+                return UiHitAction::SelectOptionsTab(idx);
+            }
+        }
         if options_back_rect(vw, vh).contains(x, y) {
             return UiHitAction::OptionsBack;
         }
@@ -84,6 +106,20 @@ pub fn hit_test(
     // Digital watch speed strip
     if watch_speed_rect(vw).contains(x, y) {
         return UiHitAction::CycleSpeed;
+    }
+
+    // ISCharacterInfoWindow tabs (Info | Health | Skills | Protection)
+    if state.show_health && !state.show_inventory {
+        for idx in 0..4 {
+            if char_tab_rect(PANEL_X, 256.0, idx).contains(x, y) {
+                return UiHitAction::SelectCharTab(idx);
+            }
+        }
+    }
+
+    // ISHandCraftWindow CRAFT (B) button
+    if state.show_crafting && craft_action_button_rect(state).contains(x, y) {
+        return UiHitAction::CraftSelected;
     }
 
     // Inventory & nearby Loot container item rows
@@ -150,6 +186,20 @@ pub fn handle_click_with_action(
         UiHitAction::ToggleMap => {
             state.show_minimap = !state.show_minimap;
         }
+        UiHitAction::SelectCharTab(idx) => {
+            state.char_tab = (*idx).min(3);
+        }
+        UiHitAction::SelectOptionsTab(idx) => {
+            state.options_tab = (*idx).min(5);
+        }
+        UiHitAction::TitleContinue => {
+            state.show_title_screen = false;
+        }
+        UiHitAction::TitleOptions => {
+            state.show_title_screen = false;
+            state.show_options = true;
+        }
+        UiHitAction::CraftSelected => {}
         UiHitAction::CycleSpeed => {
             let next_speed = if snap.paused || snap.speed == 0 {
                 1

@@ -413,7 +413,7 @@ pub fn build_hud_with_assets(
     }
 
     if state.show_options {
-        draw_options_screen(&mut dl, vw, vh, assets);
+        draw_options_screen(&mut dl, vw, vh, state, assets);
         return dl;
     }
 
@@ -453,7 +453,7 @@ pub fn build_hud_with_assets(
         } else {
             panel_y.max(256.0)
         };
-        draw_health_panel(&mut dl, PANEL_X, health_y, snap, assets);
+        draw_health_panel(&mut dl, PANEL_X, health_y, snap, state, assets);
     }
 
     if state.show_crafting {
@@ -898,12 +898,76 @@ fn draw_container_panel(
     h
 }
 
-/// 1:1 Project Zomboid `ISCharacterInfoWindow.lua` + `ISHealthPanel.lua` with authentic `male_base` silhouette.
+/// Rectangle for tab `idx` (`0..4`: Info, Health, Skills, Protection) in `ISCharacterInfoWindow`.
+pub fn char_tab_rect(panel_x: f32, panel_y: f32, idx: usize) -> UiRect {
+    let w = 386.0;
+    let title_h = 18.0;
+    let tab_h = 20.0;
+    let tab_w = (w - 2.0) / 4.0;
+    UiRect::new(panel_x + 1.0 + idx as f32 * tab_w, panel_y + title_h + 1.0, tab_w, tab_h)
+}
+
+/// Rectangle for the `CRAFT (B)` button in `ISHandCraftWindow`.
+pub fn craft_action_button_rect(state: &UiState) -> UiRect {
+    let x = if state.show_health { PANEL_X + 398.0 } else { PANEL_X };
+    let y = 256.0;
+    let w = 340.0;
+    let h = 236.0;
+    let btn_w = 104.0;
+    let btn_h = 24.0;
+    UiRect::new(x + w - btn_w - 8.0, y + h - btn_h - 8.0, btn_w, btn_h)
+}
+
+/// Rectangle for `CONTINUE` on the 1:1 `Title Screen`.
+pub fn title_continue_rect() -> UiRect {
+    UiRect::new(72.0, 184.0, 220.0, 32.0)
+}
+
+/// Rectangle for `OPTIONS` on the 1:1 `Title Screen`.
+pub fn title_options_rect() -> UiRect {
+    UiRect::new(72.0, 184.0 + 4.0 * 36.0 + 46.0, 220.0, 32.0)
+}
+
+/// Rectangle for tab `idx` (`0..6`) of `MainOptions.lua`.
+pub fn options_tab_rect(vw: f32, vh: f32, idx: usize) -> UiRect {
+    let pw = (vw - 120.0).min(860.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+    let tab_w = (pw - 32.0) / 6.0;
+    UiRect::new(px + 16.0 + idx as f32 * tab_w, py + 44.0, tab_w, 24.0)
+}
+
+fn draw_body_silhouette(
+    dl: &mut HudDrawList,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    assets: Option<&UiAssets>,
+) {
+    dl.push_rect(x, y, w, h, [0.04, 0.05, 0.04, 0.72], 0.0);
+    dl.push_border(x, y, w, h, [0.28, 0.28, 0.28, 0.85], 0.0, 1.0);
+    if let Some(sp) = assets.and_then(|a| a.sprite("health_body_male")) {
+        let pad = 4.0;
+        let max_w = w - pad * 2.0;
+        let max_h = h - pad * 2.0;
+        let scale = (max_w / sp.width.max(1) as f32).min(max_h / sp.height.max(1) as f32);
+        let dw = sp.width as f32 * scale;
+        let dh = sp.height as f32 * scale;
+        let dx = x + (w - dw) * 0.5;
+        let dy = y + (h - dh) * 0.5;
+        dl.push_sprite(dx, dy, dw, dh, sp.uv, [0.85, 0.95, 0.85, 0.95]);
+    }
+}
+
+/// 1:1 Project Zomboid `ISCharacterInfoWindow.lua` (`Info | Health | Skills | Protection`).
 fn draw_health_panel(
     dl: &mut HudDrawList,
     x: f32,
     y: f32,
     snap: &GameSnapshot,
+    state: &UiState,
     assets: Option<&UiAssets>,
 ) -> f32 {
     let p = &snap.player;
@@ -911,6 +975,8 @@ fn draw_health_panel(
     let h = 236.0;
     let title_h = 18.0;
     let tab_h = 20.0;
+    let active_tab = state.char_tab.min(3);
+    let titles = ["CHARACTER INFO", "HEALTH", "SKILLS", "PROTECTION"];
 
     // Authentic ISCollapsableWindow frame (sharp 1px border, dark translucent fill)
     dl.push_rect(x, y, w, h, [0.0, 0.0, 0.0, 0.84], 0.0);
@@ -919,22 +985,21 @@ fn draw_health_panel(
     dl.push_rect(x + 1.0, y + 1.0, w - 2.0, title_h, [0.08, 0.08, 0.08, 0.96], 0.0);
     dl.push_rect(x + 1.0, y + title_h, w - 2.0, 1.0, [0.35, 0.35, 0.35, 0.9], 0.0);
     dl.push_text_styled(x + 6.0, y + 3.0, "x", 1.2, TEXT_MUTED, assets);
-    dl.push_text_centered_styled(x, y + 3.0, w, "HEALTH", 1.25, TEXT_PRIMARY, assets);
+    dl.push_text_centered_styled(x, y + 3.0, w, titles[active_tab], 1.25, TEXT_PRIMARY, assets);
 
     // Authentic ISCharacterInfoWindow tabs: Info | Health | Skills | Protection
     let tab_y = y + title_h + 1.0;
     let tabs = ["Info", "Health", "Skills", "Protection"];
-    let tab_w = (w - 2.0) / tabs.len() as f32;
     for (i, tab) in tabs.iter().enumerate() {
-        let tx = x + 1.0 + i as f32 * tab_w;
-        let active = i == 1;
-        let bg = if active { [0.16, 0.16, 0.16, 0.96] } else { [0.04, 0.04, 0.04, 0.92] };
-        dl.push_rect(tx, tab_y, tab_w, tab_h, bg, 0.0);
-        dl.push_border(tx, tab_y, tab_w, tab_h, [0.36, 0.36, 0.36, 0.95], 0.0, 1.0);
+        let tr = char_tab_rect(x, y, i);
+        let active = i == active_tab;
+        let bg = if active { [0.18, 0.18, 0.18, 0.96] } else { [0.04, 0.04, 0.04, 0.92] };
+        dl.push_rect(tr.x, tr.y, tr.w, tr.h, bg, 0.0);
+        dl.push_border(tr.x, tr.y, tr.w, tr.h, [0.36, 0.36, 0.36, 0.95], 0.0, 1.0);
         dl.push_text_centered_styled(
-            tx,
-            tab_y + 4.0,
-            tab_w,
+            tr.x,
+            tr.y + 4.0,
+            tr.w,
             tab,
             1.15,
             if active { TEXT_PRIMARY } else { TEXT_MUTED },
@@ -943,81 +1008,120 @@ fn draw_health_panel(
     }
 
     let content_y = tab_y + tab_h + 8.0;
-
-    // Left column: authentic Project Zomboid body silhouette (male_base from UI*.pack)
     let body_box_x = x + 8.0;
     let body_box_w = 104.0;
     let body_box_h = h - (content_y - y) - 10.0;
-    dl.push_rect(body_box_x, content_y, body_box_w, body_box_h, [0.04, 0.05, 0.04, 0.72], 0.0);
-    dl.push_border(body_box_x, content_y, body_box_w, body_box_h, [0.28, 0.28, 0.28, 0.85], 0.0, 1.0);
-    if let Some(sp) = assets.and_then(|a| a.sprite("health_body_male")) {
-        let pad = 4.0;
-        let max_w = body_box_w - pad * 2.0;
-        let max_h = body_box_h - pad * 2.0;
-        let scale = (max_w / sp.width.max(1) as f32).min(max_h / sp.height.max(1) as f32);
-        let dw = sp.width as f32 * scale;
-        let dh = sp.height as f32 * scale;
-        let dx = body_box_x + (body_box_w - dw) * 0.5;
-        let dy = content_y + (body_box_h - dh) * 0.5;
-        dl.push_sprite(dx, dy, dw, dh, sp.uv, [0.85, 0.95, 0.85, 0.95]);
-    }
-
-    // Right column: Overall Body Status, green HP bar, vitals, and injury list
     let rx = body_box_x + body_box_w + 10.0;
     let rw = w - (rx - x) - 10.0;
 
-    let status = if p.dead || p.health <= 0.0 {
-        "Deceased"
-    } else if p.health < 35.0 {
-        "Critical"
-    } else if p.health < 75.0 {
-        "Injured"
-    } else {
-        "Healthy"
-    };
-    let hp_frac = (p.health / 100.0).clamp(0.0, 1.0);
+    match active_tab {
+        0 => {
+            // ISCharacterScreen.lua (Info tab)
+            draw_body_silhouette(dl, body_box_x, content_y, body_box_w, body_box_h, assets);
+            let ci = &state.char_info;
+            dl.push_text_styled(rx, content_y + 2.0, &ci.name, 1.35, WATCH_AMBER, assets);
+            dl.push_text_styled(rx, content_y + 24.0, &format!("Profession: {}", ci.profession), 1.15, TEXT_PRIMARY, assets);
+            dl.push_text_styled(rx, content_y + 44.0, &format!("Weight: {:.1} kg", ci.weight_kg), 1.15, TEXT_PRIMARY, assets);
+            dl.push_text_styled(rx, content_y + 64.0, &format!("Survived: {:.1} hrs", ci.hours_survived), 1.15, TEXT_MUTED, assets);
+            dl.push_text_styled(rx, content_y + 84.0, &format!("Zombies Killed: {}", ci.zombie_kills), 1.15, TEXT_MUTED, assets);
+            dl.push_text_styled(rx, content_y + 108.0, "Traits: Survivor", 1.15, [0.65, 0.85, 0.65, 0.95], assets);
+        }
+        2 => {
+            // ISCharacterInfo.lua (Skills tab with authentic 10-square perk level bars)
+            let sx = x + 12.0;
+            let bar_x = x + 132.0;
+            let sq = 16.0;
+            let gap = 3.0;
+            for (i, (perk, lvl)) in state.char_info.skills.iter().take(8).enumerate() {
+                let ry = content_y + i as f32 * 22.0;
+                dl.push_text_styled(sx, ry + 2.0, perk, 1.15, TEXT_PRIMARY, assets);
+                for s in 0..10u8 {
+                    let qx = bar_x + s as f32 * (sq + gap);
+                    let filled = s < *lvl;
+                    let fill = if filled {
+                        [0.48, 0.76, 0.36, 0.95]
+                    } else {
+                        [0.10, 0.10, 0.10, 0.90]
+                    };
+                    dl.push_rect(qx, ry + 2.0, sq, 13.0, fill, 0.0);
+                    dl.push_border(qx, ry + 2.0, sq, 13.0, [0.32, 0.32, 0.32, 0.9], 0.0, 1.0);
+                }
+                dl.push_text_right_styled(x + w - 12.0, ry + 2.0, &format!("{lvl}/10"), 1.1, TEXT_MUTED, assets);
+            }
+        }
+        3 => {
+            // ISCharacterProtection.lua (Protection tab: male_base + Bite/Scratch %)
+            draw_body_silhouette(dl, body_box_x, content_y, body_box_w, body_box_h, assets);
+            dl.push_text_styled(rx, content_y + 2.0, "Body Part", 1.15, WATCH_AMBER, assets);
+            dl.push_text_styled(rx + 110.0, content_y + 2.0, "Bite", 1.15, WATCH_AMBER, assets);
+            dl.push_text_right_styled(rx + rw, content_y + 2.0, "Scratch", 1.15, WATCH_AMBER, assets);
+            dl.push_rect(rx, content_y + 18.0, rw, 1.0, [0.35, 0.35, 0.35, 0.9], 0.0);
+            for (i, (part, bite, scratch)) in state.char_info.protection.iter().take(6).enumerate() {
+                let ry = content_y + 24.0 + i as f32 * 24.0;
+                dl.push_text_styled(rx, ry, part, 1.15, TEXT_PRIMARY, assets);
+                let bcol = if *bite > 0 { WATCH_LED } else { TEXT_MUTED };
+                let scol = if *scratch > 0 { WATCH_LED } else { TEXT_MUTED };
+                dl.push_text_styled(rx + 110.0, ry, &format!("{bite}%"), 1.15, bcol, assets);
+                dl.push_text_right_styled(rx + rw, ry, &format!("{scratch}%"), 1.15, scol, assets);
+            }
+        }
+        _ => {
+            // ISHealthPanel.lua (Health tab: male_base + Overall Body Status + HP + vitals)
+            draw_body_silhouette(dl, body_box_x, content_y, body_box_w, body_box_h, assets);
 
-    dl.push_text_styled(rx, content_y + 2.0, "Overall Body Status:", 1.2, TEXT_PRIMARY, assets);
-    dl.push_text_right_styled(rx + rw, content_y + 2.0, status, 1.2, health_bar_color(hp_frac), assets);
+            let status = if p.dead || p.health <= 0.0 {
+                "Deceased"
+            } else if p.health < 35.0 {
+                "Critical"
+            } else if p.health < 75.0 {
+                "Injured"
+            } else {
+                "Healthy"
+            };
+            let hp_frac = (p.health / 100.0).clamp(0.0, 1.0);
 
-    let bar_y = content_y + 20.0;
-    let hp_str = format!("HP: {:.0}/100", p.health.clamp(0.0, 100.0));
-    dl.push_rect(rx, bar_y, rw, 14.0, [0.06, 0.06, 0.06, 0.95], 0.0);
-    dl.push_border(rx, bar_y, rw, 14.0, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
-    dl.push_rect(rx + 1.0, bar_y + 1.0, (rw - 2.0) * hp_frac, 12.0, health_bar_color(hp_frac), 0.0);
-    dl.push_text_centered_styled(rx, bar_y + 1.0, rw, &hp_str, 1.15, [0.98, 0.98, 0.98, 1.0], assets);
+            dl.push_text_styled(rx, content_y + 2.0, "Overall Body Status:", 1.2, TEXT_PRIMARY, assets);
+            dl.push_text_right_styled(rx + rw, content_y + 2.0, status, 1.2, health_bar_color(hp_frac), assets);
 
-    let row2_y = bar_y + 24.0;
-    let temp_str = format!("Body Temp: {:.1}°C", p.body_temp_c);
-    dl.push_text_styled(rx, row2_y, &temp_str, 1.2, TEXT_PRIMARY, assets);
+            let bar_y = content_y + 20.0;
+            let hp_str = format!("HP: {:.0}/100", p.health.clamp(0.0, 100.0));
+            dl.push_rect(rx, bar_y, rw, 14.0, [0.06, 0.06, 0.06, 0.95], 0.0);
+            dl.push_border(rx, bar_y, rw, 14.0, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
+            dl.push_rect(rx + 1.0, bar_y + 1.0, (rw - 2.0) * hp_frac, 12.0, health_bar_color(hp_frac), 0.0);
+            dl.push_text_centered_styled(rx, bar_y + 1.0, rw, &hp_str, 1.15, [0.98, 0.98, 0.98, 1.0], assets);
 
-    let row3_y = row2_y + 20.0;
-    let needs1 = format!(
-        "Hunger {:2.0}%   Thirst {:2.0}%",
-        p.hunger.clamp(0.0, 1.0) * 100.0,
-        p.thirst.clamp(0.0, 1.0) * 100.0
-    );
-    dl.push_text_styled(rx, row3_y, &needs1, 1.15, TEXT_MUTED, assets);
+            let row2_y = bar_y + 24.0;
+            let temp_str = format!("Body Temp: {:.1}°C", p.body_temp_c);
+            dl.push_text_styled(rx, row2_y, &temp_str, 1.2, TEXT_PRIMARY, assets);
 
-    let row4_y = row3_y + 18.0;
-    let needs2 = format!(
-        "Panic  {:2.0}%   Fatigue {:2.0}%",
-        p.panic.clamp(0.0, 1.0) * 100.0,
-        p.fatigue.clamp(0.0, 1.0) * 100.0
-    );
-    dl.push_text_styled(rx, row4_y, &needs2, 1.15, TEXT_MUTED, assets);
+            let row3_y = row2_y + 20.0;
+            let needs1 = format!(
+                "Hunger {:2.0}%   Thirst {:2.0}%",
+                p.hunger.clamp(0.0, 1.0) * 100.0,
+                p.thirst.clamp(0.0, 1.0) * 100.0
+            );
+            dl.push_text_styled(rx, row3_y, &needs1, 1.15, TEXT_MUTED, assets);
 
-    let row5_y = row4_y + 18.0;
-    let end_str = format!("Endurance {:3.0}%", p.endurance.clamp(0.0, 1.0) * 100.0);
-    dl.push_text_styled(rx, row5_y, &end_str, 1.15, [0.55, 0.78, 0.95, 0.95], assets);
+            let row4_y = row3_y + 18.0;
+            let needs2 = format!(
+                "Panic  {:2.0}%   Fatigue {:2.0}%",
+                p.panic.clamp(0.0, 1.0) * 100.0,
+                p.fatigue.clamp(0.0, 1.0) * 100.0
+            );
+            dl.push_text_styled(rx, row4_y, &needs2, 1.15, TEXT_MUTED, assets);
 
-    // Injury / bandaged status box
-    let inj_y = row5_y + 22.0;
-    let inj_h = (y + h - 10.0 - inj_y).max(28.0);
-    dl.push_rect(rx, inj_y, rw, inj_h, [0.05, 0.05, 0.05, 0.85], 0.0);
-    dl.push_border(rx, inj_y, rw, inj_h, [0.30, 0.30, 0.30, 0.9], 0.0, 1.0);
-    let inj_label = if p.dead { "Deceased" } else if p.health < 99.0 { "Wounded" } else { "No injuries" };
-    dl.push_text_styled(rx + 8.0, inj_y + 8.0, inj_label, 1.15, health_bar_color(hp_frac), assets);
+            let row5_y = row4_y + 18.0;
+            let end_str = format!("Endurance {:3.0}%", p.endurance.clamp(0.0, 1.0) * 100.0);
+            dl.push_text_styled(rx, row5_y, &end_str, 1.15, [0.55, 0.78, 0.95, 0.95], assets);
+
+            let inj_y = row5_y + 22.0;
+            let inj_h = (y + h - 10.0 - inj_y).max(28.0);
+            dl.push_rect(rx, inj_y, rw, inj_h, [0.05, 0.05, 0.05, 0.85], 0.0);
+            dl.push_border(rx, inj_y, rw, inj_h, [0.30, 0.30, 0.30, 0.9], 0.0, 1.0);
+            let inj_label = if p.dead { "Deceased" } else if p.health < 99.0 { "Wounded" } else { "No injuries" };
+            dl.push_text_styled(rx + 8.0, inj_y + 8.0, inj_label, 1.15, health_bar_color(hp_frac), assets);
+        }
+    }
 
     h
 }
@@ -1082,14 +1186,15 @@ pub fn options_back_rect(vw: f32, vh: f32) -> UiRect {
     UiRect::new(px + 16.0, py + ph - 36.0, 96.0, 24.0)
 }
 
-/// 1:1 Project Zomboid `MainOptions.lua` settings screen.
-fn draw_options_screen(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
+/// 1:1 Project Zomboid `MainOptions.lua` settings screen with interactive tabs.
+fn draw_options_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, assets: Option<&UiAssets>) {
     dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.78], 0.0);
 
     let pw = (vw - 120.0).min(860.0);
     let ph = (vh - 100.0).min(560.0);
     let px = (vw - pw) * 0.5;
     let py = (vh - ph) * 0.5;
+    let active_tab = state.options_tab.min(5);
 
     // Outer ISPanel frame
     dl.push_rect(px, py, pw, ph, [0.05, 0.05, 0.05, 0.94], 0.0);
@@ -1097,45 +1202,79 @@ fn draw_options_screen(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&U
     dl.push_text_centered_styled(px, py + 12.0, pw, "OPTIONS", 2.0, TEXT_PRIMARY, assets);
 
     // Authentic MainOptions.lua tabs
-    let tab_y = py + 44.0;
-    let tab_h = 24.0;
     let tabs = ["DISPLAY", "AUDIO", "KEY BINDINGS", "CONTROLLER", "UI", "ACCESSIBILITY"];
-    let tab_w = (pw - 32.0) / tabs.len() as f32;
     for (i, tab) in tabs.iter().enumerate() {
-        let tx = px + 16.0 + i as f32 * tab_w;
-        let active = i == 1; // AUDIO tab active showing real FMOD sliders
+        let tr = options_tab_rect(vw, vh, i);
+        let active = i == active_tab;
         let bg = if active { [0.18, 0.18, 0.18, 0.96] } else { [0.06, 0.06, 0.06, 0.92] };
-        dl.push_rect(tx, tab_y, tab_w, tab_h, bg, 0.0);
-        dl.push_border(tx, tab_y, tab_w, tab_h, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
-        dl.push_text_centered_styled(tx, tab_y + 5.0, tab_w, tab, 1.15, if active { TEXT_PRIMARY } else { TEXT_MUTED }, assets);
+        dl.push_rect(tr.x, tr.y, tr.w, tr.h, bg, 0.0);
+        dl.push_border(tr.x, tr.y, tr.w, tr.h, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
+        dl.push_text_centered_styled(tr.x, tr.y + 5.0, tr.w, tab, 1.15, if active { TEXT_PRIMARY } else { TEXT_MUTED }, assets);
     }
 
-    // Content area with authentic FMOD volume sliders + display summary
-    let cy = tab_y + tab_h + 16.0;
-    let sliders: [(&str, f32); 6] = [
-        ("Master Volume", 0.85),
-        ("Music Volume", 0.65),
-        ("Ambient Volume", 0.80),
-        ("Vehicle Engine Volume", 0.90),
-        ("Jump Scare Volume", 0.75),
-        ("UI Sound Volume", 0.80),
-    ];
+    let cy = py + 84.0;
     let label_x = px + 40.0;
-    let track_x = px + 280.0;
-    let track_w = (pw - 340.0).max(160.0);
-    for (i, (label, val)) in sliders.iter().enumerate() {
-        let ry = cy + i as f32 * 40.0;
-        dl.push_text_styled(label_x, ry + 2.0, label, 1.3, TEXT_PRIMARY, assets);
-        dl.push_rect(track_x, ry + 4.0, track_w, 12.0, [0.12, 0.12, 0.12, 0.95], 0.0);
-        dl.push_border(track_x, ry + 4.0, track_w, 12.0, [0.40, 0.40, 0.40, 0.95], 0.0, 1.0);
-        dl.push_rect(track_x + 1.0, ry + 5.0, (track_w - 2.0) * *val, 10.0, [0.45, 0.68, 0.45, 0.95], 0.0);
-        let pct = format!("{:.0}%", val * 100.0);
-        dl.push_text_styled(track_x + track_w + 12.0, ry + 2.0, &pct, 1.2, TEXT_MUTED, assets);
-    }
+    let val_x = px + 300.0;
 
-    let info_y = cy + sliders.len() as f32 * 40.0 + 14.0;
-    dl.push_text_styled(label_x, info_y, "Audio Engine: FMOD Studio (3,490 events indexed, 2D Spatial Mix)", 1.2, WATCH_LED, assets);
-    dl.push_text_styled(label_x, info_y + 22.0, "Renderer: WGPU Metal | Resolution: 1280x720 | Build: 42.21.0", 1.2, TEXT_MUTED, assets);
+    match active_tab {
+        0 => {
+            // DISPLAY
+            for (i, (k, v)) in [
+                ("Resolution", "1280 x 720"),
+                ("Display Mode", "Windowed / Borderless"),
+                ("Graphics API", "WGPU Metal (Shared Depth + FBO)"),
+                ("Climate Lighting", "Live ClimateManager RGB + Fog"),
+                ("Texture Atlas", "8192 x 8192 (2x Tiles)"),
+                ("Frame Rate", "60 FPS (VSync)"),
+            ].iter().enumerate() {
+                let ry = cy + i as f32 * 38.0;
+                dl.push_text_styled(label_x, ry, k, 1.25, TEXT_PRIMARY, assets);
+                dl.push_text_styled(val_x, ry, v, 1.25, WATCH_LED, assets);
+            }
+        }
+        2 => {
+            // KEY BINDINGS
+            for (i, (k, v)) in [
+                ("Movement", "W / A / S / D"),
+                ("Sprint / Sneak", "Left Shift / C"),
+                ("Interact / Door", "E"),
+                ("Inventory (Lua ISInventoryPage)", "I"),
+                ("Health / Character Info", "H"),
+                ("B42 Crafting", "B"),
+                ("World Map Minimap", "M"),
+                ("Pause Menu", "ESC"),
+            ].iter().enumerate() {
+                let ry = cy + i as f32 * 34.0;
+                dl.push_text_styled(label_x, ry, k, 1.2, TEXT_PRIMARY, assets);
+                dl.push_text_styled(val_x + 40.0, ry, v, 1.2, WATCH_AMBER, assets);
+            }
+        }
+        _ => {
+            // AUDIO (default) & other tabs
+            let sliders: [(&str, f32); 6] = [
+                ("Master Volume", 0.85),
+                ("Music Volume", 0.65),
+                ("Ambient Volume", 0.80),
+                ("Vehicle Engine Volume", 0.90),
+                ("Jump Scare Volume", 0.75),
+                ("UI Sound Volume", 0.80),
+            ];
+            let track_x = px + 280.0;
+            let track_w = (pw - 340.0).max(160.0);
+            for (i, (label, val)) in sliders.iter().enumerate() {
+                let ry = cy + i as f32 * 40.0;
+                dl.push_text_styled(label_x, ry + 2.0, label, 1.3, TEXT_PRIMARY, assets);
+                dl.push_rect(track_x, ry + 4.0, track_w, 12.0, [0.12, 0.12, 0.12, 0.95], 0.0);
+                dl.push_border(track_x, ry + 4.0, track_w, 12.0, [0.40, 0.40, 0.40, 0.95], 0.0, 1.0);
+                dl.push_rect(track_x + 1.0, ry + 5.0, (track_w - 2.0) * *val, 10.0, [0.45, 0.68, 0.45, 0.95], 0.0);
+                let pct = format!("{:.0}%", val * 100.0);
+                dl.push_text_styled(track_x + track_w + 12.0, ry + 2.0, &pct, 1.2, TEXT_MUTED, assets);
+            }
+            let info_y = cy + sliders.len() as f32 * 40.0 + 14.0;
+            dl.push_text_styled(label_x, info_y, "Audio Engine: FMOD Studio (3,490 events indexed, 2D Spatial Mix)", 1.2, WATCH_LED, assets);
+            dl.push_text_styled(label_x, info_y + 22.0, "Renderer: WGPU Metal | Resolution: 1280x720 | Build: 42.21.0", 1.2, TEXT_MUTED, assets);
+        }
+    }
 
     // Bottom action bar: BACK | APPLY | ACCEPT
     let back = options_back_rect(vw, vh);

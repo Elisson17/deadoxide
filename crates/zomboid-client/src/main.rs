@@ -1636,6 +1636,30 @@ impl ApplicationHandler for App {
                             el.exit();
                             return;
                         }
+                        if action == zomboid_ui::input::UiHitAction::ToggleMap {
+                            let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
+                                let m = &p.controller.player.base.moving;
+                                (m.x, m.y, m.z.floor() as i32)
+                            });
+                            hud.on_map_toggle(pos, hud.state.show_minimap);
+                            return;
+                        }
+                        if action == zomboid_ui::input::UiHitAction::CraftSelected {
+                            if let Some(p) = self.real_player.as_mut() {
+                                if let Ok(Some((name, consumed, created))) = p.perform_craft_recipe(&self.scene, self.world.clock.as_ref(), None) {
+                                    log::info!("B42 craft (UI): {name} ({consumed:?} -> {created:?})");
+                                    let bp = &p.controller.player.base.moving;
+                                    hud.on_craft_complete((bp.x, bp.y, bp.z.floor() as i32));
+                                    hud.populate_crafting(&self.scene, Some(p));
+                                    if let Some(ui) = &mut l.lua_inventory {
+                                        if let Ok(inv_snap) = p.inventory_snapshot(&self.scene, self.world.clock.as_ref()) {
+                                            let _ = ui.refresh(inv_snap);
+                                        }
+                                    }
+                                }
+                            }
+                            return;
+                        }
                         if delegate_lua && action == zomboid_ui::input::UiHitAction::ToggleInventory {
                             if let Some(p) = self.real_player.as_mut() {
                                 p.inventory_ui.open = !p.inventory_ui.open;
@@ -2737,6 +2761,13 @@ fn main() -> anyhow::Result<()> {
             show_title_screen: a.iter().any(|s| s == "--ui-title"),
             show_crafting: a.iter().any(|s| s == "--ui-craft"),
             show_minimap: a.iter().any(|s| s == "--ui-map"),
+            char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {
+                "info" => 0,
+                "health" => 1,
+                "skills" => 2,
+                "protection" => 3,
+                _ => 1,
+            }),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
@@ -4026,6 +4057,13 @@ fn main() -> anyhow::Result<()> {
         show_title_screen: a.iter().any(|s| s == "--ui-title"),
         show_crafting: a.iter().any(|s| s == "--ui-craft"),
         show_minimap: a.iter().any(|s| s == "--ui-map"),
+        char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {
+            "info" => 0,
+            "health" => 1,
+            "skills" => 2,
+            "protection" => 3,
+            _ => 1,
+        }),
         audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };
     let mut app=App {
