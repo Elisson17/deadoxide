@@ -2277,6 +2277,9 @@ impl ApplicationHandler for App {
                             if hud.state.show_minimap {
                                 hud.populate_minimap(&self.scene, self.real_player.as_ref(), snap.player.x, snap.player.y);
                             }
+                            if hud.state.show_crafting {
+                                hud.populate_crafting(&self.scene, self.real_player.as_ref());
+                            }
                             hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
@@ -2730,7 +2733,9 @@ fn main() -> anyhow::Result<()> {
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            show_options: a.iter().any(|s| s == "--ui-options"),
             show_title_screen: a.iter().any(|s| s == "--ui-title"),
+            show_crafting: a.iter().any(|s| s == "--ui-craft"),
             show_minimap: a.iter().any(|s| s == "--ui-map"),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
@@ -4017,7 +4022,9 @@ fn main() -> anyhow::Result<()> {
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        show_options: a.iter().any(|s| s == "--ui-options"),
         show_title_screen: a.iter().any(|s| s == "--ui-title"),
+        show_crafting: a.iter().any(|s| s == "--ui-craft"),
         show_minimap: a.iter().any(|s| s == "--ui-map"),
         audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };

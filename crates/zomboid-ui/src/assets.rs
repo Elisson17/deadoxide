@@ -172,6 +172,12 @@ impl UiAssets {
             &game_root.join("media").join("texturepacks"),
             &["PZ_Logo_New", "PZ_Logo"],
         );
+        try_push_pack_sprite(
+            &mut pending,
+            "health_body_male",
+            &game_root.join("media").join("texturepacks"),
+            &["male_base", "female_baseB"],
+        );
 
         // 5. BMFont (optional, graceful fallback to embedded 5x7 if absent)
         let mut bmfont = BmFont::load_from_game_root(game_root).ok();

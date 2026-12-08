@@ -1,7 +1,8 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
-    health_button_rect, inventory_button_rect, inventory_item_rect, loot_item_rect,
-    pause_menu_layout, watch_speed_rect, INV_MAX_ROWS,
+    craft_button_rect, health_button_rect, inventory_button_rect, inventory_item_rect,
+    loot_item_rect, map_button_rect, options_back_rect, pause_menu_layout, watch_speed_rect,
+    INV_MAX_ROWS,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -12,6 +13,8 @@ pub enum UiHitAction {
     None,
     ToggleHealth,
     ToggleInventory,
+    ToggleCrafting,
+    ToggleMap,
     CycleSpeed,
     InventoryItem {
         slot: usize,
@@ -21,8 +24,10 @@ pub enum UiHitAction {
         item_index: usize,
     },
     MenuResume,
+    MenuOptions,
     MenuSave,
     MenuQuit,
+    OptionsBack,
 }
 
 /// Hit-test a screen-space coordinate `(x, y)` against the current HUD layout.
@@ -36,11 +41,22 @@ pub fn hit_test(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    // Options modal intercepts all clicks while visible.
+    if state.show_options {
+        if options_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::OptionsBack;
+        }
+        return UiHitAction::None;
+    }
+
     // Pause / main menu modal intercepts all clicks while visible.
     if state.show_main_menu {
         let menu = pause_menu_layout(vw, vh);
         if menu.resume.contains(x, y) {
             return UiHitAction::MenuResume;
+        }
+        if menu.options.contains(x, y) {
+            return UiHitAction::MenuOptions;
         }
         if menu.save.contains(x, y) {
             return UiHitAction::MenuSave;
@@ -51,12 +67,18 @@ pub fn hit_test(
         return UiHitAction::None;
     }
 
-    // Left rail buttons
+    // Left rail buttons (ISEquippedItem.lua)
     if health_button_rect().contains(x, y) {
         return UiHitAction::ToggleHealth;
     }
     if inventory_button_rect().contains(x, y) {
         return UiHitAction::ToggleInventory;
+    }
+    if craft_button_rect().contains(x, y) {
+        return UiHitAction::ToggleCrafting;
+    }
+    if map_button_rect().contains(x, y) {
+        return UiHitAction::ToggleMap;
     }
 
     // Digital watch speed strip
@@ -122,6 +144,12 @@ pub fn handle_click_with_action(
         UiHitAction::ToggleInventory => {
             state.show_inventory = !state.show_inventory;
         }
+        UiHitAction::ToggleCrafting => {
+            state.show_crafting = !state.show_crafting;
+        }
+        UiHitAction::ToggleMap => {
+            state.show_minimap = !state.show_minimap;
+        }
         UiHitAction::CycleSpeed => {
             let next_speed = if snap.paused || snap.speed == 0 {
                 1
@@ -162,9 +190,16 @@ pub fn handle_click_with_action(
         }
         UiHitAction::MenuResume => {
             state.show_main_menu = false;
+            state.show_options = false;
             if snap.paused {
                 cmds.push(GameCommand::SetSpeed { speed: 1 });
             }
+        }
+        UiHitAction::MenuOptions => {
+            state.show_options = true;
+        }
+        UiHitAction::OptionsBack => {
+            state.show_options = false;
         }
         UiHitAction::MenuSave | UiHitAction::MenuQuit => {}
     }

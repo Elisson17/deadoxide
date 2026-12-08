@@ -13,7 +13,7 @@ use zomboid_game::{
 };
 use zomboid_scene::sim::GameClock;
 use zomboid_ui::input::{handle_click_with_action, UiHitAction};
-use zomboid_ui::{MinimapBuilding, MinimapData, UiRenderer, UiState};
+use zomboid_ui::{CraftRecipeSummary, MinimapBuilding, MinimapData, UiRenderer, UiState};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HudOptions {
@@ -21,7 +21,9 @@ pub struct HudOptions {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_options: bool,
     pub show_title_screen: bool,
+    pub show_crafting: bool,
     pub show_minimap: bool,
     pub audio_trace: bool,
 }
@@ -69,9 +71,12 @@ impl LiveHud {
             show_inventory: opts.show_inventory,
             show_health: opts.show_health,
             show_main_menu: opts.show_main_menu,
+            show_options: opts.show_options,
             show_title_screen: opts.show_title_screen,
+            show_crafting: opts.show_crafting,
             show_minimap: opts.show_minimap,
             minimap: MinimapData::default(),
+            craft_recipes: Vec::new(),
         };
 
         Self {
@@ -216,6 +221,23 @@ impl LiveHud {
                     self.state.minimap.zombies.push((zx, zy));
                 }
             }
+        }
+    }
+
+    /// Populate `self.state.craft_recipes` from real B42 `ScriptManager::craft_recipes`.
+    pub fn populate_crafting(
+        &mut self,
+        scene: &zomboid_scene::scene::Scene,
+        real_player: Option<&DesktopPlayer>,
+    ) {
+        self.state.craft_recipes.clear();
+        let Some(p) = real_player else { return };
+        let names = p.available_craft_recipes(scene);
+        for name in names {
+            self.state.craft_recipes.push(CraftRecipeSummary {
+                detail: "Ready".into(),
+                name,
+            });
         }
     }
 
@@ -469,6 +491,9 @@ pub fn draw_hud_overlay(
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
     if opts.show_minimap {
         hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
+    }
+    if opts.show_crafting {
+        hud.populate_crafting(scene, real_player);
     }
     if opts.audio_trace {
         use zomboid_engine::zombie::audio::parameters::{AudioParameterContext, AudioParameterKind};

@@ -33,15 +33,25 @@ pub struct MinimapData {
     pub zombies: Vec<(f32, f32)>,
 }
 
+/// Lightweight summary of an available B42 `CraftRecipe` for `ISHandCraftWindow`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftRecipeSummary {
+    pub name: String,
+    pub detail: String,
+}
+
 /// UI visibility state owned by the client shell.
 #[derive(Clone, Debug, Default)]
 pub struct UiState {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_options: bool,
     pub show_title_screen: bool,
+    pub show_crafting: bool,
     pub show_minimap: bool,
     pub minimap: MinimapData,
+    pub craft_recipes: Vec<CraftRecipeSummary>,
 }
 
 /// Format a concise status line for window title / headless overlay diagnostics.
@@ -517,5 +527,38 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         for item in ["CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS", "QUIT", "42.21.0"] {
             assert!(dl.texts.iter().any(|t| t == item), "missing {item}");
         }
+    }
+
+    #[test]
+    fn options_screen_and_crafting_panel_and_sidebar_clicks_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+
+        // Sidebar clicks toggle Crafting and World Map
+        let (cx, cy) = hud::craft_button_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::ToggleCrafting);
+        assert!(state.show_crafting);
+        let (mx, my) = hud::map_button_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, mx, my, false).0, UiHitAction::ToggleMap);
+        assert!(state.show_minimap);
+
+        state.craft_recipes.push(CraftRecipeSummary { name: "RipClothing".into(), detail: "Ready".into() });
+        let dl_craft = build_hud(vp, &snap, &state);
+        assert!(dl_craft.texts.iter().any(|t| t == "CRAFTING"));
+        assert!(dl_craft.texts.iter().any(|t| t == "RipClothing"));
+
+        // Pause menu -> OPTIONS -> MainOptions -> BACK
+        state.show_main_menu = true;
+        let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
+        let (ox, oy) = menu.options.center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0, UiHitAction::MenuOptions);
+        assert!(state.show_options);
+        let dl_opt = build_hud(vp, &snap, &state);
+        assert!(dl_opt.texts.iter().any(|t| t == "AUDIO"));
+        assert!(dl_opt.texts.iter().any(|t| t == "Master Volume"));
+        let (bx, by) = hud::options_back_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, bx, by, false).0, UiHitAction::OptionsBack);
+        assert!(!state.show_options);
     }
 }
