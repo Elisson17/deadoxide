@@ -1,0 +1,297 @@
+//! The window client's host of zombie.gameStates.IngameState (`game_states::ingame_state`), made when the loading
+//! screen is clicked through: GameLoadingState.exit, then `new IngameState()` and its `enter`, then its `update` and
+//! `render` each frame, on the world `IsoWorld.init` loaded (`MenuSession::world_load`).
+//!
+//! What it really does: the chunk maps and chunks of IsoWorld.currentCell (`get_chunk`, the refs exit drops),
+//! `IsoChunkMap.processAllLoadGridSquare`, the Lua events (`LuaEventManager.triggerEvent`, with their number
+//! arguments, through the session's Lua: OnGameStart, OnLoad, OnTick, ...), `UIManager.render` over the session's UI,
+//! the debug lines, System.currentTimeMillis and Thread.sleep (the session's clock), and the ScreenFader quad.
+//! `IsoWorld.render` is the window client's: the call is recorded in `IngameFrame::world_render` and the client draws
+//! its world scene under the UI.
+//!
+//! Everything else the state reads or calls is answered as single player without a server, a client, a debug mode
+//! or an option set (false, 0, "") and named once in `Loading::not_ported` (`flag <member>` for a read). The player:
+//! `IsoPlayer.players[0]` is taken to exist when `LoadPlayerForInfo` read one (PLACEHOLDER: the port makes no
+//! IsoPlayer; `setInstance` and `setCameraCharacter` are not ported).
+use crate::se::krka::kahlua::vm::object::Object;
+use crate::zombie::game_states::game_state_machine::StateAction;
+use crate::zombie::game_states::ingame_state::{
+    DebugSquare, IngameHost, IngameState, UiElement,
+};
+use crate::zombie::iso::building_def::BuildingDef;
+use crate::zombie::iso::room_def::RoomDef;
+
+use super::client_boot::MenuSession;
+
+/// What the IngameState's frame asked of the window host.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IngameFrame {
+    /// The players whose `IsoWorld.render` ran in the last render, in order
+    pub world_render: Vec<i32>,
+    /// The player IsoPlayer.setInstance last named (the index; the port has no IsoPlayer)
+    pub player: i32,
+    /// The `IngameState.update`s and `render`s so far
+    pub updates: u64,
+    pub renders: u64,
+}
+
+/// The core screen size the UI and the fader use (Core.width / height with no options.ini).
+const SCREEN: (i32, i32) = (1280, 720);
+
+/// GameStateMachine's `enter` of the IngameState: `new IngameState()` and `enter`.
+pub(super) fn enter(s: &mut MenuSession) -> Result<(), String> {
+    let mut state = IngameState::new(s)?;
+    let r = state.enter(s);
+    s.ingame = Some(state);
+    r
+}
+
+/// The IngameState's `update`.
+pub(super) fn update(s: &mut MenuSession) -> Result<StateAction, String> {
+    let Some(mut state) = s.ingame.take() else {
+        return Ok(StateAction::Remain);
+    };
+    s.ingame_frame.updates += 1;
+    let r = state.update(s);
+    s.ingame = Some(state);
+    r
+}
+
+/// The IngameState's `render`.
+pub(super) fn render(s: &mut MenuSession) -> Result<(), String> {
+    let Some(mut state) = s.ingame.take() else {
+        return Ok(());
+    };
+    s.ingame_frame.world_render.clear();
+    s.ingame_frame.renders += 1;
+    let r = state.render(s);
+    s.ingame = Some(state);
+    r
+}
+
+/// The IngameState's `exit` (leaving the world for the main menu).
+pub(super) fn exit(s: &mut MenuSession) -> Result<(), String> {
+    let Some(mut state) = s.ingame.take() else {
+        return Ok(());
+    };
+    let r = state.exit(s);
+    s.ingame = Some(state);
+    r
+}
+
+/// `name(a, b)` → ("name", ["a", "b"]); `name` → ("name", []).
+fn split_call(member: &str) -> (&str, Vec<&str>) {
+    match member.find('(') {
+        Some(i) if member.ends_with(')') => {
+            let args = &member[i + 1..member.len() - 1];
+            let args = if args.is_empty() {
+                Vec::new()
+            } else {
+                args.split(", ").collect()
+            };
+            (&member[..i], args)
+        }
+        _ => (member, Vec::new()),
+    }
+}
+
+impl MenuSession {
+    fn num_players(&self) -> i32 {
+        i32::from(self.world_load.player.is_some())
+    }
+
+    /// LuaEventManager.triggerEvent with the call's arguments (numbers as Lua numbers); a callback's failure goes to
+    /// `ingame_errors` once.
+    fn ingame_event(&mut self, args: &[&str]) -> Result<(), String> {
+        let Some((name, rest)) = args.split_first() else {
+            return Ok(());
+        };
+        let params: Vec<Object> = rest
+            .iter()
+            .map(|a| match a.parse::<f64>() {
+                Ok(n) => Object::Number(n),
+                Err(_) => Object::Nil,
+            })
+            .collect();
+        let before = self.boot_errors.len();
+        let r = self.fire(name, &params);
+        for e in self.boot_errors.drain(before..) {
+            self.ingame_errors.insert(e);
+        }
+        if let Err(e) = r {
+            self.ingame_errors.insert(e);
+        }
+        Ok(())
+    }
+}
+
+impl IngameHost for MenuSession {
+    fn call(&mut self, member: &str) -> Result<(), String> {
+        let (name, args) = split_call(member);
+        match name {
+            "Lua.LuaEventManager.triggerEvent" => return self.ingame_event(&args),
+            "debug.DebugType.debugln" | "debug.DebugLog.log" => {
+                println!("{}", args.join(", "));
+                return Ok(());
+            }
+            "iso.IsoChunkMap.processAllLoadGridSquare" => {
+                let n = self.num_players();
+                super::world_init_host::process_all_load_grid_square(self, n);
+                return Ok(());
+            }
+            "iso.IsoWorld.render" => {
+                let p = self.ingame_frame.player;
+                self.ingame_frame.world_render.push(p);
+                return Ok(());
+            }
+            "ui.UIManager.render" => {
+                let env = self.lm.env.clone();
+                return super::exposed_ui::ui_manager_render(&self.lm.statics, &env, &mut self.lm.thread)
+                    .map_err(|e| format!("UIManager.render: {e:?}"));
+            }
+            _ => {}
+        }
+        // a static write `a.b=c` or a call with arguments: named without its value
+        let key = member.split('=').next().unwrap_or(member);
+        let key = if key.len() < member.len() { format!("{key}=") } else { name.to_string() };
+        self.not_ported(&key);
+        Ok(())
+    }
+
+    fn flag(&mut self, member: &str) -> bool {
+        match member {
+            "characters.IsoPlayer.getInstance" | "iso.IsoCamera.getCameraCharacter" => {
+                self.world_load.player.is_some()
+            }
+            // single player, no server: answered as the original's statics are in a local game
+            "network.GameServer.server" | "network.GameClient.client" | "core.Core.debug"
+            | "core.Core.exiting" | "GameWindow.serverDisconnected" => false,
+            _ => {
+                self.not_ported(&format!("flag {member}"));
+                false
+            }
+        }
+    }
+
+    fn int(&mut self, member: &str) -> i32 {
+        match member {
+            "characters.IsoPlayer.numPlayers" => self.num_players(),
+            "iso.IsoChunkMap.chunkGridWidth" => self.world_load.chunks.chunk_grid_width,
+            _ => {
+                self.not_ported(&format!("int {member}"));
+                0
+            }
+        }
+    }
+
+    fn float(&mut self, member: &str) -> f32 {
+        self.not_ported(&format!("float {member}"));
+        0.0
+    }
+
+    fn string(&mut self, member: &str) -> String {
+        match member {
+            "core.Core.getGameMode" => self.lm.statics.state.game.borrow().game_mode.clone(),
+            "core.Core.gameSaveWorld" => self.lm.statics.state.game.borrow().game_save_world.clone(),
+            _ => {
+                self.not_ported(&format!("string {member}"));
+                String::new()
+            }
+        }
+    }
+
+    fn log_exception(&mut self, error: &str) {
+        self.ingame_errors.insert(error.to_string());
+    }
+
+    fn current_time_millis(&mut self) -> i64 {
+        self.lm.platform.current_time_millis.get()
+    }
+
+    fn sleep(&mut self, millis: i64) {
+        self.sleep_ms(millis);
+    }
+
+    fn render_fader(&mut self, alpha: f32) {
+        self.lm
+            .statics
+            .state
+            .sprite_renderer
+            .borrow_mut()
+            .renderi(None, 0, 0, SCREEN.0, SCREEN.1, 0.0, 0.0, 0.0, alpha);
+    }
+
+    fn ui_elements(&mut self) -> Vec<UiElement> {
+        // renderframetext's elements that follow the game world (names, speech): none of the port's UI elements
+        // reports `isFollowGameWorld`
+        self.not_ported("ui.UIElementInterface.isFollowGameWorld");
+        Vec::new()
+    }
+
+    fn grid_square(&mut self, _x: i32, _y: i32, _z: i32) -> Option<DebugSquare> {
+        None
+    }
+
+    fn meta_cell(&mut self, _x: i32, _y: i32) -> Option<Vec<(BuildingDef, Vec<RoomDef>)>> {
+        None
+    }
+
+    fn building_at(&mut self, _x: i32, _y: i32) -> Option<BuildingDef> {
+        None
+    }
+
+    fn has_player(&mut self, i: usize) -> bool {
+        i == 0 && self.world_load.player.is_some()
+    }
+
+    fn set_player_instance(&mut self, i: usize) {
+        self.ingame_frame.player = i as i32;
+        self.not_ported("characters.IsoPlayer.setInstance");
+    }
+
+    fn set_camera_character(&mut self, _i: usize) {
+        self.not_ported("iso.IsoCamera.setCameraCharacter");
+    }
+
+    /// Core.StartFrame: a GL pass; the window host's frame is one pass.
+    fn start_frame(&mut self, _n: i32, _clear: bool) {}
+
+    /// Core.StartFrameUI: true, as with `UIManager.useUiFbo` off.
+    fn start_frame_ui(&mut self) -> bool {
+        true
+    }
+
+    fn rich_presence(&mut self, _status: &str, _connect: &str) {}
+
+    fn chunk_maps(&mut self) -> usize {
+        self.world_load.cell.as_ref().map_or(0, |c| c.chunk_map.len())
+    }
+
+    fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
+        let cell = self.world_load.cell.as_ref()?;
+        cell.chunk_map
+            .get(map)?
+            .get_chunk(&self.world_load.chunks, x, y)
+            .ok()
+            .flatten()
+    }
+
+    fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32> {
+        &mut self.world_load.chunks.chunks[chunk].refs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_call;
+
+    #[test]
+    fn splits_a_call_and_its_arguments() {
+        assert_eq!(
+            split_call("Lua.LuaEventManager.triggerEvent(OnTick, 3.0)"),
+            ("Lua.LuaEventManager.triggerEvent", vec!["OnTick", "3.0"])
+        );
+        assert_eq!(split_call("iso.IsoWorld.update"), ("iso.IsoWorld.update", vec![]));
+        assert_eq!(split_call("a.b()"), ("a.b", vec![]));
+    }
+}

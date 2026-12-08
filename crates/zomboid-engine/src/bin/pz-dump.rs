@@ -19432,7 +19432,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         players: [bool; 4],
         chunk_maps: usize,
         grid: HashMap<(usize, i32, i32), usize>,
-        refs: HashMap<usize, Vec<usize>>,
+        refs: HashMap<usize, Vec<i32>>,
     }
     impl Host {
         fn emit(&mut self, line: &str) {
@@ -19560,7 +19560,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
             self.grid.get(&(map, x, y)).copied()
         }
-        fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<usize> {
+        fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32> {
             self.refs.entry(chunk).or_default()
         }
     }

@@ -1052,3 +1052,41 @@ pub(super) fn iso_world_init(s: &mut MenuSession) -> Result<(), String> {
     s.world_load = load;
     r
 }
+
+/// zombie.iso.IsoChunkMap.processAllLoadGridSquare on the session's world: each chunk polled from
+/// `IsoChunk.loadGridSquare` goes to the chunk maps of the first `num_players` players (not ignored) through
+/// `setChunkDirect(chunk, false)`; one that none took goes to `WorldReuserThread.addReuseChunk` (NOT PORTED), the
+/// others to `doLoadGridsquare` (NOT PORTED). `bSettingChunk` is a lock of the original's threads, not modelled.
+pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32) {
+    let mut load = std::mem::take(&mut s.world_load);
+    let mut st = std::mem::take(&mut load.chunks);
+    let mut cell = load.cell.take();
+    let mut session = Session { s, load: &mut load };
+    let mut h = session.chunk_host();
+    let mut reuse = false;
+    while let Some(c) = st.load_grid_square.pop_front() {
+        let mut loaded = false;
+        if let Some(cell) = cell.as_mut() {
+            for n in 0..num_players.max(0) as usize {
+                let Some(cm) = cell.chunk_map.get_mut(n) else { break };
+                if !cm.ignore && cm.set_chunk_direct(&mut st, &mut h, c) {
+                    loaded = true;
+                }
+            }
+        }
+        if loaded {
+            h.do_load_gridsquare(&mut st.chunks[c]);
+        } else {
+            reuse = true;
+        }
+    }
+    let (np, log) = (std::mem::take(&mut h.not_ported), std::mem::take(&mut h.log));
+    drop(h);
+    session.chunk_host_done(np, log);
+    if reuse {
+        session.s.not_ported("iso.WorldReuserThread.addReuseChunk");
+    }
+    load.cell = cell;
+    load.chunks = st;
+    s.world_load = load;
+}

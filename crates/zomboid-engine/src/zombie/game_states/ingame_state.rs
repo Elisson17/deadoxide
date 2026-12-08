@@ -74,8 +74,8 @@ pub trait IngameHost {
     fn chunk_maps(&mut self) -> usize;
     /// IsoWorld.instance.currentCell.chunkMap[map].getChunk(x, y), as the host's chunk id
     fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize>;
-    /// The chunk's `refs`: the chunk maps holding it
-    fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<usize>;
+    /// The chunk's `refs`: the chunk maps holding it (by their player index, as IsoChunk.refs)
+    fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32>;
 }
 
 /// What `renderframetext` asks an element of UIManager.getUI().
@@ -779,7 +779,7 @@ impl IngameState {
                 }
                 if let Some(chunk) = h.get_chunk(map, nx % width, nx / width) {
                     let refs = h.chunk_refs(chunk);
-                    if let Some(at) = refs.iter().position(|&m| m == map) {
+                    if let Some(at) = refs.iter().position(|&m| m == map as i32) {
                         refs.remove(at);
                         if refs.is_empty() {
                             h.call(&format!("iso.IsoChunk.removeFromWorld {chunk}"))?;
