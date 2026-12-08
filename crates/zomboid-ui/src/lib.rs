@@ -103,9 +103,12 @@ pub struct UiState {
     pub show_options: bool,
     pub show_title_screen: bool,
     pub show_load_screen: bool,
+    pub show_newgame_screen: bool,
+    pub show_char_creation: bool,
     pub show_worldmap: bool,
     pub show_crafting: bool,
     pub show_minimap: bool,
+    pub selected_playstyle: usize,
     /// Active tab in `ISCharacterInfoWindow`: `0=Info`, `1=Health`, `2=Skills`, `3=Protection`.
     pub char_tab: usize,
     /// Active tab in `MainOptions`: `0=Display`, `1=Audio`, `2=Key Bindings`, `3=Controller`, `4=UI`, `5=Accessibility`.
@@ -125,9 +128,12 @@ impl Default for UiState {
             show_options: false,
             show_title_screen: false,
             show_load_screen: false,
+            show_newgame_screen: false,
+            show_char_creation: false,
             show_worldmap: false,
             show_crafting: false,
             show_minimap: false,
+            selected_playstyle: 0,
             char_tab: 1,
             options_tab: 1,
             minimap: MinimapData::default(),
@@ -707,5 +713,30 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let (cx, cy) = hud::worldmap_close_rect(vp.0 as f32, vp.1 as f32).center();
         assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::CloseWorldMap);
         assert!(!state.show_worldmap);
+    }
+
+    #[test]
+    fn newgame_and_char_creation_flow_works() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+        state.show_title_screen = true;
+
+        // Title SOLO -> NewGameScreen -> NEXT -> CharacterCreationMain -> PLAY
+        let (sx, sy) = hud::title_solo_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0, UiHitAction::TitleSolo);
+        assert!(state.show_newgame_screen);
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "PLAYSTYLE"));
+
+        let (nx, ny) = hud::newgame_next_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::NewGameNext);
+        assert!(state.show_char_creation);
+        let dl_cc = build_hud(vp, &snap, &state);
+        assert!(dl_cc.texts.iter().any(|t| t == "OCCUPATIONS"));
+        assert!(dl_cc.texts.iter().any(|t| t == "MAJOR SKILLS"));
+
+        let (px, py) = hud::charcreate_play_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::CharCreatePlay);
+        assert!(!state.show_char_creation);
     }
 }

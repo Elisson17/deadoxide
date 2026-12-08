@@ -407,6 +407,16 @@ pub fn build_hud_with_assets(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    if state.show_char_creation {
+        draw_char_creation_screen(&mut dl, vw, vh, state, assets);
+        return dl;
+    }
+
+    if state.show_newgame_screen {
+        draw_newgame_screen(&mut dl, vw, vh, state, assets);
+        return dl;
+    }
+
     if state.show_load_screen {
         draw_load_screen(&mut dl, vw, vh, state, assets);
         return dl;
@@ -936,6 +946,31 @@ pub fn title_continue_rect() -> UiRect {
 /// Rectangle for `LOAD` on the 1:1 `Title Screen`.
 pub fn title_load_rect() -> UiRect {
     UiRect::new(72.0, 184.0 + 36.0, 220.0, 32.0)
+}
+
+/// Rectangle for `SOLO` on the 1:1 `Title Screen`.
+pub fn title_solo_rect() -> UiRect {
+    UiRect::new(72.0, 184.0 + 72.0, 220.0, 32.0)
+}
+
+/// Rectangle for `BACK` on `NewGameScreen.lua`.
+pub fn newgame_back_rect(vw: f32, vh: f32) -> UiRect {
+    load_back_rect(vw, vh)
+}
+
+/// Rectangle for `NEXT` on `NewGameScreen.lua`.
+pub fn newgame_next_rect(vw: f32, vh: f32) -> UiRect {
+    load_play_rect(vw, vh)
+}
+
+/// Rectangle for `BACK` on `CharacterCreationMain.lua`.
+pub fn charcreate_back_rect(vw: f32, vh: f32) -> UiRect {
+    load_back_rect(vw, vh)
+}
+
+/// Rectangle for `PLAY` on `CharacterCreationMain.lua`.
+pub fn charcreate_play_rect(vw: f32, vh: f32) -> UiRect {
+    load_play_rect(vw, vh)
 }
 
 /// Rectangle for `OPTIONS` on the 1:1 `Title Screen`.
@@ -1552,6 +1587,161 @@ fn draw_load_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, ass
     let more = UiRect::new(play.x - 106.0, play.y, 96.0, play.h);
     let del = UiRect::new(more.x - 106.0, play.y, 96.0, play.h);
     for (r, lbl, hi) in [(back, "BACK", false), (del, "DELETE", false), (more, "MORE...", false), (play, "PLAY", true)] {
+        let bg = if hi { [0.10, 0.22, 0.10, 0.96] } else { [0.08, 0.08, 0.08, 0.95] };
+        let bd = if hi { [0.42, 0.72, 0.42, 1.0] } else { [0.44, 0.44, 0.44, 1.0] };
+        dl.push_rect(r.x, r.y, r.w, r.h, bg, 0.0);
+        dl.push_border(r.x, r.y, r.w, r.h, bd, 0.0, 1.0);
+        dl.push_text_centered_styled(r.x, r.y + 6.0, r.w, lbl, 1.2, TEXT_PRIMARY, assets);
+    }
+}
+
+/// 1:1 Project Zomboid `NewGameScreen.lua` (`PLAYSTYLE` selector over `Title.png`).
+fn draw_newgame_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, assets: Option<&UiAssets>) {
+    dl.push_rect(0.0, 0.0, vw, vh, [0.02, 0.02, 0.02, 1.0], 0.0);
+    if let Some(sp) = assets.and_then(|a| a.sprite("title_bg")) {
+        let scale = (vw / sp.width.max(1) as f32).max(vh / sp.height.max(1) as f32);
+        let dw = sp.width as f32 * scale;
+        let dh = sp.height as f32 * scale;
+        dl.push_sprite(vw - dw, (vh - dh) * 0.5, dw, dh, sp.uv, [0.45, 0.45, 0.45, 1.0]);
+    }
+    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.62], 0.0);
+
+    let pw = (vw - 120.0).min(880.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+
+    dl.push_rect(px, py, pw, ph, [0.05, 0.05, 0.05, 0.94], 0.0);
+    dl.push_border(px, py, pw, ph, [0.40, 0.40, 0.40, 1.0], 0.0, 1.0);
+    dl.push_text_centered_styled(px, py + 12.0, pw, "PLAYSTYLE", 2.0, TEXT_PRIMARY, assets);
+
+    let modes: [(&str, &str, &str); 4] = [
+        ("APOCALYPSE", "Short lifespan. Combat best avoided.", "Population: High | Multi-Hit: Off | Loot: Rare"),
+        ("SURVIVOR", "Tough combat, slightly longer lifespan.", "Population: Normal | Multi-Hit: On | Loot: Rare"),
+        ("BUILDER", "Focus on building, exploring, and farming.", "Population: Low | Combat: Forgiving | Loot: Normal"),
+        ("CUSTOM SANDBOX", "Customize all 269 SandboxOptions settings.", "Day Length: 1h 30m | Water/Power: 0-30 Days | Rosewood, KY"),
+    ];
+    let sel = state.selected_playstyle.min(modes.len() - 1);
+
+    let lx = px + 20.0;
+    let ly = py + 52.0;
+    let lw = 280.0;
+    for (i, (title, _, _)) in modes.iter().enumerate() {
+        let ry = ly + i as f32 * 56.0;
+        let active = i == sel;
+        let bg = if active { [0.16, 0.22, 0.16, 0.95] } else { [0.07, 0.07, 0.07, 0.90] };
+        let bd = if active { [0.45, 0.72, 0.45, 1.0] } else { [0.34, 0.34, 0.34, 0.95] };
+        dl.push_rect(lx, ry, lw, 46.0, bg, 0.0);
+        dl.push_border(lx, ry, lw, 46.0, bd, 0.0, 1.0);
+        dl.push_text_styled(lx + 14.0, ry + 14.0, title, 1.45, if active { TEXT_PRIMARY } else { TEXT_MUTED }, assets);
+    }
+
+    // Right description card
+    let rx = lx + lw + 18.0;
+    let rw = pw - lw - 58.0;
+    let rh = ph - 110.0;
+    dl.push_rect(rx, ly, rw, rh, [0.04, 0.04, 0.04, 0.92], 0.0);
+    dl.push_border(rx, ly, rw, rh, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+    let (m_title, m_desc, m_meta) = modes[sel];
+    dl.push_text_styled(rx + 18.0, ly + 18.0, m_title, 1.8, WATCH_AMBER, assets);
+    dl.push_text_styled(rx + 18.0, ly + 56.0, m_desc, 1.25, TEXT_PRIMARY, assets);
+    dl.push_text_styled(rx + 18.0, ly + 88.0, m_meta, 1.15, WATCH_LED, assets);
+    dl.push_text_styled(rx + 18.0, ly + 132.0, "Map: Muldraugh, KY — Spawn: Rosewood, KY", 1.15, TEXT_MUTED, assets);
+    dl.push_text_styled(rx + 18.0, ly + 156.0, "Engine: 269/269 SandboxOptions + B42 Basements + ClimateManager", 1.15, TEXT_MUTED, assets);
+
+    let back = newgame_back_rect(vw, vh);
+    let next = newgame_next_rect(vw, vh);
+    for (r, lbl, hi) in [(back, "BACK", false), (next, "NEXT", true)] {
+        let bg = if hi { [0.10, 0.22, 0.10, 0.96] } else { [0.08, 0.08, 0.08, 0.95] };
+        let bd = if hi { [0.42, 0.72, 0.42, 1.0] } else { [0.44, 0.44, 0.44, 1.0] };
+        dl.push_rect(r.x, r.y, r.w, r.h, bg, 0.0);
+        dl.push_border(r.x, r.y, r.w, r.h, bd, 0.0, 1.0);
+        dl.push_text_centered_styled(r.x, r.y + 6.0, r.w, lbl, 1.2, TEXT_PRIMARY, assets);
+    }
+}
+
+/// 1:1 Project Zomboid `CharacterCreationMain.lua` (3-column professions, silhouette, and starting perks).
+fn draw_char_creation_screen(dl: &mut HudDrawList, vw: f32, vh: f32, state: &UiState, assets: Option<&UiAssets>) {
+    dl.push_rect(0.0, 0.0, vw, vh, [0.02, 0.02, 0.02, 1.0], 0.0);
+    if let Some(sp) = assets.and_then(|a| a.sprite("title_bg")) {
+        let scale = (vw / sp.width.max(1) as f32).max(vh / sp.height.max(1) as f32);
+        let dw = sp.width as f32 * scale;
+        let dh = sp.height as f32 * scale;
+        dl.push_sprite(vw - dw, (vh - dh) * 0.5, dw, dh, sp.uv, [0.38, 0.38, 0.38, 1.0]);
+    }
+    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.66], 0.0);
+
+    let pw = (vw - 120.0).min(880.0);
+    let ph = (vh - 100.0).min(560.0);
+    let px = (vw - pw) * 0.5;
+    let py = (vh - ph) * 0.5;
+
+    dl.push_rect(px, py, pw, ph, [0.05, 0.05, 0.05, 0.94], 0.0);
+    dl.push_border(px, py, pw, ph, [0.40, 0.40, 0.40, 1.0], 0.0, 1.0);
+    dl.push_text_centered_styled(px, py + 12.0, pw, "CHOOSE OCCUPATION & TRAITS", 1.8, TEXT_PRIMARY, assets);
+
+    let top_y = py + 48.0;
+    let col_h = ph - 104.0;
+
+    // Column 1: Occupations & Traits
+    let c1_x = px + 16.0;
+    let c1_w = 250.0;
+    dl.push_rect(c1_x, top_y, c1_w, col_h, [0.03, 0.03, 0.03, 0.95], 0.0);
+    dl.push_border(c1_x, top_y, c1_w, col_h, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+    dl.push_text_styled(c1_x + 10.0, top_y + 8.0, "OCCUPATIONS", 1.2, WATCH_AMBER, assets);
+    for (i, prof) in [
+        "Unemployed (+8)",
+        "Fire Officer (0)",
+        "Police Officer (-4)",
+        "Park Ranger (-4)",
+        "Construction Worker (-2)",
+        "Carpenter (+2)",
+        "Burglar (-6)",
+        "Doctor (+2)",
+        "Veteran (-8)",
+        "Mechanic (-4)",
+    ].iter().enumerate() {
+        let ry = top_y + 30.0 + i as f32 * 26.0;
+        if i == 0 {
+            dl.push_rect(c1_x + 4.0, ry - 2.0, c1_w - 8.0, 22.0, [0.16, 0.22, 0.16, 0.92], 0.0);
+        }
+        dl.push_text_styled(c1_x + 12.0, ry, prof, 1.15, if i == 0 { TEXT_PRIMARY } else { TEXT_MUTED }, assets);
+    }
+    dl.push_text_styled(c1_x + 10.0, top_y + col_h - 32.0, "Points to spend: +8", 1.2, WATCH_LED, assets);
+
+    // Column 2: Survivor preview (male_base) & identity
+    let c2_x = c1_x + c1_w + 14.0;
+    let c2_w = 250.0;
+    dl.push_rect(c2_x, top_y, c2_w, col_h, [0.04, 0.04, 0.04, 0.92], 0.0);
+    dl.push_border(c2_x, top_y, c2_w, col_h, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+    draw_body_silhouette(dl, c2_x + 56.0, top_y + 14.0, 138.0, 240.0, assets);
+    dl.push_text_centered_styled(c2_x, top_y + 268.0, c2_w, &state.char_info.name, 1.35, WATCH_AMBER, assets);
+    dl.push_text_centered_styled(c2_x, top_y + 294.0, c2_w, "Gender: Male  |  Weight: 80 kg", 1.1, TEXT_PRIMARY, assets);
+    dl.push_text_centered_styled(c2_x, top_y + 318.0, c2_w, "Spawn: Rosewood, KY", 1.1, WATCH_LED, assets);
+
+    // Column 3: Starting Perks (10-square bars)
+    let c3_x = c2_x + c2_w + 14.0;
+    let c3_w = pw - (c3_x - px) - 16.0;
+    dl.push_rect(c3_x, top_y, c3_w, col_h, [0.03, 0.03, 0.03, 0.95], 0.0);
+    dl.push_border(c3_x, top_y, c3_w, col_h, [0.32, 0.32, 0.32, 0.95], 0.0, 1.0);
+    dl.push_text_styled(c3_x + 10.0, top_y + 8.0, "MAJOR SKILLS", 1.2, WATCH_AMBER, assets);
+    for (i, (perk, lvl)) in state.char_info.skills.iter().take(8).enumerate() {
+        let ry = top_y + 34.0 + i as f32 * 28.0;
+        dl.push_text_styled(c3_x + 10.0, ry + 2.0, perk, 1.15, TEXT_PRIMARY, assets);
+        let bx = c3_x + 114.0;
+        for s in 0..10u8 {
+            let qx = bx + s as f32 * 16.0;
+            let fill = if s < *lvl { [0.48, 0.76, 0.36, 0.95] } else { [0.10, 0.10, 0.10, 0.90] };
+            dl.push_rect(qx, ry + 2.0, 13.0, 13.0, fill, 0.0);
+            dl.push_border(qx, ry + 2.0, 13.0, 13.0, [0.32, 0.32, 0.32, 0.9], 0.0, 1.0);
+        }
+    }
+
+    // Bottom bar: BACK | RANDOM | PLAY
+    let back = charcreate_back_rect(vw, vh);
+    let play = charcreate_play_rect(vw, vh);
+    let rand = UiRect::new(play.x - 106.0, play.y, 96.0, play.h);
+    for (r, lbl, hi) in [(back, "BACK", false), (rand, "RANDOM", false), (play, "PLAY", true)] {
         let bg = if hi { [0.10, 0.22, 0.10, 0.96] } else { [0.08, 0.08, 0.08, 0.95] };
         let bd = if hi { [0.42, 0.72, 0.42, 1.0] } else { [0.44, 0.44, 0.44, 1.0] };
         dl.push_rect(r.x, r.y, r.w, r.h, bg, 0.0);

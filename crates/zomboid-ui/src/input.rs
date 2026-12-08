@@ -1,10 +1,11 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
-    char_tab_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
-    inventory_button_rect, inventory_item_rect, load_back_rect, load_play_rect, loot_item_rect,
-    map_button_rect, options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
-    title_load_rect, title_options_rect, watch_speed_rect, worldmap_close_rect, INV_MAX_ROWS,
-    PANEL_X,
+    char_tab_rect, charcreate_back_rect, charcreate_play_rect, craft_action_button_rect,
+    craft_button_rect, health_button_rect, inventory_button_rect, inventory_item_rect,
+    load_back_rect, load_play_rect, loot_item_rect, map_button_rect, newgame_back_rect,
+    newgame_next_rect, options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
+    title_load_rect, title_options_rect, title_solo_rect, watch_speed_rect, worldmap_close_rect,
+    INV_MAX_ROWS, PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -22,7 +23,12 @@ pub enum UiHitAction {
     CraftSelected,
     TitleContinue,
     TitleLoad,
+    TitleSolo,
     TitleOptions,
+    NewGameBack,
+    NewGameNext,
+    CharCreateBack,
+    CharCreatePlay,
     LoadBack,
     LoadPlay,
     CloseWorldMap,
@@ -52,6 +58,28 @@ pub fn hit_test(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    // Character Creation screen intercepts all clicks while visible.
+    if state.show_char_creation {
+        if charcreate_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::CharCreateBack;
+        }
+        if charcreate_play_rect(vw, vh).contains(x, y) {
+            return UiHitAction::CharCreatePlay;
+        }
+        return UiHitAction::None;
+    }
+
+    // New Game playstyle screen intercepts all clicks while visible.
+    if state.show_newgame_screen {
+        if newgame_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::NewGameBack;
+        }
+        if newgame_next_rect(vw, vh).contains(x, y) {
+            return UiHitAction::NewGameNext;
+        }
+        return UiHitAction::None;
+    }
+
     // Load Game screen intercepts all clicks while visible.
     if state.show_load_screen {
         if load_back_rect(vw, vh).contains(x, y) {
@@ -78,6 +106,9 @@ pub fn hit_test(
         }
         if title_load_rect().contains(x, y) {
             return UiHitAction::TitleLoad;
+        }
+        if title_solo_rect().contains(x, y) {
+            return UiHitAction::TitleSolo;
         }
         if title_options_rect().contains(x, y) {
             return UiHitAction::TitleOptions;
@@ -225,6 +256,26 @@ pub fn handle_click_with_action(
         UiHitAction::TitleLoad => {
             state.show_title_screen = false;
             state.show_load_screen = true;
+        }
+        UiHitAction::TitleSolo => {
+            state.show_title_screen = false;
+            state.show_newgame_screen = true;
+        }
+        UiHitAction::NewGameBack => {
+            state.show_newgame_screen = false;
+            state.show_title_screen = true;
+        }
+        UiHitAction::NewGameNext => {
+            state.show_newgame_screen = false;
+            state.show_char_creation = true;
+        }
+        UiHitAction::CharCreateBack => {
+            state.show_char_creation = false;
+            state.show_newgame_screen = true;
+        }
+        UiHitAction::CharCreatePlay => {
+            state.show_char_creation = false;
+            state.show_title_screen = false;
         }
         UiHitAction::TitleOptions => {
             state.show_title_screen = false;
