@@ -728,7 +728,13 @@ fn screenshot(
                 panel.draw(&gfx.device, &gfx.queue, &view, size.0, size.1, &p.inventory_ui.lines(&p.controller.player));
             } else {
                 let snapshot = p.inventory_snapshot(scene, clock).map_err(anyhow::Error::msg)?;
+                let floor_tab = snapshot.floor.filter(|&fh| {
+                    snapshot.containers.iter().any(|c| c.handle == fh && !c.items.is_empty())
+                });
                 let mut ui = lua_inventory::LuaInventory::new(root, size, snapshot).map_err(anyhow::Error::msg)?;
+                if let Some(fh) = floor_tab {
+                    let _ = ui.select_container(fh);
+                }
                 let mut renderer = lua_ui_renderer::LuaUiRenderer::new(&gfx.device,&gfx.queue,format,root).map_err(anyhow::Error::msg)?;
                 let commands=ui.draw_commands(size).map_err(anyhow::Error::msg)?;
                 renderer.draw(&gfx.device,&gfx.queue,&view,size.0,size.1,&commands).map_err(anyhow::Error::msg)?;
@@ -2549,6 +2555,17 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                     println!("save: looted {moved} item(s) from world container into Inventory");
+                }
+                if let Some(j) = a.iter().position(|s| s == "--lua-drop-to-floor") {
+                    let drop_n: usize = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let mut dropped = 0usize;
+                    for _ in 0..drop_n {
+                        match player.drop_inventory_to_floor(&scene, shot_clock.as_ref()) {
+                            Ok(zomboid_engine::zombie::characters::player_inventory::TransferOutcome::Moved) => dropped += 1,
+                            _ => break,
+                        }
+                    }
+                    println!("save: dropped {dropped} item(s) onto Ground (floor)");
                 }
                 player.inventory_ui.open = true;
             }

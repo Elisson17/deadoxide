@@ -473,9 +473,28 @@ pub(super) fn transfer_item_with_equipment(
     world: &mut World<'_>, root: ContainerId, src: ContainerId, dest: ContainerId,
     item: ItemId, traits: &CharacterTraits, equipment: Option<&PlayerEquipment>,
 ) -> Result<TransferOutcome, String> {
+    transfer_item_inner(world, root, src, dest, item, traits, equipment, false)
+}
+
+/// Session-only transfer helper that permits `"floor"` (`Ground`) as source or
+/// destination in read-only sessions (never used when `--native-export` is active).
+pub(super) fn transfer_item_with_equipment_and_floor(
+    world: &mut World<'_>, root: ContainerId, src: ContainerId, dest: ContainerId,
+    item: ItemId, traits: &CharacterTraits, equipment: Option<&PlayerEquipment>,
+) -> Result<TransferOutcome, String> {
+    transfer_item_inner(world, root, src, dest, item, traits, equipment, true)
+}
+
+fn transfer_item_inner(
+    world: &mut World<'_>, root: ContainerId, src: ContainerId, dest: ContainerId,
+    item: ItemId, traits: &CharacterTraits, equipment: Option<&PlayerEquipment>,
+    allow_floor: bool,
+) -> Result<TransferOutcome, String> {
     ordinary_container(world, root)?;
-    if ordinary_container(world, src)?.type_name == "floor"
-        || ordinary_container(world, dest)?.type_name == "floor" {
+    if !allow_floor
+        && (ordinary_container(world, src)?.type_name == "floor"
+            || ordinary_container(world, dest)?.type_name == "floor")
+    {
         return Err(unsupported("ground item transfer"));
     }
     let in_source = ordinary_container(world, src)?.items.contains(&item);

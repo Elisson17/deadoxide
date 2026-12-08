@@ -66,6 +66,8 @@ pub struct DesktopInventory {
     dictionary: Option<DictionaryData>,
     demo: bool,
     readonly_fallback: bool,
+    floor_handle: Option<ContainerId>,
+    loaded_floor_keys: HashSet<WorldContainerKey>,
     demo_anchor: Option<(i32, i32, i32)>,
     demo_handle: Option<ContainerId>,
     cached: HashMap<WorldContainerKey, CachedContainer>,
@@ -103,6 +105,8 @@ impl DesktopInventory {
         Ok(Self {
             open: false, status: String::new(), dictionary, demo,
             readonly_fallback: false,
+            floor_handle: None,
+            loaded_floor_keys: HashSet::new(),
             demo_anchor: None, demo_handle: None, cached: HashMap::new(),
             visible: Vec::new(), other_index: 0,
             selected_column: InventoryColumn::Player, selected_row: 0,
@@ -110,7 +114,7 @@ impl DesktopInventory {
         })
     }
 
-    /// Enable read-only E67 world-container fallback (and appliance discovery)
+    /// Enable read-only E67 world-container fallback (and appliance/floor discovery)
     /// for interactive/screenshot sessions that do not use `--native-export`.
     pub fn set_readonly_fallback(&mut self, enabled: bool) {
         self.readonly_fallback = enabled;
@@ -214,6 +218,45 @@ impl DesktopInventory {
                 }
                 self.cached.insert(key, CachedContainer { source, result,native_baseline });
             }
+            if self.readonly_fallback {
+                let floor_id = if let Some(fh) = self.floor_handle {
+                    fh
+                } else {
+                    let fh = player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+                        let c = w.new_container("floor", 50);
+                        w.containers[c].explored = true;
+                        Ok(c)
+                    })?;
+                    self.floor_handle = Some(fh);
+                    fh
+                };
+                for floor_item in scene.reachable_floor_items(square) {
+                    if !self.loaded_floor_keys.insert(floor_item.key) {
+                        continue;
+                    }
+                    let version = scene.state.as_ref().and_then(|s| s.chunks.iter().find(|c|
+                        c.wx == floor_item.key.square.0.div_euclid(8) && c.wy == floor_item.key.square.1.div_euclid(8)))
+                        .and_then(|c| c.save.as_ref()).map(|s| s.world_version);
+                    if version != Some(WORLD_VERSION) {
+                        continue;
+                    }
+                    let _ = player.inventory.with_world_rng(&scripts, sandbox, clock, multiplier, rng, |w| {
+                        let mut stage = stage_world(w);
+                        let mut sb = ByteBuffer::wrap(&floor_item.raw_item);
+                        if stage.load_item(&mut sb, WORLD_VERSION)?.is_none() {
+                            return Ok(());
+                        }
+                        rollback_append(w, |w| {
+                            let mut b = ByteBuffer::wrap(&floor_item.raw_item);
+                            if let Some(id) = w.load_item(&mut b, WORLD_VERSION)? {
+                                w.add_item(floor_id, id)?;
+                                w.add_to_process_items(id);
+                            }
+                            Ok(())
+                        })
+                    });
+                }
+            }
         }
         self.other_index = previous.and_then(|p| self.visible.iter().position(|v| *v == p)).unwrap_or(0);
         if previous != self.visible.get(self.other_index).copied() && self.selected_column == InventoryColumn::Other {
@@ -295,6 +338,9 @@ impl DesktopInventory {
     fn transfer_handles(&self, player: &LocalPlayer) -> Vec<ContainerId> {
         let mut roots = self.accessible_handles();
         roots.push(player.inventory.root);
+        if let Some(fh) = self.floor_handle {
+            roots.push(fh);
+        }
         self.reachable_handles(player, roots)
     }
 
@@ -466,11 +512,14 @@ impl DesktopInventory {
         use zomboid_engine::zombie::{lua::inventory_ui::{InventorySnapshot, InventoryContainer, InventoryItem, InventoryLiterature, InventoryContext, InventoryBodyPart, InventoryItemContext, InventoryFood, InventoryFluid}, scripting::{item::Value, objects::{moodle_type::MoodleType, resource_location::ResourceLocation}}, inventory::runtime::item::Kind, characters::{player_consumption::{validate_food_item, validate_food_action_item}, player_drink::validate_water_item, stats::CharacterStat}};
         let scripts = self.scripts(scene)?;
         let root = player.inventory.root;
-        let accessible = self.transfer_handles(player).into_iter().filter(|&c| c != root).collect();
+        let accessible = self.transfer_handles(player).into_iter()
+            .filter(|&c| c != root && Some(c) != self.floor_handle)
+            .collect();
         let mut handles = vec![root];
         // Java ItemContainer references survive leaving interaction range.
         // Project live resident arena contents, not stale cached item copies.
         handles.extend(self.demo_handle);
+        handles.extend(self.floor_handle);
         handles.extend(self.cached.values().filter_map(|c| c.result.as_ref().ok().copied()));
         handles.sort_unstable();
         handles.dedup();
@@ -618,7 +667,7 @@ impl DesktopInventory {
                     });
                 }
             }
-            Ok(InventorySnapshot { player: root, containers, accessible, items, square, position, max_weight, perk_levels, timed, context })
+            Ok(InventorySnapshot { player: root, floor: self.floor_handle, containers, accessible, items, square, position, max_weight, perk_levels, timed, context })
         })
     }
 
@@ -676,11 +725,16 @@ impl DesktopInventory {
             let root = player.inventory.root;
             let traits = &player.traits;
             let strict_class = !self.readonly_fallback;
+            let allow_floor = self.readonly_fallback && (Some(src) == self.floor_handle || Some(dest) == self.floor_handle);
             let outcome = player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w,e| {
                 if strict_class {
                     validate_desktop_item_class(w.items.get(item).ok_or("unknown transfer item")?)?;
                 }
-                e.transfer_item(w, root, src, dest, item, traits)
+                if allow_floor {
+                    e.transfer_item_with_floor(w, root, src, dest, item, traits)
+                } else {
+                    e.transfer_item(w, root, src, dest, item, traits)
+                }
             })?;
             self.clamp_selection(player);
             return Ok(outcome);
@@ -722,6 +776,36 @@ impl DesktopInventory {
         }.into();
         self.clamp_selection(player);
         Ok(outcome)
+    }
+
+    /// Drop one non-equipped, non-favorite item from player `root` onto the live
+    /// session `"floor"` (`Ground`) container (read-only sessions only).
+    pub fn drop_one_to_floor(
+        &mut self, scene: &Scene, player: &mut LocalPlayer,
+        rng: &mut RandAbstract<Random>, sandbox: &SandboxOptions,
+        clock: &GameTime, multiplier: f64,
+    ) -> Result<TransferOutcome, String> {
+        if !self.readonly_fallback {
+            return Err("floor drop requires readonly_fallback".into());
+        }
+        self.refresh(scene, player, rng, sandbox, clock, multiplier)?;
+        let Some(floor_id) = self.floor_handle else {
+            return Ok(TransferOutcome::Rejected);
+        };
+        let root = player.inventory.root;
+        let item = player.inventory.containers().get(root)
+            .and_then(|c| c.items.iter().copied().find(|&id| {
+                !player.inventory.equipment().is_equipped(id)
+                    && player.inventory.items().get(id).is_some_and(|it| !it.favorite && it.container == Some(root))
+            }));
+        let Some(item) = item else {
+            return Ok(TransferOutcome::Rejected);
+        };
+        let scripts = self.scripts(scene)?;
+        let traits = &player.traits;
+        player.inventory.with_equipment_world_rng(&scripts, sandbox, clock, multiplier, rng, |w, e| {
+            e.transfer_item_with_floor(w, root, root, floor_id, item, traits)
+        })
     }
 
     pub fn rows(&self, player: &LocalPlayer) -> InventoryRows {
