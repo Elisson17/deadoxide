@@ -44,8 +44,10 @@ pub struct WorldStart {
 }
 
 /// What the world load built, kept on the session.
-#[derive(Default)]
 pub struct WorldLoad {
+    /// zombie.core.Core.initialWidth / initialHeight (statics, 1280.0 / 720.0 until GameLoadingState.enter's
+    /// `Core.setInitialSize` copies Core.width / height into them)
+    pub core_initial_size: (f32, f32),
     /// IsoWorld's fields and statics `init` wrote
     pub world: IsoWorldInit,
     /// IsoWorld.metaGrid after CreateStep1/CreateStep2
@@ -76,6 +78,28 @@ pub struct WorldLoad {
     /// Each `IsoChunk.LoadChunk` the World Streamer ran, in order: wx, wy, and whether the save has the chunk's
     /// `map/<wx>/<wy>.bin` (else the original makes it brand new from the map)
     pub chunk_loads: Vec<(i32, i32, bool)>,
+}
+
+impl Default for WorldLoad {
+    fn default() -> Self {
+        WorldLoad {
+            core_initial_size: (1280.0, 720.0),
+            world: Default::default(),
+            meta_grid: None,
+            world_gen: Default::default(),
+            game_time: None,
+            map_meta: None,
+            map_zone: None,
+            map_animals: None,
+            player: None,
+            chunk_map: HashMap::new(),
+            s_world: None,
+            logged: Vec::new(),
+            chunks: Default::default(),
+            cell: None,
+            chunk_loads: Vec::new(),
+        }
+    }
 }
 
 /// The chunk load's calls out, for the session: what is not ported is collected for `not_ported`.

@@ -207,8 +207,11 @@ impl GameLoadingHost for MenuSession {
     fn init_shaders(&mut self) {
         self.not_ported("core.Core.initShaders");
     }
+    /// zombie.core.Core.setInitialSize: `initialHeight = height; initialWidth = width` (Core's int screen size, here
+    /// the headless 1280x720 the port measures with).
     fn set_initial_size(&mut self) {
-        self.not_ported("iso.IsoChunkMap.SetChunkGridWidth");
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        self.world_load.core_initial_size = (CORE_WIDTH as f32, CORE_HEIGHT as f32);
     }
     fn server(&self) -> bool {
         false
