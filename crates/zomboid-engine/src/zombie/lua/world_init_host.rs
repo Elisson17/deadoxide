@@ -25,6 +25,16 @@ use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
 use crate::zombie::savefile::player_db_helper;
 
+/// Where the window client goes when the loading screen is clicked through: the save the load read and the player's
+/// position `LoadPlayerForInfo` read from it. The IngameState is not made; the client's own world scene takes over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldStart {
+    pub save_dir: std::path::PathBuf,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
 /// What the world load built, kept on the session.
 #[derive(Default)]
 pub struct WorldLoad {

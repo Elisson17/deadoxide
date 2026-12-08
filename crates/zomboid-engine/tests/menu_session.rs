@@ -307,5 +307,23 @@ fn continue_reads_a_save_the_game_wrote() {
         .loading
         .not_ported
         .contains("iso.IsoWorld.LoadPlayerForInfo"));
+
+    // no world start before the loading screen is clicked through
+    assert!(s.world_start.is_none());
+    for _ in 0..2100 {
+        s.frame(false).expect("loading screen");
+    }
+    assert!(s.loading.game.showed_click_to_skip);
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
+    s.frame(false).expect("click");
+    // the window client's world scene starts on this save at the player's position from players.db
+    let start = s.world_start.clone().expect("world start");
+    assert_eq!(start.save_dir, save);
+    assert_eq!((start.x, start.y, start.z), (x as f32, y as f32, z as f32));
     let _ = std::fs::remove_dir_all(&cache);
 }

@@ -2267,7 +2267,7 @@ fn main() -> anyhow::Result<()> {
             let i = a.iter().position(|s| s == k)?;
             Some((a.get(i + 1)?.parse().ok()?, a.get(i + 2)?.parse().ok()?))
         };
-        return menu::run(
+        let start = menu::run(
             &root,
             &cache,
             arg("--shot").as_deref(),
@@ -2278,7 +2278,27 @@ fn main() -> anyhow::Result<()> {
             arg("--video-frame").and_then(|n| n.parse().ok()),
             a.iter().any(|s| s == "--logo"),
             a.iter().any(|s| s == "--loading"),
+        )?;
+        // the loading screen was clicked through: the world scene on the save the port loaded, at the player's position
+        // it read. A new process, as winit allows one event loop per process.
+        let Some(start) = start else { return Ok(()) };
+        println!(
+            "world start: {} at {} {} {}",
+            start.save_dir.display(),
+            start.x,
+            start.y,
+            start.z
         );
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .arg(&root)
+            .arg("--save")
+            .arg(&start.save_dir)
+            .arg("--player")
+            .arg(start.x.to_string())
+            .arg(start.y.to_string())
+            .status()?;
+        anyhow::ensure!(status.success(), "world scene: {status}");
+        return Ok(());
     }
     if let Some(i)=a.iter().position(|s|s=="--door-metal-trace"){
         let fixture=std::path::Path::new(a.get(i+1).ok_or_else(||anyhow::anyhow!("missing original door metal fixture"))?);

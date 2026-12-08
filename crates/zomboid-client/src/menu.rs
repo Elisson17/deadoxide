@@ -8,6 +8,8 @@
 //! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
 //! release frames, then one more), in frame pixels; `--frames n` runs n more frames before writing (the menu's
 //! fades run per frame); with both `--click` and `--hover`, the cursor then moves to the hover point for n more frames.
+//! When the loading screen is clicked through after a load that read a player (Continue on a save), the window closes and
+//! `run` returns where the world starts; `main` then runs the world scene on that save (the IngameState is not ported).
 use std::sync::Arc;
 
 use winit::{
@@ -298,6 +300,11 @@ impl ApplicationHandler for App {
                         return;
                     }
                 };
+                // the loading screen was clicked through: the world scene takes over (see `run`)
+                if self.session.world_start.is_some() {
+                    el.exit();
+                    return;
+                }
                 let Some(l) = &mut self.live else { return };
                 l.queue.write_texture(
                     l.tex.as_image_copy(),
@@ -366,7 +373,7 @@ pub fn run(
     video_frame: Option<usize>,
     logo: bool,
     loading: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<zomboid_engine::zombie::lua::world_init_host::WorldStart>> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
     let clock_ms = std::time::SystemTime::now()
@@ -434,12 +441,12 @@ pub fn run(
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()?.write_image_data(&rgba)?;
-        return Ok(());
+        return Ok(None);
     }
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app)?;
-    Ok(())
+    Ok(app.session.world_start.take())
 }
 
 /// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:

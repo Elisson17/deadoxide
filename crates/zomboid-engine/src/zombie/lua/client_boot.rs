@@ -20,8 +20,8 @@ use crate::zombie::core::core_options::{CoreOptions, Opt};
 use crate::zombie::core::sprite_renderer::{GenericSpriteRenderState, SpriteRenderer};
 use crate::zombie::core::textures::video_texture::VideoTexture;
 use crate::zombie::game_states::game_loading_state::GameLoadingState;
-use crate::zombie::game_states::loading_queue_state::LoadingQueueRedirect;
 use crate::zombie::game_states::game_state_machine::{GameStateMachine, GameStates, StateAction};
+use crate::zombie::game_states::loading_queue_state::LoadingQueueRedirect;
 use crate::zombie::game_states::terms_of_service_state::{Frame, TermsOfServiceState};
 use crate::zombie::game_window::ClientStartup;
 
@@ -87,6 +87,9 @@ pub struct MenuSession {
     pub loading: super::loading_host::Loading,
     /// What IsoWorld.init built (world_init_host)
     pub world_load: super::world_init_host::WorldLoad,
+    /// The loading screen was clicked through after a load that read a player: where the window client's world scene
+    /// starts (the IngameState is not made)
+    pub world_start: Option<super::world_init_host::WorldStart>,
 }
 
 impl MenuSession {
@@ -121,6 +124,7 @@ impl MenuSession {
             main_screen_state: Default::default(),
             loading: Default::default(),
             world_load: Default::default(),
+            world_start: None,
         };
         s.lm.statics
             .state
@@ -429,7 +433,12 @@ impl MenuSession {
             .map_err(|e| format!("{e:?}"))?;
         match r.first() {
             Some(Object::Boolean(true)) => Ok(()),
-            _ => Err(r.iter().skip(1).map(Object::java_to_string).collect::<Vec<_>>().join("\n")),
+            _ => Err(r
+                .iter()
+                .skip(1)
+                .map(Object::java_to_string)
+                .collect::<Vec<_>>()
+                .join("\n")),
         }
     }
 
@@ -688,6 +697,19 @@ impl GameStates<MenuState> for MenuSession {
                 self.loading.game = state;
                 if action == StateAction::Continue {
                     self.not_ported("gameStates.IngameState");
+                    if let Some(p) = &self.world_load.player {
+                        let save_dir = std::path::PathBuf::from(
+                            super::super::game_states::game_loading_state::GameLoadingHost::current_save_dir(
+                                self,
+                            ),
+                        );
+                        self.world_start = Some(super::world_init_host::WorldStart {
+                            save_dir,
+                            x: p.x,
+                            y: p.y,
+                            z: p.z,
+                        });
+                    }
                 }
                 StateAction::Remain
             }

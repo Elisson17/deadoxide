@@ -206,7 +206,9 @@ game.
 
 - Stubs, each printed once as `not ported: <member>`: everything that loads or saves the world (IsoWorld, physics,
   chat, global objects, GameWindow.save), the sounds, the walking figure (AnimatedTextures). Nothing of the world is
-  loaded. The click does not make the IngameState: the session stays on the loading screen.
+  loaded. The click does not make the IngameState: the session stays on the loading screen. (Corrected 2026-12-08:
+  after a load that read a player, i.e. Continue on a save, the click now hands over to the client's world scene,
+  see "From the loading screen to the world scene".)
 - The menu's "Continue" gets here (2026-12-07; section below). "Tutorial" still does not (`createWorld`,
   `doTutorial`). (Corrected: this note said `ActiveMods` was not ported; it was, only not exposed to Lua.)
 - The loading thread runs on the game's thread. The intro advances per frame (the window host does not move
@@ -286,6 +288,24 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
 - Seen on this PC (2026-12-07): the golden hashes of `msmain`, `msrender` and `tislogo` no longer match, while
   `sh tools/oracle.sh` reports original and port identical for all three (654, 1274, 2275 lines): the output of both
   sides changed on this machine. Cause UNKNOWN; the goldens were left as committed.
+
+## From the loading screen to the world scene (2026-12-08, Windows 11)
+
+When the loading screen is clicked through after a load whose `LoadPlayerForInfo` read a player, `MenuSession` sets
+`world_start` (the save folder and the position from `players.db`); `zomboid-client --menu` closes its window and runs
+itself again as `zomboid-client <root> --save <save> --player <x> <y>`: the existing world scene (zomboid-scene: chunks
+from the save's `map/*.bin` through `IsoChunk.LoadOrCreate`, the rest from the map, streamed around the player).
+A new process because winit allows one event loop per process.
+Measured: `continue_reads_a_save_the_game_wrote` (the world start after the click equals the save copy and player 1's
+position in `players.db`); `zomboid-client .. --save profile/Saves/Sandbox/medida_2026-12-08 --player 8036.52
+11561.73 --shot screenshots/menu_to_scene.png` (283 chunks from the save, the player in the house at cell 31_45).
+- PLACEHOLDER: this is not the original's path. The original makes the IngameState with the world `IsoWorld.init`
+  loaded (the cell from `CellLoader.LoadCellBinaryChunk`, the WorldStreamer's chunks); the scene loads the world again
+  on its own, and the IngameState port is not used. The window closes and reopens between the two.
+- NOT PORTED: a new game (no player read) still stays on the loading screen; a `map_p.bin` save gives no world start
+  (its position goes only to IsoChunkMap's statics).
+- UNKNOWN: the whole flow in a window (menu, Continue, click, scene) was not run here; only its two halves (the test and
+  the scene shot). No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
 
