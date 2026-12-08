@@ -1,6 +1,15 @@
 //! MenuSession's MainScreenState over the player's install: enter, update and exit through the GameStateMachine.
 use std::path::Path;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
+use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
+use zomboid_engine::zombie::iso::iso_world::IsoWorld;
 use zomboid_engine::zombie::lua::client_boot::{MenuSession, MenuState};
+use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
+use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
+use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 
 #[test]
 fn main_screen_enters_updates_and_exits_through_the_machine() {
@@ -227,6 +236,8 @@ fn continue_reads_a_save_the_game_wrote() {
         "map_animals.bin",
         "players.db",
         "mods.txt",
+        "WorldDictionary.bin",
+        "recorded_media.bin",
     ] {
         if real.join(name).is_file() {
             std::fs::copy(real.join(name), save.join(name)).expect("copy");
@@ -368,6 +379,105 @@ fn continue_reads_a_save_the_game_wrote() {
         );
         assert!(c.loaded);
     }
+
+    // IsoChunk.LoadChunk filled each chunk of the window from its map/<wx>/<wy>.bin: every square the file holds is
+    // in the session's chunk with the same objects (sprite names, in order). Expected values from an independent read
+    // of the same files through the chunk-save reader (the `chunksave` oracle's), with its own sprite manager, item
+    // factory and Rand, and no meta grid. loadInWorldStreamerThread may only add squares (around objects, level 0).
+    assert!(!s.loading.not_ported.contains("iso.IsoChunk.LoadChunk"));
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.IsoChunk.loadInWorldStreamerThread"));
+    let tables = match w.chunk_tables.as_ref().expect("chunk tables loaded") {
+        Ok(t) => t,
+        Err(e) => panic!("chunk tables: {e}"),
+    };
+    let scripts = ScriptManager::load(&root).expect("scripts");
+    let (mut sm, alias) = IsoWorld::load_tile_sprites(&root, &scripts).expect("tile sprites");
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(real.join("WorldDictionary.bin")).expect("dict"),
+    )
+    .expect("WorldDictionary.bin");
+    let recorded =
+        RecordedMedia::load(&std::fs::read(real.join("recorded_media.bin")).expect("media"))
+            .expect("recorded_media.bin");
+    let lua =
+        std::fs::read_to_string(root.join("media/lua/shared/RecordedMedia/recorded_media.lua"))
+            .expect("recorded_media.lua");
+    let factory = InventoryItemFactory::new(&dictionary, &scripts, recorded, &lua);
+    let mut grid = IsoMetaGrid::default();
+    let mut rand = RandAbstract::new(zomboid_engine::java::Random::new(0));
+    let mut compared = 0;
+    let mut unread = Vec::new();
+    let mut objects = 0;
+    for slot in map0.chunks_swap_a.iter().flatten() {
+        let c = &w.chunks.chunks[*slot];
+        let file = real.join(format!("map/{}/{}.bin", c.wx, c.wy));
+        let Ok(data) = std::fs::read(&file) else {
+            continue;
+        };
+        let mut ctx = SaveLoadContext {
+            sprites: &mut sm,
+            alias: &alias,
+            dictionary: &dictionary,
+            items: &factory,
+            meta_grid: &mut grid,
+            rand: &mut rand,
+            has_lot_header: false,
+        };
+        let expected = match IsoChunk::load_from_disk_or_buffer(&data, c.wx, c.wy, &mut ctx) {
+            Ok(ch) => ch,
+            Err(e) => {
+                // a gap of the reader: the session met the same one and made the chunk brand new
+                assert!(e.contains("not ported"), "{e}");
+                unread.push(format!("Error loading chunk {},{}: {e}", c.wx, c.wy));
+                continue;
+            }
+        };
+        for z in expected.get_min_level()..=expected.get_max_level() {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let Some(e) = expected.get_grid_square(x, y, z) else {
+                        continue;
+                    };
+                    let got = c
+                        .get_grid_square(x, y, z)
+                        .unwrap_or_else(|| panic!("square {x},{y},{z} of chunk {},{}", c.wx, c.wy));
+                    let names = |objs: &[zomboid_engine::zombie::iso::iso_object::IsoObject],
+                                 sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager| {
+                        objs.iter()
+                            .map(|o| o.sprite.and_then(|r| sm.sprite(r).name.clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        names(&got.objects, &tables.sprites),
+                        names(&e.objects, &sm),
+                        "square {},{},{}",
+                        e.x,
+                        e.y,
+                        e.z
+                    );
+                    objects += e.objects.len();
+                }
+            }
+        }
+        compared += 1;
+    }
+    unread.sort();
+    let mut gaps = w.chunk_gaps.clone();
+    gaps.sort();
+    assert_eq!(gaps, unread);
+    if real.ends_with("2026-11-28_18-31-51") {
+        // every chunk of the 13x13 window is in that save; two hold objects of class id 23, which the reader does
+        // not load yet
+        assert_eq!(compared, 167);
+        assert_eq!(unread.len(), 2);
+    }
+    assert!(
+        compared > 0 && objects > 0,
+        "{compared} chunks, {objects} objects"
+    );
 
     // no world start before the loading screen is clicked through
     assert!(s.world_start.is_none());

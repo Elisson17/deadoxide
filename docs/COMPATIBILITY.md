@@ -1882,3 +1882,26 @@ E65l, drag-down death and lethal hit while eating (2026-12-02; `sh tools/oracle.
   `load` (the byte reader exists as `VehicleBuffer::load_vehicle`, proven by `chunksave`, but not in this path), the delete on a
   load error, `sqlId`, `vehicle.chunk`, `softReset`, `chunk.vehicles.add`. The host wiring (ChunkHost) is the integrator's.
 - UNKNOWN: the Linux hashes of `zextents` and `vehload` (not run).
+
+### Chunk data on Continue: IsoChunk.LoadChunk on the World Streamer (slice chunkload, 2026-12-08)
+
+`iso_chunk_load.rs` ports `IsoChunk.LoadChunk` (no server buffer), `LoadOrCreate`, `LoadFromDisk`/`LoadFromDiskOrBuffer`
+(over the `chunksave` reader; the "black chunk" case is read twice and thrown, as the original does), `Blam` (levels
+0..maxLevel-1, as written), `LoadBrandNew` (2x2 block from `WorldGenUtils.getCornerOfGeneration`, filled through the
+`chunkobjects` `CellLoader.LoadCellBinaryChunk`; the three neighbours come from `getFromPool` with `assignLoadID` and go back
+to `IsoChunkMap.chunkStore` after `resetForStore`), `Basements.chunkOverlaps`, `Core.addZombieOnCellLoad` → `addZombies`.
+`ChunkChecksum.setChecksum` only fills a cache the network code reads: nothing kept. The MenuSession's World Streamer now
+runs it on every chunk job (`ChunkLoadHost::load_chunk_in`, which also hands over IsoChunkMap's statics) and
+`IsoChunk.loadInWorldStreamerThread`, with tables loaded once per Continue (tile definitions over the session's
+ScriptManager, the save's `WorldDictionary.bin` / `recorded_media.bin`), the meta grid of the load and the session's `Rand`.
+Measured: `cargo test --release -p zomboid-engine --test menu_session` (the save 2026-11-28_18-31-51: 167 of the 169
+chunks of the 13x13 window hold every square and the object sprite names, in order, that an independent read of their
+`map/<wx>/<wy>.bin` gives; the other two, 1003,1443 and 1004,1443, hold an `IsoCompost` (class id 23) the chunk reader does
+not load: they are listed in `WorldLoad::chunk_gaps`, not in the original's log, and made brand new from the map).
+UNKNOWN: the real game's `Rand` state when the first chunk loads (draws of room/building creation and brand-new tints are
+made in the original order, from the session's RandStandard); no oracle diff of the whole Continue's chunks.
+NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGenerator.genForaging` (`doForaging`),
+`NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam` (never writes into the save), the chunk save's own gaps
+(saved vehicles and a few object classes: the chunk is then logged, blammed and made brand new, as an exception would),
+`HasLightOnSprite` (no texture lookup when the session loads the tile definitions). An exception in the middle of a chunk
+file leaves the chunk empty before `Blam` (the original keeps the squares read so far).
