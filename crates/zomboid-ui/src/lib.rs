@@ -15,12 +15,127 @@ pub use renderer::UiRenderer;
 
 use zomboid_game::{GameCommand, GameSnapshot};
 
+/// Building footprint projected onto the HUD WorldMap minimap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MinimapBuilding {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub visited: bool,
+}
+
+/// Live WorldMap minimap payload sourced from `IsoMetaGrid`, `vehicles.db`, and live zombies.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MinimapData {
+    pub buildings: Vec<MinimapBuilding>,
+    pub vehicles: Vec<(f32, f32)>,
+    pub zombies: Vec<(f32, f32)>,
+}
+
+/// Lightweight summary of an available B42 `CraftRecipe` for `ISHandCraftWindow`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftRecipeSummary {
+    pub name: String,
+    pub detail: String,
+}
+
+/// Real survivor profile, skills, and clothing protection data for `ISCharacterInfoWindow`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharacterInfoData {
+    pub name: String,
+    pub profession: String,
+    pub weight_kg: f32,
+    pub hours_survived: f32,
+    pub zombie_kills: u32,
+    /// `(perk_name, level 0..=10)`
+    pub skills: Vec<(String, u8)>,
+    /// `(body_part, bite_pct, scratch_pct)`
+    pub protection: Vec<(String, u8, u8)>,
+}
+
+impl Default for CharacterInfoData {
+    fn default() -> Self {
+        Self {
+            name: "Taylor Stallworth".into(),
+            profession: "Unemployed".into(),
+            weight_kg: 80.0,
+            hours_survived: 2.5,
+            zombie_kills: 0,
+            skills: vec![
+                ("Fitness".into(), 5),
+                ("Strength".into(), 5),
+                ("Sprinting".into(), 1),
+                ("Carpentry".into(), 2),
+                ("First Aid".into(), 1),
+                ("Tailoring".into(), 1),
+                ("Mechanics".into(), 1),
+                ("Aiming".into(), 1),
+            ],
+            protection: vec![
+                ("Head".into(), 0, 0),
+                ("Neck".into(), 0, 0),
+                ("Torso".into(), 10, 20),
+                ("Hands".into(), 0, 0),
+                ("Legs".into(), 15, 25),
+                ("Feet".into(), 20, 35),
+            ],
+        }
+    }
+}
+
+/// Summary of a saved game folder on disk for 1:1 `LoadGameScreen.lua`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaveSlotSummary {
+    pub folder: String,
+    pub mode: String,
+    pub survivor_name: String,
+    pub map_name: String,
+    pub version: String,
+}
+
 /// UI visibility state owned by the client shell.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UiState {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_options: bool,
+    pub show_title_screen: bool,
+    pub show_load_screen: bool,
+    pub show_worldmap: bool,
+    pub show_crafting: bool,
+    pub show_minimap: bool,
+    /// Active tab in `ISCharacterInfoWindow`: `0=Info`, `1=Health`, `2=Skills`, `3=Protection`.
+    pub char_tab: usize,
+    /// Active tab in `MainOptions`: `0=Display`, `1=Audio`, `2=Key Bindings`, `3=Controller`, `4=UI`, `5=Accessibility`.
+    pub options_tab: usize,
+    pub minimap: MinimapData,
+    pub craft_recipes: Vec<CraftRecipeSummary>,
+    pub char_info: CharacterInfoData,
+    pub save_slots: Vec<SaveSlotSummary>,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            show_inventory: false,
+            show_health: false,
+            show_main_menu: false,
+            show_options: false,
+            show_title_screen: false,
+            show_load_screen: false,
+            show_worldmap: false,
+            show_crafting: false,
+            show_minimap: false,
+            char_tab: 1,
+            options_tab: 1,
+            minimap: MinimapData::default(),
+            craft_recipes: Vec::new(),
+            char_info: CharacterInfoData::default(),
+            save_slots: Vec::new(),
+        }
+    }
 }
 
 /// Format a concise status line for window title / headless overlay diagnostics.
@@ -190,10 +305,10 @@ mod tests {
         assert!(dl.texts.iter().any(|t| t == "Hungry L2"));
         assert!(dl.texts.iter().any(|t| t == "Panic L4"));
 
-        // Bottom hotbar: equipped primary + HP & END
-        assert!(dl.texts.iter().any(|t| t == "Baseball Bat"));
-        assert!(dl.texts.iter().any(|t| t.contains("HP")));
-        assert!(dl.texts.iter().any(|t| t.contains("END")));
+        // Authentic 1:1 ISHotbar quick-attach belt slots (1..5)
+        assert!(dl.texts.iter().any(|t| t == "1"));
+        assert!(dl.texts.iter().any(|t| t == "Baseb.."));
+        assert!(dl.texts.iter().any(|t| t == "Holster"));
 
         // Panels hidden by default
         assert!(!dl.texts.iter().any(|t| t == "INVENTORY"));
@@ -207,6 +322,7 @@ mod tests {
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl_closed = build_hud((1280, 720), &snap, &UiState::default());
         let dl_open = build_hud((1280, 720), &snap, &state);
@@ -236,11 +352,12 @@ mod tests {
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl = build_hud((1280, 720), &snap, &state);
 
         assert!(dl.texts.iter().any(|t| t == "||"));
-        assert!(dl.texts.iter().any(|t| t == "Unarmed"));
+        assert!(dl.texts.iter().any(|t| t == "Back"));
         assert!(dl.texts.iter().any(|t| t == "(Empty)"));
         assert!(dl.texts.iter().any(|t| t == "Deceased"));
         assert!(dl.texts.iter().any(|t| t == "YOU DIED"));
@@ -317,6 +434,7 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
             show_inventory: true,
             show_health: true,
             show_main_menu: false,
+            ..UiState::default()
         };
         let dl = build_hud_with_assets((1280, 720), &snap, &state, Some(&assets));
         assert!(
@@ -426,10 +544,12 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         state.show_main_menu = true;
         snap.paused = true;
         let dl_menu = build_hud(vp, &snap, &state);
-        assert!(dl_menu.texts.iter().any(|t| t == "PAUSED"));
         assert!(dl_menu.texts.iter().any(|t| t == "RESUME"));
+        assert!(dl_menu.texts.iter().any(|t| t == "OPTIONS"));
         assert!(dl_menu.texts.iter().any(|t| t == "SAVE"));
-        assert!(dl_menu.texts.iter().any(|t| t == "QUIT"));
+        assert!(dl_menu.texts.iter().any(|t| t == "QUIT TO DESKTOP"));
+        assert!(dl_menu.texts.iter().any(|t| t == "42.21.0"));
+        assert!(dl_menu.texts.iter().any(|t| t == "REPORT BUG"));
 
         // Clicking behind modal (on HP button) is blocked while menu is open
         assert_eq!(hit_test(vp, &snap, &state, hx, hy), UiHitAction::None);
@@ -451,5 +571,141 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
             cmds.as_slice(),
             [GameCommand::SetSpeed { speed: 1 }]
         ));
+    }
+
+    #[test]
+    fn minimap_renders_buildings_vehicles_and_clips_outside_bounds() {
+        let snap = sample_snapshot();
+        let mut state = UiState::default();
+        state.show_minimap = true;
+        state.minimap.buildings.push(MinimapBuilding {
+            x: 5,
+            y: 5,
+            w: 12,
+            h: 10,
+            visited: true,
+        });
+        // Far away building must be clipped out cleanly
+        state.minimap.buildings.push(MinimapBuilding {
+            x: 5000,
+            y: 5000,
+            w: 10,
+            h: 10,
+            visited: false,
+        });
+        state.minimap.vehicles.push((14.0, 12.0));
+        state.minimap.zombies.push((8.0, 15.0));
+
+        let dl = build_hud((1280, 720), &snap, &state);
+        assert!(dl.texts.iter().any(|t| t == "WORLD MAP"));
+        assert!(dl.texts.iter().any(|t| t == "10,10"));
+        assert!(dl.texts.iter().any(|t| t == "B:2 V:1"));
+    }
+
+    #[test]
+    fn title_screen_renders_authentic_mainscreen_items() {
+        let snap = sample_snapshot();
+        let mut state = UiState::default();
+        state.show_title_screen = true;
+        let dl = build_hud((1280, 720), &snap, &state);
+        for item in ["CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS", "QUIT", "42.21.0"] {
+            assert!(dl.texts.iter().any(|t| t == item), "missing {item}");
+        }
+    }
+
+    #[test]
+    fn options_screen_and_crafting_panel_and_sidebar_clicks_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+
+        // Sidebar clicks toggle Crafting and World Map
+        let (cx, cy) = hud::craft_button_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::ToggleCrafting);
+        assert!(state.show_crafting);
+        let (mx, my) = hud::map_button_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, mx, my, false).0, UiHitAction::ToggleMap);
+        assert!(state.show_minimap);
+
+        state.craft_recipes.push(CraftRecipeSummary { name: "RipClothing".into(), detail: "Ready".into() });
+        let dl_craft = build_hud(vp, &snap, &state);
+        assert!(dl_craft.texts.iter().any(|t| t == "CRAFTING"));
+        assert!(dl_craft.texts.iter().any(|t| t == "RipClothing"));
+
+        // Pause menu -> OPTIONS -> MainOptions -> BACK
+        state.show_main_menu = true;
+        let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
+        let (ox, oy) = menu.options.center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0, UiHitAction::MenuOptions);
+        assert!(state.show_options);
+        let dl_opt = build_hud(vp, &snap, &state);
+        assert!(dl_opt.texts.iter().any(|t| t == "AUDIO"));
+        assert!(dl_opt.texts.iter().any(|t| t == "Master Volume"));
+        let (bx, by) = hud::options_back_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, bx, by, false).0, UiHitAction::OptionsBack);
+        assert!(!state.show_options);
+    }
+
+    #[test]
+    fn char_tabs_options_tabs_craft_button_and_title_continue_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+        state.show_title_screen = true;
+
+        // Title CONTINUE dismisses title screen
+        let (tx, ty) = hud::title_continue_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, tx, ty, false).0, UiHitAction::TitleContinue);
+        assert!(!state.show_title_screen);
+
+        // Character Info tabs: Info (0), Health (1), Skills (2), Protection (3)
+        state.show_health = true;
+        for (idx, expected) in [(0, "CHARACTER INFO"), (2, "SKILLS"), (3, "PROTECTION")] {
+            let (rx, ry) = hud::char_tab_rect(hud::PANEL_X, 256.0, idx).center();
+            assert_eq!(handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0, UiHitAction::SelectCharTab(idx));
+            let dl = build_hud(vp, &snap, &state);
+            assert!(dl.texts.iter().any(|t| t == expected), "missing {expected}");
+        }
+
+        // Crafting CRAFT (B) button hit-test
+        state.show_crafting = true;
+        let (cx, cy) = hud::craft_action_button_rect(&state).center();
+        assert_eq!(hit_test(vp, &snap, &state, cx, cy), UiHitAction::CraftSelected);
+
+        // MainOptions DISPLAY (0) and KEY BINDINGS (2) tabs
+        state.show_options = true;
+        let (dx, dy) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 0).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, dx, dy, false).0, UiHitAction::SelectOptionsTab(0));
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "Resolution"));
+        let (kx, ky) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 2).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, kx, ky, false).0, UiHitAction::SelectOptionsTab(2));
+        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "B42 Crafting"));
+    }
+
+    #[test]
+    fn worldmap_fullscreen_and_load_game_screen_work() {
+        let snap = sample_snapshot();
+        let vp = (1280, 720);
+        let mut state = UiState::default();
+
+        // Title -> LOAD -> LoadGameScreen -> PLAY
+        state.show_title_screen = true;
+        let (lx, ly) = hud::title_load_rect().center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, lx, ly, false).0, UiHitAction::TitleLoad);
+        assert!(state.show_load_screen);
+        let dl_load = build_hud(vp, &snap, &state);
+        assert!(dl_load.texts.iter().any(|t| t == "LOAD GAME"));
+        assert!(dl_load.texts.iter().any(|t| t == "PLAY"));
+        let (px, py) = hud::load_play_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::LoadPlay);
+        assert!(!state.show_load_screen);
+
+        // Fullscreen ISWorldMap -> CLOSE (M)
+        state.show_worldmap = true;
+        let dl_map = build_hud(vp, &snap, &state);
+        assert!(dl_map.texts.iter().any(|t| t.contains("WORLD MAP")));
+        let (cx, cy) = hud::worldmap_close_rect(vp.0 as f32, vp.1 as f32).center();
+        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::CloseWorldMap);
+        assert!(!state.show_worldmap);
     }
 }

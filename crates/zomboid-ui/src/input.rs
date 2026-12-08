@@ -1,7 +1,10 @@
 //! Clickable 2D HUD hit-testing and gameplay command dispatch.
 use crate::hud::{
-    health_button_rect, inventory_button_rect, inventory_item_rect, loot_item_rect,
-    pause_menu_layout, watch_speed_rect, INV_MAX_ROWS,
+    char_tab_rect, craft_action_button_rect, craft_button_rect, health_button_rect,
+    inventory_button_rect, inventory_item_rect, load_back_rect, load_play_rect, loot_item_rect,
+    map_button_rect, options_back_rect, options_tab_rect, pause_menu_layout, title_continue_rect,
+    title_load_rect, title_options_rect, watch_speed_rect, worldmap_close_rect, INV_MAX_ROWS,
+    PANEL_X,
 };
 use crate::UiState;
 use zomboid_game::{GameCommand, GameSnapshot};
@@ -12,6 +15,17 @@ pub enum UiHitAction {
     None,
     ToggleHealth,
     ToggleInventory,
+    ToggleCrafting,
+    ToggleMap,
+    SelectCharTab(usize),
+    SelectOptionsTab(usize),
+    CraftSelected,
+    TitleContinue,
+    TitleLoad,
+    TitleOptions,
+    LoadBack,
+    LoadPlay,
+    CloseWorldMap,
     CycleSpeed,
     InventoryItem {
         slot: usize,
@@ -21,8 +35,10 @@ pub enum UiHitAction {
         item_index: usize,
     },
     MenuResume,
+    MenuOptions,
     MenuSave,
     MenuQuit,
+    OptionsBack,
 }
 
 /// Hit-test a screen-space coordinate `(x, y)` against the current HUD layout.
@@ -36,11 +52,60 @@ pub fn hit_test(
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
 
+    // Load Game screen intercepts all clicks while visible.
+    if state.show_load_screen {
+        if load_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::LoadBack;
+        }
+        if load_play_rect(vw, vh).contains(x, y) {
+            return UiHitAction::LoadPlay;
+        }
+        return UiHitAction::None;
+    }
+
+    // Fullscreen WorldMap intercepts all clicks while visible.
+    if state.show_worldmap {
+        if worldmap_close_rect(vw, vh).contains(x, y) {
+            return UiHitAction::CloseWorldMap;
+        }
+        return UiHitAction::None;
+    }
+
+    // Title screen intercepts all clicks while visible.
+    if state.show_title_screen {
+        if title_continue_rect().contains(x, y) {
+            return UiHitAction::TitleContinue;
+        }
+        if title_load_rect().contains(x, y) {
+            return UiHitAction::TitleLoad;
+        }
+        if title_options_rect().contains(x, y) {
+            return UiHitAction::TitleOptions;
+        }
+        return UiHitAction::None;
+    }
+
+    // Options modal intercepts all clicks while visible.
+    if state.show_options {
+        for idx in 0..6 {
+            if options_tab_rect(vw, vh, idx).contains(x, y) {
+                return UiHitAction::SelectOptionsTab(idx);
+            }
+        }
+        if options_back_rect(vw, vh).contains(x, y) {
+            return UiHitAction::OptionsBack;
+        }
+        return UiHitAction::None;
+    }
+
     // Pause / main menu modal intercepts all clicks while visible.
     if state.show_main_menu {
         let menu = pause_menu_layout(vw, vh);
         if menu.resume.contains(x, y) {
             return UiHitAction::MenuResume;
+        }
+        if menu.options.contains(x, y) {
+            return UiHitAction::MenuOptions;
         }
         if menu.save.contains(x, y) {
             return UiHitAction::MenuSave;
@@ -51,17 +116,37 @@ pub fn hit_test(
         return UiHitAction::None;
     }
 
-    // Left rail buttons
+    // Left rail buttons (ISEquippedItem.lua)
     if health_button_rect().contains(x, y) {
         return UiHitAction::ToggleHealth;
     }
     if inventory_button_rect().contains(x, y) {
         return UiHitAction::ToggleInventory;
     }
+    if craft_button_rect().contains(x, y) {
+        return UiHitAction::ToggleCrafting;
+    }
+    if map_button_rect().contains(x, y) {
+        return UiHitAction::ToggleMap;
+    }
 
     // Digital watch speed strip
     if watch_speed_rect(vw).contains(x, y) {
         return UiHitAction::CycleSpeed;
+    }
+
+    // ISCharacterInfoWindow tabs (Info | Health | Skills | Protection)
+    if state.show_health && !state.show_inventory {
+        for idx in 0..4 {
+            if char_tab_rect(PANEL_X, 256.0, idx).contains(x, y) {
+                return UiHitAction::SelectCharTab(idx);
+            }
+        }
+    }
+
+    // ISHandCraftWindow CRAFT (B) button
+    if state.show_crafting && craft_action_button_rect(state).contains(x, y) {
+        return UiHitAction::CraftSelected;
     }
 
     // Inventory & nearby Loot container item rows
@@ -122,6 +207,41 @@ pub fn handle_click_with_action(
         UiHitAction::ToggleInventory => {
             state.show_inventory = !state.show_inventory;
         }
+        UiHitAction::ToggleCrafting => {
+            state.show_crafting = !state.show_crafting;
+        }
+        UiHitAction::ToggleMap => {
+            state.show_minimap = !state.show_minimap;
+        }
+        UiHitAction::SelectCharTab(idx) => {
+            state.char_tab = (*idx).min(3);
+        }
+        UiHitAction::SelectOptionsTab(idx) => {
+            state.options_tab = (*idx).min(5);
+        }
+        UiHitAction::TitleContinue => {
+            state.show_title_screen = false;
+        }
+        UiHitAction::TitleLoad => {
+            state.show_title_screen = false;
+            state.show_load_screen = true;
+        }
+        UiHitAction::TitleOptions => {
+            state.show_title_screen = false;
+            state.show_options = true;
+        }
+        UiHitAction::LoadBack => {
+            state.show_load_screen = false;
+            state.show_title_screen = true;
+        }
+        UiHitAction::LoadPlay => {
+            state.show_load_screen = false;
+            state.show_title_screen = false;
+        }
+        UiHitAction::CloseWorldMap => {
+            state.show_worldmap = false;
+        }
+        UiHitAction::CraftSelected => {}
         UiHitAction::CycleSpeed => {
             let next_speed = if snap.paused || snap.speed == 0 {
                 1
@@ -162,9 +282,16 @@ pub fn handle_click_with_action(
         }
         UiHitAction::MenuResume => {
             state.show_main_menu = false;
+            state.show_options = false;
             if snap.paused {
                 cmds.push(GameCommand::SetSpeed { speed: 1 });
             }
+        }
+        UiHitAction::MenuOptions => {
+            state.show_options = true;
+        }
+        UiHitAction::OptionsBack => {
+            state.show_options = false;
         }
         UiHitAction::MenuSave | UiHitAction::MenuQuit => {}
     }

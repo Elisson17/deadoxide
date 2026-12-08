@@ -13,7 +13,7 @@ use zomboid_game::{
 };
 use zomboid_scene::sim::GameClock;
 use zomboid_ui::input::{handle_click_with_action, UiHitAction};
-use zomboid_ui::{UiRenderer, UiState};
+use zomboid_ui::{CraftRecipeSummary, MinimapBuilding, MinimapData, UiRenderer, UiState};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HudOptions {
@@ -21,6 +21,13 @@ pub struct HudOptions {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_options: bool,
+    pub show_title_screen: bool,
+    pub show_load_screen: bool,
+    pub show_worldmap: bool,
+    pub show_crafting: bool,
+    pub show_minimap: bool,
+    pub char_tab: usize,
     pub audio_trace: bool,
 }
 
@@ -67,6 +74,18 @@ impl LiveHud {
             show_inventory: opts.show_inventory,
             show_health: opts.show_health,
             show_main_menu: opts.show_main_menu,
+            show_options: opts.show_options,
+            show_title_screen: opts.show_title_screen,
+            show_load_screen: opts.show_load_screen,
+            show_worldmap: opts.show_worldmap,
+            show_crafting: opts.show_crafting,
+            show_minimap: opts.show_minimap,
+            char_tab: opts.char_tab,
+            options_tab: 1,
+            minimap: MinimapData::default(),
+            craft_recipes: Vec::new(),
+            char_info: zomboid_ui::CharacterInfoData::default(),
+            save_slots: Vec::new(),
         };
 
         Self {
@@ -157,6 +176,78 @@ impl LiveHud {
     /// Dispatch FMOD B42 crafting sound (`event:/Character/Survival/Crafting/Tailoring/RipCloth`).
     pub fn on_craft_complete(&mut self, pos: (f32, f32, i32)) -> Option<ResolvedSound> {
         self.dispatch_sound(pos, "Character/Survival/Crafting/Tailoring/RipCloth", pos, 0.85)
+    }
+
+    /// Dispatch FMOD WorldMap open/close sound (`event:/Character/Survival/Map/Open` or `Close`).
+    pub fn on_map_toggle(&mut self, pos: (f32, f32, i32), open: bool) -> Option<ResolvedSound> {
+        let ev = if open { "Character/Survival/Map/Open" } else { "Character/Survival/Map/Close" };
+        self.dispatch_sound(pos, ev, pos, 0.8)
+    }
+
+    /// Populate `self.state.minimap` from real `IsoMetaGrid` buildings, saved `vehicles.db`,
+    /// and live 3D `IsoZombie` actors within +/- 120 tiles of `(px, py)`.
+    pub fn populate_minimap(
+        &mut self,
+        scene: &zomboid_scene::scene::Scene,
+        real_player: Option<&DesktopPlayer>,
+        px: f32,
+        py: f32,
+    ) {
+        self.state.minimap.buildings.clear();
+        self.state.minimap.vehicles.clear();
+        self.state.minimap.zombies.clear();
+        let radius = if self.state.show_worldmap { 280.0f32 } else { 120.0f32 };
+        if let Some(st) = scene.state.as_ref() {
+            for &b_ref in &st.world.meta_grid.buildings {
+                let b = st.world.meta_grid.building(b_ref);
+                let bw = (b.x2 - b.x).max(1);
+                let bh = (b.y2 - b.y).max(1);
+                let cx = b.x as f32 + bw as f32 * 0.5;
+                let cy = b.y as f32 + bh as f32 * 0.5;
+                if (cx - px).abs() <= radius && (cy - py).abs() <= radius {
+                    self.state.minimap.buildings.push(MinimapBuilding {
+                        x: b.x,
+                        y: b.y,
+                        w: bw,
+                        h: bh,
+                        visited: b.has_been_visited,
+                    });
+                }
+            }
+            for (_, v) in &st.vehicles {
+                let vx = v.moving.x;
+                let vy = v.moving.y;
+                if (vx - px).abs() <= radius && (vy - py).abs() <= radius {
+                    self.state.minimap.vehicles.push((vx, vy));
+                }
+            }
+        }
+        if let Some(p) = real_player {
+            for (_, z) in p.live_zombie_actors() {
+                let zx = z.character.moving.x;
+                let zy = z.character.moving.y;
+                if (zx - px).abs() <= radius && (zy - py).abs() <= radius {
+                    self.state.minimap.zombies.push((zx, zy));
+                }
+            }
+        }
+    }
+
+    /// Populate `self.state.craft_recipes` from real B42 `ScriptManager::craft_recipes`.
+    pub fn populate_crafting(
+        &mut self,
+        scene: &zomboid_scene::scene::Scene,
+        real_player: Option<&DesktopPlayer>,
+    ) {
+        self.state.craft_recipes.clear();
+        let Some(p) = real_player else { return };
+        let names = p.available_craft_recipes(scene);
+        for name in names {
+            self.state.craft_recipes.push(CraftRecipeSummary {
+                detail: "Ready".into(),
+                name,
+            });
+        }
     }
 
     /// Poll `DesktopPlayer` locomotion and emit spatial FMOD footstep events every 0.75 tiles.
@@ -400,12 +491,38 @@ pub fn draw_hud_overlay(
     root: &Path,
     save_dir: Option<&Path>,
     opts: HudOptions,
+    scene: &zomboid_scene::scene::Scene,
     real_player: Option<&DesktopPlayer>,
     clock: Option<&GameClock>,
     climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
+    if opts.show_minimap || opts.show_worldmap {
+        hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
+    }
+    if opts.show_load_screen {
+        if let Some(dir) = save_dir {
+            let parent = dir.parent().unwrap_or(dir);
+            if let Ok(rd) = std::fs::read_dir(parent) {
+                let mut entries: Vec<_> = rd.flatten().filter(|e| e.path().is_dir()).collect();
+                entries.sort_by_key(|e| e.file_name());
+                for e in entries.into_iter().rev() {
+                    let folder = e.file_name().to_string_lossy().to_string();
+                    hud.state.save_slots.push(zomboid_ui::SaveSlotSummary {
+                        folder,
+                        mode: parent.file_name().map_or_else(|| "Sandbox".into(), |s| s.to_string_lossy().to_string()),
+                        survivor_name: "Taylor Stallworth".into(),
+                        map_name: "Muldraugh, KY (Rosewood)".into(),
+                        version: "42.21.0".into(),
+                    });
+                }
+            }
+        }
+    }
+    if opts.show_crafting {
+        hud.populate_crafting(scene, real_player);
+    }
     if opts.audio_trace {
         use zomboid_engine::zombie::audio::parameters::{AudioParameterContext, AudioParameterKind};
         let pos = (snap.player.x, snap.player.y, snap.player.z);
@@ -417,6 +534,7 @@ pub fn draw_hud_overlay(
         hud.on_zombie_groan(pos, (pos.0 + 3.0, pos.1, pos.2));
         hud.on_vehicle_door(pos, (pos.0 - 2.0, pos.1, pos.2));
         hud.on_craft_complete(pos);
+        hud.on_map_toggle(pos, true);
         let pctx = AudioParameterContext {
             player_health: snap.player.health,
             rain_intensity: snap.climate.rain_intensity,

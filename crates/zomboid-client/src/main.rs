@@ -735,6 +735,7 @@ fn screenshot(
                 root,
                 save_dir,
                 hud,
+                scene,
                 Some(p),
                 clock,
                 climate,
@@ -771,6 +772,7 @@ fn screenshot(
                 root,
                 save_dir,
                 hud,
+                scene,
                 None,
                 clock,
                 climate,
@@ -1475,6 +1477,15 @@ impl ApplicationHandler for App {
                                     hud.state.show_health = !hud.state.show_health;
                                     return;
                                 }
+                                if k == KeyCode::KeyM {
+                                    hud.state.show_minimap = !hud.state.show_minimap;
+                                    let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
+                                        let m = &p.controller.player.base.moving;
+                                        (m.x, m.y, m.z.floor() as i32)
+                                    });
+                                    hud.on_map_toggle(pos, hud.state.show_minimap);
+                                    return;
+                                }
                                 let inv_open = self.real_player.as_ref().is_some_and(|p| p.inventory_ui.open);
                                 if k == KeyCode::Escape && !inv_open {
                                     hud.state.show_main_menu = !hud.state.show_main_menu;
@@ -1666,6 +1677,30 @@ impl ApplicationHandler for App {
                         );
                         if action == zomboid_ui::input::UiHitAction::MenuQuit {
                             el.exit();
+                            return;
+                        }
+                        if action == zomboid_ui::input::UiHitAction::ToggleMap {
+                            let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
+                                let m = &p.controller.player.base.moving;
+                                (m.x, m.y, m.z.floor() as i32)
+                            });
+                            hud.on_map_toggle(pos, hud.state.show_minimap);
+                            return;
+                        }
+                        if action == zomboid_ui::input::UiHitAction::CraftSelected {
+                            if let Some(p) = self.real_player.as_mut() {
+                                if let Ok(Some((name, consumed, created))) = p.perform_craft_recipe(&self.scene, self.world.clock.as_ref(), None) {
+                                    log::info!("B42 craft (UI): {name} ({consumed:?} -> {created:?})");
+                                    let bp = &p.controller.player.base.moving;
+                                    hud.on_craft_complete((bp.x, bp.y, bp.z.floor() as i32));
+                                    hud.populate_crafting(&self.scene, Some(p));
+                                    if let Some(ui) = &mut l.lua_inventory {
+                                        if let Ok(inv_snap) = p.inventory_snapshot(&self.scene, self.world.clock.as_ref()) {
+                                            let _ = ui.refresh(inv_snap);
+                                        }
+                                    }
+                                }
+                            }
                             return;
                         }
                         if delegate_lua && action == zomboid_ui::input::UiHitAction::ToggleInventory {
@@ -2306,6 +2341,12 @@ impl ApplicationHandler for App {
                                 self.world.clock.as_ref(),
                                 l.live_climate.as_ref(),
                             );
+                            if hud.state.show_minimap || hud.state.show_worldmap {
+                                hud.populate_minimap(&self.scene, self.real_player.as_ref(), snap.player.x, snap.player.y);
+                            }
+                            if hud.state.show_crafting {
+                                hud.populate_crafting(&self.scene, self.real_player.as_ref());
+                            }
                             hud.draw(&l.gfx.device, &l.gfx.queue, &view, size, &snap);
                         }
                         if let (Some(p), Some(panel)) = (&self.real_player, &l.inventory_panel) {
@@ -2839,6 +2880,19 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            show_options: a.iter().any(|s| s == "--ui-options"),
+            show_title_screen: a.iter().any(|s| s == "--ui-title"),
+            show_load_screen: a.iter().any(|s| s == "--ui-load"),
+            show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
+            show_crafting: a.iter().any(|s| s == "--ui-craft"),
+            show_minimap: a.iter().any(|s| s == "--ui-map"),
+            char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {
+                "info" => 0,
+                "health" => 1,
+                "skills" => 2,
+                "protection" => 3,
+                _ => 1,
+            }),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
@@ -4122,6 +4176,19 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        show_options: a.iter().any(|s| s == "--ui-options"),
+        show_title_screen: a.iter().any(|s| s == "--ui-title"),
+        show_load_screen: a.iter().any(|s| s == "--ui-load"),
+        show_worldmap: a.iter().any(|s| s == "--ui-worldmap"),
+        show_crafting: a.iter().any(|s| s == "--ui-craft"),
+        show_minimap: a.iter().any(|s| s == "--ui-map"),
+        char_tab: a.iter().position(|s| s == "--ui-char-tab").and_then(|i| a.get(i + 1)).map_or(1, |t| match t.to_ascii_lowercase().as_str() {
+            "info" => 0,
+            "health" => 1,
+            "skills" => 2,
+            "protection" => 3,
+            _ => 1,
+        }),
         audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };
     let mut app=App {
