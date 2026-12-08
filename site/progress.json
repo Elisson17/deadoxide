@@ -102,6 +102,7 @@
       "luastring.windows",
       "luavm.linux",
       "luavm.windows",
+      "mapmeta.windows",
       "mapver.linux",
       "mapver.windows",
       "menudraw.linux",
