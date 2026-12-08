@@ -465,10 +465,10 @@ pub fn load_streaming_with_metadata(
     load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata,false)
 }
 
-/// The render-side copy of a world an `AsyncWorldStreamer` owns (no `--persist-worldgen`): the same load, but the
-/// WorldGen runtime (about 4 s) is made only if a chunk of the window is not in the save and must be generated. The
-/// worker's first snapshot, which the client waits for before its first frame, replaces these chunks and the atlas,
-/// so the original's single loader (zombie.iso.WorldStreamer) keeps one WorldGen when the save covers the window.
+/// The render-side copy of a world an `AsyncWorldStreamer` owns (no `--persist-worldgen`): the world, save and window
+/// as `load_streaming_with_metadata` makes them, but no chunk, no WorldGen runtime and an atlas of the runtime window
+/// sprites only. The caller must accept the worker's first snapshot (every chunk of the window and the full atlas)
+/// before using the scene: the original has one loader (zombie.iso.WorldStreamer), so the chunks are read once.
 pub fn load_streaming_mirror(
     root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,
     shared:Option<SharedDecodedPages>,
@@ -538,7 +538,7 @@ fn load_region_from_save_internal(
     stream_window: Option<ChunkWindow>,
     shared:Option<SharedDecodedPages>,
     metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
-    lazy_worldgen: bool,
+    mirror: bool,
 ) -> Result<Scene> {
     let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
     if persist_worldgen && save.is_none() {
@@ -608,14 +608,12 @@ fn load_region_from_save_internal(
         log::warn!("{l}");
     }
     // IsoChunk.LoadBrandNew: initialise WorldGen once per world, not once per chunk.
-    // The browser's VFS currently cannot supply BiomeMap's file-backed PNG loader.
-    // `lazy_worldgen` (a render-side mirror): made on the first chunk that needs it.
+    // The browser's VFS currently cannot supply BiomeMap's file-backed PNG loader. A mirror never generates.
     let worldgen_bounds = (
         world.meta_grid.min_x, world.meta_grid.max_x,
         world.meta_grid.min_y, world.meta_grid.max_y,
     );
-    let can_generate = !cfg!(target_arch = "wasm32");
-    let mut worldgen = if can_generate && !lazy_worldgen {
+    let mut worldgen = if !cfg!(target_arch = "wasm32") && !mirror {
         Some(make_worldgen(root, &params, &sandbox, worldgen_bounds, &world.sprites, &world.alias)?)
     } else {
         None
@@ -646,21 +644,12 @@ fn load_region_from_save_internal(
     let mut loaded_from_save = 0usize;
     let mut generated_chunks = HashSet::new();
     let (mut zmin, mut zmax) = (i32::MAX, i32::MIN);
-    for cx in x0..=x1 {
+    // a mirror reads no chunk: the worker's first snapshot brings them
+    for cx in x0..=(if mirror { x0 - 1 } else { x1 }) {
         for cy in y0..=y1 {
-            if !ctx.meta_grid.is_valid_chunk(cx * 32, cy * 32) {
+            if !ctx.meta_grid.is_valid_chunk(cx * 32, cy * 32)
+                || (worldgen.is_none() && ctx.meta_grid.get_header(cx, cy).is_none()) {
                 continue;
-            }
-            if worldgen.is_none() && ctx.meta_grid.get_header(cx, cy).is_none() {
-                if !(can_generate && lazy_worldgen) {
-                    continue;
-                }
-                // a cell without lot header is WorldGen land: the mirror needs the generator after all
-                let mut runtime = make_worldgen(root, &params, &sandbox, worldgen_bounds, &*ctx.sprites, ctx.alias)?;
-                for ch in &chunks {
-                    runtime.register_saved_chunk(ch);
-                }
-                worldgen = Some(runtime);
             }
             for wx in cx * 32..cx * 32 + 32 {
                 for wy in cy * 32..cy * 32 + 32 {
@@ -702,15 +691,6 @@ fn load_region_from_save_internal(
                         }
                         None => {
                             generated_chunks.insert((wx, wy));
-                            if worldgen.is_none() && can_generate && lazy_worldgen {
-                                // every chunk before this one came from the save: register them as the eager
-                                // runtime would have while they loaded
-                                let mut runtime = make_worldgen(root, &params, &sandbox, worldgen_bounds, &*ctx.sprites, ctx.alias)?;
-                                for ch in &chunks {
-                                    runtime.register_saved_chunk(ch);
-                                }
-                                worldgen = Some(runtime);
-                            }
                             let mut errors = Vec::new();
                             let mut ch = match worldgen.as_mut() {
                                 Some(runtime) => runtime.load_brand_new(
@@ -743,8 +723,11 @@ fn load_region_from_save_internal(
             }
         }
     }
-    if chunks.is_empty() {
+    if chunks.is_empty() && !mirror {
         return Err(anyhow!("no cells in region {x0},{y0}..{x1},{y1}"));
+    }
+    if chunks.is_empty() {
+        (zmin, zmax) = (0, 0);
     }
     log::info!("load timing: {} chunks read or made {:.2}s", chunks.len(), stage.elapsed().as_secs_f64());
     let stage = std::time::Instant::now();

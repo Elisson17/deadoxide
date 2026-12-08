@@ -52,6 +52,33 @@ use winit::{
 use zomboid_scene::{scene, sim};
 use zomboid_scene::async_stream::{AsyncWorldStreamer, Completion};
 
+/// The World Streamer's first response: one full snapshot (every chunk of the window and the whole atlas), made
+/// before any movement or mutation was sent to the worker.
+fn accept_initial_snapshot(worker:&mut AsyncWorldStreamer,scene:&mut Scene)->anyhow::Result<()>{
+    let started=std::time::Instant::now();
+    loop{
+        let mut completions=worker.poll();
+        if !completions.is_empty(){
+            anyhow::ensure!(completions.len()==1,"unexpected initial World Streamer responses");
+            match completions.pop().ok_or_else(||anyhow::anyhow!("no initial World Streamer response"))?{
+                Completion::Prepared(snapshot)=>{
+                    anyhow::ensure!(snapshot.atlas.is_some(),"initial World Streamer snapshot has no full atlas");
+                    scene.accept_stream_snapshot(snapshot)?;
+                    scene.gpu_atlas_full=false;
+                    scene.gpu_atlas_patches.clear();
+                    break;
+                }
+                Completion::Failed(e)=>anyhow::bail!("initial World Streamer: {e}"),
+                _=>anyhow::bail!("unexpected initial World Streamer mutation"),
+            }
+        }
+        anyhow::ensure!(started.elapsed().as_secs()<60,"initial World Streamer snapshot timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    println!("World Streamer: initial authoritative snapshot accepted in {:.2}s",started.elapsed().as_secs_f64());
+    Ok(())
+}
+
 /// Measured against the real game (tests/golden/spawn_rosewood): camera centre sits 56 px above the player feet at zoom 1. One sample only.
 const CAM_OVER_FEET: f32 = 56.0;
 
@@ -2685,10 +2712,14 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
         ).map_err(anyhow::Error::msg)?)
     } else { None };
-    let mut scene = if streaming && async_stream.is_some() {
-        // the worker owns the world; this copy is replaced by its first snapshot before the first frame
-        scene::load_streaming_mirror(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
-            stream_radius,decoded_pages.clone(),world_metadata.clone())?
+    // the worker owns the world: this copy starts without chunks and takes them, with the atlas, from the worker's
+    // first snapshot before anything reads it
+    let initial_snapshot_accepted = streaming && async_stream.is_some();
+    let mut scene = if let (true, Some(worker)) = (initial_snapshot_accepted, async_stream.as_mut()) {
+        let mut mirror = scene::load_streaming_mirror(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
+            stream_radius,decoded_pages.clone(),world_metadata.clone())?;
+        accept_initial_snapshot(worker,&mut mirror)?;
+        mirror
     } else if streaming {
         scene::load_streaming_with_metadata(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
             stream_radius, persist_worldgen,decoded_pages.clone(),world_metadata.clone())?
@@ -4095,28 +4126,10 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
     // submitted to the worker yet; the initial response must be exactly one
     // full snapshot. Keep the existing FIFO path for all subsequent updates.
     if let Some(worker)=async_stream.as_mut(){
-        let started=std::time::Instant::now();
-        loop{
-            let mut completions=worker.poll();
-            if !completions.is_empty(){
-                anyhow::ensure!(completions.len()==1,"unexpected initial World Streamer responses");
-                match completions.pop().unwrap(){
-                    Completion::Prepared(snapshot)=>{
-                        anyhow::ensure!(snapshot.atlas.is_some(),"initial World Streamer snapshot has no full atlas");
-                        scene.accept_stream_snapshot(snapshot)?;
-                        scene.gpu_atlas_full=false;
-                        scene.gpu_atlas_patches.clear();
-                        break;
-                    }
-                    Completion::Failed(e)=>anyhow::bail!("initial World Streamer: {e}"),
-                    _=>anyhow::bail!("unexpected initial World Streamer mutation"),
-                }
-            }
-            anyhow::ensure!(started.elapsed().as_secs()<60,"initial World Streamer snapshot timed out");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+        if !initial_snapshot_accepted {
+            accept_initial_snapshot(worker,&mut scene)?;
         }
         cam.max_level=((world.player.z-scene.min_level).max(0) as usize).min(scene.level_ranges.len().saturating_sub(2));
-        println!("World Streamer: initial authoritative snapshot accepted in {:.2}s",started.elapsed().as_secs_f64());
     }
     let water_demo=a.iter().any(|s|s=="--water-demo");
     anyhow::ensure!(!water_demo || (save_dir.is_none() && !a.iter().any(|s|s=="--legacy-player")),"water demo requires a fresh world and real player");

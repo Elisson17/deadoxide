@@ -463,8 +463,14 @@ was already proven by the `ingame` oracle (every call redirected).
   still opens after the worker (9.44 s, the snapshot waited 3.16 s), so the time to the first frame did not change;
   memory 2.08 GB instead of 2.32 GB. Frames 30-43 of the same `--hold-keys S --capture-frames` run are byte-identical
   to the earlier capture (later ones differ by the walk's frame timing). Without a save both loaders still make it
-  (every chunk generated). Left: the scene still loads the save itself instead of taking the worker's snapshot alone,
-  and the menu session's IsoWorld.init world is not reused.
+  (every chunk generated).
+  UPDATE 2026-12-09 (second step): the mirror now reads no chunk at all and takes them, with the atlas, from the worker's
+  first snapshot right after `IsoWorld.init` (`accept_initial_snapshot` in the client). Same save and position: the
+  scene logs `0 chunks read`, the chunks are read once (81 of 81, in the worker), one `WorldGen runtime` (2.51 s), the
+  worker is ready in 8.14 s and the scene in 8.27 s (it was 9.44 s + the snapshot), so the first frame comes about
+  1.2 s earlier. Frames 30-45 of the `--hold-keys S --capture-frames 30 20` run are byte-identical to the earlier
+  capture (46, 48, 49 differ by the walk's frame timing, as between two earlier runs). Without a save the mirror no
+  longer generates either: only the worker makes WorldGen. Left: the menu session's IsoWorld.init world is not reused.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
