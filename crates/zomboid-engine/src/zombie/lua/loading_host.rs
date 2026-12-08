@@ -207,8 +207,11 @@ impl GameLoadingHost for MenuSession {
     fn init_shaders(&mut self) {
         self.not_ported("core.Core.initShaders");
     }
+    /// zombie.core.Core.setInitialSize: `initialHeight = height; initialWidth = width` (Core's int screen size, here
+    /// the headless 1280x720 the port measures with).
     fn set_initial_size(&mut self) {
-        self.not_ported("iso.IsoChunkMap.SetChunkGridWidth");
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        self.world_load.core_initial_size = (CORE_WIDTH as f32, CORE_HEIGHT as f32);
     }
     fn server(&self) -> bool {
         false
@@ -332,11 +335,16 @@ impl GameLoadingHost for MenuSession {
     fn iso_water_instance(&mut self) {
         self.not_ported("iso.IsoWater.getInstance");
     }
+    /// IsoChunkMap.CalcChunkWidth on the session's screen size. The World.ChunkMap.* sizes are debug-only options,
+    /// false outside `-debug`; reading them in a debug session is NOT PORTED (taken as false).
     fn calc_chunk_width(&mut self) {
-        self.not_ported("iso.IsoChunkMap.CalcChunkWidth");
+        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        self.world_load
+            .chunks
+            .calc_chunk_width([false; 5], CORE_WIDTH, CORE_HEIGHT);
     }
     fn chunk_grid_width(&self) -> i32 {
-        0
+        self.world_load.chunks.chunk_grid_width
     }
     fn los_util_init(&mut self, _width: i32, _height: i32) {
         self.not_ported("iso.LosUtil.init");

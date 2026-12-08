@@ -26,6 +26,12 @@ mod path_dump;
 mod player_dump;
 #[path = "pz-dump-worldinit.rs"]
 mod worldinit_dump;
+#[path = "pz-dump-cellload.rs"]
+mod cellload_dump;
+#[path = "pz-dump-chunkrest.rs"]
+mod chunkrest_dump;
+#[path = "pz-dump-chunkload.rs"]
+mod chunkload_dump;
 #[path = "pz-dump-player-move.rs"]
 mod player_move;
 #[path = "pz-dump-player-aim.rs"]
@@ -229,6 +235,17 @@ fn main() {
         Some("gameloading") if a.len() == 4 => gameloading(Path::new(&a[3])),
         Some("ingame") if a.len() == 4 => ingame(Path::new(&a[3])),
         Some("worldinit") if a.len() == 4 => worldinit_dump::worldinit(Path::new(&a[3])),
+        Some("cellload" | "cellload-edge") if a.len() == 11 => {
+            cellload_dump::cellload(Path::new(&a[3]), &a[4..])
+        }
+        Some("zextents") if a.len() == 4 => chunkrest_dump::zextents(Path::new(&a[3])),
+        Some("vehload") if a.len() == 5 => {
+            chunkrest_dump::vehload(Path::new(&a[3]), Path::new(&a[4]))
+        }
+        Some("itemcreate") if a.len() == 4 => chunkload_dump::itemcreate(Path::new(&a[2]), Path::new(&a[3])),
+        Some("chunkload" | "chunkload-edge") if a.len() == 11 => {
+            chunkload_dump::chunkload(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
+        }
         Some("msstartup") if a.len() == 5 => msstartup(&a[2], &a[3], Path::new(&a[4])),
         Some("msrender") if a.len() == 4 => msrender(Path::new(&a[2])),
         Some("msstate") if a.len() == 3 => msstate(),
@@ -7631,6 +7648,22 @@ mod save_dump {
             }
             (
                 _,
+                ClassSave::Compost {
+                    compost,
+                    last_updated,
+                    health,
+                    max_health,
+                },
+            ) => {
+                let _ = write!(
+                    x,
+                    "\t{}\t{}\t{health}\t{max_health}",
+                    fh(*compost),
+                    fh(*last_updated)
+                );
+            }
+            (
+                _,
                 ClassSave::WasherDryer {
                     dryer,
                     washer_activated,
@@ -7960,12 +7993,15 @@ pub fn chunksave(root: &Path, save: &Path) -> Result<String, String> {
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
     )?;
     let lua_path = media.join("lua/shared/RecordedMedia/recorded_media.lua");
-    let factory = InventoryItemFactory::new(
+    let mut factory = InventoryItemFactory::new(
         &dictionary,
         &scripts,
         recorded_media,
         &std::fs::read_to_string(&lua_path).map_err(|e| format!("{}: {e}", lua_path.display()))?,
     );
+    // what the item creation draws read: the flatpack sprites and the oracle server's radio channels
+    factory.set_flatpack_sprites(&sm, &alias);
+    factory.set_radio_channels(&crate::chunkload_dump::oracle_radio_channels(root)?);
     let mut files = std::collections::BTreeMap::new();
     let map = save.join("map");
     for xd in std::fs::read_dir(&map).map_err(|e| format!("{}: {e}", map.display()))? {
@@ -8970,7 +9006,13 @@ pub fn erosion(root: &Path, scenarios: &[String]) -> Result<String, String> {
                     *ctx.rand = RandAbstract::new(java::Random::new(12345));
                     let mut ch = IsoChunk::new(wx, wy);
                     cell_loader::load_cell_binary_chunk(&mut ctx, wx, wy, &mut ch, &mut Vec::new());
-                    ch.load_in_world_streamer_thread(&*ctx.sprites, &*ctx.meta_grid, ctx.alias);
+                    let rand = &mut *ctx.rand;
+                    ch.load_in_world_streamer_thread(
+                        &*ctx.sprites,
+                        &mut *ctx.meta_grid,
+                        ctx.alias,
+                        &mut |n| rand.next(n),
+                    );
                     map.add_chunk(ch);
                     keys.push((wx, wy));
                 }
@@ -10055,7 +10097,13 @@ fn zombie_chunks_blocks(root: &Path, blocks: &[(i32, i32)]) -> Result<ZombieMap,
                 cell_loader::load_cell_binary_chunk(&mut ctx, wx, wy, &mut ch, &mut Vec::new());
                 // ActionContextProbe.loadChunks: `ch.loadInWorldStreamerThread()` (the chunk is registered in the
                 // ServerMap only afterwards, so no square sees a neighbouring chunk's squares)
-                ch.load_in_world_streamer_thread(&*ctx.sprites, &*ctx.meta_grid, ctx.alias);
+                let rand = &mut *ctx.rand;
+                ch.load_in_world_streamer_thread(
+                    &*ctx.sprites,
+                    &mut *ctx.meta_grid,
+                    ctx.alias,
+                    &mut |n| rand.next(n),
+                );
                 chunks.push(ch);
             }
         }

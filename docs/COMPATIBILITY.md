@@ -262,8 +262,9 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   and `map_animals.bin` (121 animal zones) go through `IsoMetaGrid.load(name, loadZone / loadAnimalZones)` and
   `loadCells` (added 2026-12-08); `LoadPlayerForInfo` reads player 1's row of `players.db`
   (`PlayerDB.loadLocalPlayerInfo`, or `map_p.bin` when present), and IsoChunkMap.worldXa/Ya/Za and IsoWorld.worldX/Y
-  equal the floored position and chunk the test reads from `players.db` itself. The load then goes on to
-  `CellLoader.LoadCellBinaryChunk`, not ported (as a new game does).
+  equal the floored position and chunk the test reads from `players.db` itself. The load then goes on through
+  `CellLoader.LoadCellBinaryChunk` (ported 2026-12-08, see "The first cell of a load" below; until then it stopped
+  there, as a new game did).
   (Corrected: this note said the load stopped at `LoadPlayerForInfo` and that `map_sand.bin` and `map_meta.bin` were
   not read; the sandbox defaults were a PLACEHOLDER until this change.)
 - Measured against the real game (2026-12-08, Windows 11, 2560x1440): the game run with the isolated profile
@@ -280,14 +281,64 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
   `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
   (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
-  (`player_buildings.bin`), the Lua world events, tile definitions, the cell load, the world generator's Voronoi values
-  in `CreateStep1`.
-- UNKNOWN: the debug scenario (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false;
+  (`player_buildings.bin`), the Lua world events, the parts of a chunk's data listed under "The first cell of a load"
+  below, the world generator's Voronoi values in `CreateStep1`. (Corrected 2026-12-08: this note listed the tile
+  definitions and all of the chunks' data as not ported.)
+- UNKNOWN: the debug scenario (`KahluaTable.rawget`) and `initWeatherFx` are answered false (`WorldStreamer.isBusy`
+  runs the ported streamer since 2026-12-08);
   the poisonous-food strings of GameTime's CorePoisonous are not wired; the loader threads of CreateStep1 run in order
   on one thread; the cells' id maps are not `compact()`ed after `IsoMetaGrid.load` (no observable effect here).
 - Seen on this PC (2026-12-07): the golden hashes of `msmain`, `msrender` and `tislogo` no longer match, while
   `sh tools/oracle.sh` reports original and port identical for all three (654, 1274, 2275 lines): the output of both
   sides changed on this machine. Cause UNKNOWN; the goldens were left as committed.
+
+## The first cell of a load: CellLoader.LoadCellBinaryChunk (2026-12-08, Windows 11)
+
+Ported literally: `CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int)` (`cell_loader::load_cell_binary_chunk_cell`),
+`new IsoCell(256, 256)` (its four chunk maps), `IsoChunkMap`'s constructor, `CalcChunkWidth`, `setInitialPos`,
+`LoadChunk`, `setChunkDirect` (`iso_chunk_map.rs`, with the statics `SharedChunks`, `chunkStore`, `worldXa/Ya`,
+`chunkGridWidth`, `IsoChunk.nextLoadID`, `assignLoadID`, `IsoChunk.loadGridSquare` in `ChunkStatics`), and
+`WorldStreamer.addJob`, `isBusy`, the single-player `threadLoop` (jobQueue to jobList, the `ChunkComparator` sort,
+the pick from the end) and `DoChunkAlways` (`world_streamer.rs`). The calls out to a chunk's data go through the
+`ChunkLoadHost` trait.
+
+- Measured: `sh tools/oracle.sh cellload` -> `OK   cellload: 2898 lines identical`, and `cellload-edge` -> `946
+  lines identical`. `CellLoadProbe` runs the ORIGINAL classes from the jar (child-first class loader) with only the
+  chunk data calls redirected and logged (`IsoChunk.LoadChunk` answering true, `VehiclesDB2.loadChunk`,
+  `loadInWorldStreamerThread`, `setCache`, `updateBuildings`, the `OnPostMapLoad` event) and `Thread.sleep`,
+  `ChunkSaveWorker.Update`, `WorldReuserThread.run`, `PlayerDB`/`VehiclesDB2` updates made no-ops; then it runs the
+  private `threadLoop` until `isBusy` is false, and IsoWorld.init's `loadGridSquare.copyTo` + `setChunkDirect` pass.
+  Compared: the cell and its four chunk maps (player, ignore, world position, tile bounds, slot count), every job in
+  the streamer's order (chunk, load id, `disk` when the save has `map/<wx>/<wy>.bin` else `new`), every
+  `setChunkDirect` result, the filled slots of chunk map 0, `SharedChunks`, `nextLoadID`. Case `cellload`: the save
+  `2026-11-28_18-31-51`'s player (squares 8036,11561, chunk 1004,1445), `chunkGridWidth` 19 (a 1920x1080 screen):
+  361 chunks, all from the save, loaded from the last queued (1013,1454) back to the first, all 361 slots filled.
+  Case `cellload-edge`: squares 20,15990 (the map's south-west corner), width 13: 117 valid chunks, all brand new,
+  117 of 169 slots. The map bounds (cells 0,0 to 77,62) are arguments on both sides, from the lot header names.
+- Measured: `continue_reads_a_save_the_game_wrote` now goes through the ported load on the real save: the 13x13
+  window around the player (the session's 1280x720 screen gives `CalcChunkWidth` 13), each chunk once, all from the
+  save's files, every slot of chunk map 0 filled with its chunk and marked loaded.
+- ASSUMED (not measured): the World Streamer thread first looks at its queue after the main thread has queued every
+  job (it sleeps 140 ms while its list is empty; queueing 361 jobs takes far less). If it woke in the middle, the
+  original's load order would differ (the comparator gives every chunk the same score while `IsoPlayer.players` is
+  empty, so the order is the reverse of the queue's order at the time of the pick). The final slots do not depend on
+  the order; anything a chunk load draws from `Rand` would.
+- Ported since (2026-12-08, the sections "Chunk data on Continue", "Continue chunk data oracle" and "Item creation Rand
+  draws" at the end): the chunks' data (`IsoChunk.LoadChunk` -> `LoadOrCreate`: `LoadFromDiskOrBuffer` / `LoadBrandNew`
+  through `CellLoader`), `loadInWorldStreamerThread`, `setCache`, `updateBuildings` (both no-ops in 42.21.0),
+  `calculateZExtentsForChunkMap` and `VehiclesDB2.loadChunk`'s query and rows; the session hands the host the tile
+  definitions, item scripts, `WorldDictionary.bin` and its `Rand`. Proven by `chunkload` (the original `LoadChunk` +
+  `loadInWorldStreamerThread` over the 361 chunks of `cellload`: identical), `chunksave`, `itemcreate`, `zextents`,
+  `vehload`. (Corrected: this bullet listed all of them as NOT PORTED.)
+- NOT PORTED: in a chunk load, `WorldGenChunk.generateChunks` and `ZoneGenerator.genForaging` for brand-new chunks
+  (so `chunkload-edge`, 117 brand-new chunks, differs from its first line: trees and blending flags),
+  `NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam`, the `BaseVehicle` made from a vehicle row
+  (`vehicleLoaded` from `new BaseVehicle` on: the session reports it), the Lua `OnCreate` and `ItemConfigurator`;
+  outside it, the `OnPostMapLoad` Lua event, `doLoadGridsquare`, `ConnectMultitileObjects` over a non-empty object list (the new cell has none),
+  `WorldReuserThread`, `IsoChunk.resetForStore` (a job whose chunk lost its maps: an error), a client's
+  `LoadChunkForLater`, `processAllLoadGridSquare` (the per-frame path; the load takes the chunks with
+  `setChunkDirect` itself). `CalcChunkWidth`'s `World.ChunkMap.*` debug options are taken as false (debug-only).
+- UNKNOWN: the Linux hashes of `cellload` and `cellload-edge` (not run; the Linux save differs).
 
 ## From the loading screen to the world scene (2026-12-08, Windows 11)
 
@@ -1820,3 +1871,111 @@ E65j, a hit on a zombie that eats (2026-12-02; `sh tools/oracle.sh zombieattack`
 E65k, a sprinter's slow factor (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 22201 lines identical`, 25 scenarios; the 19 sibling cases and `zombieattackx` 3710 unchanged; `zombie` hash-test filter 11 passed). `AttackState.execute` for `speedType == 1` on the "start" and "success" outcomes: `slowTimer` 30 when the factor is not above 0, `+= getMultiplier()`, capped at 60, `slowFactor += 0.03`, capped at 0.5 (`attack_state.rs`; the fields are in `PlayerCombat`; `GameServer.server` is false, so no `sendSlowFactor`). Probe `speed=<n>` sets the lore option Speed (1 = every zombie a sprinter) on both sides, and the player line prints ` slow=<factor bits>,<timer bits>`. Measured (all identical): sprinter bites from the front, behind and the side (`slow` grows 0.03 per bite step, the timer 30 up to 60), a sprinter that kills a hurt player, a hit on an eating sprinter. NOT PORTED / UNKNOWN: the player's own update that lets the slow run down (`IsoPlayer.update` is not run for the stand-in), and a hit on a walking sprinter (`AnimLayer.startRagdollTrack: sprinterTripping_RAG`, `Err`: ragdoll).
 
 E65l, drag-down death and lethal hit while eating (2026-12-02; `sh tools/oracle.sh zombieattack` -> `OK   zombieattack: 24468 lines identical`, 28 scenarios; `zombieattackx` 3710 identical). `BodyDamage.AddRandomDamageFromZombie`: when `dragDownZeds >= neededZedToDragDown` with `ZombieLore.ZombiesDragDown` and not sitting, sets `baseChance`/`biteChance`/`lacerationChance` to 0, `hitReaction = "EndDeath"`, `deathDragDown = true` (`iso_player_combat.rs`); `surrounding_attacking` counts extra attacking zombies in the 3x3 square neighborhood within `distSq < 0.80999994F`. Probe `attackers=<n>,<x>,<y>` places `n` non-ticked attacking zombies targeting the player on that square, and `PL` prints `dragDown=<0|1>`. Measured: 3 attackers at strength 2 (`zai:374`) and 2 attackers at strength 1 (`zai:375`) both trigger `EndDeath` / `dragDown=1` and `AttackOutcome=enddeath`; a lethal hit on an eating zombie (`zai:376`) kills it and spawns the corpse (`CORPSE T ...`). NOT PORTED / UNKNOWN: the player's own `EndDeath` animation state and `playDeadSound`, `HumanVisual.copyFrom` hair/beard `OutfitRNG` draws when a killed zombie becomes a corpse (`zai:376` runs without `see=1`).
+
+## Chunk load, the rest of the host calls: setCache, updateBuildings, calculateZExtentsForChunkMap, VehiclesDB2.loadChunk (2026-12-08)
+
+`sh tools/oracle.sh zextents` -> `OK   zextents: 11 lines identical`; `sh tools/oracle.sh vehload` -> `OK   vehload: 60 lines identical` (Windows).
+
+- `IsoChunkMap.calculateZExtentsForChunkMap` and `getChunk` (`iso_chunk_map.rs`, new fields `max_height` / `min_height`): the
+  original over the scripted maps of `tests/zextents_cases.txt` (both read buffers, an array narrower and wider than the static
+  `chunkGridWidth`, width 0, a chunk with minLevel > maxLevel, the ArrayIndexOutOfBoundsException when the static width grew
+  past the array: the fields stay unchanged).
+- `IsoChunk.setCache` -> `IsoCell.setCacheChunk(IsoChunk)` and `IsoChunk.updateBuildings`: no effect in 42.21.0 (bytecode
+  `getstatic GameServer.server; ifeq; return; return` and `return`); the probe runs both originals and they return.
+- `VehiclesDB2.loadChunk(IsoChunk)` (`vehicles_db2::VehiclesDb2::load_chunk`): WorldStreamerThread.loadChunk, SQLStore.loadChunk's
+  query and row loop (serialise / class-id filter; a NULL blob ends the loop with NullPointerException, a 1-byte blob with
+  BufferUnderflowException, as the original's catch does) and vehicleLoaded's square `(int) (x - wx * 8)`. Measured over the save's
+  13 vehicles (12 chunks), chunk 0,0, a scratch db of edge rows, no connection, a null chunk.
+- NOT PORTED (the cut, in `vehicleLoaded`): from `chunk.getGridSquare(x, y, 0)` on: `new BaseVehicle(cell)`, setSquare/setCurrent,
+  `load` (the byte reader exists as `VehicleBuffer::load_vehicle`, proven by `chunksave`, but not in this path), the delete on a
+  load error, `sqlId`, `vehicle.chunk`, `softReset`, `chunk.vehicles.add`. The host wiring (ChunkHost) is the integrator's.
+- UNKNOWN: the Linux hashes of `zextents` and `vehload` (not run).
+
+### Chunk data on Continue: IsoChunk.LoadChunk on the World Streamer (slice chunkload, 2026-12-08)
+
+`iso_chunk_load.rs` ports `IsoChunk.LoadChunk` (no server buffer), `LoadOrCreate`, `LoadFromDisk`/`LoadFromDiskOrBuffer`
+(over the `chunksave` reader; the "black chunk" case is read twice and thrown, as the original does), `Blam` (levels
+0..maxLevel-1, as written), `LoadBrandNew` (2x2 block from `WorldGenUtils.getCornerOfGeneration`, filled through the
+`chunkobjects` `CellLoader.LoadCellBinaryChunk`; the three neighbours come from `getFromPool` with `assignLoadID` and go back
+to `IsoChunkMap.chunkStore` after `resetForStore`), `Basements.chunkOverlaps`, `Core.addZombieOnCellLoad` → `addZombies`.
+`ChunkChecksum.setChecksum` only fills a cache the network code reads: nothing kept. The MenuSession's World Streamer now
+runs it on every chunk job (`ChunkLoadHost::load_chunk_in`, which also hands over IsoChunkMap's statics) and
+`IsoChunk.loadInWorldStreamerThread`, with tables loaded once per Continue (tile definitions over the session's
+ScriptManager, the save's `WorldDictionary.bin` / `recorded_media.bin`), the meta grid of the load and the session's `Rand`.
+Measured: `cargo test --release -p zomboid-engine --test menu_session` (the save 2026-11-28_18-31-51: all 169 chunks of
+the 13x13 window hold every square and the object sprite names, in order, that an independent read of their
+`map/<wx>/<wy>.bin` gives, no chunk gap; the vehicle rows the session reads equal an independent `vehicles.db` query of
+the window). (Corrected: this said 167 of 169, the two others holding an `IsoCompost` the reader did not load; it does now.)
+UNKNOWN: the real game's `Rand` state when the first chunk loads (draws of room/building creation and brand-new tints are
+made in the original order, from the session's RandStandard); no oracle diff of the whole Continue's chunks.
+NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGenerator.genForaging` (`doForaging`),
+`NewMapBinaryFile.SpawnBasementInChunk`, `IsoChunk.BackupBlam` (never writes into the save), the chunk save's own gaps
+(saved vehicles and a few object classes: the chunk is then logged, blammed and made brand new, as an exception would),
+`HasLightOnSprite` (no texture lookup when the session loads the tile definitions). An exception in the middle of a chunk
+file leaves the chunk empty before `Blam` (the original keeps the squares read so far).
+
+## Continue chunk data oracle: `chunkload` (2026-12-08)
+
+`sh tools/oracle.sh chunkload` (args as `cellload`: the save, 8036 11561, chunkGridWidth 19, cells 0 0 77 62) compares the
+chunk DATA a single-player Continue loads. Java (`tests/original_probe/ChunkLoadProbe.java`, server harness): the ORIGINAL
+`IsoChunk.LoadChunk(wx, wy, null)` then `loadInWorldStreamerThread`, in the World Streamer's order taken from
+`CellLoadProbe.run` (the original `CellLoader.LoadCellBinaryChunk` + `WorldStreamer.threadLoop`, run in the same JVM
+before the server boots), the window's `map/*.bin` copied into the scratch save, `Rand` = `java.util.Random(12345)`,
+`GameServer.server = false` around each call, the probe run before the game's own `OnServerStarted` Lua handlers.
+Output: the `chunksave` dump per chunk plus one `M` line per square (property flags and properties, hasTypes,
+collide/path/vision matrices). Rust (`pz-dump chunkload`, `src/bin/pz-dump-chunkload.rs`): the ported order
+(`load_cell_binary_chunk_cell` + `WorldStreamer::thread_loop`) with a `ChunkLoadHost` whose per-chunk load is
+`iso_chunk_load::load_chunk` (the same function the Continue session runs), then `loadInWorldStreamerThread`.
+
+Result (2026-12-08, Windows, save `2026-11-28_18-31-51`, after the integration of feat/cell-load): `OK chunkload: 164985
+lines identical` (361 chunks). (Corrected: a first run, with a stand-in for `load_chunk`, failed on three lines: the
+`Key.setKeyId(-1)` draw and two `IsoCompost` chunks; both are ported now, see "Item creation Rand draws" and the
+`IsoCompost` reader in `chunk_save.rs`, class id 23.)
+Fixed on the way: `IsoChunk.assignRoom` (ensureNotNull squares) now follows `IsoGridSquare.setRoomID` (links the room via
+`getRoomByID`, which may draw `Rand`, and unsets `exterior`); `load_in_world_streamer_thread` takes `&mut IsoMetaGrid` and a
+`Rand` closure. `pathfind`, `erosion`, `zombieai`, `cellload`, `cellload-edge` still OK after it.
+
+Server vs single player (the harness is a dedicated server): reads of `GameServer.server` / `GameClient.client` reached
+from `LoadChunk` and `loadInWorldStreamerThread` are listed in the probe's header. The ones that change printed state:
+`Food.load` (server: `lastAged` -1 becomes the world age; `save_dump` prints that as `W`, so a food with -1 would differ in
+SP mode; none in this window) and `IsoGridSquare.load` (`setIsSeen` only when neither; not printed). The probe flips
+`GameServer.server` to false, so its outputs are the single-player branches. `CustomTileProps.lua` (sprite flags such as
+`waterPiped`) runs on `OnServerStarted` and on SP `OnGameStart`, i.e. AFTER the first chunk load of a Continue; the probe
+therefore runs first. Still UNKNOWN: the real game's `Rand` state at that point; `lockedHouses` (the server preset's 6 is
+used; SP takes the save's sandbox); the world seed (worldgen of brand-new chunks uses the server's `DeadOxideOracle`).
+
+`chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line, as expected while
+`WorldGenChunk.generateChunks` is not ported: the original's `WorldGenChunk.generateChunks` sets
+`blendingDoneFull`/`attachmentsState` and plants trees (275 objects in Java, 0 in the port).
+
+## Item creation Rand draws in chunk loads (itemrand slice, 2026-12-08)
+
+`InventoryItemFactory.CreateItem(short)` (the start of every `InventoryItem.loadItem` and of a weapon's saved parts) draws
+`Rand`; the port now draws the same in chunk loads: `InventoryItemFactory::create_draws` (inventory_item_factory.rs),
+reached through `ItemFactory::load_create_item` / `create_item_drawing` (defaults draw nothing; the chunk loads'
+`RandItems` passes the load's `Rand`; vehicles, players and the inventory oracles keep the non-drawing default). Order as
+in `Item.InstanceItem` + `createItemInternal`: the class branch (padlock key id; clothing palette + `Clothing`'s 3 colour
+draws; `AlarmClock`/`AlarmClockClothing.randomizeAlarm`; `DeviceData.generatePresets` (one `Next(1000)` per in-range
+channel of Emergency/Radio, + Amateur when two-way, + Military when high tier) + `setRandomChannel`;
+`Moveable.ReadFromWorldSprite` flatpack colour (3 `Next(F,F)` for an `IsMoveAble` sprite-grid sprite without
+`CustomItem`); `MapDefinitions.pickRandom`), `FluidContainer.readFromScript` (`getInitialAmount` twice, random fluid
+pick), `OutfitRNG.setSeed(Rand.Next(MAX))`, `synchWithVisual`'s model index, then `item.id`, then a
+`Moveables.<sprite>` type's `ReadFromWorldSprite`. Inputs from the game: `set_flatpack_sprites`, `set_radio_channels`,
+`set_map_definitions` (0 = "Default", no draw, as on the oracle server).
+
+Thread: `Item.InstanceItem` runs `initialiseItem` (the script's Lua `OnCreate`, which draws) only on the game, loader or
+server main thread. The real game's chunk loads run on the "World Streamer" thread, so it never runs there; the
+`chunkload` and `chunksave` probes now load on a worker thread (`ChunkSaveProbe.onStreamerThread`). Before, they ran on
+the server main thread and the newspapers' OnCreate drew (264 vs 3 draws before the CombinationPadlock).
+`ChunkSaveProbe` now seeds `RandStandard` with `java.util.Random(0)` (as `pz-dump chunksave`), so its key ids are fixed.
+
+Measured (Windows, save 2026-11-28_18-31-51): `itemcreate` OK 5100 lines (every registry id, next() count and the drawn
+id / key id / model index / palette / alarm / radio presets / map id, plus the server's radio channel lists);
+`chunkload` OK 164985 lines; `chunksave` OK 122723 lines.
+NOT PORTED: `ItemConfigurator.ConfigureItemOnCreate` randomizers (no vanilla item has an `ItemConfig`; such a script is an
+`Err`); which preset a radio tunes to and which `MapDefinitions` id a map picks (the draws are made, the values not
+modelled); the Lua `OnCreate` (never on the streamer thread). NOT WIRED: the Continue session's (`world_init_host`) radio
+channel lists, so a radio item created by a real Continue's chunk load misses its preset draws there (UNKNOWN: the
+session's `ZomboidRadio` state); the map definitions count of a real SP game (client Lua `LootMaps.Init`, UNKNOWN).
+The oracle server's dynamic emergency channel takes a random frequency in 88000..108000 per start; every radio script's
+range holds that band, so the draw counts do not depend on it.

@@ -104,7 +104,7 @@ impl HandWeaponSave {
             for _ in 0..count.max(0) {
                 // InventoryItemFactory.CreateItem(input.getShort()); a null item throws (NullPointerException).
                 let registry_id = b.get_short()?;
-                let template = factory.create_item(registry_id).ok_or_else(|| {
+                let template = factory.load_create_item(registry_id)?.ok_or_else(|| {
                     "java.lang.NullPointerException: weapon part item".to_string()
                 })?;
                 b.get()?;
@@ -146,7 +146,7 @@ impl HandWeaponSave {
             let count = b.get()?;
             for _ in 0..count.max(0) {
                 let registry_id = b.get_short()?;
-                if let Some(t) = factory.create_item(registry_id) {
+                if let Some(t) = factory.load_create_item(registry_id)? {
                     if t.item_type == ItemType::WeaponPart {
                         w.parts.push(t.full_type);
                     }

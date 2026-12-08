@@ -28,6 +28,13 @@ public final class ServerHarness {
     // As run(scratch, probe), but the given files are copied into the server's own save folder
     // (<scratch>/Saves/Multiplayer/oracle/) before it boots, so the world loads them as its own (e.g. map_basements.bin).
     public static void run(String scratch, File[] preseed, Probe probe) throws Exception {
+        run(scratch, preseed, probe, false);
+    }
+
+    // As run(scratch, preseed, probe); with `first`, the probe runs before the game's own OnServerStarted handlers
+    // (e.g. CustomTileProps.lua, which a single-player game runs on OnGameStart, after IsoWorld.init has loaded the
+    // first chunks).
+    public static void run(String scratch, File[] preseed, Probe probe, boolean first) throws Exception {
         PrintStream out = new PrintStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), 1 << 20), false, "UTF-8");
         System.setOut(System.err);
         File dir = new File(scratch);
@@ -60,7 +67,8 @@ public final class ServerHarness {
                 };
                 LuaManager.env.rawset("__oracle_probe", fn);
                 LuaClosure closure = LuaCompiler.loadstring("__oracle_probe()", "oracle_probe", LuaManager.env);
-                LuaEventManager.AddEvent("OnServerStarted").callbacks.add(closure);
+                if (first) LuaEventManager.AddEvent("OnServerStarted").callbacks.add(0, closure);
+                else LuaEventManager.AddEvent("OnServerStarted").callbacks.add(closure);
                 Thread.sleep(120000);
                 System.err.println("ORACLE: probe was never called");
                 Runtime.getRuntime().halt(4);

@@ -230,6 +230,8 @@ pub enum ObjectKind {
     IsoClothingDryer,
     IsoClothingWasher,
     IsoStove,
+    /// zombie.iso.objects.IsoCompost
+    IsoCompost,
     /// zombie.iso.objects.IsoBarbecue
     IsoBarbecue {
         has_propane_tank: bool,
@@ -262,6 +264,7 @@ impl ObjectKind {
             ObjectKind::IsoClothingDryer => "IsoClothingDryer",
             ObjectKind::IsoClothingWasher => "IsoClothingWasher",
             ObjectKind::IsoStove => "IsoStove",
+            ObjectKind::IsoCompost => "IsoCompost",
             ObjectKind::IsoBarbecue { .. } => "IsoBarbecue",
             ObjectKind::IsoJukebox => "IsoJukebox",
             ObjectKind::IsoRadio => "IsoRadio",

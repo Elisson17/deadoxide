@@ -132,6 +132,26 @@ pub trait ItemFactory {
     fn is_obsolete(&self, full_type: &str) -> bool;
     /// `ZomboidRadio.getInstance().getRecordedMedia().getMediaDataFromIndex(index)`: the media id, `None` for null.
     fn media_data_from_index(&self, index: i16) -> Option<String>;
+    /// `Rand.Next(max)` for a load that draws (Key.setKeyId(-1)); `None` where the caller has no Rand to give (the
+    /// draw is not modelled there and the id stays -1).
+    fn rand_next(&self, _max: i32) -> Option<i32> {
+        None
+    }
+    /// zombie.inventory.InventoryItemFactory.CreateItem (short) with the `Rand` draws of the creation
+    /// (`Item.InstanceItem`, `createItemInternal`) made through `rand`. The default draws nothing.
+    fn create_item_drawing(
+        &self,
+        registry_id: i16,
+        _rand: &mut dyn super::inventory_item_factory::ItemRand,
+    ) -> Result<Option<ItemTemplate>, String> {
+        Ok(self.create_item(registry_id))
+    }
+    /// The `CreateItem(short)` of an item load (`InventoryItem.loadItem`, a weapon's parts): `create_item_drawing`
+    /// with the load's `Rand` where the caller has one (the chunk loads' `RandItems`), else `create_item` without
+    /// draws.
+    fn load_create_item(&self, registry_id: i16) -> Result<Option<ItemTemplate>, String> {
+        Ok(self.create_item(registry_id))
+    }
 }
 
 /// Errors of features this port does not read yet: unlike the original's exceptions (which make the item null) they
@@ -322,7 +342,7 @@ impl InventoryItem {
         let end = position + data_len as usize;
         let registry_id = b.get_short()?;
         let save_type = b.get()?;
-        let item = match factory.create_item(registry_id) {
+        let item = match factory.load_create_item(registry_id)? {
             Some(t) => {
                 let mut it = InventoryItem::new(registry_id, save_type, t);
                 match it.load(b, world_version, factory) {
@@ -369,7 +389,11 @@ impl InventoryItem {
         self.kind = match self.item_type {
             ItemType::Normal | ItemType::Drainable | ItemType::WeaponPart => ItemKind::Plain,
             ItemType::Key => {
-                let k = KeySave::load(b)?;
+                let mut k = KeySave::load(b)?;
+                // zombie.inventory.types.Key.setKeyId: -1 draws Rand.Next(10000000)
+                if k.key_id.is_none() {
+                    k.key_id = factory.rand_next(10_000_000);
+                }
                 self.key_id = k.key_id.unwrap_or(-1);
                 ItemKind::Key(k)
             }

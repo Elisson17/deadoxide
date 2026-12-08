@@ -489,6 +489,33 @@ sel ingame && run_case ingame IngameProbe "$HERE/tests/ingame_cases.txt"
 # worldinit: the ORIGINAL IsoWorld.init and readWorldVersion over tests/worldinit_cases.txt (every other call out of
 # them redirected to the probe and logged with its arguments; the save's files are real, in a scratch folder)
 sel worldinit && run_case worldinit WorldInitProbe "$HERE/tests/worldinit_cases.txt"
+# cellload: the ORIGINAL CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int) (new IsoCell, IsoChunkMap.setInitialPos
+# and LoadChunk, WorldStreamer.addJob, its threadLoop's job order, DoChunkAlways) and IsoWorld.init's setChunkDirect pass,
+# the chunk data loads redirected and logged (disk: the save has map/<wx>/<wy>.bin). Args: the save, IsoChunkMap.worldXa
+# and worldYa (the save's player at 8036,11561), chunkGridWidth (19: a 1920x1080 screen), the map's cell bounds.
+sel cellload && run_case cellload CellLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
+# the map's corners: invalid chunks are skipped, chunks the save never wrote are brand new (chunkGridWidth 13)
+sel cellload-edge && run_case cellload-edge CellLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
+# zextents: the ORIGINAL IsoChunkMap.calculateZExtentsForChunkMap (and getChunk) over the scripted chunk maps of
+# tests/zextents_cases.txt (array widths vs the static chunkGridWidth, both read buffers, an index past the array), then
+# IsoCell.setCacheChunk and IsoChunk.updateBuildings (no effect in 42.21.0)
+sel zextents && run_case zextents ZExtentsProbe "$HERE/tests/zextents_cases.txt"
+# vehload: the ORIGINAL VehiclesDB2.loadChunk(IsoChunk) (WorldStreamerThread.loadChunk, SQLStore.loadChunk's query and
+# row loop, vehicleLoaded up to getGridSquare: the BaseVehicle part is not ported) over the save's vehicles.db (every
+# chunk with a row, and 0,0) and a scratch db the probe writes with edge rows; then no connection, a null chunk
+sel vehload && run_case vehload VehicleLoadProbe "$PZ_SAVE" "$HERE_J/target/oracle/vehload-scratch.db"
+# chunkload: the chunk DATA of that Continue window, by the ORIGINAL IsoChunk.LoadChunk(wx, wy, null) and
+# loadInWorldStreamerThread inside the booted server (GameServer.server false around the calls), in the World Streamer's
+# order (CellLoadProbe's log, run in the same JVM), Rand seeded 12345; printed as chunksave plus one M line per square
+# (properties, hasTypes, collide/path/vision matrices). Same args as cellload.
+sel chunkload && server_case chunkload ChunkLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
+# the map's corner: brand-new chunks (LoadBrandNew: the 2x2 CellLoader block, worldgen, basements). Known FAIL while
+# WorldGenChunk.generateChunks is not ported (trees, blending flags), so only run when named, not in `all`.
+[ "$want" = chunkload-edge ] && server_case chunkload-edge ChunkLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
+# itemcreate: the Rand draws of the ORIGINAL InventoryItemFactory.CreateItem(short) (the creation every item load of a chunk
+# starts with) for every registry id, on a worker thread as the World Streamer's loads run, a counting java.util.Random(id)
+# per id; the port's InventoryItemFactory::create_draws over the save's WorldDictionary.bin
+sel itemcreate && server_case itemcreate ItemCreateProbe "$PZ_SAVE"
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step

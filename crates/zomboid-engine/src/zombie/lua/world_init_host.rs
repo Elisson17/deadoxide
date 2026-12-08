@@ -4,7 +4,15 @@
 //! `SandboxVars`, `map_t.bin` through `GameTime.load`, `map_meta.bin` through `IsoMetaGrid.load`), the meta grid of the
 //! save's map (`IsoMetaGrid.CreateStep1` with every cell's lot header, `CreateStep2` with the loaded sandbox settings),
 //! `PlayerDBHelper.isPlayerAlive`, `LoadPlayerForInfo` (`map_p.bin`, else the player's row of `players.db`) with
-//! IsoChunkMap's statics it writes, translations, media paths, the clock.
+//! IsoChunkMap's statics it writes, translations, media paths, the clock; `CellLoader.LoadCellBinaryChunk` (the new
+//! cell, its chunk maps, the chunk jobs of the World Streamer, run to the end at `WorldStreamer.isBusy`) and
+//! `setChunkDirect` for each loaded chunk after `IsoChunk.loadGridSquare.copyTo`. Each chunk job runs
+//! `IsoChunk.LoadChunk` (`iso_chunk_load`: the save's `map/<wx>/<wy>.bin`, else a brand-new chunk from the map) and
+//! `loadInWorldStreamerThread`, over tables loaded once per Continue (`ChunkTables`: tile definitions, the save's
+//! WorldDictionary and recorded media) and the session's `Rand`; every load is also recorded in
+//! `WorldLoad::chunk_loads`. `VehiclesDB2.loadChunk` takes each chunk's rows of the save's `vehicles.db`
+//! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `updateBuildings`, `setCache` (no
+//! effect in 42.21.0) and `calculateZExtentsForChunkMap` are ported.
 //! Every other member `init` reaches does nothing, answers false / 0 / "" / null, and is reported once as
 //! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world).
 use std::collections::HashMap;
@@ -12,18 +20,34 @@ use std::path::Path;
 
 use super::client_boot::MenuSession;
 use crate::java_nio::{read_string, ByteBuffer};
+use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
+use crate::zombie::basements::BasementPlacement;
 use crate::zombie::characters::iso_player::{player_db, PlayerData};
 use crate::zombie::core::math::pz_math::fastfloor;
+use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime};
+use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+use crate::zombie::iso::cell_loader;
+use crate::zombie::iso::iso_cell::IsoCell;
+use crate::zombie::iso::iso_chunk::IsoChunk;
+use crate::zombie::iso::iso_chunk_load::{self, ChunkLoadContext};
+use crate::zombie::iso::iso_chunk_map::ChunkStatics;
 use crate::zombie::iso::iso_meta_grid::{AlarmSettings, IsoMetaGrid};
+use crate::zombie::iso::iso_world::{IsoWorld, TileDefinitions};
 use crate::zombie::iso::map_animals::MapAnimals;
 use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
 use crate::zombie::iso::map_zone::MapZone;
+use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
+use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
+use crate::zombie::radio::media::recorded_media::RecordedMedia;
 use crate::zombie::savefile::player_db_helper;
+use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
+use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// Where the window client goes when the loading screen is clicked through: the save the load read and the player's
 /// position `LoadPlayerForInfo` read from it. The IngameState is not made; the client's own world scene takes over.
@@ -36,8 +60,10 @@ pub struct WorldStart {
 }
 
 /// What the world load built, kept on the session.
-#[derive(Default)]
 pub struct WorldLoad {
+    /// zombie.core.Core.initialWidth / initialHeight (statics, 1280.0 / 720.0 until GameLoadingState.enter's
+    /// `Core.setInitialSize` copies Core.width / height into them)
+    pub core_initial_size: (f32, f32),
     /// IsoWorld's fields and statics `init` wrote
     pub world: IsoWorldInit,
     /// IsoWorld.metaGrid after CreateStep1/CreateStep2
@@ -60,6 +86,224 @@ pub struct WorldLoad {
     pub s_world: Option<(i32, i32)>,
     /// The exceptions the original logs and goes on (`ExceptionLogger.logException`)
     pub logged: Vec<String>,
+    /// The statics of the chunk load (IsoChunkMap's, IsoChunk's, WorldStreamer.instance) and the chunks it made;
+    /// `chunkGridWidth` from GameLoadingState's `IsoChunkMap.CalcChunkWidth`
+    pub chunks: ChunkStatics,
+    /// IsoWorld.currentCell after `CellLoader.LoadCellBinaryChunk`
+    pub cell: Option<IsoCell>,
+    /// Each `IsoChunk.LoadChunk` the World Streamer ran, in order: wx, wy, and whether the save has the chunk's
+    /// `map/<wx>/<wy>.bin` (else the original makes it brand new from the map)
+    pub chunk_loads: Vec<(i32, i32, bool)>,
+    /// Basements.getInstance().basementPlacements after `beforeLoadMetaGrid` (the save's `map_basements.bin`)
+    pub basement_placements: Vec<BasementPlacement>,
+    /// What the chunk jobs read, loaded at the first job (None: not yet; Err: could not be loaded, the jobs then
+    /// leave their chunks empty and report `iso.IsoChunk.LoadChunk` as not ported)
+    pub chunk_tables: Option<Result<Box<ChunkTables>, String>>,
+    /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
+    /// "Error loading chunk wx,wy: ... is not ported"; those chunks were made brand new from the map
+    pub chunk_gaps: Vec<String>,
+    /// VehiclesDB2.instance's store over the save's `vehicles.db`, opened at the first World Streamer job (None: not
+    /// opened, or the save has no `vehicles.db`: `VehiclesDB2.init`, which would create it, is not ported)
+    pub vehicles_db: Option<VehiclesDb2>,
+    /// Each vehicle row `VehiclesDB2.loadChunk` took on the World Streamer thread, in order: sqlId, the chunk's wx and
+    /// wy, and the square vehicleLoaded computes (`new BaseVehicle` from there on is NOT PORTED)
+    pub vehicles_loaded: Vec<(i32, i32, i32, i32, i32)>,
+}
+
+/// The game's tables the chunk loads read, loaded once per Continue (they are heavy).
+pub struct ChunkTables {
+    /// IsoSpriteManager.instance, the property alias map and the tile definitions' window sprite maps after the
+    /// tile-definition part of IsoWorld.init (`IsoWorld::load_tile_definition_tables`; no texture is looked up, so
+    /// no sprite gets `HasLightOnSprite`: the window client's textures are not wired here)
+    pub sprites: IsoSpriteManager,
+    pub alias: TilePropertyAliasMap,
+    pub tile_definitions: TileDefinitions,
+    /// WorldDictionary: the save's `WorldDictionary.bin`
+    pub dictionary: DictionaryData,
+    /// RecordedMedia: the save's `recorded_media.bin`, and media/lua/shared/RecordedMedia/recorded_media.lua
+    pub recorded_media: RecordedMedia,
+    pub recorded_media_lua: String,
+    /// The lotpack CellLoader read last
+    pub lotpack_cache: Option<(std::path::PathBuf, Vec<u8>)>,
+}
+
+impl Default for WorldLoad {
+    fn default() -> Self {
+        WorldLoad {
+            core_initial_size: (1280.0, 720.0),
+            world: Default::default(),
+            meta_grid: None,
+            world_gen: Default::default(),
+            game_time: None,
+            map_meta: None,
+            map_zone: None,
+            map_animals: None,
+            player: None,
+            chunk_map: HashMap::new(),
+            s_world: None,
+            logged: Vec::new(),
+            chunks: Default::default(),
+            cell: None,
+            chunk_loads: Vec::new(),
+            basement_placements: Vec::new(),
+            chunk_tables: None,
+            chunk_gaps: Vec::new(),
+            vehicles_db: None,
+            vehicles_loaded: Vec::new(),
+        }
+    }
+}
+
+/// The chunk load's calls out, for the session: what is not ported is collected for `not_ported`.
+struct ChunkHost<'a> {
+    save_dir: std::path::PathBuf,
+    loads: &'a mut Vec<(i32, i32, bool)>,
+    not_ported: Vec<&'static str>,
+    log: Vec<String>,
+    /// What IsoChunk.LoadChunk reads (None outside the World Streamer, or when the tables could not be loaded)
+    data: Option<ChunkData<'a>>,
+    /// VehiclesDB2.instance (None outside the World Streamer, or no store)
+    vehicles: Option<&'a VehiclesDb2>,
+    vehicles_loaded: Option<&'a mut Vec<(i32, i32, i32, i32, i32)>>,
+    /// Exceptions the original logs (ExceptionLogger.logException) and goes on, for `WorldLoad::logged`
+    exceptions: Vec<String>,
+}
+
+/// The tables, the meta grid and `Rand` the World Streamer's chunk loads use.
+struct ChunkData<'a> {
+    sprites: &'a mut IsoSpriteManager,
+    alias: &'a TilePropertyAliasMap,
+    tile_definitions: &'a TileDefinitions,
+    dictionary: &'a DictionaryData,
+    items: InventoryItemFactory<'a>,
+    meta_grid: &'a mut crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
+    rand: &'a mut RandAbstract<CellularAutomatonRng>,
+    logged: &'a mut Vec<String>,
+    gaps: &'a mut Vec<String>,
+    lotpack_cache: &'a mut Option<(std::path::PathBuf, Vec<u8>)>,
+    basement_placements: &'a [BasementPlacement],
+    locked_houses: i32,
+    add_zombie_on_cell_load: bool,
+}
+
+impl ChunkHost<'_> {
+    fn not_ported(&mut self, m: &'static str) {
+        if !self.not_ported.contains(&m) {
+            self.not_ported.push(m);
+        }
+    }
+}
+
+impl ChunkHost<'_> {
+    fn record_load(&mut self, wx: i32, wy: i32) {
+        let disk = self
+            .save_dir
+            .join("map")
+            .join(wx.to_string())
+            .join(format!("{wy}.bin"))
+            .exists();
+        self.loads.push((wx, wy, disk));
+    }
+}
+
+impl ChunkLoadHost for ChunkHost<'_> {
+    /// Without IsoChunkMap's statics (not reached from the World Streamer, which calls `load_chunk_in`): recorded
+    /// only, the squares stay empty.
+    fn load_chunk(&mut self, _chunk: &mut IsoChunk, wx: i32, wy: i32) -> bool {
+        self.record_load(wx, wy);
+        self.not_ported("iso.IsoChunk.LoadChunk");
+        true
+    }
+    /// zombie.iso.IsoChunk.LoadChunk(wx, wy, null) on the job's chunk (`iso_chunk_load::load_chunk`).
+    fn load_chunk_in(&mut self, st: &mut ChunkStatics, chunk: &mut IsoChunk) -> bool {
+        let (wx, wy) = (chunk.wx, chunk.wy);
+        self.record_load(wx, wy);
+        let Some(d) = self.data.as_mut() else {
+            // the tables could not be loaded: the squares stay empty, the chunk is taken as loaded
+            self.not_ported("iso.IsoChunk.LoadChunk");
+            return true;
+        };
+        let mut ctx = ChunkLoadContext {
+            sprites: &mut *d.sprites,
+            alias: d.alias,
+            glass_removed_window_sprite_map: &d.tile_definitions.glass_removed_window_sprite_map,
+            smashed_window_sprite_map: &d.tile_definitions.smashed_window_sprite_map,
+            dictionary: d.dictionary,
+            items: &d.items,
+            meta_grid: &mut *d.meta_grid,
+            rand: &mut *d.rand,
+            save_dir: &self.save_dir,
+            chunk_store: st,
+            logged: &mut *d.logged,
+            locked_houses: d.locked_houses,
+            add_zombie_on_cell_load: d.add_zombie_on_cell_load,
+            do_worldgen: true,
+            do_foraging: true,
+            basement_placements: d.basement_placements,
+            lotpack_cache: &mut *d.lotpack_cache,
+            // CellLoader's missing tile names are not kept
+            missing_tiles: Vec::new(),
+            not_ported: Vec::new(),
+            gaps: Vec::new(),
+        };
+        let loaded = iso_chunk_load::load_chunk(&mut ctx, chunk, wx, wy);
+        let mut gaps = std::mem::take(&mut ctx.gaps);
+        let not_ported = std::mem::take(&mut ctx.not_ported);
+        d.gaps.append(&mut gaps);
+        for m in not_ported {
+            self.not_ported(m);
+        }
+        loaded
+    }
+    /// zombie.vehicles.VehiclesDB2.loadChunk (`VehiclesDb2::load_chunk`): the chunk's rows of the save's vehicles.db
+    /// and the square of each; the BaseVehicle vehicleLoaded makes from them is NOT PORTED.
+    fn vehicles_load_chunk(&mut self, chunk: &mut IsoChunk) {
+        let Some(v) = self.vehicles else {
+            return;
+        };
+        let r = v.load_chunk(Some(chunk));
+        if !r.loaded.is_empty() {
+            self.not_ported(
+                "vehicles.VehiclesDB2$WorldStreamerThread.vehicleLoaded (new BaseVehicle)",
+            );
+        }
+        if let Some(out) = self.vehicles_loaded.as_deref_mut() {
+            for l in &r.loaded {
+                out.push((l.buffer.id, chunk.wx, chunk.wy, l.square_x, l.square_y));
+            }
+        }
+        if let Some(e) = r.exception {
+            self.exceptions.push(e);
+        }
+    }
+    /// zombie.iso.IsoChunk.loadInWorldStreamerThread (`IsoChunk::load_in_world_streamer_thread`)
+    fn load_in_world_streamer_thread(&mut self, chunk: &mut IsoChunk) {
+        match self.data.as_mut() {
+            Some(d) => {
+                let rand = &mut *d.rand;
+                chunk.load_in_world_streamer_thread(d.sprites, d.meta_grid, d.alias, &mut |n| {
+                    rand.next(n)
+                })
+            }
+            None => self.not_ported("iso.IsoChunk.loadInWorldStreamerThread"),
+        }
+    }
+    fn do_load_gridsquare(&mut self, _chunk: &mut IsoChunk) {
+        self.not_ported("iso.IsoChunk.doLoadGridsquare");
+    }
+    /// zombie.iso.IsoChunk.setCache: `IsoCell.setCacheChunk`, which changes nothing in 42.21.0 (`IsoChunk::set_cache`,
+    /// proven by the `zextents` oracle); the cell is not at hand here, so nothing is called.
+    fn set_cache(&mut self, _chunk: &mut IsoChunk) {}
+    /// zombie.iso.IsoChunk.updateBuildings (an empty body)
+    fn update_buildings(&mut self, chunk: &mut IsoChunk) {
+        chunk.update_buildings();
+    }
+    fn debug_log(&mut self, line: &str) {
+        self.log.push(line.to_string());
+    }
+    fn on_post_map_load(&mut self, _wx: i32, _wy: i32) {
+        self.not_ported("Lua.LuaEventManager.triggerEvent(OnPostMapLoad)");
+    }
 }
 
 struct Session<'a> {
@@ -183,6 +427,7 @@ impl Session<'_> {
         let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save(
             &media, g, &dirs, &saved,
         )?;
+        self.load.basement_placements = b.basement_placements;
         self.load.logged.extend(b.log);
         Ok(())
     }
@@ -373,6 +618,257 @@ impl Session<'_> {
     }
 }
 
+impl Session<'_> {
+    fn chunk_host(&mut self) -> ChunkHost<'_> {
+        ChunkHost {
+            save_dir: GameLoadingHost::current_save_dir(self.s).into(),
+            loads: &mut self.load.chunk_loads,
+            not_ported: Vec::new(),
+            log: Vec::new(),
+            data: None,
+            vehicles: None,
+            vehicles_loaded: None,
+            exceptions: Vec::new(),
+        }
+    }
+
+    /// The tables of `ChunkTables`, loaded once per Continue: the tile definitions over the session's
+    /// ScriptManager, the save's `WorldDictionary.bin` and `recorded_media.bin`, and recorded_media.lua. A failure is
+    /// logged once.
+    fn ensure_chunk_tables(&mut self) {
+        if self.load.chunk_tables.is_some() {
+            return;
+        }
+        let r = self.load_chunk_tables();
+        if let Err(e) = &r {
+            self.load
+                .logged
+                .push(format!("the chunk loads' tables: {e}"));
+        }
+        self.load.chunk_tables = Some(r.map(Box::new));
+    }
+
+    fn load_chunk_tables(&mut self) -> Result<ChunkTables, String> {
+        let root = self.s.lm.loader.borrow().game_root().to_path_buf();
+        let client = self.s.lm.statics.state.client.borrow().clone();
+        let scripts = client
+            .as_ref()
+            .and_then(|c| c.shared.get())
+            .map(|s| &s.scripts)
+            .ok_or("ScriptManager.instance before GameWindow.initShared")?;
+        let (sprites, alias, tile_definitions, log) =
+            IsoWorld::load_tile_definition_tables(&root, scripts, &|_| false)?;
+        self.load.logged.extend(log);
+        let read = |name: &str| {
+            self.read_save_file(name)
+                .ok_or_else(|| format!("no {name} in the save"))
+        };
+        let dictionary = DictionaryData::load_from_byte_buffer(&read("WorldDictionary.bin")?)?;
+        let recorded_media = RecordedMedia::load(&read("recorded_media.bin")?)?;
+        let lua = root.join("media/lua/shared/RecordedMedia/recorded_media.lua");
+        let recorded_media_lua = crate::vfs::read(&lua)
+            .map_err(|e| format!("{}: {e}", lua.display()))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())?;
+        Ok(ChunkTables {
+            sprites,
+            alias,
+            tile_definitions,
+            dictionary,
+            recorded_media,
+            recorded_media_lua,
+            lotpack_cache: None,
+        })
+    }
+    fn chunk_host_done(&mut self, not_ported: Vec<&'static str>, log: Vec<String>) {
+        for m in not_ported {
+            self.s.not_ported(m);
+        }
+        for line in log {
+            GameLoadingHost::debug_general(self.s, &line);
+        }
+    }
+
+    /// zombie.iso.CellLoader.LoadCellBinaryChunk(IsoSpriteManager, int, int) on a single-player load: IsoChunkMap's
+    /// worldXa/worldYa are what init wrote.
+    fn load_cell_binary_chunk(&mut self, label: &str) -> Result<bool, String> {
+        let args = label
+            .find('(')
+            .map_or("", |i| &label[i + 1..label.len() - 1]);
+        let n: Vec<i32> = args
+            .split(", ")
+            .skip(1)
+            .filter_map(|a| a.parse().ok())
+            .collect();
+        let [wx, wy] = n[..] else {
+            return Err(format!("LoadCellBinaryChunk: {label}"));
+        };
+        let mut st = std::mem::take(&mut self.load.chunks);
+        st.world_xa = self
+            .load
+            .chunk_map
+            .get("worldXa")
+            .copied()
+            .unwrap_or(st.world_xa);
+        st.world_ya = self
+            .load
+            .chunk_map
+            .get("worldYa")
+            .copied()
+            .unwrap_or(st.world_ya);
+        let grid = self.load.meta_grid.take();
+        let mut h = self.chunk_host();
+        let r = cell_loader::load_cell_binary_chunk_cell(
+            &mut st,
+            &mut h,
+            |x, y| grid.as_ref().is_some_and(|g| g.is_valid_chunk(x, y)),
+            false,
+            false,
+            wx,
+            wy,
+        );
+        let (np, log) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+        );
+        self.load.meta_grid = grid;
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+        self.load.cell = Some(r?);
+        Ok(true)
+    }
+
+    /// The World Streamer thread, run until it has no job (the main thread's `isBusy` loop then ends). Its chunk
+    /// loads read `ChunkTables`, IsoWorld's meta grid and the session's `Rand` (RandStandard.INSTANCE).
+    fn world_streamer_run(&mut self) -> Result<(), String> {
+        let mut st = std::mem::take(&mut self.load.chunks);
+        if !st.streamer.is_busy() {
+            self.load.chunks = st;
+            return Ok(());
+        }
+        self.ensure_chunk_tables();
+        // SandboxOptions.instance.lockedHouses (default 4)
+        let locked_houses = self
+            .sandbox()?
+            .0
+            .borrow()
+            .get_int("LockedHouses")
+            .unwrap_or(4);
+        // Core.addZombieOnCellLoad as Core.setGameMode leaves it
+        let mode = GameLoadingHost::game_mode(self.s);
+        let add_zombie_on_cell_load = mode != "Tutorial" && mode != "LastStand";
+        let save_dir: std::path::PathBuf = GameLoadingHost::current_save_dir(self.s).into();
+        if self.load.vehicles_db.is_none() {
+            let db = save_dir.join("vehicles.db");
+            if db.is_file() {
+                match SqlStore::open(&db) {
+                    Ok(store) => self.load.vehicles_db = Some(VehiclesDb2 { store: Some(store) }),
+                    Err(e) => self.load.logged.push(e),
+                }
+            }
+        }
+        let client = self.s.lm.statics.state.client.borrow().clone();
+        let mut meta_grid = self.load.meta_grid.take();
+        let mut rand = client.as_ref().map(|c| c.rand_standard.borrow_mut());
+        let scripts = client
+            .as_ref()
+            .and_then(|c| c.shared.get())
+            .map(|s| &s.scripts);
+        let load = &mut *self.load;
+        let data = match (
+            load.chunk_tables.as_mut(),
+            meta_grid.as_mut(),
+            rand.as_deref_mut(),
+            scripts,
+        ) {
+            (Some(Ok(t)), Some(meta_grid), Some(rand), Some(scripts)) => {
+                let ChunkTables {
+                    sprites,
+                    alias,
+                    tile_definitions,
+                    dictionary,
+                    recorded_media,
+                    recorded_media_lua,
+                    lotpack_cache,
+                } = &mut **t;
+                let mut items = InventoryItemFactory::new(
+                    dictionary,
+                    scripts,
+                    recorded_media.clone(),
+                    recorded_media_lua,
+                );
+                // the sprites Moveable.ReadFromWorldSprite draws a flatpack colour for. NOT WIRED: the session's
+                // ZomboidRadio channel lists (`set_radio_channels`): a radio item a chunk load creates misses its
+                // DeviceData.generatePresets draws here.
+                items.set_flatpack_sprites(sprites, alias);
+                Some(ChunkData {
+                    items,
+                    sprites,
+                    alias,
+                    tile_definitions,
+                    dictionary,
+                    meta_grid,
+                    rand,
+                    logged: &mut load.logged,
+                    gaps: &mut load.chunk_gaps,
+                    lotpack_cache,
+                    basement_placements: &load.basement_placements,
+                    locked_houses,
+                    add_zombie_on_cell_load,
+                })
+            }
+            _ => None,
+        };
+        let mut h = ChunkHost {
+            save_dir,
+            loads: &mut load.chunk_loads,
+            not_ported: Vec::new(),
+            log: Vec::new(),
+            data,
+            vehicles: load.vehicles_db.as_ref(),
+            vehicles_loaded: Some(&mut load.vehicles_loaded),
+            exceptions: Vec::new(),
+        };
+        let mut r = Ok(());
+        while r.is_ok() && st.streamer.is_busy() {
+            // IsoPlayer.players: none yet
+            r = WorldStreamer::thread_loop(&mut st, &[None; 4], &mut h);
+        }
+        let (np, log, exceptions) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+            std::mem::take(&mut h.exceptions),
+        );
+        drop(h);
+        drop(rand);
+        self.load.logged.extend(exceptions);
+        self.load.meta_grid = meta_grid;
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+        r
+    }
+
+    /// IsoWorld.init: `IsoChunk.loadGridSquare.copyTo(loaded)`, then `currentCell.chunkMap[0].setChunkDirect(chunk,
+    /// false)` for each.
+    fn take_loaded_chunks(&mut self) {
+        let mut st = std::mem::take(&mut self.load.chunks);
+        let loaded: Vec<usize> = st.load_grid_square.iter().copied().collect();
+        let mut cell = self.load.cell.take();
+        let mut h = self.chunk_host();
+        if let Some(cell) = cell.as_mut() {
+            for c in loaded {
+                cell.chunk_map[0].set_chunk_direct(&mut st, &mut h, c);
+            }
+        }
+        let (np, log) = (
+            std::mem::take(&mut h.not_ported),
+            std::mem::take(&mut h.log),
+        );
+        self.load.cell = cell;
+        self.load.chunks = st;
+        self.chunk_host_done(np, log);
+    }
+}
+
 impl WorldInitHost for Session<'_> {
     fn call(&mut self, label: &str) -> Result<(), String> {
         if let Some(text) = label.strip_prefix("debug.DebugType.println(") {
@@ -394,6 +890,17 @@ impl WorldInitHost for Session<'_> {
             "GameTime.load" => {
                 self.game_time_load();
                 return Ok(());
+            }
+            "util.CappedConcurrentQueue.copyTo(_)" => {
+                self.take_loaded_chunks();
+                return Ok(());
+            }
+            // currentCell.chunkMap[0].calculateZExtentsForChunkMap() (`IsoChunkMap::calculate_z_extents_for_chunk_map`)
+            "iso.IsoChunkMap.calculateZExtentsForChunkMap" => {
+                if let Some(cell) = self.load.cell.as_mut() {
+                    cell.chunk_map[0].calculate_z_extents_for_chunk_map(&self.load.chunks)?;
+                    return Ok(());
+                }
             }
             "core.logger.ExceptionLogger.logException(_)" => {
                 self.load
@@ -434,8 +941,13 @@ impl WorldInitHost for Session<'_> {
             "savefile.PlayerDBHelper.isPlayerAlive" => {
                 player_db_helper::is_player_alive(&GameLoadingHost::current_save_dir(self.s), 1)
             }
-            // reads the original answers false for here (single player, no Lua debug scenario, an idle streamer)
-            "iso.WorldStreamer.isBusy" | "iso.IsoCell.initWeatherFx" => false,
+            // the streamer's jobs all run before the main thread looks (it sleeps while the thread works)
+            "iso.WorldStreamer.isBusy" => {
+                self.world_streamer_run()?;
+                false
+            }
+            // what the original answers here (no weather effects object yet)
+            "iso.IsoCell.initWeatherFx" => false,
             "iso.IsoWorld.LoadPlayerForInfo" => self.load_player_for_info()?,
             m => {
                 self.s.not_ported(m);
@@ -483,8 +995,9 @@ impl WorldInitHost for Session<'_> {
     }
     fn object(&mut self, label: &str) -> Result<bool, String> {
         match base(label) {
-            // no Lua debug scenario, and the cell is not loaded
+            // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
+            "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
             m => self.s.not_ported(m),
         }
         Ok(false)

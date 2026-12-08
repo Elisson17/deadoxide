@@ -251,6 +251,13 @@ pub enum ClassSave {
         last_update_time: f32,
         minutes_since_extinguished: i32,
     },
+    /// zombie.iso.objects.IsoCompost
+    Compost {
+        compost: f32,
+        last_updated: f32,
+        health: i32,
+        max_health: i32,
+    },
     Stove {
         activated: bool,
         seconds_timer: i32,
@@ -401,6 +408,52 @@ fn optional_sprite(
     })
 }
 
+/// The load's item factory with the load's `Rand`: an item load's `InventoryItemFactory.CreateItem(short)` draws
+/// (`ItemFactory::load_create_item`), and so does `Key.setKeyId(-1)` (`rand_next`).
+struct RandItems<'a, R: JavaRandom> {
+    items: &'a dyn ItemFactory,
+    rand: std::cell::RefCell<&'a mut RandAbstract<R>>,
+}
+
+impl<'a, R: JavaRandom> RandItems<'a, R> {
+    fn new(items: &'a dyn ItemFactory, rand: &'a mut RandAbstract<R>) -> Self {
+        RandItems {
+            items,
+            rand: std::cell::RefCell::new(rand),
+        }
+    }
+}
+
+impl<R: JavaRandom> ItemFactory for RandItems<'_, R> {
+    fn create_item(&self, registry_id: i16) -> Option<crate::zombie::inventory::inventory_item::ItemTemplate> {
+        self.items.create_item(registry_id)
+    }
+    fn is_obsolete(&self, full_type: &str) -> bool {
+        self.items.is_obsolete(full_type)
+    }
+    fn media_data_from_index(&self, index: i16) -> Option<String> {
+        self.items.media_data_from_index(index)
+    }
+    fn rand_next(&self, max: i32) -> Option<i32> {
+        Some(self.rand.borrow_mut().next(max))
+    }
+    fn create_item_drawing(
+        &self,
+        registry_id: i16,
+        rand: &mut dyn crate::zombie::inventory::inventory_item_factory::ItemRand,
+    ) -> Result<Option<crate::zombie::inventory::inventory_item::ItemTemplate>, String> {
+        self.items.create_item_drawing(registry_id, rand)
+    }
+    /// The creation draws of an item the chunk load reads, from the load's `Rand`.
+    fn load_create_item(
+        &self,
+        registry_id: i16,
+    ) -> Result<Option<crate::zombie::inventory::inventory_item::ItemTemplate>, String> {
+        let mut rand = self.rand.borrow_mut();
+        self.items.create_item_drawing(registry_id, &mut **rand)
+    }
+}
+
 fn nfe(v: &str) -> String {
     format!("java.lang.NumberFormatException: For input string: \"{v}\"")
 }
@@ -430,6 +483,7 @@ impl IsoObject {
             17 => ObjectKind::IsoDoor(IsoDoor::default()),
             18 => ObjectKind::IsoThumpable(Box::default()),
             20 => ObjectKind::IsoBrokenGlass,
+            23 => ObjectKind::IsoCompost,
             24 => ObjectKind::IsoMannequin,
             26 => ObjectKind::IsoWindow(IsoWindow::default()),
             27 => ObjectKind::IsoBarricade(super::iso_object::IsoBarricade {
@@ -610,7 +664,7 @@ impl IsoObject {
                     capacity: 50,
                     ..ItemContainer::default()
                 };
-                c.load(b, world_version, ctx.items)?;
+                c.load(b, world_version, &RandItems::new(ctx.items, &mut *ctx.rand))?;
                 s.containers.push(c);
             }
         }
@@ -860,6 +914,26 @@ impl IsoObject {
                     no_tank,
                 }
             }
+            // zombie.iso.objects.IsoCompost.load: the container (if any) becomes a "composter", then compost and
+            // lastUpdated, health and maxHealth from world version 213 (else the field initialisers, 100)
+            ObjectKind::IsoCompost => {
+                if let Some(c) = s.containers.first_mut() {
+                    c.r#type = "composter".to_string();
+                }
+                let compost = b.get_float()?;
+                let last_updated = b.get_float()?;
+                let (health, max_health) = if world_version >= 213 {
+                    (b.get_int()?, b.get_int()?)
+                } else {
+                    (100, 100)
+                };
+                ClassSave::Compost {
+                    compost,
+                    last_updated,
+                    health,
+                    max_health,
+                }
+            }
             // zombie.iso.objects.IsoFireplace.load
             ObjectKind::IsoFireplace => ClassSave::Fireplace {
                 fuel_amount_minutes: b.get_int()?,
@@ -929,7 +1003,11 @@ impl IsoObject {
         let offset_x = b.get_float()?;
         let offset_y = b.get_float()?;
         self.sprite = Some(ctx.sprites.create_sprite(None));
-        let item = InventoryItem::load_item(b, world_version, ctx.items)?;
+        let item = InventoryItem::load_item(
+            b,
+            world_version,
+            &RandItems::new(ctx.items, &mut *ctx.rand),
+        )?;
         let mut w = WorldInventorySave {
             xoff,
             yoff,
@@ -1049,7 +1127,7 @@ fn load_mannequin<R: JavaRandom>(
     let mut worn_items = Vec::new();
     if b.get()? != 0 {
         c.id = b.get_int()?;
-        c.load(b, world_version, ctx.items)?;
+        c.load(b, world_version, &RandItems::new(ctx.items, &mut *ctx.rand))?;
         let n = b.get()?;
         for _ in 0..n.max(0) {
             let location = read_string(b)?;

@@ -1,6 +1,15 @@
 //! MenuSession's MainScreenState over the player's install: enter, update and exit through the GameStateMachine.
 use std::path::Path;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+use zomboid_engine::zombie::iso::chunk_save::SaveLoadContext;
+use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
+use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
+use zomboid_engine::zombie::iso::iso_world::IsoWorld;
 use zomboid_engine::zombie::lua::client_boot::{MenuSession, MenuState};
+use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
+use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
+use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 
 #[test]
 fn main_screen_enters_updates_and_exits_through_the_machine() {
@@ -52,12 +61,15 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
     assert!(!s.loading.game.unexpected_error);
     // the loading thread ran to its end over the stubs
     assert!(s.loading.game.done && s.loading.game.player_created);
-    // IsoWorld.init ran on a save folder with no files: no world version, and on to the cell load, which is not ported
+    // IsoWorld.init ran on a save folder with no files: no world version, and on through the cell load to the
+    // chunks' data, which is not ported; with no map/ folder every chunk would be brand new
     assert_eq!(s.world_load.world.saved_world_version, -1);
-    assert!(s
+    assert!(!s
         .loading
         .not_ported
         .contains("iso.CellLoader.LoadCellBinaryChunk"));
+    assert!(s.loading.not_ported.contains("iso.IsoChunk.LoadChunk"));
+    assert!(s.world_load.chunk_loads.iter().all(|&(_, _, disk)| !disk));
     // the loading screen queues the black quad and text
     assert!(s.sprites().num_sprites > 1);
 
@@ -224,6 +236,9 @@ fn continue_reads_a_save_the_game_wrote() {
         "map_animals.bin",
         "players.db",
         "mods.txt",
+        "WorldDictionary.bin",
+        "recorded_media.bin",
+        "vehicles.db",
     ] {
         if real.join(name).is_file() {
             std::fs::copy(real.join(name), save.join(name)).expect("copy");
@@ -233,6 +248,20 @@ fn continue_reads_a_save_the_game_wrote() {
         std::fs::create_dir_all(save.join("metagrid")).expect("metagrid dir");
         for e in cells.flatten() {
             std::fs::copy(e.path(), save.join("metagrid").join(e.file_name())).expect("copy cell");
+        }
+    }
+    // the chunk files (map/<wx>/<wy>.bin): the cell load asks for them
+    if let Ok(columns) = std::fs::read_dir(real.join("map")) {
+        for col in columns.flatten() {
+            let to = save.join("map").join(col.file_name());
+            std::fs::create_dir_all(&to).expect("map dir");
+            for e in std::fs::read_dir(col.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                std::fs::copy(e.path(), to.join(e.file_name())).expect("copy chunk");
+            }
         }
     }
     std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
@@ -307,6 +336,181 @@ fn continue_reads_a_save_the_game_wrote() {
         .loading
         .not_ported
         .contains("iso.IsoWorld.LoadPlayerForInfo"));
+
+    // CellLoader.LoadCellBinaryChunk made the cell around the player's chunk: chunkGridWidth from CalcChunkWidth on
+    // the session's 1280x720 screen is 13 (13 * 1280/1920 * 1.5), every chunk of the 13x13 window around the player
+    // went through the World Streamer once and into chunk map 0's slot (the save's corner is far from the map's edge)
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.CellLoader.LoadCellBinaryChunk"));
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.IsoChunkMap.CalcChunkWidth"));
+    let cell = w.cell.as_ref().expect("IsoWorld.currentCell");
+    assert_eq!((cell.width, cell.height), (256, 256));
+    let (wx, wy) = (w.world.world_x, w.world.world_y);
+    assert_eq!(w.chunks.chunk_grid_width, 13);
+    let mut asked: Vec<(i32, i32)> = w.chunk_loads.iter().map(|&(x, y, _)| (x, y)).collect();
+    asked.sort();
+    let window: Vec<(i32, i32)> = (wx - 6..=wx + 6)
+        .flat_map(|x| (wy - 6..=wy + 6).map(move |y| (x, y)))
+        .collect();
+    assert_eq!(asked, window);
+    // each chunk the save holds is read from its map/<wx>/<wy>.bin
+    for &(x, y, disk) in &w.chunk_loads {
+        assert_eq!(
+            disk,
+            real.join(format!("map/{x}/{y}.bin")).is_file(),
+            "{x},{y}"
+        );
+    }
+    if real.ends_with("2026-11-28_18-31-51") {
+        // that save holds the 19x19 chunks the game loaded around its player on a 1920x1080 screen
+        assert!(w.chunk_loads.iter().all(|&(_, _, disk)| disk));
+    }
+    let map0 = &cell.chunk_map[0];
+    assert_eq!((map0.world_x, map0.world_y), (wx, wy));
+    for (i, slot) in map0.chunks_swap_a.iter().enumerate() {
+        let c = &w.chunks.chunks[slot.expect("every slot filled")];
+        assert_eq!(
+            (c.wx - wx + 6, c.wy - wy + 6),
+            ((i % 13) as i32, (i / 13) as i32)
+        );
+        assert!(c.loaded);
+    }
+
+    // IsoChunk.LoadChunk filled each chunk of the window from its map/<wx>/<wy>.bin: every square the file holds is
+    // in the session's chunk with the same objects (sprite names, in order). Expected values from an independent read
+    // of the same files through the chunk-save reader (the `chunksave` oracle's), with its own sprite manager, item
+    // factory and Rand, and no meta grid. loadInWorldStreamerThread may only add squares (around objects, level 0).
+    assert!(!s.loading.not_ported.contains("iso.IsoChunk.LoadChunk"));
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.IsoChunk.loadInWorldStreamerThread"));
+    let tables = match w.chunk_tables.as_ref().expect("chunk tables loaded") {
+        Ok(t) => t,
+        Err(e) => panic!("chunk tables: {e}"),
+    };
+    let scripts = ScriptManager::load(&root).expect("scripts");
+    let (mut sm, alias) = IsoWorld::load_tile_sprites(&root, &scripts).expect("tile sprites");
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(real.join("WorldDictionary.bin")).expect("dict"),
+    )
+    .expect("WorldDictionary.bin");
+    let recorded =
+        RecordedMedia::load(&std::fs::read(real.join("recorded_media.bin")).expect("media"))
+            .expect("recorded_media.bin");
+    let lua =
+        std::fs::read_to_string(root.join("media/lua/shared/RecordedMedia/recorded_media.lua"))
+            .expect("recorded_media.lua");
+    let factory = InventoryItemFactory::new(&dictionary, &scripts, recorded, &lua);
+    let mut grid = IsoMetaGrid::default();
+    let mut rand = RandAbstract::new(zomboid_engine::java::Random::new(0));
+    let mut compared = 0;
+    let mut unread = Vec::new();
+    let mut objects = 0;
+    for slot in map0.chunks_swap_a.iter().flatten() {
+        let c = &w.chunks.chunks[*slot];
+        let file = real.join(format!("map/{}/{}.bin", c.wx, c.wy));
+        let Ok(data) = std::fs::read(&file) else {
+            continue;
+        };
+        let mut ctx = SaveLoadContext {
+            sprites: &mut sm,
+            alias: &alias,
+            dictionary: &dictionary,
+            items: &factory,
+            meta_grid: &mut grid,
+            rand: &mut rand,
+            has_lot_header: false,
+        };
+        let expected = match IsoChunk::load_from_disk_or_buffer(&data, c.wx, c.wy, &mut ctx) {
+            Ok(ch) => ch,
+            Err(e) => {
+                // a gap of the reader: the session met the same one and made the chunk brand new
+                assert!(e.contains("not ported"), "{e}");
+                unread.push(format!("Error loading chunk {},{}: {e}", c.wx, c.wy));
+                continue;
+            }
+        };
+        for z in expected.get_min_level()..=expected.get_max_level() {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let Some(e) = expected.get_grid_square(x, y, z) else {
+                        continue;
+                    };
+                    let got = c
+                        .get_grid_square(x, y, z)
+                        .unwrap_or_else(|| panic!("square {x},{y},{z} of chunk {},{}", c.wx, c.wy));
+                    let names = |objs: &[zomboid_engine::zombie::iso::iso_object::IsoObject],
+                                 sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager| {
+                        objs.iter()
+                            .map(|o| o.sprite.and_then(|r| sm.sprite(r).name.clone()))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        names(&got.objects, &tables.sprites),
+                        names(&e.objects, &sm),
+                        "square {},{},{}",
+                        e.x,
+                        e.y,
+                        e.z
+                    );
+                    objects += e.objects.len();
+                }
+            }
+        }
+        compared += 1;
+    }
+    unread.sort();
+    let mut gaps = w.chunk_gaps.clone();
+    gaps.sort();
+    assert_eq!(gaps, unread);
+    if real.ends_with("2026-11-28_18-31-51") {
+        // every chunk of the 13x13 window is in that save, and the reader loads all of them (two hold an IsoCompost)
+        assert_eq!(compared, 169);
+        assert!(unread.is_empty());
+    }
+
+    // the World Streamer's other calls: IsoChunk.setCache and updateBuildings (no effect in 42.21.0),
+    // VehiclesDB2.loadChunk over the save's vehicles.db, and IsoWorld.init's calculateZExtentsForChunkMap
+    for m in [
+        "iso.IsoChunk.setCache",
+        "iso.IsoChunk.updateBuildings",
+        "vehicles.VehiclesDB2.loadChunk",
+        "iso.IsoChunkMap.calculateZExtentsForChunkMap",
+    ] {
+        assert!(!s.loading.not_ported.contains(m), "{m}");
+    }
+    // the vehicle rows taken are those of vehicles.db in the window's chunks (an independent query of the file)
+    if real.join("vehicles.db").is_file() {
+        let db = rusqlite::Connection::open(real.join("vehicles.db")).expect("vehicles.db");
+        let mut q = db
+            .prepare("SELECT id, wx, wy FROM vehicles WHERE wx >= ?1 AND wx <= ?2 AND wy >= ?3 AND wy <= ?4")
+            .expect("query");
+        let mut expected: Vec<(i32, i32, i32)> = q
+            .query_map([wx - 6, wx + 6, wy - 6, wy + 6], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .expect("rows")
+            .map(|r| r.expect("row"))
+            .collect();
+        expected.sort();
+        let mut got: Vec<(i32, i32, i32)> = w
+            .vehicles_loaded
+            .iter()
+            .map(|&(id, cx, cy, _, _)| (id, cx, cy))
+            .collect();
+        got.sort();
+        assert_eq!(got, expected);
+    }
+    assert!(
+        compared > 0 && objects > 0,
+        "{compared} chunks, {objects} objects"
+    );
 
     // no world start before the loading screen is clicked through
     assert!(s.world_start.is_none());

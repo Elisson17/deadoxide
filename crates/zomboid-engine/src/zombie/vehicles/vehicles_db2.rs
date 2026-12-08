@@ -3,6 +3,7 @@
 use super::base_vehicle::BaseVehicle;
 use crate::java_nio::ByteBuffer;
 use crate::zombie::inventory::inventory_item::ItemFactory;
+use crate::zombie::iso::iso_chunk::IsoChunk;
 
 /// zombie.iso.IsoObject.factoryVehicle: the class id `IsoMovingObject.save` writes for a vehicle.
 pub const FACTORY_VEHICLE_CLASS_ID: i8 = 33;
@@ -85,6 +86,70 @@ impl SqlStore {
         Ok(out)
     }
 
+    /// zombie.vehicles.VehiclesDB2.SQLStore.loadChunk (IsoChunk, consumer): the rows of the chunk in the order SQLite
+    /// returns them; a row whose serialise byte is set and whose class id is a vehicle's goes to the consumer
+    /// (`WorldStreamerThread.vehicleLoaded`, see `VehiclesDb2::load_chunk`). Every exception in the loop is caught,
+    /// logged and ends the loop: NULL data (`getBinaryStream` null, `input.read` throws), data shorter than the two
+    /// bytes read, an SQL error. Returns the rows taken before that and the exception's text.
+    fn load_chunk_rows(&self, wx: i32, wy: i32) -> (Vec<VehicleBuffer>, Option<String>) {
+        let mut out = Vec::new();
+        let mut st = match self.conn.prepare(
+            "SELECT id, x, y, data, worldversion, inMeta FROM vehicles WHERE wx=? AND wy=?",
+        ) {
+            Ok(st) => st,
+            Err(e) => return (out, Some(format!("java.sql.SQLException: {e}"))),
+        };
+        let mut rows = match st.query([wx, wy]) {
+            Ok(rows) => rows,
+            Err(e) => return (out, Some(format!("java.sql.SQLException: {e}"))),
+        };
+        loop {
+            let r = match rows.next() {
+                Ok(Some(r)) => r,
+                Ok(None) => return (out, None),
+                Err(e) => return (out, Some(format!("java.sql.SQLException: {e}"))),
+            };
+            let row = (|| -> rusqlite::Result<_> {
+                Ok((
+                    r.get::<_, i32>(0)?,
+                    // ResultSet.getFloat of a REAL column (NULL is 0)
+                    r.get::<_, Option<f64>>(1)?.unwrap_or(0.0) as f32,
+                    r.get::<_, Option<f64>>(2)?.unwrap_or(0.0) as f32,
+                    r.get::<_, Option<Vec<u8>>>(3)?,
+                    // ResultSet.getInt / getBoolean: NULL is 0 / false
+                    r.get::<_, Option<i32>>(4)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+                ))
+            })();
+            let (id, x, y, data, world_version, in_meta) = match row {
+                Ok(row) => row,
+                Err(e) => return (out, Some(format!("java.sql.SQLException: {e}"))),
+            };
+            // getBinaryStream of NULL is null: setBytes(InputStream) calls read on it
+            let Some(bb) = data else {
+                return (out, Some("java.lang.NullPointerException".into()));
+            };
+            // bb.get() twice: the serialise flag, the class id
+            if bb.len() < 2 {
+                return (out, Some("java.nio.BufferUnderflowException".into()));
+            }
+            let serialise = bb[0] != 0;
+            let class_id = bb[1] as i8;
+            if class_id == FACTORY_VEHICLE_CLASS_ID && serialise {
+                out.push(VehicleBuffer {
+                    id,
+                    wx,
+                    wy,
+                    x,
+                    y,
+                    world_version,
+                    in_meta,
+                    bb,
+                });
+            }
+        }
+    }
+
     /// The chunks that hold vehicles, ordered (for dumps and for loading a region).
     pub fn chunks(&self) -> Result<Vec<(i32, i32)>, String> {
         let mut st = self
@@ -95,5 +160,61 @@ impl SqlStore {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(|e| e.to_string())?;
         rows.map(|r| r.map_err(|e| e.to_string())).collect()
+    }
+}
+
+/// One vehicle `VehiclesDB2.WorldStreamerThread.vehicleLoaded` takes for a chunk, up to the cut: its row and the
+/// chunk-local square it computes, `(int) (x - wx * 8)`, `(int) (y - wy * 8)` at level 0 (float arithmetic; the
+/// square itself is `chunk.getGridSquare(square_x, square_y, 0)`, None when the chunk has none there).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleLoaded {
+    pub buffer: VehicleBuffer,
+    pub square_x: i32,
+    pub square_y: i32,
+}
+
+/// What `VehiclesDB2.loadChunk` gave for one chunk: the vehicles in row order, and the exception SQLStore.loadChunk
+/// caught and logged (ExceptionLogger.logException) if one ended its loop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VehicleChunkLoad {
+    pub loaded: Vec<VehicleLoaded>,
+    pub exception: Option<String>,
+}
+
+/// zombie.vehicles.VehiclesDB2: the world-streamer side, `worldStreamer.store` (an SQLStore; `None` is its
+/// `conn == null`: `SQLStore.init` never opened `vehicles.db`, as with Core.isNoSave).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct VehiclesDb2 {
+    pub store: Option<SqlStore>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl VehiclesDb2 {
+    /// zombie.vehicles.VehiclesDB2.loadChunk(IsoChunk) on the World Streamer thread: WorldStreamerThread.loadChunk →
+    /// SQLStore.loadChunk(chunk, this::vehicleLoaded) (nothing without a connection or a chunk). For each row taken,
+    /// vehicleLoaded computes the square; the port stops there. NOT PORTED (the caller's part, in order, per vehicle):
+    /// `chunk.getGridSquare(square_x, square_y, 0)`, `new BaseVehicle(IsoWorld.instance.currentCell)`,
+    /// `setSquare(sq)`, `setCurrent(sq)`, `load(bb, worldVersion)` from byte 2 (`VehicleBuffer::load_vehicle`; on an
+    /// exception the original logs "vehicle %d is being deleted because an error occurred loading it" and deletes the
+    /// row: `store.removeVehicle(id)`), `sqlId = id`, `vehicle.chunk = chunk`, `softReset()` for a SoftReset job, and
+    /// `chunk.vehicles.add(vehicle)`. An exception out of vehicleLoaded would end the row loop like the ones above.
+    pub fn load_chunk(&self, chunk: Option<&IsoChunk>) -> VehicleChunkLoad {
+        let (Some(store), Some(chunk)) = (&self.store, chunk) else {
+            return VehicleChunkLoad::default();
+        };
+        let (rows, exception) = store.load_chunk_rows(chunk.wx, chunk.wy);
+        let loaded = rows
+            .into_iter()
+            .map(|buffer| {
+                let square_x = (buffer.x - chunk.wx.wrapping_mul(8) as f32) as i32;
+                let square_y = (buffer.y - chunk.wy.wrapping_mul(8) as f32) as i32;
+                VehicleLoaded {
+                    buffer,
+                    square_x,
+                    square_y,
+                }
+            })
+            .collect();
+        VehicleChunkLoad { loaded, exception }
     }
 }
