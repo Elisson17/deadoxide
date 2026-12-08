@@ -392,9 +392,12 @@ was already proven by the `ingame` oracle (every call redirected).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
-  sprite's edge moves by a pixel at a different frame), with no sprite missing. UNKNOWN: whether the `--menu` run flickers
-  in a way the standalone scene does not (its frames not captured yet; `--menu` passes `--capture-frames` and
-  `--hold-keys` on to the scene), and whether the real game snaps the camera to whole pixels.
+  sprite's edge moves by a pixel at a different frame), with no sprite missing. The `--menu` run (the user's clicks, 300
+  frames from the scene's 30th, `--menu` passes `--capture-frames` and `--hold-keys` on to the scene) is the same: at rest
+  identical frames, while the camera moves fine textures (leaves, grass, siding) shimmer inside the sprites, no sprite
+  missing. The likely cause: the port draws at the camera's fractional position (`CamU.center`), where the original
+  truncates it, `PlayerCamera.getOffX`/`getOffY` returning `(int) (offX + rightClickX)`. NOT PORTED: that truncation in
+  the scene's draw (no pixel comparison with the game made).
 - The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 
 ## The menu in a window, with the mouse (2026-11-25)
