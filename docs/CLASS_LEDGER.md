@@ -1426,7 +1426,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.entity.components.crafting.recipe.CraftRecipeData | 1 / 125 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.crafting.recipe.CraftRecipeListNode | 0 / 11 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.crafting.recipe.CraftRecipeListNodeCollection | 0 / 15 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
-| zombie.entity.components.crafting.recipe.CraftRecipeManager | 0 / 38 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
+| zombie.entity.components.crafting.recipe.CraftRecipeManager | 0 / 38 | crates/zomboid-engine/src/zombie/entity/catalog.rs, crates/zomboid-engine/src/zombie/entity/components/crafting/recipe/craft_recipe_runner.rs |
 | zombie.entity.components.crafting.recipe.CraftRecipeSort | 0 / 4 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.crafting.recipe.HandcraftLogic | 0 / 47 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
 | zombie.entity.components.crafting.recipe.InputItemNode | 0 / 20 | crates/zomboid-engine/src/zombie/entity/catalog.rs |
