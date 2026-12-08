@@ -120,6 +120,13 @@ public class CellLoadProbe {
     }
 
     public static void main(String[] a) throws Throwable {
+        System.out.print(run(a));
+        System.out.flush();
+        System.exit(0);
+    }
+
+    /** The probe's whole output for the arguments of main (ChunkLoadProbe takes the original's chunk order from it). */
+    static String run(String[] a) throws Throwable {
         save = new File(a[0]);
         int xa = Integer.parseInt(a[1]), ya = Integer.parseInt(a[2]), width = Integer.parseInt(a[3]);
         int wx = (int) Math.floor(xa / 8.0F), wy = (int) Math.floor(ya / 8.0F);
@@ -209,8 +216,6 @@ public class CellLoadProbe {
         TreeMap<Integer, Object> sorted = new TreeMap<>((Map<Integer, Object>) shared);
         for (var e : sorted.entrySet()) log("shared " + e.getKey() + " " + chunk(e.getValue()));
         log("nextLoadID " + get(null, "zombie.iso.IsoChunk", "nextLoadID"));
-        System.out.print(out);
-        System.out.flush();
-        System.exit(0);
+        return out.toString();
     }
 }

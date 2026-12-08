@@ -504,6 +504,13 @@ sel zextents && run_case zextents ZExtentsProbe "$HERE/tests/zextents_cases.txt"
 # row loop, vehicleLoaded up to getGridSquare: the BaseVehicle part is not ported) over the save's vehicles.db (every
 # chunk with a row, and 0,0) and a scratch db the probe writes with edge rows; then no connection, a null chunk
 sel vehload && run_case vehload VehicleLoadProbe "$PZ_SAVE" "$HERE_J/target/oracle/vehload-scratch.db"
+# chunkload: the chunk DATA of that Continue window, by the ORIGINAL IsoChunk.LoadChunk(wx, wy, null) and
+# loadInWorldStreamerThread inside the booted server (GameServer.server false around the calls), in the World Streamer's
+# order (CellLoadProbe's log, run in the same JVM), Rand seeded 12345; printed as chunksave plus one M line per square
+# (properties, hasTypes, collide/path/vision matrices). Same args as cellload.
+sel chunkload && server_case chunkload ChunkLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
+# the map's corner: brand-new chunks (LoadBrandNew: the 2x2 CellLoader block, worldgen, basements)
+sel chunkload-edge && server_case chunkload-edge ChunkLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step

@@ -244,8 +244,13 @@ impl ChunkLoadHost for ChunkHost<'_> {
     }
     /// zombie.iso.IsoChunk.loadInWorldStreamerThread (`IsoChunk::load_in_world_streamer_thread`)
     fn load_in_world_streamer_thread(&mut self, chunk: &mut IsoChunk) {
-        match self.data.as_ref() {
-            Some(d) => chunk.load_in_world_streamer_thread(d.sprites, d.meta_grid, d.alias),
+        match self.data.as_mut() {
+            Some(d) => {
+                let rand = &mut *d.rand;
+                chunk.load_in_world_streamer_thread(d.sprites, d.meta_grid, d.alias, &mut |n| {
+                    rand.next(n)
+                })
+            }
             None => self.not_ported("iso.IsoChunk.loadInWorldStreamerThread"),
         }
     }

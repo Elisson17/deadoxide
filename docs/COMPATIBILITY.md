@@ -1905,3 +1905,40 @@ NOT PORTED (reported): `WorldGenChunk.generateChunks` (`doWorldgen`), `ZoneGener
 (saved vehicles and a few object classes: the chunk is then logged, blammed and made brand new, as an exception would),
 `HasLightOnSprite` (no texture lookup when the session loads the tile definitions). An exception in the middle of a chunk
 file leaves the chunk empty before `Blam` (the original keeps the squares read so far).
+
+## Continue chunk data oracle: `chunkload` (2026-12-08)
+
+`sh tools/oracle.sh chunkload` (args as `cellload`: the save, 8036 11561, chunkGridWidth 19, cells 0 0 77 62) compares the
+chunk DATA a single-player Continue loads. Java (`tests/original_probe/ChunkLoadProbe.java`, server harness): the ORIGINAL
+`IsoChunk.LoadChunk(wx, wy, null)` then `loadInWorldStreamerThread`, in the World Streamer's order taken from
+`CellLoadProbe.run` (the original `CellLoader.LoadCellBinaryChunk` + `WorldStreamer.threadLoop`, run in the same JVM
+before the server boots), the window's `map/*.bin` copied into the scratch save, `Rand` = `java.util.Random(12345)`,
+`GameServer.server = false` around each call, the probe run before the game's own `OnServerStarted` Lua handlers.
+Output: the `chunksave` dump per chunk plus one `M` line per square (property flags and properties, hasTypes,
+collide/path/vision matrices). Rust (`pz-dump chunkload`, `src/bin/pz-dump-chunkload.rs`): the ported order
+(`load_cell_binary_chunk_cell` + `WorldStreamer::thread_loop`) with a `ChunkLoadHost` whose per-chunk load is the stand-in
+`load_chunk` marked `INTEGRATION: replace with iso_chunk_load::load_chunk` (disk: `IsoChunk::load_from_disk_or_buffer`;
+brand new: the 2x2 `CellLoader` block only).
+
+Result (2026-12-08, Windows, save `2026-11-28_18-31-51`): 361 chunks, Java 164,981 lines, Rust 164,339; FAIL with exactly
+three differences, everything else byte-identical:
+- `Key.setKeyId(-1)` draws `Rand.Next(10000000)` on load (Base.CombinationPadlock 128196194: 7662126); the port's item load
+  has no `Rand` (`KeySave.key_id: None`, printed -1). NOT PORTED.
+- chunks 1004,1443 and 1003,1443 hold an `IsoCompost` (object class id 23): `loading saved objects of class id 23 is not
+  ported`. The same two gaps make `chunksave` fail on this save (pre-existing; checked with the unrefactored probe).
+Fixed on the way: `IsoChunk.assignRoom` (ensureNotNull squares) now follows `IsoGridSquare.setRoomID` (links the room via
+`getRoomByID`, which may draw `Rand`, and unsets `exterior`); `load_in_world_streamer_thread` takes `&mut IsoMetaGrid` and a
+`Rand` closure. `pathfind`, `erosion`, `zombieai`, `cellload`, `cellload-edge` still OK after it.
+
+Server vs single player (the harness is a dedicated server): reads of `GameServer.server` / `GameClient.client` reached
+from `LoadChunk` and `loadInWorldStreamerThread` are listed in the probe's header. The ones that change printed state:
+`Food.load` (server: `lastAged` -1 becomes the world age; `save_dump` prints that as `W`, so a food with -1 would differ in
+SP mode; none in this window) and `IsoGridSquare.load` (`setIsSeen` only when neither; not printed). The probe flips
+`GameServer.server` to false, so its outputs are the single-player branches. `CustomTileProps.lua` (sprite flags such as
+`waterPiped`) runs on `OnServerStarted` and on SP `OnGameStart`, i.e. AFTER the first chunk load of a Continue; the probe
+therefore runs first. Still UNKNOWN: the real game's `Rand` state at that point; `lockedHouses` (the server preset's 6 is
+used; SP takes the save's sandbox); the world seed (worldgen of brand-new chunks uses the server's `DeadOxideOracle`).
+
+`chunkload-edge` (20 15990, width 13: 117 brand-new chunks) FAILs at the first line as expected while the INTEGRATION
+stand-in has no `LoadBrandNew` beyond `CellLoader`: the original's `WorldGenChunk.generateChunks` sets
+`blendingDoneFull`/`attachmentsState` and plants trees (275 objects in Java, 0 in the port).

@@ -634,15 +634,60 @@ public class ChunkSaveProbe {
         }
     }
 
+    // The world state the chunk dumps assume (shared with ChunkLoadProbe): no world-item removal, no blood-splat
+    // lifespan, the save's recorded media, a distinctive world age.
+    static void setUp(File save) throws Exception {
+        SandboxOptions.instance.hoursForWorldItemRemoval.setValue(0.0);
+        SandboxOptions.instance.worldItemRemovalList.setValue("");
+        SandboxOptions.instance.bloodSplatLifespanDays.setValue(0);
+        loadRecordedMedia(save);
+        // World age 24000.5 h, so that "W" (Food.load on a server: lastAged -1 becomes the world age) is unambiguous.
+        zombie.GameTime.getInstance().setNightsSurvived(1000);
+        zombie.GameTime.getInstance().setTimeOfDay(7.5F);
+    }
+
+    // One loaded chunk: its K line, B lines, then per square a Q line with its objects (O/A/W/X/...) and corpses (D).
+    static void dumpChunk(StringBuilder sb, IsoChunk ch) throws Exception {
+        ErosionData.Chunk ec = ch.getErosionData();
+        sb.append("K\t").append(ch.wx).append('\t').append(ch.wy).append('\t').append(ch.getMinLevel()).append('\t').append(ch.getMaxLevel()).append('\t')
+            .append(b(g(ch, "blendingDoneFull"))).append(b(g(ch, "blendingDonePartial")));
+        for (boolean f : (boolean[]) g(ch, "blendingModified")) sb.append(f ? 1 : 0);
+        sb.append('\t').append(bytes((byte[]) g(ch, "blendingDepth"))).append('\t').append(b(g(ch, "attachmentsDoneFull")));
+        for (boolean f : (boolean[]) g(ch, "attachmentsState")) sb.append(f ? 1 : 0);
+        List<?> ap = (List<?>) g(ch, "attachmentsPartial");
+        sb.append('\t').append(ap == null ? "-" : String.valueOf(ap.size())).append('\t').append(ec.init ? 1 : 0).append(',').append(ec.eTickStamp).append(',')
+            .append(ec.epoch).append(',').append(fh(ec.moisture)).append(',').append(fh(ec.minerals)).append(',').append(ec.soil);
+        List<?> gens = (List<?>) g(ch, "generatorsTouchingThisChunk");
+        sb.append('\t').append(gens == null ? "-" : String.valueOf(gens.size())).append('\t').append(ch.lootRespawnHour);
+        gnu.trove.list.array.TLongArrayList rooms = (gnu.trove.list.array.TLongArrayList) g(ch, "spawnedRooms");
+        for (int i = 0; i < rooms.size(); i++) sb.append(i == 0 ? "\t" : ",").append(rooms.get(i));
+        sb.append('\n');
+        for (int i = 0; i < ch.floorBloodSplats.size(); i++) {
+            var s = ch.floorBloodSplats.get(i);
+            sb.append("B\t").append(fh(s.x)).append(',').append(fh(s.y)).append(',').append(fh(s.z)).append('\t').append(s.type).append('\t').append(s.index)
+                .append('\n');
+        }
+        for (int z = ch.getMinLevel(); z <= ch.getMaxLevel(); z++) for (int i = 0; i < 64; i++) {
+            IsoGridSquare sq = ch.getGridSquare(i % 8, i / 8, z);
+            if (sq == null) continue;
+            ErosionData.Square es = sq.getErosionData();
+            sb.append("Q\t").append(sq.x).append('\t').append(sq.y).append('\t').append(sq.z).append('\t').append(sq.getRoomID()).append('\t')
+                .append(sq.getRoom() != null ? 1 : 0).append(sq.roofHideBuilding != null ? 1 : 0).append('\t').append(sq.isOverlayDone() ? 1 : 0)
+                .append(sq.haveRoof ? 1 : 0).append(b(g(sq, "burntOut"))).append(sq.haveSheetRope ? 1 : 0).append('\t').append(es.init ? 1 : 0)
+                .append(es.doNothing ? 1 : 0).append(',').append(es.noiseMainByte).append(',').append(es.soil).append(',').append(es.magicNumByte);
+            for (Object r : es.regions) {
+                sb.append(',').append(g(r, "regionId")).append('/').append(g(r, "categoryId")).append('/').append(b(g(r, "doNothing"))).append(b(g(r, "hasSpawned")))
+                    .append(b(g(r, "dispBloom"))).append('/').append(g(r, "stage")).append('/').append(g(r, "dispSeason")).append('/').append(g(r, "gameObj"));
+            }
+            sb.append('\t').append(sq.hasModData() ? lua(sq.getModData()) : "-").append('\n');
+            for (int oi = 0; oi < sq.getObjects().size(); oi++) object(sb, sq, oi, sq.getObjects().get(oi));
+            for (int oi = 0; oi < sq.getStaticMovingObjects().size(); oi++) corpse(sb, (zombie.iso.objects.IsoDeadBody) sq.getStaticMovingObjects().get(oi));
+        }
+    }
+
     public static void main(String[] a) throws Exception {
         ServerHarness.run(a[0], out -> {
-            SandboxOptions.instance.hoursForWorldItemRemoval.setValue(0.0);
-            SandboxOptions.instance.worldItemRemovalList.setValue("");
-            SandboxOptions.instance.bloodSplatLifespanDays.setValue(0);
-            loadRecordedMedia(new File(a[1]));
-            // World age 24000.5 h, so that "W" (Food.load on a server: lastAged -1 becomes the world age) is unambiguous.
-            zombie.GameTime.getInstance().setNightsSurvived(1000);
-            zombie.GameTime.getInstance().setTimeOfDay(7.5F);
+            setUp(new File(a[1]));
             var gp = IsoChunk.class.getDeclaredMethod("getFromPool");
             gp.setAccessible(true);
             var ld = IsoChunk.class.getDeclaredMethod("LoadFromDiskOrBuffer", ByteBuffer.class);
@@ -664,41 +709,7 @@ public class ChunkSaveProbe {
                     out.println("K\t" + wx + "\t" + wy + "\tFAIL\t" + t.getCause());
                     continue;
                 }
-                ErosionData.Chunk ec = ch.getErosionData();
-                sb.append("K\t").append(wx).append('\t').append(wy).append('\t').append(ch.getMinLevel()).append('\t').append(ch.getMaxLevel()).append('\t')
-                    .append(b(g(ch, "blendingDoneFull"))).append(b(g(ch, "blendingDonePartial")));
-                for (boolean f : (boolean[]) g(ch, "blendingModified")) sb.append(f ? 1 : 0);
-                sb.append('\t').append(bytes((byte[]) g(ch, "blendingDepth"))).append('\t').append(b(g(ch, "attachmentsDoneFull")));
-                for (boolean f : (boolean[]) g(ch, "attachmentsState")) sb.append(f ? 1 : 0);
-                List<?> ap = (List<?>) g(ch, "attachmentsPartial");
-                sb.append('\t').append(ap == null ? "-" : String.valueOf(ap.size())).append('\t').append(ec.init ? 1 : 0).append(',').append(ec.eTickStamp).append(',')
-                    .append(ec.epoch).append(',').append(fh(ec.moisture)).append(',').append(fh(ec.minerals)).append(',').append(ec.soil);
-                List<?> gens = (List<?>) g(ch, "generatorsTouchingThisChunk");
-                sb.append('\t').append(gens == null ? "-" : String.valueOf(gens.size())).append('\t').append(ch.lootRespawnHour);
-                gnu.trove.list.array.TLongArrayList rooms = (gnu.trove.list.array.TLongArrayList) g(ch, "spawnedRooms");
-                for (int i = 0; i < rooms.size(); i++) sb.append(i == 0 ? "\t" : ",").append(rooms.get(i));
-                sb.append('\n');
-                for (int i = 0; i < ch.floorBloodSplats.size(); i++) {
-                    var s = ch.floorBloodSplats.get(i);
-                    sb.append("B\t").append(fh(s.x)).append(',').append(fh(s.y)).append(',').append(fh(s.z)).append('\t').append(s.type).append('\t').append(s.index)
-                        .append('\n');
-                }
-                for (int z = ch.getMinLevel(); z <= ch.getMaxLevel(); z++) for (int i = 0; i < 64; i++) {
-                    IsoGridSquare sq = ch.getGridSquare(i % 8, i / 8, z);
-                    if (sq == null) continue;
-                    ErosionData.Square es = sq.getErosionData();
-                    sb.append("Q\t").append(sq.x).append('\t').append(sq.y).append('\t').append(sq.z).append('\t').append(sq.getRoomID()).append('\t')
-                        .append(sq.getRoom() != null ? 1 : 0).append(sq.roofHideBuilding != null ? 1 : 0).append('\t').append(sq.isOverlayDone() ? 1 : 0)
-                        .append(sq.haveRoof ? 1 : 0).append(b(g(sq, "burntOut"))).append(sq.haveSheetRope ? 1 : 0).append('\t').append(es.init ? 1 : 0)
-                        .append(es.doNothing ? 1 : 0).append(',').append(es.noiseMainByte).append(',').append(es.soil).append(',').append(es.magicNumByte);
-                    for (Object r : es.regions) {
-                        sb.append(',').append(g(r, "regionId")).append('/').append(g(r, "categoryId")).append('/').append(b(g(r, "doNothing"))).append(b(g(r, "hasSpawned")))
-                            .append(b(g(r, "dispBloom"))).append('/').append(g(r, "stage")).append('/').append(g(r, "dispSeason")).append('/').append(g(r, "gameObj"));
-                    }
-                    sb.append('\t').append(sq.hasModData() ? lua(sq.getModData()) : "-").append('\n');
-                    for (int oi = 0; oi < sq.getObjects().size(); oi++) object(sb, sq, oi, sq.getObjects().get(oi));
-                    for (int oi = 0; oi < sq.getStaticMovingObjects().size(); oi++) corpse(sb, (zombie.iso.objects.IsoDeadBody) sq.getStaticMovingObjects().get(oi));
-                }
+                dumpChunk(sb, ch);
                 out.print(sb);
             }
             vehicles(out, new File(a[1]));
