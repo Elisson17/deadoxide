@@ -1134,6 +1134,8 @@ struct App {
     no_vsync:bool,
     profile_frames:Option<u64>,
     submitted_frames:u64,
+    /// The window to draw in instead of making one (the menu's, after its loading screen: menu::run)
+    adopt_window:Option<Arc<Window>>,
 }
 
 /// Prefer truly unsynchronized presentation; never silently fall back to FIFO.
@@ -1181,7 +1183,10 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title("zomboid-rs")
             .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
-        let window = Arc::new(el.create_window(attrs).unwrap());
+        let window = match self.adopt_window.take(){
+            Some(w)=>{w.set_title("zomboid-rs");w}
+            None=>Arc::new(el.create_window(attrs).unwrap()),
+        };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone()).unwrap();
         let (adapter, device, queue) = init_device(&instance, Some(&surface),self.gpu_profile_path.is_some()).expect("gpu");
@@ -2272,7 +2277,12 @@ impl ApplicationHandler for App {
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
-    let a: Vec<String> = std::env::args().collect();
+    run_main(std::env::args().collect(), None)
+}
+
+/// The client's command line `a`. With `sink`, the world scene's handler is put there instead of run in an event loop
+/// of its own (the menu's window takes it over, see menu::run).
+fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()> {
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
     if a.iter().any(|s| s == "--menu") {
         let arg = |k: &str| {
@@ -2291,7 +2301,29 @@ fn main() -> anyhow::Result<()> {
             let i = a.iter().position(|s| s == k)?;
             Some((a.get(i + 1)?.parse().ok()?, a.get(i + 2)?.parse().ok()?))
         };
-        let start = menu::run(
+        // the loading screen clicked through: the world scene on the save the port loaded, at the player's position it
+        // read, in the menu's window
+        let exe = a.first().cloned().unwrap_or_default();
+        let world_root = root.clone();
+        let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+                              window: std::sync::Arc<Window>|
+              -> anyhow::Result<Box<dyn ApplicationHandler>> {
+            let args = vec![
+                exe.clone(),
+                world_root.to_string_lossy().into_owned(),
+                "--save".into(),
+                start.save_dir.to_string_lossy().into_owned(),
+                "--player".into(),
+                start.x.to_string(),
+                start.y.to_string(),
+            ];
+            let mut slot = None;
+            run_main(args, Some(&mut slot))?;
+            let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
+            app.adopt_window = Some(window);
+            Ok(Box::new(app))
+        };
+        menu::run(
             &root,
             &cache,
             arg("--shot").as_deref(),
@@ -2302,26 +2334,8 @@ fn main() -> anyhow::Result<()> {
             arg("--video-frame").and_then(|n| n.parse().ok()),
             a.iter().any(|s| s == "--logo"),
             a.iter().any(|s| s == "--loading"),
+            &mut build,
         )?;
-        // the loading screen was clicked through: the world scene on the save the port loaded, at the player's position
-        // it read. A new process, as winit allows one event loop per process.
-        let Some(start) = start else { return Ok(()) };
-        println!(
-            "world start: {} at {} {} {}",
-            start.save_dir.display(),
-            start.x,
-            start.y,
-            start.z
-        );
-        let status = std::process::Command::new(std::env::current_exe()?)
-            .arg(&root)
-            .arg("--save")
-            .arg(&start.save_dir)
-            .arg("--player")
-            .arg(start.x.to_string())
-            .arg(start.y.to_string())
-            .status()?;
-        anyhow::ensure!(status.success(), "world scene: {status}");
         return Ok(());
     }
     if let Some(i)=a.iter().position(|s|s=="--door-metal-trace"){
@@ -3905,7 +3919,6 @@ fn main() -> anyhow::Result<()> {
         } else { println!("inventory: I opens original Lua inventory (experimental); short right click adjacent door/window opens context menu"); }
         Some(player)
     };
-    let el = EventLoop::new()?;
     let profile_frames=a.iter().position(|s|s=="--profile-frames")
         .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--profile-frames requires a positive count"))?.parse::<u64>().map_err(anyhow::Error::from))
         .transpose()?;
@@ -3941,7 +3954,6 @@ fn main() -> anyhow::Result<()> {
     let resource_profiler=a.iter().position(|s|s=="--memory-profile-output")
         .map(|i|a.get(i+1).ok_or_else(||anyhow::anyhow!("--memory-profile-output requires a path"))
             .and_then(|p|Ok(resource_profile::ResourceProfiler::new(std::path::Path::new(p))?))).transpose()?;
-    el.set_control_flow(ControlFlow::Poll);
     let hud_opts = hud_bridge::HudOptions {
         enabled: a.iter().any(|s| s == "--hud"),
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
@@ -3982,7 +3994,14 @@ fn main() -> anyhow::Result<()> {
         no_vsync:a.iter().any(|s|s=="--no-vsync"),
         profile_frames,
         submitted_frames:0,
+        adopt_window:None,
     };
+    if let Some(sink)=sink{
+        *sink=Some(app);
+        return Ok(());
+    }
+    let el = EventLoop::new()?;
+    el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app)?;
     if let Some(l)=&mut app.live{if let Some(gpu)=&mut l.gfx.gpu_profiler{gpu.shutdown(&l.gfx.device);}}
     Ok(())

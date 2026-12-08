@@ -110,8 +110,10 @@ The later chunk-building and streaming work covers `WorldGenChunk`, `WorldGenTil
 24/24 method names cited; the ms* and menu oracle cases pass on Linux (docs/COMPATIBILITY.md, with what stays out of
 `main`). Next, in the agreed order: boot (GameStateMachine, TermsOfServiceState, TISLogoState), GameLoadingState,
 IngameState. All three have their control flow ported behind hosts (2026-12-07); `MenuSession` hosts
-GameLoadingState with the world load stubbed (`--menu --loading`); no real host implements IngameState yet. Next: the
-menu's Lua reaching `forceChangeState` (Continue).
+GameLoadingState with the world load stubbed (`--menu --loading`). (2026-12-08) A real host now makes the IngameState
+after the loading screen (`lua::ingame_host`) on the world IsoWorld.init loaded, and the client shows the world scene in
+the menu's window. Next: the scene drawing the chunks the World Streamer loaded, the session's UI over the world, an
+IsoPlayer for players[0].
 
 ## Mode / assumptions
 - Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).

@@ -8,8 +8,10 @@
 //! after the cursor moved to `--hover x y` (one frame), or after a left click at `--click x y` (move, press and
 //! release frames, then one more), in frame pixels; `--frames n` runs n more frames before writing (the menu's
 //! fades run per frame); with both `--click` and `--hover`, the cursor then moves to the hover point for n more frames.
-//! When the loading screen is clicked through after a load that read a player (Continue on a save), the window closes and
-//! `run` returns where the world starts; `main` then runs the world scene on that save (the IngameState is not ported).
+//! When the loading screen is clicked through after a load that read a player (Continue on a save), the session goes on
+//! into the IngameState (zomboid_engine::zombie::lua::ingame_host) and the same window, in the same event loop, shows the
+//! world scene `run`'s builder makes on that save; each world frame also runs one frame of the session (the
+//! IngameState's update and render). The session's UI is not drawn over the world yet.
 use std::sync::Arc;
 
 use winit::{
@@ -64,6 +66,28 @@ struct App {
 }
 
 impl App {
+    /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
+    /// input (the world window's events go to the scene). Its sprites are not rasterized.
+    fn tick(&mut self) -> anyhow::Result<()> {
+        let now = self.start.elapsed().as_millis() as i64;
+        let do_tick = now - self.last_tick_ms >= 100;
+        if do_tick {
+            self.last_tick_ms = now;
+        }
+        self.session
+            .mouse(self.cursor.0, self.cursor.1, [false; 8], now);
+        self.session.keyboard(&[]);
+        drop(
+            self.session
+                .frame(do_tick)
+                .map_err(|e| anyhow::anyhow!(e))?,
+        );
+        for e in self.session.boot_errors.drain(..) {
+            eprintln!("ingame (not ported yet): {e}");
+        }
+        Ok(())
+    }
+
     /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
     /// UIManager.update's doTick).
     fn frame(&mut self) -> anyhow::Result<Vec<u8>> {
@@ -300,9 +324,8 @@ impl ApplicationHandler for App {
                         return;
                     }
                 };
-                // the loading screen was clicked through: the world scene takes over (see `run`)
+                // the loading screen was clicked through: the world scene takes over this window (`Flow`)
                 if self.session.world_start.is_some() {
-                    el.exit();
                     return;
                 }
                 let Some(l) = &mut self.live else { return };
@@ -359,6 +382,96 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Makes the world scene's handler on the save the port loaded, in the menu's window.
+pub type WorldBuilder<'a> = dyn FnMut(
+        &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+        Arc<Window>,
+    ) -> anyhow::Result<Box<dyn ApplicationHandler>>
+    + 'a;
+
+/// The window's two phases in one event loop: the menu until its loading screen is clicked through, then the world
+/// scene the builder makes, in the same window, with the menu session ticked under it.
+struct Flow<'a, 'b> {
+    menu: App,
+    world: Option<Box<dyn ApplicationHandler>>,
+    build: &'a mut WorldBuilder<'b>,
+    /// The session's IngameState errors already printed
+    printed: usize,
+    /// The session frames under the scene and their time, printed every 300
+    ticks: u32,
+    tick_time: std::time::Duration,
+}
+
+impl ApplicationHandler for Flow<'_, '_> {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        match &mut self.world {
+            Some(w) => w.resumed(el),
+            None => self.menu.resumed(el),
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        if let Some(w) = &mut self.world {
+            if matches!(ev, WindowEvent::RedrawRequested) {
+                let t = std::time::Instant::now();
+                if let Err(e) = self.menu.tick() {
+                    eprintln!("ingame: {e}");
+                }
+                self.tick_time += t.elapsed();
+                self.ticks += 1;
+                if self.ticks % 300 == 1 {
+                    println!(
+                        "ingame: {} session frames, {:.2} ms each on average",
+                        self.ticks,
+                        self.tick_time.as_secs_f64() * 1000.0 / f64::from(self.ticks)
+                    );
+                }
+                let errors = &self.menu.session.ingame_errors;
+                if errors.len() > self.printed {
+                    self.printed = errors.len();
+                    eprintln!(
+                        "ingame: {} distinct Lua errors or exceptions so far",
+                        errors.len()
+                    );
+                }
+            }
+            w.window_event(el, id, ev);
+            return;
+        }
+        self.menu.window_event(el, id, ev);
+        let Some(start) = self.menu.session.world_start.clone() else {
+            return;
+        };
+        // the menu's surface goes; the window stays for the world scene's own
+        let Some(live) = self.menu.live.take() else {
+            el.exit();
+            return;
+        };
+        let window = live.window.clone();
+        drop(live);
+        println!(
+            "world start: {} at {} {} {}",
+            start.save_dir.display(),
+            start.x,
+            start.y,
+            start.z
+        );
+        match (self.build)(&start, window.clone()) {
+            Ok(mut w) => {
+                w.resumed(el);
+                self.world = Some(w);
+                // the menu's last redraw asked for no next one, and a window already shown gets no first redraw from
+                // the system: the scene's frames start here
+                window.request_redraw();
+            }
+            Err(e) => {
+                eprintln!("world scene: {e}");
+                el.exit();
+            }
+        }
+    }
+}
+
 /// Boots the port to the main menu, then opens the window (or writes one frame with `shot`; `logo`: the shot does
 /// not skip the logos).
 #[allow(clippy::too_many_arguments)]
@@ -373,7 +486,8 @@ pub fn run(
     video_frame: Option<usize>,
     logo: bool,
     loading: bool,
-) -> anyhow::Result<Option<zomboid_engine::zombie::lua::world_init_host::WorldStart>> {
+    build: &mut WorldBuilder<'_>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
     // System.currentTimeMillis(): the host's wall clock (the menu's save name date, os.time)
     let clock_ms = std::time::SystemTime::now()
@@ -441,12 +555,20 @@ pub fn run(
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()?.write_image_data(&rgba)?;
-        return Ok(None);
+        return Ok(());
     }
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
-    el.run_app(&mut app)?;
-    Ok(app.session.world_start.take())
+    let mut flow = Flow {
+        menu: app,
+        world: None,
+        build,
+        printed: 0,
+        ticks: 0,
+        tick_time: Default::default(),
+    };
+    el.run_app(&mut flow)?;
+    Ok(())
 }
 
 /// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:

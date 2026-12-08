@@ -65,6 +65,7 @@ pub enum MenuState {
     MainScreen,
     LoadingQueue,
     GameLoading,
+    Ingame,
 }
 
 /// A booted client Lua state at the main menu.
@@ -88,8 +89,16 @@ pub struct MenuSession {
     /// What IsoWorld.init built (world_init_host)
     pub world_load: super::world_init_host::WorldLoad,
     /// The loading screen was clicked through after a load that read a player: where the window client's world scene
-    /// starts (the IngameState is not made)
+    /// starts (the IngameState is made then, see ingame_host)
     pub world_start: Option<super::world_init_host::WorldStart>,
+    /// The IngameState while it is current (ingame_host)
+    pub ingame: Option<crate::zombie::game_states::ingame_state::IngameState>,
+    /// What the IngameState's last frame asked the window host to do (ingame_host)
+    pub ingame_frame: super::ingame_host::IngameFrame,
+    /// The Lua errors and logged exceptions of the IngameState's calls, each once (a per-tick event would repeat them)
+    pub ingame_errors: std::collections::BTreeSet<String>,
+    /// The milliseconds the port's `Thread.sleep`s moved System.currentTimeMillis() on (added to the host's clock)
+    pub(super) slept_ms: i64,
 }
 
 impl MenuSession {
@@ -125,6 +134,10 @@ impl MenuSession {
             loading: Default::default(),
             world_load: Default::default(),
             world_start: None,
+            ingame: None,
+            ingame_frame: Default::default(),
+            ingame_errors: Default::default(),
+            slept_ms: 0,
         };
         s.lm.statics
             .state
@@ -503,7 +516,7 @@ impl MenuSession {
         self.lm
             .platform
             .current_time_millis
-            .set(self.clock_ms + now_ms);
+            .set(self.clock_ms + self.slept_ms + now_ms);
         self.lm
             .statics
             .state
@@ -576,6 +589,7 @@ impl GameStates<MenuState> for MenuSession {
             MenuState::MainScreen => "MainScreenState",
             MenuState::LoadingQueue => "LoadingQueueState",
             MenuState::GameLoading => "GameLoadingState",
+            MenuState::Ingame => "IngameState",
         };
         format!("zombie.gameStates.{name}")
     }
@@ -625,6 +639,7 @@ impl GameStates<MenuState> for MenuSession {
                 super::loading_host::run_loader_if_started(self);
                 self.finish_textures();
             }
+            MenuState::Ingame => super::ingame_host::enter(self)?,
         }
         Ok(())
     }
@@ -639,6 +654,12 @@ impl GameStates<MenuState> for MenuSession {
                 LoadingQueueRedirect::MainScreen => MenuState::MainScreen,
                 LoadingQueueRedirect::GameLoading => MenuState::GameLoading,
             }),
+            // GameLoadingState.redirectState: `new IngameState()`
+            MenuState::GameLoading => match self.loading.game.redirect_state() {
+                crate::zombie::game_states::game_loading_state::GameLoadingRedirect::Ingame => {
+                    Some(MenuState::Ingame)
+                }
+            },
             _ => None,
         })
     }
@@ -662,8 +683,14 @@ impl GameStates<MenuState> for MenuSession {
                 &mut super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut(),
             ),
             MenuState::MainScreen => self.main_screen_exit()?,
-            // LoadingQueueState has no exit; the GameLoadingState is never left (`update`)
-            MenuState::LoadingQueue | MenuState::GameLoading => {}
+            // LoadingQueueState has no exit
+            MenuState::LoadingQueue => {}
+            MenuState::GameLoading => {
+                let mut state = std::mem::take(&mut self.loading.game);
+                state.exit(self);
+                self.loading.game = state;
+            }
+            MenuState::Ingame => super::ingame_host::exit(self)?,
         }
         Ok(())
     }
@@ -696,7 +723,6 @@ impl GameStates<MenuState> for MenuSession {
                 let action = state.update(self);
                 self.loading.game = state;
                 if action == StateAction::Continue {
-                    self.not_ported("gameStates.IngameState");
                     if let Some(p) = &self.world_load.player {
                         let save_dir = std::path::PathBuf::from(
                             super::super::game_states::game_loading_state::GameLoadingHost::current_save_dir(
@@ -711,8 +737,9 @@ impl GameStates<MenuState> for MenuSession {
                         });
                     }
                 }
-                StateAction::Remain
+                action
             }
+            MenuState::Ingame => super::ingame_host::update(self)?,
         })
     }
 
@@ -738,6 +765,7 @@ impl GameStates<MenuState> for MenuSession {
                 self.loading.game = state;
                 r
             }
+            MenuState::Ingame => super::ingame_host::render(self),
         }
     }
 }

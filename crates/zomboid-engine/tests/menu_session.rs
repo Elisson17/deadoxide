@@ -11,6 +11,14 @@ use zomboid_engine::zombie::radio::media::recorded_media::RecordedMedia;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 
+/// UIManager.getUI() is empty.
+fn super_ui_is_empty(s: &MenuSession) -> bool {
+    zomboid_engine::zombie::lua::exposed_ui::ui_manager(&s.lm.statics)
+        .borrow()
+        .ui
+        .is_empty()
+}
+
 #[test]
 fn main_screen_enters_updates_and_exits_through_the_machine() {
     // the game folder as tools/oracle.sh finds it: PZ_ROOT, else the parent of the repo
@@ -78,7 +86,7 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
         s.frame(false).expect("intro");
     }
     assert!(s.loading.game.showed_click_to_skip);
-    assert!(!s.loading.not_ported.contains("gameStates.IngameState"));
+    assert!(s.ingame.is_none());
     s.mouse(
         0,
         0,
@@ -86,8 +94,17 @@ fn start_loading_reaches_the_loading_screen_and_waits_for_the_click() {
         100,
     );
     s.frame(false).expect("click");
-    assert!(s.loading.not_ported.contains("gameStates.IngameState"));
-    assert_eq!(s.states.current, Some(MenuState::GameLoading));
+    // the click: GameLoadingState.exit, then the IngameState (redirectState) made and entered
+    assert_eq!(s.states.current, Some(MenuState::Ingame));
+    assert!(s.ingame.as_ref().is_some_and(|i| !i.loading));
+    // UIManager.init cleared the loading screen's UI; nothing in the port re-adds an element without a player
+    assert!(super_ui_is_empty(&s));
+    // a new game: no player was read, so IngameState.render draws no player's world
+    s.frame(false).expect("ingame");
+    assert_eq!(s.ingame_frame.updates, 1);
+    assert_eq!(s.ingame_frame.renders, 2);
+    assert!(s.ingame_frame.world_render.is_empty());
+    assert!(s.world_start.is_none());
     let _ = std::fs::remove_dir_all(&cache);
 }
 
@@ -529,5 +546,24 @@ fn continue_reads_a_save_the_game_wrote() {
     let start = s.world_start.clone().expect("world start");
     assert_eq!(start.save_dir, save);
     assert_eq!((start.x, start.y, start.z), (x as f32, y as f32, z as f32));
+
+    // the IngameState: entered on the loaded world, with players[0] taken as the player read
+    assert_eq!(s.states.current, Some(MenuState::Ingame));
+    // IsoChunkMap.processAllLoadGridSquare polled every chunk IsoWorld.init had copied out of loadGridSquare
+    assert!(s.world_load.chunks.load_grid_square.is_empty());
+    assert!(!s
+        .loading
+        .not_ported
+        .contains("iso.IsoChunkMap.processAllLoadGridSquare"));
+    for _ in 0..3 {
+        s.frame(false).expect("ingame");
+    }
+    assert_eq!(s.ingame_frame.updates, 3);
+    // each render asked for player 0's world (the window client draws it) under the UI
+    assert_eq!(s.ingame_frame.world_render, vec![0]);
+    // the chunk maps of the loaded cell still hold the 13x13 window around the player
+    let cell = s.world_load.cell.as_ref().expect("cell");
+    let held = cell.chunk_map[0].chunks_swap_a.iter().flatten().count();
+    assert_eq!(held, 169);
     let _ = std::fs::remove_dir_all(&cache);
 }

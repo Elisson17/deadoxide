@@ -38,6 +38,14 @@ impl MenuSession {
         }
     }
 
+    /// Thread.sleep(millis) on the session: System.currentTimeMillis() moves on by `millis`, and stays ahead of the
+    /// host's clock by it.
+    pub(super) fn sleep_ms(&mut self, millis: i64) {
+        self.slept_ms += millis.max(0);
+        let c = &self.lm.platform.current_time_millis;
+        c.set(c.get() + millis.max(0));
+    }
+
     fn save_world(&self) -> String {
         let name = self.lm.statics.state.game.borrow().game_save_world.clone();
         if name.is_empty() {
@@ -393,7 +401,10 @@ impl GameLoadingHost for MenuSession {
     fn current_time_millis(&self) -> i64 {
         self.lm.platform.current_time_millis.get()
     }
-    fn sleep(&mut self, _millis: i64) {}
+    /// Thread.sleep: nothing waits here; System.currentTimeMillis() moves on by `millis` (exit's fade to black reads it).
+    fn sleep(&mut self, millis: i64) {
+        self.sleep_ms(millis);
+    }
     fn system_exit(&mut self, _code: i32) {
         self.not_ported("System.exit");
     }
@@ -430,8 +441,16 @@ impl GameLoadingHost for MenuSession {
     fn ui_clear(&mut self) {
         self.not_ported("ui.UIManager.clearArrays");
     }
+    /// zombie.ui.UIManager.init: `showPausedMessage`, the UI list cleared (the loading screen's elements go); the rest
+    /// (debugUI, the SpeedControls, Clock, ObjectTooltip, UIDebugConsole and MoodlesUI it adds when there is a player,
+    /// the fade infos, the picked objects) is NOT PORTED.
     fn ui_init(&mut self) {
-        self.not_ported("ui.UIManager.init");
+        {
+            let mut ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow_mut();
+            ui.show_paused_message = true;
+            ui.ui.clear();
+        }
+        self.not_ported("ui.UIManager.init (debugUI, SpeedControls, Clock, ObjectTooltip, UIDebugConsole, MoodlesUI)");
     }
     fn set_fade_before_ui(&mut self, _player: i32, _fade: bool) {}
     fn fade_out(&mut self, _player: i32, _seconds: f64) {}

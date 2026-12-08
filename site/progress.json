@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 661,
+    "classesTouched": 2846,
     "classes": 3432,
-    "methodsCited": 2707,
+    "methodsCited": 4446,
     "methods": 46318,
-    "methodPercent": 5.84,
+    "methodPercent": 9.6,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
