@@ -10,6 +10,7 @@ pub mod core;
 pub mod entity;
 pub mod erosion;
 pub mod file_guid_table;
+pub mod file_system;
 pub mod game_sounds;
 pub mod game_states;
 pub mod game_time;

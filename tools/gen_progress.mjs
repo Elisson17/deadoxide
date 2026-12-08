@@ -41,14 +41,21 @@ const assertMeasured = (key) => {
 // indicators, because no comparable rerun was available. The other six
 // numbers are *new explicit author estimates*, documented here, not
 // derived from old screenshots or method-name citation counts.
-const formatScore = 13 / 16;
+// The formats area is measured: docs/formats_measure.json, written by `sh tools/measure_formats.sh` (each of the 16
+// format families counts only if all of its oracle cases / real-file tests passed on that run).
+const formats = JSON.parse(read("docs/formats_measure.json"));
+if (formats.families.length !== 16) throw new Error(`formats: expected 16 families, found ${formats.families.length}`);
+const formatsRead = formats.families.filter((f) => f.read);
+const formatScore = formatsRead.length / formats.families.length;
+const hb = formats.lotheaderBytes, tn = formats.tileNames;
 const luaScore = 0.2 * assertMeasured("luaOk") / assertMeasured("luaAll");
 const areas = [
-  { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore,
-    how: "Historical format-family coverage: 13 of 16 enumerated families (incomplete even within each family). This is not an exact source-file compatibility measurement.",
-    facts: [`${historical}: format families recognized 13/16; room header ${historic.headerParsed}/${historic.headerTotal} bytes`,
-      `Historical tile names found: ${historic.tilesUsed - historic.tilesMissing}/${historic.tilesUsed}; Muldraugh map zones: ${historic.zones}`,
-      "Model/animation assets and FMOD banks have standalone parsers and real-asset tests, but their integration is incomplete; this category has not been re-benchmarked"] },
+  { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore, measured: true,
+    how: `Measured ${formats.date} on ${formats.platform} at ${formats.commit} by \`${formats.command}\` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.`,
+    facts: [`Format families read and proven: ${formatsRead.length}/${formats.families.length}` + (formatsRead.length < formats.families.length ? `; not proven: ${formats.families.filter((f) => !f.read).map((f) => f.name).join(", ")}` : ""),
+      `Lot headers (${hb.map}): ${hb.read}/${hb.total} bytes read by the port's LotHeader reader, ${hb.filesReadToEnd}/${hb.files} files to the last byte`,
+      `Tile names of the ${tn.map} lot headers: ${tn.foundByGame}/${tn.distinct} are sprites the original game can place (IsoSpriteManager.namedMap); the other ${tn.missingInGame} are missing in the original too ("Missing tile definition"); the port's answer is ${tn.portIdenticalToGame ? "identical" : "NOT identical"} for all ${tn.distinct}`,
+      `Checks per family: ${formats.families.map((f) => `${f.id} ${f.checks.map((c) => c.check).join("+")}`).join("; ")}`] },
   { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore,
     how: "Historical Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
     facts: [`${historical}: Lua files ${historic.luaOk}/${historic.luaAll} executed without error under partial bindings`,
@@ -82,9 +89,9 @@ const areas = [
 
 for (const area of areas) {
   if (!(area.score >= 0 && area.score <= 1)) throw new Error(`invalid score for ${area.id}`);
-  area.measured = false;
+  area.measured = area.measured === true;
   area.percent = +(area.score * 100).toFixed(1);
-  area.facts.unshift(`Basis: ${source}; ${area.id === "formats" || area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
+  if (area.id !== "formats") area.facts.unshift(`Basis: ${source}; ${area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
 }
 const weight = areas.reduce((s, a) => s + a.weight, 0);
 if (weight !== 100) throw new Error(`area weights must total 100, found ${weight}`);
@@ -111,7 +118,7 @@ const out = {
   methodology: { authorEstimate: true, auditSource: source, auditedCommit: currentSource, auditDomains: 50, auditedPoints: domainPoints, possiblePoints: 200, auditPercent,
     historicalMeasurementsDate: dated, weightsPreservedFromPreviousPanel: true },
   engine, areas,
-  numbers: { ...historic, testsPassed: null, testsPassedHistorical: historic.testsPassed, historicalDate: dated,
+  numbers: { ...historic, formatsMeasured: { date: formats.date, commit: formats.commit, familiesRead: formatsRead.length, families: formats.families.length, lotheaderBytesRead: hb.read, lotheaderBytesTotal: hb.total, tileNamesDistinct: tn.distinct, tileNamesFoundByGame: tn.foundByGame, tileNamesPortIdentical: tn.portIdenticalToGame }, testsPassed: null, testsPassedHistorical: historic.testsPassed, historicalDate: dated,
     currentSelectedEngineTestsPassed: 245, currentSelectedClientTestsPassed: 51,
     currentTestEvidence: "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit" },
 };

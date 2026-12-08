@@ -387,6 +387,8 @@ impl IsoMetaGrid {
     /// `rand_next` is `Rand.Next(int)` (one draw of 4 per room, deciding `lightsActive`). `voronoi_values` are the
     /// `ZombieVoronoi.evaluateCellCutoff` tables multiplied into the intensities; pass none until world generation is
     /// ported. `Err` is the exception the original logs before moving on: whatever was stored before it stays.
+    /// `Ok` is how many bytes of `data` the reads consumed (the file position after the last read; not returned by the
+    /// original, it measures how much of the file the format reader covers); 0 when the folder has no such header.
     pub fn load_cell(
         &mut self,
         priority: usize,
@@ -395,10 +397,10 @@ impl IsoMetaGrid {
         w_y: i32,
         rand_next: &mut dyn FnMut(i32) -> i32,
         voronoi_values: &[Vec<f64>],
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let name = format!("{w_x}_{w_y}.lotheader");
         let Some(mut info) = self.map_files[priority].info_headers.remove(&name) else {
-            return Ok(());
+            return Ok(0);
         };
         let cell_idx = self
             .cell_index(w_x, w_y)
@@ -431,7 +433,7 @@ impl IsoMetaGrid {
         w_y: i32,
         rand_next: &mut dyn FnMut(i32) -> i32,
         voronoi_values: &[Vec<f64>],
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let mut input = RandomAccess::new(data);
         if input.read_bytes(4) != LOTHEADER_MAGIC {
             input.seek(0);
@@ -584,7 +586,7 @@ impl IsoMetaGrid {
                 }
             }
         }
-        Ok(())
+        Ok(input.p)
     }
 
     /// zombie.iso.LotHeader.getZombieIntensityForChunk for the header of folder `priority` at this cell: the value from

@@ -67,7 +67,9 @@ public class ModsProbe {
         if (s == null) return "null";
         s = s.replace(cache, "$S");
         if (!cacheCanon.equals(cache)) s = s.replace(cacheCanon, "$S");
-        return esc(s.replace(base, "$G"));
+        // '/' for File.separatorChar ('\' on Windows; nothing changes on Linux): the port writes '/' in path strings on
+        // every OS, a Windows difference in path TEXT recorded in docs/COMPATIBILITY.md
+        return esc(s.replace(base, "$G").replace(java.io.File.separatorChar, '/'));
     }
 
     static String list(Collection<String> l) {

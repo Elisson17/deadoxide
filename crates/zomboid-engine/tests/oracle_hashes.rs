@@ -207,6 +207,48 @@ fn lotheaders_match_original() {
 }
 
 #[test]
+fn tilenames_match_original() {
+    check("tilenames", &["Muldraugh, KY"]);
+}
+
+#[test]
+fn texturepacks_match_original() {
+    // the second argument is the probe's scratch cache dir, unused by pz-dump
+    check(
+        "texturepacks",
+        &[
+            "-",
+            "UI,UI2,IconsMoveables,RadioIcons,ApComUI,Mechanics,WeatherFx",
+            "media/ui",
+        ],
+    );
+}
+
+/// Not an oracle case: the port's LotHeader reader consumes every byte of every Muldraugh lot header (the original's
+/// decoded values for the same files are the `lotheaders` case).
+#[test]
+fn lotheaders_read_to_the_last_byte() {
+    let Some(root) = game_root() else {
+        eprintln!("SKIPPED lotbytes: no game install next to the workspace");
+        return;
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_pz-dump"))
+        .arg("lotbytes")
+        .arg(&root)
+        .arg("Muldraugh, KY")
+        .output()
+        .expect("run pz-dump");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("short "), "{text}");
+    assert!(text.contains("files read to the end"), "{text}");
+}
+
+#[test]
 fn lotpack_matches_original() {
     check("lotpack", &["Muldraugh, KY", "30", "43", "34", "47"]);
 }
