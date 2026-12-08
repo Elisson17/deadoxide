@@ -136,27 +136,41 @@ impl UiAssets {
             }
         }
 
-        // 4. Left-rail sidebar icons (Health heart, Inventory box)
+        // 4. Full authentic ISEquippedItem left-rail sidebar icons (media/ui/Sidebar/48/)
         let sidebar_dir = ui_dir.join("Sidebar").join("48");
+        for (key, file) in [
+            ("rail_hand_main", "HandMain_Off_48.png"),
+            ("rail_hand_sec", "HandSecondary_Off_48.png"),
+            ("rail_heart_off", "Heart_Off_48.png"),
+            ("rail_heart_on", "Heart_On_48.png"),
+            ("rail_inv_off", "Inventory_Off_48.png"),
+            ("rail_inv_on", "Inventory_On_48.png"),
+            ("rail_craft_off", "Carpentry_Off_48.png"),
+            ("rail_craft_on", "Carpentry_On_48.png"),
+            ("rail_build_off", "Build_Off_48.png"),
+            ("rail_build_on", "Build_On_48.png"),
+            ("rail_furn_off", "Furniture_Off_48.png"),
+            ("rail_furn_on", "Furniture_On_48.png"),
+            ("rail_search_off", "Search_Off_48.png"),
+            ("rail_search_on", "Search_On_48.png"),
+            ("rail_map_off", "Map_Off_48.png"),
+            ("rail_map_on", "Map_On_48.png"),
+        ] {
+            try_push_png(&mut pending, key, &sidebar_dir.join(file));
+        }
+
+        // 4b. Authentic MainScreen / Pause menu textures: Title.png, TIS logo, and PZ_Logo_New from UI*.pack
+        try_push_png(&mut pending, "title_bg", &ui_dir.join("Title.png"));
         try_push_png(
             &mut pending,
-            "rail_heart_off",
-            &sidebar_dir.join("Heart_Off_48.png"),
+            "tis_logo",
+            &ui_dir.join("Logos").join("TheIndieStoneLogo_Lineart_White.png"),
         );
-        try_push_png(
+        try_push_pack_sprite(
             &mut pending,
-            "rail_heart_on",
-            &sidebar_dir.join("Heart_On_48.png"),
-        );
-        try_push_png(
-            &mut pending,
-            "rail_inv_off",
-            &sidebar_dir.join("Inventory_Off_48.png"),
-        );
-        try_push_png(
-            &mut pending,
-            "rail_inv_on",
-            &sidebar_dir.join("Inventory_On_48.png"),
+            "pz_logo",
+            &game_root.join("media").join("texturepacks"),
+            &["PZ_Logo_New", "PZ_Logo"],
         );
 
         // 5. BMFont (optional, graceful fallback to embedded 5x7 if absent)
@@ -171,7 +185,7 @@ impl UiAssets {
         }
 
         // Shelf-pack all sprites + optional BMFont page into a single power-of-two RGBA8 atlas.
-        let mut atlas_w = 1024u32;
+        let mut atlas_w = 2048u32;
         if let Some((bw, _)) = bmfont_page {
             atlas_w = atlas_w.max((bw + 2).next_power_of_two());
         }
@@ -341,6 +355,70 @@ fn try_push_png(pending: &mut Vec<PendingImage>, key: &str, path: &Path) -> bool
         }
         _ => false,
     }
+}
+
+fn try_push_pack_sprite(
+    pending: &mut Vec<PendingImage>,
+    key: &str,
+    pack_dir: &Path,
+    candidates: &[&str],
+) -> bool {
+    for pack_name in ["UI.pack", "UI2.pack"] {
+        let pack_path = pack_dir.join(pack_name);
+        let Ok(bytes) = std::fs::read(&pack_path) else { continue };
+        let Ok(pages) = zomboid_content::pack::parse_pack(&bytes) else { continue };
+        for want in candidates {
+            for page in &pages {
+                let Some(entry) = page.entries.iter().find(|e| {
+                    e.name.eq_ignore_ascii_case(want)
+                        || e.name
+                            .rsplit('/')
+                            .next()
+                            .is_some_and(|base| base.trim_end_matches(".png").eq_ignore_ascii_case(want))
+                }) else {
+                    continue;
+                };
+                let png_slice = &bytes[page.png.clone()];
+                let mut dec = png::Decoder::new(std::io::Cursor::new(png_slice));
+                dec.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+                let Ok(mut reader) = dec.read_info() else { continue };
+                let mut buf = vec![0u8; reader.output_buffer_size()];
+                let Ok(info) = reader.next_frame(&mut buf) else { continue };
+                let (pw, ph) = (info.width as usize, info.height as usize);
+                let bpp = match info.color_type {
+                    png::ColorType::Rgba => 4,
+                    png::ColorType::Rgb => 3,
+                    _ => continue,
+                };
+                let sx = entry.x.max(0) as usize;
+                let sy = entry.y.max(0) as usize;
+                let sw = (entry.w.max(0) as usize).min(pw.saturating_sub(sx));
+                let sh = (entry.h.max(0) as usize).min(ph.saturating_sub(sy));
+                if sw == 0 || sh == 0 {
+                    continue;
+                }
+                let mut rgba = vec![0u8; sw * sh * 4];
+                for y in 0..sh {
+                    for x in 0..sw {
+                        let si = ((sy + y) * pw + (sx + x)) * bpp;
+                        let di = (y * sw + x) * 4;
+                        rgba[di] = buf[si];
+                        rgba[di + 1] = buf[si + 1];
+                        rgba[di + 2] = buf[si + 2];
+                        rgba[di + 3] = if bpp == 4 { buf[si + 3] } else { 255 };
+                    }
+                }
+                pending.push(PendingImage {
+                    key: key.to_string(),
+                    width: sw as u32,
+                    height: sh as u32,
+                    rgba,
+                });
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn blit_rgba(dst: &mut [u8], dst_w: u32, ox: u32, oy: u32, src: &[u8], src_w: u32, src_h: u32) {

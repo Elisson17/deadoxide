@@ -21,6 +21,7 @@ pub struct HudOptions {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_title_screen: bool,
     pub show_minimap: bool,
     pub audio_trace: bool,
 }
@@ -68,6 +69,7 @@ impl LiveHud {
             show_inventory: opts.show_inventory,
             show_health: opts.show_health,
             show_main_menu: opts.show_main_menu,
+            show_title_screen: opts.show_title_screen,
             show_minimap: opts.show_minimap,
             minimap: MinimapData::default(),
         };

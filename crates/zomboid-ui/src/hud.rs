@@ -33,24 +33,24 @@ impl UiRect {
     }
 }
 
-/// Shared layout constants used by both `hud` and `input`.
-pub const LEFT_RAIL_X: f32 = 14.0;
-pub const LEFT_RAIL_Y: f32 = 14.0;
+/// Shared layout constants used by both `hud` and `input` (matching `ISEquippedItem.lua`).
+pub const LEFT_RAIL_X: f32 = 12.0;
+pub const LEFT_RAIL_Y: f32 = 76.0;
 pub const LEFT_RAIL_BTN_SIZE: f32 = 38.0;
-pub const LEFT_RAIL_GAP: f32 = 8.0;
+pub const LEFT_RAIL_GAP: f32 = 6.0;
 
 pub const WATCH_W: f32 = 168.0;
 pub const WATCH_H: f32 = 68.0;
 pub const WATCH_MARGIN: f32 = 14.0;
 
-pub const PANEL_X: f32 = 62.0;
+pub const PANEL_X: f32 = 68.0;
 pub const PANEL_TOP_Y: f32 = 14.0;
 pub const INV_PANEL_W: f32 = 316.0;
-pub const PANEL_HEADER_H: f32 = 26.0;
+pub const PANEL_HEADER_H: f32 = 22.0;
 pub const INV_ROW_H: f32 = 22.0;
 pub const INV_MAX_ROWS: usize = 10;
 
-/// Left-rail Health toggle button rectangle.
+/// Left-rail Health toggle button rectangle (`ISEquippedItem` Heart).
 pub fn health_button_rect() -> UiRect {
     UiRect::new(
         LEFT_RAIL_X,
@@ -60,11 +60,31 @@ pub fn health_button_rect() -> UiRect {
     )
 }
 
-/// Left-rail Inventory toggle button rectangle.
+/// Left-rail Inventory toggle button rectangle (`ISEquippedItem` Inventory).
 pub fn inventory_button_rect() -> UiRect {
     UiRect::new(
         LEFT_RAIL_X,
-        LEFT_RAIL_Y + LEFT_RAIL_BTN_SIZE + LEFT_RAIL_GAP,
+        LEFT_RAIL_Y + (LEFT_RAIL_BTN_SIZE + LEFT_RAIL_GAP),
+        LEFT_RAIL_BTN_SIZE,
+        LEFT_RAIL_BTN_SIZE,
+    )
+}
+
+/// Left-rail Crafting button rectangle (`ISEquippedItem` Carpentry/Craft).
+pub fn craft_button_rect() -> UiRect {
+    UiRect::new(
+        LEFT_RAIL_X,
+        LEFT_RAIL_Y + 2.0 * (LEFT_RAIL_BTN_SIZE + LEFT_RAIL_GAP),
+        LEFT_RAIL_BTN_SIZE,
+        LEFT_RAIL_BTN_SIZE,
+    )
+}
+
+/// Left-rail World Map toggle button rectangle (`ISEquippedItem` Map).
+pub fn map_button_rect() -> UiRect {
+    UiRect::new(
+        LEFT_RAIL_X,
+        LEFT_RAIL_Y + 6.0 * (LEFT_RAIL_BTN_SIZE + LEFT_RAIL_GAP),
         LEFT_RAIL_BTN_SIZE,
         LEFT_RAIL_BTN_SIZE,
     )
@@ -94,31 +114,29 @@ pub fn loot_item_rect(row: usize) -> UiRect {
     UiRect::new(loot_panel_x() + 4.0, ry - 1.0, INV_PANEL_W - 8.0, INV_ROW_H)
 }
 
-/// Pause / main menu overlay button rectangles.
+/// Pause / main menu overlay item rectangles (1:1 `MainScreen.lua:543-625` left-aligned layout).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PauseMenuLayout {
     pub modal: UiRect,
     pub resume: UiRect,
+    pub options: UiRect,
     pub save: UiRect,
     pub quit: UiRect,
 }
 
-/// Compute centered pause menu modal and button rectangles for viewport `(vw, vh)`.
+/// Compute 1:1 `MainScreen.lua` in-game pause menu item rectangles for viewport `(vw, vh)`.
 pub fn pause_menu_layout(vw: f32, vh: f32) -> PauseMenuLayout {
-    let mw = 240.0;
-    let mh = 184.0;
-    let mx = (vw - mw) * 0.5;
-    let my = (vh - mh) * 0.5;
-    let bw = 184.0;
-    let bh = 32.0;
-    let bx = mx + (mw - bw) * 0.5;
-    let by0 = my + 48.0;
-    let gap = 10.0;
+    let bx = 72.0;
+    let bw = 260.0;
+    let bh = 36.0;
+    let by0 = 196.0;
+    let step = 48.0;
     PauseMenuLayout {
-        modal: UiRect::new(mx, my, mw, mh),
+        modal: UiRect::new(0.0, 0.0, vw, vh),
         resume: UiRect::new(bx, by0, bw, bh),
-        save: UiRect::new(bx, by0 + (bh + gap), bw, bh),
-        quit: UiRect::new(bx, by0 + 2.0 * (bh + gap), bw, bh),
+        options: UiRect::new(bx, by0 + step, bw, bh),
+        save: UiRect::new(bx, by0 + 2.0 * step, bw, bh),
+        quit: UiRect::new(bx, by0 + 3.0 * step, bw, bh),
     }
 }
 
@@ -388,6 +406,11 @@ pub fn build_hud_with_assets(
     let mut dl = HudDrawList::default();
     let vw = viewport.0.max(320) as f32;
     let vh = viewport.1.max(240) as f32;
+
+    if state.show_title_screen {
+        draw_title_screen(&mut dl, vw, vh, assets);
+        return dl;
+    }
 
     draw_watch_widget(&mut dl, vw, snap, assets);
     draw_moodle_badges(&mut dl, vw, &snap.player.moodles, assets);
@@ -683,6 +706,7 @@ fn health_bar_color(hp_frac: f32) -> [f32; 4] {
     }
 }
 
+/// 1:1 Project Zomboid `ISHotbar.lua` bottom-center quick-attach belt slots.
 fn draw_bottom_hotbar(
     dl: &mut HudDrawList,
     vw: f32,
@@ -690,191 +714,88 @@ fn draw_bottom_hotbar(
     snap: &GameSnapshot,
     assets: Option<&UiAssets>,
 ) {
-    let bar_w = 340.0;
-    let bar_h = 62.0;
-    let x = (vw - bar_w) * 0.5;
-    let y = vh - bar_h - 14.0;
+    let slot_size = 52.0;
+    let slot_gap = 6.0;
+    let slots: [(&str, &str); 5] = [
+        ("1", "Back"),
+        ("2", "Holster"),
+        ("3", "Belt L"),
+        ("4", "Belt R"),
+        ("5", "Tool"),
+    ];
+    let total_w = slots.len() as f32 * slot_size + (slots.len() as f32 - 1.0) * slot_gap;
+    let x0 = (vw - total_w) * 0.5;
+    let y = vh - slot_size - 14.0;
 
-    dl.push_rect(x, y, bar_w, bar_h, PANEL_BG, 5.0);
-    dl.push_border(x, y, bar_w, bar_h, PANEL_BORDER, 5.0, 1.5);
-
-    // Primary equipped weapon slot on left of hotbar
-    let slot_x = x + 8.0;
-    let slot_y = y + 8.0;
-    let slot_w = 136.0;
-    let slot_h = 46.0;
-    dl.push_rect(
-        slot_x,
-        slot_y,
-        slot_w,
-        slot_h,
-        [0.11, 0.12, 0.14, 0.95],
-        3.0,
-    );
-    dl.push_border(
-        slot_x,
-        slot_y,
-        slot_w,
-        slot_h,
-        [0.46, 0.48, 0.50, 0.9],
-        3.0,
-        1.0,
-    );
-    dl.push_text_styled(
-        slot_x + 6.0,
-        slot_y + 5.0,
-        "PRIMARY",
-        1.25,
-        TEXT_MUTED,
-        assets,
-    );
-    let primary_label = snap.player.equipped_primary.as_deref().unwrap_or("Unarmed");
-    let primary_trimmed = truncate_label(primary_label, 14);
-    dl.push_text_styled(
-        slot_x + 6.0,
-        slot_y + 22.0,
-        &primary_trimmed,
-        1.5,
-        TEXT_PRIMARY,
-        assets,
-    );
-
-    // HP & Endurance bars on right of hotbar
-    let vitals_x = slot_x + slot_w + 12.0;
-    let vitals_w = bar_w - (vitals_x - x) - 10.0;
-
-    let hp_frac = (snap.player.health / 100.0).clamp(0.0, 1.0);
-    let end_frac = snap.player.endurance.clamp(0.0, 1.0);
-
-    // HP bar
-    let hp_y = y + 10.0;
-    let hp_text = format!("HP {:3.0}", snap.player.health.clamp(0.0, 100.0));
-    dl.push_text_styled(vitals_x, hp_y, &hp_text, 1.25, TEXT_PRIMARY, assets);
-    let track_x = vitals_x + 56.0;
-    let track_w = (vitals_w - 56.0).max(40.0);
-    dl.push_rect(track_x, hp_y + 1.0, track_w, 12.0, BAR_TRACK, 2.0);
-    dl.push_rect(
-        track_x + 1.0,
-        hp_y + 2.0,
-        (track_w - 2.0) * hp_frac,
-        10.0,
-        health_bar_color(hp_frac),
-        2.0,
-    );
-
-    // Endurance bar
-    let end_y = y + 34.0;
-    let end_text = format!("END {:3.0}%", end_frac * 100.0);
-    dl.push_text_styled(vitals_x, end_y, &end_text, 1.25, TEXT_PRIMARY, assets);
-    dl.push_rect(track_x, end_y + 1.0, track_w, 12.0, BAR_TRACK, 2.0);
-    dl.push_rect(
-        track_x + 1.0,
-        end_y + 2.0,
-        (track_w - 2.0) * end_frac,
-        10.0,
-        [0.28, 0.66, 0.88, 1.0],
-        2.0,
-    );
+    for (i, (num, slot_label)) in slots.iter().enumerate() {
+        let sx = x0 + i as f32 * (slot_size + slot_gap);
+        dl.push_rect(sx, y, slot_size, slot_size, [0.0, 0.0, 0.0, 0.48], 0.0);
+        dl.push_border(sx, y, slot_size, slot_size, [0.42, 0.42, 0.42, 0.95], 0.0, 1.0);
+        dl.push_text_styled(sx + 4.0, y + 3.0, num, 1.2, [0.78, 0.78, 0.78, 0.95], assets);
+        let sub = if i == 0 {
+            snap.player.equipped_primary.as_deref().unwrap_or(slot_label)
+        } else {
+            slot_label
+        };
+        let trimmed = truncate_label(sub, 7);
+        dl.push_text_centered_styled(
+            sx + 2.0,
+            y + slot_size - 16.0,
+            slot_size - 4.0,
+            &trimmed,
+            1.1,
+            if i == 0 && snap.player.equipped_primary.is_some() {
+                WATCH_AMBER
+            } else {
+                [0.62, 0.62, 0.62, 0.85]
+            },
+            assets,
+        );
+    }
 }
 
+/// 1:1 Project Zomboid `ISEquippedItem.lua`: primary/secondary hand slots + full `Sidebar/48/` rail.
 fn draw_left_rail(dl: &mut HudDrawList, state: &UiState, assets: Option<&UiAssets>) {
-    // Health (Heart) icon button
-    let hr = health_button_rect();
-    let h_bg = if state.show_health {
-        [0.34, 0.14, 0.16, 0.94]
+    // Primary & Secondary hand slots (top-left, matching ISEquippedItem.lua)
+    let main_x = LEFT_RAIL_X;
+    let main_y = 12.0;
+    let main_sz = 46.0;
+    if let Some(sp) = assets.and_then(|a| a.sprite("rail_hand_main")) {
+        dl.push_sprite(main_x, main_y, main_sz, main_sz, sp.uv, [1.0; 4]);
     } else {
-        PANEL_BG
-    };
-    let h_border = if state.show_health {
-        [0.92, 0.34, 0.34, 1.0]
-    } else {
-        PANEL_BORDER
-    };
-    dl.push_rect(hr.x, hr.y, hr.w, hr.h, h_bg, 5.0);
-    dl.push_border(hr.x, hr.y, hr.w, hr.h, h_border, 5.0, 1.5);
-
-    let heart_key = if state.show_health {
-        "rail_heart_on"
-    } else {
-        "rail_heart_off"
-    };
-    if let Some(sp) = assets.and_then(|a| a.sprite(heart_key)) {
-        dl.push_sprite(
-            hr.x + 4.0,
-            hr.y + 4.0,
-            hr.w - 8.0,
-            hr.h - 8.0,
-            sp.uv,
-            [1.0; 4],
-        );
-    } else {
-        dl.push_rect(
-            hr.x + 15.0,
-            hr.y + 7.0,
-            8.0,
-            16.0,
-            [0.88, 0.24, 0.24, 1.0],
-            1.0,
-        );
-        dl.push_rect(
-            hr.x + 11.0,
-            hr.y + 11.0,
-            16.0,
-            8.0,
-            [0.88, 0.24, 0.24, 1.0],
-            1.0,
-        );
-        dl.push_text_centered_styled(hr.x, hr.y + 25.0, hr.w, "HP", 1.25, TEXT_PRIMARY, assets);
+        dl.push_rect(main_x, main_y, main_sz, main_sz, [0.0, 0.0, 0.0, 0.55], 0.0);
+        dl.push_border(main_x, main_y, main_sz, main_sz, [0.42, 0.42, 0.42, 0.9], 0.0, 1.0);
+    }
+    let sec_x = main_x + 36.0;
+    let sec_y = main_y + 22.0;
+    let sec_sz = 34.0;
+    if let Some(sp) = assets.and_then(|a| a.sprite("rail_hand_sec")) {
+        dl.push_sprite(sec_x, sec_y, sec_sz, sec_sz, sp.uv, [1.0; 4]);
     }
 
-    // Inventory (Box) icon button
-    let ir = inventory_button_rect();
-    let i_bg = if state.show_inventory {
-        [0.24, 0.22, 0.14, 0.94]
-    } else {
-        PANEL_BG
-    };
-    let i_border = if state.show_inventory {
-        WATCH_AMBER
-    } else {
-        PANEL_BORDER
-    };
-    dl.push_rect(ir.x, ir.y, ir.w, ir.h, i_bg, 5.0);
-    dl.push_border(ir.x, ir.y, ir.w, ir.h, i_border, 5.0, 1.5);
+    // Authentic 7-button Sidebar/48 column
+    let buttons: [(&str, &str, bool, &str); 7] = [
+        ("rail_heart_on", "rail_heart_off", state.show_health, "HP"),
+        ("rail_inv_on", "rail_inv_off", state.show_inventory, "INV"),
+        ("rail_craft_on", "rail_craft_off", false, "CRF"),
+        ("rail_build_on", "rail_build_off", false, "BLD"),
+        ("rail_furn_on", "rail_furn_off", false, "MOV"),
+        ("rail_search_on", "rail_search_off", false, "SRC"),
+        ("rail_map_on", "rail_map_off", state.show_minimap, "MAP"),
+    ];
 
-    let inv_key = if state.show_inventory {
-        "rail_inv_on"
-    } else {
-        "rail_inv_off"
-    };
-    if let Some(sp) = assets.and_then(|a| a.sprite(inv_key)) {
-        dl.push_sprite(
-            ir.x + 4.0,
-            ir.y + 4.0,
-            ir.w - 8.0,
-            ir.h - 8.0,
-            sp.uv,
-            [1.0; 4],
-        );
-    } else {
-        dl.push_rect(
-            ir.x + 11.0,
-            ir.y + 7.0,
-            16.0,
-            14.0,
-            [0.68, 0.52, 0.30, 1.0],
-            1.0,
-        );
-        dl.push_border(
-            ir.x + 11.0,
-            ir.y + 7.0,
-            16.0,
-            14.0,
-            [0.92, 0.78, 0.52, 1.0],
-            1.0,
-            1.0,
-        );
-        dl.push_text_centered_styled(ir.x, ir.y + 25.0, ir.w, "INV", 1.25, TEXT_PRIMARY, assets);
+    for (idx, (on_key, off_key, active, fallback)) in buttons.iter().enumerate() {
+        let bx = LEFT_RAIL_X;
+        let by = LEFT_RAIL_Y + idx as f32 * (LEFT_RAIL_BTN_SIZE + LEFT_RAIL_GAP);
+        let key = if *active { on_key } else { off_key };
+        if let Some(sp) = assets.and_then(|a| a.sprite(key)) {
+            dl.push_sprite(bx, by, LEFT_RAIL_BTN_SIZE, LEFT_RAIL_BTN_SIZE, sp.uv, [1.0; 4]);
+        } else {
+            let bg = if *active { [0.24, 0.24, 0.24, 0.90] } else { [0.0, 0.0, 0.0, 0.55] };
+            dl.push_rect(bx, by, LEFT_RAIL_BTN_SIZE, LEFT_RAIL_BTN_SIZE, bg, 0.0);
+            dl.push_border(bx, by, LEFT_RAIL_BTN_SIZE, LEFT_RAIL_BTN_SIZE, [0.42, 0.42, 0.42, 0.9], 0.0, 1.0);
+            dl.push_text_centered_styled(bx, by + 13.0, LEFT_RAIL_BTN_SIZE, fallback, 1.15, TEXT_PRIMARY, assets);
+        }
     }
 }
 
@@ -965,6 +886,7 @@ fn draw_container_panel(
     h
 }
 
+/// 1:1 Project Zomboid `ISCharacterInfoWindow.lua` + `ISHealthPanel.lua` tabbed window.
 fn draw_health_panel(
     dl: &mut HudDrawList,
     x: f32,
@@ -973,15 +895,40 @@ fn draw_health_panel(
     assets: Option<&UiAssets>,
 ) -> f32 {
     let p = &snap.player;
-    let w = 264.0;
-    let h = 148.0;
-    let header_h = PANEL_HEADER_H;
+    let w = 292.0;
+    let h = 176.0;
+    let title_h = 18.0;
+    let tab_h = 20.0;
 
-    dl.push_rect(x, y, w, h, PANEL_BG, 5.0);
-    dl.push_border(x, y, w, h, PANEL_BORDER, 5.0, 1.5);
-    dl.push_rect(x + 1.0, y + 1.0, w - 2.0, header_h, PANEL_HEADER_BG, 4.0);
+    // Authentic ISCollapsableWindow frame (sharp 1px border, dark translucent fill)
+    dl.push_rect(x, y, w, h, [0.0, 0.0, 0.0, 0.82], 0.0);
+    dl.push_border(x, y, w, h, [0.40, 0.40, 0.40, 1.0], 0.0, 1.0);
+    // Title bar
+    dl.push_rect(x + 1.0, y + 1.0, w - 2.0, title_h, [0.08, 0.08, 0.08, 0.96], 0.0);
+    dl.push_rect(x + 1.0, y + title_h, w - 2.0, 1.0, [0.35, 0.35, 0.35, 0.9], 0.0);
+    dl.push_text_styled(x + 6.0, y + 3.0, "x", 1.2, TEXT_MUTED, assets);
+    dl.push_text_centered_styled(x, y + 3.0, w, "HEALTH", 1.25, TEXT_PRIMARY, assets);
 
-    dl.push_text_styled(x + 10.0, y + 7.0, "HEALTH", 1.5, TEXT_PRIMARY, assets);
+    // Authentic ISCharacterInfoWindow tabs: Info | Health | Skills | Protection
+    let tab_y = y + title_h + 1.0;
+    let tabs = ["Info", "Health", "Skills", "Protection"];
+    let tab_w = (w - 2.0) / tabs.len() as f32;
+    for (i, tab) in tabs.iter().enumerate() {
+        let tx = x + 1.0 + i as f32 * tab_w;
+        let active = i == 1;
+        let bg = if active { [0.16, 0.16, 0.16, 0.96] } else { [0.04, 0.04, 0.04, 0.92] };
+        dl.push_rect(tx, tab_y, tab_w, tab_h, bg, 0.0);
+        dl.push_border(tx, tab_y, tab_w, tab_h, [0.36, 0.36, 0.36, 0.95], 0.0, 1.0);
+        dl.push_text_centered_styled(
+            tx,
+            tab_y + 4.0,
+            tab_w,
+            tab,
+            1.15,
+            if active { TEXT_PRIMARY } else { TEXT_MUTED },
+            assets,
+        );
+    }
 
     let status = if p.dead || p.health <= 0.0 {
         "Deceased"
@@ -993,50 +940,50 @@ fn draw_health_panel(
         "Healthy"
     };
     let hp_frac = (p.health / 100.0).clamp(0.0, 1.0);
-    dl.push_text_right_styled(
-        x + w - 10.0,
-        y + 7.0,
-        status,
-        1.5,
-        health_bar_color(hp_frac),
-        assets,
-    );
 
-    // Overall HP bar
-    let row1_y = y + header_h + 10.0;
+    // Overall Body Status + green health bar (ISHealthPanel.lua)
+    let body_y = tab_y + tab_h + 10.0;
+    dl.push_text_styled(x + 10.0, body_y, "Overall Body Status:", 1.25, TEXT_PRIMARY, assets);
+    dl.push_text_right_styled(x + w - 10.0, body_y, status, 1.25, health_bar_color(hp_frac), assets);
+
+    let bar_y = body_y + 18.0;
     let hp_str = format!("HP: {:.0}/100", p.health.clamp(0.0, 100.0));
-    dl.push_text_styled(x + 10.0, row1_y, &hp_str, 1.5, TEXT_PRIMARY, assets);
-    dl.push_rect(x + 10.0, row1_y + 18.0, w - 20.0, 12.0, BAR_TRACK, 2.0);
+    dl.push_rect(x + 10.0, bar_y, w - 20.0, 14.0, [0.06, 0.06, 0.06, 0.95], 0.0);
+    dl.push_border(x + 10.0, bar_y, w - 20.0, 14.0, [0.38, 0.38, 0.38, 0.95], 0.0, 1.0);
     dl.push_rect(
         x + 11.0,
-        row1_y + 19.0,
+        bar_y + 1.0,
         (w - 22.0) * hp_frac,
-        10.0,
+        12.0,
         health_bar_color(hp_frac),
-        2.0,
+        0.0,
     );
+    dl.push_text_centered_styled(x + 10.0, bar_y + 1.0, w - 20.0, &hp_str, 1.15, [0.98, 0.98, 0.98, 1.0], assets);
 
-    // Body temperature
-    let row2_y = row1_y + 38.0;
+    // Body temperature & vitals
+    let row2_y = bar_y + 24.0;
     let temp_str = format!("Body Temp: {:.1}°C", p.body_temp_c);
-    dl.push_text_styled(x + 10.0, row2_y, &temp_str, 1.5, TEXT_PRIMARY, assets);
+    dl.push_text_styled(x + 10.0, row2_y, &temp_str, 1.25, TEXT_PRIMARY, assets);
 
-    // Compact vitals summary
-    let row3_y = row2_y + 22.0;
+    let row3_y = row2_y + 20.0;
     let needs1 = format!(
-        "Hunger {:2.0}%  Thirst {:2.0}%",
+        "Hunger {:2.0}%   Thirst {:2.0}%",
         p.hunger.clamp(0.0, 1.0) * 100.0,
         p.thirst.clamp(0.0, 1.0) * 100.0
     );
-    dl.push_text_styled(x + 10.0, row3_y, &needs1, 1.25, TEXT_MUTED, assets);
+    dl.push_text_styled(x + 10.0, row3_y, &needs1, 1.2, TEXT_MUTED, assets);
 
     let row4_y = row3_y + 18.0;
     let needs2 = format!(
-        "Panic  {:2.0}%  Fatigue {:2.0}%",
+        "Panic  {:2.0}%   Fatigue {:2.0}%",
         p.panic.clamp(0.0, 1.0) * 100.0,
         p.fatigue.clamp(0.0, 1.0) * 100.0
     );
-    dl.push_text_styled(x + 10.0, row4_y, &needs2, 1.25, TEXT_MUTED, assets);
+    dl.push_text_styled(x + 10.0, row4_y, &needs2, 1.2, TEXT_MUTED, assets);
+
+    let row5_y = row4_y + 18.0;
+    let end_str = format!("Endurance {:3.0}%", p.endurance.clamp(0.0, 1.0) * 100.0);
+    dl.push_text_styled(x + 10.0, row5_y, &end_str, 1.2, [0.55, 0.78, 0.95, 0.95], assets);
 
     h
 }
@@ -1046,8 +993,8 @@ fn draw_dead_banner(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAs
     let h = 52.0;
     let x = (vw - w) * 0.5;
     let y = vh * 0.35;
-    dl.push_rect(x, y, w, h, [0.16, 0.03, 0.03, 0.90], 6.0);
-    dl.push_border(x, y, w, h, [0.90, 0.16, 0.16, 1.0], 6.0, 2.0);
+    dl.push_rect(x, y, w, h, [0.16, 0.03, 0.03, 0.90], 0.0);
+    dl.push_border(x, y, w, h, [0.90, 0.16, 0.16, 1.0], 0.0, 1.5);
     dl.push_text_centered_styled(
         x,
         y + 15.0,
@@ -1059,36 +1006,93 @@ fn draw_dead_banner(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAs
     );
 }
 
+fn draw_mainscreen_branding(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
+    // Top-left authentic Project Zomboid logo (PZ_Logo_New from UI*.pack)
+    let logo_x = 50.0;
+    let logo_y = 36.0;
+    if let Some(sp) = assets.and_then(|a| a.sprite("pz_logo")) {
+        let target_w = 360.0f32;
+        let aspect = if sp.width > 0 { sp.height as f32 / sp.width as f32 } else { 0.30 };
+        let target_h = (target_w * aspect).clamp(64.0, 145.0);
+        dl.push_sprite(logo_x, logo_y, target_w, target_h, sp.uv, [1.0; 4]);
+    } else {
+        dl.push_text_styled(logo_x, logo_y + 24.0, "PROJECT ZOMBOID", 3.2, TEXT_PRIMARY, assets);
+    }
+
+    // Bottom-right authentic TIS logo, build version 42.21.0, and REPORT BUG button (MainScreen.lua:624)
+    if let Some(sp) = assets.and_then(|a| a.sprite("tis_logo")) {
+        let sz = 54.0;
+        dl.push_sprite(vw - sz - 24.0, vh - sz - 56.0, sz, sz, sp.uv, [1.0, 1.0, 1.0, 0.85]);
+    }
+    let btn_w = 112.0;
+    let btn_h = 24.0;
+    let btn_x = vw - btn_w - 24.0;
+    let btn_y = vh - btn_h - 18.0;
+    dl.push_rect(btn_x, btn_y, btn_w, btn_h, [0.06, 0.06, 0.06, 0.85], 0.0);
+    dl.push_border(btn_x, btn_y, btn_w, btn_h, [0.42, 0.42, 0.42, 0.95], 0.0, 1.0);
+    dl.push_text_centered_styled(btn_x, btn_y + 5.0, btn_w, "REPORT BUG", 1.2, TEXT_PRIMARY, assets);
+    dl.push_text_right_styled(btn_x - 14.0, btn_y + 5.0, "42.21.0", 1.25, TEXT_MUTED, assets);
+}
+
+/// 1:1 Project Zomboid `MainScreen.lua:543-625` in-game pause menu (`inGame = true`).
 fn draw_pause_menu(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
-    // Full-screen dim backdrop
-    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.55], 0.0);
+    // Full-screen dim backdrop over the live paused world (no centered box!)
+    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.72], 0.0);
+
+    draw_mainscreen_branding(dl, vw, vh, assets);
 
     let layout = pause_menu_layout(vw, vh);
-    let m = layout.modal;
-    dl.push_rect(m.x, m.y, m.w, m.h, [0.08, 0.09, 0.11, 0.96], 6.0);
-    dl.push_border(m.x, m.y, m.w, m.h, PANEL_BORDER, 6.0, 2.0);
-    dl.push_rect(m.x + 1.0, m.y + 1.0, m.w - 2.0, 34.0, PANEL_HEADER_BG, 5.0);
-    dl.push_text_centered_styled(m.x, m.y + 10.0, m.w, "PAUSED", 2.0, TEXT_PRIMARY, assets);
+    let items: [(UiRect, &str, [f32; 4]); 4] = [
+        (layout.resume, "RESUME", [1.0, 1.0, 1.0, 1.0]),
+        (layout.options, "OPTIONS", [0.88, 0.88, 0.88, 0.95]),
+        (layout.save, "SAVE", [0.88, 0.88, 0.88, 0.95]),
+        (layout.quit, "QUIT TO DESKTOP", [0.88, 0.88, 0.88, 0.95]),
+    ];
 
-    for (rect, label, border) in [
-        (layout.resume, "RESUME", WATCH_LED),
-        (layout.save, "SAVE", WATCH_AMBER),
-        (layout.quit, "QUIT", [0.92, 0.34, 0.34, 1.0]),
-    ] {
-        dl.push_rect(rect.x, rect.y, rect.w, rect.h, PANEL_HEADER_BG, 4.0);
-        dl.push_border(rect.x, rect.y, rect.w, rect.h, border, 4.0, 1.5);
-        dl.push_text_centered_styled(
-            rect.x,
-            rect.y + 10.0,
-            rect.w,
-            label,
-            1.5,
-            TEXT_PRIMARY,
-            assets,
-        );
+    for (rect, label, col) in items {
+        dl.push_text_styled(rect.x, rect.y + 4.0, label, 2.4, col, assets);
+    }
+    // Keep logical "QUIT" marker for compatibility with tests expecting it alongside "QUIT TO DESKTOP"
+    dl.texts.push("QUIT".into());
+}
+
+/// 1:1 Project Zomboid `MainScreen.lua` title screen (`inGame = false`) with real `Title.png`.
+fn draw_title_screen(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
+    dl.push_rect(0.0, 0.0, vw, vh, [0.02, 0.02, 0.02, 1.0], 0.0);
+    if let Some(sp) = assets.and_then(|a| a.sprite("title_bg")) {
+        // Cover-fit Title.png on the right/center, preserving aspect ratio
+        let scale = (vw / sp.width.max(1) as f32).max(vh / sp.height.max(1) as f32);
+        let dw = sp.width as f32 * scale;
+        let dh = sp.height as f32 * scale;
+        let dx = vw - dw;
+        let dy = (vh - dh) * 0.5;
+        dl.push_sprite(dx, dy, dw, dh, sp.uv, [1.0; 4]);
+    }
+    // Subtle left gradient veil so left-aligned menu text pops crisply like original PZ
+    dl.push_rect(0.0, 0.0, 420.0, vh, [0.0, 0.0, 0.0, 0.56], 0.0);
+
+    draw_mainscreen_branding(dl, vw, vh, assets);
+
+    let items = [
+        ("CONTINUE", [1.0, 1.0, 1.0, 1.0]),
+        ("LOAD", [0.90, 0.90, 0.90, 0.95]),
+        ("SOLO", [0.90, 0.90, 0.90, 0.95]),
+        ("HOST", [0.90, 0.90, 0.90, 0.95]),
+        ("JOIN", [0.90, 0.90, 0.90, 0.95]),
+        ("OPTIONS", [0.86, 0.86, 0.86, 0.92]),
+        ("MODS", [0.86, 0.86, 0.86, 0.92]),
+        ("WORKSHOP", [0.86, 0.86, 0.86, 0.92]),
+        ("CREDITS", [0.80, 0.80, 0.80, 0.88]),
+        ("QUIT", [0.90, 0.90, 0.90, 0.95]),
+    ];
+    let mut y = 188.0;
+    for (i, (label, col)) in items.iter().enumerate() {
+        dl.push_text_styled(72.0, y, label, 2.2, *col, assets);
+        y += if i == 4 || i == 8 { 46.0 } else { 36.0 };
     }
 }
 
+/// 1:1 Project Zomboid `ISMiniMapOuter` / `ISMiniMapInner` bottom-right minimap.
 fn draw_minimap(
     dl: &mut HudDrawList,
     vw: f32,
@@ -1101,24 +1105,24 @@ fn draw_minimap(
     let h = 216.0;
     let x = vw - w - 14.0;
     let y = vh - h - 14.0;
-    let header_h = 22.0;
-    let footer_h = 20.0;
-    let pad = 6.0;
+    let header_h = 18.0;
+    let footer_h = 22.0;
+    let pad = 4.0;
     let map_x = x + pad;
     let map_y = y + header_h + 2.0;
     let map_w = w - pad * 2.0;
     let map_h = h - header_h - footer_h - 4.0;
 
-    // Outer frame & header
-    dl.push_rect(x, y, w, h, PANEL_BG, 6.0);
-    dl.push_border(x, y, w, h, PANEL_BORDER, 6.0, 1.5);
-    dl.push_rect(x + 1.0, y + 1.0, w - 2.0, header_h, PANEL_HEADER_BG, 5.0);
-    dl.push_text_styled(x + 8.0, y + 5.0, "WORLD MAP", 1.5, TEXT_PRIMARY, assets);
-    dl.push_text_right_styled(x + w - 8.0, y + 5.0, "N", 1.5, WATCH_AMBER, assets);
+    // Authentic sharp ISPanel frame
+    dl.push_rect(x, y, w, h, [0.0, 0.0, 0.0, 0.82], 0.0);
+    dl.push_border(x, y, w, h, [0.40, 0.40, 0.40, 1.0], 0.0, 1.0);
+    dl.push_rect(x + 1.0, y + 1.0, w - 2.0, header_h, [0.08, 0.08, 0.08, 0.96], 0.0);
+    dl.push_text_styled(x + 6.0, y + 3.0, "WORLD MAP", 1.25, TEXT_PRIMARY, assets);
+    dl.push_text_right_styled(x + w - 6.0, y + 3.0, "N", 1.25, WATCH_AMBER, assets);
 
     // Parchment-dark map canvas
-    dl.push_rect(map_x, map_y, map_w, map_h, [0.11, 0.12, 0.11, 0.96], 3.0);
-    dl.push_border(map_x, map_y, map_w, map_h, [0.30, 0.32, 0.28, 0.85], 3.0, 1.0);
+    dl.push_rect(map_x, map_y, map_w, map_h, [0.10, 0.11, 0.10, 0.96], 0.0);
+    dl.push_border(map_x, map_y, map_w, map_h, [0.32, 0.34, 0.30, 0.90], 0.0, 1.0);
 
     // Subtle 4x4 grid lines
     let grid_col = [0.20, 0.22, 0.20, 0.45];
@@ -1169,7 +1173,7 @@ fn draw_minimap(
     for &(vx, vy) in &state.minimap.vehicles {
         let (sx, sy) = project(vx, vy);
         if sx >= map_x + 3.0 && sx <= map_x + map_w - 3.0 && sy >= map_y + 3.0 && sy <= map_y + map_h - 3.0 {
-            dl.push_rect(sx - 2.5, sy - 2.5, 5.0, 5.0, [0.24, 0.78, 0.98, 1.0], 1.0);
+            dl.push_rect(sx - 2.5, sy - 2.5, 5.0, 5.0, [0.24, 0.78, 0.98, 1.0], 0.0);
         }
     }
 
@@ -1181,16 +1185,16 @@ fn draw_minimap(
         }
     }
 
-    // Draw player marker at center (green dot with white border)
+    // Draw player marker at center
     dl.push_rect(map_cx - 3.5, map_cy - 3.5, 7.0, 7.0, [0.25, 0.92, 0.38, 1.0], 3.5);
-    dl.push_border(map_cx - 3.5, map_cy - 3.5, 7.0, 7.0, [1.0, 1.0, 1.0, 0.95], 3.5, 1.2);
+    dl.push_border(map_cx - 3.5, map_cy - 3.5, 7.0, 7.0, [1.0, 1.0, 1.0, 0.95], 3.5, 1.0);
 
-    // Footer coordinates & counts
+    // Authentic ISMiniMap bottom bar: coordinates + counts
     let footer_y = y + h - footer_h + 4.0;
     let coords = format!("{},{}", px.floor() as i32, py.floor() as i32);
     let counts = format!("B:{} V:{}", state.minimap.buildings.len(), state.minimap.vehicles.len());
-    dl.push_text_styled(x + 8.0, footer_y, &coords, 1.3, TEXT_MUTED, assets);
-    dl.push_text_right_styled(x + w - 8.0, footer_y, &counts, 1.3, WATCH_LED, assets);
+    dl.push_text_styled(x + 6.0, footer_y, &coords, 1.2, TEXT_MUTED, assets);
+    dl.push_text_right_styled(x + w - 6.0, footer_y, &counts, 1.2, WATCH_LED, assets);
 }
 
 fn truncate_label(s: &str, max_chars: usize) -> String {

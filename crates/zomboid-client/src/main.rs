@@ -2730,6 +2730,7 @@ fn main() -> anyhow::Result<()> {
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+            show_title_screen: a.iter().any(|s| s == "--ui-title"),
             show_minimap: a.iter().any(|s| s == "--ui-map"),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
@@ -4016,6 +4017,7 @@ fn main() -> anyhow::Result<()> {
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),
+        show_title_screen: a.iter().any(|s| s == "--ui-title"),
         show_minimap: a.iter().any(|s| s == "--ui-map"),
         audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
     };

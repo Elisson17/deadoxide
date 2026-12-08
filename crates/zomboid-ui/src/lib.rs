@@ -39,6 +39,7 @@ pub struct UiState {
     pub show_inventory: bool,
     pub show_health: bool,
     pub show_main_menu: bool,
+    pub show_title_screen: bool,
     pub show_minimap: bool,
     pub minimap: MinimapData,
 }
@@ -210,10 +211,10 @@ mod tests {
         assert!(dl.texts.iter().any(|t| t == "Hungry L2"));
         assert!(dl.texts.iter().any(|t| t == "Panic L4"));
 
-        // Bottom hotbar: equipped primary + HP & END
-        assert!(dl.texts.iter().any(|t| t == "Baseball Bat"));
-        assert!(dl.texts.iter().any(|t| t.contains("HP")));
-        assert!(dl.texts.iter().any(|t| t.contains("END")));
+        // Authentic 1:1 ISHotbar quick-attach belt slots (1..5)
+        assert!(dl.texts.iter().any(|t| t == "1"));
+        assert!(dl.texts.iter().any(|t| t == "Baseb.."));
+        assert!(dl.texts.iter().any(|t| t == "Holster"));
 
         // Panels hidden by default
         assert!(!dl.texts.iter().any(|t| t == "INVENTORY"));
@@ -262,7 +263,7 @@ mod tests {
         let dl = build_hud((1280, 720), &snap, &state);
 
         assert!(dl.texts.iter().any(|t| t == "||"));
-        assert!(dl.texts.iter().any(|t| t == "Unarmed"));
+        assert!(dl.texts.iter().any(|t| t == "Back"));
         assert!(dl.texts.iter().any(|t| t == "(Empty)"));
         assert!(dl.texts.iter().any(|t| t == "Deceased"));
         assert!(dl.texts.iter().any(|t| t == "YOU DIED"));
@@ -449,10 +450,12 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         state.show_main_menu = true;
         snap.paused = true;
         let dl_menu = build_hud(vp, &snap, &state);
-        assert!(dl_menu.texts.iter().any(|t| t == "PAUSED"));
         assert!(dl_menu.texts.iter().any(|t| t == "RESUME"));
+        assert!(dl_menu.texts.iter().any(|t| t == "OPTIONS"));
         assert!(dl_menu.texts.iter().any(|t| t == "SAVE"));
-        assert!(dl_menu.texts.iter().any(|t| t == "QUIT"));
+        assert!(dl_menu.texts.iter().any(|t| t == "QUIT TO DESKTOP"));
+        assert!(dl_menu.texts.iter().any(|t| t == "42.21.0"));
+        assert!(dl_menu.texts.iter().any(|t| t == "REPORT BUG"));
 
         // Clicking behind modal (on HP button) is blocked while menu is open
         assert_eq!(hit_test(vp, &snap, &state, hx, hy), UiHitAction::None);
@@ -503,5 +506,16 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         assert!(dl.texts.iter().any(|t| t == "WORLD MAP"));
         assert!(dl.texts.iter().any(|t| t == "10,10"));
         assert!(dl.texts.iter().any(|t| t == "B:2 V:1"));
+    }
+
+    #[test]
+    fn title_screen_renders_authentic_mainscreen_items() {
+        let snap = sample_snapshot();
+        let mut state = UiState::default();
+        state.show_title_screen = true;
+        let dl = build_hud((1280, 720), &snap, &state);
+        for item in ["CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS", "QUIT", "42.21.0"] {
+            assert!(dl.texts.iter().any(|t| t == item), "missing {item}");
+        }
     }
 }
