@@ -578,6 +578,7 @@ fn load_region_from_save_internal(
     }
     // IsoChunk.LoadBrandNew: initialise WorldGen once per world, not once per chunk.
     // The browser's VFS currently cannot supply BiomeMap's file-backed PNG loader.
+    let stage = std::time::Instant::now();
     let mut worldgen = if cfg!(target_arch = "wasm32") {
         None
     } else {
@@ -608,7 +609,11 @@ fn load_region_from_save_internal(
         missing_tiles: Vec::new(),
         lotpack_cache: None,
     };
+    log::info!("load timing: WorldGen runtime {:.2}s", stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     let mut special_zones = load_worldgen_zones(root, "Muldraugh, KY")?;
+    log::info!("load timing: WorldGen zones {:.2}s", stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     let mut chunks = Vec::new();
     let mut loaded_from_save = 0usize;
     let mut generated_chunks = HashSet::new();
@@ -694,6 +699,8 @@ fn load_region_from_save_internal(
     if chunks.is_empty() {
         return Err(anyhow!("no cells in region {x0},{y0}..{x1},{y1}"));
     }
+    log::info!("load timing: {} chunks read or made {:.2}s", chunks.len(), stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     let missing = ctx.missing_tiles.len() as u64;
     drop(ctx);
     let mut worldgen_dirty = HashSet::new();
@@ -708,6 +715,7 @@ fn load_region_from_save_internal(
         worldgen_dirty.extend(changed_worldgen_stamps(&chunks, &before)
             .filter(|key| !generated_chunks.contains(key)));
     }
+    log::info!("load timing: WorldGen post-processing {:.2}s", stage.elapsed().as_secs_f64());
     if save.is_some() {
         log::info!(
             "{loaded_from_save} of {} chunks loaded from the save",
