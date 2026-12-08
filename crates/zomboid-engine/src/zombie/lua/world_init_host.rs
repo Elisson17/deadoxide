@@ -44,6 +44,7 @@ use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
 use crate::zombie::radio::media::recorded_media::RecordedMedia;
 use crate::zombie::savefile::player_db_helper;
+use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
 use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// Where the window client goes when the loading screen is clicked through: the save the load read and the player's
@@ -99,6 +100,12 @@ pub struct WorldLoad {
     /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
     /// "Error loading chunk wx,wy: ... is not ported"; those chunks were made brand new from the map
     pub chunk_gaps: Vec<String>,
+    /// VehiclesDB2.instance's store over the save's `vehicles.db`, opened at the first World Streamer job (None: not
+    /// opened, or the save has no `vehicles.db`: `VehiclesDB2.init`, which would create it, is not ported)
+    pub vehicles_db: Option<VehiclesDb2>,
+    /// Each vehicle row `VehiclesDB2.loadChunk` took on the World Streamer thread, in order: sqlId, the chunk's wx and
+    /// wy, and the square vehicleLoaded computes (`new BaseVehicle` from there on is NOT PORTED)
+    pub vehicles_loaded: Vec<(i32, i32, i32, i32, i32)>,
 }
 
 /// The game's tables the chunk loads read, loaded once per Continue (they are heavy).
@@ -139,6 +146,8 @@ impl Default for WorldLoad {
             basement_placements: Vec::new(),
             chunk_tables: None,
             chunk_gaps: Vec::new(),
+            vehicles_db: None,
+            vehicles_loaded: Vec::new(),
         }
     }
 }
@@ -151,6 +160,11 @@ struct ChunkHost<'a> {
     log: Vec<String>,
     /// What IsoChunk.LoadChunk reads (None outside the World Streamer, or when the tables could not be loaded)
     data: Option<ChunkData<'a>>,
+    /// VehiclesDB2.instance (None outside the World Streamer, or no store)
+    vehicles: Option<&'a VehiclesDb2>,
+    vehicles_loaded: Option<&'a mut Vec<(i32, i32, i32, i32, i32)>>,
+    /// Exceptions the original logs (ExceptionLogger.logException) and goes on, for `WorldLoad::logged`
+    exceptions: Vec<String>,
 }
 
 /// The tables, the meta grid and `Rand` the World Streamer's chunk loads use.
@@ -239,8 +253,26 @@ impl ChunkLoadHost for ChunkHost<'_> {
         }
         loaded
     }
-    fn vehicles_load_chunk(&mut self, _chunk: &mut IsoChunk) {
-        self.not_ported("vehicles.VehiclesDB2.loadChunk");
+    /// zombie.vehicles.VehiclesDB2.loadChunk (`VehiclesDb2::load_chunk`): the chunk's rows of the save's vehicles.db
+    /// and the square of each; the BaseVehicle vehicleLoaded makes from them is NOT PORTED.
+    fn vehicles_load_chunk(&mut self, chunk: &mut IsoChunk) {
+        let Some(v) = self.vehicles else {
+            return;
+        };
+        let r = v.load_chunk(Some(chunk));
+        if !r.loaded.is_empty() {
+            self.not_ported(
+                "vehicles.VehiclesDB2$WorldStreamerThread.vehicleLoaded (new BaseVehicle)",
+            );
+        }
+        if let Some(out) = self.vehicles_loaded.as_deref_mut() {
+            for l in &r.loaded {
+                out.push((l.buffer.id, chunk.wx, chunk.wy, l.square_x, l.square_y));
+            }
+        }
+        if let Some(e) = r.exception {
+            self.exceptions.push(e);
+        }
     }
     /// zombie.iso.IsoChunk.loadInWorldStreamerThread (`IsoChunk::load_in_world_streamer_thread`)
     fn load_in_world_streamer_thread(&mut self, chunk: &mut IsoChunk) {
@@ -257,11 +289,12 @@ impl ChunkLoadHost for ChunkHost<'_> {
     fn do_load_gridsquare(&mut self, _chunk: &mut IsoChunk) {
         self.not_ported("iso.IsoChunk.doLoadGridsquare");
     }
-    fn set_cache(&mut self, _chunk: &mut IsoChunk) {
-        self.not_ported("iso.IsoChunk.setCache");
-    }
-    fn update_buildings(&mut self, _chunk: &mut IsoChunk) {
-        self.not_ported("iso.IsoChunk.updateBuildings");
+    /// zombie.iso.IsoChunk.setCache: `IsoCell.setCacheChunk`, which changes nothing in 42.21.0 (`IsoChunk::set_cache`,
+    /// proven by the `zextents` oracle); the cell is not at hand here, so nothing is called.
+    fn set_cache(&mut self, _chunk: &mut IsoChunk) {}
+    /// zombie.iso.IsoChunk.updateBuildings (an empty body)
+    fn update_buildings(&mut self, chunk: &mut IsoChunk) {
+        chunk.update_buildings();
     }
     fn debug_log(&mut self, line: &str) {
         self.log.push(line.to_string());
@@ -591,6 +624,9 @@ impl Session<'_> {
             not_ported: Vec::new(),
             log: Vec::new(),
             data: None,
+            vehicles: None,
+            vehicles_loaded: None,
+            exceptions: Vec::new(),
         }
     }
 
@@ -719,6 +755,15 @@ impl Session<'_> {
         let mode = GameLoadingHost::game_mode(self.s);
         let add_zombie_on_cell_load = mode != "Tutorial" && mode != "LastStand";
         let save_dir: std::path::PathBuf = GameLoadingHost::current_save_dir(self.s).into();
+        if self.load.vehicles_db.is_none() {
+            let db = save_dir.join("vehicles.db");
+            if db.is_file() {
+                match SqlStore::open(&db) {
+                    Ok(store) => self.load.vehicles_db = Some(VehiclesDb2 { store: Some(store) }),
+                    Err(e) => self.load.logged.push(e),
+                }
+            }
+        }
         let client = self.s.lm.statics.state.client.borrow().clone();
         let mut meta_grid = self.load.meta_grid.take();
         let mut rand = client.as_ref().map(|c| c.rand_standard.borrow_mut());
@@ -772,18 +817,23 @@ impl Session<'_> {
             not_ported: Vec::new(),
             log: Vec::new(),
             data,
+            vehicles: load.vehicles_db.as_ref(),
+            vehicles_loaded: Some(&mut load.vehicles_loaded),
+            exceptions: Vec::new(),
         };
         let mut r = Ok(());
         while r.is_ok() && st.streamer.is_busy() {
             // IsoPlayer.players: none yet
             r = WorldStreamer::thread_loop(&mut st, &[None; 4], &mut h);
         }
-        let (np, log) = (
+        let (np, log, exceptions) = (
             std::mem::take(&mut h.not_ported),
             std::mem::take(&mut h.log),
+            std::mem::take(&mut h.exceptions),
         );
         drop(h);
         drop(rand);
+        self.load.logged.extend(exceptions);
         self.load.meta_grid = meta_grid;
         self.load.chunks = st;
         self.chunk_host_done(np, log);
@@ -837,6 +887,13 @@ impl WorldInitHost for Session<'_> {
             "util.CappedConcurrentQueue.copyTo(_)" => {
                 self.take_loaded_chunks();
                 return Ok(());
+            }
+            // currentCell.chunkMap[0].calculateZExtentsForChunkMap() (`IsoChunkMap::calculate_z_extents_for_chunk_map`)
+            "iso.IsoChunkMap.calculateZExtentsForChunkMap" => {
+                if let Some(cell) = self.load.cell.as_mut() {
+                    cell.chunk_map[0].calculate_z_extents_for_chunk_map(&self.load.chunks)?;
+                    return Ok(());
+                }
             }
             "core.logger.ExceptionLogger.logException(_)" => {
                 self.load

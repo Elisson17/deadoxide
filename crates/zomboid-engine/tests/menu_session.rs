@@ -238,6 +238,7 @@ fn continue_reads_a_save_the_game_wrote() {
         "mods.txt",
         "WorldDictionary.bin",
         "recorded_media.bin",
+        "vehicles.db",
     ] {
         if real.join(name).is_file() {
             std::fs::copy(real.join(name), save.join(name)).expect("copy");
@@ -469,10 +470,42 @@ fn continue_reads_a_save_the_game_wrote() {
     gaps.sort();
     assert_eq!(gaps, unread);
     if real.ends_with("2026-11-28_18-31-51") {
-        // every chunk of the 13x13 window is in that save; two hold objects of class id 23, which the reader does
-        // not load yet
-        assert_eq!(compared, 167);
-        assert_eq!(unread.len(), 2);
+        // every chunk of the 13x13 window is in that save, and the reader loads all of them (two hold an IsoCompost)
+        assert_eq!(compared, 169);
+        assert!(unread.is_empty());
+    }
+
+    // the World Streamer's other calls: IsoChunk.setCache and updateBuildings (no effect in 42.21.0),
+    // VehiclesDB2.loadChunk over the save's vehicles.db, and IsoWorld.init's calculateZExtentsForChunkMap
+    for m in [
+        "iso.IsoChunk.setCache",
+        "iso.IsoChunk.updateBuildings",
+        "vehicles.VehiclesDB2.loadChunk",
+        "iso.IsoChunkMap.calculateZExtentsForChunkMap",
+    ] {
+        assert!(!s.loading.not_ported.contains(m), "{m}");
+    }
+    // the vehicle rows taken are those of vehicles.db in the window's chunks (an independent query of the file)
+    if real.join("vehicles.db").is_file() {
+        let db = rusqlite::Connection::open(real.join("vehicles.db")).expect("vehicles.db");
+        let mut q = db
+            .prepare("SELECT id, wx, wy FROM vehicles WHERE wx >= ?1 AND wx <= ?2 AND wy >= ?3 AND wy <= ?4")
+            .expect("query");
+        let mut expected: Vec<(i32, i32, i32)> = q
+            .query_map([wx - 6, wx + 6, wy - 6, wy + 6], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .expect("rows")
+            .map(|r| r.expect("row"))
+            .collect();
+        expected.sort();
+        let mut got: Vec<(i32, i32, i32)> = w
+            .vehicles_loaded
+            .iter()
+            .map(|&(id, cx, cy, _, _)| (id, cx, cy))
+            .collect();
+        got.sort();
+        assert_eq!(got, expected);
     }
     assert!(
         compared > 0 && objects > 0,
