@@ -4,7 +4,7 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 719 of 3432 classes touched, 2486 of 46318 method names cited (5.4%), 965313 decompiled lines.**
+**Total: 1081 of 3432 classes touched, 2632 of 46318 method names cited (5.7%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
@@ -18,7 +18,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.inventory | 40 | 20 | 2100 | 44 (2.1%) | 28391 |
 | zombie.vehicles | 42 | 13 | 1411 | 14 (1.0%) | 28275 |
 | zombie | 60 | 15 | 1192 | 122 (10.2%) | 22185 |
-| zombie.randomizedWorld | 149 | 1 | 783 | 0 (0.0%) | 19518 |
+| zombie.randomizedWorld | 149 | 149 | 783 | 55 (7.0%) | 19518 |
 | zombie.pathfind | 90 | 30 | 823 | 136 (16.5%) | 18680 |
 | zombie.worldMap | 85 | 7 | 1328 | 7 (0.5%) | 18604 |
 | zombie.ui | 52 | 7 | 1026 | 53 (5.2%) | 16932 |
@@ -29,13 +29,13 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.gameStates | 19 | 3 | 429 | 13 (3.0%) | 9502 |
 | zombie.debug | 67 | 0 | 473 | 0 (0.0%) | 9106 |
 | zombie.util | 70 | 9 | 520 | 23 (4.4%) | 8496 |
-| fmod | 102 | 3 | 652 | 0 (0.0%) | 7709 |
+| fmod | 102 | 102 | 652 | 1 (0.2%) | 7709 |
 | zombie.audio | 106 | 106 | 486 | 143 (29.4%) | 7002 |
 | zombie.radio | 27 | 15 | 445 | 12 (2.7%) | 6029 |
-| zombie.commands | 77 | 0 | 170 | 0 (0.0%) | 4689 |
+| zombie.commands | 77 | 77 | 170 | 67 (39.4%) | 4689 |
 | zombie.popman | 22 | 2 | 214 | 8 (3.7%) | 4137 |
 | zombie.tileDepth | 19 | 1 | 269 | 1 (0.4%) | 4029 |
-| zombie.chat | 22 | 0 | 287 | 0 (0.0%) | 3622 |
+| zombie.chat | 22 | 22 | 287 | 9 (3.1%) | 3622 |
 | zombie.world | 18 | 8 | 232 | 16 (6.9%) | 3415 |
 | org | 8 | 6 | 197 | 161 (81.7%) | 3033 |
 | zombie.input | 19 | 1 | 245 | 3 (1.2%) | 2598 |
@@ -54,10 +54,10 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.vehicleSound | 19 | 0 | 107 | 0 (0.0%) | 987 |
 | zombie.config | 8 | 7 | 101 | 14 (13.9%) | 965 |
 | zombie.asset | 14 | 1 | 80 | 1 (1.3%) | 819 |
-| zombie.profanity | 6 | 0 | 53 | 0 (0.0%) | 783 |
+| zombie.profanity | 6 | 6 | 53 | 7 (13.2%) | 783 |
 | zombie.spnetwork | 6 | 0 | 69 | 0 (0.0%) | 706 |
 | zombie.seams | 3 | 0 | 53 | 0 (0.0%) | 675 |
-| zombie.text | 10 | 0 | 39 | 0 (0.0%) | 519 |
+| zombie.text | 10 | 10 | 39 | 7 (17.9%) | 519 |
 | astar | 11 | 4 | 49 | 6 (12.2%) | 488 |
 | zombie.spriteModel | 2 | 0 | 23 | 0 (0.0%) | 448 |
 | zombie.combat | 9 | 9 | 24 | 21 (87.5%) | 413 |
@@ -79,9 +79,108 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | astar.AStar | 2 / 7 | crates/zomboid-engine/src/zombie/pathfind/a_star.rs |
 | astar.ISearchNode | 0 / 0 | crates/zomboid-engine/src/zombie/pathfind/a_star.rs |
 | astar.datastructures.OpenSet | 3 / 7 | crates/zomboid-engine/src/zombie/pathfind/a_star.rs |
-| fmod.fmod.FMODManager | 0 / 28 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs |
-| fmod.fmod.FMOD_STUDIO_EVENT_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs |
-| fmod.fmod.FMOD_STUDIO_PARAMETER_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs |
+| fmod.FMODRecordPosition | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.FMODSoundData | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.FMOD_DriverInfo | 0 / 1 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.FMOD_RESULT | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.FMOD_STUDIO_EVENT_PROPERTY | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_3D_ROLLOFF_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_ADVANCEDSETTINGS | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_BOOL | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CHANNEL | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CHANNELCONTROL_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CHANNELGROUP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CHANNELMASK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CODEC_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_CREATESOUNDEXINFO | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DEBUG_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DEBUG_FLAGS | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DEBUG_MODE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSPCONNECTION | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSPCONNECTION_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSP_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSP_METERING_INFO | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_DSP_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_ASYNCCANCEL_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_ASYNCREAD_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_CLOSE_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_OPEN_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_READ_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_FILE_SEEK_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_GEOMETRY | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_GUID | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_INITFLAGS | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_MEMORY_ALLOC_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_MEMORY_FREE_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_MEMORY_REALLOC_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_MEMORY_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_MODE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_OPENSTATE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_OUTPUTTYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_PLUGINTYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_PORT_INDEX | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_PORT_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_RESULT | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_REVERB3D | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_REVERB_PROPERTIES | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SOUND | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SOUNDGROUP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SOUNDGROUP_BEHAVIOR | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SOUND_FORMAT | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SOUND_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SPEAKER | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SPEAKERMODE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SYNCPOINT | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SYSTEM | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SYSTEM_CALLBACK | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_SYSTEM_CALLBACK_TYPE | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_TAG | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_TIMEUNIT | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_FMOD_VECTOR | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_float | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_int | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_CHANNEL | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_CHANNELGROUP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_DSP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_DSPCONNECTION | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_DSP_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_DSP_PARAMETER_DESC | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_GEOMETRY | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_REVERB3D | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_SOUND | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_SOUNDGROUP | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_SYNCPOINT | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_SYSTEM | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_FMOD_VECTOR | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_p_void | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_unsigned_int | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_unsigned_long_long | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SWIGTYPE_p_void | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.SoundBuffer | 0 / 4 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.Audio | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.BaseSoundListener | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.DummySoundListener | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.EmitterType | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODAudio | 0 / 8 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODDebugEventPlayer | 0 / 21 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODFootstep | 1 / 3 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODManager | 0 / 28 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs, crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODSoundBank | 0 / 5 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODSoundEmitter | 0 / 64 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMODVoice | 0 / 1 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_GUID | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_EVENT_CALLBACK | 0 / 3 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_EVENT_CALLBACK_TYPE | 0 / 1 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_EVENT_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs, crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_PARAMETER_DESCRIPTION | 0 / 2 | crates/zomboid-engine/src/fmod/fmod/fmod_manager.rs, crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_PARAMETER_FLAGS | 0 / 1 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_PARAMETER_ID | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.FMOD_STUDIO_PLAYBACK_STATE | 0 / 1 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.IFMODParameterUpdater | 0 / 0 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.fmod.SoundListener | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.javafmod | 0 / 349 | crates/zomboid-engine/src/fmod/types.rs |
+| fmod.javafmodJNI | 0 / 2 | crates/zomboid-engine/src/fmod/types.rs |
 | org.luaj.kahluafork.compiler.BlockCnt | 0 / 0 | crates/zomboid-engine/src/org/luaj/kahluafork/compiler/func_state.rs |
 | org.luaj.kahluafork.compiler.ConsControl | 0 / 0 | crates/zomboid-engine/src/org/luaj/kahluafork/compiler/func_state.rs |
 | org.luaj.kahluafork.compiler.ExpDesc | 6 / 6 | crates/zomboid-engine/src/org/luaj/kahluafork/compiler/exp_desc.rs |
@@ -327,6 +426,28 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.characters.traits.CharacterTraitDefinition | 0 / 30 | crates/zomboid-engine/src/zombie/characters/traits/character_trait_definition.rs |
 | zombie.characters.traits.CharacterTraits | 1 / 15 | crates/zomboid-engine/src/zombie/characters/traits/character_traits.rs |
 | zombie.characters.traits.ObservationFactory | 3 / 14 | crates/zomboid-engine/src/zombie/characters/traits/observation_factory.rs |
+| zombie.chat.ChatBase | 2 / 57 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatElement | 2 / 31 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatElementOwner | 0 / 0 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatManager | 0 / 37 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatMessage | 3 / 39 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatMode | 0 / 0 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatSettings | 0 / 36 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatTab | 0 / 9 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ChatUtility | 2 / 14 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.NineGridTexture | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.ServerChatMessage | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.WhisperChatCreation | 0 / 0 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.AdminChat | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.FactionChat | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.GeneralChat | 0 / 7 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.RadioChat | 0 / 12 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.RangeBasedChat | 0 / 11 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.SafehouseChat | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.SayChat | 0 / 5 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.ServerChat | 0 / 11 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.ShoutChat | 0 / 2 | crates/zomboid-engine/src/zombie/chat/mod.rs |
+| zombie.chat.defaultChats.WhisperChat | 0 / 6 | crates/zomboid-engine/src/zombie/chat/mod.rs |
 | zombie.combat.CombatConfig | 4 / 4 | crates/zomboid-engine/src/zombie/combat/mod.rs |
 | zombie.combat.CombatConfigCategory | 0 / 0 | crates/zomboid-engine/src/zombie/combat/mod.rs |
 | zombie.combat.CombatConfigKey | 4 / 5 | crates/zomboid-engine/src/zombie/combat/mod.rs |
@@ -336,6 +457,83 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.combat.Rect3D | 6 / 6 | crates/zomboid-engine/src/zombie/combat/mod.rs |
 | zombie.combat.ShotDirection | 1 / 2 | crates/zomboid-engine/src/zombie/combat/mod.rs |
 | zombie.combat.TargetComparator | 2 / 2 | crates/zomboid-engine/src/zombie/combat/mod.rs |
+| zombie.commands.AltCommandArgs | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.CommandArgs | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.CommandBase | 0 / 24 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.CommandHelp | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.CommandName | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.CommandNames | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.DisabledCommand | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.RequiredCapabilities | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.RequiredCapability | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddAllToWhiteListCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddItemCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddKeyCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddSteamIDCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddUserCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddUserToSafehouseCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddUserToWhiteListCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddVehicleCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AddXPCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.AlarmCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ArgType | 0 / 0 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.BanIPCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.BanSteamIDCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.BanUserCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ChangeOptionCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.CheckModsNeedUpdate | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ChopperCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ClearCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ConnectionsCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.CreateHorde2Command | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.CreateHordeCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.DebugPlayerCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.GodModeCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.GodModePlayerCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.GrantAdminCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.GunShotCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.HelpCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.InvisibleCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.InvisiblePlayerCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.KickUserCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.KickUserFromSafehouseCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.LightningCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ListCommand | 1 / 3 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.LogCommand | 1 / 5 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.NoClipCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.PlayersCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.QuitCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ReleaseSafehouseCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ReloadAllLuaCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ReloadLuaCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ReloadOptionsCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveAdminCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveCommand | 1 / 3 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveItemCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveMapSymbolsForUserCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveSteamIDCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveUserFromWhiteList | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.RemoveZombiesCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.SaveCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ServerMessageCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.SetAccessLevelCommand | 1 / 3 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.SetPasswordCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.SetTimeSpeedCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ShowOptionsCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.StartRainCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.StartStormCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.StatisticsCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.StopRainCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.StopWeatherCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.TeleportCommand | 1 / 3 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.TeleportPlayerCommand | 1 / 4 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.TeleportToCommand | 1 / 5 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.ThunderCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.UnbanIPCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.UnbanSteamIDCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.UnbanUserCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.VoiceBanCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
+| zombie.commands.serverCommands.WorldGeneratorCommand | 1 / 2 | crates/zomboid-engine/src/zombie/commands/registry.rs |
 | zombie.config.ArrayConfigOption | 0 / 22 | crates/zomboid-engine/src/zombie/core/core_options.rs |
 | zombie.config.BooleanConfigOption | 2 / 14 | crates/zomboid-engine/src/zombie/core/core_options.rs, crates/zomboid-engine/src/zombie/sandbox_options.rs |
 | zombie.config.ConfigFile | 4 / 7 | crates/zomboid-engine/src/zombie/config/config_file.rs, crates/zomboid-engine/src/zombie/core/core_options.rs |
@@ -683,6 +881,12 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.pathfind.nativeCode.SquareUpdateTask | 2 / 14 | crates/zomboid-engine/src/zombie/pathfind/path_map.rs |
 | zombie.popman.LoadedAreas | 0 / 8 | crates/zomboid-engine/src/native/population_bridge.rs |
 | zombie.popman.ZombiePopulationManager | 8 / 42 | crates/zomboid-engine/src/native/population_bridge.rs |
+| zombie.profanity.Phonizer | 1 / 4 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
+| zombie.profanity.ProfanityFilter | 3 / 15 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
+| zombie.profanity.locales.Locale | 3 / 26 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
+| zombie.profanity.locales.LocaleChinese | 0 / 2 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
+| zombie.profanity.locales.LocaleEnglish | 0 / 3 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
+| zombie.profanity.locales.LocaleGerman | 0 / 3 | crates/zomboid-engine/src/zombie/profanity/mod.rs |
 | zombie.radio.ChannelCategory | 0 / 0 | crates/zomboid-engine/src/zombie/radio/channel_category.rs |
 | zombie.radio.GameMode | 0 / 0 | crates/zomboid-engine/src/zombie/radio/channel_category.rs |
 | zombie.radio.RadioAPI | 4 / 8 | crates/zomboid-engine/src/zombie/radio/radio_api.rs |
@@ -698,7 +902,155 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.radio.scripting.RadioLine | 0 / 10 | crates/zomboid-engine/src/zombie/radio/scripting/radio_line.rs |
 | zombie.radio.scripting.RadioScript | 1 / 25 | crates/zomboid-engine/src/zombie/radio/scripting/radio_script.rs |
 | zombie.radio.scripting.RadioScriptManager | 0 / 18 | crates/zomboid-engine/src/zombie/radio/scripting/radio_script_manager.rs |
-| zombie.randomizedWorld.randomizedBuilding.RBBasic | 0 / 33 | crates/zomboid-engine/src/zombie/iso/map_meta.rs |
+| zombie.randomizedWorld.RandomizedWorldBase | 0 / 183 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBar | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBarn | 1 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBasic | 0 / 33 | crates/zomboid-engine/src/zombie/iso/map_meta.rs, crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBurnt | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBurntCorpse | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBBurntFireman | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBCafe | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBClinic | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBDorm | 1 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBGunstoreSiege | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBHairSalon | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBHeatBreakAfternoon | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBJackieJaye | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBJoanHartford | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBJudge | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBKateAndBaldspot | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBLooted | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBMayorWestPoint | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBNolans | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBOffice | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBOther | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBPileOCrepe | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBPizzaWhirled | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBPoliceSiege | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBReverend | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBSWATStation | 1 / 8 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBSafehouse | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBSchool | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBShopLooted | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBSpiffo | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBStripclub | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBTrashed | 1 / 6 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBTwiggy | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RBWoodcraft | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.RandomizedBuildingBase | 1 / 48 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSBreakfast | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSButcher | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSDinner | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSDrink | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSElectronics | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSFoodPreparation | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSSandwich | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSSewing | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTSSoup | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedBuilding.TableStories.RBTableStoryBase | 1 / 6 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSBandPractice | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSBanditRaid | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSBathroomZed | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSBedroomZed | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSBleach | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSCorpsePsycho | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSDeadDrunk | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSDevouredByRats | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSFootballNight | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSGrouchos | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSGunmanInBathroom | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSGunslinger | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSHenDo | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSHockeyPsycho | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSHouseParty | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSPokerNight | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSPoliceAtHouse | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSPrisonEscape | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSPrisonEscapeWithPolice | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSRPGNight | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSRatInfested | 1 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSRatKing | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSRatWar | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSResourceGarage | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSSkeletonPsycho | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSSpecificProfession | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSStagDo | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSStudentNight | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSSuicidePact | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSTinFoilHat | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSZombieLockedBathroom | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RDSZombiesEating | 1 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedDeadSurvivor.RandomizedDeadSurvivorBase | 1 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedRanch.RanchZoneDefinitions | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedRanch.RandomizedRanchBase | 1 / 7 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSAmbulanceCrash | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSAnimalOnRoad | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSAnimalTrailerOnRoad | 0 / 13 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSBanditRoad | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSBurntCar | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSCarCrash | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSCarCrashCorpse | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSCarCrashDeer | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSChangingTire | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSConstructionSite | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSCrashHorde | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSDeadEnd | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSFlippedCrash | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSHerdOnRoad | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSPlonkies | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSPoliceBlockade | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSPoliceBlockadeShooting | 1 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSRegionalProfessionVehicle | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSRichJerk | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSRoadKill | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSRoadKillSmall | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSTrailerCrash | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RVSUtilityVehicle | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.RandomizedVehicleStoryBase | 1 / 24 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.VehicleStorySpawnData | 1 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedVehicleStory.VehicleStorySpawner | 0 / 14 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZJackieJaye | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSAttachedAnimal | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSBBQParty | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSBaseball | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSBeachParty | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSBurntWreck | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSBuryingCamp | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSCampsite | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSCharcoalBurner | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSDean | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSDuke | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSEscapedAnimal | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSEscapedHerd | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSFishingTrip | 0 / 4 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSForestCamp | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSForestCampEaten | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSFrankHemingway | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSHermitCamp | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSHillbillyHoedown | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSHogWild | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSHunterCamp | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSKirstyKormick | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSMurderScene | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSMusicFest | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSMusicFestStage | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSNastyMattress | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSOccultActivity | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSOldFirepit | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSOldShelter | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSOrphanedFawn | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSRangerSmith | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSRockerParty | 0 / 5 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSSadCamp | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSSexyTime | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSSirTwiggy | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSSurvivalistCamp | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSTragicPicnic | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSTrapperCamp | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSVanCamp | 0 / 3 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSWasteDump | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RZSWaterPump | 0 / 2 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
+| zombie.randomizedWorld.randomizedZoneStory.RandomizedZoneStoryBase | 1 / 16 | crates/zomboid-engine/src/zombie/randomized_world/stories.rs |
 | zombie.sandbox.CustomBooleanSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.sandbox.CustomDoubleSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
 | zombie.sandbox.CustomEnumSandboxOption | 1 / 2 | crates/zomboid-engine/src/zombie/sandbox/mod.rs |
@@ -749,6 +1101,16 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.statistics.StatisticCategory | 0 / 0 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.StatisticType | 0 / 0 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
 | zombie.statistics.StatisticsManager | 1 / 9 | crates/zomboid-engine/src/zombie/statistics/mod.rs |
+| zombie.text.templating.IReplace | 0 / 0 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.IReplaceProvider | 0 / 0 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ITemplateBuilder | 0 / 0 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ReplaceList | 1 / 3 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ReplaceProvider | 3 / 5 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ReplaceProviderCharacter | 0 / 3 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ReplaceProviderLua | 0 / 9 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.ReplaceSingle | 1 / 4 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.TemplateText | 1 / 8 | crates/zomboid-engine/src/zombie/text/mod.rs |
+| zombie.text.templating.TemplateTextBuilder | 1 / 7 | crates/zomboid-engine/src/zombie/text/mod.rs |
 | zombie.tileDepth.TileDepthModifier | 1 / 5 | crates/zomboid-scene/src/scene.rs |
 | zombie.ui.FontsFile | 2 / 2 | crates/zomboid-engine/src/zombie/ui/fonts_file.rs |
 | zombie.ui.FontsFileFont | 0 / 0 | crates/zomboid-engine/src/zombie/ui/fonts_file_font.rs |
