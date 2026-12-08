@@ -17,7 +17,9 @@ use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::game_states::game_loading_state::GameLoadingHost;
 use crate::zombie::game_time::{CorePoisonous, GameTime};
 use crate::zombie::iso::iso_meta_grid::{AlarmSettings, IsoMetaGrid};
+use crate::zombie::iso::map_animals::MapAnimals;
 use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
+use crate::zombie::iso::map_zone::MapZone;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
@@ -36,6 +38,10 @@ pub struct WorldLoad {
     pub game_time: Option<(GameTime, ClimateManager)>,
     /// What `IsoMetaGrid.load` read from `map_meta.bin` besides the grid's rooms and buildings (None: no file)
     pub map_meta: Option<MapMeta>,
+    /// What `IsoMetaGrid.load("map_zone.bin", loadZone)` read (None: no file)
+    pub map_zone: Option<MapZone>,
+    /// What `IsoMetaGrid.load("map_animals.bin", loadAnimalZones)` read (None: no file)
+    pub map_animals: Option<MapAnimals>,
     /// The player `LoadPlayerForInfo` read: `players.db`'s row (no data), or None
     pub player: Option<PlayerData>,
     /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
@@ -168,6 +174,55 @@ impl Session<'_> {
             &media, g, &dirs, &saved,
         )?;
         self.load.logged.extend(b.log);
+        Ok(())
+    }
+
+    /// zombie.iso.IsoMetaGrid.load(String, BiConsumer): `map_zone.bin` through `loadZone` or `map_animals.bin` through
+    /// `loadAnimalZones`, with world version -1 (read from the file); no file is nothing, an exception is logged.
+    fn zones_load(&mut self, animals: bool) -> Result<(), String> {
+        let name = if animals {
+            "map_animals.bin"
+        } else {
+            "map_zone.bin"
+        };
+        let Some(data) = self.read_save_file(name) else {
+            return Ok(());
+        };
+        let Some(g) = self.load.meta_grid.as_mut() else {
+            return Err(format!(
+                "java.lang.NullPointerException: {name} before CreateStep1"
+            ));
+        };
+        let mut b = ByteBuffer::wrap_slice_buffer(&data);
+        if animals {
+            match g.load_animal_zones(&mut b, -1) {
+                Ok(m) => {
+                    self.load.logged.extend(m.log.iter().cloned());
+                    self.load.map_animals = Some(m);
+                }
+                Err(e) => self.load.logged.push(e),
+            }
+        } else {
+            match g.load_zone(&mut b, -1) {
+                Ok(m) => {
+                    self.load.logged.extend(m.log.iter().cloned());
+                    self.load.map_zone = Some(m);
+                }
+                Err(e) => self.load.logged.push(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// zombie.iso.IsoMetaGrid.loadCells("metagrid", "metacell_(-?[0-9]+)_(-?[0-9]+)\.bin", IsoMetaCell::load): the
+    /// save's `metagrid` folder (files in name order, see `load_metacells`).
+    fn metacells_load(&mut self) -> Result<(), String> {
+        let dir = GameLoadingHost::current_save_dir(self.s);
+        let Some(g) = self.load.meta_grid.as_mut() else {
+            return Err("java.lang.NullPointerException: loadCells before CreateStep1".into());
+        };
+        let log = g.load_metacells(Path::new(&dir));
+        self.load.logged.extend(log);
         Ok(())
     }
 
@@ -324,6 +379,8 @@ impl WorldInitHost for Session<'_> {
             "SandboxOptions.load" => return self.sandbox_load(),
             "iso.IsoMetaGrid.load" => return self.meta_grid_load(),
             "basements.Basements.beforeLoadMetaGrid" => return self.basements_before_load(),
+            "iso.IsoMetaGrid.load(map_zone.bin, _)" => return self.zones_load(false),
+            "iso.IsoMetaGrid.load(map_animals.bin, _)" => return self.zones_load(true),
             "GameTime.load" => {
                 self.game_time_load();
                 return Ok(());
@@ -335,6 +392,9 @@ impl WorldInitHost for Session<'_> {
                 return Ok(());
             }
             _ => {}
+        }
+        if label.starts_with("iso.IsoMetaGrid.loadCells(metagrid, ") {
+            return self.metacells_load();
         }
         if let Some((name, v)) = label
             .strip_prefix("iso.IsoChunkMap.")

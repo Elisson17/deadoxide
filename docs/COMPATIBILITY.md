@@ -256,7 +256,9 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   `SandboxOptions.instance` and `SandboxVars` (`toLua`), and `SandboxOptions.save` gives back the game's file byte for
   byte; the meta grid's alarm settings come from it (Alarm, AlarmDecay, and the power grid from GameTime's world age
   against ElecShutModifier); `map_basements.bin` is merged into the grid (`Basements.beforeLoadMetaGrid` for a saved
-  world); `map_meta.bin` goes through `IsoMetaGrid.load`; `LoadPlayerForInfo` reads player 1's row of `players.db`
+  world); `map_meta.bin` goes through `IsoMetaGrid.load`; `map_zone.bin` (5632 zones), the `metagrid` cell files
+  and `map_animals.bin` (121 animal zones) go through `IsoMetaGrid.load(name, loadZone / loadAnimalZones)` and
+  `loadCells` (added 2026-12-08); `LoadPlayerForInfo` reads player 1's row of `players.db`
   (`PlayerDB.loadLocalPlayerInfo`, or `map_p.bin` when present), and IsoChunkMap.worldXa/Ya/Za and IsoWorld.worldX/Y
   equal the floored position and chunk the test reads from `players.db` itself. The load then goes on to
   `CellLoader.LoadCellBinaryChunk`, not ported (as a new game does).
@@ -268,8 +270,8 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   log is of the session that created the save, not of a Continue. A measurement needs the real game run on Continue.
 - NOT PORTED: `SandboxOptions.applySettings` (GameTime's start date, day length, start time), `updateFromLua` (no
   `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
-  `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `map_zone.bin`, the metagrid
-  cells and `map_animals.bin` (`IsoMetaGrid.load(...)`/`loadCells`: readers exist, not wired), `BuildingRoomsEditor.load`
+  `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
+  (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
   (`player_buildings.bin`), the Lua world events, tile definitions, the cell load, the world generator's Voronoi values
   in `CreateStep1`.
 - UNKNOWN: the debug scenario (`KahluaTable.rawget`), `WorldStreamer.isBusy` and `initWeatherFx` are answered false;

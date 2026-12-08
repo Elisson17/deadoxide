@@ -220,11 +220,19 @@ fn continue_reads_a_save_the_game_wrote() {
         "map_worldgen.bin",
         "map_meta.bin",
         "map_basements.bin",
+        "map_zone.bin",
+        "map_animals.bin",
         "players.db",
         "mods.txt",
     ] {
         if real.join(name).is_file() {
             std::fs::copy(real.join(name), save.join(name)).expect("copy");
+        }
+    }
+    if let Ok(cells) = std::fs::read_dir(real.join("metagrid")) {
+        std::fs::create_dir_all(save.join("metagrid")).expect("metagrid dir");
+        for e in cells.flatten() {
+            std::fs::copy(e.path(), save.join("metagrid").join(e.file_name())).expect("copy cell");
         }
     }
     std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
@@ -244,12 +252,14 @@ fn continue_reads_a_save_the_game_wrote() {
     let w = &s.world_load;
     assert_eq!(w.world.saved_world_version, 249);
     // nothing threw; IsoMetaGrid.load may name a few rooms the grid does not have (the original's
-    // `DebugType.General.error`). Whether the game names the same ones for this save is not measured.
+    // `DebugType.General.error`; whether the game names the same ones for this save is not measured), and the zone
+    // loads say how many zones they read (`DebugLog.log`)
     assert!(
         w.logged
             .iter()
-            .all(|e| e.starts_with("invalid room metaID #")
-                && e.ends_with(" while reading map_meta.bin")),
+            .all(|e| (e.starts_with("invalid room metaID #")
+                && e.ends_with(" while reading map_meta.bin"))
+                || e.starts_with("loading ") && e.contains(" zones from map_")),
         "{:?}",
         w.logged
     );
@@ -265,9 +275,12 @@ fn continue_reads_a_save_the_game_wrote() {
             .expect("SandboxOptions.instance");
     assert_eq!(options.0.borrow().save(), sand);
 
-    // map_t.bin and map_meta.bin were read; the meta grid has the size the save was made with
+    // map_t.bin, map_meta.bin, map_zone.bin and map_animals.bin were read
     assert!(w.game_time.is_some());
     assert!(w.map_meta.is_some());
+    assert!(w.map_zone.is_some());
+    assert!(w.map_animals.is_some());
+    assert!(!w.meta_grid.as_ref().expect("meta grid").zones.is_empty());
 
     // the player's position, from players.db as the game stored it: IsoChunkMap.worldXa/Ya/Za are the floored
     // squares, IsoWorld.worldX/worldY the chunk (8 squares)
