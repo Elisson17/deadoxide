@@ -347,6 +347,9 @@ impl ZomboidFileSystem {
     fn get_relative_file_known(&self, root_uri_path: &str, string: &str, is_dir: bool) -> String {
         let absolute_path = self.absolute_uri_text(string);
         let mut cp = absolute_path.to_lowercase();
+        // toURI asks isDirectory of the LOWER-CASED path: the same answer as the entry's own on Windows, but on a
+        // case-sensitive disk a mixed-case folder's lower-cased name is usually missing (no '/')
+        let is_dir = is_dir && (cfg!(windows) || cp == absolute_path || Path::new(&cp).is_dir());
         if is_dir && !cp.ends_with('/') {
             cp.push('/');
         }
