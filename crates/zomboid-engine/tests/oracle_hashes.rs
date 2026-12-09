@@ -1638,3 +1638,9 @@ fn wgchunkbounds_matches_original() {
 fn wgspecialzones_matches_original_when_measured() {
     check_worldgen_when_measured("wgspecialzones", &[]);
 }
+
+/// zombie.iso.SearchMode (the foraging overlay's fade) over SearchModeProbe's script.
+#[test]
+fn searchmode_matches_original() {
+    check("searchmode", &[]);
+}

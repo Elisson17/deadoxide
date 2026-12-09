@@ -532,6 +532,17 @@ was already proven by the `ingame` oracle (every call redirected).
   worn clothes, Base.IDcard and Base.KeyRing). Measured headless: OnCreatePlayer now stops at `getTimestampMs`
   (ISSearchManager.new:1314, ported only with a live viewport) and `ItemContainer.new` (ISInventoryPage
   GetFloorContainer:1531). This last round was committed WITHOUT running the tests (the user paused the work).
+  Tested on Linux 2026-12-09 (a save the real game wrote there, `Saves/Apocalypse/2026-12-09_09-47-12` copied to
+  `Saves/Sandbox` for the test): engine tests and menu_session pass, Lua parity IDENTICAL. The run also found `mods`
+  failing on Linux: getRelativeFile's folder slash follows `isDirectory` of the LOWER-CASED path (missing for a
+  mixed-case folder on a case-sensitive disk); fixed, `mods` 1586, `choosegameinfo` 588, `fonts` identical.
+  Then: `getTimestampMs`/`getTimestamp` read the session's clock (System.currentTimeMillis of the port) outside the
+  live UI too (no oracle for the value). `getSearchMode` and zombie.iso.SearchMode (+ PlayerSearchMode,
+  SearchModeFloat; spliced at 188-190 from the luaexpose measurement) are ported: `sh tools/oracle.sh searchmode`
+  (SearchModeProbe: enable, fade in/out through update with GameTime.setMultiplier, override, the floats' setters,
+  equalise, reset) 882 lines identical on Linux. The PlayerSearchMode.getShader* methods (isPlayerExterior) are NOT
+  PORTED. Measured headless: OnCreatePlayer now stops at `IsoPlayer.isAiming` (ISSearchManager.updateVisionBonuses:1164)
+  and `ItemContainer.new`; OnGameStart and OnTick as before; the session still draws 40 sprites.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

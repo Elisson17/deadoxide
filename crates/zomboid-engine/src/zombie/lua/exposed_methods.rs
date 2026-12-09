@@ -52,6 +52,8 @@ pub struct State {
     pub iso_player_instance: RefCell<Option<Object>>,
     /// IsoWorld.instance.currentCell (= IsoCell.instance), the Lua object of the cell IsoWorld.init loaded.
     pub iso_cell: RefCell<Option<Object>>,
+    /// SearchMode.instance (made by getInstance, null again after reset)
+    pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()
@@ -603,6 +605,9 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_search_mode::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
@@ -877,6 +882,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_search_mode::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = static_sandbox_method(class, name) {
         return Some(f);
     }
@@ -1000,6 +1008,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_search_mode::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_player::instance_method(class, name) {
         return Some(f);
     }

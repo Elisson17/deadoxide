@@ -556,6 +556,7 @@ sel wgbiomes && game_case wgbiomes WorldGenBiomesProbe
 # zombie.iso.worldgen.utils + enums + utils.triangulation: the coordinate records, Direction, CacheMap,
 # AreaSquareVar and the Delaunay triangulation, pure computation (no game state)
 sel wgutils && run_case wgutils WgUtilsProbe
+sel searchmode && run_case searchmode SearchModeProbe
 # zombie.iso.worldgen.WorldGenReader's remaining loaders: loadStaticModules (with the inline loadBiome and
 # loadPrefab), loadVeinsConfig, loadRoadConfig, loadAnimalsPath, loadBiomeMapConfig, and the zombie_voronoi
 # entries, over the same Lua state as wgbiomes
