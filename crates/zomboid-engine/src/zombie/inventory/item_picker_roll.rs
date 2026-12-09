@@ -252,7 +252,7 @@ fn is_clothing(class: ItemType) -> bool {
     matches!(class, ItemType::Clothing | ItemType::AlarmClockClothing)
 }
 
-fn has_tag(item: &Item, tag: &str) -> bool {
+pub(crate) fn has_tag(item: &Item, tag: &str) -> bool {
     match ResourceLocation::of(tag) {
         Ok(t) => item.tags.contains(&t),
         Err(_) => false,

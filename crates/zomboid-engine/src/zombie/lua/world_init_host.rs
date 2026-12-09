@@ -841,6 +841,8 @@ impl Session<'_> {
         self.load.chunks = st;
         self.chunk_host_done(np, log);
         self.load.cell = Some(r?);
+        // `new IsoCell(...)` sets IsoCell.instance; IsoWorld.init makes it currentCell
+        *self.s.lm.statics.state.iso_cell.borrow_mut() = Some(super::exposed_player::cell_object());
         Ok(true)
     }
 

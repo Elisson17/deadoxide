@@ -1212,6 +1212,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             ret(cf, Object::Table(t))
         },
+        // IsoCell.getInstance: the static `instance`, set by the constructor (the cell IsoWorld.init loads)
+        ("zombie.iso.IsoCell", "getInstance") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
+        },
         // Core.getGameMode: the static `gameMode`
         ("zombie.core.Core", "getGameMode") => |s, _, cf, n| {
             want_args(n, true, 0)?;

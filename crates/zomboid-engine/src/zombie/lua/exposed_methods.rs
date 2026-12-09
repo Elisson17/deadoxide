@@ -50,6 +50,8 @@ pub struct State {
     /// IsoPlayer.players (the Lua object of each local player; None is null) and IsoPlayer.instance.
     pub iso_players: RefCell<[Option<Object>; 4]>,
     pub iso_player_instance: RefCell<Option<Object>>,
+    /// IsoWorld.instance.currentCell (= IsoCell.instance), the Lua object of the cell IsoWorld.init loaded.
+    pub iso_cell: RefCell<Option<Object>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()

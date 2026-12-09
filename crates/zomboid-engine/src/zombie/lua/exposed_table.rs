@@ -31,7 +31,8 @@
 //! for MainScreen.continueLatestSave.
 //! zombie.characters.IsoPlayer (182, with java.lang.Short 183 and IsoPlayer[] 184 for its statics) from a Windows
 //! luaexpose measurement (2026-12-09), for the OnCreatePlayer handlers' players[0]; java.util.Stack (185, the
-//! object IsoGameCharacter.getCharacterActions returns) from the same measurement.
+//! object IsoGameCharacter.getCharacterActions returns) from the same measurement; zombie.iso.IsoCell (186, with
+//! IsoCell$PerPlayerRender[] at 187) likewise, for IsoObject.getCell.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -39,7 +40,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 186] = [
+pub static JAVA_CLASSES: [JavaClass; 188] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -227,10 +228,12 @@ pub static JAVA_CLASSES: [JavaClass; 186] = [
     JavaClass { name: "java.lang.Short", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "[Lzombie.characters.IsoPlayer;", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "java.util.Stack", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.IsoCell", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "[Lzombie.iso.IsoCell$PerPlayerRender;", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 157] = [
+pub static CLASSES: [Exposed; 158] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1328,6 +1331,13 @@ pub static CLASSES: [Exposed; 157] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("empty", 1), ("peek", 1), ("search", 1), ("pop", 1), ("remove", 2), ("size", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("clone", 1), ("sort", 1), ("clear", 1), ("indexOf", 2), ("lastIndexOf", 2), ("isEmpty", 1), ("replaceAll", 1), ("add", 2), ("get", 1), ("subList", 1), ("toArray", 3), ("iterator", 1), ("contains", 1), ("elements", 1), ("spliterator", 1), ("addAll", 2), ("trimToSize", 1), ("set", 1), ("forEach", 1), ("capacity", 1), ("ensureCapacity", 1), ("elementAt", 1), ("removeIf", 1), ("removeAll", 1), ("retainAll", 1), ("listIterator", 2), ("containsAll", 1), ("setSize", 1), ("copyInto", 1), ("removeElementAt", 1), ("insertElementAt", 1), ("removeAllElements", 1), ("firstElement", 1), ("lastElement", 1), ("removeElement", 1), ("addElement", 1), ("setElementAt", 1), ("getClass", 1), ("notifyAll", 1), ("stream", 1), ("parallelStream", 1), ("removeLast", 1), ("getFirst", 1), ("getLast", 1), ("addFirst", 1), ("addLast", 1), ("removeFirst", 1), ("reversed", 2)],
+    },
+    Exposed {
+        class: 186,
+        global: Some("IsoCell"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("toIntColor", S::Method(1)), ("getBuildings", S::Method(1)), ("getCellSizeInSquares", S::Method(1)), ("getCellSizeInChunks", S::Method(1)), ("setBuildings", S::Method(1)), ("getMaxHeight", S::Method(1)), ("getGComponent", S::Method(1)), ("getBComponent", S::Method(1)), ("getRComponent", S::Method(1)), ("FromMouseTile", S::Method(1)), ("isBasementWallAdjacentToTheVoid_North", S::Method(1)), ("isBasementWallAdjacentToTheVoid_West", S::Method(1)), ("CELL_SIZE_IN_CHUNKS", S::Object(124, "")), ("CELL_SIZE_IN_SQUARES", S::Object(124, "")), ("maxHeight", S::Object(124, "")), ("ENABLE_SQUARE_CACHE", S::Bool(false)), ("ISOANGLEFACTOR", S::Object(124, "")), ("ZOMBIESCANBUDGET", S::Object(124, "")), ("NEARESTZOMBIEDISTSQRMAX", S::Object(126, "")), ("RTF_SolidFloor", S::Object(124, "")), ("RTF_VegetationCorpses", S::Object(124, "")), ("RTF_MinusFloorCharacters", S::Object(124, "")), ("RTF_ShadedFloor", S::Object(124, "")), ("RTF_Shadows", S::Object(124, "")), ("ShadowSquares", S::Object(3, "")), ("MinusFloorCharacters", S::Object(3, "")), ("SolidFloor", S::Object(3, "")), ("ShadedFloor", S::Object(3, "")), ("VegetationCorpses", S::Object(3, "")), ("perPlayerRender", S::Object(187, "")), ("new", S::Method(1))],
+        methods: &[("update", 1), ("blocked", 1), ("save", 1), ("isNull", 1), ("getChunkMap", 1), ("getMinX", 1), ("getMinY", 1), ("getMaxY", 1), ("getMaxX", 1), ("IsBehindStuff", 1), ("getProcessItems", 1), ("DoBuilding", 1), ("getGridSquare", 3), ("getRoom", 1), ("getZombieList", 1), ("Remove", 1), ("getObjectList", 1), ("Dispose", 1), ("setWidth", 1), ("getWidth", 1), ("setHeight", 1), ("getAnimals", 1), ("setDrag", 1), ("CanBuildingSquareOccludePlayer", 1), ("addToProcessIsoObjectRemove", 1), ("removeFromStaticUpdaterObjectList", 1), ("addMovingObject", 1), ("getChunk", 1), ("addToProcessItemsRemove", 2), ("addToProcessItems", 2), ("getFakeZombieForHit", 1), ("getChunkForGridSquare", 1), ("render", 1), ("getHeight", 1), ("getRainIntensity", 1), ("getVehicles", 1), ("removeLamppost", 2), ("getLamppostPositions", 1), ("getAddList", 1), ("addTileObject", 1), ("getSurvivorList", 1), ("isSafeToAdd", 1), ("getRemoveList", 1), ("addToProcessIsoObject", 1), ("EnsureSurroundNotNull", 1), ("IsPlayerWindowPeeking", 1), ("addLamppost", 2), ("RenderTiles", 1), ("getWindowList", 1), ("getOrCreateGridSquare", 1), ("removeFromWindowList", 1), ("addToWindowList", 1), ("isInChunkMap", 1), ("removeHeatSource", 1), ("addHeatSource", 1), ("getSpriteManager", 1), ("getDrag", 1), ("RenderSnow", 1), ("renderRain", 1), ("setMinY", 1), ("getMinZ", 1), ("LoadPlayer", 1), ("setMinX", 1), ("setWorldX", 1), ("getMaxZ", 1), ("getWorldY", 1), ("getWorldX", 1), ("setMaxY", 1), ("setMinZ", 1), ("setMaxZ", 1), ("setWorldY", 1), ("setMaxX", 1), ("PlaceLot", 3), ("ConnectNewSquare", 1), ("setCacheChunk", 2), ("drawStencilMask", 1), ("renderShadows", 1), ("SetCutawayRoomsForPlayer", 1), ("flattenAnyFoliage", 1), ("getPerPlayerRenderAt", 1), ("renderDebugLighting", 1), ("renderDebugPhysics", 1), ("IsCutawaySquare", 1), ("RenderFloorShading", 1), ("createNewGridSquare", 1), ("setCacheGridSquare", 1), ("getGridSquareDirect", 1), ("AddUniqueToBuildingList", 1), ("isInStencil", 1), ("GetPeekedInBuilding", 1), ("getWidthInTiles", 1), ("ProcessSpottedRooms", 1), ("gridSquareIsSnow", 1), ("getNearestVisibleZombie", 1), ("initTileShaders", 1), ("getCurrentLotHeader", 1), ("getStencilAreas", 1), ("getDangerUpdate", 1), ("DistanceFromSupport", 1), ("getRandomOutdoorTile", 1), ("getSnowTarget", 1), ("getLightSourceAt", 1), ("getBuildingList", 1), ("getCurrentLightY", 1), ("setCurrentLightX", 1), ("setLightInfoUpdate", 1), ("getBestBuildings", 1), ("getNetworkPlayer", 1), ("getClosestBuildingExcept", 1), ("getDangerScore", 1), ("getCurrentLightX", 1), ("setCurrentLightY", 1), ("setCurrentLightZ", 1), ("getRoomList", 1), ("GetEffectivePlayerRoomId", 1), ("getCurrentLightZ", 1), ("setDangerUpdate", 1), ("getLightInfoUpdate", 1), ("getObjectListForLua", 1), ("getStaticUpdaterObjectList", 1), ("getRemoteSurvivorList", 1), ("getProcessIsoObjects", 1), ("getProcessItemsRemove", 1), ("setSafeToAdd", 1), ("checkHaveRoof", 1), ("resumeVehicleSounds", 1), ("setCacheGridSquareLocal", 1), ("getHeightInTiles", 1), ("getHeatSourceTemperature", 1), ("setRainSpeed", 1), ("getLuaObjectList", 1), ("setRainAlpha", 1), ("reloadRainTextures", 1), ("DeleteAllMovingObjects", 1), ("setRainIntensity", 1), ("getRelativeGridSquare", 1), ("clearCacheGridSquare", 1), ("updateHeatSources", 1), ("invalidatePeekedRoom", 1), ("getRandomFreeTileInRoom", 1), ("putInVehicle", 1), ("getMaxFloors", 1), ("getProcessIsoObjectRemove", 1), ("addToStaticUpdaterObjectList", 1), ("GetBuildingsInFrontOfMustSeeSquare", 1), ("GetBuildingsInFrontOfCharacter", 1), ("DoesSquareHaveValidCutaways", 1), ("CalculateVertColoursForTile", 1), ("addToProcessWorldItemsRemove", 1), ("collapsibleBuildingSquareAlgorithm", 1), ("IsCollapsibleBuildingSquare", 1), ("GetSquaresAroundPlayerSquare", 1), ("getFreeTile", 1), ("getBuildingScores", 1), ("roomSpotted", 1), ("getHeatSourceHighestTemperature", 1), ("addToProcessWorldItems", 1), ("getProcessWorldItems", 1), ("getPushableObjectList", 1), ("setSnowTarget", 1), ("getWeatherFX", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

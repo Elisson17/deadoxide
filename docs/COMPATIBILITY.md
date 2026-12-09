@@ -523,6 +523,15 @@ was already proven by the `ingame` oracle (every call redirected).
   getCurrentSquare/getSquare return that square's Lua object (one per square) and getInventory the player's
   ItemContainer object. Measured headless: OnCreatePlayer now stops at `getCell` (ISSearchManager) and
   `ItemContainer.getCapacityWeight` (ISInventoryPage.loadWeight). Engine tests pass except the three known goldens.
+  Then: IsoObject.getCell / IsoCell.getInstance answer the cell's Lua object (zombie.iso.IsoCell spliced at 186, with
+  IsoCell$PerPlayerRender[] at 187, from the same luaexpose measurement; set when CellLoader makes the cell), and the
+  player's ItemContainer.getCapacityWeight is IsoGameCharacter.getInventoryWeight (worn/hand items through
+  getEquippedWeight with ZomboidGlobals.EquippedOrWornEncumbranceMultiplier, the key ring fake-equipped through
+  InventoryContainer.getEquippedWeight, the rest getUnequippedWeight; Food/HandWeapon weights, ammo, fluid and hotbar
+  weights NOT PORTED). The weight VALUE is UNKNOWN against the original (no oracle yet: the save's inventory is six
+  worn clothes, Base.IDcard and Base.KeyRing). Measured headless: OnCreatePlayer now stops at `getTimestampMs`
+  (ISSearchManager.new:1314, ported only with a live viewport) and `ItemContainer.new` (ISInventoryPage
+  GetFloorContainer:1531). This last round was committed WITHOUT running the tests (the user paused the work).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

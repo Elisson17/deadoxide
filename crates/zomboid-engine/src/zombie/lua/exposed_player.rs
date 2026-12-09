@@ -7,7 +7,14 @@ use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, this, want_args}
 use super::exposer::{class_named, Fail, Imp};
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::characters::iso_player::IsoPlayer;
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
+use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::inventory::item_picker_roll::{
+    has_tag, script_actual_weight, script_complex, script_item_type, script_str,
+};
+use crate::zombie::scripting::item::Item;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+use crate::zombie::scripting::script_manager::ScriptManager;
 
 /// One IsoPlayer: the loaded state plus the fields the load does not write (their initialisers or what the
 /// constructor sets).
@@ -48,6 +55,21 @@ impl Userdata for PlayerInventoryObject {
             None => ("none".into(), "null".into()),
         };
         format!("ItemContainer:[type:{ty}, parent:{parent}]")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.iso.IsoCell as a Lua value: the session's one cell (its state stays in the world load).
+pub struct IsoCellObject;
+
+impl Userdata for IsoCellObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.iso.IsoCell")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.iso.IsoCell@{:x}", hash(self))
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -180,6 +202,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "java.util.Stack" {
         return stack_method(name);
     }
+    if class == "zombie.inventory.ItemContainer" {
+        return inventory_method(name);
+    }
     if class != "zombie.characters.IsoPlayer" {
         return None;
     }
@@ -237,6 +262,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
                 ret(cf, Object::Nil)
             })
+        },
+        // IsoObject.getCell: `IsoWorld.instance.currentCell`
+        "getCell" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            me(cf)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
         },
         // IsoGameCharacter.getInventory: `inventory`
         "getInventory" => |_, _, cf, n| {
@@ -333,6 +365,153 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// zombie.inventory.InventoryItem.getActualWeight for the item classes ported here (the base method,
+/// getActualWeightUnmodded): 0 when the display name equals the full type, else `actualWeight` (the save's custom
+/// weight, else the script's). Food and HandWeapon override it: NOT PORTED.
+fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    if matches!(item.kind, ItemKind::Food(_) | ItemKind::Weapon(_)) {
+        return Err(format!(
+            "the actual weight of {} ({:?})",
+            item.full_type, item.item_type
+        ));
+    }
+    // originalName is the script's display name (InventoryItemFactory.CreateItem); a saved custom name replaces it
+    let display = match &item.name {
+        Some(n) => n.clone(),
+        None => script_str(script, "displayName")
+            .map(str::to_string)
+            .unwrap_or_else(|| script.full_name()),
+    };
+    if display == item.full_type {
+        return Ok(0.0);
+    }
+    Ok(item
+        .custom_weight
+        .unwrap_or_else(|| script_actual_weight(script))
+        .max(0.0))
+}
+
+fn script_of<'a>(scripts: &'a ScriptManager, item: &InventoryItem) -> Result<&'a Item, String> {
+    scripts
+        .items
+        .iter()
+        .find(|s| s.full_name() == item.full_type)
+        .ok_or_else(|| format!("the script of {}", item.full_type))
+}
+
+/// InventoryItem.getContentsWeight (and InventoryContainer's: the inner container's contents): ammo and fluid
+/// contents are NOT PORTED; an item without them weighs nothing inside.
+fn contents_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    if script_complex(script, "ammotype").is_some() || script.contains_component("FluidContainer") {
+        return Err(format!("the contents weight of {}", item.full_type));
+    }
+    match &item.kind {
+        ItemKind::Container(c) => container_contents_weight(scripts, &c.container),
+        _ => Ok(0.0),
+    }
+}
+
+/// ItemContainer.getContentsWeight: the sum of the items' getUnequippedWeight, in order.
+fn container_contents_weight(scripts: &ScriptManager, c: &ItemContainer) -> Result<f32, String> {
+    let mut total = 0.0f32;
+    for item in &c.items {
+        total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
+    }
+    Ok(total)
+}
+
+/// IsoGameCharacter.getInventoryWeight over the player's own inventory (every item there has it as outermost
+/// container, whose parent is the player): a hotbar-attached item that is not equipped weighs getHotbarEquippedWeight
+/// (NOT PORTED), an item neither equipped (worn or in a hand) nor fake-equipped (a key ring) its getUnequippedWeight,
+/// the others their getEquippedWeight (InventoryContainer's: the actual weight times the multiplier plus the contents
+/// reduced by WeightReduction).
+fn inventory_weight(
+    scripts: &ScriptManager,
+    p: &IsoPlayer,
+    multiplier: f64,
+) -> Result<f32, String> {
+    let c = &p.character;
+    let saved_id = |i: usize| {
+        c.saved_items
+            .get(i)
+            .and_then(|o| o.as_ref())
+            .map(|it| it.id)
+    };
+    let equipped_ids: Vec<i32> = p
+        .worn_items
+        .iter()
+        .map(|(_, i)| *i)
+        .chain(c.left_hand)
+        .chain(c.right_hand)
+        .filter_map(saved_id)
+        .collect();
+    let mut total = 0.0f32;
+    for item in &c.inventory.items {
+        let equipped = equipped_ids.contains(&item.id);
+        let script = script_of(scripts, item)?;
+        let key_ring = script_item_type(script)? == ItemType::KeyRing
+            || has_tag(script, "KeyRing") && matches!(item.kind, ItemKind::Container(_));
+        if item.attached_slot > -1 && !equipped {
+            return Err(format!("the hotbar weight of {}", item.full_type));
+        } else if !equipped && !key_ring {
+            total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
+        } else if let ItemKind::Container(bag) = &item.kind {
+            let reduction = if bag.weight_reduction > 0 {
+                1.0f32 - bag.weight_reduction as f32 / 100.0f32
+            } else {
+                1.0f32
+            };
+            total += actual_weight(scripts, item)? * multiplier as f32
+                + contents_weight(scripts, item)? * reduction;
+        } else {
+            total += (actual_weight(scripts, item)? + contents_weight(scripts, item)?)
+                * multiplier as f32;
+        }
+    }
+    Ok(total)
+}
+
+fn inventory_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // ItemContainer.getCapacityWeight of a player's inventory: 0 for a ghost or unlimited carry (cheats, which
+        // PlayerCheats.isSet allows only with Core.debug or on a client or server: never in this non-debug single
+        // player session), else IsoGameCharacter.getInventoryWeight
+        "getCapacityWeight" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            // another container's (a survivor's) is NOT PORTED
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let inv = u
+                .as_any()
+                .downcast_ref::<PlayerInventoryObject>()
+                .ok_or_else(|| not_ported("zombie.inventory.ItemContainer.getCapacityWeight"))?;
+            let owner = inv.owner.upgrade().ok_or_else(npe)?;
+            let client = s.state.client.borrow().clone();
+            let shared = client
+                .as_ref()
+                .and_then(|c| c.shared.get())
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let multiplier = s
+                .state
+                .zomboid_globals
+                .borrow()
+                .field("equippedOrWornEncumbranceMultiplier");
+            let w = inventory_weight(&shared.scripts, &owner.player.borrow(), multiplier)
+                .map_err(|e| not_ported(&e))?;
+            super::exposed_methods::ret_float(cf, w)
+        },
+        _ => return None,
+    })
+}
+
+/// The Lua object of a new IsoCell.
+pub fn cell_object() -> Object {
+    Object::Userdata(Rc::new(IsoCellObject))
 }
 
 /// The Lua object of players[0], made by `IsoCell.LoadPlayer`.
