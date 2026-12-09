@@ -637,5 +637,23 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(ring:getVisual() == nil and ring:getClothingItem() == nil)",
     )
     .expect("key ring button from Lua");
+    // the inventory pane's refreshContainer: wornItems lists the 5 worn clothes as the same objects getItems holds (it
+    // keys a table by them), hand items are equipped, the inventory contains its own items and not the bag's, the
+    // bag's inner container belongs to the ring, getItemsFromCategory("Container") finds the ring, and drawDirty is
+    // false: the page's own refreshContainer cleared it while OnCreatePlayer built the page
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local inv = p:getInventory() local it = inv:getItems() local mine = {} \
+         for i = 0, it:size() - 1 do mine[it:get(i)] = true assert(not it:get(i):isHidden()) \
+           assert(type(it:get(i):getName(p)) == 'string') end \
+         local w = p:getWornItems() assert(w == p:getWornItems() and w:size() == 5) \
+         for i = 0, w:size() - 1 do local x = w:get(i):getItem() \
+           assert(mine[x] and x:getCategory() == 'Clothing' and p:isEquipped(x)) end \
+         for _, h in ipairs({p:getPrimaryHandItem(), p:getSecondaryHandItem()}) do assert(mine[h] and p:isEquipped(h)) end \
+         local rings = inv:getItemsFromCategory('Container') assert(rings:size() == 1) local ring = rings:get(0) \
+         assert(inv:contains(ring) and not ring:getInventory():contains(ring)) \
+         assert(ring:getInventory():getContainingItem() == ring and inv:getContainingItem() == nil) \
+         assert(not inv:isDrawDirty()) inv:setDrawDirty(true) assert(inv:isDrawDirty()) inv:setDrawDirty(false)",
+    )
+    .expect("inventory pane from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

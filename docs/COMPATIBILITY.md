@@ -580,6 +580,15 @@ was already proven by the `ingame` oracle (every call redirected).
   one the game saved ("Porta-chaves <character>", the game ran in Portuguese), its texture getTexture's Item_KeyRing.
   Measured headless: the inventory page's whole on-character branch of refreshBackpacks now runs; it stops at
   `IsoPlayer.getWornItems` (refreshContainer:2055).
+  Then: IsoGameCharacter.getWornItems (one WornItems object: size/isEmpty/get, WornItem.getItem the same item object
+  getItems lists, as the pane keys a table by them; zombie.characters.WornItems.WornItems/WornItem spliced from the
+  luaexpose measurement), getPrimaryHandItem/getSecondaryHandItem (`leftHandItem`/`rightHandItem` as item objects),
+  InventoryItem.isHidden/IsFood/getDisplayCategory/getUnequippedWeight, getName(IsoPlayer) and Clothing.getName
+  (Dirty/Bloody/Soaked/Wet/Broken/Worn from the loaded fields), ItemContainer.contains(item) (own list only),
+  setDrawDirty/isDrawDirty, getContainingItem and getItemsFromCategory (the player's inventory; a bag's NOT PORTED).
+  Tested in menu_session on the real save. Measured headless: refreshContainer now runs whole; the page stops in
+  updateItemCount at `getItemsFromCategory` of the key ring's inner container (countItemsRecursive:648): the items
+  inside a bag have no Lua objects yet.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

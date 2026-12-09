@@ -257,6 +257,90 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let l = super::exposed_inventory_item::items_list(&owner)?;
             ret(cf, Object::Userdata(l))
         },
+        // ItemContainer.contains(InventoryItem): `items.contains(item)`, the container's own list only (a loaded item
+        // is in its player's inventory; the overloads taking a type name are NOT PORTED)
+        "contains" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Userdata(arg) = cf.get(1) else {
+                return Err(not_ported("ItemContainer.contains with these arguments"));
+            };
+            let Some(item) = arg
+                .as_any()
+                .downcast_ref::<super::exposed_inventory_item::LoadedItemObject>()
+            else {
+                return Err(not_ported("ItemContainer.contains with these arguments"));
+            };
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let mine = match u.as_any().downcast_ref::<PlayerInventoryObject>() {
+                Some(inv) => inv.owner.ptr_eq(&item.owner),
+                None => false,
+            };
+            ret_bool(cf, mine)
+        },
+        // ItemContainer.getContainingItem: `containingItem`, the bag of a bag's inner container, else null
+        "getContainingItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() else {
+                with_container(cf, |_, _| ())?;
+                return ret(cf, Object::Nil);
+            };
+            let owner = b.owner.upgrade().ok_or_else(npe)?;
+            let l = super::exposed_inventory_item::items_list(&owner)?;
+            let item = l.0.borrow().get(b.index).cloned().ok_or_else(npe)?;
+            ret(cf, item)
+        },
+        // ItemContainer.getItemsFromCategory: getAllCategory, a new list of the items whose getCategory equals it (the
+        // player's inventory; a Lua-made container's is empty; a bag's inner items NOT PORTED)
+        "getItemsFromCategory" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let cat = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let mut out = Vec::new();
+            if let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() {
+                let owner = inv.owner.upgrade().ok_or_else(npe)?;
+                let l = super::exposed_inventory_item::items_list(&owner)?;
+                for o in l.0.borrow().iter() {
+                    if let Object::Userdata(i) = o {
+                        if super::exposed_inventory_item::category(i.class().name) == cat {
+                            out.push(o.clone());
+                        }
+                    }
+                }
+            } else if let Some(c) = u.as_any().downcast_ref::<ContainerObject>() {
+                if !c.c.borrow().items.is_empty() {
+                    return Err(not_ported(
+                        "ItemContainer.getItemsFromCategory of a filled Lua-made container",
+                    ));
+                }
+            } else {
+                return Err(not_ported("ItemContainer.getItemsFromCategory of a bag"));
+            }
+            ret(
+                cf,
+                Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(
+                    RefCell::new(out),
+                ))),
+            )
+        },
+        // ItemContainer.setDrawDirty / isDrawDirty: `drawDirty`
+        "setDrawDirty" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = bool_arg(cf, 1)?;
+            with_container(cf, |c, _| c.draw_clean = !b)?;
+            Ok(0)
+        },
+        "isDrawDirty" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = with_container(cf, |c, _| !c.draw_clean)?;
+            ret_bool(cf, b)
+        },
         // ItemContainer.getMaxWeight: the parent character's getMaxWeight, else getCapacity
         "getMaxWeight" => |_, _, cf, n| {
             want_args(n, true, 0)?;

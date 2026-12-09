@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, this, want_args};
 use super::exposer::{class_named, Fail, Imp};
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::characters::iso_player::IsoPlayer;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
@@ -43,6 +44,8 @@ pub struct IsoPlayerObject {
     pub is_aiming: bool,
     /// IsoGameCharacter.maxWeight: the field's 8 (BodyDamage.Update recomputes it every tick: NOT PORTED)
     pub max_weight: i32,
+    /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
+    pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -146,6 +149,7 @@ impl IsoPlayerObject {
             attack_anim_throw_timer: now_ms,
             is_aiming: false,
             max_weight: 8,
+            worn: RefCell::new(None),
         })
     }
 
@@ -258,18 +262,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, has_trait(p, &["Inventive", "Inventive_prof"]))
             )
         },
-        // IsoGameCharacter.getPrimaryHandItem: `leftHandItem`; an item object is NOT PORTED yet, so only null returns
-        "getPrimaryHandItem" => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            player!(cf, p, {
-                if p.player.borrow().character.left_hand.is_some() {
-                    return Err(not_ported(
-                        "zombie.characters.IsoGameCharacter.getPrimaryHandItem (an item)",
-                    ));
-                }
-                ret(cf, Object::Nil)
-            })
-        },
         // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when
         // the vehicle loads, NOT PORTED)
         "getVehicle" => |_, _, cf, n| {
@@ -291,6 +283,32 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             ret(cf, cell.unwrap_or(Object::Nil))
         },
         // IsoGameCharacter.getInventory: `inventory`
+        // IsoGameCharacter.getWornItems: `wornItems` (one object)
+        "getWornItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let w = p
+                    .worn
+                    .borrow_mut()
+                    .get_or_insert_with(|| {
+                        Rc::new(super::exposed_inventory_item::WornItemsObject {
+                            owner: p.inventory.owner.clone(),
+                        })
+                    })
+                    .clone();
+                ret(cf, Object::Userdata(w))
+            })
+        },
+        // IsoGameCharacter.getPrimaryHandItem: `leftHandItem`
+        "getPrimaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, hand_item(cf, p, true))
+        },
+        // IsoGameCharacter.getSecondaryHandItem: `rightHandItem`
+        "getSecondaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, hand_item(cf, p, false))
+        },
         // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
         "isEquipped" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -422,6 +440,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
 /// zombie.inventory.InventoryItem.getActualWeight for the item classes ported here (the base method,
 /// getActualWeightUnmodded): 0 when the display name equals the full type, else `actualWeight` (the save's custom
 /// weight, else the script's). Food and HandWeapon override it: NOT PORTED.
+/// InventoryItem.getUnequippedWeight: getActualWeight + getContentsWeight.
+pub(super) fn unequipped_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    Ok(actual_weight(scripts, item)? + contents_weight(scripts, item)?)
+}
+
 fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
     let script = script_of(scripts, item)?;
     if matches!(item.kind, ItemKind::Food(_) | ItemKind::Weapon(_)) {
@@ -444,6 +467,24 @@ fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, S
         .custom_weight
         .unwrap_or_else(|| script_actual_weight(script))
         .max(0.0))
+}
+
+/// The Lua object of a hand item (`leftHandItem` for the primary hand), nil for an empty hand.
+fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::exposer::Ret {
+    let saved = {
+        let c = &p.player.borrow().character;
+        if primary {
+            c.left_hand
+        } else {
+            c.right_hand
+        }
+    };
+    let Some(saved) = saved else {
+        return ret(cf, Object::Nil);
+    };
+    let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
+    let o = super::exposed_inventory_item::saved_item_object(&owner, saved)?;
+    ret(cf, o)
 }
 
 /// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.

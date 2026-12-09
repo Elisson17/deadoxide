@@ -6,7 +6,8 @@ use std::rc::{Rc, Weak};
 use super::exposed_item_container::BagContainerObject;
 
 use super::exposed_methods::{
-    hash, npe, ret, ret_bool, ret_int, ret_str, type_error, want_args, ArrayListObject,
+    hash, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, type_error, want_args,
+    ArrayListObject,
 };
 use super::exposed_player::{equipped_ids, script_of, IsoPlayerObject};
 use super::exposer::JavaStatics;
@@ -17,7 +18,8 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_picker_roll::{has_tag, script_complex};
-use crate::zombie::scripting::item::Value;
+use crate::zombie::inventory::types::clothing::ClothingSave;
+use crate::zombie::scripting::item::{Item, Value};
 
 const INVENTORY_ITEM: &str = "zombie.inventory.InventoryItem";
 
@@ -86,7 +88,7 @@ fn class_of(t: ItemType) -> Result<&'static str, Fail> {
 }
 
 /// getCategory of each class (`mainCategory`, which nothing sets, else the class's own; InventoryItem's "Item")
-fn category(class: &str) -> &'static str {
+pub fn category(class: &str) -> &'static str {
     match class.rsplit('.').next().unwrap_or_default() {
         "Key" => "Key",
         "WeaponPart" => "WeaponPart",
@@ -156,6 +158,28 @@ fn with_item<R>(
         .get(o.index)
         .ok_or_else(npe)?;
     f(item, &p)
+}
+
+/// Runs `f` on the receiver's item and its script.
+fn with_script<R>(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    f: impl FnOnce(&InventoryItem, &Item) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    let client = s
+        .state
+        .client
+        .borrow()
+        .clone()
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let shared = client
+        .shared
+        .get()
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    with_item(cf, |i, _| {
+        let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+        f(i, script)
+    })
 }
 
 /// IsoGameCharacter.isEquipped(item): worn (`wornItems.contains`) or in a hand.
@@ -257,6 +281,68 @@ fn texture(
 /// script's translated display name), prefixed "Broken" or "Worn" through IGUI_ClothingNaming. A fluid container, a
 /// remote control link, a vehicle part type, blood (Clothing, HandWeapon, a bag with a BloodLocation), sharpness, an
 /// empty drainable or weapon part and an activated item are NOT PORTED.
+/// `name`: the saved one, else `originalName` (the script's translated display name).
+fn display_name(item: &InventoryItem, script: &Item) -> String {
+    match &item.name {
+        Some(n) => n.clone(),
+        None => match script.get("displayName") {
+            Some(Value::Str(Some(n))) => n.clone(),
+            _ => item.full_type.clone(),
+        },
+    }
+}
+
+/// zombie.inventory.types.Clothing.getName: Dirty (`dirtyness > 15`), Bloody (`bloodLevel > 25`), Soaked
+/// (`wetness >= 100`) or Wet (`> 25`), Broken or Worn (`condition < conditionMax / 3`), joined through
+/// IGUI_ClothingNaming (the fields as loaded; a fluid container was refused above).
+fn clothing_name(
+    client: &crate::zombie::game_window::ClientStartup,
+    item: &InventoryItem,
+    c: &ClothingSave,
+    name: String,
+) -> Result<String, Fail> {
+    let mut t = client.translator.borrow_mut();
+    let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
+    let mut prefix = String::new();
+    if c.dirtyness.unwrap_or(0.0) > 15.0f32 {
+        prefix += &(text("IGUI_ClothingName_Dirty")? + ", ");
+    }
+    if c.blood_level.unwrap_or(0.0) > 25.0f32 {
+        prefix += &(text("IGUI_ClothingName_Bloody")? + ", ");
+    }
+    if c.wetness >= 100.0f32 {
+        prefix += &(text("IGUI_ClothingName_Soaked")? + ", ");
+    } else if c.wetness > 25.0f32 {
+        prefix += &(text("IGUI_ClothingName_Wet")? + ", ");
+    }
+    if item.broken.unwrap_or(false) {
+        prefix += &(text("Tooltip_Clothing_broken")? + ", ");
+    } else if (item.condition as f32) < item.condition_max as f32 / 3.0f32 {
+        prefix += &(text("IGUI_ClothingName_Worn")? + ", ");
+    }
+    finish_name(&mut t, prefix, name)
+}
+
+/// The end of getName: `prefix` without its last ", ", trimmed; the name alone, or IGUI_ClothingNaming(prefix, name).
+fn finish_name(
+    t: &mut crate::zombie::core::translator::Translator,
+    mut prefix: String,
+    name: String,
+) -> Result<String, Fail> {
+    if prefix.chars().count() > 2 {
+        prefix = prefix.chars().take(prefix.chars().count() - 2).collect();
+    }
+    let prefix = crate::java::trim(&prefix).to_string();
+    if prefix.is_empty() {
+        return Ok(name);
+    }
+    t.get_text(
+        "IGUI_ClothingNaming",
+        &[FormatArg::Str(prefix), FormatArg::Str(name)],
+    )
+    .map_err(|e| not_ported(&e))
+}
+
 fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> {
     let client = s
         .state
@@ -273,6 +359,9 @@ fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> 
         return Err(not_ported(
             "InventoryItem.getName of a fluid container or a linked remote",
         ));
+    }
+    if let ItemKind::Clothing(c, _) = &item.kind {
+        return clothing_name(&client, item, c, display_name(item, script));
     }
     if !matches!(script.get("vehicleType"), Some(Value::I32(0)) | None) {
         return Err(not_ported("InventoryItem.getName of a vehicle part"));
@@ -293,13 +382,7 @@ fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> 
     if item.activated && matches!(script.get("activatedItem"), Some(Value::Bool(true))) {
         return Err(not_ported("InventoryItem.getName of an activated item"));
     }
-    let fake = match &item.name {
-        Some(n) => n.clone(),
-        None => match script.get("displayName") {
-            Some(Value::Str(Some(n))) => n.clone(),
-            _ => item.full_type.clone(),
-        },
-    };
+    let fake = display_name(item, script);
     let broken = item.broken.unwrap_or(false);
     let mut t = client.translator.borrow_mut();
     let mut prefix = String::new();
@@ -314,21 +397,147 @@ fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> 
             .map_err(|e| not_ported(&e))?
             + ", ");
     }
-    if prefix.chars().count() > 2 {
-        prefix = prefix.chars().take(prefix.chars().count() - 2).collect();
+    finish_name(&mut t, prefix, fake)
+}
+
+/// The Lua object of the item at index `saved` of the player's `saved_items` (worn and hand indexes point there): the
+/// same object getItems lists (`inventory.items` is `saved_items` without the uncreatable ones).
+pub fn saved_item_object(p: &Rc<IsoPlayerObject>, saved: usize) -> Result<Object, Fail> {
+    let index = {
+        let player = p.player.borrow();
+        let saved_items = &player.character.saved_items;
+        if saved_items.get(saved).is_none_or(|o| o.is_none()) {
+            return Ok(Object::Nil);
+        }
+        saved_items[..saved].iter().filter(|o| o.is_some()).count()
+    };
+    let l = items_list(p)?;
+    let o = l.0.borrow().get(index).cloned().ok_or_else(npe)?;
+    Ok(o)
+}
+
+const WORN_ITEMS: &str = "zombie.characters.WornItems.WornItems";
+const WORN_ITEM: &str = "zombie.characters.WornItems.WornItem";
+
+/// IsoGameCharacter.wornItems (zombie.characters.WornItems.WornItems) of a player, as a Lua value.
+pub struct WornItemsObject {
+    pub owner: Weak<IsoPlayerObject>,
+}
+
+impl Userdata for WornItemsObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(WORN_ITEMS)
     }
-    let prefix = crate::java::trim(&prefix).to_string();
-    if prefix.is_empty() {
-        return Ok(fake);
+    fn java_to_string(&self) -> String {
+        format!("{WORN_ITEMS}@{:x}", hash(self))
     }
-    t.get_text(
-        "IGUI_ClothingNaming",
-        &[FormatArg::Str(prefix), FormatArg::Str(fake)],
-    )
-    .map_err(|e| not_ported(&e))
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The `index`-th WornItem of a player's wornItems (a new Lua object for each `get`; the original hands out the
+/// list's own WornItem, which the inventory page only reads).
+pub struct WornItemObject {
+    pub owner: Weak<IsoPlayerObject>,
+    pub index: usize,
+}
+
+impl Userdata for WornItemObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(WORN_ITEM)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{WORN_ITEM}@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn worn_owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
+    let Object::Userdata(u) = cf.get(0) else {
+        return Err(npe());
+    };
+    let o = u
+        .as_any()
+        .downcast_ref::<WornItemsObject>()
+        .ok_or_else(npe)?;
+    o.owner.upgrade().ok_or_else(npe)
+}
+
+fn worn_items_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        "size" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = worn_owner(cf)?;
+            let len = p.player.borrow().worn_items.len() as i32;
+            ret_int(cf, len)
+        },
+        "isEmpty" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = worn_owner(cf)?;
+            let empty = p.player.borrow().worn_items.is_empty();
+            ret_bool(cf, empty)
+        },
+        // WornItems.get(int): `items.get(index)` (ArrayList's IndexOutOfBoundsException)
+        "get" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let i = int_arg(cf, 1)?;
+            let p = worn_owner(cf)?;
+            let len = p.player.borrow().worn_items.len();
+            match usize::try_from(i) {
+                Ok(index) if index < len => ret(
+                    cf,
+                    Object::Userdata(Rc::new(WornItemObject {
+                        owner: Rc::downgrade(&p),
+                        index,
+                    })),
+                ),
+                _ => Err(Throwable::Java {
+                    class: "java.lang.IndexOutOfBoundsException",
+                    message: Some(format!("Index {i} out of bounds for length {len}")),
+                }
+                .into()),
+            }
+        },
+        _ => return None,
+    })
+}
+
+fn worn_item_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        "getItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let o = u
+                .as_any()
+                .downcast_ref::<WornItemObject>()
+                .ok_or_else(npe)?;
+            let p = o.owner.upgrade().ok_or_else(npe)?;
+            let saved = p
+                .player
+                .borrow()
+                .worn_items
+                .get(o.index)
+                .map(|(_, i)| *i)
+                .ok_or_else(npe)?;
+            let item = saved_item_object(&p, saved)?;
+            ret(cf, item)
+        },
+        _ => return None,
+    })
 }
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == WORN_ITEMS {
+        return worn_items_method(name);
+    }
+    if class == WORN_ITEM {
+        return worn_item_method(name);
+    }
     if class != INVENTORY_ITEM && !class.starts_with("zombie.inventory.types.") {
         return None;
     }
@@ -396,11 +605,57 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 None => ret(cf, Object::Nil),
             }
         },
-        // InventoryItem.getName(): getName(null)
+        // InventoryItem.getName() and getName(IsoPlayer): neither InventoryItem's nor Clothing's body reads the player
         "getName" => |s, _, cf, n| {
-            want_args(n, true, 0)?;
+            if n != 1 && n != 2 {
+                want_args(n, true, 0)?;
+            }
             let v = with_item(cf, |i, _| item_name(s, i))?;
             ret_str(cf, Some(&v))
+        },
+        // InventoryItem.isHidden: `scriptItem.isHidden()` (the Hidden parameter)
+        "isHidden" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let hidden = with_script(s, cf, |_, script| {
+                Ok(matches!(script.get("hidden"), Some(Value::Bool(true))))
+            })?;
+            ret_bool(cf, hidden)
+        },
+        // InventoryItem.IsFood: false; Food's true
+        "IsFood" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let food = with_item(cf, |i, _| Ok(i.item_type == ItemType::Food))?;
+            ret_bool(cf, food)
+        },
+        // InventoryItem.getDisplayCategory: `displayCategory`, the script's DisplayCategory (InstanceItem)
+        "getDisplayCategory" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let c = with_script(s, cf, |_, script| {
+                Ok(match script.get("displayCategory") {
+                    Some(Value::Str(c)) => c.clone(),
+                    _ => None,
+                })
+            })?;
+            ret_str(cf, c.as_deref())
+        },
+        // InventoryItem.getUnequippedWeight: getActualWeight + getContentsWeight
+        "getUnequippedWeight" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s
+                .state
+                .client
+                .borrow()
+                .clone()
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let shared = client
+                .shared
+                .get()
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let w = with_item(cf, |i, _| {
+                super::exposed_player::unequipped_weight(&shared.scripts, i)
+                    .map_err(|e| not_ported(&e))
+            })?;
+            ret_float(cf, w)
         },
         // InventoryItem.getVisual / getClothingItem: null for an item whose script names no ClothingItem and that is in
         // no hand (getAlternateModelName's hand replacements and the visual itself are NOT PORTED)
