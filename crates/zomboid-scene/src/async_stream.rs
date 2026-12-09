@@ -10,7 +10,7 @@
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
 use crate::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
-use crate::scene::{load_streaming_with_metadata, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
+use crate::scene::{load_streaming_with_menu, MenuWorld, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use std::collections::VecDeque;
 use zomboid_content::atlas::SharedDecodedPages;
@@ -92,6 +92,17 @@ impl AsyncWorldStreamer {
         root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
         shared:Option<SharedDecodedPages>,metadata:Option<SharedWorldMetadata>,
     )->Result<Self,String>{
+        Self::spawn_with_menu(root,save,player,radius,persist_worldgen,shared,metadata,None)
+    }
+
+    /// `spawn_with_metadata` whose world starts from the menu session's meta grid (`scene::MenuWorld`; the
+    /// ScriptManager cannot cross threads, the worker loads its own).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_with_menu(
+        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
+        shared:Option<SharedDecodedPages>,metadata:Option<SharedWorldMetadata>,
+        menu_grid:Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    )->Result<Self,String>{
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
         let (sender, request_rx) = mpsc::channel();
         // Keep FIFO authoritative results, but stop the worker at publish
@@ -99,7 +110,7 @@ impl AsyncWorldStreamer {
         let (completion_tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
         thread::Builder::new().name("World Streamer".to_owned())
             .spawn(move || run_worker(root, save, player, radius, persist_worldgen,
-                request_rx, completion_tx,shared,metadata))
+                request_rx, completion_tx,shared,metadata,menu_grid))
             .map_err(|e| format!("starting World Streamer: {e}"))?;
         Ok(Self { sender, receiver, last_requested: window,
             last_position: player, last_urgent: None,
@@ -466,12 +477,14 @@ fn run_worker(
     requests: Receiver<Command>, completions: SyncSender<Completion>,
     shared:Option<SharedDecodedPages>,
     metadata:Option<SharedWorldMetadata>,
+    menu_grid:Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
 ) {
+    let menu = menu_grid.map(|meta_grid| MenuWorld { scripts: None, meta_grid });
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
-    let mut scene = match load_streaming_with_metadata(&root, save.as_deref(), player.0, player.1,
-        radius, persist_worldgen,shared,metadata) {
+    let mut scene = match load_streaming_with_menu(&root, save.as_deref(), player.0, player.1,
+        radius, persist_worldgen,shared,metadata,menu) {
         Ok(scene) => scene,
         Err(e) => {
             let _ = completions.send(Completion::Failed(format!("World Streamer initialization: {e}")));

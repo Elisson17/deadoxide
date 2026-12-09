@@ -454,6 +454,26 @@ pub fn load_streaming_with_metadata(
     shared:Option<SharedDecodedPages>,
     metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
 )->Result<Scene>{
+    load_streaming_with_menu(root,save,player_x,player_y,radius,persist_worldgen,shared,metadata,None)
+}
+
+/// What the menu session's world load already made of the world the scene opens (`MenuSession::world_for_scene`):
+/// IsoWorld.metaGrid, and ScriptManager.instance for a load on the menu's thread (its Translator is `Rc`, so the
+/// World Streamer thread loads its own: None). The scene's IsoWorld.init then skips the meta grid's steps.
+#[derive(Clone)]
+pub struct MenuWorld {
+    pub scripts: Option<zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
+    pub meta_grid: zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
+}
+
+/// `load_streaming_with_metadata` over the menu session's world when there is one.
+#[allow(clippy::too_many_arguments)]
+pub fn load_streaming_with_menu(
+    root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,persist_worldgen:bool,
+    shared:Option<SharedDecodedPages>,
+    metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    menu:Option<MenuWorld>,
+)->Result<Scene>{
     if cfg!(target_arch = "wasm32") {
         return Err(anyhow!("native streaming requires disk-backed WorldGen (not wasm32)"));
     }
@@ -462,7 +482,7 @@ pub fn load_streaming_with_metadata(
     }
     let window = ChunkWindow::for_player(player_x, player_y, radius).map_err(|e| anyhow!(e))?;
     let (x0, y0, x1, y1) = window.cells();
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata,false)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, persist_worldgen, Some(window),shared,metadata,false,menu)
 }
 
 /// The render-side copy of a world an `AsyncWorldStreamer` owns (no `--persist-worldgen`): the world, save and window
@@ -473,13 +493,14 @@ pub fn load_streaming_mirror(
     root:&Path,save:Option<&Path>,player_x:f32,player_y:f32,radius:i32,
     shared:Option<SharedDecodedPages>,
     metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    menu:Option<MenuWorld>,
 )->Result<Scene>{
     if cfg!(target_arch = "wasm32") {
         return Err(anyhow!("native streaming requires disk-backed WorldGen (not wasm32)"));
     }
     let window = ChunkWindow::for_player(player_x, player_y, radius).map_err(|e| anyhow!(e))?;
     let (x0, y0, x1, y1) = window.cells();
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, Some(window),shared,metadata,true)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, Some(window),shared,metadata,true,menu)
 }
 
 /// zombie.iso.worldgen: the WorldGen runtime of a world (IsoChunk.LoadBrandNew's generator), made once per loader.
@@ -508,7 +529,7 @@ pub fn load_region_from_save(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None,None,None,false)
+    load_region_from_save_internal(root, save, x0, y0, x1, y1, false, None,None,None,false,None)
 }
 
 /// Generate, save and load a region from an existing native save directory.
@@ -524,7 +545,7 @@ pub fn load_region_from_save_persist(
     x1: i32,
     y1: i32,
 ) -> Result<Scene> {
-    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None,None,None,false)
+    load_region_from_save_internal(root, Some(save), x0, y0, x1, y1, true, None,None,None,false,None)
 }
 
 fn load_region_from_save_internal(
@@ -539,7 +560,9 @@ fn load_region_from_save_internal(
     shared:Option<SharedDecodedPages>,
     metadata:Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
     mirror: bool,
+    menu: Option<MenuWorld>,
 ) -> Result<Scene> {
+    let stage = std::time::Instant::now();
     let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
     if persist_worldgen && save.is_none() {
         return Err(anyhow!("persisting WorldGen requires an existing save directory"));
@@ -571,7 +594,14 @@ fn load_region_from_save_internal(
     };
     let saved_basements=save.as_ref().filter(|s|s.dir.join("map_basements.bin").is_file())
         .map(|s|vfs::read(&s.dir.join("map_basements.bin"))).transpose()?;
-    let mut world = IsoWorld::init_with_worldgen_bounds(
+    // The menu session's load applied the save's basements, `map_meta.bin` (building keys and room flags included),
+    // zones and metacells to its grid. A save without `map_basements.bin` (a new world) gets them from the seed here,
+    // which the menu's load does not port: then the scene makes its own.
+    let menu = menu.filter(|_| saved_basements.is_some());
+    let from_menu = menu.is_some();
+    let mut world = if let Some(m) = menu {
+        IsoWorld::from_loaded(root, m.scripts, m.meta_grid, &|_| true).map_err(|e| anyhow!(e))?
+    } else { IsoWorld::init_with_worldgen_bounds(
         root,
         "Muldraugh, KY",
         &|_| true,
@@ -580,7 +610,10 @@ fn load_region_from_save_internal(
         (params.min_x_cell, params.min_y_cell, params.max_x_cell, params.max_y_cell),
         &mut rand,
     )
-    .map_err(|e| anyhow!(e))?;
+    .map_err(|e| anyhow!(e))? };
+    log::info!("load timing: save files and IsoWorld.init {:.2}s (meta grid from the menu: {from_menu})",
+        stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     if let Some(metadata) = &metadata {
         world.share_metadata(metadata);
         let stats = metadata.stats();
@@ -588,14 +621,14 @@ fn load_region_from_save_internal(
             stats.shared_header_count, stats.shared_header_bytes, stats.shared_tile_definitions_bytes,
             stats.header_mismatches, stats.tile_definition_mismatches);
     }
-    if let Some(bytes)=saved_basements{
+    if let Some(bytes)=saved_basements.filter(|_|!from_menu){
         use zomboid_engine::zombie::{basements::Basements,iso::iso_meta_grid::IsoMetaGrid};
         let media=root.join("media");
         let dirs=IsoMetaGrid::lot_directories(&media,"Muldraugh, KY");
         let b=Basements::before_load_meta_grid_from_save(&media,&mut world.meta_grid,&dirs,&bytes).map_err(|e|anyhow!(e))?;
         world.log.extend(b.log);
     }
-    if let Some(saved)=save.as_ref(){
+    if let Some(saved)=save.as_ref().filter(|_|!from_menu){
         let path=saved.dir.join("map_meta.bin");
         if let Ok(bytes)=vfs::read(&path){
             match world.meta_grid.load_building_keys(&mut zomboid_engine::java_nio::ByteBuffer::wrap(&bytes)){
@@ -607,6 +640,7 @@ fn load_region_from_save_internal(
     for l in &world.log {
         log::warn!("{l}");
     }
+    log::info!("load timing: basements and building keys {:.2}s", stage.elapsed().as_secs_f64());
     // IsoChunk.LoadBrandNew: initialise WorldGen once per world, not once per chunk.
     // The browser's VFS currently cannot supply BiomeMap's file-backed PNG loader. A mirror never generates.
     let worldgen_bounds = (
@@ -746,6 +780,7 @@ fn load_region_from_save_internal(
             .filter(|key| !generated_chunks.contains(key)));
     }
     log::info!("load timing: WorldGen post-processing {:.2}s", stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     if save.is_some() {
         log::info!(
             "{loaded_from_save} of {} chunks loaded from the save",
@@ -815,6 +850,8 @@ fn load_region_from_save_internal(
     }
     // Runtime-added window objects use fixed original tile families.
     wanted.extend(window_runtime_sprite_names());
+    log::info!("load timing: properties and wanted sprites {:.2}s", stage.elapsed().as_secs_f64());
+    let stage = std::time::Instant::now();
     // Texture packs through the engine's file access (disk natively, the mounted files in the browser), 2x packs first.
     let pack_dir = root.join("media").join("texturepacks");
     let mut names: Vec<String> = vfs::read_dir(&pack_dir)?
@@ -841,6 +878,7 @@ fn load_region_from_save_internal(
     // Reserve stable UV space for incremental streaming. Fixed-region scenes
     // retain their compact atlas and deterministic screenshot representation.
     if stream_window.is_some() { atlas.reserve_height(2048); }
+    log::info!("load timing: atlas {:.2}s", stage.elapsed().as_secs_f64());
     // The live streamer retains the world, RNG, save dictionary and WorldGen instance.
     // Legacy fixed-region scenes discard these temporary loading resources.
     drop(factory);

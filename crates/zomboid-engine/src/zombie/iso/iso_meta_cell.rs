@@ -8,7 +8,7 @@ use crate::zombie::core::math::pz_math;
 
 /// zombie.iso.IsoMetaCell: per-cell meta data: rooms and buildings from the lotheader, the 32x32 meta chunks and the
 /// zones registered in them. Triggers, vehicle/animal/mannequin zones and runtime rooms are not ported yet.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IsoMetaCell {
     wx: i32,
     wy: i32,

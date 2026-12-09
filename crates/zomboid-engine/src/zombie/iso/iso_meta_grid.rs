@@ -62,7 +62,7 @@ pub struct AlarmSettings {
 }
 
 /// zombie.iso.IsoMetaGrid. Also holds what the original keeps in statics of `IsoLot` (`MapFiles`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct IsoMetaGrid {
     pub min_x: i32,
     pub min_y: i32,

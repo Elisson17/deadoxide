@@ -470,7 +470,19 @@ was already proven by the `ingame` oracle (every call redirected).
   worker is ready in 8.14 s and the scene in 8.27 s (it was 9.44 s + the snapshot), so the first frame comes about
   1.2 s earlier. Frames 30-45 of the `--hold-keys S --capture-frames 30 20` run are byte-identical to the earlier
   capture (46, 48, 49 differ by the walk's frame timing, as between two earlier runs). Without a save the mirror no
-  longer generates either: only the worker makes WorldGen. Left: the menu session's IsoWorld.init world is not reused.
+  longer generates either: only the worker makes WorldGen.
+  UPDATE 2026-12-09 (third step): from the menu (`--menu`), the scene and the World Streamer take the menu session's
+  IsoWorld.metaGrid (`MenuSession::world_for_scene`, `scene::MenuWorld`) instead of running CreateStep1/2, the basements
+  and the building keys again; the scene on the menu's thread also takes its ScriptManager (the worker loads its own:
+  ScriptManager's Translator is `Rc`). A new world (no `map_basements.bin`) still makes its own. Measured by
+  `cargo test --release -p zomboid-scene --test menu_world -- --ignored` (save `2026-11-28_18-31-51` copied, Continue,
+  the loading screen and its click run headless, then the same scene loaded both ways): the same squares with the same
+  objects and the same building keys; the menu's grid holds the flags of all 57545 unambiguous rooms of `map_meta.bin`
+  (read by the test byte by byte), where the scene's own grid had `lightsActive` wrong in 21220 of them (drawn with
+  `Random(1)`, the save's flags never read: CORRECTED). One scene load 5.57-6.71 s over the menu's grid, 7.39-7.96 s on
+  its own (order swapped between runs; disk cache). NOT VERIFIED in the window: the port's menu in `profile` stops at
+  its copy of the Terms of Service dialog, which the agent does not accept. Left: the chunks the menu's World Streamer
+  already loaded are read again; the menu session's Lua (the inventory UI boots its own, about 5 s).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

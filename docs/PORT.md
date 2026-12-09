@@ -117,7 +117,8 @@ media entry two or three times). The reported flicker is the camera's fractional
 truncates it in `PlayerCamera.getOffX`); `--capture-frames` and `--hold-keys` measure it. (2026-12-09) That truncation
 is ported in the scene's draw (`Camera::player_camera`); at zoom 0.5 a one-world-pixel step still changes the 2:1
 downscale's phase, as it does in the game zoomed out (measured 2026-12-09); at 100% the game steps by whole pixels. (2026-12-09) The render-side scene reads no chunk and builds no WorldGen: it
-takes the World Streamer's first snapshot (chunks read once, first frame ~1.2 s earlier). Next: the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
+takes the World Streamer's first snapshot (chunks read once, first frame ~1.2 s earlier). From the menu it also takes the
+menu session's meta grid (the save's room flags, instead of `Random(1)`). Next: the scene drawing the chunks the World Streamer loaded (and one WorldGen runtime instead of two), the
 session's UI over the world, an IsoPlayer for players[0].
 
 ## Mode / assumptions

@@ -2498,12 +2498,14 @@ impl ApplicationHandler for App {
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
-    run_main(std::env::args().collect(), None)
+    run_main(std::env::args().collect(), None, None)
 }
 
 /// The client's command line `a`. With `sink`, the world scene's handler is put there instead of run in an event loop
 /// of its own (the menu's window takes it over, see menu::run).
-fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()> {
+/// `menu_world`: what the menu session's load made of the world (`--menu`), which the scene and the World Streamer
+/// take instead of making it again.
+fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<scene::MenuWorld>) -> anyhow::Result<()> {
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
     if a.iter().any(|s| s == "--menu") {
         let arg = |k: &str| {
@@ -2534,8 +2536,10 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             }
         }
         let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
-                              window: std::sync::Arc<Window>|
+                              window: std::sync::Arc<Window>,
+                              loaded: Option<menu::LoadedWorld>|
               -> anyhow::Result<Box<dyn ApplicationHandler>> {
+            let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld { scripts: Some(scripts), meta_grid });
             let args = vec![
                 exe.clone(),
                 world_root.to_string_lossy().into_owned(),
@@ -2548,7 +2552,7 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
             let mut args = args;
             args.extend(forward.iter().cloned());
             let mut slot = None;
-            run_main(args, Some(&mut slot))?;
+            run_main(args, Some(&mut slot), menu_world)?;
             let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
             app.adopt_window = Some(window);
             Ok(Box::new(app))
@@ -2707,9 +2711,10 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
     let world_metadata=streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default);
     let mut async_stream = if streaming && !persist_worldgen && !a.iter().any(|s|s=="--fbo-trace")
         && !a.iter().any(|s| s == "--no-async-stream" || s == "--headless-ticks" || s == "--player-trace" || s == "--controls-trace" || s == "--collision-trace" || s == "--shove-trace" || s == "--melee-trace" || s == "--fall-trace" || s == "--climb-trace" || s == "--sneak-trace" || s == "--aim-trace" || s == "--fence-trace" || s == "--window-trace" || s == "--window-lock-trace" || s == "--window-work-trace" || s == "--inventory-trace" || s == "--lua-inventory-trace" || s == "--equipment-trace" || s == "--food-trace" || s == "--drink-trace" || s == "--shot") {
-        Some(AsyncWorldStreamer::spawn_with_metadata(
+        Some(AsyncWorldStreamer::spawn_with_menu(
             root.clone(), save_dir.clone(), stream_player, stream_radius,
             persist_worldgen,decoded_pages.clone(),world_metadata.clone(),
+            menu_world.as_ref().map(|m| m.meta_grid.clone()),
         ).map_err(anyhow::Error::msg)?)
     } else { None };
     // the worker owns the world: this copy starts without chunks and takes them, with the atlas, from the worker's
@@ -2717,7 +2722,7 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>) -> anyhow::Result<()
     let initial_snapshot_accepted = streaming && async_stream.is_some();
     let mut scene = if let (true, Some(worker)) = (initial_snapshot_accepted, async_stream.as_mut()) {
         let mut mirror = scene::load_streaming_mirror(&root, save_dir.as_deref(), stream_player.0, stream_player.1,
-            stream_radius,decoded_pages.clone(),world_metadata.clone())?;
+            stream_radius,decoded_pages.clone(),world_metadata.clone(),menu_world)?;
         accept_initial_snapshot(worker,&mut mirror)?;
         mirror
     } else if streaming {

@@ -102,6 +102,22 @@ pub struct MenuSession {
 }
 
 impl MenuSession {
+    /// What the window client's world scene takes over from this load instead of making it again: ScriptManager.instance
+    /// and IsoWorld.metaGrid as the load left them (CreateStep1/2 over the session's `Rand`, the save's basements,
+    /// `map_meta.bin`, zones, metacells, and the rooms and buildings its World Streamer chunk loads made). Copies: the
+    /// IngameState under the scene keeps its own. None before GameWindow.initShared or CreateStep1.
+    pub fn world_for_scene(
+        &self,
+    ) -> Option<(
+        crate::zombie::scripting::script_manager::ScriptManager,
+        crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
+    )> {
+        let grid = self.world_load.meta_grid.clone()?;
+        let client = self.lm.statics.state.client.borrow().clone()?;
+        let scripts = client.shared.get()?.scripts.clone();
+        Some((scripts, grid))
+    }
+
     /// GameWindow.init and the boot events, with `cache_dir` as ZomboidFileSystem's cache dir (`-cachedir`) and
     /// `clock_ms` as what System.currentTimeMillis() reads (the host's wall clock: the menu's `Calendar.getInstance()`
     /// and `os.time`). `preview`: NOT the original, a look at the menu before it is all ported (see PREVIEW_SHIM).

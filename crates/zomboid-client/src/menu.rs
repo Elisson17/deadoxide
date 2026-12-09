@@ -382,10 +382,18 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Makes the world scene's handler on the save the port loaded, in the menu's window.
+/// What the menu session's load made of the world (`MenuSession::world_for_scene`): ScriptManager.instance and
+/// IsoWorld.metaGrid.
+pub type LoadedWorld = (
+    zomboid_engine::zombie::scripting::script_manager::ScriptManager,
+    zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
+);
+
+/// Makes the world scene's handler on the save the port loaded, in the menu's window, over what that load made.
 pub type WorldBuilder<'a> = dyn FnMut(
         &zomboid_engine::zombie::lua::world_init_host::WorldStart,
         Arc<Window>,
+        Option<LoadedWorld>,
     ) -> anyhow::Result<Box<dyn ApplicationHandler>>
     + 'a;
 
@@ -456,7 +464,8 @@ impl ApplicationHandler for Flow<'_, '_> {
             start.y,
             start.z
         );
-        match (self.build)(&start, window.clone()) {
+        let loaded = self.menu.session.world_for_scene();
+        match (self.build)(&start, window.clone(), loaded) {
             Ok(mut w) => {
                 w.resumed(el);
                 self.world = Some(w);

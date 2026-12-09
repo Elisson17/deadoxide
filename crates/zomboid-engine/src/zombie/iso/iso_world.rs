@@ -1035,6 +1035,31 @@ impl IsoWorld {
         Ok((sprites, alias))
     }
 
+    /// zombie.iso.IsoWorld.init over a meta grid (and a ScriptManager, None: `ScriptManager.Load` runs here) an earlier
+    /// load of the same world already made (the menu session's GameLoadingState): the tile-definition part runs
+    /// (`load_tile_definition_tables`), the meta grid's steps do not.
+    pub fn from_loaded(
+        root: &std::path::Path,
+        scripts: Option<crate::zombie::scripting::script_manager::ScriptManager>,
+        meta_grid: crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
+        has_texture: &dyn Fn(&str) -> bool,
+    ) -> Result<Self, String> {
+        let scripts = match scripts {
+            Some(s) => s,
+            None => crate::zombie::scripting::script_manager::ScriptManager::load(root)?,
+        };
+        let (sprites, alias, tile_definitions, log) =
+            Self::load_tile_definition_tables(root, &scripts, has_texture)?;
+        Ok(IsoWorld {
+            sprites,
+            alias,
+            tile_definitions: Arc::new(tile_definitions),
+            meta_grid,
+            scripts,
+            log,
+        })
+    }
+
     /// The tile-definition part of zombie.iso.IsoWorld.init (the same sequence as `init_with_worldgen_bounds`, without
     /// the meta grid): property strings, `SetCustomPropertyValues`, the lookup tables (entity names of the already
     /// loaded `scripts`), every file's sprites, the fake jumbo tree, the missing-tile sprite,
