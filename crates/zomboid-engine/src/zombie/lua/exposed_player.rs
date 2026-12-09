@@ -51,8 +51,10 @@ pub struct IsoPlayerObject {
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
 pub struct PlayerInventoryObject {
     pub owner: Weak<IsoPlayerObject>,
-    /// `items` as a Lua ArrayList, made by the first getItems
-    pub items: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    /// `items` as Lua ArrayLists, made by the first getItems: the inventory's (path empty) and each bag's inner
+    /// container's (the bag's path, see exposed_inventory_item::LoadedItemObject)
+    pub lists:
+        RefCell<std::collections::HashMap<Vec<usize>, Rc<super::exposed_methods::ArrayListObject>>>,
 }
 
 impl Userdata for PlayerInventoryObject {
@@ -142,7 +144,7 @@ impl IsoPlayerObject {
             character_actions: Rc::new(StackObject::default()),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
-                items: RefCell::new(None),
+                lists: RefCell::new(std::collections::HashMap::new()),
             }),
             stats: Rc::new(super::exposed_stats::PlayerStatsObject { owner: me.clone() }),
             current: RefCell::new(None),
@@ -437,14 +439,17 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
-/// zombie.inventory.InventoryItem.getActualWeight for the item classes ported here (the base method,
-/// getActualWeightUnmodded): 0 when the display name equals the full type, else `actualWeight` (the save's custom
-/// weight, else the script's). Food and HandWeapon override it: NOT PORTED.
 /// InventoryItem.getUnequippedWeight: getActualWeight + getContentsWeight.
-pub(super) fn unequipped_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+pub(super) fn unequipped_weight(
+    scripts: &ScriptManager,
+    item: &InventoryItem,
+) -> Result<f32, String> {
     Ok(actual_weight(scripts, item)? + contents_weight(scripts, item)?)
 }
 
+/// zombie.inventory.InventoryItem.getActualWeight for the item classes ported here (the base method,
+/// getActualWeightUnmodded): 0 when the display name equals the full type, else `actualWeight` (the save's custom
+/// weight, else the script's). Food and HandWeapon override it: NOT PORTED.
 fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
     let script = script_of(scripts, item)?;
     if matches!(item.kind, ItemKind::Food(_) | ItemKind::Weapon(_)) {
@@ -505,7 +510,10 @@ pub(super) fn equipped_ids(p: &IsoPlayer) -> Vec<i32> {
         .collect()
 }
 
-pub(super) fn script_of<'a>(scripts: &'a ScriptManager, item: &InventoryItem) -> Result<&'a Item, String> {
+pub(super) fn script_of<'a>(
+    scripts: &'a ScriptManager,
+    item: &InventoryItem,
+) -> Result<&'a Item, String> {
     scripts
         .items
         .iter()

@@ -589,6 +589,13 @@ was already proven by the `ingame` oracle (every call redirected).
   Tested in menu_session on the real save. Measured headless: refreshContainer now runs whole; the page stops in
   updateItemCount at `getItemsFromCategory` of the key ring's inner container (countItemsRecursive:648): the items
   inside a bag have no Lua objects yet.
+  Then: item objects carry a path (inventory index, then the index inside each bag), so a bag's inner container has
+  its own getItems list (one per container, kept per path), getItemsFromCategory, contains and getContainingItem; the
+  path walk is unit-tested on a bag inside a bag (the save's key ring is empty, so the real save does not exercise
+  nested items). Tested in menu_session: luautils.countItemsRecursive over the inventory gives its items plus the
+  ring's. Measured headless: the character's inventory page (ISInventoryPage, onCharacter) is now built whole; the
+  loot page stops in refreshBackpacks' floor branch at `ItemContainer.removeItemsFromProcessItems`
+  (refreshBackpacks:1638), which goes on to read the world squares around the player.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

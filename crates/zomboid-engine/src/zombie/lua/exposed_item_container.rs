@@ -8,6 +8,7 @@ use super::exposed_methods::{
 };
 use std::rc::Weak;
 
+use super::exposed_inventory_item::{bag_at_mut, item_at, item_object, list_for};
 use super::exposed_player::{IsoPlayerObject, PlayerInventoryObject};
 use super::exposer::{class_named, Fail, Imp};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -103,7 +104,8 @@ enum Owner {
 /// The inner container of the `index`-th item (an InventoryContainer) of a player's inventory, as a Lua value.
 pub struct BagContainerObject {
     pub owner: Weak<IsoPlayerObject>,
-    pub index: usize,
+    /// the bag's path (see LoadedItemObject)
+    pub path: Vec<usize>,
 }
 
 impl Userdata for BagContainerObject {
@@ -116,7 +118,7 @@ impl Userdata for BagContainerObject {
             .owner
             .upgrade()
             .and_then(
-                |p| match p.player.borrow().character.inventory.items.get(self.index) {
+                |p| match item_at(&p.player.borrow().character.inventory.items, &self.path) {
                     Some(InventoryItem {
                         kind: ItemKind::Container(b),
                         ..
@@ -147,13 +149,8 @@ fn with_container<R>(
     if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
         let owner = b.owner.upgrade().ok_or_else(npe)?;
         let mut p = owner.player.borrow_mut();
-        return match p.character.inventory.items.get_mut(b.index) {
-            Some(InventoryItem {
-                kind: ItemKind::Container(bag),
-                ..
-            }) => Ok(f(&mut bag.container, Owner::Item)),
-            _ => Err(npe()),
-        };
+        let c = bag_at_mut(&mut p.character.inventory.items, &b.path).ok_or_else(npe)?;
+        return Ok(f(c, Owner::Item));
     }
     let inv = u
         .as_any()
@@ -165,6 +162,21 @@ fn with_container<R>(
         &mut p.character.inventory,
         Owner::Character(owner.max_weight),
     ))
+}
+
+/// The player and the path (empty: the inventory itself) of a container whose items have Lua objects: the player's
+/// inventory or a bag's inner container; `None` for one made from Lua.
+/// A player and a container path in its inventory.
+type Loaded = (Rc<IsoPlayerObject>, Vec<usize>);
+
+fn loaded(u: &Rc<dyn Userdata>) -> Result<Option<Loaded>, Fail> {
+    if let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() {
+        return Ok(Some((inv.owner.upgrade().ok_or_else(npe)?, Vec::new())));
+    }
+    if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
+        return Ok(Some((b.owner.upgrade().ok_or_else(npe)?, b.path.clone())));
+    }
+    Ok(None)
 }
 
 /// ItemContainer.getCapacity of a container with no vehicle part: `min(capacity, 50)` inside an item, else
@@ -243,22 +255,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             ret_int(cf, cap)
         },
-        // ItemContainer.getItems: `items` (the player's inventory; a Lua-made container's NOT PORTED)
+        // ItemContainer.getItems: `items` (the player's inventory and a bag's inner container; a Lua-made container's
+        // NOT PORTED)
         "getItems" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let inv = u
-                .as_any()
-                .downcast_ref::<PlayerInventoryObject>()
+            let (owner, path) = loaded(&u)?
                 .ok_or_else(|| not_ported("ItemContainer.getItems of a container made from Lua"))?;
-            let owner = inv.owner.upgrade().ok_or_else(npe)?;
-            let l = super::exposed_inventory_item::items_list(&owner)?;
+            let l = list_for(&owner, &path)?;
             ret(cf, Object::Userdata(l))
         },
-        // ItemContainer.contains(InventoryItem): `items.contains(item)`, the container's own list only (a loaded item
-        // is in its player's inventory; the overloads taking a type name are NOT PORTED)
+        // ItemContainer.contains(InventoryItem): `items.contains(item)`, the container's own list only (an item is in
+        // the container of its path's parent; the overloads taking a type name are NOT PORTED)
         "contains" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let Object::Userdata(arg) = cf.get(1) else {
@@ -273,8 +283,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let mine = match u.as_any().downcast_ref::<PlayerInventoryObject>() {
-                Some(inv) => inv.owner.ptr_eq(&item.owner),
+            let mine = match loaded(&u)? {
+                Some((owner, path)) => {
+                    Rc::downgrade(&owner).ptr_eq(&item.owner)
+                        && item
+                            .path
+                            .split_last()
+                            .is_some_and(|(_, parent)| parent == path.as_slice())
+                }
                 None => false,
             };
             ret_bool(cf, mine)
@@ -290,12 +306,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 return ret(cf, Object::Nil);
             };
             let owner = b.owner.upgrade().ok_or_else(npe)?;
-            let l = super::exposed_inventory_item::items_list(&owner)?;
-            let item = l.0.borrow().get(b.index).cloned().ok_or_else(npe)?;
+            let item = item_object(&owner, &b.path)?;
             ret(cf, item)
         },
         // ItemContainer.getItemsFromCategory: getAllCategory, a new list of the items whose getCategory equals it (the
-        // player's inventory; a Lua-made container's is empty; a bag's inner items NOT PORTED)
+        // player's inventory and a bag's inner container; a Lua-made container's is empty)
         "getItemsFromCategory" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let cat = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
@@ -303,9 +318,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 return Err(npe());
             };
             let mut out = Vec::new();
-            if let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() {
-                let owner = inv.owner.upgrade().ok_or_else(npe)?;
-                let l = super::exposed_inventory_item::items_list(&owner)?;
+            if let Some((owner, path)) = loaded(&u)? {
+                let l = list_for(&owner, &path)?;
                 for o in l.0.borrow().iter() {
                     if let Object::Userdata(i) = o {
                         if super::exposed_inventory_item::category(i.class().name) == cat {
@@ -320,7 +334,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     ));
                 }
             } else {
-                return Err(not_ported("ItemContainer.getItemsFromCategory of a bag"));
+                return Err(npe());
             }
             ret(
                 cf,

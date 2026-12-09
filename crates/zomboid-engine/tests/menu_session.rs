@@ -655,5 +655,17 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(not inv:isDrawDirty()) inv:setDrawDirty(true) assert(inv:isDrawDirty()) inv:setDrawDirty(false)",
     )
     .expect("inventory pane from Lua");
+    // the items inside the key ring: one list for its inner container, each item in it and not in the inventory, and
+    // the page's recursive count (luautils.countItemsRecursive) is the inventory's items plus the ring's
+    s.run_lua(
+        "local inv = getSpecificPlayer(0):getInventory() local ring = inv:getItemsFromCategory('Container'):get(0) \
+         local c = ring:getInventory() local inner = c:getItems() assert(inner == c:getItems()) \
+         for i = 0, inner:size() - 1 do local x = inner:get(i) \
+           assert(c:contains(x) and not inv:contains(x) and type(x:getFullType()) == 'string') end \
+         assert(c:getItemsFromCategory('Container'):size() == 0) \
+         local n = luautils.countItemsRecursive({inv}) \
+         assert(n == inv:getItems():size() + inner:size(), n)",
+    )
+    .expect("key ring contents from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

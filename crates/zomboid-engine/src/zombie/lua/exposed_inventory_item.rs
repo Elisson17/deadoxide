@@ -17,16 +17,18 @@ use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
+use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::inventory::item_picker_roll::{has_tag, script_complex};
 use crate::zombie::inventory::types::clothing::ClothingSave;
 use crate::zombie::scripting::item::{Item, Value};
 
 const INVENTORY_ITEM: &str = "zombie.inventory.InventoryItem";
 
-/// The `index`-th item of a player's `inventory.items`.
+/// An item of a player's inventory: `path[0]` indexes `inventory.items`, each further index the inner container's
+/// `items` of the bag before it.
 pub struct LoadedItemObject {
     pub owner: Weak<IsoPlayerObject>,
-    pub index: usize,
+    pub path: Vec<usize>,
     class: &'static JavaClass,
     /// InventoryContainer.container as a Lua value (one object, as the field is one ItemContainer)
     bag: RefCell<Option<Rc<BagContainerObject>>>,
@@ -43,11 +45,7 @@ impl Userdata for LoadedItemObject {
             .upgrade()
             .and_then(|p| {
                 let p = p.player.borrow();
-                p.character
-                    .inventory
-                    .items
-                    .get(self.index)
-                    .map(|i| i.full_type.clone())
+                item_at(&p.character.inventory.items, &self.path).map(|i| i.full_type.clone())
             })
             .unwrap_or_default();
         format!("{full}:{}@{:x}", self.class.name, hash(self))
@@ -103,31 +101,88 @@ pub fn category(class: &str) -> &'static str {
     }
 }
 
-/// ItemContainer.getItems of a player's inventory: its `items` list (one list, made on the first call).
-pub fn items_list(p: &Rc<IsoPlayerObject>) -> Result<Rc<ArrayListObject>, Fail> {
-    if let Some(l) = p.inventory.items.borrow().as_ref() {
+/// The item at `path` (see LoadedItemObject) in `items`.
+pub fn item_at<'a>(items: &'a [InventoryItem], path: &[usize]) -> Option<&'a InventoryItem> {
+    let (first, rest) = path.split_first()?;
+    let mut item = items.get(*first)?;
+    for i in rest {
+        let ItemKind::Container(bag) = &item.kind else {
+            return None;
+        };
+        item = bag.container.items.get(*i)?;
+    }
+    Some(item)
+}
+
+/// The inner container of the bag at `path` in `items`.
+pub fn bag_at_mut<'a>(
+    items: &'a mut [InventoryItem],
+    path: &[usize],
+) -> Option<&'a mut ItemContainer> {
+    let (first, rest) = path.split_first()?;
+    let ItemKind::Container(bag) = &mut items.get_mut(*first)?.kind else {
+        return None;
+    };
+    let mut c = &mut bag.container;
+    for i in rest {
+        let ItemKind::Container(bag) = &mut c.items.get_mut(*i)?.kind else {
+            return None;
+        };
+        c = &mut bag.container;
+    }
+    Some(c)
+}
+
+/// ItemContainer.getItems of the player's inventory (`path` empty) or of the inner container of the bag at `path`:
+/// its `items` list (one list per container, made on the first call).
+pub fn list_for(p: &Rc<IsoPlayerObject>, path: &[usize]) -> Result<Rc<ArrayListObject>, Fail> {
+    if let Some(l) = p.inventory.lists.borrow().get(path) {
         return Ok(l.clone());
     }
     let mut v = Vec::new();
-    for (index, item) in p
-        .player
-        .borrow()
-        .character
-        .inventory
-        .items
-        .iter()
-        .enumerate()
     {
-        v.push(Object::Userdata(Rc::new(LoadedItemObject {
-            owner: Rc::downgrade(p),
-            index,
-            class: class_named(class_of(item.item_type)?),
-            bag: RefCell::new(None),
-        })));
+        let player = p.player.borrow();
+        let items: &[InventoryItem] = if path.is_empty() {
+            &player.character.inventory.items
+        } else {
+            match item_at(&player.character.inventory.items, path) {
+                Some(InventoryItem {
+                    kind: ItemKind::Container(bag),
+                    ..
+                }) => &bag.container.items,
+                _ => return Err(npe()),
+            }
+        };
+        for (index, item) in items.iter().enumerate() {
+            let mut item_path = path.to_vec();
+            item_path.push(index);
+            v.push(Object::Userdata(Rc::new(LoadedItemObject {
+                owner: Rc::downgrade(p),
+                path: item_path,
+                class: class_named(class_of(item.item_type)?),
+                bag: RefCell::new(None),
+            })));
+        }
     }
-    let l = Rc::new(ArrayListObject(std::cell::RefCell::new(v)));
-    *p.inventory.items.borrow_mut() = Some(l.clone());
+    let l = Rc::new(ArrayListObject(RefCell::new(v)));
+    p.inventory
+        .lists
+        .borrow_mut()
+        .insert(path.to_vec(), l.clone());
     Ok(l)
+}
+
+/// ItemContainer.getItems of a player's inventory.
+pub fn items_list(p: &Rc<IsoPlayerObject>) -> Result<Rc<ArrayListObject>, Fail> {
+    list_for(p, &[])
+}
+
+/// The Lua object of the item at `path`: the one its container's list holds.
+pub fn item_object(p: &Rc<IsoPlayerObject>, path: &[usize]) -> Result<Object, Fail> {
+    let (last, parent) = path.split_last().ok_or_else(npe)?;
+    let l = list_for(p, parent)?;
+    let o = l.0.borrow().get(*last).cloned().ok_or_else(npe)?;
+    Ok(o)
 }
 
 /// The item object at argument `i` (any other value: the Java argument conversion's type error).
@@ -151,12 +206,7 @@ fn with_item<R>(
         .ok_or_else(npe)?;
     let p = o.owner.upgrade().ok_or_else(npe)?;
     let player = p.player.borrow();
-    let item = player
-        .character
-        .inventory
-        .items
-        .get(o.index)
-        .ok_or_else(npe)?;
+    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
     f(item, &p)
 }
 
@@ -190,7 +240,7 @@ pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, F
         .downcast_ref::<LoadedItemObject>()
         .ok_or_else(npe)?;
     let player = p.player.borrow();
-    let Some(item) = player.character.inventory.items.get(o.index) else {
+    let Some(item) = item_at(&player.character.inventory.items, &o.path) else {
         return Err(npe());
     };
     // another player's item: its id is matched the same way (ids are unique in a save)
@@ -712,7 +762,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .get_or_insert_with(|| {
                     Rc::new(BagContainerObject {
                         owner: o.owner.clone(),
-                        index: o.index,
+                        path: o.path.clone(),
                     })
                 })
                 .clone();
@@ -720,4 +770,58 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zombie::inventory::inventory_item::ItemTemplate;
+    use crate::zombie::inventory::types::InventoryContainerSave;
+
+    fn item(full_type: &str, inside: Option<Vec<InventoryItem>>) -> InventoryItem {
+        let t = ItemTemplate {
+            full_type: full_type.into(),
+            item_type: if inside.is_some() {
+                ItemType::Container
+            } else {
+                ItemType::Normal
+            },
+            condition_max: 10,
+            base_hunger: 0.0,
+        };
+        let mut i = InventoryItem::new(0, -1, t);
+        if let Some(items) = inside {
+            i.kind = ItemKind::Container(Box::new(InventoryContainerSave {
+                weight_reduction: 0,
+                container: ItemContainer {
+                    items,
+                    ..ItemContainer::default()
+                },
+            }));
+        }
+        i
+    }
+
+    #[test]
+    fn paths_walk_into_bags() {
+        // inventory: [Apple, Bag[Key, Pouch[Coin]]]
+        let pouch = item("Base.Pouch", Some(vec![item("Base.Coin", None)]));
+        let bag = item("Base.Bag", Some(vec![item("Base.Key", None), pouch]));
+        let mut inv = vec![item("Base.Apple", None), bag];
+        let at = |inv: &[InventoryItem], p: &[usize]| item_at(inv, p).map(|i| i.full_type.clone());
+        assert_eq!(at(&inv, &[0]).as_deref(), Some("Base.Apple"));
+        assert_eq!(at(&inv, &[1, 0]).as_deref(), Some("Base.Key"));
+        assert_eq!(at(&inv, &[1, 1, 0]).as_deref(), Some("Base.Coin"));
+        // through a non-bag, past the end, or the empty path: nothing
+        assert_eq!(at(&inv, &[0, 0]), None);
+        assert_eq!(at(&inv, &[1, 2]), None);
+        assert_eq!(at(&inv, &[]), None);
+        // the inner container of a bag at a path
+        assert_eq!(
+            bag_at_mut(&mut inv, &[1, 1]).map(|c| c.items.len()),
+            Some(1)
+        );
+        assert_eq!(bag_at_mut(&mut inv, &[1]).map(|c| c.items.len()), Some(2));
+        assert!(bag_at_mut(&mut inv, &[0]).is_none());
+    }
 }
