@@ -603,8 +603,8 @@ was already proven by the `ingame` oracle (every call redirected).
   `IsoCell.getGridSquare` (refreshBackpacks:1661). The loaded cell lives only in the world-load host, so the Lua
   squares (one object per square, the player's current square among them), canReachTo and the square's object
   lists are the next front.
-  Then (UNCOMMITTED in the working tree when the port was paused, 2026-12-09; see "Where the HUD port stopped"
-  below): the world squares in Lua. The loaded cell and chunks moved into `WorldLoad::grid`
+  Then (commit dbcb27a, made without re-running the checks after the last formatting edits; see "Where the HUD
+  port stopped" below): the world squares in Lua. The loaded cell and chunks moved into `WorldLoad::grid`
   (`Rc<RefCell<WorldGrid>>`) and the chunk tables into `WorldLoad::chunk_tables` (`SharedTables`), both shared with
   the Lua state (`State::world_grid`, `world_tables`, set where `iso_cell` is); `IngameHost::chunk_refs` returns a
   `RefMut` (the `ingame` oracle case still reports 3331 identical lines after the change). Ported:
@@ -618,7 +618,8 @@ was already proven by the `ingame` oracle (every call redirected).
   refreshBackpacks runs whole on both pages (the save's 3x3 squares around the player, 10911,10037,0, hold no
   container, floor item or corpse); OnCreatePlayer now stops at `UIManager.setPlayerInventory`
   (createInventoryInterface:60). menu_session ("squares from Lua", "inventory pages from Lua") and the whole engine
-  suite passed before the last formatting edits; clippy and rustfmt were being rechecked when the port was paused.
+  suite passed before the last formatting edits; rustfmt, clippy, the tests and the `ingame` oracle were not re-run
+  after them.
 
 ### Where the HUD port stopped (2026-12-09)
 
@@ -627,9 +628,9 @@ test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, recor
 
 - Measure: `cargo test -q --release -p zomboid-engine --test ocp_scratch -- --ignored --nocapture` (untracked
   scratch, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
-- To finish first: re-run `rustfmt --edition 2021 --check` on the files touched (only the lines written; most of these
-  files were already unformatted upstream), `cargo clippy` on them, `cargo test -q --release -p zomboid-engine
-  --no-fail-fast`, `sh tools/oracle.sh ingame`, then commit the uncommitted squares work above.
+- To do first: re-run `rustfmt --edition 2021 --check` on the files dbcb27a touched (only the lines written; most of
+  these files were already unformatted upstream), `cargo clippy` on them, `cargo test -q --release -p zomboid-engine
+  --no-fail-fast` and `sh tools/oracle.sh ingame`, and fix what they report.
 - Next blockers, in order:
   1. `UIManager.setPlayerInventory` (ISPlayerDataObject.createInventoryInterface:60), then the rest of
      createInventoryInterface / createPlayerData.
