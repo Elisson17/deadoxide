@@ -599,5 +599,17 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(CharacterStat.PANIC:getId() == 'Panic' and CharacterStat.ENDURANCE:getDefaultValue() == 1)",
     )
     .expect("stats from Lua");
+    // the inventory page's floor container (ItemContainer: id -1, capacity 50, a "floor" type ignores traits), the
+    // player's inventory weighed by the character's maxWeight (8 before any BodyDamage update), and triggerEvent
+    // handing its parameters to the event's callbacks
+    s.run_lua(
+        "local f = ItemContainer.new('floor', nil, nil) assert(not f:isExplored()) f:setExplored(true) \
+         assert(f:isExplored() and f:getType() == 'floor') local p = getSpecificPlayer(0) \
+         assert(f:getEffectiveCapacity(p) == 50 and f:getMaxWeight() == 50) \
+         assert(p:getInventory():getMaxWeight() == 8) \
+         local got Events.OnRefreshInventoryWindowContainers.Add(function(a, b) got = tostring(a) .. b end) \
+         triggerEvent('OnRefreshInventoryWindowContainers', 'page', 'begin') assert(got == 'pagebegin', got)",
+    )
+    .expect("containers from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

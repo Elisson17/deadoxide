@@ -882,6 +882,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_item_container::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_search_mode::static_method(class, name) {
         return Some(f);
     }
@@ -1008,6 +1011,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_item_container::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_stats::instance_method(class, name) {
         return Some(f);
     }

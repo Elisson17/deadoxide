@@ -556,6 +556,13 @@ was already proven by the `ingame` oracle (every call redirected).
   real save (one object, the save's temperature in 20..40, set clamps Panic to 100, reset gives 0); no oracle diff for
   the saved values beyond Stats.load. Measured headless: OnCreatePlayer now stops at `IsoGridSquare.getLightLevel`
   (forageSystem.getLightLevelPenalty:1889) and `ItemContainer.new`.
+  Then: `ItemContainer.new("floor", nil, nil)` (the inventory page's floor container: id -1, capacity 50, the type;
+  a fridge type, a square or a parent NOT PORTED), setExplored/isExplored/getType/getCapacity/getEffectiveCapacity/
+  getMaxWeight on it and on the player's inventory (getMaxWeight there is the character's maxWeight, the field's 8:
+  BodyDamage.Update's recomputation NOT PORTED; the Organized/Disorganized trait scaling NOT PORTED), and
+  triggerEvent with 1 to 4 parameters (triggerEventGarbage). Tested in menu_session on the real save. Measured headless:
+  OnCreatePlayer's inventory page now stops at `ItemContainer.getItems` (refreshBackpacks:1569: the items as Lua
+  objects, getCategory/isEquipped/hasTag).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

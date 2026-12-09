@@ -41,6 +41,8 @@ pub struct IsoPlayerObject {
     /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
     /// until IsoPlayer.update and the animation states set them, which the session does not run
     pub is_aiming: bool,
+    /// IsoGameCharacter.maxWeight: the field's 8 (BodyDamage.Update recomputes it every tick: NOT PORTED)
+    pub max_weight: i32,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -138,6 +140,7 @@ impl IsoPlayerObject {
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
             is_aiming: false,
+            max_weight: 8,
         })
     }
 

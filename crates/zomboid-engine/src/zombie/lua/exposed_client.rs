@@ -148,18 +148,24 @@ pub fn global(name: &str) -> Option<Imp> {
                 && input::get_controller(index).is_some();
             ret_bool(cf, connected)
         },
-        // LuaManager.GlobalObject.triggerEvent(String) -> LuaEventManager.triggerEvent: the event's callbacks,
-        // protected, on this thread (their errors only reach the log). The overloads with parameters
-        // (triggerEventGarbage), a nil event name and the off-main-thread QueueEvent branch are not ported.
+        // LuaManager.GlobalObject.triggerEvent(String[, Object x 1..4]) -> LuaEventManager.triggerEvent (with
+        // parameters through triggerEventGarbage, which only calls triggerEvent): the event's callbacks with the
+        // parameters, protected, on this thread (their errors only reach the log). A nil event name and the
+        // off-main-thread QueueEvent branch are not ported.
         "triggerEvent" => |s, thread, cf, n| {
-            let event = if n == 1 { string_arg(cf, 0)? } else { None };
+            let event = if (1..=5).contains(&n) {
+                string_arg(cf, 0)?
+            } else {
+                None
+            };
             let Some(event) = event else {
                 return Err(Fail::Lua(Throwable::runtime(
                     "not ported: LuaManager$GlobalObject.triggerEvent with these arguments",
                 )));
             };
+            let params: Vec<Object> = (1..n).map(|i| cf.get(i)).collect();
             let env = s.env()?;
-            s.events.trigger_event(&event, &env, thread, &[])?;
+            s.events.trigger_event(&event, &env, thread, &params)?;
             Ok(0)
         },
         // SteamUtils.isOverlayEnabled: `steamEnabled && n_IsOverlayEnabled()`; false without Steam.

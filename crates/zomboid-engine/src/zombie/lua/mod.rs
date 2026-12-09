@@ -12,6 +12,7 @@ pub mod exposed_definitions;
 pub mod exposed_game;
 pub mod exposed_game_time;
 pub mod exposed_io;
+pub mod exposed_item_container;
 pub mod exposed_methods;
 pub mod exposed_player;
 pub mod exposed_search_mode;
