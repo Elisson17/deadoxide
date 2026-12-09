@@ -1239,7 +1239,6 @@ local cases = {
     { function() UIManager.getUI() end, 'zombie.ui.UIManager.getUI' },
     { function() timSort({}, nil) end, 'zombie.Lua.LuaManager$GlobalObject.timSort' },
     { function() getSoundManager() end, 'zombie.Lua.LuaManager$GlobalObject.getSoundManager' },
-    { function() getTimestampMs() end, 'zombie.Lua.LuaManager$GlobalObject.getTimestampMs' },
 }
 for _, case in ipairs(cases) do
     local ok, err = pcall(case[1])

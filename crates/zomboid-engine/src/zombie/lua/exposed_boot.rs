@@ -372,6 +372,32 @@ pub fn global(name: &str) -> Option<Imp> {
             let y = s.state.mouse.borrow().y;
             ret_int(cf, y)
         },
+        // LuaManager.GlobalObject.getTimestampMs / getTimestamp: System.currentTimeMillis() (/ 1000L), the session's
+        // clock (the live desktop UI keeps its own)
+        "getTimestampMs" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getTimestampMs") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            ret(
+                cf,
+                Object::Number(s.platform.current_time_millis.get() as f64),
+            )
+        },
+        "getTimestamp" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getTimestamp") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            ret(
+                cf,
+                Object::Number((s.platform.current_time_millis.get() / 1000) as f64),
+            )
+        },
         // LuaManager.GlobalObject.getNumActivePlayers: `IsoPlayer.numPlayers`, 1 from its initialiser; the single
         // player paths the session runs (IsoWorld.init) only set it to 1 again
         "getNumActivePlayers" => |_, _, cf, n| {
