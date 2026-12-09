@@ -184,7 +184,7 @@ impl Keyboard {
 
     /// org.lwjglx.input.Keyboard.initKeyNames (on the render thread, headless: no window, so the GLFW key-name branch,
     /// which needs `glfwGetKeyScancode(key) > 0`, is not taken).
-    fn init_key_names(&mut self) {
+    pub fn init_key_names(&mut self) {
         self.key_name.iter_mut().for_each(|n| *n = None);
         self.key_map.clear();
         for &(field, key) in KEY_FIELDS {

@@ -630,6 +630,15 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             s.state.system_disabler.borrow_mut().reset();
             Ok(0)
         },
+        // org.lwjglx.input.Keyboard.initKeyNames (MainOptions.onKeyboardLayoutChanged): the tables made again; without
+        // a client startup there is no Keyboard to fill (nothing ran Keyboard.create)
+        ("org.lwjglx.input.Keyboard", "initKeyNames") => |s, _, _, n| {
+            want_args(n, false, 0)?;
+            if let Some(c) = s.state.client.borrow().as_ref() {
+                c.keyboard.borrow_mut().init_key_names();
+            }
+            Ok(0)
+        },
         // Keyboard.getKeyName(code): `keyName[code]` (null until Keyboard.create)
         ("org.lwjglx.input.Keyboard", "getKeyName") => |s, _, cf, n| {
             want_args(n, false, 1)?;

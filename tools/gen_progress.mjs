@@ -48,6 +48,12 @@ if (formats.families.length !== 16) throw new Error(`formats: expected 16 famili
 const formatsRead = formats.families.filter((f) => f.read);
 const formatScore = formatsRead.length / formats.families.length;
 const hb = formats.lotheaderBytes, tn = formats.tileNames;
+// The ui area is measured: docs/ui_measure.json, written by `sh tools/measure_ui.sh` (each item counts only if all of
+// its oracle cases passed on that run; weighted by the lines of original code the item stands for).
+const ui = JSON.parse(read("docs/ui_measure.json"));
+const uiLines = (items) => items.reduce((s, f) => s + f.codeLines, 0);
+const uiProven = ui.items.filter((f) => f.proven);
+const uiScore = uiLines(uiProven) / uiLines(ui.items);
 const luaScore = 0.2 * assertMeasured("luaOk") / assertMeasured("luaAll");
 const areas = [
   { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore, measured: true,
@@ -76,9 +82,11 @@ const areas = [
     facts: ["Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
       "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
       "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"] },
-  { id: "ui", name: "Menus, interface, settings", weight: 5, score: 0.2,
-    how: "Author estimate for constrained original Lua inventory panes and contextual menus, the launcher and the menu client up to the loading screen. General HUD, options and startup-to-play interface are not complete.",
-    facts: ["The menu client runs the logos, terms and main menu with the original Lua; Continue reaches the loading screen, which loads no world (2026-12-07)", "The installed game's Lua inventory pages/selected menus and timed transfer actions run through native item handles", "Launcher and diagnostic controls exist", "Incomplete HUD, complete item menus, health/skills panels, configuration and general game menus"] },
+  { id: "ui", name: "Menus, interface, settings", weight: 5, score: uiScore, measured: true,
+    how: `Measured ${ui.date} on ${ui.platform} at ${ui.commit} by \`${ui.command}\`: the original game's interface is a fixed list of ${ui.items.length} items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.`,
+    facts: [`Items proven: ${uiProven.length}/${ui.items.length}; original code covered: ${uiLines(uiProven)}/${uiLines(ui.items)} lines`,
+      `Proven: ${uiProven.map((f) => f.name).join("; ")}`,
+      `Not proven (no oracle yet, or a failing case): ${ui.items.filter((f) => !f.proven).map((f) => f.name).join("; ")}`] },
   { id: "audio", name: "Audio", weight: 5, score: 0.03,
     how: "Author estimate credit only for source-derived gameplay sound/noise events and sound-bank parsing. There is no completed audible FMOD playback.",
     facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Music, audible effects, spatial playback and live FMOD emitter/listener are not integrated"] },
@@ -91,7 +99,7 @@ for (const area of areas) {
   if (!(area.score >= 0 && area.score <= 1)) throw new Error(`invalid score for ${area.id}`);
   area.measured = area.measured === true;
   area.percent = +(area.score * 100).toFixed(1);
-  if (area.id !== "formats") area.facts.unshift(`Basis: ${source}; ${area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
+  if (!area.measured) area.facts.unshift(`Basis: ${source}; ${area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
 }
 const weight = areas.reduce((s, a) => s + a.weight, 0);
 if (weight !== 100) throw new Error(`area weights must total 100, found ${weight}`);

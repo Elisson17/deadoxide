@@ -605,6 +605,32 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .get_joypad_axis2d(o);
             ret(cf, enum_constant(s, "zombie.input.JoypadAxis2d", b))
         },
+        // zombie.input.JoypadButton.isDown(joypadBind): `JoypadManager.is*Pressed(joypadBind)`, which for a negative
+        // index asks every joypad (anyJoypad) and otherwise the joypad of that slot (checkJoypad). The port connects
+        // no controller (GameWindow.GameInput.getController is null for every slot), so no joypad answers: false.
+        ("zombie.input.JoypadButton", "isDown") => |_, _, cf, n| {
+            want_self_args(n, 1)?;
+            let i = int_arg(cf, 1)?;
+            joypad_slot(i, true)?;
+            ret_bool(cf, false)
+        },
+        // zombie.input.JoypadAxis1d.getValue / JoypadAxis2d.getValueX, getValueY: `JoypadManager.getJoypadAxis`,
+        // 0.0F without a joypad in that slot (no controller is ever connected in the port).
+        ("zombie.input.JoypadAxis1d", "getValue")
+        | ("zombie.input.JoypadAxis2d", "getValueX" | "getValueY") => |_, _, cf, n| {
+            want_self_args(n, 1)?;
+            let i = int_arg(cf, 1)?;
+            joypad_slot(i, false)?;
+            ret_float(cf, 0.0)
+        },
+        // zombie.input.JoypadAxis2d.isApplied: `JoypadManager.checkJoypad(joypadBind, is*AxisBeingApplied)`, false
+        // without a joypad.
+        ("zombie.input.JoypadAxis2d", "isApplied") => |_, _, cf, n| {
+            want_self_args(n, 1)?;
+            let i = int_arg(cf, 1)?;
+            joypad_slot(i, false)?;
+            ret_bool(cf, false)
+        },
         (
             "zombie.input.JoypadButton"
             | "zombie.input.JoypadAxis1d"
@@ -709,6 +735,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
 /// The argument count check of an instance method with `params` parameters (after `self`).
 fn want_self_args(n: i32, params: i32) -> Result<(), Fail> {
     super::exposed_methods::want_args(n, true, params)
+}
+
+/// zombie.input.JoypadManager.checkJoypad's slot lookup with no controller connected: -1 is no joypad;
+/// `joypadsController[joypadIndex]` (16 slots) throws for any other index outside them. A button lookup
+/// (`checkOrAnyJoypad`) asks every joypad for a negative index instead, which never throws.
+fn joypad_slot(i: i32, button: bool) -> Result<(), Fail> {
+    if (button && i < 0) || i == -1 || (0..16).contains(&i) {
+        return Ok(());
+    }
+    Err(Throwable::Java {
+        class: "java.lang.ArrayIndexOutOfBoundsException",
+        message: Some(format!("Index {i} out of bounds for length 16")),
+    }
+    .into())
 }
 
 /// A NullPointerException inside the method.

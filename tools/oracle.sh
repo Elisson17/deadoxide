@@ -531,6 +531,9 @@ sel itemcreate && server_case itemcreate ItemCreateProbe "$PZ_SAVE"
 sel msstate && run_case msstate MainScreenStateProbe
 # msmain: the ORIGINAL MainScreenState.main over tests/msmain_cases.txt (its window, native and file calls redirected to
 # the probe), then its console.txt stream
+# options: the ORIGINAL Core.loadOptions (and the saveOptions it ends with) over each hand-written options.ini of
+# tests/options_cases, a fresh Core and fresh statics per case: the options, the statics it sets, the file written back
+sel options && run_case options OptionsProbe "$HERE_J/target/oracle/options-scratch" "$HERE_J/tests/options_cases"
 sel msmain && run_case msmain MainScreenStateMainProbe "$HERE/tests/msmain_cases.txt"
 # msstartup: MainScreenState's static startup helpers, the original's by reflection, in a scratch cache dir:
 # writeOutCurrentVersion (version.txt, the Bullet native's version), onExceptionThrown_TryDeleteOptionsFile,
@@ -626,6 +629,9 @@ if sel bink; then ai_case bink BinkProbe media/videos/title_screen_background.bi
 # menuinput: the same menu, then 7 scripted frames with the mouse (move, click ACCEPT, hover SOLO) through the whole
 # UIManager.update and render, 1100 ms apart (fades run out): the sprite counts per frame and the last frame's draws
 if sel menuinput && gl_agent menuinput; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case menuinput MenuInputProbe shared client; jvm_agent=; jvm_extra=; fi
+# menuscreens: menuinput's run over tests/menuscreens_script.txt, opening the main menu's screens (load, new game,
+# options, mods, credits) one after the other: the sprite counts per frame and every TextureDraw of the marked frames
+if sel menuscreens && gl_agent menuscreens; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case menuscreens MenuScreensProbe "$HERE_J/tests/menuscreens_script.txt" shared client; jvm_agent=; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")

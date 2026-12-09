@@ -14,8 +14,11 @@
 //!   pz-dump sounds <game root> [<command file> <scratch dir>]   (pairs with SoundsProbe.java)
 //!   pz-dump fmodbanks <game root> <scratch, unused> banks   (pairs with FmodBanksProbe.java)
 //!   pz-dump msrender <game root> <scratch, unused>   (pairs with MsRenderProbe.java)
+//!   pz-dump options <game root> <scratch base dir> <cases dir>   (pairs with OptionsProbe.java)
 #[path = "pz-dump-fmod/mod.rs"]
 mod fmod_dump;
+#[path = "pz-dump-options.rs"]
+mod options_dump;
 #[path = "pz-dump-inventory/mod.rs"]
 mod inventory_dump;
 #[path = "pz-dump-models/mod.rs"]
@@ -122,6 +125,7 @@ fn main() {
         Some("choosegameinfo") if a.len() == 5 => {
             choose_game_info(Path::new(&a[2]), Path::new(&a[3]), Path::new(&a[4]))
         }
+        Some("options") if a.len() == 5 => options_dump::options(Path::new(&a[3]), Path::new(&a[4])),
         Some("saveinfo") if a.len() == 5 => save_info_dump(Path::new(&a[3]), Path::new(&a[4])),
         Some("sounds") if a.len() == 3 => sounds(Path::new(&a[2]), None),
         Some("sounds") if a.len() == 5 => {
@@ -284,6 +288,9 @@ fn main() {
         Some("menudraw") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], false),
         Some("menudraw-ready") if a.len() >= 4 => menudraw(Path::new(&a[2]), &a[3], &a[4..], true),
         Some("menuinput") if a.len() >= 4 => menuinput(Path::new(&a[2]), &a[3], &a[4..]),
+        Some("menuscreens") if a.len() >= 5 => {
+            menuscreens(Path::new(&a[2]), &a[3], Path::new(&a[4]), &a[5..])
+        }
         Some("bink") if a.len() == 5 => bink(Path::new(&a[2]), &a[3], &a[4]),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         Some("mapzone") if a.len() == 4 => {
@@ -15222,25 +15229,27 @@ pub fn menudraw(
 #[derive(Clone, Copy)]
 enum MenuFrame {
     Draw { ready: bool },
-    Input,
+    /// MenuInputProbe (`script` = MENUINPUT_SCRIPT, `last_dump` true) or MenuScreensProbe (a script file, frames with
+    /// their own dump flag): x, y, left button, key, dump this frame.
+    Input { script: &'static [(i32, i32, bool, usize, bool)], last_dump: bool },
 }
 
 /// MenuInputProbe.SCRIPT: x, y, left button (UI pixels), the one key held (LWJGL code, 0: none), one frame each.
-const MENUINPUT_SCRIPT: [(i32, i32, bool, usize); 14] = [
-    (0, 0, false, 0),
-    (609, 506, false, 0),
-    (609, 506, true, 0),
-    (609, 506, false, 0),
-    (609, 506, false, 0),
-    (170, 381, false, 0),
-    (170, 381, false, 0),
-    (182, 655, false, 0),
-    (182, 655, true, 0),
-    (182, 655, false, 0),
-    (182, 655, false, 0),
-    (182, 655, false, 1),
-    (182, 655, false, 0),
-    (182, 655, false, 0),
+const MENUINPUT_SCRIPT: [(i32, i32, bool, usize, bool); 14] = [
+    (0, 0, false, 0, false),
+    (609, 506, false, 0, false),
+    (609, 506, true, 0, false),
+    (609, 506, false, 0, false),
+    (609, 506, false, 0, false),
+    (170, 381, false, 0, false),
+    (170, 381, false, 0, false),
+    (182, 655, false, 0, false),
+    (182, 655, true, 0, false),
+    (182, 655, false, 0, false),
+    (182, 655, false, 0, false),
+    (182, 655, false, 1, false),
+    (182, 655, false, 0, false),
+    (182, 655, false, 0, false),
 ];
 
 /// MenuInputProbe on the port: luagame's startup, cut and boot events, then MENUINPUT_SCRIPT through
@@ -15255,7 +15264,39 @@ pub fn menuinput(root: &Path, cache_dir: &str, dirs: &[String]) -> Result<String
         dirs,
         true,
         Some(std::rc::Rc::new(startup)),
-        Some(MenuFrame::Input),
+        Some(MenuFrame::Input { script: &MENUINPUT_SCRIPT, last_dump: true }),
+    )
+}
+
+/// MenuScreensProbe on the port: menuinput's run over the frames of a script file (`x y left key dump`, `#`
+/// comments); a frame with dump 1 prints its sprites under `DUMP <frame>`.
+pub fn menuscreens(root: &Path, cache_dir: &str, script: &Path, dirs: &[String]) -> Result<String, String> {
+    use zomboid_engine::zombie::game_window::ClientStartup;
+    let text = std::fs::read_to_string(script).map_err(|e| format!("{}: {e}", script.display()))?;
+    let mut frames = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let p: Vec<i64> = line
+            .split_whitespace()
+            .map(|t| t.parse::<i64>().map_err(|e| format!("{line}: {e}")))
+            .collect::<Result<_, _>>()?;
+        if p.len() != 5 {
+            return Err(format!("bad script line: {line}"));
+        }
+        frames.push((p[0] as i32, p[1] as i32, p[2] != 0, p[3] as usize, p[4] != 0));
+    }
+    let script: &'static [(i32, i32, bool, usize, bool)] = Box::leak(frames.into_boxed_slice());
+    let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+    luaload_after(
+        root,
+        cache_dir,
+        dirs,
+        true,
+        Some(std::rc::Rc::new(startup)),
+        Some(MenuFrame::Input { script, last_dump: false }),
     )
 }
 
@@ -16101,12 +16142,12 @@ fn luaload_after(
     } else {
         None
     };
-    if let Some(MenuFrame::Input) = frame {
+    if let Some(MenuFrame::Input { script, last_dump }) = frame {
         let env = lm.env.clone();
         let mut sb = String::new();
         // any wall clock far from 0 (the Java probe's is the machine's); only the 1100 ms steps matter
         let mut now: i64 = 1_800_000_000_000;
-        for (i, &(x, y, left, key)) in MENUINPUT_SCRIPT.iter().enumerate() {
+        for (i, &(x, y, left, key, dump)) in script.iter().enumerate() {
             lm.platform.current_time_millis.set(now);
             let mut down = [false; 8];
             down[0] = left;
@@ -16143,11 +16184,18 @@ fn luaload_after(
                 "FRAME {i} {} {}",
                 sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites
             );
+            if dump {
+                let _ = writeln!(sb, "DUMP {i}");
+                menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
+                menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+            }
             now += 1100;
         }
-        let sr = lm.statics.state.sprite_renderer.borrow();
-        menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
-        menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+        if last_dump {
+            let sr = lm.statics.state.sprite_renderer.borrow();
+            menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
+            menudraw_dump(&mut sb, "main", &sr.populating.main, false);
+        }
         return Ok(sb);
     }
     if let Some(MenuFrame::Draw { ready }) = frame {
