@@ -22,7 +22,8 @@ use super::client_boot::MenuSession;
 use crate::java_nio::{read_string, ByteBuffer};
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use crate::zombie::basements::BasementPlacement;
-use crate::zombie::characters::iso_player::{player_db, PlayerData};
+use crate::zombie::characters::body_damage::body_part::BodySandbox;
+use crate::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
@@ -80,6 +81,9 @@ pub struct WorldLoad {
     pub map_animals: Option<MapAnimals>,
     /// The player `LoadPlayerForInfo` read: `players.db`'s row (no data), or None
     pub player: Option<PlayerData>,
+    /// IsoPlayer.players[0] as `IsoCell.LoadPlayer` loaded it (PlayerDB.loadLocalPlayer), or None. IsoWorldInit's own
+    /// `players[0]` stays the oracle probe's view (its LoadPlayer is a redirected call that makes no player).
+    pub player0: Option<Box<IsoPlayer>>,
     /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
     pub chunk_map: HashMap<String, i32>,
     /// IsoChunkMap.SWorldX[0] / SWorldY[0] after `LoadPlayerForInfo`
@@ -139,6 +143,7 @@ impl Default for WorldLoad {
             map_zone: None,
             map_animals: None,
             player: None,
+            player0: None,
             chunk_map: HashMap::new(),
             s_world: None,
             logged: Vec::new(),
@@ -533,6 +538,114 @@ impl Session<'_> {
                 .not_ported("savefile.PlayerDB.importPlayersFromVehiclesDB");
         }
         self.load_local_player_info(&Path::new(&dir).join("players.db"), 1)
+    }
+
+    /// zombie.iso.IsoCell.LoadPlayer (single player): `map_p.bin` (an old save's player file, NOT PORTED) when it
+    /// exists, otherwise PlayerDB.importPlayersFromVehiclesDB and `loadLocalPlayer(1)`.
+    fn load_player(&mut self) -> Result<bool, String> {
+        let dir = GameLoadingHost::current_save_dir(self.s);
+        if Path::new(&dir).join("map_p.bin").exists() {
+            self.s.not_ported("iso.IsoCell.LoadPlayer (map_p.bin)");
+            return Ok(false);
+        }
+        let vehicles = Path::new(&dir).join("vehicles.db");
+        if vehicles.exists() && player_db::load_local_players(&vehicles).is_ok() {
+            self.s
+                .not_ported("savefile.PlayerDB.importPlayersFromVehiclesDB");
+        }
+        Ok(self.load_local_player(&Path::new(&dir).join("players.db"), 1))
+    }
+
+    /// zombie.savefile.PlayerDB.loadLocalPlayer: `loadPlayer(sqlId, player)` (the row's data through IsoPlayer.load;
+    /// a dead row's health set to 0 is NOT PORTED), the player becoming IsoPlayer.players[0]; then the cell's chunk map
+    /// centres on its chunk (`IsoWorld.saveoffsetx/y` are 0). An exception is logged and gives false.
+    fn load_local_player(&mut self, db: &Path, sql_id: i32) -> bool {
+        let row = match player_db::load_local_players(db) {
+            Ok(rows) => rows.into_iter().find(|p| p.sql_id == sql_id),
+            Err(e) => {
+                self.load.logged.push(e);
+                return false;
+            }
+        };
+        // `IsoPlayer.getInstance() == null`: a new IsoPlayer becomes the instance and players[0] (for the Lua: an opaque
+        // IsoPlayer object, the port's player being `WorldLoad.player0`)
+        {
+            let state = &self.s.lm.statics.state;
+            if state.iso_player_instance.borrow().is_none() {
+                let o = crate::se::krka::kahlua::vm::object::Object::Userdata(std::rc::Rc::new(
+                    super::exposer::JavaObject {
+                        class: super::exposer::class_named("zombie.characters.IsoPlayer"),
+                        id: "IsoPlayer.players[0]",
+                    },
+                ));
+                *state.iso_player_instance.borrow_mut() = Some(o.clone());
+                state.iso_players.borrow_mut()[0] = Some(o);
+            }
+        }
+        let Some(row) = row else {
+            return false;
+        };
+        let body_sandbox = match self.sandbox() {
+            Ok(o) => {
+                let o = o.0.borrow();
+                let opt = |n: &str| o.get_int(n).unwrap_or(0);
+                BodySandbox {
+                    transmission: opt("ZombieLore.Transmission"),
+                    mortality: opt("ZombieLore.Mortality"),
+                    injury_severity: opt("InjurySeverity"),
+                }
+            }
+            Err(e) => {
+                self.load.logged.push(e);
+                return false;
+            }
+        };
+        let client = self.s.lm.statics.state.client.borrow().clone();
+        let scripts = client
+            .as_ref()
+            .and_then(|c| c.shared.get())
+            .map(|s| &s.scripts);
+        let loaded = match (self.load.chunk_tables.as_ref(), scripts) {
+            (Some(Ok(t)), Some(scripts)) => {
+                let mut items = InventoryItemFactory::new(
+                    &t.dictionary,
+                    scripts,
+                    t.recorded_media.clone(),
+                    &t.recorded_media_lua,
+                );
+                items.set_flatpack_sprites(&t.sprites, &t.alias);
+                let mut b = ByteBuffer::wrap(&row.data);
+                IsoPlayer::load(
+                    &mut b,
+                    row.world_version,
+                    &items,
+                    &t.dictionary,
+                    &body_sandbox,
+                )
+            }
+            _ => Err(
+                "IsoCell.LoadPlayer: the chunk tables or the scripts are not loaded".to_string(),
+            ),
+        };
+        match loaded {
+            Ok(player) => {
+                if row.is_dead {
+                    self.s
+                        .not_ported("savefile.PlayerDB.loadPlayer (a dead player's health)");
+                }
+                let (x, y) = (player.character.moving.x, player.character.moving.y);
+                if let Some(cell) = self.load.cell.as_mut() {
+                    cell.chunk_map[0].world_x = fastfloor(x / 8.0);
+                    cell.chunk_map[0].world_y = fastfloor(y / 8.0);
+                }
+                self.load.player0 = Some(Box::new(player));
+                true
+            }
+            Err(e) => {
+                self.load.logged.push(e);
+                false
+            }
+        }
     }
 
     /// zombie.savefile.PlayerDB.loadLocalPlayerInfo: the row without its data; worldXa/Ya/Za are the floored
@@ -949,6 +1062,8 @@ impl WorldInitHost for Session<'_> {
             // what the original answers here (no weather effects object yet)
             "iso.IsoCell.initWeatherFx" => false,
             "iso.IsoWorld.LoadPlayerForInfo" => self.load_player_for_info()?,
+            "SystemDisabler.doPlayerCreation" => true,
+            "iso.IsoCell.LoadPlayer" => self.load_player()?,
             m => {
                 self.s.not_ported(m);
                 false

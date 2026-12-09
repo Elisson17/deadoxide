@@ -354,6 +354,22 @@ fn continue_reads_a_save_the_game_wrote() {
         .not_ported
         .contains("iso.IsoWorld.LoadPlayerForInfo"));
 
+    // IsoCell.LoadPlayer (PlayerDB.loadLocalPlayer(1)) made IsoPlayer.players[0] from the row's data: where it stands
+    // and who it is, against the row's own columns (x, y, z, name) as the game wrote them
+    assert!(!s.loading.not_ported.contains("iso.IsoCell.LoadPlayer"));
+    let name: String = rusqlite::Connection::open(save.join("players.db"))
+        .and_then(|db| {
+            db.query_row("SELECT name FROM localPlayers WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+        })
+        .expect("player 1 name");
+    let p = w.player0.as_ref().expect("IsoPlayer.players[0]");
+    let m = &p.character.moving;
+    assert_eq!((m.x, m.y, m.z), (x as f32, y as f32, z as f32));
+    let desc = p.character.descriptor.as_ref().expect("descriptor");
+    assert_eq!(format!("{} {}", desc.forename, desc.surname), name);
+
     // CellLoader.LoadCellBinaryChunk made the cell around the player's chunk: chunkGridWidth from CalcChunkWidth on
     // the session's 1280x720 screen is 13 (13 * 1280/1920 * 1.5), every chunk of the 13x13 window around the player
     // went through the World Streamer once and into chunk map 0's slot (the save's corner is far from the map's edge)

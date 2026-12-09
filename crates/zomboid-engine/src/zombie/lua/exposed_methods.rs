@@ -47,6 +47,9 @@ pub struct State {
     pub forced_loading: std::cell::Cell<bool>,
     /// Live UI command recording and input state (inactive in headless boot probes).
     pub ui_runtime: RefCell<super::ui_runtime::RuntimeState>,
+    /// IsoPlayer.players (the Lua object of each local player; None is null) and IsoPlayer.instance.
+    pub iso_players: RefCell<[Option<Object>; 4]>,
+    pub iso_player_instance: RefCell<Option<Object>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()

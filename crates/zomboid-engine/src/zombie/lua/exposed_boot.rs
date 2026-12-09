@@ -307,6 +307,33 @@ fn instance_of_name(o: &Object, name: &str) -> bool {
 /// The written ones of LuaManager.GlobalObject's global functions this module owns.
 pub fn global(name: &str) -> Option<Imp> {
     Some(match name {
+        // LuaManager.GlobalObject.getSpecificPlayer: `IsoPlayer.players[player]` (an index outside the array throws)
+        "getSpecificPlayer" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let i = int_arg(cf, 0)?;
+            let p = usize::try_from(i)
+                .ok()
+                .and_then(|i| s.state.iso_players.borrow().get(i).cloned())
+                .ok_or_else(|| {
+                    Fail::Java(crate::se::krka::kahlua::vm::object::Throwable::Java {
+                        class: "java.lang.ArrayIndexOutOfBoundsException",
+                        message: Some(format!("Index {i} out of bounds for length 4")),
+                    })
+                })?;
+            ret(cf, p.unwrap_or(Object::Nil))
+        },
+        // LuaManager.GlobalObject.getPlayer: `IsoPlayer.getInstance()`
+        "getPlayer" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let p = s.state.iso_player_instance.borrow().clone();
+            ret(cf, p.unwrap_or(Object::Nil))
+        },
+        // LuaManager.GlobalObject.getNumActivePlayers: `IsoPlayer.numPlayers`, 1 from its initialiser; the single
+        // player paths the session runs (IsoWorld.init) only set it to 1 again
+        "getNumActivePlayers" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_int(cf, 1)
+        },
         // FMODSoundBank.instance (BaseSoundBank.instance): made by GameWindow.mainThreadInit (an FMODSoundBank, a
         // DummySoundBank with sound disabled, as in the `-nosound` client whose startup ran); null in a state
         // without that startup.
@@ -1140,6 +1167,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             }
             ret(cf, Object::Table(t))
+        },
+        // Core.isDedicated: `GameServer.server`, false in the client
+        ("zombie.core.Core", "isDedicated") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, false)
         },
         ("zombie.core.Core", "getVersion") => |_, _, cf, n| {
             want_args(n, true, 0)?;

@@ -119,7 +119,8 @@ is ported in the scene's draw (`Camera::player_camera`); at zoom 0.5 a one-world
 downscale's phase, as it does in the game zoomed out (measured 2026-12-09); at 100% the game steps by whole pixels. (2026-12-09) The render-side scene reads no chunk and builds no WorldGen: it
 takes the World Streamer's first snapshot (chunks read once, first frame ~1.2 s earlier). From the menu it also takes the
 menu session's meta grid (the save's room flags, instead of `Random(1)`). (2026-12-09) The session's UI is composited over the world (today only its version line: the HUD needs
-`OnCreatePlayer`). Next: an IsoPlayer for players[0] and `OnCreatePlayer`, which make the session's HUD.
+`OnCreatePlayer`). (2026-12-09) players[0] is loaded and `OnCreatePlayer` fires with it.
+Next: the IsoPlayer object's methods the HUD's handlers call (getPlayerNum, getJoypadBind, isDead, ...).
 
 ## Mode / assumptions
 - Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).

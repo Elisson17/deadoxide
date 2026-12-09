@@ -420,8 +420,17 @@ impl GameLoadingHost for MenuSession {
             eprintln!("{e}");
         }
     }
+    /// `LuaEventManager.triggerEvent("OnCreatePlayer", 0, IsoPlayer.players[0])`: the player IsoCell.LoadPlayer made
+    /// (nil when none), the opaque IsoPlayer object `getSpecificPlayer(0)` and `getPlayer()` also give: its methods are
+    /// NOT PORTED (each call is reported).
     fn trigger_on_create_player(&mut self) {
-        self.not_ported("Lua.LuaEventManager.triggerEvent(OnCreatePlayer)");
+        use crate::se::krka::kahlua::vm::object::Object;
+        let player = self.lm.statics.state.iso_players.borrow()[0]
+            .clone()
+            .unwrap_or(Object::Nil);
+        if let Err(e) = self.fire("OnCreatePlayer", &[Object::Number(0.0), player]) {
+            eprintln!("{e}");
+        }
     }
     fn lua_event_reset(&mut self) {
         self.not_ported("Lua.LuaEventManager.Reset");

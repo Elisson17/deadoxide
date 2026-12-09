@@ -491,6 +491,21 @@ was already proven by the `ingame` oracle (every call redirected).
   sprites, the version line `42.21.0 4a0e9546ec pzBullet(1.0.0.28)` at the bottom right, over the scene. That is all
   of its UI for now: the HUD (moodles, sidebar, clock, hotbar) is made by `OnCreatePlayer`, NOT PORTED (no IsoPlayer).
   Not compared with the real game's pixels; the per-frame cost after the change-only rasterization is not measured.
+- players[0] and OnCreatePlayer (2026-12-09): the session answers `SystemDisabler.doPlayerCreation` (true, its
+  initialiser) and `IsoCell.LoadPlayer` with PlayerDB.loadLocalPlayer(1): the row's data through `IsoPlayer::load`
+  (the `save` oracle's reader) with the session's item factory, dictionary and sandbox, kept as `WorldLoad.player0`;
+  the Lua sees it as IsoPlayer.players[0] / IsoPlayer.instance. Test (`menu_session`
+  `continue_reads_a_save_the_game_wrote`, save `2026-11-28_18-31-51`): position and name equal the row's own columns
+  (Eleanor Branson, 8036.52, 11561.73, 0), and the load logs nothing new. A dead row's health and `map_p.bin` are NOT
+  PORTED; IsoWorldInit's own `players[0]` stays the probe's view (its LoadPlayer is a redirected call).
+  GameLoadingState.exit now fires `OnCreatePlayer(0, players[0])`. `getSpecificPlayer`, `getPlayer`,
+  `getNumActivePlayers` (IsoPlayer.numPlayers, 1) and `Core.isDedicated` (false) are ported, and `zombie.characters.IsoPlayer`
+  (with java.lang.Short and IsoPlayer[]) is spliced into the exposed table from a Windows luaexpose measurement of the
+  same day. Measured headless: the four OnCreatePlayer handlers now stop at IsoPlayer methods (`getPlayerNum` in
+  ISPlayerDataObject/createUI, `getJoypadBind` in createInventoryInterface) and `Core.getGameMode`; OnGameStart, OnLoad
+  and OnTick at `isDead`, `getPrimaryHandItem`, `isInventive`, `getIndex`, `getVehicle`: the IsoPlayer object's
+  methods are NOT PORTED yet, so the HUD is still not made. Lua parity unchanged (22 kinds identical); engine tests
+  pass except the three goldens already noted (msmain, msrender, tislogo; `sh tools/oracle.sh tislogo` identical).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
