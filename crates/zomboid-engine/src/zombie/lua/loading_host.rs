@@ -347,12 +347,14 @@ impl GameLoadingHost for MenuSession {
     /// false outside `-debug`; reading them in a debug session is NOT PORTED (taken as false).
     fn calc_chunk_width(&mut self) {
         use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
-        self.world_load
-            .chunks
-            .calc_chunk_width([false; 5], CORE_WIDTH, CORE_HEIGHT);
+        self.world_load.grid.borrow_mut().chunks.calc_chunk_width(
+            [false; 5],
+            CORE_WIDTH,
+            CORE_HEIGHT,
+        );
     }
     fn chunk_grid_width(&self) -> i32 {
-        self.world_load.chunks.chunk_grid_width
+        self.world_load.grid.borrow().chunks.chunk_grid_width
     }
     fn los_util_init(&mut self, _width: i32, _height: i32) {
         self.not_ported("iso.LosUtil.init");

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, this, want_args};
-use super::exposer::{class_named, Fail, Imp};
+use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::characters::iso_player::IsoPlayer;
@@ -14,6 +14,9 @@ use crate::zombie::inventory::item_container::ItemContainer;
 use crate::zombie::inventory::item_picker_roll::{
     has_tag, script_actual_weight, script_complex, script_item_type, script_str,
 };
+use crate::zombie::iso::iso_chunk_map::{ChunkStatics, IsoChunkMap};
+use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
+use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::scripting::item::Item;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::scripting::script_manager::ScriptManager;
@@ -99,6 +102,27 @@ pub struct GridSquareObject {
     pub x: i32,
     pub y: i32,
     pub z: i32,
+    /// `objects` as a Lua list (made by the first getObjects)
+    objects: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+}
+
+/// The `index`-th zombie.iso.IsoObject of a loaded square (its class: the object's own).
+pub struct MapObjectObject {
+    pub at: (i32, i32, i32),
+    pub index: usize,
+    class: &'static JavaClass,
+}
+
+impl Userdata for MapObjectObject {
+    fn class(&self) -> &'static JavaClass {
+        self.class
+    }
+    fn java_to_string(&self) -> String {
+        format!("{}@{:x}", self.class.name, hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Userdata for GridSquareObject {
@@ -157,8 +181,8 @@ impl IsoPlayerObject {
     }
 
     /// zombie.iso.IsoMovingObject.setCurrent with the square `setCurrentSquareFromPosition` found (None: null).
-    pub fn set_current(&self, square: Option<(i32, i32, i32)>) {
-        *self.current.borrow_mut() = square.map(|(x, y, z)| Rc::new(GridSquareObject { x, y, z }));
+    pub fn set_current(&self, square: Option<Rc<GridSquareObject>>) {
+        *self.current.borrow_mut() = square;
     }
 }
 
@@ -231,6 +255,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     if class == "zombie.inventory.ItemContainer" {
         return inventory_method(name);
+    }
+    if class == "zombie.iso.IsoCell" {
+        return cell_method(name);
+    }
+    if class == "zombie.iso.IsoGridSquare" {
+        return square_method(name);
+    }
+    if class == "zombie.iso.IsoObject" || class.starts_with("zombie.iso.objects.Iso") {
+        return map_object_method(name);
     }
     if class != "zombie.characters.IsoPlayer" {
         return None;
@@ -625,6 +658,272 @@ fn inventory_method(name: &str) -> Option<Imp> {
 }
 
 /// The Lua object of a new IsoCell.
+fn cell_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoCell.getGridSquare(double, double, double): `getGridSquare(fastfloor(x), fastfloor(y), fastfloor(z))`
+        // through the chunk maps (the int overload truncates instead: the same for the map's positive x and y)
+        "getGridSquare" => |s, _, cf, n| {
+            want_args(n, true, 3)?;
+            let mut at = [0; 3];
+            for (k, v) in at.iter_mut().enumerate() {
+                *v = match cf.get(k as i32 + 1) {
+                    Object::Number(d) => crate::zombie::core::math::pz_math::fastfloor_f64(d),
+                    o => return Err(super::exposed_methods::type_error("double", &o)),
+                };
+            }
+            let [x, y, z] = at;
+            let found = {
+                let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+                let g = grid.borrow();
+                let cell = g.cell.as_ref().ok_or_else(npe)?;
+                cell.chunk_map[0]
+                    .cell_grid_square(&g.chunks, x, y, z)
+                    .map_err(|e| Fail::Lua(Throwable::runtime(e)))?
+                    .is_some()
+            };
+            if !found {
+                return ret(cf, Object::Nil);
+            }
+            ret(cf, Object::Userdata(square_object(&s.state, x, y, z)))
+        },
+        _ => return None,
+    })
+}
+
+/// IsoCell.getGridSquare over the loaded cell's chunk map 0 (`cellGetSquare`, IsoGridSquare's GetSquare).
+struct CellSquares<'a>(&'a IsoChunkMap, &'a ChunkStatics);
+
+impl GetSquare for CellSquares<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.0.cell_grid_square(self.1, x, y, z).ok().flatten()
+    }
+}
+
+/// Runs `f` on the loaded squares and the sprites their objects use.
+fn with_world<R>(
+    s: &JavaStatics,
+    f: impl FnOnce(&CellSquares, &IsoSpriteManager) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+    let g = grid.borrow();
+    let cell = g.cell.as_ref().ok_or_else(npe)?;
+    let t = tables.borrow();
+    let Some(Ok(t)) = t.as_ref() else {
+        return Err(Fail::Lua(Throwable::runtime(
+            "the chunk loads' tables are not loaded",
+        )));
+    };
+    f(&CellSquares(&cell.chunk_map[0], &g.chunks), &t.sprites)
+}
+
+/// The square object at argument `i`.
+fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
+    match cf.get(i) {
+        Object::Userdata(u) if u.as_any().is::<GridSquareObject>() => Ok(u),
+        Object::Nil => Err(npe()),
+        o => Err(super::exposed_methods::type_error(
+            "zombie.iso.IsoGridSquare",
+            &o,
+        )),
+    }
+}
+
+fn square_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGridSquare.canReachTo: same square, else adjacent on the level with no blocked window or door, wall or
+        // stair top between (IsoGridSquare::can_reach_to)
+        "canReachTo" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (a, b) = (square_arg(cf, 0)?, square_arg(cf, 1)?);
+            if Rc::ptr_eq(&a, &b) {
+                return ret_bool(cf, true);
+            }
+            let at = |u: &Rc<dyn Userdata>| {
+                let q = u
+                    .as_any()
+                    .downcast_ref::<GridSquareObject>()
+                    .ok_or_else(npe)?;
+                Ok::<_, Fail>((q.x, q.y, q.z))
+            };
+            let (a, b) = (at(&a)?, at(&b)?);
+            let r = with_world(s, |g, sm| {
+                let (Some(a), Some(b)) = (
+                    g.get_grid_square(a.0, a.1, a.2),
+                    g.get_grid_square(b.0, b.1, b.2),
+                ) else {
+                    // a square of an unloaded chunk: the original's object is still there; NOT PORTED
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: IsoGridSquare.canReachTo with a square no longer loaded",
+                    )));
+                };
+                Ok(a.can_reach_to(b, sm, g))
+            })?;
+            ret_bool(cf, r)
+        },
+        // IsoGridSquare.getWorldObjects / getStaticMovingObjects: `worldObjects` / `staticMovingObjects` (empty lists;
+        // a square holding items on the floor or corpses NOT PORTED)
+        // shortcut: a new empty list per call where Java returns the square's own list; one list per square once a
+        // caller keeps it
+        "getWorldObjects" => |s, _, cf, n| empty_list(s, cf, n, "getWorldObjects"),
+        "getStaticMovingObjects" => |s, _, cf, n| empty_list(s, cf, n, "getStaticMovingObjects"),
+        // IsoGridSquare.getObjects: `objects`, one list per square (each object's Lua value of its own class)
+        "getObjects" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let q = u
+                .as_any()
+                .downcast_ref::<GridSquareObject>()
+                .ok_or_else(npe)?;
+            if let Some(l) = q.objects.borrow().as_ref() {
+                return ret(cf, Object::Userdata(l.clone()));
+            }
+            let at = (q.x, q.y, q.z);
+            let classes = with_world(s, |g, _| {
+                let sq = g.get_grid_square(at.0, at.1, at.2).ok_or_else(npe)?;
+                Ok(sq
+                    .objects
+                    .iter()
+                    .map(|o| o.kind.class_name())
+                    .collect::<Vec<_>>())
+            })?;
+            let v = classes
+                .into_iter()
+                .enumerate()
+                .map(|(index, c)| {
+                    let fq = if c == "IsoObject" {
+                        "zombie.iso.IsoObject".to_string()
+                    } else {
+                        format!("zombie.iso.objects.{c}")
+                    };
+                    Object::Userdata(Rc::new(MapObjectObject {
+                        at,
+                        index,
+                        class: class_named(&fq),
+                    }))
+                })
+                .collect();
+            let l = Rc::new(super::exposed_methods::ArrayListObject(RefCell::new(v)));
+            *q.objects.borrow_mut() = Some(l.clone());
+            ret(cf, Object::Userdata(l))
+        },
+        // IsoGridSquare.getVehicleContainer: the first vehicle of the chunks within 4 tiles that intersects the
+        // square; no BaseVehicle is made from a loaded vehicle row, so a row in those chunks is NOT PORTED
+        "getVehicleContainer" => {
+            |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                let (x, y, _) = square_at(cf)?;
+                let (x, y) = (x as f32, y as f32);
+                let min_x = crate::zombie::core::math::pz_math::fastfloor((x - 4.0) / 8.0);
+                let min_y = crate::zombie::core::math::pz_math::fastfloor((y - 4.0) / 8.0);
+                let max_x = ((x + 4.0) / 8.0).ceil() as i32;
+                let max_y = ((y + 4.0) / 8.0).ceil() as i32;
+                let near =
+                    s.state.vehicle_chunks.borrow().iter().any(|&(wx, wy)| {
+                        (min_x..max_x).contains(&wx) && (min_y..max_y).contains(&wy)
+                    });
+                if near {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: IsoGridSquare.getVehicleContainer near a loaded vehicle",
+                    )));
+                }
+                ret(cf, Object::Nil)
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// getWorldObjects / getStaticMovingObjects of a square that has none: an empty list.
+fn empty_list(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, name: &str) -> Result<i32, Fail> {
+    want_args(n, true, 0)?;
+    let (x, y, z) = square_at(cf)?;
+    let any = with_world(s, |g, _| {
+        let q = g.get_grid_square(x, y, z).ok_or_else(npe)?;
+        Ok(q.save.as_ref().is_some_and(|sv| {
+            if name == "getWorldObjects" {
+                !sv.world_objects.is_empty()
+            } else {
+                !sv.static_moving_objects.is_empty()
+            }
+        }))
+    })?;
+    if any {
+        return Err(Fail::Lua(Throwable::runtime(format!(
+            "not ported: IsoGridSquare.{name} of a square that has some"
+        ))));
+    }
+    ret(
+        cf,
+        Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject::default())),
+    )
+}
+
+/// The receiver square's (x, y, z).
+fn square_at(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
+    let u = square_arg(cf, 0)?;
+    let q = u
+        .as_any()
+        .downcast_ref::<GridSquareObject>()
+        .ok_or_else(npe)?;
+    Ok((q.x, q.y, q.z))
+}
+
+/// zombie.iso.IsoObject (and its subclasses, as the superclass chain is not reproduced): the container reads.
+fn map_object_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoObject.getContainerCount: `container` (0 or 1) plus `secondaryContainers`
+        "getContainerCount" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let o = u
+                .as_any()
+                .downcast_ref::<MapObjectObject>()
+                .ok_or_else(npe)?;
+            let count = with_world(s, |g, _| {
+                let sq = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
+                let obj = sq.objects.get(o.index).ok_or_else(npe)?;
+                // an object made from the map without a save part: its containers (from the sprite's properties)
+                // are NOT PORTED
+                let sv = obj.save.as_ref().ok_or_else(|| {
+                    Fail::Lua(Throwable::runtime(
+                        "not ported: IsoObject.getContainerCount of an object not loaded from the save",
+                    ))
+                })?;
+                Ok(sv.containers.len() as i32)
+            })?;
+            ret_int(cf, count)
+        },
+        _ => return None,
+    })
+}
+
+/// The Lua object of the square at (x, y, z): the same one each time.
+pub fn square_object(
+    state: &super::exposed_methods::State,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Rc<GridSquareObject> {
+    state
+        .squares
+        .borrow_mut()
+        .entry((x, y, z))
+        .or_insert_with(|| {
+            Rc::new(GridSquareObject {
+                x,
+                y,
+                z,
+                objects: RefCell::new(None),
+            })
+        })
+        .clone()
+}
+
 pub fn cell_object() -> Object {
     Object::Userdata(Rc::new(IsoCellObject))
 }

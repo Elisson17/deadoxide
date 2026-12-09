@@ -19459,7 +19459,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         players: [bool; 4],
         chunk_maps: usize,
         grid: HashMap<(usize, i32, i32), usize>,
-        refs: HashMap<usize, Vec<i32>>,
+        refs: std::cell::RefCell<HashMap<usize, Vec<i32>>>,
     }
     impl Host {
         fn emit(&mut self, line: &str) {
@@ -19587,8 +19587,8 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
             self.grid.get(&(map, x, y)).copied()
         }
-        fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32> {
-            self.refs.entry(chunk).or_default()
+        fn chunk_refs(&mut self, chunk: usize) -> std::cell::RefMut<'_, Vec<i32>> {
+            std::cell::RefMut::map(self.refs.borrow_mut(), |r| r.entry(chunk).or_default())
         }
     }
 
@@ -19759,7 +19759,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     Some(&"-") | None => Vec::new(),
                     Some(list) => list.split(',').filter_map(|r| r.parse().ok()).collect(),
                 };
-                h.refs.entry(id).or_insert(refs);
+                h.refs.borrow_mut().entry(id).or_insert(refs);
                 h.grid
                     .insert((num(0)? as usize, num(1)? as i32, num(2)? as i32), id);
                 Ok(())

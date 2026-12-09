@@ -22,6 +22,8 @@ const ITEM_CONTAINER: &str = "zombie.inventory.ItemContainer";
 /// An ItemContainer that no object owns: `sourceGrid` and `parent` null.
 pub struct ContainerObject {
     pub c: RefCell<ItemContainer>,
+    /// `items` as a Lua list (made by the first getItems; nothing adds items to a Lua-made container yet)
+    items: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
 }
 
 impl Userdata for ContainerObject {
@@ -85,7 +87,10 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         }
         ret(
             cf,
-            Object::Userdata(Rc::new(ContainerObject { c: RefCell::new(c) })),
+            Object::Userdata(Rc::new(ContainerObject {
+                c: RefCell::new(c),
+                items: RefCell::new(None),
+            })),
         )
     })
 }
@@ -266,15 +271,27 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             }
             ret_int(cf, cap)
         },
-        // ItemContainer.getItems: `items` (the player's inventory and a bag's inner container; a Lua-made container's
-        // NOT PORTED)
+        // ItemContainer.getItems: `items`, one list per container (the player's inventory, a bag's inner container, an
+        // empty Lua-made one)
         "getItems" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let (owner, path) = loaded(&u)?
-                .ok_or_else(|| not_ported("ItemContainer.getItems of a container made from Lua"))?;
+            if let Some(o) = u.as_any().downcast_ref::<ContainerObject>() {
+                if !o.c.borrow().items.is_empty() {
+                    return Err(not_ported(
+                        "ItemContainer.getItems of a filled Lua-made container",
+                    ));
+                }
+                let l = o
+                    .items
+                    .borrow_mut()
+                    .get_or_insert_with(Default::default)
+                    .clone();
+                return ret(cf, Object::Userdata(l));
+            }
+            let (owner, path) = loaded(&u)?.ok_or_else(npe)?;
             let l = list_for(&owner, &path)?;
             ret(cf, Object::Userdata(l))
         },
@@ -370,6 +387,63 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ));
             }
             Ok(0)
+        },
+        // ItemContainer.getOutermostContainer: this when no item contains it, else the outermost container of the one
+        // holding that item (a bag's: up its path to the player's inventory)
+        "getOutermostContainer" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
+                let owner = b.owner.upgrade().ok_or_else(npe)?;
+                return ret(cf, Object::Userdata(owner.inventory.clone()));
+            }
+            with_container(cf, |_, _| ())?;
+            ret(cf, Object::Userdata(u))
+        },
+        // ItemContainer.getVehiclePart: `vehiclePart`, null for every container handed to Lua (none is a vehicle's)
+        "getVehiclePart" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_container(cf, |_, _| ())?;
+            ret(cf, Object::Nil)
+        },
+        // ItemContainer.getParent: `parent`: the character for its inventory (IsoGameCharacter's constructor sets
+        // it), null for a bag's inner container and for the Lua-made ones (`new` takes only a null parent)
+        "getParent" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            if let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() {
+                let owner = inv.owner.upgrade().ok_or_else(npe)?;
+                return ret(cf, super::exposed_player::object(&owner));
+            }
+            with_container(cf, |_, _| ())?;
+            ret(cf, Object::Nil)
+        },
+        // ItemContainer.isEmpty: `items == null || items.isEmpty()`
+        "isEmpty" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let empty = with_container(cf, |c, _| c.items.is_empty())?;
+            ret_bool(cf, empty)
+        },
+        // ItemContainer.isEmptyOrUnwanted: true when empty; with items, each item's isUnwanted(player) NOT PORTED
+        "isEmptyOrUnwanted" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            if !with_container(cf, |c, _| c.items.is_empty())? {
+                return Err(not_ported(
+                    "ItemContainer.isEmptyOrUnwanted of a container with items",
+                ));
+            }
+            ret_bool(cf, true)
+        },
+        // ItemContainer.isLockedToCharacter: `getParent() instanceof IsoThumpable` and its lock; no container handed
+        // to Lua has a thumpable parent (a Lua-made one, the player's inventory, a bag's inner container), so false
+        "isLockedToCharacter" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_container(cf, |_, _| ())?;
+            ret_bool(cf, false)
         },
         // ItemContainer.clear: `items.clear()`, `dirty` and `drawDirty` true (a Lua-made container; a loaded one's NOT
         // PORTED: its Lua item lists would go stale)

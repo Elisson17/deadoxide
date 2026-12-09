@@ -603,6 +603,48 @@ was already proven by the `ingame` oracle (every call redirected).
   `IsoCell.getGridSquare` (refreshBackpacks:1661). The loaded cell lives only in the world-load host, so the Lua
   squares (one object per square, the player's current square among them), canReachTo and the square's object
   lists are the next front.
+  Then (UNCOMMITTED in the working tree when the port was paused, 2026-12-09; see "Where the HUD port stopped"
+  below): the world squares in Lua. The loaded cell and chunks moved into `WorldLoad::grid`
+  (`Rc<RefCell<WorldGrid>>`) and the chunk tables into `WorldLoad::chunk_tables` (`SharedTables`), both shared with
+  the Lua state (`State::world_grid`, `world_tables`, set where `iso_cell` is); `IngameHost::chunk_refs` returns a
+  `RefMut` (the `ingame` oracle case still reports 3331 identical lines after the change). Ported:
+  IsoCell.getGridSquare (one GridSquareObject per square, cached in `State::squares`, the player's current square
+  among them), IsoGridSquare.canReachTo (the existing `IsoGridSquare::can_reach_to`), getObjects (one list per
+  square, each object a `MapObjectObject` of its own class; the 22 IsoObject classes spliced from the luaexpose
+  measurement), getWorldObjects / getStaticMovingObjects (empty; a square with some NOT PORTED),
+  getVehicleContainer (nil; a loaded vehicle row in the chunks around NOT PORTED), IsoObject.getContainerCount
+  (the saved containers), ItemContainer.isLockedToCharacter (false), getOutermostContainer, getVehiclePart (nil),
+  getParent, isEmpty, isEmptyOrUnwanted (empty only), getItems of an empty Lua-made container. Measured headless:
+  refreshBackpacks runs whole on both pages (the save's 3x3 squares around the player, 10911,10037,0, hold no
+  container, floor item or corpse); OnCreatePlayer now stops at `UIManager.setPlayerInventory`
+  (createInventoryInterface:60). menu_session ("squares from Lua", "inventory pages from Lua") and the whole engine
+  suite passed before the last formatting edits; clippy and rustfmt were being rechecked when the port was paused.
+
+### Where the HUD port stopped (2026-12-09)
+
+Goal: 100% of the menus, HUD and UI. Method: run the headless measurement, port the blocker the real Lua hits,
+test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, record it here, commit.
+
+- Measure: `cargo test -q --release -p zomboid-engine --test ocp_scratch -- --ignored --nocapture` (untracked
+  scratch, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
+- To finish first: re-run `rustfmt --edition 2021 --check` on the files touched (only the lines written; most of these
+  files were already unformatted upstream), `cargo clippy` on them, `cargo test -q --release -p zomboid-engine
+  --no-fail-fast`, `sh tools/oracle.sh ingame`, then commit the uncommitted squares work above.
+- Next blockers, in order:
+  1. `UIManager.setPlayerInventory` (ISPlayerDataObject.createInventoryInterface:60), then the rest of
+     createInventoryInterface / createPlayerData.
+  2. OnCreatePlayer's `getLightLevel` handlers.
+  3. OnGameStart: the unexposed `INSTANCE` / `getAll` / `getInstance` / `instance` reads.
+  4. OnTick: `screenToIsoX`.
+- Known gaps left NOT PORTED on purpose (each errors when reached): items on the floor (getWorldObjects with items),
+  corpses (getStaticMovingObjects), containers of map objects (IsoObject.getContainerByIndex; containers of objects
+  made from the map without a save part), vehicles (BaseVehicle from VehiclesDB2 rows), AddItem / filled Lua-made
+  containers, InventoryItem.isUnwanted, the KEY_RING item class, Clothing textures and IconsForTexture.
+- Exposure: new Java classes come from `tools/gen_lua_expose.py` run with the class names appended to its CLASSES
+  line, then spliced into `exposed_table.rs` by global name (never regenerate the file wholesale). The splice helper
+  used so far was a session scratch script, not in the repo: it appends the new `Exposed` entries of the named
+  globals to the committed table and remaps every class index by class name (adding missing `JavaClass` lines,
+  keeping the `cfg!` UnixPath entry); restore `tools/gen_lua_expose.py` and the table after generating.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
