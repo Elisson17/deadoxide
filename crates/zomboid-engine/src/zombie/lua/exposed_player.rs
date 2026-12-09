@@ -1,5 +1,6 @@
 //! zombie.characters.IsoPlayer as a Lua value: the session's players[0] (`IsoCell.LoadPlayer`), with the methods the
 //! game's Lua calls on it written so far. Every other method is reported as not ported.
+use crate::zombie::iso::iso_directions::IsoDirections;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -345,6 +346,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             player!(cf, p, {
                 let v = p.player.borrow().character.moving.y;
                 super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        // IsoObject.getDir: getForwardIsoDirection, the `dir` enum constant (`fromIndex` of the loaded int)
+        "getDir" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let d = IsoDirections::from_index(p.player.borrow().character.moving.dir);
+                ret(cf, s.field("zombie.iso.IsoDirections", d.name()))
             })
         },
         "getZ" => |_, _, cf, n| {

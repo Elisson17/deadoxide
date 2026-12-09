@@ -166,6 +166,17 @@ fn with_container<R>(
 
 /// The player and the path (empty: the inventory itself) of a container whose items have Lua objects: the player's
 /// inventory or a bag's inner container; `None` for one made from Lua.
+/// The receiver as a container made from Lua (another container: NOT PORTED).
+fn lua_made(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+    match cf.get(0) {
+        Object::Userdata(u) if u.as_any().is::<ContainerObject>() => Ok(u),
+        Object::Nil => Err(npe()),
+        _ => Err(not_ported(
+            "this ItemContainer method on a loaded container",
+        )),
+    }
+}
+
 /// A player and a container path in its inventory.
 type Loaded = (Rc<IsoPlayerObject>, Vec<usize>);
 
@@ -342,6 +353,37 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     RefCell::new(out),
                 ))),
             )
+        },
+        // ItemContainer.removeItemsFromProcessItems: `currentCell.addToProcessItemsRemove(items)` (and the item sounds
+        // of a non-floor container): nothing for an empty container; the rest NOT PORTED
+        "removeItemsFromProcessItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = lua_made(cf)?;
+            let o = u
+                .as_any()
+                .downcast_ref::<ContainerObject>()
+                .ok_or_else(npe)?;
+            let empty = o.c.borrow().items.is_empty();
+            if !empty {
+                return Err(not_ported(
+                    "ItemContainer.removeItemsFromProcessItems of items",
+                ));
+            }
+            Ok(0)
+        },
+        // ItemContainer.clear: `items.clear()`, `dirty` and `drawDirty` true (a Lua-made container; a loaded one's NOT
+        // PORTED: its Lua item lists would go stale)
+        "clear" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = lua_made(cf)?;
+            let o = u
+                .as_any()
+                .downcast_ref::<ContainerObject>()
+                .ok_or_else(npe)?;
+            let mut c = o.c.borrow_mut();
+            c.items.clear();
+            c.draw_clean = false;
+            Ok(0)
         },
         // ItemContainer.setDrawDirty / isDrawDirty: `drawDirty`
         "setDrawDirty" => |_, _, cf, n| {

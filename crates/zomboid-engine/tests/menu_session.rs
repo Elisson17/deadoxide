@@ -667,5 +667,15 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(n == inv:getItems():size() + inner:size(), n)",
     )
     .expect("key ring contents from Lua");
+    // the loot page's first reads: the player's facing is one of the IsoDirections constants (the same objects, as
+    // the page compares them with ==), getCell is the player's cell, and a floor container clears to drawDirty
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local d = p:getDir() local found = false \
+         for _, k in ipairs({'N', 'NW', 'W', 'SW', 'S', 'SE', 'E', 'NE'}) do found = found or d == IsoDirections[k] end \
+         assert(found) assert(getCell() ~= nil and getCell() == p:getCell()) \
+         local c = ItemContainer.new('floor', nil, nil) c:setDrawDirty(false) c:removeItemsFromProcessItems() c:clear() \
+         assert(c:isDrawDirty())",
+    )
+    .expect("loot page reads from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

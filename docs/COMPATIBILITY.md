@@ -596,6 +596,13 @@ was already proven by the `ingame` oracle (every call redirected).
   ring's. Measured headless: the character's inventory page (ISInventoryPage, onCharacter) is now built whole; the
   loot page stops in refreshBackpacks' floor branch at `ItemContainer.removeItemsFromProcessItems`
   (refreshBackpacks:1638), which goes on to read the world squares around the player.
+  Then: ItemContainer.removeItemsFromProcessItems and clear (a Lua-made container; on an empty one the processItems
+  removal does nothing; a loaded container's NOT PORTED), IsoObject.getDir (the IsoDirections constant of the loaded
+  `dir`, the same object `IsoDirections.N` etc. are, so the page's `==` holds) and the global getCell (the
+  currentCell object). Tested in menu_session. Measured headless: the loot page stops at
+  `IsoCell.getGridSquare` (refreshBackpacks:1661). The loaded cell lives only in the world-load host, so the Lua
+  squares (one object per square, the player's current square among them), canReachTo and the square's object
+  lists are the next front.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

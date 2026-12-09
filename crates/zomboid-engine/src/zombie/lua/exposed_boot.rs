@@ -322,6 +322,12 @@ pub fn global(name: &str) -> Option<Imp> {
                 })?;
             ret(cf, p.unwrap_or(Object::Nil))
         },
+        // LuaManager.GlobalObject.getCell: `IsoWorld.instance.getCell()`, the currentCell
+        "getCell" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
+        },
         // LuaManager.GlobalObject.getPlayer: `IsoPlayer.getInstance()`
         "getPlayer" => |s, _, cf, n| {
             static_args(n, 0)?;
