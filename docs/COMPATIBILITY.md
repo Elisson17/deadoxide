@@ -517,6 +517,12 @@ was already proven by the `ingame` oracle (every call redirected).
   `screenToIsoX`, OnGameStart at unexposed classes. Lua parity unchanged; the oracle-hash cases this run touched
   (luagame, menudraw, menuinput, mods, sounds, choosegameinfo) equal their goldens when run with fresh scratch folders
   (the usual ones were left undeletable by an interrupted test run, which makes those tests fail until they are freed).
+  Next round: IsoWorld.init's player block now runs on a Continue (`IsoPlayer.getInstance` answers the loaded
+  players[0]), so `setCurrentSquareFromPosition` sets `current` from IsoCell.getGridSquare over chunk map 0
+  (`IsoChunkMap::cell_grid_square`, getGridSquareDirect), falling to lower levels down to 0 as the original does;
+  getCurrentSquare/getSquare return that square's Lua object (one per square) and getInventory the player's
+  ItemContainer object. Measured headless: OnCreatePlayer now stops at `getCell` (ISSearchManager) and
+  `ItemContainer.getCapacityWeight` (ISInventoryPage.loadWeight). Engine tests pass except the three known goldens.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

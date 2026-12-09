@@ -1,7 +1,7 @@
 //! zombie.characters.IsoPlayer as a Lua value: the session's players[0] (`IsoCell.LoadPlayer`), with the methods the
 //! game's Lua calls on it written so far. Every other method is reported as not ported.
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, this, want_args};
 use super::exposer::{class_named, Fail, Imp};
@@ -21,6 +21,56 @@ pub struct IsoPlayerObject {
     pub joypad_bind: i32,
     /// IsoGameCharacter.characterActions (`new Stack<>()`): no timed action runs in the session yet
     pub character_actions: Rc<StackObject>,
+    /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
+    pub inventory: Rc<PlayerInventoryObject>,
+    /// IsoMovingObject.current, set by setCurrentSquareFromPosition: the square's Lua object (one per square, so the
+    /// Lua compares it by identity as the original does)
+    pub current: RefCell<Option<Rc<GridSquareObject>>>,
+}
+
+/// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
+pub struct PlayerInventoryObject {
+    pub owner: Weak<IsoPlayerObject>,
+}
+
+impl Userdata for PlayerInventoryObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.inventory.ItemContainer")
+    }
+    /// ItemContainer.toString: `"ItemContainer:[type:" + getType() + ", parent:" + getParent() + "]"`; the parent's
+    /// own toString is NOT PORTED, so its default form is printed.
+    fn java_to_string(&self) -> String {
+        let (ty, parent) = match self.owner.upgrade() {
+            Some(p) => (
+                p.player.borrow().character.inventory.r#type.clone(),
+                format!("zombie.characters.IsoPlayer@{:x}", hash(&*p)),
+            ),
+            None => ("none".into(), "null".into()),
+        };
+        format!("ItemContainer:[type:{ty}, parent:{parent}]")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A zombie.iso.IsoGridSquare of the session's cell as a Lua value: its world tile.
+pub struct GridSquareObject {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl Userdata for GridSquareObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.iso.IsoGridSquare")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.iso.IsoGridSquare@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 /// java.util.Stack as a Lua value (the methods the game's Lua calls on a character's actions).
@@ -45,14 +95,21 @@ impl Userdata for StackObject {
 }
 
 impl IsoPlayerObject {
-    pub fn new(player: IsoPlayer) -> IsoPlayerObject {
-        IsoPlayerObject {
+    pub fn new(player: IsoPlayer) -> Rc<IsoPlayerObject> {
+        Rc::new_cyclic(|me| IsoPlayerObject {
             player: RefCell::new(player),
             player_index: 0,
             health: 1.0,
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
-        }
+            inventory: Rc::new(PlayerInventoryObject { owner: me.clone() }),
+            current: RefCell::new(None),
+        })
+    }
+
+    /// zombie.iso.IsoMovingObject.setCurrent with the square `setCurrentSquareFromPosition` found (None: null).
+    pub fn set_current(&self, square: Option<(i32, i32, i32)>) {
+        *self.current.borrow_mut() = square.map(|(x, y, z)| Rc::new(GridSquareObject { x, y, z }));
     }
 }
 
@@ -179,6 +236,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     ));
                 }
                 ret(cf, Object::Nil)
+            })
+        },
+        // IsoGameCharacter.getInventory: `inventory`
+        "getInventory" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret(cf, Object::Userdata(p.inventory.clone())))
+        },
+        // IsoMovingObject.getCurrentSquare: `current`; getSquare: `current`, else `square`, which only the update
+        // writes (null in the session, which runs no IsoPlayer.update yet)
+        "getCurrentSquare" | "getSquare" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let sq = p.current.borrow().clone();
+                ret(cf, sq.map_or(Object::Nil, |s| Object::Userdata(s)))
             })
         },
         // IsoMovingObject.getX / getY / getZ

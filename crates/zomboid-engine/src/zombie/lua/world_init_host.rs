@@ -625,7 +625,7 @@ impl Session<'_> {
                 }
                 // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
                 // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
-                let o = std::rc::Rc::new(super::exposed_player::IsoPlayerObject::new(player));
+                let o = super::exposed_player::IsoPlayerObject::new(player);
                 let state = &self.s.lm.statics.state;
                 if state.iso_player_instance.borrow().is_none() {
                     let lua = super::exposed_player::object(&o);
@@ -1009,6 +1009,36 @@ impl WorldInitHost for Session<'_> {
                     return Ok(());
                 }
             }
+            // IsoMovingObject.setCurrentSquareFromPosition on IsoPlayer.instance: the cell's square at the player's
+            // position, else the first one below it down to level 0
+            "characters.IsoPlayer.setCurrentSquareFromPosition" => {
+                if let (Some(p), Some(cell)) = (self.load.player0.as_ref(), self.load.cell.as_ref()) {
+                    let (x, y, z) = {
+                        let m = &p.player.borrow().character.moving;
+                        (m.x, m.y, m.z)
+                    };
+                    let (xi, yi) = (fastfloor(x), fastfloor(y));
+                    let map = &cell.chunk_map[0];
+                    let at = |z: i32| -> Result<Option<(i32, i32, i32)>, String> {
+                        Ok(map
+                            .cell_grid_square(&self.load.chunks, xi, yi, z)?
+                            .map(|s| (s.x, s.y, s.z)))
+                    };
+                    let mut current = at(fastfloor(z))?;
+                    if current.is_none() {
+                        let mut n = fastfloor(z);
+                        while n >= 0 {
+                            current = at(n)?;
+                            if current.is_some() {
+                                break;
+                            }
+                            n -= 1;
+                        }
+                    }
+                    p.set_current(current);
+                    return Ok(());
+                }
+            }
             "core.logger.ExceptionLogger.logException(_)" => {
                 self.load
                     .logged
@@ -1107,6 +1137,8 @@ impl WorldInitHost for Session<'_> {
             // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
             "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
+            // IsoPlayer.instance: set by IsoCell.LoadPlayer (PlayerDB.loadLocalPlayer)
+            "characters.IsoPlayer.getInstance" => return Ok(self.load.player0.is_some()),
             m => self.s.not_ported(m),
         }
         Ok(false)

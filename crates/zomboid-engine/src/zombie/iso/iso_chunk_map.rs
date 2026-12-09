@@ -144,6 +144,68 @@ impl IsoChunkMap {
         }
     }
 
+    /// zombie.iso.IsoChunkMap.getWorldXMinTiles / getWorldYMinTiles, read without filling the cache: the cached value
+    /// when set, else `(worldX - chunkGridWidth / 2) * 8`.
+    pub fn world_min_tiles(&self, st: &ChunkStatics) -> (i32, i32) {
+        let x = if self.x_min_tiles != -1 {
+            self.x_min_tiles
+        } else {
+            (self.world_x - st.chunk_grid_width / 2) * 8
+        };
+        let y = if self.y_min_tiles != -1 {
+            self.y_min_tiles
+        } else {
+            (self.world_y - st.chunk_grid_width / 2) * 8
+        };
+        (x, y)
+    }
+
+    /// zombie.iso.IsoChunkMap.getGridSquareDirect: the square at chunk-map tile (x, y) and world level z, None
+    /// outside the map, past levels -32..=31, or in a chunk that is missing or not loaded.
+    pub fn get_grid_square_direct<'a>(
+        &self,
+        st: &'a ChunkStatics,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<Option<&'a super::iso_grid_square::IsoGridSquare>, String> {
+        let width = st.chunk_width_in_tiles;
+        if x < 0 || x >= width || y < 0 || y >= width || !(-32..=31).contains(&z) {
+            return Ok(None);
+        }
+        let Some(c) = self.get_chunk(st, x / 8, y / 8)? else {
+            return Ok(None);
+        };
+        let Some(chunk) = st.chunks.get(c) else {
+            return Ok(None);
+        };
+        if !chunk.loaded {
+            return Ok(None);
+        }
+        Ok(chunk.get_grid_square(x % 8, y % 8, z))
+    }
+
+    /// zombie.iso.IsoCell.getGridSquare(int, int, int) on a client with this one chunk map (IsoPlayer.numPlayers 1):
+    /// world tile (x, y, z) through `getGridSquareDirect` when the map is not ignored and the tile lies in it.
+    pub fn cell_grid_square<'a>(
+        &self,
+        st: &'a ChunkStatics,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Result<Option<&'a super::iso_grid_square::IsoGridSquare>, String> {
+        if self.ignore {
+            return Ok(None);
+        }
+        let stride = st.chunk_width_in_tiles;
+        let (min_x, min_y) = self.world_min_tiles(st);
+        let (sx, sy) = (x - min_x, y - min_y);
+        if z <= 31 && z >= -32 && sx >= 0 && sx < stride && sy >= 0 && sy < stride {
+            return self.get_grid_square_direct(st, sx, sy, z);
+        }
+        Ok(None)
+    }
+
     /// zombie.iso.IsoChunkMap.setInitialPos
     pub fn set_initial_pos(&mut self, wx: i32, wy: i32) {
         self.world_x = wx;
