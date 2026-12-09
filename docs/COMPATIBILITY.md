@@ -506,8 +506,12 @@ was already proven by the `ingame` oracle (every call redirected).
   zoomed out two wheel steps (the trash can 22 px, about 2.5x) the residual while walking is 3.9 (roof) and 4.6 (fence
   and grass) against 0.2 at rest. So the shimmer left at a zoomed-out view is the original's too; the magnitudes are not
   comparable (night lighting in the game, another zoom, other regions). Also measured: the game opened this save at
-  100%, the port's window starts at the equivalent of 200% (`zoom: 0.5`, the trash can 28 px): the port's start zoom
-  is not the game's (PLACEHOLDER, which zoom the game restores is UNKNOWN). The game rewrote the save while running; it
+  100%, the port's window started at the equivalent of 200% (`zoom: 0.5`, the trash can 28 px). CORRECTED 2026-12-09:
+  the start zoom is now ported (`MultiTextureFBO2.<init>`: zoom = targetZoom = 1.0F; `getDisplayZoom` keeps it while
+  Core.width is not above Core.initialWidth, which GameLoadingState.enter makes equal): the port starts at 1.0, the
+  trash can 55 px as in the game. Same save and spot, `--hold-keys S --capture-frames 30 60`: 31 of 59 frame pairs are
+  a camera step and every one is byte-identical after its whole-pixel shift (residual 0; at 0.5 the stepping pairs
+  left 9.2 on average, up to 29k pixels, the furniture shimmer the user saw). The game rewrote the save while running; it
   was restored from a copy afterwards (`chunk*`, `*meta*`, `sandbox` golden tests pass).
 - The 12 Lua errors were not compared with the real client log. No pixel comparison with the game.
 

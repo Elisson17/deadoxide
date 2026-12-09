@@ -2755,9 +2755,13 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
     let (gx, gy) = if streaming { stream_player } else {
         ((x0 * 256 + 116) as f32, (y0 * 256 + 116) as f32)
     };
+    // zombie.core.textures.MultiTextureFBO2.<init>: zoom = targetZoom = 1.0F (100%), and getDisplayZoom keeps it while
+    // Core.width is not above Core.initialWidth (GameLoadingState.enter sets them equal). This camera uses the
+    // reciprocal, so 1.0 here as well; at 100% a camera step of one world pixel is one display pixel (measured in the
+    // game on 2026-12-09: it opened the save at 100%).
     let mut cam = Camera {
         center: [(gx - gy) * 64.0, (gx + gy) * 32.0],
-        zoom: 0.5,
+        zoom: 1.0,
         max_level: top,
         ambient: 1.0,
         light_rgb: [1.0, 1.0, 1.0],
