@@ -48,6 +48,8 @@ pub struct IsoPlayerObject {
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
 pub struct PlayerInventoryObject {
     pub owner: Weak<IsoPlayerObject>,
+    /// `items` as a Lua ArrayList, made by the first getItems
+    pub items: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
 }
 
 impl Userdata for PlayerInventoryObject {
@@ -135,7 +137,10 @@ impl IsoPlayerObject {
             health: 1.0,
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
-            inventory: Rc::new(PlayerInventoryObject { owner: me.clone() }),
+            inventory: Rc::new(PlayerInventoryObject {
+                owner: me.clone(),
+                items: RefCell::new(None),
+            }),
             stats: Rc::new(super::exposed_stats::PlayerStatsObject { owner: me.clone() }),
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
@@ -286,6 +291,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             ret(cf, cell.unwrap_or(Object::Nil))
         },
         // IsoGameCharacter.getInventory: `inventory`
+        // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
+        "isEquipped" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let e = super::exposed_inventory_item::is_equipped(p, cf, 1)?;
+                ret_bool(cf, e)
+            })
+        },
         "getInventory" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, ret(cf, Object::Userdata(p.inventory.clone())))
@@ -433,7 +446,25 @@ fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, S
         .max(0.0))
 }
 
-fn script_of<'a>(scripts: &'a ScriptManager, item: &InventoryItem) -> Result<&'a Item, String> {
+/// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.
+pub(super) fn equipped_ids(p: &IsoPlayer) -> Vec<i32> {
+    let c = &p.character;
+    let saved_id = |i: usize| {
+        c.saved_items
+            .get(i)
+            .and_then(|o| o.as_ref())
+            .map(|it| it.id)
+    };
+    p.worn_items
+        .iter()
+        .map(|(_, i)| *i)
+        .chain(c.left_hand)
+        .chain(c.right_hand)
+        .filter_map(saved_id)
+        .collect()
+}
+
+pub(super) fn script_of<'a>(scripts: &'a ScriptManager, item: &InventoryItem) -> Result<&'a Item, String> {
     scripts
         .items
         .iter()
@@ -474,20 +505,7 @@ fn inventory_weight(
     multiplier: f64,
 ) -> Result<f32, String> {
     let c = &p.character;
-    let saved_id = |i: usize| {
-        c.saved_items
-            .get(i)
-            .and_then(|o| o.as_ref())
-            .map(|it| it.id)
-    };
-    let equipped_ids: Vec<i32> = p
-        .worn_items
-        .iter()
-        .map(|(_, i)| *i)
-        .chain(c.left_hand)
-        .chain(c.right_hand)
-        .filter_map(saved_id)
-        .collect();
+    let equipped_ids = equipped_ids(p);
     let mut total = 0.0f32;
     for item in &c.inventory.items {
         let equipped = equipped_ids.contains(&item.id);

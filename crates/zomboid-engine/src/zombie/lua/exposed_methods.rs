@@ -1011,6 +1011,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::instance_method(class, name) {
         return Some(f);
     }

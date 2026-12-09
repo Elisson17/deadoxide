@@ -611,5 +611,20 @@ fn continue_reads_a_save_the_game_wrote() {
          triggerEvent('OnRefreshInventoryWindowContainers', 'page', 'begin') assert(got == 'pagebegin', got)",
     )
     .expect("containers from Lua");
+    // the inventory page's loop over the save's items (5 worn clothes, an ID card, a key ring): getItems is one list,
+    // worn clothes are equipped Clothing, the key ring is an unequipped InventoryContainer tagged KeyRing whose one
+    // inner container holds at most 50 (an item's container)
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local inv = p:getInventory() local it = inv:getItems() \
+         assert(it == inv:getItems()) local worn, ring = 0, nil \
+         for i = 0, it:size() - 1 do local x = it:get(i) \
+           if x:getCategory() == 'Clothing' then assert(p:isEquipped(x)) worn = worn + 1 end \
+           if x:hasTag(ItemTag.KEY_RING) then ring = x end end \
+         assert(worn == 5, worn) assert(ring and ring:getCategory() == 'Container' and not p:isEquipped(ring)) \
+         assert(ring:isItemType(ItemType.CONTAINER) and not ring:isItemType(ItemType.FOOD)) \
+         local c = ring:getInventory() assert(c == ring:getInventory() and c:getCapacity() <= 50) \
+         assert(c:getMaxWeight() == c:getCapacity() and c:getEffectiveCapacity(nil) == c:getCapacity())",
+    )
+    .expect("items from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

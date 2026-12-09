@@ -6,11 +6,15 @@ use std::rc::Rc;
 use super::exposed_methods::{
     bool_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, type_error, want_args,
 };
-use super::exposed_player::PlayerInventoryObject;
+use std::rc::Weak;
+
+use super::exposed_player::{IsoPlayerObject, PlayerInventoryObject};
 use super::exposer::{class_named, Fail, Imp};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 const ITEM_CONTAINER: &str = "zombie.inventory.ItemContainer";
 
@@ -85,17 +89,71 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
-/// Runs `f` on the receiver's ItemContainer (a Lua-made one or a player's inventory) and, when its parent is an
-/// IsoGameCharacter, that character's maxWeight.
+/// What ItemContainer's `parent` and `containingItem` are, as far as the methods below look.
+#[derive(Clone, Copy)]
+enum Owner {
+    /// neither (a container made from Lua)
+    None,
+    /// `parent` is an IsoGameCharacter: its maxWeight
+    Character(i32),
+    /// `containingItem` is an InventoryContainer (a bag's inner container)
+    Item,
+}
+
+/// The inner container of the `index`-th item (an InventoryContainer) of a player's inventory, as a Lua value.
+pub struct BagContainerObject {
+    pub owner: Weak<IsoPlayerObject>,
+    pub index: usize,
+}
+
+impl Userdata for BagContainerObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(ITEM_CONTAINER)
+    }
+    /// ItemContainer.toString with the parent null (a bag in an inventory has no parent object)
+    fn java_to_string(&self) -> String {
+        let ty = self
+            .owner
+            .upgrade()
+            .and_then(
+                |p| match p.player.borrow().character.inventory.items.get(self.index) {
+                    Some(InventoryItem {
+                        kind: ItemKind::Container(b),
+                        ..
+                    }) => Some(b.container.r#type.clone()),
+                    _ => None,
+                },
+            )
+            .unwrap_or_default();
+        format!("ItemContainer:[type:{ty}, parent:null]")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Runs `f` on the receiver's ItemContainer (a Lua-made one, a player's inventory or a bag's inner container) and
+/// what owns it.
 fn with_container<R>(
     cf: &FrameRef,
-    f: impl FnOnce(&mut ItemContainer, Option<i32>) -> R,
+    f: impl FnOnce(&mut ItemContainer, Owner) -> R,
 ) -> Result<R, Fail> {
     let Object::Userdata(u) = cf.get(0) else {
         return Err(npe());
     };
     if let Some(o) = u.as_any().downcast_ref::<ContainerObject>() {
-        return Ok(f(&mut o.c.borrow_mut(), None));
+        return Ok(f(&mut o.c.borrow_mut(), Owner::None));
+    }
+    if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
+        let owner = b.owner.upgrade().ok_or_else(npe)?;
+        let mut p = owner.player.borrow_mut();
+        return match p.character.inventory.items.get_mut(b.index) {
+            Some(InventoryItem {
+                kind: ItemKind::Container(bag),
+                ..
+            }) => Ok(f(&mut bag.container, Owner::Item)),
+            _ => Err(npe()),
+        };
     }
     let inv = u
         .as_any()
@@ -103,12 +161,37 @@ fn with_container<R>(
         .ok_or_else(|| type_error(ITEM_CONTAINER, &Object::Userdata(u.clone())))?;
     let owner = inv.owner.upgrade().ok_or_else(npe)?;
     let mut p = owner.player.borrow_mut();
-    Ok(f(&mut p.character.inventory, Some(owner.max_weight)))
+    Ok(f(
+        &mut p.character.inventory,
+        Owner::Character(owner.max_weight),
+    ))
 }
 
-/// ItemContainer.getCapacity of a container with no vehicle part and no containing item: `min(capacity, 100)`.
-fn get_capacity(c: &ItemContainer) -> i32 {
-    c.capacity.min(100)
+/// ItemContainer.getCapacity of a container with no vehicle part: `min(capacity, 50)` inside an item, else
+/// `min(capacity, 100)`.
+fn get_capacity(c: &ItemContainer, owner: Owner) -> i32 {
+    match owner {
+        Owner::Item => c.capacity.min(50),
+        _ => c.capacity.min(100),
+    }
+}
+
+/// IsoGameCharacter.hasTrait of a player argument (`characterTraits.get`).
+fn player_has_trait(cf: &FrameRef, i: i32, id: &str) -> Result<bool, Fail> {
+    let Object::Userdata(u) = cf.get(i) else {
+        return Err(not_ported(
+            "ItemContainer.getEffectiveCapacity of a non-player character",
+        ));
+    };
+    let p = u
+        .as_any()
+        .downcast_ref::<IsoPlayerObject>()
+        .ok_or_else(|| {
+            not_ported("ItemContainer.getEffectiveCapacity of a non-player character")
+        })?;
+    let loc = ResourceLocation::of(id).map_err(|e| not_ported(&e))?;
+    let has = p.player.borrow().character.traits.get(&loc);
+    Ok(has)
 }
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
@@ -134,31 +217,53 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         "getCapacity" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_container(cf, |c, _| get_capacity(c))?;
+            let v = with_container(cf, |c, o| get_capacity(c, o))?;
             ret_int(cf, v)
         },
-        // ItemContainer.getEffectiveCapacity: getCapacity, scaled by the Organized/Disorganized traits of `chr` unless
-        // the parent is a character or a body or the type is "floor" (the trait case is NOT PORTED)
+        // ItemContainer.getEffectiveCapacity: getCapacity; with a character, unless the parent is a character or a body
+        // or the type is "floor", Organized gives `(int) max(capacity * 1.3F, capacity + 1)`, else Disorganized
+        // `(int) max(capacity * 0.7F, 1.0F)`
         "getEffectiveCapacity" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let chr_nil = cf.get(1).is_nil();
-            let (cap, plain) = with_container(cf, |c, parent_max_weight| {
+            let (cap, plain) = with_container(cf, |c, owner| {
                 (
-                    get_capacity(c),
-                    chr_nil || parent_max_weight.is_some() || c.r#type == "floor",
+                    get_capacity(c, owner),
+                    chr_nil || matches!(owner, Owner::Character(_)) || c.r#type == "floor",
                 )
             })?;
-            if !plain {
-                return Err(not_ported(
-                    "ItemContainer.getEffectiveCapacity with the character's traits",
-                ));
+            if plain {
+                return ret_int(cf, cap);
+            }
+            if player_has_trait(cf, 1, "base:organized")? {
+                return ret_int(cf, (cap as f32 * 1.3f32).max((cap + 1) as f32) as i32);
+            }
+            if player_has_trait(cf, 1, "base:disorganized")? {
+                return ret_int(cf, (cap as f32 * 0.7f32).max(1.0f32) as i32);
             }
             ret_int(cf, cap)
+        },
+        // ItemContainer.getItems: `items` (the player's inventory; a Lua-made container's NOT PORTED)
+        "getItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let inv = u
+                .as_any()
+                .downcast_ref::<PlayerInventoryObject>()
+                .ok_or_else(|| not_ported("ItemContainer.getItems of a container made from Lua"))?;
+            let owner = inv.owner.upgrade().ok_or_else(npe)?;
+            let l = super::exposed_inventory_item::items_list(&owner)?;
+            ret(cf, Object::Userdata(l))
         },
         // ItemContainer.getMaxWeight: the parent character's getMaxWeight, else getCapacity
         "getMaxWeight" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            let v = with_container(cf, |c, w| w.unwrap_or_else(|| get_capacity(c)))?;
+            let v = with_container(cf, |c, owner| match owner {
+                Owner::Character(w) => w,
+                _ => get_capacity(c, owner),
+            })?;
             ret_float(cf, v as f32)
         },
         _ => return None,

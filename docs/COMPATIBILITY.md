@@ -563,6 +563,15 @@ was already proven by the `ingame` oracle (every call redirected).
   triggerEvent with 1 to 4 parameters (triggerEventGarbage). Tested in menu_session on the real save. Measured headless:
   OnCreatePlayer's inventory page now stops at `ItemContainer.getItems` (refreshBackpacks:1569: the items as Lua
   objects, getCategory/isEquipped/hasTag).
+  Then: `ItemContainer.getItems` of the player's inventory (one ArrayList of the loaded items; a Lua-made container's
+  NOT PORTED), each item a Lua object of the class Item.InstanceItem makes for its ItemType (a KEY_RING type has no
+  branch there: NOT PORTED) with getFullType/getType/getID/getCategory (each class's own) /isItemType/hasTag(ItemTag),
+  IsoGameCharacter.isEquipped (worn or in a hand), InventoryContainer.getInventory (the bag's one inner container:
+  getCapacity `min(capacity, 50)`, getMaxWeight = getCapacity), and getEffectiveCapacity's Organized/Disorganized
+  scaling. zombie.scripting.objects.ItemType (194) and InventoryItem with its 15 item classes (195-210) spliced from
+  the luaexpose measurement (superclass chain not reproduced, as for every class there). Tested in menu_session on the
+  real save (5 worn clothes, an ID card, a key ring). Measured headless: the inventory page now stops at
+  `InventoryContainer.getTex` (refreshBackpacks:1574, the key ring's button: the item's texture, then getName).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
