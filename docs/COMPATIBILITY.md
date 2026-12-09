@@ -2208,3 +2208,48 @@ New this run:
   top-level fields, equal the `zomboid_content::zones` value tree key by key.
 Not measured: the families on Linux this time (the 2026-11-27 Linux run is listed above), mods' own files, and code
 paths the installed files never reach.
+
+## Menus, interface, settings: a measurement and `Core.loadOptions` (ui-area slice, 2026-12-09, Windows)
+
+The site's area `ui` had `score: 0.2`, an author estimate. It is now measured by `sh tools/measure_ui.sh`
+(results in `docs/ui_measure.json`, read by `tools/gen_progress.mjs`): a fixed list of 32 items of the original's
+interface (states, screens, panels, settings files and the UI plumbing under them), each with the oracle cases that
+prove it and the original code it stands for (`media/lua` files, `decompiled` classes, or single methods counted by
+`tools/ui_code_lines.mjs`). An item is proven only if it has oracle cases and every one is identical on the run; the
+score is the lines of original code of the proven items over the lines of all items (~127.6k lines; the world map
+alone is ~30k). A proven item means its cases are identical in the scenarios they run, not every branch covered.
+Result of this run (Windows, commit adeb0f9 + docs): 12 of 32 items proven, 18,936 of 127,492 lines = 14.9%
+(items 1-4, 6-9, 12, 17-19; item 5 Bink fails on Windows, the other 19 have no oracle case).
+
+New oracle `options` (`OptionsProbe` runs the original `new Core()` + `Core.loadOptions` on seven hand-written
+`options.ini` files in `tests/options_cases/`: typical, a version-1 file with old save folders (`upgradeOptionValue`,
+`handleNewSaveFolderFormat`), a broken file (`ConfigFile.read` false), multi-line controller GUIDs with a bad version,
+an empty file, BOM + CRLF, and the two options with change callbacks): 2,293 lines identical (Windows). It compares the
+return value, the "LightingFPS" stdout lines, the statics written (Core.width/height, PerformanceSettings,
+MovingObjectUpdateScheduler, TextManager.currentCodeFont, JoypadManager.activeControllerGuids), every option value, the
+rewritten `options.ini` byte for byte and the Saves folder listing. Port: `zombie/core/core_options.rs`
+(`CoreOptions::load_options`, `LoadState`). NOT PORTED: `initOptionsINI` (the missing-file path: it touches GLFW and
+copies the mods folder). The option change callbacks that run Lua events were not observed: UNKNOWN.
+
+Windows baseline of the cases the items use: OK tislogo, gamestates, msstate, msmain, msstartup, msrender, menudraw,
+menuinput, loadingqueue, gameloading, ingame, saveinfo, choosegameinfo, mods, fonts, translator, xui, texturepacks,
+options; `luagame` OK on the measurement run. FAIL:
+- `luagame` on an earlier run the same day, by 1 ulp (NewGameScreen `previewHeight` and a few more): the JVM picks a `PZMath.clamp` overload by
+  `getMethods` order, which differs from run to run; the port calls the double one (measured on Linux), that Windows run
+  picked the float one. So item 4 is proven only on runs where the JVM picks the double overload: flaky. The call lives in `exposed_boot.rs` (main session's slice): not changed here.
+- `bink`: pz-dump fails on Windows, as noted earlier (UNKNOWN on Windows).
+
+New case `menuscreens` (`MenuScreensProbe`, script `tests/menuscreens_script.txt`: clicks and keys on the real main
+menu, dumps the draw list of marked frames). The original was measured: Options opens with 1,339 sprites and closes on
+Escape; Mods (375 sprites) does not close on Escape, only on its Back button; the button at y 381 is TUTORIAL, SOLO is
+at 433. The port does not pass it yet. What it needs, in order:
+- `getPerformance()` exposed to Lua (PerformanceSettings in `exposed_table.rs`, main session's slice): MainOptions
+  calls it while building.
+- `zombie.core.opengl.GLState` (StencilMask/Test/Func/Op, ColorMask, AlphaFunc/Test) as queued TextureDraws, and
+  `SpriteRenderer.glClear`: needed by `UIElement.setStencilRect`, `clearStencilRect`, `repaintStencilRect` (scrolling
+  panels of NewGameScreen and the mods list). The port's TextureDraw has only GlDraw, GlEnable, GlDisable,
+  GlBlendFuncSeparate.
+- `UITextBox2.render` (text boxes of the options and new-game screens): NOT PORTED.
+Joypads with no controller connected (the case the menus run headless): `JoypadButton.isDown` false, axes 0,
+`JoypadAxis2d.isApplied` false, slot index outside -1..15 throws the JDK's ArrayIndexOutOfBoundsException text
+(`exposed_client.rs`); `Keyboard.initKeyNames` exposed. `menudraw` and `menuinput` stay identical with these.
