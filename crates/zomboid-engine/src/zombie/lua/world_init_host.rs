@@ -83,7 +83,7 @@ pub struct WorldLoad {
     pub player: Option<PlayerData>,
     /// IsoPlayer.players[0] as `IsoCell.LoadPlayer` loaded it (PlayerDB.loadLocalPlayer), or None. IsoWorldInit's own
     /// `players[0]` stays the oracle probe's view (its LoadPlayer is a redirected call that makes no player).
-    pub player0: Option<Box<IsoPlayer>>,
+    pub player0: Option<std::rc::Rc<super::exposed_player::IsoPlayerObject>>,
     /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
     pub chunk_map: HashMap<String, i32>,
     /// IsoChunkMap.SWorldX[0] / SWorldY[0] after `LoadPlayerForInfo`
@@ -567,21 +567,6 @@ impl Session<'_> {
                 return false;
             }
         };
-        // `IsoPlayer.getInstance() == null`: a new IsoPlayer becomes the instance and players[0] (for the Lua: an opaque
-        // IsoPlayer object, the port's player being `WorldLoad.player0`)
-        {
-            let state = &self.s.lm.statics.state;
-            if state.iso_player_instance.borrow().is_none() {
-                let o = crate::se::krka::kahlua::vm::object::Object::Userdata(std::rc::Rc::new(
-                    super::exposer::JavaObject {
-                        class: super::exposer::class_named("zombie.characters.IsoPlayer"),
-                        id: "IsoPlayer.players[0]",
-                    },
-                ));
-                *state.iso_player_instance.borrow_mut() = Some(o.clone());
-                state.iso_players.borrow_mut()[0] = Some(o);
-            }
-        }
         let Some(row) = row else {
             return false;
         };
@@ -638,7 +623,16 @@ impl Session<'_> {
                     cell.chunk_map[0].world_x = fastfloor(x / 8.0);
                     cell.chunk_map[0].world_y = fastfloor(y / 8.0);
                 }
-                self.load.player0 = Some(Box::new(player));
+                // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
+                // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
+                let o = std::rc::Rc::new(super::exposed_player::IsoPlayerObject::new(player));
+                let state = &self.s.lm.statics.state;
+                if state.iso_player_instance.borrow().is_none() {
+                    let lua = super::exposed_player::object(&o);
+                    *state.iso_player_instance.borrow_mut() = Some(lua.clone());
+                    state.iso_players.borrow_mut()[0] = Some(lua);
+                }
+                self.load.player0 = Some(o);
                 true
             }
             Err(e) => {

@@ -328,6 +328,50 @@ pub fn global(name: &str) -> Option<Imp> {
             let p = s.state.iso_player_instance.borrow().clone();
             ret(cf, p.unwrap_or(Object::Nil))
         },
+        // LuaManager.GlobalObject.getPlayerScreenLeft/Top/Width/Height: IsoCamera.getScreenLeft... of the player, on
+        // Core's screen (numPlayers 1: the whole screen for player 0)
+        "getPlayerScreenLeft" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let p = int_arg(cf, 0)?;
+            ret_int(cf, if p != 1 && p != 3 { 0 } else { CORE_WIDTH / 2 })
+        },
+        "getPlayerScreenTop" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let p = int_arg(cf, 0)?;
+            ret_int(cf, if p != 2 && p != 3 { 0 } else { CORE_HEIGHT / 2 })
+        },
+        "getPlayerScreenWidth" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            ret_int(cf, CORE_WIDTH)
+        },
+        "getPlayerScreenHeight" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            ret_int(cf, CORE_HEIGHT)
+        },
+        // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA (the live desktop UI keeps its own
+        // pointer)
+        "getMouseX" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getMouseX") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            let x = s.state.mouse.borrow().x;
+            ret_int(cf, x)
+        },
+        "getMouseY" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getMouseY") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            let y = s.state.mouse.borrow().y;
+            ret_int(cf, y)
+        },
         // LuaManager.GlobalObject.getNumActivePlayers: `IsoPlayer.numPlayers`, 1 from its initialiser; the single
         // player paths the session runs (IsoWorld.init) only set it to 1 again
         "getNumActivePlayers" => |_, _, cf, n| {
@@ -1167,6 +1211,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             }
             ret(cf, Object::Table(t))
+        },
+        // Core.getGameMode: the static `gameMode`
+        ("zombie.core.Core", "getGameMode") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mode = s.state.game.borrow().game_mode.clone();
+            ret_str(cf, Some(&mode))
         },
         // Core.isDedicated: `GameServer.server`, false in the client
         ("zombie.core.Core", "isDedicated") => |_, _, cf, n| {

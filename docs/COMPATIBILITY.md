@@ -506,6 +506,17 @@ was already proven by the `ingame` oracle (every call redirected).
   and OnTick at `isDead`, `getPrimaryHandItem`, `isInventive`, `getIndex`, `getVehicle`: the IsoPlayer object's
   methods are NOT PORTED yet, so the HUD is still not made. Lua parity unchanged (22 kinds identical); engine tests
   pass except the three goldens already noted (msmain, msrender, tislogo; `sh tools/oracle.sh tislogo` identical).
+  Then (same day) the IsoPlayer Lua object (`lua/exposed_player.rs`, the loaded IsoPlayer plus `playerIndex` 0,
+  `health` 1.0 and `joypadBind` -1, their initialisers) answers getIndex/getPlayerNum, getJoypadBind, isDead,
+  isInventive, getPrimaryHandItem, getVehicle, getX/getY/getZ, isLocalPlayer, getCharacterActions (an empty
+  java.util.Stack, spliced at 185 from the same luaexpose measurement), getPerkLevel (the first perkList entry of the
+  perk) and getCurrentState (null: PLACEHOLDER, the session runs no IsoPlayer.update yet); the globals
+  getPlayerScreenLeft/Top/Width/Height (IsoCamera.getScreen*, numPlayers 1, Core 1280x720), getMouseX/getMouseY
+  (Mouse.getXA/getYA outside the live UI) and `Core.getGameMode`. Measured headless: OnLoad (XpUpdate) runs through;
+  OnCreatePlayer stops at `getCurrentSquare` (ISSearchManager) and `getInventory` (createInventoryInterface), OnTick at
+  `screenToIsoX`, OnGameStart at unexposed classes. Lua parity unchanged; the oracle-hash cases this run touched
+  (luagame, menudraw, menuinput, mods, sounds, choosegameinfo) equal their goldens when run with fresh scratch folders
+  (the usual ones were left undeletable by an interrupted test run, which makes those tests fail until they are freed).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

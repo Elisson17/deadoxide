@@ -364,11 +364,18 @@ fn continue_reads_a_save_the_game_wrote() {
             })
         })
         .expect("player 1 name");
-    let p = w.player0.as_ref().expect("IsoPlayer.players[0]");
-    let m = &p.character.moving;
-    assert_eq!((m.x, m.y, m.z), (x as f32, y as f32, z as f32));
-    let desc = p.character.descriptor.as_ref().expect("descriptor");
-    assert_eq!(format!("{} {}", desc.forename, desc.surname), name);
+    {
+        let p = w
+            .player0
+            .as_ref()
+            .expect("IsoPlayer.players[0]")
+            .player
+            .borrow();
+        let m = &p.character.moving;
+        assert_eq!((m.x, m.y, m.z), (x as f32, y as f32, z as f32));
+        let desc = p.character.descriptor.as_ref().expect("descriptor");
+        assert_eq!(format!("{} {}", desc.forename, desc.surname), name);
+    }
 
     // CellLoader.LoadCellBinaryChunk made the cell around the player's chunk: chunkGridWidth from CalcChunkWidth on
     // the session's 1280x720 screen is 13 (13 * 1280/1920 * 1.5), every chunk of the 13x13 window around the player

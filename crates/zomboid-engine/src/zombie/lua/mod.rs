@@ -13,6 +13,7 @@ pub mod exposed_game;
 pub mod exposed_game_time;
 pub mod exposed_io;
 pub mod exposed_methods;
+pub mod exposed_player;
 pub mod exposed_server_settings;
 #[rustfmt::skip] // generated, one entry per line
 pub mod exposed_table;

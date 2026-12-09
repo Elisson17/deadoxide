@@ -998,6 +998,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_player::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {
         return Some(f);
     }
