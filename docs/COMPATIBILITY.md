@@ -572,6 +572,14 @@ was already proven by the `ingame` oracle (every call redirected).
   the luaexpose measurement (superclass chain not reproduced, as for every class there). Tested in menu_session on the
   real save (5 worn clothes, an ID card, a key ring). Measured headless: the inventory page now stops at
   `InventoryContainer.getTex` (refreshBackpacks:1574, the key ring's button: the item's texture, then getName).
+  Then: InventoryItem.getTex/getTexture (`Texture.trygetTexture("Item_" + icon)`, else Question_On.png; clothing's
+  tinted name and an IconsForTexture choice NOT PORTED), getName() (the saved name, else the script's translated
+  display name, with the Broken/Worn prefix through IGUI_ClothingNaming; fluid, remote, vehicle part, blood,
+  sharpness, empty drainable/weapon part and activated cases NOT PORTED) and getVisual/getClothingItem (null for an
+  item without a ClothingItem and in no hand). Tested in menu_session on the real save: the key ring's name is the
+  one the game saved ("Porta-chaves <character>", the game ran in Portuguese), its texture getTexture's Item_KeyRing.
+  Measured headless: the inventory page's whole on-character branch of refreshBackpacks now runs; it stops at
+  `IsoPlayer.getWornItems` (refreshContainer:2055).
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

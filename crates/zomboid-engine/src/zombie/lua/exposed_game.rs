@@ -96,7 +96,7 @@ impl Userdata for TextureObject {
 }
 
 /// The Lua value of `t`: the same object each time.
-fn texture_object(s: &Rc<JavaStatics>, t: &TextureRef) -> Object {
+pub(super) fn texture_object(s: &Rc<JavaStatics>, t: &TextureRef) -> Object {
     let mut textures = s.state.textures.borrow_mut();
     let key = Rc::as_ptr(t) as usize;
     let o = textures

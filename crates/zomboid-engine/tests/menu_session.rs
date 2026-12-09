@@ -626,5 +626,16 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(c:getMaxWeight() == c:getCapacity() and c:getEffectiveCapacity(nil) == c:getCapacity())",
     )
     .expect("items from Lua");
+    // the key ring's button: its name is the one the real game saved when it named the starting key ring after the
+    // character (written with the game in Portuguese: "Porta-chaves <name>", not the script's "Key Ring"), its
+    // texture the Item_KeyRing one getTexture finds (one object), and it has no visual
+    s.run_lua(
+        "local it = getSpecificPlayer(0):getInventory():getItems() local ring \
+         for i = 0, it:size() - 1 do if it:get(i):getFullType() == 'Base.KeyRing' then ring = it:get(i) end end \
+         assert(ring:getName():sub(1, 13) == 'Porta-chaves ', ring:getName()) \
+         assert(ring:getTex() ~= nil and ring:getTex() == getTexture('Item_KeyRing')) \
+         assert(ring:getVisual() == nil and ring:getClothingItem() == nil)",
+    )
+    .expect("key ring button from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }
