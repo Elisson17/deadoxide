@@ -131,7 +131,47 @@ pub fn rasterize(
     height: usize,
     cache: &mut ImageCache,
 ) -> Vec<u8> {
+    let (fb, _) = draw(state, width, height, cache);
+    let mut out = Vec::with_capacity(width * height * 4);
+    for p in fb.chunks(3) {
+        for v in p {
+            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        out.push(255);
+    }
+    out
+}
+
+/// The frame's sprites as a layer over whatever is under it: premultiplied RGBA8, alpha = how much of the image under
+/// it they cover (`rgb + (1 - a) * under` is what `rasterize` gives over `under`; exact while the blend factors
+/// depend only on the source, as all this rasterizer models do).
+pub fn rasterize_layer(
+    state: &GenericSpriteRenderState,
+    width: usize,
+    height: usize,
+    cache: &mut ImageCache,
+) -> Vec<u8> {
+    let (fb, under) = draw(state, width, height, cache);
+    let mut out = Vec::with_capacity(width * height * 4);
+    for (p, t) in fb.chunks(3).zip(&under) {
+        for v in p {
+            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        out.push(((1.0 - t) * 255.0).round().clamp(0.0, 255.0) as u8);
+    }
+    out
+}
+
+/// The draws over an empty image: the colour they leave (premultiplied, over black) and, per pixel, the fraction of
+/// the image under them that still shows through (each draw scales it by its destination factor).
+fn draw(
+    state: &GenericSpriteRenderState,
+    width: usize,
+    height: usize,
+    cache: &mut ImageCache,
+) -> (Vec<f32>, Vec<f32>) {
     let mut fb = vec![0f32; width * height * 3];
+    let mut under = vec![1f32; width * height];
     let (mut src, mut dst, mut blend) = (770, 771, true);
     for d in &state.sprite[..state.num_sprites] {
         match d.r#type {
@@ -196,15 +236,53 @@ pub fn rasterize(
                 for i in 0..3 {
                     fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
                 }
+                under[py * width + px] *= fd;
             }
         }
     }
-    let mut out = Vec::with_capacity(width * height * 4);
-    for p in fb.chunks(3) {
-        for v in p {
-            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
-        }
-        out.push(255);
+    (fb, under)
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+    use zomboid_engine::zombie::core::textures::texture_draw::TextureDraw;
+
+    /// An untextured quad (x0..x1, y0..y2) with the vertex colour ABGR.
+    fn quad(x0: f32, y0: f32, x1: f32, y1: f32, abgr: u32) -> TextureDraw {
+        TextureDraw { r#type: Type::GlDraw, x0, x1, y0, y2: y1, u1: 1.0, v2: 1.0, col0: abgr as i32, ..Default::default() }
     }
-    out
+
+    fn state(draws: Vec<TextureDraw>) -> GenericSpriteRenderState {
+        GenericSpriteRenderState { num_sprites: draws.len(), sprite: draws, ..Default::default() }
+    }
+
+    #[test]
+    fn a_layer_over_an_image_is_the_frame_drawn_on_that_image() {
+        let (w, h) = (16, 8);
+        let mut cache = ImageCache::default();
+        // translucent and opaque quads overlapping, under the default SRC_ALPHA / ONE_MINUS_SRC_ALPHA, then ZERO/ONE
+        let mut ui = vec![
+            quad(1.0, 1.0, 9.0, 6.0, 0x80_20_c0_ff),
+            quad(5.0, 2.0, 14.0, 7.0, 0x40_ff_40_10),
+            quad(12.0, 0.0, 16.0, 3.0, 0xff_00_00_ff),
+        ];
+        ui.push(TextureDraw { r#type: Type::GlBlendFuncSeparate, a: 1, b: 771, ..Default::default() });
+        ui.push(quad(0.0, 4.0, 4.0, 8.0, 0x60_10_80_30));
+        // the independent reference: the same frame drawn after an opaque grey quad over the whole image
+        let grey = 0xff_60_70_80u32;
+        let mut full = vec![quad(0.0, 0.0, w as f32, h as f32, grey)];
+        full.extend(ui.iter().cloned());
+        let expected = rasterize(&state(full), w, h, &mut cache);
+        let layer = rasterize_layer(&state(ui), w, h, &mut cache);
+        let under = [0x80u8, 0x70, 0x60];
+        for (i, (l, e)) in layer.chunks(4).zip(expected.chunks(4)).enumerate() {
+            for c in 0..3 {
+                let got = f32::from(l[c]) + (1.0 - f32::from(l[3]) / 255.0) * f32::from(under[c]);
+                assert!((got - f32::from(e[c])).abs() <= 1.5, "pixel {i} channel {c}: {got} vs {}", e[c]);
+            }
+        }
+        // nothing drawn: fully transparent
+        assert_eq!(&layer[(7 * w + 10) * 4..(7 * w + 10) * 4 + 4], &[0, 0, 0, 0]);
+    }
 }

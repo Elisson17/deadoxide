@@ -1,0 +1,189 @@
+//! The menu session's UI over the world scene (zombie.gameStates.IngameState.render: `IsoWorld.render` first, then
+//! `UIManager.render` over it). The session's sprite list of each frame is rasterized as a layer
+//! (`zomboid_scene::ui_raster::rasterize_layer`, premultiplied, at the core screen size) by the menu's flow and handed
+//! here through a `SessionUiSlot`; this layer composites the latest one over the scene's frame, stretched to the
+//! window as the menu draws its own frame.
+use std::sync::{Arc, Mutex};
+
+/// The latest UI frame of the session: `serial` grows with each new frame.
+pub struct SessionUiFrame {
+    pub serial: u64,
+    pub width: u32,
+    pub height: u32,
+    /// premultiplied RGBA8, alpha = coverage
+    pub rgba: Vec<u8>,
+}
+
+/// Shared between the menu's flow (writer) and the world scene (reader).
+pub type SessionUiSlot = Arc<Mutex<Option<SessionUiFrame>>>;
+
+const SHADER: &str = r"
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+struct V { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let uv = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    return V(vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv);
+}
+@fragment fn fs(v: V) -> @location(0) vec4<f32> { return textureSample(t, s, v.uv); }
+";
+
+struct Uploaded {
+    tex: wgpu::Texture,
+    bind: wgpu::BindGroup,
+    size: (u32, u32),
+    serial: u64,
+}
+
+pub struct SessionUiLayer {
+    pipeline: wgpu::RenderPipeline,
+    bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uploaded: Option<Uploaded>,
+}
+
+impl SessionUiLayer {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> SessionUiLayer {
+        // nearest, as the menu's own frame
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("session ui"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("session ui"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("session ui"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        // premultiplied over the scene: rgb + (1 - a) * scene
+        let over = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("session ui"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState { color: over, alpha: over }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        SessionUiLayer { pipeline, bgl, sampler, uploaded: None }
+    }
+
+    /// Uploads the slot's frame when it is new, then draws the last one uploaded over `view`.
+    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, slot: &SessionUiSlot) {
+        if let Ok(guard) = slot.lock() {
+            if let Some(f) = guard.as_ref() {
+                let fresh = self.uploaded.as_ref().is_none_or(|u| u.serial != f.serial);
+                if fresh && f.rgba.len() == (f.width * f.height * 4) as usize && f.width > 0 && f.height > 0 {
+                    self.upload(device, queue, f);
+                }
+            }
+        }
+        let Some(u) = &self.uploaded else {
+            return;
+        };
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("session ui") });
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("session ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &u.bind, &[]);
+            pass.draw(0..4, 0..1);
+        }
+        queue.submit([enc.finish()]);
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &SessionUiFrame) {
+        let size = (f.width, f.height);
+        if self.uploaded.as_ref().is_none_or(|u| u.size != size) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("session ui"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let tv = tex.create_view(&Default::default());
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("session ui"),
+                layout: &self.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&tv) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            self.uploaded = Some(Uploaded { tex, bind, size, serial: f.serial });
+        }
+        if let Some(u) = self.uploaded.as_mut() {
+            queue.write_texture(
+                u.tex.as_image_copy(),
+                &f.rgba,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 4), rows_per_image: Some(size.1) },
+                wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            );
+            u.serial = f.serial;
+        }
+    }
+}

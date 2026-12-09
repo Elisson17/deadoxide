@@ -21,7 +21,9 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
-use zomboid_scene::ui_raster::{rasterize, ImageCache};
+use zomboid_scene::ui_raster::{rasterize, rasterize_layer, ImageCache};
+
+use crate::session_ui::{SessionUiFrame, SessionUiSlot};
 
 /// Core's screen size with no options.ini (what the oracles ran at).
 const W: u32 = 1280;
@@ -63,12 +65,15 @@ struct App {
     last_tick_ms: i64,
     /// The menu video frame last copied into the cache
     video_serial: u64,
+    /// The session's draw list last rasterized as the world's UI layer
+    last_ui: Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
 }
 
 impl App {
     /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
-    /// input (the world window's events go to the scene). Its sprites are not rasterized.
-    fn tick(&mut self) -> anyhow::Result<()> {
+    /// input (the world window's events go to the scene). Its sprites become the UI layer over the world, rasterized
+    /// only when the draw list changed (None: the same as the last one).
+    fn tick(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -85,7 +90,18 @@ impl App {
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
-        Ok(())
+        let sprites = self.session.sprites();
+        let draws = &sprites.sprite[..sprites.num_sprites];
+        if draws == self.last_ui.as_slice() {
+            return Ok(None);
+        }
+        self.last_ui = draws.to_vec();
+        Ok(Some(rasterize_layer(
+            &sprites,
+            W as usize,
+            H as usize,
+            &mut self.cache,
+        )))
     }
 
     /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
@@ -394,6 +410,7 @@ pub type WorldBuilder<'a> = dyn FnMut(
         &zomboid_engine::zombie::lua::world_init_host::WorldStart,
         Arc<Window>,
         Option<LoadedWorld>,
+        SessionUiSlot,
     ) -> anyhow::Result<Box<dyn ApplicationHandler>>
     + 'a;
 
@@ -408,6 +425,8 @@ struct Flow<'a, 'b> {
     /// The session frames under the scene and their time, printed every 300
     ticks: u32,
     tick_time: std::time::Duration,
+    /// The session's UI frames for the world scene
+    ui: SessionUiSlot,
 }
 
 impl ApplicationHandler for Flow<'_, '_> {
@@ -422,8 +441,15 @@ impl ApplicationHandler for Flow<'_, '_> {
         if let Some(w) = &mut self.world {
             if matches!(ev, WindowEvent::RedrawRequested) {
                 let t = std::time::Instant::now();
-                if let Err(e) = self.menu.tick() {
-                    eprintln!("ingame: {e}");
+                match self.menu.tick() {
+                    Ok(None) => {}
+                    Ok(Some(rgba)) => {
+                        if let Ok(mut slot) = self.ui.lock() {
+                            let serial = slot.as_ref().map_or(0, |f| f.serial + 1);
+                            *slot = Some(SessionUiFrame { serial, width: W, height: H, rgba });
+                        }
+                    }
+                    Err(e) => eprintln!("ingame: {e}"),
                 }
                 self.tick_time += t.elapsed();
                 self.ticks += 1;
@@ -465,7 +491,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             start.z
         );
         let loaded = self.menu.session.world_for_scene();
-        match (self.build)(&start, window.clone(), loaded) {
+        match (self.build)(&start, window.clone(), loaded, self.ui.clone()) {
             Ok(mut w) => {
                 w.resumed(el);
                 self.world = Some(w);
@@ -522,6 +548,7 @@ pub fn run(
         start: std::time::Instant::now(),
         last_tick_ms: -100,
         video_serial: 0,
+        last_ui: Vec::new(),
     };
     if let Some(out) = shot {
         // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while
@@ -575,6 +602,7 @@ pub fn run(
         printed: 0,
         ticks: 0,
         tick_time: Default::default(),
+        ui: Default::default(),
     };
     el.run_app(&mut flow)?;
     Ok(())

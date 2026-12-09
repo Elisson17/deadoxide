@@ -3,6 +3,7 @@
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod light;
 mod menu;
+mod session_ui;
 mod player_scene;
 mod player_collision_trace;
 mod player_door_trace;
@@ -959,6 +960,8 @@ struct Live {
     inventory_panel: Option<inventory_panel::InventoryPanel>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    /// The menu session's UI over the scene (`--menu`)
+    session_ui_layer: Option<session_ui::SessionUiLayer>,
     live_hud: Option<hud_bridge::LiveHud>,
     live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<zomboid_engine::java::Random>,
@@ -1202,6 +1205,8 @@ struct App {
     submitted_frames:u64,
     /// The window to draw in instead of making one (the menu's, after its loading screen: menu::run)
     adopt_window:Option<Arc<Window>>,
+    /// The menu session's UI frames (`--menu`: IngameState's UIManager.render over the world)
+    session_ui:Option<session_ui::SessionUiSlot>,
     /// `--capture-frames <dir> <first> <count>`: presented frames `first..first+count` written as PNGs (a diagnostic)
     capture:Option<(std::path::PathBuf,u64,u64)>,
     /// Frames presented so far
@@ -1439,6 +1444,7 @@ impl ApplicationHandler for App {
         } else {
             None
         };
+        let session_ui_layer = self.session_ui.as_ref().map(|_| session_ui::SessionUiLayer::new(&gfx.device, format));
         self.live = Some(Live {
             window,
             surface,
@@ -1449,6 +1455,7 @@ impl ApplicationHandler for App {
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
+            session_ui_layer,
             live_hud,
             live_climate,
             climate_rng,
@@ -2444,6 +2451,10 @@ impl ApplicationHandler for App {
                         if let Some(ui) = &l.lua_inventory {
                             l.window.set_cursor_visible(ui.display_cursor());
                         }
+                        // IngameState.render: UIManager.render after IsoWorld.render
+                        if let (Some(layer), Some(slot)) = (&mut l.session_ui_layer, &self.session_ui) {
+                            layer.draw(&l.gfx.device, &l.gfx.queue, &view, slot);
+                        }
                         profile.ui=frame_profile::ms(ui_start);
                         if let Some((dir,first,count))=&self.capture{
                             let n=self.presented;
@@ -2537,7 +2548,8 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
         }
         let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
                               window: std::sync::Arc<Window>,
-                              loaded: Option<menu::LoadedWorld>|
+                              loaded: Option<menu::LoadedWorld>,
+                              ui: session_ui::SessionUiSlot|
               -> anyhow::Result<Box<dyn ApplicationHandler>> {
             let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld { scripts: Some(scripts), meta_grid });
             let args = vec![
@@ -2555,6 +2567,7 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
             run_main(args, Some(&mut slot), menu_world)?;
             let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
             app.adopt_window = Some(window);
+            app.session_ui = Some(ui);
             Ok(Box::new(app))
         };
         menu::run(
@@ -4306,6 +4319,7 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
         profile_frames,
         submitted_frames:0,
         adopt_window:None,
+        session_ui:None,
         capture:a.iter().position(|s|s=="--capture-frames").map(|i|{
             let dir=std::path::PathBuf::from(a.get(i+1).ok_or_else(||anyhow::anyhow!("--capture-frames <dir> <first> <count>"))?);
             let n=|k:usize|a.get(i+k).and_then(|v|v.parse::<u64>().ok()).ok_or_else(||anyhow::anyhow!("--capture-frames <dir> <first> <count>"));

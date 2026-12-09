@@ -483,6 +483,14 @@ was already proven by the `ingame` oracle (every call redirected).
   its own (order swapped between runs; disk cache). NOT VERIFIED in the window: the port's menu in `profile` stops at
   its copy of the Terms of Service dialog, which the agent does not accept. Left: the chunks the menu's World Streamer
   already loaded are read again; the menu session's Lua (the inventory UI boots its own, about 5 s).
+- The session's UI over the world (2026-12-09): IngameState.render draws `IsoWorld.render` then `UIManager.render`;
+  the window client now composites the session's draw list of each frame over the scene, after the world and the
+  client's own HUD (`session_ui.rs`), rasterized as a premultiplied layer (`ui_raster::rasterize_layer`; unit test:
+  the layer over an image equals the frame drawn on that image, within 1.5 per channel) only when the list changed.
+  Driven in the window (the user's clicks, save `2026-11-28_18-31-51`, `--capture-frames 60 5`): the session draws 40
+  sprites, the version line `42.21.0 4a0e9546ec pzBullet(1.0.0.28)` at the bottom right, over the scene. That is all
+  of its UI for now: the HUD (moodles, sidebar, clock, hotbar) is made by `OnCreatePlayer`, NOT PORTED (no IsoPlayer).
+  Not compared with the real game's pixels; the per-frame cost after the change-only rasterization is not measured.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
