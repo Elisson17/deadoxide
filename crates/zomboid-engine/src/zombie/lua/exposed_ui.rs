@@ -10,7 +10,7 @@ use super::exposed_methods::{
     float_arg, int_arg, npe, ret, ret_bool, ret_int, ret_str, string_arg, this, type_error, ud,
     want_args,
 };
-use super::exposer::{Fail, Imp, JavaStatics, Ret, class_named};
+use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
@@ -344,6 +344,11 @@ live_or_ported!(
         "DrawTextureScaledColor",
         "isMouseOver",
         "isPointOver",
+        "setStencilRect",
+        "clearStencilRect",
+        "repaintStencilRect",
+        "suspendStencil",
+        "resumeStencil",
     ]
 );
 
@@ -503,7 +508,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     {
         return None;
     }
-    match (ported_element_method(name), super::ui_runtime::instance_method(name)) {
+    match (
+        ported_element_method(name),
+        super::ui_runtime::instance_method(name),
+    ) {
         (Some(p), Some(_)) => Some(live_or_ported_element(name).unwrap_or(p)),
         (p, l) => p.or(l),
     }
@@ -707,6 +715,50 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 cf,
                 ue::clamp_to_parent_y(ui_element(&u).ok_or_else(npe)?, v),
             )
+        },
+        // ---- stencil (IndieGL through GLState, queued as TextureDraws) ----
+        "setStencilRect" => |s, _, cf, n| {
+            want_args(n, true, 4)?;
+            let r = [
+                double_arg(cf, 1)?,
+                double_arg(cf, 2)?,
+                double_arg(cf, 3)?,
+                double_arg(cf, 4)?,
+            ];
+            set_stencil_rect(s, &me(cf)?, r)?;
+            Ok(0)
+        },
+        "clearStencilRect" => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            clear_stencil_rect(s);
+            Ok(0)
+        },
+        "repaintStencilRect" => |s, _, cf, n| {
+            want_args(n, true, 4)?;
+            let r = [
+                double_arg(cf, 1)?,
+                double_arg(cf, 2)?,
+                double_arg(cf, 3)?,
+                double_arg(cf, 4)?,
+            ];
+            repaint_stencil_rect(s, &me(cf)?, r)?;
+            Ok(0)
+        },
+        // zombie.ui.UIElement.suspendStencil: IndieGL.disableStencilTest, disableAlphaTest
+        "suspendStencil" => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            let mut sr = s.state.sprite_renderer.borrow_mut();
+            sr.indie_stencil_test(false);
+            sr.indie_alpha_test(false);
+            Ok(0)
+        },
+        // zombie.ui.UIElement.resumeStencil: IndieGL.enableStencilTest, enableAlphaTest
+        "resumeStencil" => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            let mut sr = s.state.sprite_renderer.borrow_mut();
+            sr.indie_stencil_test(true);
+            sr.indie_alpha_test(true);
+            Ok(0)
         },
         "onResize" => |_, thread, cf, n| {
             want_args(n, true, 0)?;
@@ -1306,7 +1358,14 @@ fn texture_arg(
             .downcast_ref::<super::exposed_game::TextureObject>()
         {
             Some(t) => Ok(Some(t.0.clone())),
-            None => Err(type_error("Texture", &Object::Userdata(u.clone()))),
+            // a VideoTexture is a Texture
+            None => match u
+                .as_any()
+                .downcast_ref::<super::exposed_io::VideoTextureObject>()
+            {
+                Some(v) => Ok(Some(v.tex.clone())),
+                None => Err(type_error("Texture", &Object::Userdata(u.clone()))),
+            },
         },
         o => Err(type_error("Texture", &o)),
     }
@@ -1910,4 +1969,77 @@ fn with_model<T>(cf: &FrameRef, f: impl FnOnce(&mut UI3DModel) -> T) -> Result<T
         }
         o => Err(type_error("zombie.ui.UI3DModel", &o)),
     }
+}
+
+/// zombie.ui.UIElement.setStencilRect: the rectangle drawn into the stencil buffer only (colour writes off), at
+/// the next stencil level.
+fn set_stencil_rect(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    [x, y, w, h]: [f64; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let x = x + ue::get_absolute_x(e);
+    let y = y + ue::get_absolute_y(e);
+    let mut um = ui_manager(s).borrow_mut();
+    let mut sr = s.state.sprite_renderer.borrow_mut();
+    sr.indie_gl_stencil_mask(255);
+    sr.indie_stencil_test(true);
+    sr.indie_alpha_test(true);
+    sr.indie_gl_stencil_func(514, um.stencil_level, 255);
+    um.stencil_level += 1;
+    sr.indie_gl_stencil_op(7680, 7680, 7682);
+    sr.indie_gl_color_mask(false, false, false, false);
+    sr.renderi(
+        None, x as i32, y as i32, w as i32, h as i32, 1.0, 0.0, 0.0, 1.0,
+    );
+    sr.indie_gl_color_mask(true, true, true, true);
+    sr.indie_gl_stencil_op(7680, 7680, 7680);
+    sr.indie_gl_stencil_func(514, um.stencil_level, 255);
+    Ok(())
+}
+
+/// zombie.ui.UIElement.clearStencilRect: one level down; at level 0 the stencil and alpha tests off and the
+/// stencil buffer cleared.
+fn clear_stencil_rect(s: &Rc<JavaStatics>) {
+    let mut um = ui_manager(s).borrow_mut();
+    let mut sr = s.state.sprite_renderer.borrow_mut();
+    if um.stencil_level > 0 {
+        um.stencil_level -= 1;
+    }
+    if um.stencil_level > 0 {
+        sr.indie_gl_stencil_func(514, um.stencil_level, 255);
+    } else {
+        sr.indie_gl_alpha_func(519, 0.0);
+        sr.indie_stencil_test(false);
+        sr.indie_alpha_test(false);
+        sr.indie_gl_stencil_func(519, 255, 255);
+        sr.indie_gl_stencil_op(7680, 7680, 7680);
+        sr.indie_gl_clear(1280);
+    }
+}
+
+/// zombie.ui.UIElement.repaintStencilRect: with a stencil set, the rectangle rewritten at the current level.
+fn repaint_stencil_rect(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    [x, y, w, h]: [f64; 4],
+) -> Result<(), Fail> {
+    let um = ui_manager(s).borrow();
+    if um.stencil_level > 0 {
+        let e = ui_element(u).ok_or_else(npe)?;
+        let x = x + ue::get_absolute_x(e);
+        let y = y + ue::get_absolute_y(e);
+        let mut sr = s.state.sprite_renderer.borrow_mut();
+        sr.indie_gl_stencil_func(519, um.stencil_level, 255);
+        sr.indie_gl_stencil_op(7680, 7680, 7681);
+        sr.indie_gl_color_mask(false, false, false, false);
+        sr.renderi(
+            None, x as i32, y as i32, w as i32, h as i32, 1.0, 0.0, 0.0, 1.0,
+        );
+        sr.indie_gl_color_mask(true, true, true, true);
+        sr.indie_gl_stencil_op(7680, 7680, 7680);
+        sr.indie_gl_stencil_func(514, um.stencil_level, 255);
+    }
+    Ok(())
 }

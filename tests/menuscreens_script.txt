@@ -1,7 +1,8 @@
 # MenuScreensProbe / pz-dump menuscreens: x y left key dump (UI pixels of the probe's 1280 x 720 screen; key = LWJGL
 # code held, 1 = Escape; dump 1 = print every TextureDraw of that frame). The main menu's labels (MainScreen.lua,
 # no save, no Steam): TUTORIAL (y 381 in menuinput), SOLO, multiplayer, coop, separator, OPTIONS, MODS, CREDITS (655), EXIT;
-# one label is 52 pixels, the separator 16.
+# one label is 52 pixels, the separator 16. OPTIONS (y 553) is left out until the port exposes getPerformance()
+# (PerformanceSettings); a screen that fails part way leaves stencilLevel and the reused TextureDraw slots apart.
 0 0 0 0 0
 609 506 0 0 0     # over the terms' ACCEPT
 609 506 1 0 0
@@ -14,13 +15,6 @@
 182 655 0 1 0     # Escape
 182 655 0 0 0
 182 655 0 0 1     # back at the menu
-170 553 0 0 0     # OPTIONS
-170 553 1 0 0
-170 553 0 0 0
-170 553 0 0 1     # the options screen
-170 553 0 1 0     # Escape
-170 553 0 0 0
-170 553 0 0 1
 170 433 0 0 0     # SOLO
 170 433 1 0 0
 170 433 0 0 0

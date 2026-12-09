@@ -45,6 +45,19 @@ impl GenericSpriteRenderState {
         }
     }
 
+    /// zombie.core.sprite.GenericSpriteRenderState.clear: releaseUnusedSprites (at most 8 of the slots above the
+    /// last frame's `numSprites`, from the top, go back to null: a later frame gets a new TextureDraw there), then
+    /// `numSprites = 0`. The postRender list and the cached chunk index map are not ported.
+    pub fn clear(&mut self) {
+        let mut n = 0;
+        while n < 8 && self.sprite.len() > self.num_sprites {
+            self.sprite.pop();
+            self.style.pop();
+            n += 1;
+        }
+        self.num_sprites = 0;
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, float x, y, width, height, r, g, b, a, Consumer)
     /// with a null modifier (a texture that is not ready queues nothing), on the branch without cutaways or wall
     /// shader.
@@ -132,6 +145,54 @@ impl GenericSpriteRenderState {
         self.style[self.num_sprites] = Style::TransparentStyle;
         self.num_sprites += 1;
     }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glStencilMask
+    pub fn gl_stencil_mask(&mut self, a: i32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_stencil_mask(a);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glClear
+    pub fn gl_clear(&mut self, a: i32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_clear(a);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glStencilFunc
+    pub fn gl_stencil_func(&mut self, a: i32, b: i32, c: i32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_stencil_func(a, b, c);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glStencilOp
+    pub fn gl_stencil_op(&mut self, a: i32, b: i32, c: i32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_stencil_op(a, b, c);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glColorMask
+    pub fn gl_color_mask(&mut self, a: i32, b: i32, c: i32, d: i32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_color_mask(a, b, c, d);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
+
+    /// zombie.core.sprite.GenericSpriteRenderState.glAlphaFunc
+    pub fn gl_alpha_func(&mut self, a: i32, b: f32) {
+        self.check_sprite_slots();
+        self.sprite[self.num_sprites].gl_alpha_func(a, b);
+        self.style[self.num_sprites] = Style::TransparentStyle;
+        self.num_sprites += 1;
+    }
 }
 
 /// zombie.core.sprite.SpriteRenderState: the main sprite list and the UI one (SpriteRenderStateUI, `active` only
@@ -190,6 +251,20 @@ struct GlState {
     blend_func_separate: GlValue<[i32; 4]>,
     /// GLState.DepthTest (CDepthTest: current value false)
     depth_test: GlValue<bool>,
+    /// GLState.AlphaFunc (BaseIntFloat: 0, 0.0)
+    alpha_func: GlValue<(i32, f32)>,
+    /// GLState.AlphaTest (BaseBoolean: current value true)
+    alpha_test: GlValue<bool>,
+    /// GLState.ColorMask (Base4Booleans: all false)
+    color_mask: GlValue<[bool; 4]>,
+    /// GLState.StencilFunc (Base3Ints: 0, 0, 0)
+    stencil_func: GlValue<[i32; 3]>,
+    /// GLState.StencilMask (CStencilMask: current value 255)
+    stencil_mask: GlValue<i32>,
+    /// GLState.StencilOp (Base3Ints: 0, 0, 0)
+    stencil_op: GlValue<[i32; 3]>,
+    /// GLState.StencilTest (BaseBoolean: current value true)
+    stencil_test: GlValue<bool>,
 }
 
 impl Default for GlState {
@@ -198,6 +273,13 @@ impl Default for GlState {
             blend: GlValue::new(true),
             blend_func_separate: GlValue::new([0; 4]),
             depth_test: GlValue::new(false),
+            alpha_func: GlValue::new((0, 0.0)),
+            alpha_test: GlValue::new(true),
+            color_mask: GlValue::new([false; 4]),
+            stencil_func: GlValue::new([0; 3]),
+            stencil_mask: GlValue::new(255),
+            stencil_op: GlValue::new([0; 3]),
+            stencil_test: GlValue::new(true),
         }
     }
 }
@@ -223,16 +305,23 @@ impl Default for SpriteRenderer {
 
 impl SpriteRenderer {
     /// zombie.core.sprite.SpriteRenderState.prePopulating (the part the UI frame needs): both sprite lists cleared
-    /// (GenericSpriteRenderState.clear: `numSprites = 0`, the slots kept), TransparentStyle as the default style,
+    /// (SpriteRenderState.clear: the UI list, then the main one), TransparentStyle as the default style,
     /// GLState.startFrame (every state dirty).
     pub fn pre_populating(&mut self) {
         let p = &mut self.populating;
-        p.state_ui.num_sprites = 0;
-        p.main.num_sprites = 0;
+        p.state_ui.clear();
+        p.main.clear();
         p.main.default_style = Style::TransparentStyle;
         self.gl_state.blend.dirty = true;
         self.gl_state.blend_func_separate.dirty = true;
         self.gl_state.depth_test.dirty = true;
+        self.gl_state.alpha_func.dirty = true;
+        self.gl_state.alpha_test.dirty = true;
+        self.gl_state.color_mask.dirty = true;
+        self.gl_state.stencil_func.dirty = true;
+        self.gl_state.stencil_mask.dirty = true;
+        self.gl_state.stencil_op.dirty = true;
+        self.gl_state.stencil_test.dirty = true;
     }
 
     /// zombie.core.SpriteRenderer.renderi(Texture, int x, y, width, height, float r, g, b, a, Consumer) with a null
@@ -289,5 +378,77 @@ impl SpriteRenderer {
                 .get_active_state()
                 .gl_blend_func_separate(a, b, c, d);
         }
+    }
+
+    /// zombie.IndieGL.glStencilMask: GLState.StencilMask.set (CStencilMask.Set: SpriteRenderer.glStencilMask).
+    pub fn indie_gl_stencil_mask(&mut self, a: i32) {
+        if self.gl_state.stencil_mask.set(a) {
+            self.populating.get_active_state().gl_stencil_mask(a);
+        }
+    }
+
+    /// zombie.IndieGL.enableStencilTest / disableStencilTest: GLState.StencilTest.set (CStencilTest.Set:
+    /// glEnable / glDisable(GL_STENCIL_TEST)).
+    pub fn indie_stencil_test(&mut self, on: bool) {
+        if self.gl_state.stencil_test.set(on) {
+            let st = self.populating.get_active_state();
+            if on {
+                st.gl_enable(2960);
+            } else {
+                st.gl_disable(2960);
+            }
+        }
+    }
+
+    /// zombie.IndieGL.enableAlphaTest / disableAlphaTest: GLState.AlphaTest.set (CAlphaTest.Set:
+    /// glEnable / glDisable(GL_ALPHA_TEST)).
+    pub fn indie_alpha_test(&mut self, on: bool) {
+        if self.gl_state.alpha_test.set(on) {
+            let st = self.populating.get_active_state();
+            if on {
+                st.gl_enable(3008);
+            } else {
+                st.gl_disable(3008);
+            }
+        }
+    }
+
+    /// zombie.IndieGL.glStencilFunc: GLState.StencilFunc.set (CStencilFunc.Set: SpriteRenderer.glStencilFunc).
+    pub fn indie_gl_stencil_func(&mut self, a: i32, b: i32, c: i32) {
+        if self.gl_state.stencil_func.set([a, b, c]) {
+            self.populating.get_active_state().gl_stencil_func(a, b, c);
+        }
+    }
+
+    /// zombie.IndieGL.glStencilOp: GLState.StencilOp.set (CStencilOp.Set: SpriteRenderer.glStencilOp).
+    pub fn indie_gl_stencil_op(&mut self, a: i32, b: i32, c: i32) {
+        if self.gl_state.stencil_op.set([a, b, c]) {
+            self.populating.get_active_state().gl_stencil_op(a, b, c);
+        }
+    }
+
+    /// zombie.IndieGL.glColorMask: GLState.ColorMask.set (CColorMask.Set: SpriteRenderer.glColorMask with 1/0).
+    pub fn indie_gl_color_mask(&mut self, a: bool, b: bool, c: bool, d: bool) {
+        if self.gl_state.color_mask.set([a, b, c, d]) {
+            self.populating.get_active_state().gl_color_mask(
+                i32::from(a),
+                i32::from(b),
+                i32::from(c),
+                i32::from(d),
+            );
+        }
+    }
+
+    /// zombie.IndieGL.glAlphaFunc: GLState.AlphaFunc.set when glBlendfuncEnabled (CAlphaFunc.Set:
+    /// SpriteRenderer.glAlphaFunc).
+    pub fn indie_gl_alpha_func(&mut self, a: i32, b: f32) {
+        if self.gl_blendfunc_enabled && self.gl_state.alpha_func.set((a, b)) {
+            self.populating.get_active_state().gl_alpha_func(a, b);
+        }
+    }
+
+    /// zombie.IndieGL.glClear: SpriteRenderer.glClear, queued with no state cache.
+    pub fn indie_gl_clear(&mut self, a: i32) {
+        self.populating.get_active_state().gl_clear(a);
     }
 }

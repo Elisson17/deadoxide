@@ -41,6 +41,46 @@ impl Userdata for ServerObject {
 pub struct VideoTextureObject {
     pub width: i32,
     pub height: i32,
+    /// The Texture it is (VideoTexture extends Texture), as the UI draws it: see `video_texture`.
+    pub tex: crate::zombie::core::textures::texture::TextureRef,
+}
+
+/// zombie.core.textures.VideoTexture(String, int, int, boolean): `super(width, height, 0)` (Texture(TextureID,
+/// null): no name, the TextureID made at that size, so ready), then xStart 0, yStart 0, xEnd 1, yEnd 1.
+pub fn video_texture(
+    width: i32,
+    height: i32,
+) -> crate::zombie::core::textures::texture::TextureRef {
+    let pow2 = |v: i32| {
+        let mut p = 1;
+        while p < v {
+            p <<= 1;
+        }
+        p
+    };
+    Rc::new(RefCell::new(
+        crate::zombie::core::textures::texture::Texture {
+            name: "null".to_string(),
+            width,
+            height,
+            split_x: 0,
+            split_y: 0,
+            split_w: 0,
+            split_h: 0,
+            offset_x: 0,
+            offset_y: 0,
+            width_orig: width,
+            height_orig: height,
+            data_path: String::new(),
+            ready: true,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: pow2(width),
+            height_hw: pow2(height),
+        },
+    ))
 }
 
 impl Userdata for VideoTextureObject {
@@ -206,7 +246,11 @@ pub fn global(name: &str) -> Option<Imp> {
             if !Path::new(&path).exists() {
                 return ret(cf, Object::Nil);
             }
-            let v = Rc::new(VideoTextureObject { width, height });
+            let v = Rc::new(VideoTextureObject {
+                width,
+                height,
+                tex: video_texture(width, height),
+            });
             s.state.video_textures.borrow_mut().insert(path, v.clone());
             ret(cf, ud(v))
         },
@@ -418,6 +462,17 @@ pub fn global(name: &str) -> Option<Imp> {
 /// The methods of the reader and writer objects.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
+        "zombie.core.textures.VideoTexture" => Some(match name {
+            // VideoTexture.RenderFrame: the Bink natives decode the next frame and the upload is queued on the render
+            // context (RenderThread.queueInvokeOnRenderContext), so the main thread's TextureDraw list is unchanged.
+            // NOT PORTED for this Lua object: the decode itself (the menu video's decoder is
+            // core::textures::video_texture, which the screens' Lua does not reach).
+            "RenderFrame" => |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                with_this!(cf, VideoTextureObject, _v, Ok(0))
+            },
+            _ => return None,
+        }),
         "java.io.BufferedReader" => Some(match name {
             // BufferedReader.readLine
             "readLine" => |_, _, cf, n| {

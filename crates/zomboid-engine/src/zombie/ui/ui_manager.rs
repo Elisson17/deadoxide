@@ -31,6 +31,8 @@ pub struct UIManager {
     /// (exposed_ui's bringToTop, `lua::ui_input`) reads the ArrayList the exposer published as `UIManager.toTop`
     /// instead; the two are not unified yet.
     pub to_top: Vec<Rc<dyn Userdata>>,
+    /// zombie.ui.UIElement.stencilLevel (a static of UIElement, kept with the UI statics; 0 at class load)
+    pub stencil_level: i32,
 }
 
 impl Default for UIManager {
@@ -48,6 +50,7 @@ impl Default for UIManager {
             ui_render_interval_ms: 0,
             transition_clock: Default::default(),
             to_top: Vec::new(),
+            stencil_level: 0,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! zombie.core.textures.TextureDraw: one queued draw of the sprite renderer (a quad, or a GL state change).
 //!
 //! Only what UIManager.render reaches is ported: the quad (untextured, or with a ready texture) and the GL state
-//! entries GLState emits. The other types, the second and third textures, `flipped` from the texture (`Texture.flip`
+//! entries GLState and UIElement's stencil methods emit. The other types, the second and third textures, `flipped` from the texture (`Texture.flip`
 //! is not in the port's Texture: false), the z/chunkDepth statics (always 0 here) and `postRender` are not ported.
 
 /// zombie.core.textures.TextureDraw.Type (the constants the port queues; the enum has many more).
@@ -12,6 +12,12 @@ pub enum Type {
     GlEnable,
     GlDisable,
     GlBlendFuncSeparate,
+    GlStencilMask,
+    GlClear,
+    GlStencilFunc,
+    GlStencilOp,
+    GlColorMask,
+    GlAlphaFunc,
 }
 
 impl Type {
@@ -22,6 +28,12 @@ impl Type {
             Type::GlEnable => "glEnable",
             Type::GlDisable => "glDisable",
             Type::GlBlendFuncSeparate => "glBlendFuncSeparate",
+            Type::GlStencilMask => "glStencilMask",
+            Type::GlClear => "glClear",
+            Type::GlStencilFunc => "glStencilFunc",
+            Type::GlStencilOp => "glStencilOp",
+            Type::GlColorMask => "glColorMask",
+            Type::GlAlphaFunc => "glAlphaFunc",
         }
     }
 }
@@ -57,6 +69,7 @@ pub struct TextureDraw {
     pub v2: f32,
     pub v3: f32,
     pub single_col: bool,
+    pub f1: f32,
 }
 
 impl TextureDraw {
@@ -151,5 +164,49 @@ impl TextureDraw {
         self.b = b;
         self.c = c;
         self.d = d;
+    }
+
+    /// zombie.core.textures.TextureDraw.glStencilMask
+    pub fn gl_stencil_mask(&mut self, a: i32) {
+        self.r#type = Type::GlStencilMask;
+        self.a = a;
+    }
+
+    /// zombie.core.textures.TextureDraw.glClear
+    pub fn gl_clear(&mut self, a: i32) {
+        self.r#type = Type::GlClear;
+        self.a = a;
+    }
+
+    /// zombie.core.textures.TextureDraw.glStencilFunc
+    pub fn gl_stencil_func(&mut self, a: i32, b: i32, c: i32) {
+        self.r#type = Type::GlStencilFunc;
+        self.a = a;
+        self.b = b;
+        self.c = c;
+    }
+
+    /// zombie.core.textures.TextureDraw.glStencilOp
+    pub fn gl_stencil_op(&mut self, a: i32, b: i32, c: i32) {
+        self.r#type = Type::GlStencilOp;
+        self.a = a;
+        self.b = b;
+        self.c = c;
+    }
+
+    /// zombie.core.textures.TextureDraw.glColorMask: the fourth value goes to `x0` (an int widened to float).
+    pub fn gl_color_mask(&mut self, a: i32, b: i32, c: i32, d: i32) {
+        self.r#type = Type::GlColorMask;
+        self.a = a;
+        self.b = b;
+        self.c = c;
+        self.x0 = d as f32;
+    }
+
+    /// zombie.core.textures.TextureDraw.glAlphaFunc
+    pub fn gl_alpha_func(&mut self, a: i32, b: f32) {
+        self.r#type = Type::GlAlphaFunc;
+        self.a = a;
+        self.f1 = b;
     }
 }
