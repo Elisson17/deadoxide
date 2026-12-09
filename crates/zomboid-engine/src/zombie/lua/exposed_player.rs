@@ -33,6 +33,12 @@ pub struct IsoPlayerObject {
     /// IsoMovingObject.current, set by setCurrentSquareFromPosition: the square's Lua object (one per square, so the
     /// Lua compares it by identity as the original does)
     pub current: RefCell<Option<Rc<GridSquareObject>>>,
+    /// IsoPlayer.attackAnimThrowTimer (`System.currentTimeMillis()` when constructed; setAttackAnimThrowTimer is not
+    /// called in the session)
+    pub attack_anim_throw_timer: i64,
+    /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
+    /// until IsoPlayer.update and the animation states set them, which the session does not run
+    pub is_aiming: bool,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -117,7 +123,8 @@ impl Userdata for StackObject {
 }
 
 impl IsoPlayerObject {
-    pub fn new(player: IsoPlayer) -> Rc<IsoPlayerObject> {
+    /// `now_ms`: System.currentTimeMillis() at construction.
+    pub fn new(player: IsoPlayer, now_ms: i64) -> Rc<IsoPlayerObject> {
         Rc::new_cyclic(|me| IsoPlayerObject {
             player: RefCell::new(player),
             player_index: 0,
@@ -126,6 +133,8 @@ impl IsoPlayerObject {
             character_actions: Rc::new(StackObject::default()),
             inventory: Rc::new(PlayerInventoryObject { owner: me.clone() }),
             current: RefCell::new(None),
+            attack_anim_throw_timer: now_ms,
+            is_aiming: false,
         })
     }
 
@@ -316,6 +325,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // IsoPlayer.isLocalPlayer: one of players[0..numPlayers) (numPlayers 1) is this one; never on a server
+        // IsoPlayer.isAiming: true while the throw animation's timer runs (`attackAnimThrowTimer >
+        // currentTimeMillis`), else IsoGameCharacter.isAiming: an NPC's AI aiming (no AIComponent on a player),
+        // true while a hostile animation plays, false when the input component ignores aiming (its default: no),
+        // else the `isAiming` field. The multiplayer debug branch needs GameClient.client, false here.
+        "isAiming" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let timed_out = p.attack_anim_throw_timer <= s.platform.current_time_millis.get();
+                ret_bool(cf, !timed_out || p.is_aiming)
+            })
+        },
+        // IsoGameCharacter.isSneaking: `sneaking` (read by IsoGameCharacter.load)
+        "isSneaking" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let sneaking = p.player.borrow().character.sneaking;
+                ret_bool(cf, sneaking)
+            })
+        },
         "isLocalPlayer" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let me = me(cf)?;

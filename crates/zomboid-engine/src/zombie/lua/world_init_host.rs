@@ -625,7 +625,8 @@ impl Session<'_> {
                 }
                 // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
                 // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
-                let o = super::exposed_player::IsoPlayerObject::new(player);
+                let now = self.s.lm.statics.platform.current_time_millis.get();
+                let o = super::exposed_player::IsoPlayerObject::new(player, now);
                 let state = &self.s.lm.statics.state;
                 if state.iso_player_instance.borrow().is_none() {
                     let lua = super::exposed_player::object(&o);

@@ -543,6 +543,11 @@ was already proven by the `ingame` oracle (every call redirected).
   equalise, reset) 882 lines identical on Linux. The PlayerSearchMode.getShader* methods (isPlayerExterior) are NOT
   PORTED. Measured headless: OnCreatePlayer now stops at `IsoPlayer.isAiming` (ISSearchManager.updateVisionBonuses:1164)
   and `ItemContainer.new`; OnGameStart and OnTick as before; the session still draws 40 sprites.
+  Then: IsoPlayer.isAiming (the throw timer `attackAnimThrowTimer`, set to System.currentTimeMillis at construction,
+  else IsoGameCharacter.isAiming; the hostile-animation flags and `isAiming` stay false since the session runs no
+  IsoPlayer.update) and isSneaking (`sneaking` from IsoGameCharacter.load). Both values UNKNOWN against the original (no
+  oracle; for a just-loaded player the code gives false and the saved flag). Measured headless: OnCreatePlayer now
+  stops at `IsoPlayer.getStats` (ISSearchManager.getPanicPenalty:1803) and `ItemContainer.new`.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
