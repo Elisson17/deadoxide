@@ -588,5 +588,16 @@ fn continue_reads_a_save_the_game_wrote() {
     let cell = s.world_load.cell.as_ref().expect("cell");
     let held = cell.chunk_map[0].chunks_swap_a.iter().flatten().count();
     assert_eq!(held, 169);
+    // players[0]'s Stats as the HUD's Lua reads them: one object, the save's values inside each stat's range
+    // (CharacterStat: Panic 0..100, Temperature 20..40), set clamping to the range, reset back to the default
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local st = p:getStats() assert(st == p:getStats()) \
+         local t = st:get(CharacterStat.TEMPERATURE) assert(t >= 20 and t <= 40, t) \
+         assert(st:set(CharacterStat.PANIC, 150) and st:get(CharacterStat.PANIC) == 100) \
+         assert(st:isAtMaximum(CharacterStat.PANIC) and not st:set(CharacterStat.PANIC, 120)) \
+         st:reset(CharacterStat.PANIC) assert(st:get(CharacterStat.PANIC) == 0) \
+         assert(CharacterStat.PANIC:getId() == 'Panic' and CharacterStat.ENDURANCE:getDefaultValue() == 1)",
+    )
+    .expect("stats from Lua");
     let _ = std::fs::remove_dir_all(&cache);
 }

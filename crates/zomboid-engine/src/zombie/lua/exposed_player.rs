@@ -30,6 +30,8 @@ pub struct IsoPlayerObject {
     pub character_actions: Rc<StackObject>,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
     pub inventory: Rc<PlayerInventoryObject>,
+    /// IsoGameCharacter.stats as a Lua value (one object, as the field is one Stats)
+    pub stats: Rc<super::exposed_stats::PlayerStatsObject>,
     /// IsoMovingObject.current, set by setCurrentSquareFromPosition: the square's Lua object (one per square, so the
     /// Lua compares it by identity as the original does)
     pub current: RefCell<Option<Rc<GridSquareObject>>>,
@@ -132,6 +134,7 @@ impl IsoPlayerObject {
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
             inventory: Rc::new(PlayerInventoryObject { owner: me.clone() }),
+            stats: Rc::new(super::exposed_stats::PlayerStatsObject { owner: me.clone() }),
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
             is_aiming: false,
@@ -335,6 +338,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let timed_out = p.attack_anim_throw_timer <= s.platform.current_time_millis.get();
                 ret_bool(cf, !timed_out || p.is_aiming)
             })
+        },
+        // IsoGameCharacter.getStats: `stats`
+        "getStats" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, super::exposed_stats::get_stats(cf, p))
         },
         // IsoGameCharacter.isSneaking: `sneaking` (read by IsoGameCharacter.load)
         "isSneaking" => |_, _, cf, n| {

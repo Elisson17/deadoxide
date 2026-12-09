@@ -40,7 +40,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 191] = [
+pub static JAVA_CLASSES: [JavaClass; 194] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -233,10 +233,13 @@ pub static JAVA_CLASSES: [JavaClass; 191] = [
     JavaClass { name: "zombie.iso.SearchMode", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.SearchMode$SearchModeFloat", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.SearchMode$PlayerSearchMode", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.Stats", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.CharacterStat", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "[Lzombie.characters.CharacterStat;", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 161] = [
+pub static CLASSES: [Exposed; 163] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1362,6 +1365,20 @@ pub static CLASSES: [Exposed; 161] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("getRadius", 1), ("getGradientWidth", 1), ("getBlur", 1), ("getDesat", 1), ("getDarkness", 1), ("isShaderEnabled", 1), ("getShaderBlur", 1), ("getShaderDesat", 1), ("getShaderRadius", 1), ("getShaderGradientWidth", 1), ("getShaderDarkness", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 191,
+        global: Some("Stats"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("remove", 1), ("reset", 1), ("toString", 1), ("load", 2), ("add", 1), ("get", 1), ("set", 1), ("write", 1), ("save", 2), ("parse", 1), ("isAboveMinimum", 1), ("getNicotineStress", 1), ("isTripping", 1), ("addTrippingRotAngle", 1), ("setLastEndurance", 1), ("getNumVeryCloseZombies", 1), ("getNumChasingZombies", 1), ("getEnduranceDangerWarning", 1), ("setLastNumberChasingZombies", 1), ("isEnduranceRecharging", 1), ("getNumVisibleZombies", 1), ("getLastEndurance", 1), ("getEnduranceWarning", 1), ("getVisibleZombies", 1), ("setNumVisibleZombies", 1), ("setTripping", 1), ("getTrippingRotAngle", 1), ("setTrippingRotAngle", 1), ("isAtMinimum", 1), ("resetStats", 1), ("isAtMaximum", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 192,
+        global: Some("CharacterStat"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("register", S::Method(1)), ("getById", S::Method(1)), ("REGISTRY", S::Object(134, "")), ("ANGER", S::Object(192, "Anger")), ("BOREDOM", S::Object(192, "Boredom")), ("DISCOMFORT", S::Object(192, "Discomfort")), ("ENDURANCE", S::Object(192, "Endurance")), ("FATIGUE", S::Object(192, "Fatigue")), ("FITNESS", S::Object(192, "Fitness")), ("FOOD_SICKNESS", S::Object(192, "FoodSickness")), ("HUNGER", S::Object(192, "Hunger")), ("IDLENESS", S::Object(192, "Idleness")), ("INTOXICATION", S::Object(192, "Intoxication")), ("MORALE", S::Object(192, "Morale")), ("NICOTINE_WITHDRAWAL", S::Object(192, "NicotineWithdrawal")), ("PAIN", S::Object(192, "Pain")), ("PANIC", S::Object(192, "Panic")), ("POISON", S::Object(192, "Poison")), ("SANITY", S::Object(192, "Sanity")), ("SICKNESS", S::Object(192, "Sickness")), ("STRESS", S::Object(192, "Stress")), ("TEMPERATURE", S::Object(192, "Temperature")), ("THIRST", S::Object(192, "Thirst")), ("UNHAPPINESS", S::Object(192, "Unhappiness")), ("WETNESS", S::Object(192, "Wetness")), ("ZOMBIE_FEVER", S::Object(192, "ZombieFever")), ("ZOMBIE_INFECTION", S::Object(192, "ZombieInfection")), ("ORDERED_STATS", S::Object(193, ""))],
+        methods: &[("toString", 1), ("clamp", 1), ("getId", 1), ("getDefaultValue", 1), ("getMinimumValue", 1), ("isAtMinimum", 1), ("isAtMaximum", 1), ("getMaximumValue", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

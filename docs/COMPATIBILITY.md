@@ -548,6 +548,14 @@ was already proven by the `ingame` oracle (every call redirected).
   IsoPlayer.update) and isSneaking (`sneaking` from IsoGameCharacter.load). Both values UNKNOWN against the original (no
   oracle; for a just-loaded player the code gives false and the saved flag). Measured headless: OnCreatePlayer now
   stops at `IsoPlayer.getStats` (ISSearchManager.getPanicPenalty:1803) and `ItemContainer.new`.
+  Then: IsoGameCharacter.getStats answers the player's one Stats object (the loaded IsoGameCharacter.stats) with
+  get/set/add/remove/reset (CharacterStat.clamp), isAtMinimum/isAtMaximum/isAboveMinimum, getNicotineStress, the zombie
+  counts, endurance and tripping accessors; zombie.characters.Stats, CharacterStat and CharacterStat[] spliced at
+  191-193 from the luaexpose measurement (CharacterStat.PANIC and the rest: registry constants), with CharacterStat's
+  getId/getMinimumValue/getMaximumValue/getDefaultValue/clamp/isAtMinimum/isAtMaximum. Tested in menu_session on the
+  real save (one object, the save's temperature in 20..40, set clamps Panic to 100, reset gives 0); no oracle diff for
+  the saved values beyond Stats.load. Measured headless: OnCreatePlayer now stops at `IsoGridSquare.getLightLevel`
+  (forageSystem.getLightLevelPenalty:1889) and `ItemContainer.new`.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every
