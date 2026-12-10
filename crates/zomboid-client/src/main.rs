@@ -4,6 +4,7 @@
 mod light;
 mod menu;
 mod menu_avatar;
+mod new_game_trace;
 mod session_ui;
 mod player_scene;
 mod player_collision_trace;
@@ -2542,12 +2543,43 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
 }
 
 fn run_main_with_character(
-    a: Vec<String>,
+    mut a: Vec<String>,
     sink: Option<&mut Option<App>>,
     menu_world: Option<scene::MenuWorld>,
     selected_character: Option<zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
 ) -> anyhow::Result<()> {
+    // A new game's save folder holds no WorldDictionary.bin and no chunk yet: the original writes them
+    // (WorldDictionary.init, IsoChunk saves), which is NOT PORTED here. Its world is then the map's lotpacks, the
+    // same as without --save, and nothing is written to that folder this session.
+    if selected_character.is_some() {
+        if let Some(j) = a.iter().position(|s| s == "--save") {
+            let dir = std::path::PathBuf::from(a.get(j + 1).cloned().unwrap_or_default());
+            if !dir.join("WorldDictionary.bin").is_file() {
+                println!("new game: {} has no WorldDictionary.bin yet; the world is loaded from the map, not saved (not ported)", dir.display());
+                a.drain(j..(j + 2).min(a.len()));
+            }
+        }
+    }
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    if a.iter().any(|s| s == "--new-game-trace") && selected_character.is_none() {
+        let cache = a.iter().position(|s| s == "--cachedir").and_then(|i| a.get(i + 1)).cloned()
+            .unwrap_or_else(|| std::env::temp_dir().join("zomboid-rs-new-game-trace").to_string_lossy().into_owned());
+        let (start, loaded) = new_game_trace::run_menu(&root, &cache)?;
+        let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld { scripts: Some(scripts), meta_grid });
+        let args = vec![
+            a.first().cloned().unwrap_or_default(),
+            root.to_string_lossy().into_owned(),
+            "--save".into(),
+            start.save_dir.to_string_lossy().into_owned(),
+            "--player".into(),
+            start.x.to_string(),
+            start.y.to_string(),
+            "--player-z".into(),
+            start.z.to_string(),
+            "--player-trace".into(),
+        ];
+        return run_main_with_character(args, None, menu_world, start.character.clone());
+    }
     if a.iter().any(|s| s == "--menu") {
         let arg = |k: &str| {
             a.iter()
@@ -3664,7 +3696,11 @@ fn run_main_with_character(
         return desktop_controls_trace(&root,&scene,world.player,world.clock.as_ref());
     }
     if a.iter().any(|s| s == "--player-trace") {
-        let mut p = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        let mut p = DesktopPlayer::new_with_character(&root,&scene,world.player,world.clock.as_ref(),selected_character.as_ref()).map_err(anyhow::Error::msg)?;
+        if let Some(c) = &selected_character {
+            println!("PLAYER character {} {} female={} traits={} square={:.1} {:.1} {}",
+                c.descriptor.forename,c.descriptor.surname,c.descriptor.female,c.traits.len(),world.player.x,world.player.y,world.player.z);
+        }
         for (name,keys,run,sprint) in [
             ("idle",[false;4],false,false),
             ("walk",[true,false,true,false],false,false),

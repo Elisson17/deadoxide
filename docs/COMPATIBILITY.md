@@ -2642,3 +2642,12 @@ UNKNOWN: Java parity for the full route, initial-room relocation, save/reload of
 character, and custom maps. The region list currently runs without the rendered map preview.
 Clothing uses the installed visual layers. Inventory items and profession or trait XP bonuses
 are outside this handoff.
+
+Controllable new-game player (2026-12-10, Windows, not an oracle): `zomboid-client .. --new-game-trace --cachedir <dir>`
+drives the installed menus headless (Solo, first preset, Rosewood, Unemployed + Slow Reader, a female character, Play,
+loading click-through) and hands the menu's `WorldStart` to `--player-trace`. Measured: square 8078.5 11547.5 z1 (a
+Rosewood spawnpoints.lua point), Kate Trace, female, FemaleBody01, 5 clothing layers, 35 bones; idle → walk 1.70 tiles
+west → run into a wall (`collided=true`) → turn 45° → idle, needs moodles updated. A new game's save folder has no
+`WorldDictionary.bin` or chunk yet: `WorldDictionary.init` and the new game's saves are NOT PORTED, so the client
+loads that world from the map's lotpacks (as without `--save`) and writes nothing to the save this session.
+The original's route was not measured for comparison (UNKNOWN: same square for the same seed, initial-room relocation).
