@@ -175,10 +175,7 @@ impl WorldMapSymbols {
             }
         }
         let ordered_indices = crate::java::hash_map_order(&unique_fonts);
-        let ordered_fonts: Vec<&str> = ordered_indices
-            .iter()
-            .map(|&i| unique_fonts[i])
-            .collect();
+        let ordered_fonts: Vec<&str> = ordered_indices.iter().map(|&i| unique_fonts[i]).collect();
         w.put(ordered_fonts.len() as i8);
         for &font in &ordered_fonts {
             write_string(w, Some(font));
@@ -197,10 +194,7 @@ impl WorldMapSymbols {
                     write_string(w, Some(text.as_str()));
                     w.put(i8::from(*translated));
                     let lid = layer_id.as_deref().unwrap_or("text-note");
-                    let idx = ordered_fonts
-                        .iter()
-                        .position(|&f| f == lid)
-                        .unwrap_or(0);
+                    let idx = ordered_fonts.iter().position(|&f| f == lid).unwrap_or(0);
                     w.put(idx as i8);
                 }
                 WorldMapSymbol::Texture { base, symbol_id } => {

@@ -310,12 +310,21 @@ impl LuaUiRenderer {
 
     /// Run after the world draw, before present. Geometry and scissor use
     /// physical target pixels, so desktop pointer coordinates must match.
-    pub fn prewarm(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, commands: &[DrawCommand]) -> Result<(), String> {
+    pub fn prewarm(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        commands: &[DrawCommand],
+    ) -> Result<(), String> {
         for command in commands {
             match command {
-                DrawCommand::Texture { source, .. } => { self.image_size(device, queue, &source.path)?; }
+                DrawCommand::Texture { source, .. } => {
+                    self.image_size(device, queue, &source.path)?;
+                }
                 DrawCommand::Text { font, .. } => {
-                    for (_, path) in &font.borrow().page_textures { self.image_size(device, queue, path)?; }
+                    for (_, path) in &font.borrow().page_textures {
+                        self.image_size(device, queue, path)?;
+                    }
                 }
                 _ => {}
             }

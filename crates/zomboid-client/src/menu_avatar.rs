@@ -23,9 +23,8 @@ use zomboid_engine::zombie::{
 };
 
 use crate::character_renderer::{
-    CharacterRenderer, CharacterView,
     equipment_visual::{EquipmentAssetLoader, EquipmentVisual},
-    fit_character_view, load_body_texture,
+    fit_character_view, load_body_texture, CharacterRenderer, CharacterView,
 };
 use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;

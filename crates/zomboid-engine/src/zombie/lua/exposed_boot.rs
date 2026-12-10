@@ -12,9 +12,9 @@ use super::exposed_methods::{
     ret_str, singleton, string_arg, this, translator_get_text, type_error, ud, want_args,
     with_this, ArrayListObject, ScriptManagerObject, CORE_HEIGHT, CORE_WIDTH,
 };
-use super::exposer::{class_named, Fail, Imp, JavaObject, JavaStatics, Ret};
-use super::exposer::Static;
 use super::exposed_table::{CLASSES, JAVA_CLASSES};
+use super::exposer::Static;
+use super::exposer::{class_named, Fail, Imp, JavaObject, JavaStatics, Ret};
 use crate::java::float_to_string;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -26,11 +26,11 @@ use crate::zombie::characters::survivor_factory::SurvivorFactory;
 use crate::zombie::characters::traits::observation_factory::ObservationFactory;
 use crate::zombie::core::color::Color;
 use crate::zombie::core::immutable_color::ImmutableColor;
+use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::core::textures::color_info::ColorInfo;
 use crate::zombie::game_states::terms_of_service_state::TermsOfServiceState;
 use crate::zombie::inventory::inventory_item::ItemType;
 use crate::zombie::inventory::inventory_item_factory::CreatedItem;
-use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 static COLOR_CLASS: JavaClass = JavaClass {
@@ -545,7 +545,11 @@ pub fn global(name: &str) -> Option<Imp> {
             outfit_rng.set_seed(saved_seed);
             picked.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
             let display_name = match script.get("displayName") {
-                Some(crate::zombie::scripting::item::Value::Str(Some(value))) if !value.is_empty() => value.clone(),
+                Some(crate::zombie::scripting::item::Value::Str(Some(value)))
+                    if !value.is_empty() =>
+                {
+                    value.clone()
+                }
                 _ => script.full_name(),
             };
             ret(
@@ -900,20 +904,20 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.core.ImmutableColor(float, float, float[, float]): used by the menu's color pickers.
         ("zombie.core.ImmutableColor", "new") => |_, _, cf, n| {
             let color = match n {
-                3 => ImmutableColor::new_rgb(
-                    float_arg(cf, 0)?,
-                    float_arg(cf, 1)?,
-                    float_arg(cf, 2)?,
-                ),
+                3 => {
+                    ImmutableColor::new_rgb(float_arg(cf, 0)?, float_arg(cf, 1)?, float_arg(cf, 2)?)
+                }
                 4 => ImmutableColor::new(
                     float_arg(cf, 0)?,
                     float_arg(cf, 1)?,
                     float_arg(cf, 2)?,
                     float_arg(cf, 3)?,
                 ),
-                _ => return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: ImmutableColor.new with these arguments",
-                ))),
+                _ => {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: ImmutableColor.new with these arguments",
+                    )))
+                }
             };
             ret(cf, ud(Rc::new(ImmutableColorObject(color))))
         },
@@ -1005,10 +1009,18 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             static_args(n, 1)?;
             let client = s.state.client.borrow().clone().ok_or_else(npe)?;
             let value = cf.get(0);
-            let Object::Userdata(desc) = &value else { return Err(type_error("SurvivorDesc", &value)) };
-            let desc = desc.as_any().downcast_ref::<SurvivorDescObject>()
+            let Object::Userdata(desc) = &value else {
+                return Err(type_error("SurvivorDesc", &value));
+            };
+            let desc = desc
+                .as_any()
+                .downcast_ref::<SurvivorDescObject>()
                 .ok_or_else(|| type_error("SurvivorDesc", &value))?;
-            survivor_factory(s).random_name(&mut desc.0.borrow_mut(), &mut client.rand_standard.borrow_mut())
+            survivor_factory(s)
+                .random_name(
+                    &mut desc.0.borrow_mut(),
+                    &mut client.rand_standard.borrow_mut(),
+                )
                 .map_err(Throwable::runtime)?;
             Ok(0)
         },
@@ -1030,7 +1042,9 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 cf,
                 ud(Rc::new(SurvivorDescObject(
                     RefCell::new(desc),
-                    Rc::new(super::exposed_inventory_item::WornItemsObject::Descriptor(Rc::new(RefCell::new(Vec::new())))),
+                    Rc::new(super::exposed_inventory_item::WornItemsObject::Descriptor(
+                        Rc::new(RefCell::new(Vec::new())),
+                    )),
                 ))),
             )
         },
@@ -1980,12 +1994,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.core.Core", "getScreenWidth") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_WIDTH, |v| v[0] as i32))
+            ret_int(
+                cf,
+                s.state
+                    .ui_runtime
+                    .borrow()
+                    .viewport
+                    .map_or(CORE_WIDTH, |v| v[0] as i32),
+            )
         },
         ("zombie.core.Core", "getScreenHeight") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let _ = core(s);
-            ret_int(cf, s.state.ui_runtime.borrow().viewport.map_or(CORE_HEIGHT, |v| v[1] as i32))
+            ret_int(
+                cf,
+                s.state
+                    .ui_runtime
+                    .borrow()
+                    .viewport
+                    .map_or(CORE_HEIGHT, |v| v[1] as i32),
+            )
         },
         ("zombie.gameStates.TermsOfServiceState", "fromLua0") => |_, _, cf, n| {
             want_args(n, true, 1)?;

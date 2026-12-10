@@ -189,7 +189,12 @@ pub fn pick_best_contextual_action(candidates: &[ContextCandidate]) -> Option<us
 /// IsoPlayer.doContextWindow: intact, unbarricaded ordinary window without
 /// Shift or grappling. Geometry supplies canClimbThrough. A permanent lock
 /// prevents a held-key open request, but not a short-press struggle.
-pub fn intact_window_context(open: bool, permanent: bool, time_pressed_context: f32, can_climb: bool) -> Option<ContextAction> {
+pub fn intact_window_context(
+    open: bool,
+    permanent: bool,
+    time_pressed_context: f32,
+    can_climb: bool,
+) -> Option<ContextAction> {
     if time_pressed_context >= 0.5 {
         if can_climb {
             Some(ContextAction::ClimbThroughWindow)
@@ -203,7 +208,11 @@ pub fn intact_window_context(open: bool, permanent: bool, time_pressed_context: 
     }
 }
 
-pub fn ordinary_window_context(open: bool, time_pressed_context: f32, can_climb: bool) -> Option<ContextAction> {
+pub fn ordinary_window_context(
+    open: bool,
+    time_pressed_context: f32,
+    can_climb: bool,
+) -> Option<ContextAction> {
     intact_window_context(open, false, time_pressed_context, can_climb)
 }
 

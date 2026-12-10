@@ -65,18 +65,43 @@ pub fn update_awake_needs(
 
 /// Local-player stage of updateThirst, immediately before autoDrink.
 pub fn update_awake_thirst(
-    stats: &mut Stats, traits: &CharacterTraits, body: &BodyDamage,
-    sandbox: &SandboxOptions, globals: &ZomboidGlobals, input: AwakeNeedsInput,
+    stats: &mut Stats,
+    traits: &CharacterTraits,
+    body: &BodyDamage,
+    sandbox: &SandboxOptions,
+    globals: &ZomboidGlobals,
+    input: AwakeNeedsInput,
 ) {
-    update_thirst_needs(stats, traits, body, globals, input, stats_decrease_multiplier(sandbox), false);
+    update_thirst_needs(
+        stats,
+        traits,
+        body,
+        globals,
+        input,
+        stats_decrease_multiplier(sandbox),
+        false,
+    );
 }
 
 /// Local-player stage of updateStats_Awake, after autoDrink.
 pub fn update_awake_hunger_fatigue(
-    stats: &mut Stats, traits: &CharacterTraits, moodles: &Moodles, body: &BodyDamage,
-    sandbox: &SandboxOptions, globals: &ZomboidGlobals, input: AwakeNeedsInput,
+    stats: &mut Stats,
+    traits: &CharacterTraits,
+    moodles: &Moodles,
+    body: &BodyDamage,
+    sandbox: &SandboxOptions,
+    globals: &ZomboidGlobals,
+    input: AwakeNeedsInput,
 ) {
-    update_awake_fatigue_hunger(stats, traits, moodles, body, globals, input, stats_decrease_multiplier(sandbox));
+    update_awake_fatigue_hunger(
+        stats,
+        traits,
+        moodles,
+        body,
+        globals,
+        input,
+        stats_decrease_multiplier(sandbox),
+    );
 }
 
 fn has_trait(traits: &CharacterTraits, name: &str) -> bool {
@@ -100,19 +125,39 @@ fn thermo_multiplier(body: &BodyDamage, pick: fn(&Thermoregulator) -> f64) -> f6
 
 /// IsoGameCharacter.updateThirst (without autoDrink). The sleeping branch
 /// remains private and is used by the existing BodySim harness only.
-fn update_thirst_needs(stats: &mut Stats, traits: &CharacterTraits, body: &BodyDamage,
-    g: &ZomboidGlobals, input: AwakeNeedsInput, sdm: f64, asleep: bool) {
+fn update_thirst_needs(
+    stats: &mut Stats,
+    traits: &CharacterTraits,
+    body: &BodyDamage,
+    g: &ZomboidGlobals,
+    input: AwakeNeedsInput,
+    sdm: f64,
+    asleep: bool,
+) {
     let mut trait_mod = 1.0f32;
-    if has_trait(traits, "HighThirst") { trait_mod *= 2.0; }
-    if has_trait(traits, "LowThirst") { trait_mod *= 0.5; }
+    if has_trait(traits, "HighThirst") {
+        trait_mod *= 2.0;
+    }
+    if has_trait(traits, "LowThirst") {
+        trait_mod *= 0.5;
+    }
     let mult = f64::from(input.multiplier);
     let dmpd = f64::from(input.delta_minutes_per_day);
     let delta = if asleep {
         g.field("thirstSleepingIncrease") * sdm * mult * dmpd * f64::from(trait_mod)
     } else {
-        let running = if input.is_local_instance && input.running { 1.2 } else { 1.0 };
-        g.field("thirstIncrease") * sdm * mult * running * dmpd
-            * f64::from(trait_mod) * thermo_multiplier(body, |t| t.fluids_multiplier)
+        let running = if input.is_local_instance && input.running {
+            1.2
+        } else {
+            1.0
+        };
+        g.field("thirstIncrease")
+            * sdm
+            * mult
+            * running
+            * dmpd
+            * f64::from(trait_mod)
+            * thermo_multiplier(body, |t| t.fluids_multiplier)
     };
     stats.add(CharacterStat::Thirst, delta as f32);
 }
@@ -120,27 +165,51 @@ fn update_thirst_needs(stats: &mut Stats, traits: &CharacterTraits, body: &BodyD
 /// IsoGameCharacter.getAppetiteMultiplier
 fn appetite_multiplier(stats: &Stats, traits: &CharacterTraits) -> f32 {
     let mut hunger_mult = 1.0 - stats.get(CharacterStat::Hunger);
-    if has_trait(traits, "HeartyAppetite") { hunger_mult *= 1.5; }
-    if has_trait(traits, "LightEater") { hunger_mult *= 0.75; }
+    if has_trait(traits, "HeartyAppetite") {
+        hunger_mult *= 1.5;
+    }
+    if has_trait(traits, "LightEater") {
+        hunger_mult *= 0.75;
+    }
     hunger_mult
 }
 
 /// IsoGameCharacter.updateStats_Awake: fatigue and hunger only, in Java
 /// statement order. Preserve f32 intermediates and left-associated f64
 /// multiplication before the final float cast into Stats.add.
-fn update_awake_fatigue_hunger(stats: &mut Stats, traits: &CharacterTraits, moodles: &Moodles,
-    body: &BodyDamage, g: &ZomboidGlobals, input: AwakeNeedsInput, sdm: f64) {
+fn update_awake_fatigue_hunger(
+    stats: &mut Stats,
+    traits: &CharacterTraits,
+    moodles: &Moodles,
+    body: &BodyDamage,
+    g: &ZomboidGlobals,
+    input: AwakeNeedsInput,
+    sdm: f64,
+) {
     let mult = f64::from(input.multiplier);
     let dmpd = f64::from(input.delta_minutes_per_day);
     let mut fatiguemod = 1.0 - stats.get(CharacterStat::Endurance);
-    if fatiguemod < 0.3 { fatiguemod = 0.3; }
+    if fatiguemod < 0.3 {
+        fatiguemod = 0.3;
+    }
     let mut mul = 1.0f32;
-    if has_trait(traits, "NeedsLessSleep") { mul = 0.7; }
-    if has_trait(traits, "NeedsMoreSleep") { mul = 1.3; }
+    if has_trait(traits, "NeedsLessSleep") {
+        mul = 0.7;
+    }
+    if has_trait(traits, "NeedsMoreSleep") {
+        mul = 1.3;
+    }
     let mut modv = 1.0f32;
-    if input.sitting || input.resting { modv = 1.5; }
-    let fatigue = g.field("fatigueIncrease") * sdm * f64::from(fatiguemod)
-        * mult * dmpd * f64::from(mul) * thermo_multiplier(body, |t| t.fatigue_multiplier)
+    if input.sitting || input.resting {
+        modv = 1.5;
+    }
+    let fatigue = g.field("fatigueIncrease")
+        * sdm
+        * f64::from(fatiguemod)
+        * mult
+        * dmpd
+        * f64::from(mul)
+        * thermo_multiplier(body, |t| t.fatigue_multiplier)
         / f64::from(modv);
     stats.add(CharacterStat::Fatigue, fatigue as f32);
     let hunger_mult = f64::from(appetite_multiplier(stats, traits));
@@ -513,7 +582,15 @@ impl PlayerBody {
     fn update_thirst(&mut self) {
         let input = self.awake_needs_input();
         let sdm = self.stats_decrease_multiplier();
-        update_thirst_needs(&mut self.stats, &self.ch.traits, &self.body, &self.world.globals, input, sdm, self.ch.asleep);
+        update_thirst_needs(
+            &mut self.stats,
+            &self.ch.traits,
+            &self.body,
+            &self.world.globals,
+            input,
+            sdm,
+            self.ch.asleep,
+        );
     }
 
     /// IsoGameCharacter.updateStress (the world's sounds are none: `getStressFromSounds` is 0)
@@ -702,7 +779,15 @@ impl PlayerBody {
             CharacterStat::Stress,
             (g.field("stressReduction") * mult * dmpd) as f32,
         );
-        update_awake_fatigue_hunger(&mut self.stats, &self.ch.traits, &self.moodles, &self.body, &g, input, sdm);
+        update_awake_fatigue_hunger(
+            &mut self.stats,
+            &self.ch.traits,
+            &self.moodles,
+            &self.body,
+            &g,
+            input,
+            sdm,
+        );
         // updateIdleSquareTime
         if self.ch.last_square_same {
             if self.ch.idle_square_time <= 3600.0 {
@@ -798,12 +883,20 @@ mod awake_needs_tests {
     fn sandbox(decrease: i32) -> SandboxOptions {
         let mut s = SandboxOptions::new();
         let i = s.get_option_by_name("StatsDecrease").unwrap();
-        s.set_value_from_object(i, &crate::se::krka::kahlua::vm::object::Object::Number(f64::from(decrease)));
+        s.set_value_from_object(
+            i,
+            &crate::se::krka::kahlua::vm::object::Object::Number(f64::from(decrease)),
+        );
         s
     }
 
     fn input() -> AwakeNeedsInput {
-        AwakeNeedsInput { multiplier: 1.0, delta_minutes_per_day: 1.0, is_local_instance: true, ..Default::default() }
+        AwakeNeedsInput {
+            multiplier: 1.0,
+            delta_minutes_per_day: 1.0,
+            is_local_instance: true,
+            ..Default::default()
+        }
     }
 
     fn stats() -> Stats {
@@ -835,7 +928,15 @@ mod awake_needs_tests {
         // The raw running multiplier is only for IsoPlayer.getInstance().
         let mut remote = stats();
         frame.is_local_instance = false;
-        update_awake_needs(&mut remote, &traits, &moodles, &body, &sandbox, &globals, frame);
+        update_awake_needs(
+            &mut remote,
+            &traits,
+            &moodles,
+            &body,
+            &sandbox,
+            &globals,
+            frame,
+        );
         assert_eq!(remote.get(CharacterStat::Thirst), 0.125);
     }
 
@@ -858,7 +959,12 @@ mod awake_needs_tests {
             let mut s = stats();
             s.set(CharacterStat::Hunger, 0.5);
             moodles.moodles[MoodleType::FoodEaten as usize].level = fed;
-            let frame = AwakeNeedsInput { running, player_moving: moving, in_swipe_state: swipe, ..input() };
+            let frame = AwakeNeedsInput {
+                running,
+                player_moving: moving,
+                in_swipe_state: swipe,
+                ..input()
+            };
             update_awake_needs(&mut s, &traits, &moodles, &body, &sandbox, &globals, frame);
             assert_eq!(s.get(CharacterStat::Hunger), 0.5 + expected);
         }
@@ -874,17 +980,50 @@ mod awake_needs_tests {
         thermo.fluids_multiplier = 1.25;
         thermo.fatigue_multiplier = 1.75;
         let mut traits = CharacterTraits::default();
-        for name in ["HighThirst", "LowThirst", "HeartyAppetite", "LightEater", "NeedsLessSleep", "NeedsMoreSleep"] {
+        for name in [
+            "HighThirst",
+            "LowThirst",
+            "HeartyAppetite",
+            "LightEater",
+            "NeedsLessSleep",
+            "NeedsMoreSleep",
+        ] {
             traits.add(ResourceLocation::of(name).unwrap());
         }
-        let frame = AwakeNeedsInput { multiplier: 0.8, delta_minutes_per_day: 0.5, resting: true, ..input() };
-        update_awake_needs(&mut s, &traits, &Moodles::default(), &body, &sandbox(2), &globals(), frame);
+        let frame = AwakeNeedsInput {
+            multiplier: 0.8,
+            delta_minutes_per_day: 0.5,
+            resting: true,
+            ..input()
+        };
+        update_awake_needs(
+            &mut s,
+            &traits,
+            &Moodles::default(),
+            &body,
+            &sandbox(2),
+            &globals(),
+            frame,
+        );
         // Expected values calculated from the pinned Java arithmetic with
         // these explicit synthetic inputs, not game tuning constants.
         assert_eq!(s.get(CharacterStat::Thirst).to_bits(), 0.1f32.to_bits());
-        assert_eq!(s.get(CharacterStat::Hunger).to_bits(), (0.25f32 + 0.0675f32).to_bits());
-        let expected_fatigue = (0.125f64 * 1.6 * f64::from(0.3f32) * f64::from(0.8f32) * 0.5 * f64::from(1.3f32) * 1.75 / 1.5) as f32;
-        assert_eq!(s.get(CharacterStat::Fatigue).to_bits(), expected_fatigue.to_bits());
+        assert_eq!(
+            s.get(CharacterStat::Hunger).to_bits(),
+            (0.25f32 + 0.0675f32).to_bits()
+        );
+        let expected_fatigue = (0.125f64
+            * 1.6
+            * f64::from(0.3f32)
+            * f64::from(0.8f32)
+            * 0.5
+            * f64::from(1.3f32)
+            * 1.75
+            / 1.5) as f32;
+        assert_eq!(
+            s.get(CharacterStat::Fatigue).to_bits(),
+            expected_fatigue.to_bits()
+        );
     }
 
     #[test]
@@ -892,8 +1031,19 @@ mod awake_needs_tests {
         let mut s = stats();
         let mut body = BodyDamage::new(true);
         body.thermoregulator.as_mut().unwrap().fluids_multiplier = 4.0;
-        let frame = AwakeNeedsInput { running: true, ..input() };
-        update_thirst_needs(&mut s, &CharacterTraits::default(), &body, &globals(), frame, 2.0, true);
+        let frame = AwakeNeedsInput {
+            running: true,
+            ..input()
+        };
+        update_thirst_needs(
+            &mut s,
+            &CharacterTraits::default(),
+            &body,
+            &globals(),
+            frame,
+            2.0,
+            true,
+        );
         assert_eq!(s.get(CharacterStat::Thirst), 0.125);
         assert_eq!(s.get(CharacterStat::Hunger), 0.0);
         assert_eq!(s.get(CharacterStat::Fatigue), 0.0);

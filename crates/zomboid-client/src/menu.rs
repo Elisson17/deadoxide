@@ -134,7 +134,10 @@ impl App {
             }
         }
         let preview_result = match self.live.as_ref() {
-            Some(live) => self.avatar_previews.render_with_device(&self.session, &live.device, &live.queue),
+            Some(live) => {
+                self.avatar_previews
+                    .render_with_device(&self.session, &live.device, &live.queue)
+            }
             None => self.avatar_previews.render_headless(&self.session),
         };
         let overlays = preview_result.unwrap_or_else(|error| {
@@ -461,7 +464,12 @@ impl ApplicationHandler for Flow<'_, '_> {
                     Ok(Some(rgba)) => {
                         if let Ok(mut slot) = self.ui.lock() {
                             let serial = slot.as_ref().map_or(0, |f| f.serial + 1);
-                            *slot = Some(SessionUiFrame { serial, width: W, height: H, rgba });
+                            *slot = Some(SessionUiFrame {
+                                serial,
+                                width: W,
+                                height: H,
+                                rgba,
+                            });
                         }
                     }
                     Err(e) => eprintln!("ingame: {e}"),

@@ -329,7 +329,13 @@ pub fn handle_click_with_action(
         UiHitAction::CharCreateRandom => {
             let next = (state.selected_occupation + 3) % 10;
             state.apply_occupation(next);
-            let names = ["Taylor Stallworth", "Alex Mercer", "Kate Baldspot", "Bob Smith", "Morgan Reed"];
+            let names = [
+                "Taylor Stallworth",
+                "Alex Mercer",
+                "Kate Baldspot",
+                "Bob Smith",
+                "Morgan Reed",
+            ];
             state.char_info.name = names[next % names.len()].into();
         }
         UiHitAction::CharCreateBack => {

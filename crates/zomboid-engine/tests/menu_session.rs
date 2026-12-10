@@ -743,7 +743,6 @@ fn continue_reads_a_save_the_game_wrote() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
-
 /// The real menu scripts must route the profession's NEXT to a visible preview and update its draw data.
 #[test]
 fn profession_next_queues_avatar_and_appearance_controls_update_it() {
@@ -793,12 +792,14 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
     });
 
     // Invoke the actual picker's callback with a different index, so this stays independent of the default skin.
-    session.run_lua(
-        "local screen = CharacterCreationMain.instance
+    session
+        .run_lua(
+            "local screen = CharacterCreationMain.instance
          local oldIndex = MainScreen.instance.desc:getHumanVisual():getSkinTextureIndex()
          screen.colorPickerSkin.index = (oldIndex + 1) % 5 + 1
          screen:onSkinColorPicked({r=1, g=1, b=1}, true)",
-    ).expect("skin picker callback");
+        )
+        .expect("skin picker callback");
     session.mouse(0, 0, [false; 8], now);
     session.frame(true).expect("preview after skin selection");
     let after = session.menu_avatars().pop().expect("avatar stays visible");
@@ -819,14 +820,16 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
         panic!("NEXT did not fill the initial worn outfit: {outfit:?}");
     }
 
-    session.run_lua(
-        "local screen = CharacterCreationMain.instance
+    session
+        .run_lua(
+            "local screen = CharacterCreationMain.instance
          local options = false
          for _, _ in pairs(screen.clothingCombo) do options = true break end
          assert(options, 'initial clothing controls')
          screen.genderCombo.selected = 2
          screen:onGenderSelected(screen.genderCombo)",
-    ).expect("body selection and its default outfit");
+        )
+        .expect("body selection and its default outfit");
     session.frame(true).expect("male avatar");
     let male = session.menu_avatars().pop().expect("male avatar");
     assert!(!male.female);
@@ -853,13 +856,20 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
     let styled = session.menu_avatars().pop().expect("styled avatar");
     let hair = styled.hair.as_ref().expect("visible hair style");
     let beard = styled.beard.as_ref().expect("visible beard style");
-    assert_ne!(male.hair.as_ref().map(|style| &style.model), Some(&hair.model));
-    assert_ne!(male.beard.as_ref().map(|style| &style.model), Some(&beard.model));
+    assert_ne!(
+        male.hair.as_ref().map(|style| &style.model),
+        Some(&hair.model)
+    );
+    assert_ne!(
+        male.beard.as_ref().map(|style| &style.model),
+        Some(&beard.model)
+    );
     assert_eq!(hair.tint, [255, 0, 0]);
     assert_eq!(beard.tint, [255, 0, 0]);
 
-    session.run_lua(
-        "local screen = CharacterCreationMain.instance
+    session
+        .run_lua(
+            "local screen = CharacterCreationMain.instance
          for slot, combo in pairs(screen.clothingCombo) do
              if combo.selected > 1 then
                  combo.selected = 1
@@ -868,8 +878,11 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
              end
          end
          error('no worn garment in clothing controls')",
-    ).expect("remove a selected garment");
-    session.frame(true).expect("outfit preview after removing garment");
+        )
+        .expect("remove a selected garment");
+    session
+        .frame(true)
+        .expect("outfit preview after removing garment");
     let undressed = session.menu_avatars().pop().expect("avatar stays visible");
     assert_eq!(styled.clothing.len(), undressed.clothing.len() + 1);
 }
@@ -896,13 +909,15 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         session.frame(true).expect("main menu");
     }
 
-    session.run_lua(
-        "local solo = MainScreen.instance.soloScreen
+    session
+        .run_lua(
+            "local solo = MainScreen.instance.soloScreen
          solo:setVisible(true)
          solo:onItemClick(solo.panels[1], 0, 0)
          solo:clickPlay()
          assert(MapSpawnSelect.instance:isReallyVisible(), 'spawn screen should be visible')",
-    ).expect("open the installed spawn screen from a stock preset");
+        )
+        .expect("open the installed spawn screen from a stock preset");
     session.frame(true).expect("spawn screen draws");
     session.run_lua(
         "local screen = MapSpawnSelect.instance
@@ -951,26 +966,43 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     let avatar = session.menu_avatars().pop().expect("avatar before Play");
     assert!(!avatar.female && !avatar.clothing.is_empty());
     assert!(avatar.hair.is_some() && avatar.beard.is_some());
-    session.run_lua(
-        "local screen = MainScreen.instance.charCreationMain
+    session
+        .run_lua(
+            "local screen = MainScreen.instance.charCreationMain
          screen:onOptionMouseDown(screen.playButton, 0, 0)",
-    ).expect("press Play on the customized character");
+        )
+        .expect("press Play on the customized character");
     for _ in 0..4 {
         session.frame(false).expect("start new game loading");
     }
-    assert!(!session.loading.game.unexpected_error, "{:?}", session.boot_errors);
+    assert!(
+        !session.loading.game.unexpected_error,
+        "{:?}",
+        session.boot_errors
+    );
     for _ in 0..2100 {
         session.frame(false).expect("loading intro");
     }
     assert!(session.loading.game.showed_click_to_skip);
-    session.mouse(0, 0, [true, false, false, false, false, false, false, false], 30_000);
+    session.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        30_000,
+    );
     session.frame(false).expect("enter the world");
     assert_eq!(session.states.current, Some(MenuState::Ingame));
 
-    let start = session.world_start.as_ref().expect("handoff for a new game");
+    let start = session
+        .world_start
+        .as_ref()
+        .expect("handoff for a new game");
     assert!(start.save_dir.ends_with("RosewoodRegression"));
     assert!(start.save_dir.join("map").is_dir());
-    let character = start.character.as_ref().expect("selected character reaches the world");
+    let character = start
+        .character
+        .as_ref()
+        .expect("selected character reaches the world");
     assert_eq!(character.descriptor.forename, "Riley");
     assert_eq!(character.descriptor.surname, "Rose");
     assert_eq!(character.descriptor.female, avatar.female);
@@ -986,9 +1018,16 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     // Assert against the independently installed coordinates, not the table read back from the port's state.
     let fixture = std::fs::read_to_string(root.join("media/maps/Rosewood, KY/spawnpoints.lua"))
         .expect("installed Rosewood points");
-    let point = format!("posX = {}, posY = {}, posZ = {}", start.x.floor() as i32,
-        start.y.floor() as i32, start.z as i32);
-    assert!(fixture.lines().any(|line| line.contains(&point)), "{point} is not a Rosewood spawn");
+    let point = format!(
+        "posX = {}, posY = {}, posZ = {}",
+        start.x.floor() as i32,
+        start.y.floor() as i32,
+        start.z as i32
+    );
+    assert!(
+        fixture.lines().any(|line| line.contains(&point)),
+        "{point} is not a Rosewood spawn"
+    );
     drop(session);
     let _ = std::fs::remove_dir_all(cache);
 }

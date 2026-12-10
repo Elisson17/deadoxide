@@ -155,7 +155,8 @@ impl FluidScript {
                         } else if java::equals_ignore_case(k, "HiddenAmount") {
                             f.hidden_amount = java::equals_ignore_case(val, "true");
                         } else if java::equals_ignore_case(k, "ContainerName") {
-                            f.container_name = Some(val.chars().filter(|c| !c.is_whitespace()).collect());
+                            f.container_name =
+                                Some(val.chars().filter(|c| !c.is_whitespace()).collect());
                         } else if java::equals_ignore_case(k, "CustomDrinkSound") {
                             f.custom_drink_sound = Some(val.to_owned());
                         }
@@ -170,7 +171,8 @@ impl FluidScript {
                                 f.initial_fluids += 1;
                                 // readFluid: `Type:percentage[:r:g:b]`
                                 let parts = java::split_char(java::trim(value.get_value()), ':');
-                                f.initial_types.push(parts.first().copied().unwrap_or("").to_owned());
+                                f.initial_types
+                                    .push(parts.first().copied().unwrap_or("").to_owned());
                                 f.has_custom_color |= parts.len() == 5;
                                 f.initial_percentages.push(if parts.len() > 1 {
                                     float(parts[1])?
@@ -195,9 +197,14 @@ impl FluidScript {
                                         "percentage",
                                     ) {
                                         pct = float(java::trim(v.get_value()))?;
-                                    } else if java::equals_ignore_case(java::trim(v.get_key()), "type") {
+                                    } else if java::equals_ignore_case(
+                                        java::trim(v.get_key()),
+                                        "type",
+                                    ) {
                                         fluid_type = java::trim(v.get_value());
-                                    } else if ["r", "g", "b"].iter().any(|k| java::equals_ignore_case(java::trim(v.get_key()), k)) {
+                                    } else if ["r", "g", "b"].iter().any(|k| {
+                                        java::equals_ignore_case(java::trim(v.get_key()), k)
+                                    }) {
                                         f.has_custom_color = true;
                                     }
                                 }
@@ -344,7 +351,9 @@ impl Item {
 
     /// Attribute parameters are implicit Attributes component members.
     pub fn attribute_params(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.unported.iter().filter(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
+        self.unported
+            .iter()
+            .filter(|(k, _)| ATTRIBUTES.contains(&k.as_str()))
             .map(|(k, v)| (k.as_str(), v.as_str()))
     }
 

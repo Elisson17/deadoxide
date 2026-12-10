@@ -449,7 +449,12 @@ fn set_visual_color(
                 .ok_or_else(|| super::exposed_methods::type_error("ImmutableColor", &argument))?
                 .0,
         ),
-        _ => return Err(super::exposed_methods::type_error("ImmutableColor", &argument)),
+        _ => {
+            return Err(super::exposed_methods::type_error(
+                "ImmutableColor",
+                &argument,
+            ))
+        }
     };
     with_visual(s, cf, |visual, _, _, _| {
         *field(visual) = color;
@@ -509,12 +514,12 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
         },
         "setHairColor" => |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.hair_color),
         "setBeardColor" => |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.beard_color),
-        "setNaturalHairColor" => |s, _, cf, n| {
-            set_visual_color(s, cf, n, |v| &mut v.natural_hair_color)
-        },
-        "setNaturalBeardColor" => |s, _, cf, n| {
-            set_visual_color(s, cf, n, |v| &mut v.natural_beard_color)
-        },
+        "setNaturalHairColor" => {
+            |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.natural_hair_color)
+        }
+        "setNaturalBeardColor" => {
+            |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.natural_beard_color)
+        }
         "getHairColor" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let c = with_visual(s, cf, |v, _, rng, refs| v.get_hair_color(rng, refs))?;

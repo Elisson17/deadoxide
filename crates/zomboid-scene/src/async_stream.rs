@@ -9,45 +9,98 @@
 //! No GPU resources or game window handles cross this channel. The render-side
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
-use crate::scene::metal_barricade::{DoorMetalTarget,MetalBarricadeMutation};
-use crate::scene::{load_streaming_with_menu, MenuWorld, Scene, StreamReport, StreamSnapshot, StreamSnapshotCache, DoorTarget, WindowTarget, FloorGlassTarget};
-use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use crate::scene::metal_barricade::{DoorMetalTarget, MetalBarricadeMutation};
+use crate::scene::{
+    load_streaming_with_menu, DoorTarget, FloorGlassTarget, MenuWorld, Scene, StreamReport,
+    StreamSnapshot, StreamSnapshotCache, WindowTarget,
+};
 use std::collections::VecDeque;
-use zomboid_content::atlas::SharedDecodedPages;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
-use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
+use zomboid_content::atlas::SharedDecodedPages;
+use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
 use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
-
+use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
 
 enum Command {
-    Move { x: f32, y: f32 },
-    Door { x: f32, y: f32, z: i32 },
-    DoorTarget { target: DoorTarget },
-    CloseMetalDoor { target: DoorMetalTarget },
-    Window { target: WindowTarget },
-    WindowMutation { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation },
-    BreakWindowLock { target: WindowTarget },
-    RemoveWindowGlass { target: WindowTarget },
-    PickupFloorGlass { target: FloorGlassTarget },
-    Priority { wx: i32, wy: i32 },
-    ExportNative { request: crate::scene::NativeInteractionExport, reply: Sender<Result<usize,String>> },
-    LockMutation { mutation:crate::scene::locks::LockMutation, reply:Sender<Result<(),String>> },
-    DoorMetalMutation { mutation:MetalBarricadeMutation<DoorMetalTarget>, reply:Sender<Result<(),String>> },
-    MetalMutation { mutation:crate::scene::metal_barricade::MetalBarricadeMutation, reply:Sender<Result<(),String>> },
-    ZombieThump { batch: LiveThumpBatch, reply: Sender<Result<(),String>> },
+    Move {
+        x: f32,
+        y: f32,
+    },
+    Door {
+        x: f32,
+        y: f32,
+        z: i32,
+    },
+    DoorTarget {
+        target: DoorTarget,
+    },
+    CloseMetalDoor {
+        target: DoorMetalTarget,
+    },
+    Window {
+        target: WindowTarget,
+    },
+    WindowMutation {
+        target: WindowTarget,
+        mutation: zomboid_engine::zombie::characters::player_window::WindowMutation,
+    },
+    BreakWindowLock {
+        target: WindowTarget,
+    },
+    RemoveWindowGlass {
+        target: WindowTarget,
+    },
+    PickupFloorGlass {
+        target: FloorGlassTarget,
+    },
+    Priority {
+        wx: i32,
+        wy: i32,
+    },
+    ExportNative {
+        request: crate::scene::NativeInteractionExport,
+        reply: Sender<Result<usize, String>>,
+    },
+    LockMutation {
+        mutation: crate::scene::locks::LockMutation,
+        reply: Sender<Result<(), String>>,
+    },
+    DoorMetalMutation {
+        mutation: MetalBarricadeMutation<DoorMetalTarget>,
+        reply: Sender<Result<(), String>>,
+    },
+    MetalMutation {
+        mutation: crate::scene::metal_barricade::MetalBarricadeMutation,
+        reply: Sender<Result<(), String>>,
+    },
+    ZombieThump {
+        batch: LiveThumpBatch,
+        reply: Sender<Result<(), String>>,
+    },
 }
 
 pub enum Completion {
     Prepared(StreamSnapshot),
     /// Acknowledged after any changed snapshot, or immediately for a denial.
-    DoorResult { target: DoorTarget, result: Result<bool,String> },
-    WindowResult { target: WindowTarget, mutation: zomboid_engine::zombie::characters::player_window::WindowMutation, result: Result<(),String> },
-    DoorMetalResult { mutation:MetalBarricadeMutation<DoorMetalTarget> },
+    DoorResult {
+        target: DoorTarget,
+        result: Result<bool, String>,
+    },
+    WindowResult {
+        target: WindowTarget,
+        mutation: zomboid_engine::zombie::characters::player_window::WindowMutation,
+        result: Result<(), String>,
+    },
+    DoorMetalResult {
+        mutation: MetalBarricadeMutation<DoorMetalTarget>,
+    },
     /// The corresponding authoritative Prepared snapshot precedes this in FIFO.
     /// This event does not itself mean the renderer has accepted that snapshot.
-    ThumpResult { result: Result<(),String> },
+    ThumpResult {
+        result: Result<(), String>,
+    },
     Failed(String),
 }
 
@@ -56,7 +109,11 @@ pub enum Completion {
 const COMPLETION_BACKLOG: usize = 4;
 
 fn poll_budget(ready: usize, width: usize) -> usize {
-    if ready == 0 { 0 } else { (1 + ready.saturating_mul(3) / width).min(ready) }
+    if ready == 0 {
+        0
+    } else {
+        (1 + ready.saturating_mul(3) / width).min(ready)
+    }
 }
 
 /// Native WorldStreamer: one worker owns its isolated loading context for its lifetime.
@@ -75,46 +132,90 @@ impl AsyncWorldStreamer {
     /// Spawn after the initial visible scene has loaded. Initialization of the worker's
     /// independent generation context happens *on* the worker, not during this call.
     pub fn spawn(
-        root: PathBuf, save: Option<PathBuf>, player: (f32, f32),
-        radius: i32, persist_worldgen: bool,
+        root: PathBuf,
+        save: Option<PathBuf>,
+        player: (f32, f32),
+        radius: i32,
+        persist_worldgen: bool,
     ) -> Result<Self, String> {
-        Self::spawn_with_cache(root,save,player,radius,persist_worldgen,None)
+        Self::spawn_with_cache(root, save, player, radius, persist_worldgen, None)
     }
 
     pub fn spawn_with_cache(
-        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
-        shared:Option<SharedDecodedPages>,
-    )->Result<Self,String>{
-        Self::spawn_with_metadata(root,save,player,radius,persist_worldgen,shared,None)
+        root: PathBuf,
+        save: Option<PathBuf>,
+        player: (f32, f32),
+        radius: i32,
+        persist_worldgen: bool,
+        shared: Option<SharedDecodedPages>,
+    ) -> Result<Self, String> {
+        Self::spawn_with_metadata(root, save, player, radius, persist_worldgen, shared, None)
     }
 
     pub fn spawn_with_metadata(
-        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
-        shared:Option<SharedDecodedPages>,metadata:Option<SharedWorldMetadata>,
-    )->Result<Self,String>{
-        Self::spawn_with_menu(root,save,player,radius,persist_worldgen,shared,metadata,None)
+        root: PathBuf,
+        save: Option<PathBuf>,
+        player: (f32, f32),
+        radius: i32,
+        persist_worldgen: bool,
+        shared: Option<SharedDecodedPages>,
+        metadata: Option<SharedWorldMetadata>,
+    ) -> Result<Self, String> {
+        Self::spawn_with_menu(
+            root,
+            save,
+            player,
+            radius,
+            persist_worldgen,
+            shared,
+            metadata,
+            None,
+        )
     }
 
     /// `spawn_with_metadata` whose world starts from the menu session's meta grid (`scene::MenuWorld`; the
     /// ScriptManager cannot cross threads, the worker loads its own).
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_menu(
-        root:PathBuf,save:Option<PathBuf>,player:(f32,f32),radius:i32,persist_worldgen:bool,
-        shared:Option<SharedDecodedPages>,metadata:Option<SharedWorldMetadata>,
-        menu_grid:Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
-    )->Result<Self,String>{
+        root: PathBuf,
+        save: Option<PathBuf>,
+        player: (f32, f32),
+        radius: i32,
+        persist_worldgen: bool,
+        shared: Option<SharedDecodedPages>,
+        metadata: Option<SharedWorldMetadata>,
+        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    ) -> Result<Self, String> {
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
         let (sender, request_rx) = mpsc::channel();
         // Keep FIFO authoritative results, but stop the worker at publish
         // when the foreground cannot incorporate them quickly enough.
         let (completion_tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
-        thread::Builder::new().name("World Streamer".to_owned())
-            .spawn(move || run_worker(root, save, player, radius, persist_worldgen,
-                request_rx, completion_tx,shared,metadata,menu_grid))
+        thread::Builder::new()
+            .name("World Streamer".to_owned())
+            .spawn(move || {
+                run_worker(
+                    root,
+                    save,
+                    player,
+                    radius,
+                    persist_worldgen,
+                    request_rx,
+                    completion_tx,
+                    shared,
+                    metadata,
+                    menu_grid,
+                )
+            })
             .map_err(|e| format!("starting World Streamer: {e}"))?;
-        Ok(Self { sender, receiver, last_requested: window,
-            last_position: player, last_urgent: None,
-            pending: VecDeque::new() })
+        Ok(Self {
+            sender,
+            receiver,
+            last_requested: window,
+            last_position: player,
+            last_urgent: None,
+            pending: VecDeque::new(),
+        })
     }
 
     /// Nonblocking, deduplicated requests; the worker picks up the latest target.
@@ -122,9 +223,12 @@ impl AsyncWorldStreamer {
         let next = ChunkWindow::for_player(x, y, self.last_requested.radius)?;
         // WorldStreamer.ChunkComparator.init reads the player's current and
         // previous positions for each sorting pass, even inside one chunk.
-        if next != self.last_requested { self.last_urgent = None; }
+        if next != self.last_requested {
+            self.last_urgent = None;
+        }
         if next != self.last_requested || self.last_position != (x, y) {
-            self.sender.send(Command::Move { x, y })
+            self.sender
+                .send(Command::Move { x, y })
                 .map_err(|e| format!("world streaming thread stopped: {e}"))?;
             self.last_requested = next;
             self.last_position = (x, y);
@@ -135,77 +239,113 @@ impl AsyncWorldStreamer {
     /// Schedule a missing collision square ahead of a moving character. This
     /// does not make an unloaded square walkable: it only reorders pending work.
     /// Returns true if a new hint was placed on the queue (for rate-limited logs).
-    pub fn prioritize_chunk(&mut self, wx: i32, wy: i32, player: (f32, f32)) -> Result<bool, String> {
-        if self.last_urgent == Some((wx, wy)) { return Ok(false); }
+    pub fn prioritize_chunk(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        player: (f32, f32),
+    ) -> Result<bool, String> {
+        if self.last_urgent == Some((wx, wy)) {
+            return Ok(false);
+        }
         // Reactivate the worker if it already finished the current window.
-        self.sender.send(Command::Move { x: player.0, y: player.1 })
+        self.sender
+            .send(Command::Move {
+                x: player.0,
+                y: player.1,
+            })
             .map_err(|e| format!("world streaming thread stopped: {e}"))?;
-        self.sender.send(Command::Priority { wx, wy })
+        self.sender
+            .send(Command::Priority { wx, wy })
             .map_err(|e| format!("world streaming thread stopped: {e}"))?;
         self.last_urgent = Some((wx, wy));
         Ok(true)
     }
 
     pub fn toggle_door(&self, x: f32, y: f32, z: i32) -> Result<(), String> {
-        self.sender.send(Command::Door { x, y, z })
+        self.sender
+            .send(Command::Door { x, y, z })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
     /// Context-selected exact door; never search for a different nearby door.
     pub fn toggle_door_target(&self, target: DoorTarget) -> Result<(), String> {
-        self.sender.send(Command::DoorTarget { target })
+        self.sender
+            .send(Command::DoorTarget { target })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
-    pub fn close_door_for_metal(&self,target:DoorMetalTarget)->Result<(),String>{
-        self.sender.send(Command::CloseMetalDoor{target}).map_err(|e|e.to_string())
+    pub fn close_door_for_metal(&self, target: DoorMetalTarget) -> Result<(), String> {
+        self.sender
+            .send(Command::CloseMetalDoor { target })
+            .map_err(|e| e.to_string())
     }
 
     /// The worker owns the authoritative chunk. Apply only there and publish
     /// through the same FIFO as older snapshots, avoiding optimistic overwrite.
     pub fn toggle_window(&self, target: WindowTarget) -> Result<(), String> {
-        self.sender.send(Command::Window { target })
+        self.sender
+            .send(Command::Window { target })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
-    pub fn mutate_window(&self, target: WindowTarget,
-        mutation:zomboid_engine::zombie::characters::player_window::WindowMutation) -> Result<(), String> {
-        self.sender.send(Command::WindowMutation { target, mutation })
+    pub fn mutate_window(
+        &self,
+        target: WindowTarget,
+        mutation: zomboid_engine::zombie::characters::player_window::WindowMutation,
+    ) -> Result<(), String> {
+        self.sender
+            .send(Command::WindowMutation { target, mutation })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
     pub fn break_window_lock(&self, target: WindowTarget) -> Result<(), String> {
-        self.sender.send(Command::BreakWindowLock { target })
+        self.sender
+            .send(Command::BreakWindowLock { target })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
     pub fn remove_window_glass(&self, target: WindowTarget) -> Result<(), String> {
-        self.sender.send(Command::RemoveWindowGlass { target })
+        self.sender
+            .send(Command::RemoveWindowGlass { target })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
     /// World half of a completed floor pickup. The future inventory action
     /// must coordinate its item reward with the authoritative snapshot.
     pub fn pickup_floor_glass(&self, target: FloorGlassTarget) -> Result<(), String> {
-        self.sender.send(Command::PickupFloorGlass { target })
+        self.sender
+            .send(Command::PickupFloorGlass { target })
             .map_err(|e| format!("world streaming thread stopped: {e}"))
     }
 
     /// Commit a prevalidated inventory/lock transition in worker order.
     /// While blocked the desktop cannot perform another inventory action.
-    pub fn apply_lock_mutation(&mut self,mutation:crate::scene::locks::LockMutation)->Result<(),String>{
-        let (reply,rx)=mpsc::channel();
-        self.sender.send(Command::LockMutation{mutation,reply}).map_err(|e|e.to_string())?;
-        loop{
-            match rx.try_recv(){
-                Ok(result)=>return result,
-                Err(TryRecvError::Disconnected)=>return Err("lock mutation worker disconnected".into()),
-                Err(TryRecvError::Empty)=>{}
+    pub fn apply_lock_mutation(
+        &mut self,
+        mutation: crate::scene::locks::LockMutation,
+    ) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::LockMutation { mutation, reply })
+            .map_err(|e| e.to_string())?;
+        loop {
+            match rx.try_recv() {
+                Ok(result) => return result,
+                Err(TryRecvError::Disconnected) => {
+                    return Err("lock mutation worker disconnected".into())
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
-                Ok(c)=>self.pending.push_back(c),
-                Err(mpsc::RecvTimeoutError::Timeout)=>{},
-                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            match self
+                .receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+            {
+                Ok(c) => self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return rx.recv().map_err(|e| e.to_string())?
+                }
             }
         }
     }
@@ -218,81 +358,130 @@ impl AsyncWorldStreamer {
     /// channel into `pending` to avoid deadlock when earlier snapshots fill it.
     /// Desktop submission is nonblocking. Completion is acknowledged only
     /// after the authoritative snapshot reaches the foreground.
-    pub fn queue_zombie_thump_batch(&mut self,batch:LiveThumpBatch)->Result<(),String>{
-        if batch.is_empty(){return Ok(());}
-        let (reply,_rx)=mpsc::channel();
-        self.sender.send(Command::ZombieThump{batch,reply})
-            .map_err(|e|format!("zombie thump worker stopped: {e}"))
+    pub fn queue_zombie_thump_batch(&mut self, batch: LiveThumpBatch) -> Result<(), String> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let (reply, _rx) = mpsc::channel();
+        self.sender
+            .send(Command::ZombieThump { batch, reply })
+            .map_err(|e| format!("zombie thump worker stopped: {e}"))
     }
 
-    pub fn apply_zombie_thump_batch(&mut self,batch:LiveThumpBatch)->Result<(),String>{
-        if batch.is_empty(){return Ok(());}
-        let (reply,rx)=mpsc::channel();
-        self.sender.send(Command::ZombieThump{batch,reply})
-            .map_err(|e|format!("zombie thump worker stopped: {e}"))?;
-        loop{
-            match rx.try_recv(){
-                Ok(result)=>return result,
-                Err(TryRecvError::Disconnected)=>return Err("zombie thump worker disconnected".into()),
-                Err(TryRecvError::Empty)=>{}
+    pub fn apply_zombie_thump_batch(&mut self, batch: LiveThumpBatch) -> Result<(), String> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::ZombieThump { batch, reply })
+            .map_err(|e| format!("zombie thump worker stopped: {e}"))?;
+        loop {
+            match rx.try_recv() {
+                Ok(result) => return result,
+                Err(TryRecvError::Disconnected) => {
+                    return Err("zombie thump worker disconnected".into())
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
-                Ok(c)=>self.pending.push_back(c),
-                Err(mpsc::RecvTimeoutError::Timeout)=>{},
-                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            match self
+                .receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+            {
+                Ok(c) => self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return rx.recv().map_err(|e| e.to_string())?
+                }
             }
         }
     }
 
-    pub fn apply_metal_mutation(&mut self,mutation:crate::scene::metal_barricade::MetalBarricadeMutation)->Result<(),String>{
-        let (reply,rx)=mpsc::channel();
-        self.sender.send(Command::MetalMutation{mutation,reply}).map_err(|e|e.to_string())?;
-        loop{
-            match rx.try_recv(){
-                Ok(result)=>return result,
-                Err(TryRecvError::Disconnected)=>return Err("metal mutation worker disconnected".into()),
-                Err(TryRecvError::Empty)=>{}
+    pub fn apply_metal_mutation(
+        &mut self,
+        mutation: crate::scene::metal_barricade::MetalBarricadeMutation,
+    ) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::MetalMutation { mutation, reply })
+            .map_err(|e| e.to_string())?;
+        loop {
+            match rx.try_recv() {
+                Ok(result) => return result,
+                Err(TryRecvError::Disconnected) => {
+                    return Err("metal mutation worker disconnected".into())
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
-                Ok(c)=>self.pending.push_back(c),
-                Err(mpsc::RecvTimeoutError::Timeout)=>{},
-                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            match self
+                .receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+            {
+                Ok(c) => self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return rx.recv().map_err(|e| e.to_string())?
+                }
             }
         }
     }
 
-    pub fn apply_door_metal_mutation(&mut self,mutation:MetalBarricadeMutation<DoorMetalTarget>)->Result<(),String>{
-        let (reply,rx)=mpsc::channel();
-        self.sender.send(Command::DoorMetalMutation{mutation,reply}).map_err(|e|e.to_string())?;
-        loop{
-            match rx.try_recv(){
-                Ok(result)=>return result,
-                Err(TryRecvError::Disconnected)=>return Err("door metal worker disconnected".into()),
-                Err(TryRecvError::Empty)=>{}
+    pub fn apply_door_metal_mutation(
+        &mut self,
+        mutation: MetalBarricadeMutation<DoorMetalTarget>,
+    ) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::DoorMetalMutation { mutation, reply })
+            .map_err(|e| e.to_string())?;
+        loop {
+            match rx.try_recv() {
+                Ok(result) => return result,
+                Err(TryRecvError::Disconnected) => {
+                    return Err("door metal worker disconnected".into())
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
-                Ok(c)=>self.pending.push_back(c),
-                Err(mpsc::RecvTimeoutError::Timeout)=>{},
-                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            match self
+                .receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+            {
+                Ok(c) => self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return rx.recv().map_err(|e| e.to_string())?
+                }
             }
         }
     }
 
     /// Close-time barrier: export from the authoritative worker after earlier mutations.
     /// Drain its bounded publication channel while awaiting the reply.
-    pub fn export_native_interactions(&mut self, request:crate::scene::NativeInteractionExport)->Result<usize,String>{
-        let (reply,rx)=mpsc::channel();
-        self.sender.send(Command::ExportNative{request,reply}).map_err(|e|e.to_string())?;
+    pub fn export_native_interactions(
+        &mut self,
+        request: crate::scene::NativeInteractionExport,
+    ) -> Result<usize, String> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::ExportNative { request, reply })
+            .map_err(|e| e.to_string())?;
         loop {
-            match rx.try_recv(){
-                Ok(result)=>return result,
-                Err(TryRecvError::Disconnected)=>return Err("native export worker disconnected".into()),
-                Err(TryRecvError::Empty)=>{}
+            match rx.try_recv() {
+                Ok(result) => return result,
+                Err(TryRecvError::Disconnected) => {
+                    return Err("native export worker disconnected".into())
+                }
+                Err(TryRecvError::Empty) => {}
             }
-            match self.receiver.recv_timeout(std::time::Duration::from_millis(50)){
-                Ok(c)=>self.pending.push_back(c),
-                Err(mpsc::RecvTimeoutError::Timeout)=>{},
-                Err(mpsc::RecvTimeoutError::Disconnected)=>return rx.recv().map_err(|e|e.to_string())?,
+            match self
+                .receiver
+                .recv_timeout(std::time::Duration::from_millis(50))
+            {
+                Ok(c) => self.pending.push_back(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return rx.recv().map_err(|e| e.to_string())?
+                }
             }
         }
     }
@@ -311,114 +500,148 @@ impl AsyncWorldStreamer {
                 Err(TryRecvError::Disconnected) => {
                     if self.pending.is_empty() {
                         self.pending.push_back(Completion::Failed(
-                            "World Streamer disconnected".to_owned()));
+                            "World Streamer disconnected".to_owned(),
+                        ));
                     }
                     break;
                 }
             }
         }
-        if self.pending.is_empty() { return Vec::new(); }
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
         let width = (2 * self.last_requested.radius + 1) as usize;
         let budget = poll_budget(self.pending.len(), width);
         self.pending.drain(..budget).collect()
     }
-
 }
 
-fn publish(scene: &mut Scene, cache: &mut StreamSnapshotCache,
-           tx: &SyncSender<Completion>, report: StreamReport,
-           include_atlas: bool) -> bool {
+fn publish(
+    scene: &mut Scene,
+    cache: &mut StreamSnapshotCache,
+    tx: &SyncSender<Completion>,
+    report: StreamReport,
+    include_atlas: bool,
+) -> bool {
     let start = std::time::Instant::now();
-    let response = scene.stream_snapshot(cache, report, include_atlas)
+    let response = scene
+        .stream_snapshot(cache, report, include_atlas)
         .map(Completion::Prepared)
         .unwrap_or_else(|e| Completion::Failed(format!("stream snapshot: {e}")));
-    log::debug!("World Streamer snapshot prepared in {:.1}ms",
-        start.elapsed().as_secs_f64() * 1000.0);
+    log::debug!(
+        "World Streamer snapshot prepared in {:.1}ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     tx.send(response).is_ok()
 }
 
-fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
-                  command: Command, tx: &SyncSender<Completion>,
-                  target: &mut Option<(f32, f32)>,
-                  previous: &mut (f32, f32),
-                  priority: &mut Option<(i32, i32)>) -> bool {
+fn handle_command(
+    scene: &mut Scene,
+    cache: &mut StreamSnapshotCache,
+    command: Command,
+    tx: &SyncSender<Completion>,
+    target: &mut Option<(f32, f32)>,
+    previous: &mut (f32, f32),
+    priority: &mut Option<(i32, i32)>,
+) -> bool {
     match command {
-        Command::ZombieThump{batch,reply}=>{
-            let result=scene.apply_zombie_thump_batch_unrebuilt(&batch);
-            if result.is_ok(){
+        Command::ZombieThump { batch, reply } => {
+            let result = scene.apply_zombie_thump_batch_unrebuilt(&batch);
+            if result.is_ok() {
                 // Publish before acknowledging. Any prior prepared snapshots
                 // stay ahead of this mutation, preserving authoritative order.
-                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
-                    Ok(snapshot)=>snapshot,
-                    Err(e)=>{
-                        let message=format!("zombie thump snapshot failed after mutation: {e}");
-                        let _=tx.send(Completion::Failed(message.clone()));
-                        let _=reply.send(Err(message));
+                let snapshot = match scene.stream_snapshot(cache, StreamReport::default(), false) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        let message = format!("zombie thump snapshot failed after mutation: {e}");
+                        let _ = tx.send(Completion::Failed(message.clone()));
+                        let _ = reply.send(Err(message));
                         return false;
                     }
                 };
-                if tx.send(Completion::Prepared(snapshot)).is_err(){
-                    let _=reply.send(Err("zombie thump snapshot channel disconnected".into()));
+                if tx.send(Completion::Prepared(snapshot)).is_err() {
+                    let _ = reply.send(Err("zombie thump snapshot channel disconnected".into()));
                     return false;
                 }
             }
-            if tx.send(Completion::ThumpResult{result:result.clone()}).is_err(){
-                let _=reply.send(Err("zombie thump result channel disconnected".into()));
+            if tx
+                .send(Completion::ThumpResult {
+                    result: result.clone(),
+                })
+                .is_err()
+            {
+                let _ = reply.send(Err("zombie thump result channel disconnected".into()));
                 return false;
             }
-            let _=reply.send(result);
+            let _ = reply.send(result);
             true
         }
-        Command::DoorMetalMutation{mutation,reply}=>{
-            let result=scene.apply_metal_barricade_unrebuilt(mutation);
-            if result.is_ok(){
-                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
-                    Ok(s)=>s,
-                    Err(e)=>{
-                        let message=format!("door metal snapshot failed after mutation: {e}");
-                        let _=tx.send(Completion::Failed(message.clone()));
-                        let _=reply.send(Err(message));return false;
-                    }
-                };
-                if tx.send(Completion::Prepared(snapshot)).is_err(){return false;}
-                if tx.send(Completion::DoorMetalResult{mutation}).is_err(){return false;}
-            }
-            let _=reply.send(result);true
-        }
-        Command::MetalMutation{mutation,reply}=>{
-            let result=scene.apply_metal_barricade_unrebuilt(mutation);
+        Command::DoorMetalMutation { mutation, reply } => {
+            let result = scene.apply_metal_barricade_unrebuilt(mutation);
             if result.is_ok() {
-                // The render-side consumer must acknowledge the exact FIFO
-                // publication, not overwrite it with a speculative rebuild.
-                let snapshot=match scene.stream_snapshot(cache,StreamReport::default(),false){
-                    Ok(s)=>s,
-                    Err(e)=>{
-                        let message=format!("metal snapshot failed after mutation: {e}");
-                        let _=tx.send(Completion::Failed(message.clone()));
-                        let _=reply.send(Err(message));
+                let snapshot = match scene.stream_snapshot(cache, StreamReport::default(), false) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let message = format!("door metal snapshot failed after mutation: {e}");
+                        let _ = tx.send(Completion::Failed(message.clone()));
+                        let _ = reply.send(Err(message));
                         return false;
                     }
                 };
-                if tx.send(Completion::Prepared(snapshot)).is_err(){return false;}
+                if tx.send(Completion::Prepared(snapshot)).is_err() {
+                    return false;
+                }
+                if tx.send(Completion::DoorMetalResult { mutation }).is_err() {
+                    return false;
+                }
+            }
+            let _ = reply.send(result);
+            true
+        }
+        Command::MetalMutation { mutation, reply } => {
+            let result = scene.apply_metal_barricade_unrebuilt(mutation);
+            if result.is_ok() {
+                // The render-side consumer must acknowledge the exact FIFO
+                // publication, not overwrite it with a speculative rebuild.
+                let snapshot = match scene.stream_snapshot(cache, StreamReport::default(), false) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let message = format!("metal snapshot failed after mutation: {e}");
+                        let _ = tx.send(Completion::Failed(message.clone()));
+                        let _ = reply.send(Err(message));
+                        return false;
+                    }
+                };
+                if tx.send(Completion::Prepared(snapshot)).is_err() {
+                    return false;
+                }
                 if tx.send(Completion::WindowResult{target:mutation.target,
                     mutation:zomboid_engine::zombie::characters::player_window::WindowMutation::MetalWorkReady,
                     result:Ok(())}).is_err(){return false;}
             }
-            let _=reply.send(result);true
+            let _ = reply.send(result);
+            true
         }
-        Command::LockMutation{mutation,reply}=>{
-            let result=scene.apply_lock_mutation_unrebuilt(mutation);
-            if result.is_ok() && !publish(scene,cache,tx,StreamReport::default(),false){
+        Command::LockMutation { mutation, reply } => {
+            let result = scene.apply_lock_mutation_unrebuilt(mutation);
+            if result.is_ok() && !publish(scene, cache, tx, StreamReport::default(), false) {
                 // The authoritative scene was changed. A dead client cannot
                 // continue its inventory transaction or export this worker.
                 return false;
             }
-            let _=reply.send(result);true
+            let _ = reply.send(result);
+            true
         }
-        Command::ExportNative{request,reply}=>{let _=reply.send(scene.export_native_interactions(request));true}
+        Command::ExportNative { request, reply } => {
+            let _ = reply.send(scene.export_native_interactions(request));
+            true
+        }
         Command::Move { x, y } => {
-            if let Some((old_x, old_y)) = *target { *previous = (old_x, old_y); }
-            *target = Some((x, y)); true
+            if let Some((old_x, old_y)) = *target {
+                *previous = (old_x, old_y);
+            }
+            *target = Some((x, y));
+            true
         }
         Command::Priority { wx, wy } => {
             *priority = Some((wx, wy));
@@ -427,111 +650,205 @@ fn handle_command(scene: &mut Scene, cache: &mut StreamSnapshotCache,
         Command::Door { x, y, z } => {
             if scene.toggle_door_near_unrebuilt(x, y, z) {
                 publish(scene, cache, tx, StreamReport::default(), false)
-            } else { true }
+            } else {
+                true
+            }
         }
-        Command::CloseMetalDoor{target}=>{
-            let result=scene.close_door_for_metal_unrebuilt(target);
-            if matches!(result,Ok(true))&&!publish(scene,cache,tx,StreamReport::default(),false){return false;}
-            tx.send(Completion::DoorResult{target:target.door,result}).is_ok()
+        Command::CloseMetalDoor { target } => {
+            let result = scene.close_door_for_metal_unrebuilt(target);
+            if matches!(result, Ok(true))
+                && !publish(scene, cache, tx, StreamReport::default(), false)
+            {
+                return false;
+            }
+            tx.send(Completion::DoorResult {
+                target: target.door,
+                result,
+            })
+            .is_ok()
         }
         Command::DoorTarget { target } => {
-            let result=scene.toggle_door_target_unrebuilt(target);
-            if matches!(result,Ok(true)) && !publish(scene,cache,tx,StreamReport::default(),false){return false;}
-            tx.send(Completion::DoorResult{target,result}).is_ok()
-        }
-        Command::Window { target } => {
-            match scene.toggle_window_unrebuilt(target) {
-                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("window mutation: {e}"))).is_ok(),
+            let result = scene.toggle_door_target_unrebuilt(target);
+            if matches!(result, Ok(true))
+                && !publish(scene, cache, tx, StreamReport::default(), false)
+            {
+                return false;
             }
+            tx.send(Completion::DoorResult { target, result }).is_ok()
         }
-        Command::WindowMutation { target,mutation } => {
-            let result=scene.mutate_window_unrebuilt(target,mutation);
-            if result.is_ok() && !publish(scene,cache,tx,StreamReport::default(),false){return false;}
-            tx.send(Completion::WindowResult{target,mutation,result}).is_ok()
-        }
-        Command::BreakWindowLock { target } => {
-            match scene.break_window_lock_unrebuilt(target) {
-                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("window lock mutation: {e}"))).is_ok(),
+        Command::Window { target } => match scene.toggle_window_unrebuilt(target) {
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            Err(e) => tx
+                .send(Completion::Failed(format!("window mutation: {e}")))
+                .is_ok(),
+        },
+        Command::WindowMutation { target, mutation } => {
+            let result = scene.mutate_window_unrebuilt(target, mutation);
+            if result.is_ok() && !publish(scene, cache, tx, StreamReport::default(), false) {
+                return false;
             }
+            tx.send(Completion::WindowResult {
+                target,
+                mutation,
+                result,
+            })
+            .is_ok()
         }
+        Command::BreakWindowLock { target } => match scene.break_window_lock_unrebuilt(target) {
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            Err(e) => tx
+                .send(Completion::Failed(format!("window lock mutation: {e}")))
+                .is_ok(),
+        },
         Command::RemoveWindowGlass { target } => {
             match scene.remove_window_glass_unrebuilt(target) {
                 Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("window glass mutation: {e}"))).is_ok(),
+                Err(e) => tx
+                    .send(Completion::Failed(format!("window glass mutation: {e}")))
+                    .is_ok(),
             }
         }
-        Command::PickupFloorGlass { target } => {
-            match scene.pickup_floor_glass_unrebuilt(target) {
-                Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
-                Err(e) => tx.send(Completion::Failed(format!("floor glass pickup mutation: {e}"))).is_ok(),
-            }
-        }
+        Command::PickupFloorGlass { target } => match scene.pickup_floor_glass_unrebuilt(target) {
+            Ok(()) => publish(scene, cache, tx, StreamReport::default(), false),
+            Err(e) => tx
+                .send(Completion::Failed(format!(
+                    "floor glass pickup mutation: {e}"
+                )))
+                .is_ok(),
+        },
     }
 }
 
 fn run_worker(
-    root: PathBuf, save: Option<PathBuf>, player: (f32, f32),
-    radius: i32, persist_worldgen: bool,
-    requests: Receiver<Command>, completions: SyncSender<Completion>,
-    shared:Option<SharedDecodedPages>,
-    metadata:Option<SharedWorldMetadata>,
-    menu_grid:Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    root: PathBuf,
+    save: Option<PathBuf>,
+    player: (f32, f32),
+    radius: i32,
+    persist_worldgen: bool,
+    requests: Receiver<Command>,
+    completions: SyncSender<Completion>,
+    shared: Option<SharedDecodedPages>,
+    metadata: Option<SharedWorldMetadata>,
+    menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
 ) {
-    let menu = menu_grid.map(|meta_grid| MenuWorld { scripts: None, meta_grid });
+    let menu = menu_grid.map(|meta_grid| MenuWorld {
+        scripts: None,
+        meta_grid,
+    });
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();
-    let mut scene = match load_streaming_with_menu(&root, save.as_deref(), player.0, player.1,
-        radius, persist_worldgen,shared,metadata,menu) {
+    let mut scene = match load_streaming_with_menu(
+        &root,
+        save.as_deref(),
+        player.0,
+        player.1,
+        radius,
+        persist_worldgen,
+        shared,
+        metadata,
+        menu,
+    ) {
         Ok(scene) => scene,
         Err(e) => {
-            let _ = completions.send(Completion::Failed(format!("World Streamer initialization: {e}")));
+            let _ = completions.send(Completion::Failed(format!(
+                "World Streamer initialization: {e}"
+            )));
             return;
         }
     };
-    log::info!("World Streamer ready in {:.2}s", started.elapsed().as_secs_f32());
+    log::info!(
+        "World Streamer ready in {:.2}s",
+        started.elapsed().as_secs_f32()
+    );
     // The two independently constructed initial atlases need not have the same
     // shelf-packing ties. Publish the worker's atlas before accepting its UVs.
     let mut cache = StreamSnapshotCache::default();
-    if !publish(&mut scene, &mut cache, &completions, StreamReport {
-        atlas_changed: true, ..Default::default()
-    }, true) { return; }
+    if !publish(
+        &mut scene,
+        &mut cache,
+        &completions,
+        StreamReport {
+            atlas_changed: true,
+            ..Default::default()
+        },
+        true,
+    ) {
+        return;
+    }
 
     let mut target: Option<(f32, f32)> = None;
     let mut previous = player;
     let mut priority = None;
     loop {
         if target.is_none() {
-            let Ok(cmd) = requests.recv() else { return; };
-            if !handle_command(&mut scene, &mut cache, cmd, &completions,
-                &mut target, &mut previous, &mut priority) { return; }
+            let Ok(cmd) = requests.recv() else {
+                return;
+            };
+            if !handle_command(
+                &mut scene,
+                &mut cache,
+                cmd,
+                &completions,
+                &mut target,
+                &mut previous,
+                &mut priority,
+            ) {
+                return;
+            }
         }
         // Preserve door events and the latest movement request. Old destinations
         // are abandoned at batch boundaries rather than filling an unbounded job queue.
         while let Ok(cmd) = requests.try_recv() {
-            if !handle_command(&mut scene, &mut cache, cmd, &completions,
-                &mut target, &mut previous, &mut priority) { return; }
+            if !handle_command(
+                &mut scene,
+                &mut cache,
+                cmd,
+                &completions,
+                &mut target,
+                &mut previous,
+                &mut priority,
+            ) {
+                return;
+            }
         }
-        let Some((x, y)) = target else { continue; };
+        let Some((x, y)) = target else {
+            continue;
+        };
         let batch_start = std::time::Instant::now();
         // Like WorldStreamer.threadLoop, process one pending chunk per iteration.
         // Rendering integrates a variable number of completed chunks independently.
-        match scene.stream_around_budget_projected_priority(
-            x, y, previous.0, previous.1, 1, priority,
-        ) {
+        match scene
+            .stream_around_budget_projected_priority(x, y, previous.0, previous.1, 1, priority)
+        {
             Ok(Some(report)) => {
                 if priority.is_some_and(|(wx, wy)| scene.stream_chunk_resident(wx, wy)) {
                     priority = None;
                 }
-                log::debug!("World Streamer prepared {} chunks in {:.1}ms",
-                    report.loaded, batch_start.elapsed().as_secs_f64() * 1000.0);
-                if !publish(&mut scene, &mut cache, &completions, report, report.atlas_changed) { return; }
+                log::debug!(
+                    "World Streamer prepared {} chunks in {:.1}ms",
+                    report.loaded,
+                    batch_start.elapsed().as_secs_f64() * 1000.0
+                );
+                if !publish(
+                    &mut scene,
+                    &mut cache,
+                    &completions,
+                    report,
+                    report.atlas_changed,
+                ) {
+                    return;
+                }
             }
-            Ok(None) => { target = None; priority = None; },
+            Ok(None) => {
+                target = None;
+                priority = None;
+            }
             Err(e) => {
-                if completions.send(Completion::Failed(format!("World Streamer {x},{y}: {e}"))).is_err() {
+                if completions
+                    .send(Completion::Failed(format!("World Streamer {x},{y}: {e}")))
+                    .is_err()
+                {
                     return;
                 }
                 target = None;
@@ -539,7 +856,6 @@ fn run_worker(
         }
     }
 }
-
 
 #[cfg(test)]
 mod scheduling_tests {
@@ -560,14 +876,20 @@ mod scheduling_tests {
         let (sender, _requests) = mpsc::channel();
         let (tx, receiver) = mpsc::sync_channel(COMPLETION_BACKLOG);
         let mut streamer = AsyncWorldStreamer {
-            sender, receiver, last_requested: ChunkWindow::for_player(0.0,0.0,4).unwrap(),
-            last_position: (0.0,0.0), last_urgent: None, pending: VecDeque::new(),
+            sender,
+            receiver,
+            last_requested: ChunkWindow::for_player(0.0, 0.0, 4).unwrap(),
+            last_position: (0.0, 0.0),
+            last_urgent: None,
+            pending: VecDeque::new(),
         };
         for n in 0..COMPLETION_BACKLOG {
             tx.try_send(Completion::Failed(n.to_string())).ok().unwrap();
         }
-        assert!(matches!(tx.try_send(Completion::Failed("full".into())),
-            Err(mpsc::TrySendError::Full(_))));
+        assert!(matches!(
+            tx.try_send(Completion::Failed("full".into())),
+            Err(mpsc::TrySendError::Full(_))
+        ));
         let first = streamer.poll();
         assert_eq!(first.len(), poll_budget(COMPLETION_BACKLOG, 9));
         assert!(matches!(&first[0], Completion::Failed(s) if s == "0"));

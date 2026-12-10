@@ -213,7 +213,11 @@ pub struct CutawayWallObject<'a> {
 }
 
 impl<'a> CutawayWallObject<'a> {
-    pub fn from_sprite(sm: &'a IsoSpriteManager, alias: &'a TilePropertyAliasMap, sprite: SpriteRef) -> Self {
+    pub fn from_sprite(
+        sm: &'a IsoSpriteManager,
+        alias: &'a TilePropertyAliasMap,
+        sprite: SpriteRef,
+    ) -> Self {
         let props = &sm.sprite(sprite).properties;
         CutawayWallObject {
             garage_door: props.has_str(alias, pt::GARAGE_DOOR),
@@ -588,7 +592,8 @@ fn replace_all_prefix_underscore(name: &str) -> String {
 
 fn parse_sprite_id(name: &str) -> Result<i32, String> {
     let tail = replace_all_prefix_underscore(name);
-    java::parse_int(&tail).ok_or_else(|| format!("java.lang.NumberFormatException: For input string: \"{tail}\""))
+    java::parse_int(&tail)
+        .ok_or_else(|| format!("java.lang.NumberFormatException: For input string: \"{tail}\""))
 }
 
 /// zombie.iso.IsoGridSquare.DoCutawayShaderSprite. `tile_scale` is `Core.tileScale` (1 or 2); `wall_cutaways_loaded` is

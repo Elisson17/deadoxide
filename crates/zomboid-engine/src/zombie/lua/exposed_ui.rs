@@ -1390,7 +1390,9 @@ fn ported_element_method(name: &str) -> Option<Imp> {
         "getDirection" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let direction = with_model(cf, |m| m.dir)?;
-            let value = direction.map_or(Object::Nil, |name| s.field("zombie.iso.IsoDirections", name));
+            let value = direction.map_or(Object::Nil, |name| {
+                s.field("zombie.iso.IsoDirections", name)
+            });
             ret(cf, value)
         },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
@@ -1971,7 +1973,12 @@ fn text_box2_render(
                     f64::from(size),
                     f64::from(size),
                 ],
-                [1.0, 1.0, 1.0, f64::from(alpha * fraction + 0.35 * (1.0 - fraction))],
+                [
+                    1.0,
+                    1.0,
+                    1.0,
+                    f64::from(alpha * fraction + 0.35 * (1.0 - fraction)),
+                ],
             )?;
         }
     }

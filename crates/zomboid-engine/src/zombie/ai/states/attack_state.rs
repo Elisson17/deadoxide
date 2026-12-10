@@ -13,12 +13,12 @@ use crate::zombie::iso::iso_grid_square::{line_clear, TestResults};
 use crate::zombie::iso::vector2::Vector2;
 
 /// Actual animation contact, before the original target-side admission and injury draws.
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug)]
 pub struct ZombieAttackContact {
-    pub position:[f32;3],
-    pub crawling:bool,
-    pub inactive:bool,
-    pub reaction:String,
+    pub position: [f32; 3],
+    pub crawling: bool,
+    pub inactive: bool,
+    pub reaction: String,
 }
 
 /// What the bite of an animation event needs of the world, beside the zombie and `Rand`.
@@ -34,24 +34,38 @@ const NO_BODY: &str = "AttackState: the player stand-in has no body";
 
 /// zombie.ai.states.AttackState.execute: a sprinter slows its target on start/success.
 pub fn apply_sprinter_attack_slow(factor: &mut f32, timer: &mut f32, multiplier: f32) {
-    if *factor <= 0.0 { *timer = 30.0; }
+    if *factor <= 0.0 {
+        *timer = 30.0;
+    }
     *timer += multiplier;
-    if *timer > 60.0 { *timer = 60.0; }
+    if *timer > 60.0 {
+        *timer = 60.0;
+    }
     *factor += 0.03f32;
-    if *factor >= 0.5 { *factor = 0.5; }
+    if *factor >= 0.5 {
+        *factor = 0.5;
+    }
 }
 
 impl IsoZombie {
-    pub fn enable_live_player_attack_contacts(&mut self) { self.sp.live_player_attack_contacts=true; }
-    pub fn take_player_attack_contacts(&mut self)->Vec<ZombieAttackContact> { std::mem::take(&mut self.sp.player_attack_contacts) }
-    pub fn take_player_defense_contacts(&mut self)->Vec<ZombieAttackContact> { std::mem::take(&mut self.sp.player_defense_contacts) }
-    pub fn take_live_attack_slow_updates(&mut self)->u32 { std::mem::take(&mut self.sp.live_attack_slow_updates) }
+    pub fn enable_live_player_attack_contacts(&mut self) {
+        self.sp.live_player_attack_contacts = true;
+    }
+    pub fn take_player_attack_contacts(&mut self) -> Vec<ZombieAttackContact> {
+        std::mem::take(&mut self.sp.player_attack_contacts)
+    }
+    pub fn take_player_defense_contacts(&mut self) -> Vec<ZombieAttackContact> {
+        std::mem::take(&mut self.sp.player_defense_contacts)
+    }
+    pub fn take_live_attack_slow_updates(&mut self) -> u32 {
+        std::mem::take(&mut self.sp.live_attack_slow_updates)
+    }
     /// zombie.ai.states.AttackState.enter: `AttackOutcome` "start", `AttackDidDamage` and `ZombieBiteDone` cleared, the
     /// target's defence not yet tested.
     pub(crate) fn attack_enter(&mut self) -> Result<(), String> {
         self.sp.attack_defence_tested = false;
         self.sp.attack_outcome = "start".to_string();
-        self.sp.skip_test_defence=false;
+        self.sp.skip_test_defence = false;
         self.sp_clear_variable("AttackDidDamage")?;
         self.sp_clear_variable("ZombieBiteDone")
     }
@@ -94,15 +108,21 @@ impl IsoZombie {
         {
             self.sp.attack_defence_tested = true;
             if self.sp.live_player_attack_contacts {
-                self.sp.skip_test_defence=true;
-                let m=&self.character.moving;
-                self.sp.player_defense_contacts.push(ZombieAttackContact{position:[m.x,m.y,m.z],crawling:self.crawling,inactive:self.inactive,reaction:phr});
+                self.sp.skip_test_defence = true;
+                let m = &self.character.moving;
+                self.sp.player_defense_contacts.push(ZombieAttackContact {
+                    position: [m.x, m.y, m.z],
+                    crawling: self.crawling,
+                    inactive: self.inactive,
+                    reaction: phr,
+                });
             } else {
                 let p = &rd.world.player;
                 let (px, py, pz) = (p.x, p.y, p.z);
                 let (zx, zy) = (self.character.moving.x, self.character.moving.y);
                 let crawling = self.crawling;
-                let surrounding = self.surrounding_attacking(&rd.world.attackers, px, py, pz, false);
+                let surrounding =
+                    self.surrounding_attacking(&rd.world.attackers, px, py, pz, false);
                 let strength = world.lore.strength;
                 let combat = world.player_combat.as_deref_mut().ok_or(NO_BODY)?;
                 let side = combat.test_dot_side(px, py, zx, zy);
@@ -125,7 +145,11 @@ impl IsoZombie {
                 self.sp.live_attack_slow_updates += 1;
             } else {
                 let combat = world.player_combat.as_deref_mut().ok_or(NO_BODY)?;
-                apply_sprinter_attack_slow(&mut combat.slow_factor, &mut combat.slow_timer, multiplier);
+                apply_sprinter_attack_slow(
+                    &mut combat.slow_factor,
+                    &mut combat.slow_timer,
+                    multiplier,
+                );
             }
         }
         // target.setTimeSinceZombieAttack(0), setLastTargettedBy(this): the stand-in's fields, not read
@@ -191,8 +215,13 @@ impl IsoZombie {
                 .sp_variable_string(Some(ctx), "PlayerHitReaction", rd)
                 .unwrap_or_default();
             if self.sp.live_player_attack_contacts {
-                let m=&self.character.moving;
-                self.sp.player_attack_contacts.push(ZombieAttackContact{position:[m.x,m.y,m.z],crawling:self.crawling,inactive:self.inactive,reaction});
+                let m = &self.character.moving;
+                self.sp.player_attack_contacts.push(ZombieAttackContact {
+                    position: [m.x, m.y, m.z],
+                    crawling: self.crawling,
+                    inactive: self.inactive,
+                    reaction,
+                });
             } else {
                 let bite =
                     bite.ok_or("AttackState.animEvent: AttackCollisionCheck outside an update")?;

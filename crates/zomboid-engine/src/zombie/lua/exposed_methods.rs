@@ -46,7 +46,8 @@ pub type MenuClothingAssets = (
 pub struct State {
     /// The installed clothing registry and decals used by main-menu `instanceItem` choices.
     pub menu_clothing_assets: RefCell<Option<MenuClothingAssets>>,
-    pub menu_outfit_rng: RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
+    pub menu_outfit_rng:
+        RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
     /// Which game is being played (Core.gameMode and the like).
     pub game: RefCell<super::exposed_savefile::CoreGame>,
     pub(super) character_spawn: RefCell<super::character_spawn::CharacterSpawn>,

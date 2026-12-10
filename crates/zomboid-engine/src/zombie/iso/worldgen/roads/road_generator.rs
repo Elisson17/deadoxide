@@ -75,13 +75,7 @@ impl RoadGenerator {
         params: &WorldGenParams,
     ) -> Result<Self, String> {
         let road_delaunay_points = Self::gen_road_delaunay_points(
-            offset,
-            &config,
-            meta_min_x,
-            meta_max_x,
-            meta_min_y,
-            meta_max_y,
-            params,
+            offset, &config, meta_min_x, meta_max_x, meta_min_y, meta_max_y, params,
         );
         // the same point objects as the field (the Rc handles are cloned, the Vector2Ds shared)
         let road_delaunay_edges = Self::gen_road_delaunay_edges(road_delaunay_points.clone())?;
@@ -133,8 +127,12 @@ impl RoadGenerator {
                 let mut rand = params.get_random_with_offset(x, y, offset);
                 if f64::from(rand.next_float()) < config.probability {
                     // x * 256 + (int)(256.0F * rand.nextFloat()), then the y draw
-                    let px = x.wrapping_mul(256).wrapping_add((256.0f32 * rand.next_float()) as i32);
-                    let py = y.wrapping_mul(256).wrapping_add((256.0f32 * rand.next_float()) as i32);
+                    let px = x
+                        .wrapping_mul(256)
+                        .wrapping_add((256.0f32 * rand.next_float()) as i32);
+                    let py = y
+                        .wrapping_mul(256)
+                        .wrapping_add((256.0f32 * rand.next_float()) as i32);
                     nexus.push(Rc::new(Vector2D {
                         x: f64::from(px),
                         y: f64::from(py),
@@ -143,10 +141,7 @@ impl RoadGenerator {
             }
         }
 
-        nexus.push(Rc::new(Vector2D {
-            x: -1.0,
-            y: 9895.0,
-        }));
+        nexus.push(Rc::new(Vector2D { x: -1.0, y: 9895.0 }));
         nexus.push(Rc::new(Vector2D {
             x: 12598.0,
             y: 901.0,
@@ -159,9 +154,9 @@ impl RoadGenerator {
     /// `RuntimeException("Not enough points in triangulation")`, which is the port's `Err`.
     fn gen_road_delaunay_edges(road_nexus: Vec<Rc<Vector2D>>) -> Result<Vec<Edge2D>, String> {
         let mut triangulator = DelaunayTriangulator::new(road_nexus);
-        triangulator
-            .triangulate()
-            .map_err(|_| "java.lang.RuntimeException: Not enough points in triangulation".to_string())?;
+        triangulator.triangulate().map_err(|_| {
+            "java.lang.RuntimeException: Not enough points in triangulation".to_string()
+        })?;
         Ok(triangulator.get_edges())
     }
 

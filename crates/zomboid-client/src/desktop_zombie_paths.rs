@@ -207,7 +207,7 @@ fn run_worker(shared: Shared, bounds: (i32, i32, i32, i32)) {
 
 pub struct ResidentZombiePaths {
     tasks: Arc<Tasks>,
-    candidates: HashMap<(i32,i32),u64>,
+    candidates: HashMap<(i32, i32), u64>,
     revision: u64,
     next_id: u64,
     routes: HashMap<u64, usize>,
@@ -267,9 +267,11 @@ impl ResidentZombiePaths {
         let mut changes = Vec::new();
         for chunk in &st.chunks {
             let key = (chunk.wx, chunk.wy);
-            let candidate=scene.fbo_chunk_revision(chunk.wx,chunk.wy);
-            if self.candidates.get(&key)==Some(&candidate)&&self.tasks.contains_key(&key){continue;}
-            self.candidates.insert(key,candidate);
+            let candidate = scene.fbo_chunk_revision(chunk.wx, chunk.wy);
+            if self.candidates.get(&key) == Some(&candidate) && self.tasks.contains_key(&key) {
+                continue;
+            }
+            self.candidates.insert(key, candidate);
             if !self
                 .tasks
                 .get(&key)
@@ -288,7 +290,7 @@ impl ResidentZombiePaths {
             let keys: HashSet<_> = st.chunks.iter().map(|c| (c.wx, c.wy)).collect();
             let tasks = Arc::make_mut(&mut self.tasks);
             tasks.retain(|key, _| keys.contains(key));
-            self.candidates.retain(|key,_|keys.contains(key));
+            self.candidates.retain(|key, _| keys.contains(key));
             tasks.extend(changes);
         }
         let (lock, wake) = &*self.shared;

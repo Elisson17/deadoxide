@@ -3,7 +3,7 @@
 use super::*;
 use crate::se::krka::kahlua::vm::{
     kahlua_util::get_class_metatables,
-    object::{JavaClass, JavaFunction, R, classes},
+    object::{classes, JavaClass, JavaFunction, R},
 };
 use std::cmp::Ordering;
 

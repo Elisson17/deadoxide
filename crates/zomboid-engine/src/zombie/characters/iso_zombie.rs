@@ -5,10 +5,10 @@
 //! 5,976-line class (states, targeting, hearing, attacks, outfits ...) is not ported yet.
 use std::rc::Rc;
 
-#[path = "iso_zombie_spot.rs"]
-pub mod iso_zombie_spot;
 #[path = "iso_zombie_sound.rs"]
 pub mod iso_zombie_sound;
+#[path = "iso_zombie_spot.rs"]
+pub mod iso_zombie_spot;
 
 use super::action::action_context::ActionContext;
 use super::action::action_group::ActionGroup;
@@ -411,13 +411,13 @@ pub struct SpState {
     pub stagger_time_mod: f32,
     pub hit_dir: Vector2,
     pub hit_reaction: String,
-    pub hit_reaction_timer:f32,
-    pub hit_reaction_turn_to_player:bool,
-    pub collide_while_hit:bool,
-    pub hit_from_behind:bool,
-    pub sit_against_wall:bool,
-    pub shootable:bool,
-    pub floor_hit_head:i32,
+    pub hit_reaction_timer: f32,
+    pub hit_reaction_turn_to_player: bool,
+    pub collide_while_hit: bool,
+    pub hit_from_behind: bool,
+    pub sit_against_wall: bool,
+    pub shootable: bool,
+    pub floor_hit_head: i32,
     pub stagger_back: bool,
     /// the world sound a hit makes (`wielder.addWorldSoundUnlessInvisible(5, 1, false)`) exists: a zombie answers it in `RespondToSound` once `timeSinceSeenFlesh > 240` (not ported)
     pub world_sound_made: bool,
@@ -445,7 +445,7 @@ pub struct SpState {
     /// ZombieTurnAlerted.TARGET_ANGLE, populated by setTurnAlertedValues.
     pub turn_alerted_target_angle: f32,
     /// IsoZombie.lastHeardSound (null before the first admitted response).
-    pub last_heard_sound: Option<[i32;3]>,
+    pub last_heard_sound: Option<[i32; 3]>,
     pub lunge_timer: f32,
     pub target_seen_time: f32,
     /// `StateMachine.previousState`
@@ -465,8 +465,9 @@ pub struct SpState {
     pub live_attack_slow_updates: u32,
     /// Actual local player's forward vector for the live stepped-on test.
     /// None preserves the headless scenario's original stand-in.
-    pub live_player_forward: Option<[f32;2]>,
-    pub live_outfit: Option<crate::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie>,
+    pub live_player_forward: Option<[f32; 2]>,
+    pub live_outfit:
+        Option<crate::zombie::core::skinnedmodel::population::zombie_outfits::DressedZombie>,
     pub player_attack_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub player_defense_contacts: Vec<crate::zombie::ai::states::attack_state::ZombieAttackContact>,
     pub skip_test_defence: bool,
@@ -535,13 +536,13 @@ impl Default for SpState {
             stagger_time_mod: 0.0,
             hit_dir: Vector2::default(),
             hit_reaction: String::new(),
-            hit_reaction_timer:0.0,
-            hit_reaction_turn_to_player:false,
-            collide_while_hit:true,
-            hit_from_behind:false,
-            sit_against_wall:false,
-            shootable:true,
-            floor_hit_head:0,
+            hit_reaction_timer: 0.0,
+            hit_reaction_turn_to_player: false,
+            collide_while_hit: true,
+            hit_from_behind: false,
+            sit_against_wall: false,
+            shootable: true,
+            floor_hit_head: 0,
             stagger_back: false,
             world_sound_made: false,
             become_crawler: false,
@@ -560,8 +561,8 @@ impl Default for SpState {
             get_up_prev_state: None,
             can_see_target: false,
             alerted: false,
-            turn_alerted_target_angle:0.0,
-            last_heard_sound:None,
+            turn_alerted_target_angle: 0.0,
+            last_heard_sound: None,
             lunge_timer: 0.0,
             target_seen_time: 0.0,
             previous_state: None,
@@ -946,7 +947,11 @@ impl IsoZombie {
 
     /// zombie.characters.IsoGameCharacter.updateAnimationTimeDelta: visible
     /// zombies do not take the invisible-animation FrameDelay path.
-    pub(crate) fn preupdate_with_alpha(&mut self, world: &ZombieWorld, max_alpha: f32) -> Result<(), String> {
+    pub(crate) fn preupdate_with_alpha(
+        &mut self,
+        world: &ZombieWorld,
+        max_alpha: f32,
+    ) -> Result<(), String> {
         let anim = self
             .anim
             .as_mut()

@@ -521,13 +521,19 @@ fn worn_owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
     }
 }
 
-type MenuWornItems = Rc<RefCell<Vec<(
-    crate::zombie::scripting::objects::resource_location::ResourceLocation,
-    Rc<super::exposed_boot::MenuClothingItemObject>,
-)>>>;
+type MenuWornItems = Rc<
+    RefCell<
+        Vec<(
+            crate::zombie::scripting::objects::resource_location::ResourceLocation,
+            Rc<super::exposed_boot::MenuClothingItemObject>,
+        )>,
+    >,
+>;
 
 fn menu_worn_items(cf: &FrameRef) -> Option<MenuWornItems> {
-    let Object::Userdata(value) = cf.get(0) else { return None };
+    let Object::Userdata(value) = cf.get(0) else {
+        return None;
+    };
     match value.as_any().downcast_ref::<WornItemsObject>()? {
         WornItemsObject::Descriptor(items) => Some(Rc::clone(items)),
         WornItemsObject::Player(_) => None,
@@ -559,7 +565,9 @@ fn worn_items_method(name: &str) -> Option<Imp> {
             want_args(n, true, 1)?;
             let i = int_arg(cf, 1)?;
             if menu_worn_items(cf).is_some() {
-                return Err(Throwable::runtime("not ported: WornItems.get on a menu descriptor").into());
+                return Err(
+                    Throwable::runtime("not ported: WornItems.get on a menu descriptor").into(),
+                );
             }
             let p = worn_owner(cf)?;
             let len = p.player.borrow().worn_items.len();
@@ -591,7 +599,10 @@ fn worn_items_method(name: &str) -> Option<Imp> {
             if menu_worn_items(cf).is_some_and(|items| items.borrow().is_empty()) {
                 return Ok(0);
             }
-            Err(Throwable::runtime("not ported: Lua WornItems.getItemVisuals on a populated list").into())
+            Err(
+                Throwable::runtime("not ported: Lua WornItems.getItemVisuals on a populated list")
+                    .into(),
+            )
         },
         _ => return None,
     })

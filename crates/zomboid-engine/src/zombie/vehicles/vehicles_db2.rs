@@ -163,7 +163,13 @@ impl SqlStore {
     }
 
     /// Load all valid serialized vehicle rows within chunk rectangle `[wx0..=wx1, wy0..=wy1]`.
-    pub fn load_rect(&self, wx0: i32, wy0: i32, wx1: i32, wy1: i32) -> Result<Vec<VehicleBuffer>, String> {
+    pub fn load_rect(
+        &self,
+        wx0: i32,
+        wy0: i32,
+        wx1: i32,
+        wy1: i32,
+    ) -> Result<Vec<VehicleBuffer>, String> {
         let mut st = self
             .conn
             .prepare(

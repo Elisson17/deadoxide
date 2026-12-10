@@ -46,7 +46,10 @@ impl Veins {
         // The containsKey/get split of the original (Veins.java:21-22) is kept literally: the early
         // return's borrow must not span the miss path's put, so the guard runs before the lookup.
         if self.cache.contains_key(key) {
-            return self.cache.get(key).expect("containsKey just matched the key");
+            return self
+                .cache
+                .get(key)
+                .expect("containsKey just matched the key");
         }
         let mut rnd = params.get_random(cell_x, cell_y);
         let mut ret: Vec<OreVein> = Vec::new();

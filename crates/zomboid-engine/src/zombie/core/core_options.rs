@@ -974,7 +974,8 @@ impl CoreOptions {
             st.perf_skybox = self.int_of("perfSkyboxNew");
             st.perf_puddles = self.int_of("perfPuddlesNew");
             st.perf_reflections = self.bool_of("perfReflectionsNew");
-            #[allow(clippy::needless_range_loop)] // Core.loadOptions: `for (int i = 0; i < 4; i++)`, literal
+            #[allow(clippy::needless_range_loop)]
+            // Core.loadOptions: `for (int i = 0; i < 4; i++)`, literal
             for player_index in 0..4 {
                 st.offscreen_auto_zoom[player_index] = self.get_auto_zoom(player_index);
             }

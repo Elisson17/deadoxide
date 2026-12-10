@@ -9,7 +9,10 @@ use zomboid_engine::zombie::lua::client_boot::{MenuSession, MenuState};
 use zomboid_engine::zombie::lua::world_init_host::WorldStart;
 
 /// Drives the installed menus to a new Rosewood game; returns the hand-off and what the menu's load made.
-pub fn run_menu(root: &Path, cache: &str) -> anyhow::Result<(WorldStart, Option<crate::menu::LoadedWorld>)> {
+pub fn run_menu(
+    root: &Path,
+    cache: &str,
+) -> anyhow::Result<(WorldStart, Option<crate::menu::LoadedWorld>)> {
     std::fs::create_dir_all(cache)?;
     let mut session = MenuSession::boot(root, cache, 0, false).map_err(|e| anyhow::anyhow!(e))?;
     session.enable_avatar_previews();
@@ -20,15 +23,24 @@ pub fn run_menu(root: &Path, cache: &str) -> anyhow::Result<(WorldStart, Option<
         session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
     }
     let lua = |session: &mut MenuSession, what: &str, code: &str| {
-        session.run_lua(code).map_err(|e| anyhow::anyhow!("{what}: {e:?}"))
+        session
+            .run_lua(code)
+            .map_err(|e| anyhow::anyhow!("{what}: {e:?}"))
     };
-    lua(&mut session, "spawn screen", "local solo = MainScreen.instance.soloScreen
+    lua(
+        &mut session,
+        "spawn screen",
+        "local solo = MainScreen.instance.soloScreen
          solo:setVisible(true)
          solo:onItemClick(solo.panels[1], 0, 0)
          solo:clickPlay()
-         assert(MapSpawnSelect.instance:isReallyVisible(), 'spawn screen should be visible')")?;
+         assert(MapSpawnSelect.instance:isReallyVisible(), 'spawn screen should be visible')",
+    )?;
     session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
-    lua(&mut session, "Rosewood", "local screen = MapSpawnSelect.instance
+    lua(
+        &mut session,
+        "Rosewood",
+        "local screen = MapSpawnSelect.instance
          screen.textEntry:setText('NewGameTrace')
          for i, row in ipairs(screen.listbox.items) do
              if row.item.region and row.item.region.name == 'Rosewood, KY' then
@@ -37,7 +49,8 @@ pub fn run_menu(root: &Path, cache: &str) -> anyhow::Result<(WorldStart, Option<
                  return
              end
          end
-         error('Rosewood missing from the installed spawn list')")?;
+         error('Rosewood missing from the installed spawn list')",
+    )?;
     lua(&mut session, "character", "local main = MainScreen.instance
          main.desc:setCharacterProfession(CharacterProfession.UNEMPLOYED)
          local profession = main.charCreationProfession
@@ -49,24 +62,50 @@ pub fn run_menu(root: &Path, cache: &str) -> anyhow::Result<(WorldStart, Option<
          screen.forenameEntry:setText('Kate')
          screen.surnameEntry:setText('Trace')")?;
     session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
-    lua(&mut session, "Play", "local screen = MainScreen.instance.charCreationMain
-         screen:onOptionMouseDown(screen.playButton, 0, 0)")?;
+    lua(
+        &mut session,
+        "Play",
+        "local screen = MainScreen.instance.charCreationMain
+         screen:onOptionMouseDown(screen.playButton, 0, 0)",
+    )?;
     for _ in 0..4 {
         session.frame(false).map_err(|e| anyhow::anyhow!(e))?;
     }
-    anyhow::ensure!(!session.loading.game.unexpected_error, "loading failed: {:?}", session.boot_errors);
+    anyhow::ensure!(
+        !session.loading.game.unexpected_error,
+        "loading failed: {:?}",
+        session.boot_errors
+    );
     for _ in 0..2100 {
         session.frame(false).map_err(|e| anyhow::anyhow!(e))?;
         if session.loading.game.showed_click_to_skip {
             break;
         }
     }
-    anyhow::ensure!(session.loading.game.showed_click_to_skip, "the loading screen never offered a click");
-    session.mouse(0, 0, [true, false, false, false, false, false, false, false], 30_000);
+    anyhow::ensure!(
+        session.loading.game.showed_click_to_skip,
+        "the loading screen never offered a click"
+    );
+    session.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        30_000,
+    );
     session.frame(false).map_err(|e| anyhow::anyhow!(e))?;
-    anyhow::ensure!(session.states.current == Some(MenuState::Ingame), "not in game: {:?}", session.states.current);
-    let start = session.world_start.clone().ok_or_else(|| anyhow::anyhow!("no world hand-off"))?;
-    let c = start.character.as_ref().ok_or_else(|| anyhow::anyhow!("no selected character"))?;
+    anyhow::ensure!(
+        session.states.current == Some(MenuState::Ingame),
+        "not in game: {:?}",
+        session.states.current
+    );
+    let start = session
+        .world_start
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("no world hand-off"))?;
+    let c = start
+        .character
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no selected character"))?;
     println!(
         "NEW GAME save={} square={} {} {} name={} {} female={} profession={} traits={:?} skin={} hair={:?} clothing={}",
         start.save_dir.display(), start.x, start.y, start.z, c.descriptor.forename, c.descriptor.surname,

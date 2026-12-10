@@ -81,14 +81,11 @@ impl MenuSession {
     }
 
     fn key_raw(&self, key: i32) -> bool {
-        usize::try_from(key)
-            .is_ok_and(|k| self.lm.statics.state.keyboard.borrow().is_key_down(k))
+        usize::try_from(key).is_ok_and(|k| self.lm.statics.state.keyboard.borrow().is_key_down(k))
     }
 
     fn black_screen(&self) {
-        self.with_sr(|sr| {
-            sr.renderi(None, 0, 0, CORE_WIDTH, CORE_HEIGHT, 0.0, 0.0, 0.0, 1.0)
-        });
+        self.with_sr(|sr| sr.renderi(None, 0, 0, CORE_WIDTH, CORE_HEIGHT, 0.0, 0.0, 0.0, 1.0));
     }
 }
 
@@ -293,9 +290,12 @@ impl GameLoadingHost for MenuSession {
     }
     fn measure_string_x(&self, font: &str, text: &str) -> i32 {
         let text: Vec<u16> = text.encode_utf16().collect();
-        self.with_text(|t| t.measure_string_x(UIFont::from_string(font), Some(&text)).ok())
-            .flatten()
-            .unwrap_or(0)
+        self.with_text(|t| {
+            t.measure_string_x(UIFont::from_string(font), Some(&text))
+                .ok()
+        })
+        .flatten()
+        .unwrap_or(0)
     }
 
     // log
@@ -535,9 +535,7 @@ impl GameLoadingHost for MenuSession {
         self.black_screen();
     }
     fn render_rect(&mut self, [x, y, w, h]: [f32; 4], [r, g, b, a]: [f32; 4]) {
-        self.with_sr(|sr| {
-            sr.renderi(None, x as i32, y as i32, w as i32, h as i32, r, g, b, a)
-        });
+        self.with_sr(|sr| sr.renderi(None, x as i32, y as i32, w as i32, h as i32, r, g, b, a));
     }
     fn shared_texture(&mut self, path: &str) -> Option<(i32, i32)> {
         let c = self.lm.statics.state.client.borrow().clone()?;
@@ -554,7 +552,10 @@ impl GameLoadingHost for MenuSession {
         let Some(c) = self.lm.statics.state.client.borrow().clone() else {
             return;
         };
-        let t = c.textures.borrow_mut().get_shared_texture(&c.fs, Some(path));
+        let t = c
+            .textures
+            .borrow_mut()
+            .get_shared_texture(&c.fs, Some(path));
         self.with_sr(|sr| sr.renderi(t.as_ref(), x, y, w, h, 1.0, 1.0, 1.0, alpha));
     }
     fn animated_texture(&mut self, _path: &str) -> Option<(i32, i32)> {

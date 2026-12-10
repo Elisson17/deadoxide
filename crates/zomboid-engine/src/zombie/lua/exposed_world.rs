@@ -220,7 +220,9 @@ fn map_objects_add(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, on_load: bool) ->
 
 /// zombie.iso.IsoDirections.RotLeft/RotRight: return the canonical enum for the rotated direction.
 fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> Ret {
-    let times = if n == 1 { 1 } else {
+    let times = if n == 1 {
+        1
+    } else {
         want_args(n, true, 1)?;
         int_arg(cf, 1)?
     };
@@ -231,7 +233,11 @@ fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> R
             crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
         })
         .ok_or_else(npe)?;
-    let direction = if left { direction.rot_left_times(times) } else { direction.rot_right_times(times) };
+    let direction = if left {
+        direction.rot_left_times(times)
+    } else {
+        direction.rot_right_times(times)
+    };
     ret(cf, s.field(class, direction.name()))
 }
 

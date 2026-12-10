@@ -279,7 +279,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.characters.SurvivorDesc.getCharacterProfession: a new descriptor is unemployed.
         return Some(|s, _, cf, n| {
             want_args(n, true, 0)?;
-            let value = super::exposed_methods::this::<super::exposed_boot::SurvivorDescObject>(cf)?;
+            let value =
+                super::exposed_methods::this::<super::exposed_boot::SurvivorDescObject>(cf)?;
             let desc = value
                 .as_any()
                 .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
@@ -288,8 +289,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let profession = if desc.profession.is_empty() {
                 s.field(PROFESSION, "UNEMPLOYED")
             } else {
-                ResourceLocation::of(&desc.profession).ok()
-                    .map_or(Object::Nil, |location| registry_constant(s, PROFESSION, &location))
+                ResourceLocation::of(&desc.profession)
+                    .ok()
+                    .map_or(Object::Nil, |location| {
+                        registry_constant(s, PROFESSION, &location)
+                    })
             };
             ret(cf, profession)
         });

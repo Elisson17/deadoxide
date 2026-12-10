@@ -196,7 +196,14 @@ pub trait BaseSoundBank {
     /// zombie.audio.BaseSoundBank.addVoice
     fn add_voice(&mut self, alias: &str, sound: &str, priority: f32);
     /// zombie.audio.BaseSoundBank.addFootstep
-    fn add_footstep(&mut self, alias: &str, grass: &str, wood: &str, concrete: &str, upstairs: &str);
+    fn add_footstep(
+        &mut self,
+        alias: &str,
+        grass: &str,
+        wood: &str,
+        concrete: &str,
+        upstairs: &str,
+    );
 }
 
 /// zombie.audio.DummySoundBank
@@ -207,7 +214,15 @@ impl BaseSoundBank for DummySoundBank {
     /// zombie.audio.DummySoundBank.addVoice
     fn add_voice(&mut self, _alias: &str, _sound: &str, _priority: f32) {}
     /// zombie.audio.DummySoundBank.addFootstep
-    fn add_footstep(&mut self, _alias: &str, _grass: &str, _wood: &str, _concrete: &str, _upstairs: &str) {}
+    fn add_footstep(
+        &mut self,
+        _alias: &str,
+        _grass: &str,
+        _wood: &str,
+        _concrete: &str,
+        _upstairs: &str,
+    ) {
+    }
 }
 
 /// zombie.audio.BaseSoundEmitter
@@ -307,7 +322,13 @@ pub struct MusicIntensityEvents {
 
 impl MusicIntensityEvents {
     /// zombie.audio.MusicIntensityEvents.addEvent
-    pub fn add_event(&mut self, id: impl Into<String>, intensity: f32, duration_ms: i64, multiple: bool) {
+    pub fn add_event(
+        &mut self,
+        id: impl Into<String>,
+        intensity: f32,
+        duration_ms: i64,
+        multiple: bool,
+    ) {
         let id = id.into();
         if !multiple {
             if let Some(existing) = self.events.iter_mut().find(|e| e.id == id) {
@@ -317,7 +338,8 @@ impl MusicIntensityEvents {
                 return;
             }
         }
-        self.events.push(MusicIntensityEvent::new(id, intensity, duration_ms));
+        self.events
+            .push(MusicIntensityEvent::new(id, intensity, duration_ms));
     }
 
     /// zombie.audio.MusicIntensityEvents.getIntensity
@@ -331,7 +353,8 @@ impl MusicIntensityEvents {
         for e in &mut self.events {
             e.elapsed_time_ms += dt_ms;
         }
-        self.events.retain(|e| e.duration_ms <= 0 || e.elapsed_time_ms < e.duration_ms);
+        self.events
+            .retain(|e| e.duration_ms <= 0 || e.elapsed_time_ms < e.duration_ms);
     }
 
     /// zombie.audio.MusicIntensityEvents.clear
@@ -350,7 +373,10 @@ pub struct MusicThreatStatus {
 impl MusicThreatStatus {
     /// zombie.audio.MusicThreatStatus.MusicThreatStatus
     pub fn new(id: impl Into<String>, intensity: f32) -> Self {
-        Self { id: id.into(), intensity }
+        Self {
+            id: id.into(),
+            intensity,
+        }
     }
 
     /// zombie.audio.MusicThreatStatus.getId
@@ -420,7 +446,12 @@ impl SoundInstanceLimiter {
     }
 
     /// zombie.audio.SoundInstanceLimiter.register
-    pub fn register(&mut self, group: &str, pos: (f32, f32, f32), params: SoundLimiterParams) -> bool {
+    pub fn register(
+        &mut self,
+        group: &str,
+        pos: (f32, f32, f32),
+        params: SoundLimiterParams,
+    ) -> bool {
         let list = self.active.entry(group.to_owned()).or_default();
         if params.max_instances > 0 && list.len() >= params.max_instances {
             return false;
@@ -525,7 +556,10 @@ mod tests {
         assert_eq!(threats.get_intensity(), 65.0);
 
         let mut limiter = SoundInstanceLimiter::default();
-        let params = SoundLimiterParams { max_instances: 2, min_distance: 1.0 };
+        let params = SoundLimiterParams {
+            max_instances: 2,
+            min_distance: 1.0,
+        };
         assert!(limiter.register("step", (0.0, 0.0, 0.0), params));
         assert!(limiter.register("step", (1.0, 0.0, 0.0), params));
         assert!(!limiter.register("step", (2.0, 0.0, 0.0), params));

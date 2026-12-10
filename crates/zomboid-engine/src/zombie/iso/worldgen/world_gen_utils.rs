@@ -130,7 +130,10 @@ mod pattern_tests {
         assert!(!matches_tile_pattern("Road_*", "Road"));
         assert!(matches_tile_pattern("vegetation_?", "vegetation_a"));
         assert!(matches_tile_pattern("vegetation_?", "vegetation_"));
-        assert!(!matches_tile_pattern("blends_natural_01_?", "blends_natural_01_123"));
+        assert!(!matches_tile_pattern(
+            "blends_natural_01_?",
+            "blends_natural_01_123"
+        ));
         let rules = ["blends_*".to_owned(), "!blends_street_*".to_owned()];
         assert!(can_place(&rules, "blends_natural_01_0"));
         assert!(!can_place(&rules, "blends_street_01"));

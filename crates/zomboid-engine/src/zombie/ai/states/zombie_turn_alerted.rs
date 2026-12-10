@@ -3,7 +3,7 @@
 //! selection, reaction delay and random offsets are owned by HearingState.
 use crate::zombie::{
     characters::{
-        iso_zombie::{IsoZombie, ZombieWorld, iso_zombie_sound::HearingOutcome},
+        iso_zombie::{iso_zombie_sound::HearingOutcome, IsoZombie, ZombieWorld},
         iso_zombie_sp::SpRead,
     },
     core::{math::pz_math, skinnedmodel::animation::animation_player::vector2_get_direction},
@@ -53,7 +53,11 @@ fn degrees(x: f32, y: f32, is_sound: bool) -> f64 {
         (std::f64::consts::PI * 2.0) as f32 - rad
     };
     let d = f64::from(r) * 180.0 / std::f64::consts::PI;
-    if d as i32 == 360 { 0.0 } else { d }
+    if d as i32 == 360 {
+        0.0
+    } else {
+        d
+    }
 }
 
 impl IsoZombie {
@@ -350,7 +354,7 @@ mod tests {
                     critical_hit: false,
                     dead: Default::default(),
                 },
-                bodies:Default::default(),
+                bodies: Default::default(),
                 could_see: false,
                 sound_disabled: false,
                 damage_assets: Default::default(),
@@ -363,15 +367,15 @@ mod tests {
                 zombie_object_id: 1,
                 game_sounds: Some(Rc::new(GameSounds::default())),
                 blood_level: 3,
-                corpses:Default::default(),
+                corpses: Default::default(),
                 thump: Default::default(),
                 thump_no_chasing: false,
                 trigger_house_alarm: false,
                 zombies_fence_lunge: true,
                 fence_thumpers_required: 3,
                 bent_fence_tiles: None,
-                crowd:Default::default(),
-                attackers:Vec::new(),
+                crowd: Default::default(),
+                attackers: Vec::new(),
                 dropped_items: None,
             }),
         };

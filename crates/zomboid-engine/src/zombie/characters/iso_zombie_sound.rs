@@ -33,7 +33,7 @@ pub struct WorldSound {
 pub struct WorldSounds {
     sounds: Vec<WorldSound>,
     population_forwarding: bool,
-    population_events: Vec<[i32;4]>,
+    population_events: Vec<[i32; 4]>,
 }
 
 /// WorldSoundManager.getHearingMultiplier(int).
@@ -48,8 +48,12 @@ pub fn hearing_multiplier(hearing: i32) -> f32 {
 impl WorldSounds {
     /// ZombiePopulationManager.addWorldSound consumes each qualifying event
     /// exactly once, independently of the resident sound's 16-update life.
-    pub fn enable_population_forwarding(&mut self) {self.population_forwarding=true;}
-    pub fn take_population_events(&mut self)->Vec<[i32;4]>{std::mem::take(&mut self.population_events)}
+    pub fn enable_population_forwarding(&mut self) {
+        self.population_forwarding = true;
+    }
+    pub fn take_population_events(&mut self) -> Vec<[i32; 4]> {
+        std::mem::take(&mut self.population_events)
+    }
 
     /// Ordinary local player sound (non-repeating, stressZombies flag).
     /// source is the stable identity of the local player, not the event ID.
@@ -71,9 +75,17 @@ impl WorldSounds {
         };
         let r = (radius as f32 * hearing_multiplier(h).max(1.0)).ceil() as i32;
         let [x, y, _] = position;
-        if self.population_forwarding&&radius>=50 {
-            let native_hearing=match lore_hearing {4|5=>2,h=>h};
-            self.population_events.push([x,y,(radius as f32*hearing_multiplier(native_hearing)).ceil() as i32,volume]);
+        if self.population_forwarding && radius >= 50 {
+            let native_hearing = match lore_hearing {
+                4 | 5 => 2,
+                h => h,
+            };
+            self.population_events.push([
+                x,
+                y,
+                (radius as f32 * hearing_multiplier(native_hearing)).ceil() as i32,
+                volume,
+            ]);
         }
         // Java integer division truncates toward zero. End bounds exclusive.
         let chunks = [

@@ -98,7 +98,11 @@ impl IsoZombie {
         // `LONG_BLADE` category
         play_sound_impl(
             rd.world.game_sounds.as_ref(),
-            Some(if weapon.is_of_category("longblade") {"HeadSlice"} else {"HeadSmash"}),
+            Some(if weapon.is_of_category("longblade") {
+                "HeadSlice"
+            } else {
+                "HeadSmash"
+            }),
             &mut world.rand,
         )
     }

@@ -25,7 +25,8 @@ pub(crate) fn alive_in(db_file: &Path, id: i32) -> bool {
 /// zombie.savefile.PlayerDBHelper.isPlayerAlive: `map_p.bin`, then `vehicles.db`, then `players.db`.
 pub fn is_player_alive(save_dir: &str, player_sql_id: i32) -> bool {
     let dir = Path::new(save_dir);
-    if dir.join("map_p.bin").exists() || vehicle_db_helper::is_player_alive(save_dir, player_sql_id) {
+    if dir.join("map_p.bin").exists() || vehicle_db_helper::is_player_alive(save_dir, player_sql_id)
+    {
         return true;
     }
     player_sql_id != -1 && alive_in(&dir.join("players.db"), player_sql_id)

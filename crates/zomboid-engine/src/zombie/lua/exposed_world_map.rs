@@ -3,7 +3,9 @@
 //! UIWorldMap are `exposed_ui`'s. Same conventions as `exposed_methods`.
 use std::rc::Rc;
 
-use super::exposed_methods::{bool_arg, ret, ret_bool, ret_int, string_arg, ud, want_args, with_this};
+use super::exposed_methods::{
+    bool_arg, ret, ret_bool, ret_int, string_arg, ud, want_args, with_this,
+};
 use super::exposer::{Fail, Imp};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Throwable};
@@ -99,7 +101,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 want_args(n, true, 0)?;
                 Ok(0)
             }
-        },
+        }
         (UI_WORLD_MAP_V3, "addData" | "addImages" | "addImagePyramid") => |_, _, _, n| {
             want_args(n, true, 1)?;
             Ok(0)
@@ -117,7 +119,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 want_args(n, true, 1)?;
                 ret_int(cf, 0)
             }
-        },
+        }
         (UI_WORLD_MAP_V3, "isDataLoaded") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_bool(cf, false)

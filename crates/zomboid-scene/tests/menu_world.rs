@@ -55,7 +55,10 @@ fn objects(scene: &Scene) -> HashMap<(i32, i32, i32), Vec<Option<String>>> {
                         let names = sq
                             .objects
                             .iter()
-                            .map(|o| o.sprite.and_then(|r| st.world.sprites.sprite(r).name.clone()))
+                            .map(|o| {
+                                o.sprite
+                                    .and_then(|r| st.world.sprites.sprite(r).name.clone())
+                            })
                             .collect();
                         out.insert((sq.x, sq.y, sq.z), names);
                     }
@@ -132,14 +135,27 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
     for _ in 0..2100 {
         s.frame(false).expect("loading screen");
     }
-    s.mouse(0, 0, [true, false, false, false, false, false, false, false], 100);
+    s.mouse(
+        0,
+        0,
+        [true, false, false, false, false, false, false, false],
+        100,
+    );
     s.frame(false).expect("click");
     let start = s.world_start.clone().expect("world start");
     let (scripts, meta_grid) = s.world_for_scene().expect("the menu's world");
 
     let t = Instant::now();
     let own = scene::load_streaming_with_menu(
-        &root, Some(&save), start.x, start.y, 4, false, None, None, None,
+        &root,
+        Some(&save),
+        start.x,
+        start.y,
+        4,
+        false,
+        None,
+        None,
+        None,
     )
     .expect("the scene's own world");
     let own_time = t.elapsed();
@@ -153,7 +169,10 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
         false,
         None,
         None,
-        Some(MenuWorld { scripts: Some(scripts), meta_grid }),
+        Some(MenuWorld {
+            scripts: Some(scripts),
+            meta_grid,
+        }),
     )
     .expect("the scene over the menu's world");
     let reused_time = t.elapsed();
@@ -171,7 +190,8 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
         assert_eq!(Some(v), b.get(k), "square {k:?}");
     }
 
-    let (rooms, buildings) = read_map_meta(&std::fs::read(save.join("map_meta.bin")).expect("map_meta.bin"));
+    let (rooms, buildings) =
+        read_map_meta(&std::fs::read(save.join("map_meta.bin")).expect("map_meta.bin"));
     let (og, rg) = (grid(&own), grid(&reused));
     // the building keys: both read the save's
     assert_eq!(og.building_defs.len(), rg.building_defs.len(), "buildings");
@@ -191,11 +211,20 @@ fn the_scene_over_the_menu_world_holds_the_same_chunks_and_the_save_s_room_flags
         if count.get(id) != Some(&1) {
             continue; // a duplicate meta id, or a room map_meta.bin names that no cell has
         }
-        let i = rg.room_defs.iter().position(|r| r.meta_id == *id).expect("room");
+        let i = rg
+            .room_defs
+            .iter()
+            .position(|r| r.meta_id == *id)
+            .expect("room");
         let r = &rg.room_defs[i];
         assert_eq!(
             (r.explored, r.lights_active, r.done_spawn, r.roof_fixed),
-            (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0),
+            (
+                flags & 1 != 0,
+                flags & 2 != 0,
+                flags & 4 != 0,
+                flags & 8 != 0
+            ),
             "room {id}"
         );
         checked += 1;

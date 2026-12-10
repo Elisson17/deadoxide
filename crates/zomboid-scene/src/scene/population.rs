@@ -123,7 +123,7 @@ mod lifecycle_tests {
 #[derive(Default)]
 pub struct PopulationLifecycle {
     resident: HashSet<[i32; 2]>,
-    next_resident:HashSet<[i32;2]>,
+    next_resident: HashSet<[i32; 2]>,
     spotted: VecDeque<RoomRef>,
     chunk_jobs: VecDeque<([i32; 2], RoomRef)>,
     spawned_rooms: HashMap<[i32; 2], Vec<i64>>,
@@ -149,10 +149,12 @@ impl PopulationLifecycle {
     ) {
         self.restore_chunk_flags(state);
         self.next_resident.clear();
-        self.next_resident.extend(state.chunks.iter().map(|c|[c.wx,c.wy]));
-        self.chunk_jobs.retain(|(c, _)| self.next_resident.contains(c));
+        self.next_resident
+            .extend(state.chunks.iter().map(|c| [c.wx, c.wy]));
+        self.chunk_jobs
+            .retain(|(c, _)| self.next_resident.contains(c));
         if !rules.client {
-            for chunk in state.chunks.iter().map(|c|[c.wx,c.wy]) {
+            for chunk in state.chunks.iter().map(|c| [c.wx, c.wy]) {
                 if !self.resident.contains(&chunk) {
                     for room in state.population_chunk_rooms(chunk, &[player_square[2]]) {
                         self.chunk_jobs.push_back((chunk, room));
@@ -168,7 +170,7 @@ impl PopulationLifecycle {
                 self.enqueue(state, room);
             }
         }
-        std::mem::swap(&mut self.resident,&mut self.next_resident);
+        std::mem::swap(&mut self.resident, &mut self.next_resident);
     }
 
     fn enqueue(&mut self, state: &SceneState, room: RoomRef) {
@@ -181,7 +183,7 @@ impl PopulationLifecycle {
     // Restore before considering a new chunk eligible, not after allocation.
     fn restore_chunk_flags(&mut self, state: &mut SceneState) {
         for i in 0..state.chunks.len() {
-            let p=[state.chunks[i].wx,state.chunks[i].wy];
+            let p = [state.chunks[i].wx, state.chunks[i].wy];
             if let Some(save) = state.chunks[i].save.as_ref() {
                 if !save.spawned_rooms.is_empty() {
                     let known = self.spawned_rooms.entry(p).or_default();
@@ -215,7 +217,9 @@ impl PopulationLifecycle {
             IsoDirections,
         ) -> Result<Option<T>, String>,
     ) -> PopulationUpdate<T> {
-        self.process_with_scene(state, rules, rand, seen, |_, rand, square, dir| create(rand, square, dir))
+        self.process_with_scene(state, rules, rand, seen, |_, rand, square, dir| {
+            create(rand, square, dir)
+        })
     }
 
     /// The constructor may inspect the actual resident square and room
@@ -226,7 +230,12 @@ impl PopulationLifecycle {
         rules: PopulationRules,
         rand: &mut RandAbstract<R>,
         seen: impl Fn([i32; 3]) -> Option<bool>,
-        mut create: impl FnMut(&SceneState, &mut RandAbstract<R>, [i32; 3], IsoDirections) -> Result<Option<T>, String>,
+        mut create: impl FnMut(
+            &SceneState,
+            &mut RandAbstract<R>,
+            [i32; 3],
+            IsoDirections,
+        ) -> Result<Option<T>, String>,
     ) -> PopulationUpdate<T> {
         let mut update = PopulationUpdate {
             spawned: Vec::new(),
@@ -551,10 +560,22 @@ impl SceneState {
         rules: PopulationRules,
         rand: &mut RandAbstract<R>,
         seen: impl Fn([i32; 3]) -> Option<bool>,
-        mut create: impl FnMut(&mut RandAbstract<R>, [i32; 3], IsoDirections) -> Result<Option<T>, String>,
+        mut create: impl FnMut(
+            &mut RandAbstract<R>,
+            [i32; 3],
+            IsoDirections,
+        ) -> Result<Option<T>, String>,
     ) -> Result<Vec<RoomSpawned<T>>, String> {
         let mut out = Vec::new();
-        self.population_spawn_room_into(room, chunk, rules, rand, seen, |_, rand, square, dir| create(rand, square, dir), &mut out)?;
+        self.population_spawn_room_into(
+            room,
+            chunk,
+            rules,
+            rand,
+            seen,
+            |_, rand, square, dir| create(rand, square, dir),
+            &mut out,
+        )?;
         Ok(out)
     }
 

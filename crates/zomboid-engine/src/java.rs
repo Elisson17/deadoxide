@@ -234,7 +234,10 @@ pub fn int_hash_map_order(keys_in_insertion_order: &[i32]) -> Vec<usize> {
 }
 
 /// `int_hash_map_order` for a table that started at `initial_capacity` buckets (a power of two).
-pub fn int_hash_map_order_from(keys_in_insertion_order: &[i32], initial_capacity: usize) -> Vec<usize> {
+pub fn int_hash_map_order_from(
+    keys_in_insertion_order: &[i32],
+    initial_capacity: usize,
+) -> Vec<usize> {
     let mut seen = std::collections::HashSet::new();
     let unique: Vec<usize> = (0..keys_in_insertion_order.len())
         .filter(|i| seen.insert(keys_in_insertion_order[*i]))

@@ -21,12 +21,13 @@ use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     circle_stencil_corner, circle_stencil_edge, do_cutaway_shader, is_cutaway_n, is_cutaway_nw,
-    is_cutaway_w, runs_cutaway_shader, CircleStencilCornerInput, CircleStencilEdgeInput, CutawayDoorWindow,
-    CutawayFlags, CutawayGates, CutawayNeighbours, CutawayPass, CutawayWallObject,
+    is_cutaway_w, runs_cutaway_shader, CircleStencilCornerInput, CircleStencilEdgeInput,
+    CutawayDoorWindow, CutawayFlags, CutawayGates, CutawayNeighbours, CutawayPass,
+    CutawayWallObject,
 };
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
-use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
+use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 
 use crate::scene::Scene;
 
@@ -125,7 +126,11 @@ impl Visibility for ApproxVisible {
     }
 }
 
-fn approx_visible(st: &ChunkStatics, handles: &HashMap<(i32, i32), usize>, player: Sq) -> ApproxVisible {
+fn approx_visible(
+    st: &ChunkStatics,
+    handles: &HashMap<(i32, i32), usize>,
+    player: Sq,
+) -> ApproxVisible {
     let mut set = std::collections::HashSet::new();
     let (px, py, pz) = player;
     let mut player_room = -1i64;
@@ -133,7 +138,12 @@ fn approx_visible(st: &ChunkStatics, handles: &HashMap<(i32, i32), usize>, playe
         for dx in -SEE_RADIUS..=SEE_RADIUS {
             let (x, y) = (px + dx, py + dy);
             if let Some(&i) = handles.get(&(x >> 3, y >> 3)) {
-                if let Some(q) = st.chunks[i].get_squares_for_level(pz).iter().flatten().find(|q| q.x == x && q.y == y) {
+                if let Some(q) = st.chunks[i]
+                    .get_squares_for_level(pz)
+                    .iter()
+                    .flatten()
+                    .find(|q| q.x == x && q.y == y)
+                {
                     if (x, y) == (px, py) {
                         player_room = q.room_id;
                     }
@@ -151,7 +161,12 @@ fn approx_visible(st: &ChunkStatics, handles: &HashMap<(i32, i32), usize>, playe
             let Some(&i) = handles.get(&(x >> 3, y >> 3)) else {
                 continue;
             };
-            let Some(q) = st.chunks[i].get_squares_for_level(pz).iter().flatten().find(|q| q.x == x && q.y == y) else {
+            let Some(q) = st.chunks[i]
+                .get_squares_for_level(pz)
+                .iter()
+                .flatten()
+                .find(|q| q.x == x && q.y == y)
+            else {
                 continue;
             };
             if q.room_id == -1 || q.room_id == player_room {
@@ -174,13 +189,22 @@ impl CutawayView {
 
     /// One frame for player 0. `time_ms` is the frame clock (`System.currentTimeMillis` of the original, passed in so the
     /// simulation core reads no wall clock). Returns the chunks (wx, wy) whose cut walls changed since the last call.
-    pub fn update(&mut self, scene: &Scene, player: CutawayPlayer, time_ms: i64) -> Vec<(i32, i32)> {
+    pub fn update(
+        &mut self,
+        scene: &Scene,
+        player: CutawayPlayer,
+        time_ms: i64,
+    ) -> Vec<(i32, i32)> {
         let Some(state) = scene.state.as_ref() else {
             return Vec::new();
         };
         let center = (fastfloor(player.x / 8.0), fastfloor(player.y / 8.0));
         let stamps = window_stamps(scene, center);
-        if self.prepared.as_ref().is_none_or(|p| p.center != center || p.stamps != stamps) {
+        if self
+            .prepared
+            .as_ref()
+            .is_none_or(|p| p.center != center || p.stamps != stamps)
+        {
             self.prepared = Some(prepare(scene, center, stamps));
         }
         let Some(p) = self.prepared.as_mut() else {
@@ -189,20 +213,30 @@ impl CutawayView {
         let meta = &state.world.meta_grid;
         let sm = &state.world.sprites;
         let alias = &state.world.alias;
-        let (fx, fy, fz) = (fastfloor(player.x), fastfloor(player.y), fastfloor(player.z));
+        let (fx, fy, fz) = (
+            fastfloor(player.x),
+            fastfloor(player.y),
+            fastfloor(player.z),
+        );
         // PLACEHOLDER: isCouldSee/isCanSee come from the native lighting thread, which is not ported (the oracle's headless
         // server answers false for everything, so no wall is ever cut for a player standing inside a room)
         let vis = approx_visible(&p.st, &p.handles, (fx, fy, fz));
         let mut on_screen: Vec<usize> = p
             .handles
             .iter()
-            .filter(|((wx, wy), _)| (wx - center.0).abs() <= ON_SCREEN_RADIUS && (wy - center.1).abs() <= ON_SCREEN_RADIUS)
+            .filter(|((wx, wy), _)| {
+                (wx - center.0).abs() <= ON_SCREEN_RADIUS
+                    && (wy - center.1).abs() <= ON_SCREEN_RADIUS
+            })
             .map(|(_, &i)| i)
             .collect();
         on_screen.sort_by_key(|&i| (p.st.chunks[i].wy, p.st.chunks[i].wx));
         for &i in &p.handles.values().copied().collect::<Vec<_>>() {
             let near = on_screen.contains(&i);
-            let (zmin, zmax) = (p.st.chunks[i].get_min_level(), p.st.chunks[i].get_max_level());
+            let (zmin, zmax) = (
+                p.st.chunks[i].get_min_level(),
+                p.st.chunks[i].get_max_level(),
+            );
             for z in zmin..=zmax {
                 p.cut.render_levels(i, 0).set_on_screen(z, near);
             }
@@ -235,7 +269,8 @@ impl CutawayView {
             cam_character_z: player.z,
             cam_character_square: sq,
             off_x: x_to_screen(player.x, player.y, TILE_SCALE) - OFFSCREEN.0 as f32 / 2.0,
-            off_y: y_to_screen(player.x, player.y, player.z, 0, TILE_SCALE) - OFFSCREEN.1 as f32 / 2.0,
+            off_y: y_to_screen(player.x, player.y, player.z, 0, TILE_SCALE)
+                - OFFSCREEN.1 as f32 / 2.0,
             offscreen_width: OFFSCREEN.0,
             offscreen_height: OFFSCREEN.1,
             zoom: 1.0,
@@ -258,7 +293,10 @@ impl CutawayView {
         let mut next = CutawayFrame::default();
         let mut flagged_squares: Vec<Sq> = Vec::new();
         for &i in &on_screen {
-            let (zmin, zmax) = (e.st.chunks[i].get_min_level(), e.st.chunks[i].get_max_level());
+            let (zmin, zmax) = (
+                e.st.chunks[i].get_min_level(),
+                e.st.chunks[i].get_max_level(),
+            );
             for z in zmin..=zmax {
                 for q in e.st.chunks[i].get_squares_for_level(z).iter().flatten() {
                     let f = q.get_player_cutaway_flag(0, time_ms, true);
@@ -283,7 +321,9 @@ impl CutawayView {
         candidates.sort_unstable();
         candidates.dedup();
         for (x, y, z) in candidates {
-            let Some(square) = e.sq(x, y, z) else { continue };
+            let Some(square) = e.sq(x, y, z) else {
+                continue;
+            };
             wall_cutaways(&e, square, fz, &vis, &mut next);
         }
         let changed = next.changed_chunks(&self.last);
@@ -333,7 +373,14 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
     for p in cell.player_window_peeking_room_id.iter_mut() {
         *p = -1;
     }
-    let mut p = Prepared { center, stamps, st, cell, cut: FboRenderCutaways::new(), handles };
+    let mut p = Prepared {
+        center,
+        stamps,
+        st,
+        cell,
+        cut: FboRenderCutaways::new(),
+        handles,
+    };
     let (Some(state), n) = (state, p.st.chunks.len()) else {
         return p;
     };
@@ -374,7 +421,10 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
     }
     // ChunkLevelsData.recreateLevel of every level
     for i in 0..n {
-        let (zmin, zmax) = (p.st.chunks[i].get_min_level(), p.st.chunks[i].get_max_level());
+        let (zmin, zmax) = (
+            p.st.chunks[i].get_min_level(),
+            p.st.chunks[i].get_max_level(),
+        );
         for z in zmin..=zmax {
             let mut e = env!();
             p.cut.recreate_level(&mut e, i, z);
@@ -388,7 +438,8 @@ fn has_flag(e: &Env, o: &IsoObject, f: IsoFlagType) -> bool {
 }
 
 fn tile_type(e: &Env, o: &IsoObject) -> IsoObjectType {
-    o.sprite.map_or(IsoObjectType::MAX, |s| e.sm.sprite(s).tile_type)
+    o.sprite
+        .map_or(IsoObjectType::MAX, |s| e.sm.sprite(s).tile_type)
 }
 
 /// zombie.iso.IsoGridSquare.isWindowOrWindowFrame. NOT PORTED: an IsoThumpable that is a window (player-built).
@@ -406,8 +457,18 @@ fn is_window_or_window_frame(e: &Env, o: &IsoObject, north: bool) -> bool {
 }
 
 /// FBORenderCell.renderMinusFloor_DoorOrWall for every wall or door object of one square.
-fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn Visibility, out: &mut CutawayFrame) {
-    let flag = |s: Option<&IsoGridSquare>| s.map_or(0, |s| s.get_player_cutaway_flag(0, e.current_time_millis, true));
+fn wall_cutaways(
+    e: &Env,
+    square: &IsoGridSquare,
+    camera_floor: i32,
+    vis: &dyn Visibility,
+    out: &mut CutawayFrame,
+) {
+    let flag = |s: Option<&IsoGridSquare>| {
+        s.map_or(0, |s| {
+            s.get_player_cutaway_flag(0, e.current_time_millis, true)
+        })
+    };
     let (x, y, z) = (square.x, square.y, square.z);
     let sq_n = e.sq(x, y - 1, z);
     let sq_s = e.sq(x, y + 1, z);
@@ -420,7 +481,8 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
         w: flag(sq_w),
         e: flag(sq_e),
     };
-    let Ok(nb) = CutawayNeighbours::from_squares(e.sm, e.alias, square, sq_n, sq_s, sq_w, sq_e) else {
+    let Ok(nb) = CutawayNeighbours::from_squares(e.sm, e.alias, square, sq_n, sq_s, sq_w, sq_e)
+    else {
         return;
     };
     let could_see = vis.is_could_see(0, x, y, z);
@@ -438,7 +500,9 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
         }
         if lowest_n.is_none()
             && o.sprite.is_some()
-            && (t2 == IsoObjectType::doorFrN || t2 == IsoObjectType::doorN || has_flag(e, o, IsoFlagType::DoorWallN))
+            && (t2 == IsoObjectType::doorFrN
+                || t2 == IsoObjectType::doorN
+                || has_flag(e, o, IsoFlagType::DoorWallN))
             && flags.self_ & 1 != 0
         {
             door_n = could_see || sq_n.is_some_and(|s| vis.is_could_see(0, s.x, s.y, s.z));
@@ -446,7 +510,9 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
         }
         if lowest_w.is_none()
             && o.sprite.is_some()
-            && (t2 == IsoObjectType::doorFrW || t2 == IsoObjectType::doorW || has_flag(e, o, IsoFlagType::DoorWallW))
+            && (t2 == IsoObjectType::doorFrW
+                || t2 == IsoObjectType::doorW
+                || has_flag(e, o, IsoFlagType::DoorWallW))
             && flags.self_ & 2 != 0
         {
             door_w = could_see || sq_w.is_some_and(|s| vis.is_could_see(0, s.x, s.y, s.z));
@@ -492,7 +558,12 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
             (
                 runs_cutaway_shader(stencil, is_cut),
                 dir,
-                CutawayDoorWindow { door_n: false, door_w, window_n: false, window_w },
+                CutawayDoorWindow {
+                    door_n: false,
+                    door_w,
+                    window_n: false,
+                    window_w,
+                },
             )
         } else if sprite.cut_w && sprite.cut_n {
             // DoWallLightingNW
@@ -513,7 +584,12 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
             (
                 runs_cutaway_shader(stencil, is_cutaway_nw(flags.self_, true)),
                 IsoDirections::NW,
-                CutawayDoorWindow { door_n, door_w, window_n, window_w },
+                CutawayDoorWindow {
+                    door_n,
+                    door_w,
+                    window_n,
+                    window_w,
+                },
             )
         } else {
             // DoWallLightingN
@@ -534,7 +610,12 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
             (
                 runs_cutaway_shader(stencil, is_cutaway_n(flags.self_, true)),
                 IsoDirections::N,
-                CutawayDoorWindow { door_n, door_w: false, window_n, window_w: false },
+                CutawayDoorWindow {
+                    door_n,
+                    door_w: false,
+                    window_n,
+                    window_w: false,
+                },
             )
         };
         if !cut {
@@ -556,7 +637,13 @@ fn wall_cutaways(e: &Env, square: &IsoGridSquare, camera_floor: i32, vis: &dyn V
             [true; 4],
         );
         if res.cutaway {
-            out.objects.insert((x, y, z, i as u32), CutObject { dir, passes: res.passes });
+            out.objects.insert(
+                (x, y, z, i as u32),
+                CutObject {
+                    dir,
+                    passes: res.passes,
+                },
+            );
         }
     }
 }
