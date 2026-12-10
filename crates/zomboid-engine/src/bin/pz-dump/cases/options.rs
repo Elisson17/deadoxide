@@ -123,3 +123,10 @@ pub fn options(base: &Path, cases_dir: &Path) -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("options") if a.len() == 5 => options(Path::new(&a[3]), Path::new(&a[4])),
+        _ => return None,
+    })
+}

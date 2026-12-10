@@ -841,3 +841,19 @@ pub fn fbxdoc(root: &Path, args: &[String]) -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("txtmodels") if a.len() >= 3 => txtmodels(Path::new(&a[2]), &a[3..]),
+        Some(
+            "aiscene" | "xscene" | "xmodelscene" | "animscene" | "fbxscene" | "fbxmodelscene"
+            | "fbxanimscene" | "glbscene" | "glbmodelscene" | "glbanimscene",
+        ) if a.len() >= 3 => aiscene(Path::new(&a[2]), &a[3..]),
+        Some("fbxdoc") if a.len() >= 3 => fbxdoc(Path::new(&a[2]), &a[3..]),
+        Some(
+            "xmodels" | "animclips" | "fbxmodels" | "fbxanims" | "glbmodels" | "glbanims"
+            | "processedscene",
+        ) if a.len() >= 3 => processed(Path::new(&a[2]), &a[3..]),
+        _ => return None,
+    })
+}

@@ -294,3 +294,10 @@ pub fn playerinventory(root: &Path) -> Result<String, String> {
         |world| Fixture::new(world, main)?.run(),
     )
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("playerinventory") if a.len() == 3 => playerinventory(Path::new(&a[2])),
+        _ => return None,
+    })
+}

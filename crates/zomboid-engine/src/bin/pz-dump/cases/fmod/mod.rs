@@ -280,3 +280,13 @@ pub fn dump(root: &Path, mode: &str, rest: &[String]) -> Result<String, String> 
         _ => Err(format!("fmod: unknown mode {mode}")),
     }
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("fmodbanks" | "fmodstrings" | "fmodevents" | "fmodsamples") if a.len() >= 5 => {
+            dump(Path::new(&a[2]), &a[4], &a[5..])
+        }
+        Some("fmodcandidates") if a.len() == 3 => candidates(Path::new(&a[2])),
+        _ => return None,
+    })
+}

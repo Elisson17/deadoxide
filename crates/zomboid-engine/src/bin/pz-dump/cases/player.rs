@@ -226,3 +226,12 @@ pub fn playerinit() -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("playerinit") if a.len() == 3 => playerinit(),
+        Some("bonepose") if a.len() == 3 => bonepose(),
+        Some("skinning") if a.len() == 3 => skinning(),
+        _ => return None,
+    })
+}

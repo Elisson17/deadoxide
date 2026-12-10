@@ -1798,3 +1798,16 @@ fn create(out: &mut String, scripts: &Scripts, multiplier: f64) -> Result<(), St
     }
     Ok(())
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("inventory") if a.len() == 4 => {
+            inventory(Path::new(&a[2]), Path::new(&a[3]))
+        }
+        // the inventory commands over the item and container bytes of the player's save (tools/oracle.sh invbytes)
+        Some("invbytes") if a.len() == 4 => {
+            inventory(Path::new(&a[2]), Path::new(&a[3]))
+        }
+        _ => return None,
+    })
+}

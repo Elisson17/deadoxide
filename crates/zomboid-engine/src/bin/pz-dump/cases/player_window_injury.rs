@@ -39,3 +39,10 @@ pub fn playerwindowinjury() -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("playerwindowinjury") if a.len() == 3 => playerwindowinjury(),
+        _ => return None,
+    })
+}

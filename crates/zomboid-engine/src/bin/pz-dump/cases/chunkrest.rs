@@ -131,3 +131,13 @@ pub fn vehload(save: &Path, synth: &Path) -> Result<String, String> {
     load(&mut out, &db, Some(&IsoChunk::new(5000, 5000)));
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("zextents") if a.len() == 4 => zextents(Path::new(&a[3])),
+        Some("vehload") if a.len() == 5 => {
+            vehload(Path::new(&a[3]), Path::new(&a[4]))
+        }
+        _ => return None,
+    })
+}

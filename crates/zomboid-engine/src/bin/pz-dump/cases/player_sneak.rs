@@ -155,3 +155,10 @@ pub fn playersneak() -> Result<String, String> {
     grid(&mut out, &mut p)?;
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("playersneak") if a.len() == 3 => playersneak(),
+        _ => return None,
+    })
+}

@@ -141,3 +141,10 @@ pub fn adjustedpose() -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("adjustedpose") if a.len() == 3 => adjustedpose(),
+        _ => return None,
+    })
+}

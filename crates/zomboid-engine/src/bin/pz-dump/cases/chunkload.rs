@@ -33,7 +33,7 @@ use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::scripting::sprite_config::init_scripts_post_tile_def;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 
-use crate::save_dump;
+use crate::common::save_dump;
 
 /// What the per-chunk load reads: the oracle server's world.
 struct World<'a> {
@@ -489,4 +489,14 @@ pub fn itemcreate(root: &Path, save: &Path) -> Result<String, String> {
         );
     }
     Ok(out)
+}
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("itemcreate") if a.len() == 4 => itemcreate(Path::new(&a[2]), Path::new(&a[3])),
+        Some("chunkload" | "chunkload-edge") if a.len() == 11 => {
+            chunkload(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
+        }
+        _ => return None,
+    })
 }

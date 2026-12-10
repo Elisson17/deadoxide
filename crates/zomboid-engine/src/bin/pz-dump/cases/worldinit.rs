@@ -223,3 +223,10 @@ pub fn worldinit(cases: &Path) -> Result<String, String> {
     }
     Ok(h.out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("worldinit") if a.len() == 4 => worldinit(Path::new(&a[3])),
+        _ => return None,
+    })
+}

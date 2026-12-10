@@ -1466,3 +1466,22 @@ pub fn specialzones() -> Result<String, String> {
     }
     Ok(out)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("wgtiles") if a.len() == 4 => tiles(),
+        Some("wgchunk") if a.len() == 3 => chunk(Path::new(&a[2])),
+        Some("wgbiomemap") if a.len() == 3 => biomemap(Path::new(&a[2])),
+        Some("wgmapchunk") if a.len() == 3 => mapchunk(Path::new(&a[2])),
+        Some("wgblending") if a.len() == 3 => blending(Path::new(&a[2])),
+        Some("wgattachments") if a.len() == 3 => attachments(Path::new(&a[2])),
+        Some("wgprefabs") if a.len() == 3 => prefabs(Path::new(&a[2])),
+        Some("wgfullworld") if a.len() == 3 => fullworld(Path::new(&a[2])),
+        Some("wgsavereload") if a.len() == 3 => savereload(Path::new(&a[2])),
+        Some("wgstreamwindow") if a.len() == 3 => streamwindow(),
+        Some("wgchunkbounds") if a.len() == 3 => chunkbounds(),
+        Some("wgspecialzones") if a.len() == 3 => specialzones(), 
+        Some("wggenerate") if a.len() == 3 => generate(Path::new(&a[2])),
+        _ => return None,
+    })
+}

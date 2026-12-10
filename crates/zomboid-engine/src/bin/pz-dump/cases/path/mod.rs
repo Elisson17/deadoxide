@@ -656,3 +656,12 @@ pub fn pathfind(root: &Path, scenarios: &[String]) -> Result<String, String> {
     }
     Ok(sb)
 }
+
+pub fn route(a: &[String]) -> Option<Result<String, String>> {
+    Some(match a.get(1).map(String::as_str) {
+        Some("pathfind" | "pathgraph" | "pathsearch" | "pathfindnative") if a.len() >= 4 => {
+            pathfind(Path::new(&a[2]), &a[3..])
+        }
+        _ => return None,
+    })
+}
