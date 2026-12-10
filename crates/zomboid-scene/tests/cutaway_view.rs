@@ -57,7 +57,7 @@ fn nw_behind_flags_equal_the_oracle() {
 
 /// The player inside the south-west room (the save's player, 8036.52 11561.73): with the placeholder visibility (the own room is
 /// seen) the room's south wall (the north wall of the squares at y 11564) and east wall (the west wall of the squares at x 8037)
-/// are cut, which the original game shows right after Continue (screenshots/cutaway_game_load.png). Not an oracle comparison:
+/// are cut. (screenshots/cutaway_game_load.png is a new game, not this save: docs/COMPATIBILITY.md, slice 3.) Not an oracle comparison:
 /// the oracle probe has no visibility, so only these facts are asserted.
 #[test]
 fn inside_the_sw_room_its_south_and_east_walls_are_cut() {
