@@ -1179,7 +1179,7 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     }
                     None => Err(Fail::Java(Throwable::Java {
                         class: "java.lang.IllegalArgumentException",
-                        message: Some(format!("unknown SandboxOption \"{name}\"").into()),
+                        message: Some(format!("unknown SandboxOption \"{name}\"")),
                     })),
                 }
             })?;
