@@ -9,6 +9,7 @@ pub mod chunk_save;
 pub mod chunk_save_writer;
 pub mod container_overlays;
 pub mod instance_tracker;
+pub mod fbo_render_chunk;
 pub mod iso_cell;
 pub mod iso_chunk;
 pub mod iso_chunk_load;

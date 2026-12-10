@@ -1,4 +1,5 @@
-use super::iso_meta_grid::{RoomRef, ZoneRef};
+use super::building_def::BuildingDef;
+use super::iso_meta_grid::{BuildingRef, RoomRef, ZoneRef};
 use super::room_def::RoomDef;
 
 /// zombie.iso.IsoMetaChunk: per-chunk meta data: zombie intensity and the rooms and zones overlapping the chunk.
@@ -84,5 +85,31 @@ impl IsoMetaChunk {
             let room = &defs[r.0 as usize];
             room.is_empty_outside() && room.level == z && room.contains(x, y)
         })
+    }
+}
+
+impl IsoMetaChunk {
+    /// zombie.iso.IsoMetaChunk.getAssociatedBuildingAt: the building of the first room (in the order they were added)
+    /// whose rect, widened by one square on the north and west sides, holds the tile; only buildings that reach the
+    /// ground level count.
+    pub fn get_associated_building_at(
+        &self,
+        defs: &[RoomDef],
+        buildings: &[BuildingDef],
+        x: i32,
+        y: i32,
+    ) -> Option<BuildingRef> {
+        for &r in &self.rooms {
+            let room = &defs[r.0 as usize];
+            let b = room.building?;
+            if buildings[b.0 as usize].get_max_level(defs) >= 0 {
+                for rr in &room.rects {
+                    if rr.x - 1 <= x && rr.y - 1 <= y && x <= rr.get_x2() && y <= rr.get_y2() {
+                        return room.building;
+                    }
+                }
+            }
+        }
+        None
     }
 }

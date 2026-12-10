@@ -897,4 +897,46 @@ impl IsoMetaGrid {
         self.get_chunk_data_from_tile(x, y)?
             .get_empty_outside_at(&self.room_defs, x, y, z)
     }
+    /// zombie.iso.IsoMetaGrid.getAssociatedBuildingAt (int, int): the building the tile belongs to, looked up in the
+    /// tile's meta chunk and, on a chunk border, in the neighbouring meta chunks that can reach it.
+    pub fn get_associated_building_at(&self, x: i32, y: i32) -> Option<BuildingRef> {
+        use super::iso_directions::IsoDirections as D;
+        if let Some(c) = self.get_chunk_data_from_tile(x, y) {
+            if let Some(b) = c.get_associated_building_at(&self.room_defs, &self.building_defs, x, y) {
+                return Some(b);
+            }
+        }
+        let xmod = pz_math::coordmodulo(x, 8);
+        let ymod = pz_math::coordmodulo(y, 8);
+        let tries: [(bool, D); 7] = [
+            (xmod == 7, D::E),
+            (xmod == 0, D::W),
+            (ymod == 0, D::N),
+            (xmod == 0 || ymod == 0, D::NW),
+            (xmod == 7 || ymod == 7, D::SE),
+            (xmod == 0 || ymod == 7, D::SW),
+            (xmod == 7 || ymod == 0, D::NE),
+        ];
+        for (when, dir) in tries {
+            if when {
+                if let Some(b) = self.get_associated_building_at_dir(x, y, dir) {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    }
+
+    /// zombie.iso.IsoMetaGrid.getAssociatedBuildingAt (int, int, IsoDirections): the meta chunk next door is asked
+    /// about the same tile.
+    fn get_associated_building_at_dir(
+        &self,
+        x: i32,
+        y: i32,
+        dir: super::iso_directions::IsoDirections,
+    ) -> Option<BuildingRef> {
+        self.get_chunk_data_from_tile(x + dir.dx(), y + dir.dy())?
+            .get_associated_building_at(&self.room_defs, &self.building_defs, x, y)
+    }
+
 }
