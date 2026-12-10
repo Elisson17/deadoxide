@@ -1542,11 +1542,9 @@ pub struct PlayerController {
 
 impl PlayerController {
     pub fn new(mut player: LocalPlayer, assets: &PlayerLocomotionAssets) -> Result<Self, String> {
-        // AnimationClips::load_with_keyframes("Human") currently imports MaleBody.x.
-        // A female visual needs its own actual mesh/skeleton binding, not a male substitute.
-        if player.base.female {
-            return Err(not_ported("player controller female body mesh"));
-        }
+        // AnimationClips::load_with_keyframes("Human") owns the source pose.
+        // The renderer maps that pose by bone name into the selected body mesh's
+        // target SkinningData; DesktopPlayer supplies FemaleBody.x for women.
         player.initialize_action_group(Rc::clone(&assets.action_group))?;
         let mut animator = AdvancedAnimator::init(Some(Rc::clone(&assets.animation_set)), Rc::clone(&assets.clips));
         animator.motion_scale = assets.motion_scale;

@@ -295,6 +295,27 @@ impl EquipmentAssetLoader {
         ClothingItem::from_xml(&parse_xml(&path)?)
     }
 
+    /// Resolve an XML-provided Human hair/beard model and texture to the existing skinned equipment path.
+    pub fn load_menu_feature(
+        &self,
+        model: &str,
+        texture: &str,
+        tint: [u8; 3],
+        skinning: &SkinningData,
+    ) -> Result<EquipmentVisual, String> {
+        let placeholder = ClothingItem::default();
+        let visual = self.load_worn_geometry(&placeholder, model, skinning)?;
+        let (mut rgba, w, h) = self.load_menu_texture(texture)?;
+        tint_texture(&mut rgba, tint);
+        Ok(visual.with_texture(rgba, (w, h)))
+    }
+
+    fn load_menu_texture(&self, name: &str) -> Result<(Vec<u8>, u32, u32), String> {
+        let path = asset_path(&self.root, &format!("media/textures/{name}.png"))?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        zomboid_content::atlas::decode_png(&bytes)
+    }
+
     /// PopTemplateManager.addClothingItem: actual gendered model and texture,
     /// either rigid attached to the specified bone or skinned to the Human
     /// animation skeleton. Only clean, unmasked models with neutral colors
@@ -391,6 +412,15 @@ impl EquipmentVisual {
         self.rgba=rgba;
         self.size=size;
         self
+    }
+}
+
+fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        for channel in 0..3 {
+            pixel[channel] =
+                ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
+        }
     }
 }
 

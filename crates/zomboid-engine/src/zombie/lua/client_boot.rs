@@ -587,6 +587,16 @@ impl MenuSession {
         })
     }
 
+    /// Enable the desktop's model draw list and the installed game's local preview assets.
+    pub fn enable_avatar_previews(&mut self) {
+        self.lm.statics.state.sprite_renderer.borrow_mut().avatar_previews = true;
+    }
+
+    /// Model previews interleaved with the sprites of the last menu frame.
+    pub fn menu_avatars(&self) -> Vec<crate::zombie::ui::ui_3d_model::MenuAvatar> {
+        self.lm.statics.state.sprite_renderer.borrow().menu_avatars.clone()
+    }
+
     /// The menu video (MainScreenState's VideoTexture), once renderVideo opened it.
     pub fn video(&self) -> Option<std::cell::Ref<'_, VideoTexture>> {
         self.main_screen_state
@@ -750,7 +760,24 @@ impl GameStates<MenuState> for MenuSession {
                             x: p.x,
                             y: p.y,
                             z: p.z,
+                            character: None,
                         });
+                    } else {
+                        use super::super::game_states::game_loading_state::GameLoadingHost;
+                        let save_dir = std::path::PathBuf::from(GameLoadingHost::current_save_dir(self));
+                        let mut pending = self.lm.statics.state.character_spawn.borrow_mut();
+                        if let ([Some(x), Some(y), Some(z)], Some(character)) =
+                            (pending.position, pending.selected.take())
+                        {
+                            self.world_start = Some(super::world_init_host::WorldStart {
+                                save_dir,
+                                x: x as f32 + 0.5,
+                                y: y as f32 + 0.5,
+                                z: z as f32,
+                                character: Some(character),
+                            });
+                            pending.world = None;
+                        }
                     }
                 }
                 action

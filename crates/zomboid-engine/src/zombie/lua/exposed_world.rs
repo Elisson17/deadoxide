@@ -218,12 +218,31 @@ fn map_objects_add(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, on_load: bool) ->
     Ok(0)
 }
 
+/// zombie.iso.IsoDirections.RotLeft/RotRight: return the canonical enum for the rotated direction.
+fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> Ret {
+    let times = if n == 1 { 1 } else {
+        want_args(n, true, 1)?;
+        int_arg(cf, 1)?
+    };
+    let class = "zombie.iso.IsoDirections";
+    let direction = enum_arg(cf, 0, class, "IsoDirections")?
+        .and_then(|value| {
+            let value = value.as_any().downcast_ref::<JavaEnum>()?;
+            crate::zombie::iso::iso_directions::IsoDirections::from_string(value.name)
+        })
+        .ok_or_else(npe)?;
+    let direction = if left { direction.rot_left_times(times) } else { direction.rot_right_times(times) };
+    ret(cf, s.field(class, direction.name()))
+}
+
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "zombie.randomizedWorld.RandomizedWorldBase" {
         return super::exposed_table::randomized_world_base_list(name);
     }
     Some(match (class, name) {
+        ("zombie.iso.IsoDirections", "RotLeft") => |s, _, cf, n| rotate_direction(s, cf, n, true),
+        ("zombie.iso.IsoDirections", "RotRight") => |s, _, cf, n| rotate_direction(s, cf, n, false),
         ("zombie.iso.TileOverlays", "addOverlays") => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let t = table_impl_arg(cf, 1)?.ok_or_else(npe)?;

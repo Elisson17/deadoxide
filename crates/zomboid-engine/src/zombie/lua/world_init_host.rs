@@ -13,8 +13,8 @@
 //! `WorldLoad::chunk_loads`. `VehiclesDB2.loadChunk` takes each chunk's rows of the save's `vehicles.db`
 //! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `updateBuildings`, `setCache` (no
 //! effect in 42.21.0) and `calculateZExtentsForChunkMap` are ported.
-//! Every other member `init` reaches does nothing, answers false / 0 / "" / null, and is reported once as
-//! `not ported: <member>`; that includes the Lua world events (their listeners expect a loaded world).
+//! For a menu-created save, `OnInitWorld` captures the chosen character and the spawn square from the installed Lua.
+//! Other unported members answer false / 0 / "" / null, perform no work and are reported once as `not ported: <member>`.
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -50,14 +50,15 @@ use crate::zombie::savefile::player_db_helper;
 use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
 use crate::zombie::world::dictionary_data::DictionaryData;
 
-/// Where the window client goes when the loading screen is clicked through: the save the load read and the player's
-/// position `LoadPlayerForInfo` read from it. The IngameState is not made; the client's own world scene takes over.
+/// The save directory and starting position passed to the desktop world scene after the loading screen.
+/// A new game also carries the character selected in the menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldStart {
     pub save_dir: std::path::PathBuf,
     pub x: f32,
     pub y: f32,
     pub z: f32,
+    pub character: Option<super::character_spawn::SelectedCharacter>,
 }
 
 /// `WorldLoad::chunk_tables`: loaded at the first chunk job, shared with the Lua state.
@@ -1013,6 +1014,9 @@ impl WorldInitHost for Session<'_> {
             return Ok(());
         }
         match label {
+            "Lua.LuaEventManager.triggerEvent(OnInitWorld)" => {
+                return super::character_spawn::init_world(self.s);
+            }
             "iso.IsoMetaGrid.CreateStep1" => return self.create_step1(),
             "iso.IsoMetaGrid.CreateStep2" => return self.create_step2(),
             "SandboxOptions.load" => return self.sandbox_load(),
@@ -1133,6 +1137,14 @@ impl WorldInitHost for Session<'_> {
         match base(label) {
             // IsoPlayer.assumedPlayer: no player made yet, so 0
             "characters.IsoPlayer.getPlayerIndex" => Ok(0),
+            "iso.IsoWorld.getLuaPosX" | "iso.IsoWorld.getLuaPosY" | "iso.IsoWorld.getLuaPosZ" => {
+                let axis = match label.as_bytes().last() {
+                    Some(b'X') => 0,
+                    Some(b'Y') => 1,
+                    _ => 2,
+                };
+                Ok(self.s.lm.statics.state.character_spawn.borrow().position[axis].unwrap_or_default())
+            }
             m => {
                 self.s.not_ported(m);
                 Ok(0)

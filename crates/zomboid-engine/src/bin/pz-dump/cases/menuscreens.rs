@@ -98,7 +98,7 @@ fn seed_mtime(path: &Path, millis: u64) -> std::io::Result<()> {
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("menuscreens" | "menuload") if a.len() >= 5 => {
+        Some("menuscreens" | "menuload" | "menucharacter") if a.len() >= 5 => {
             menuscreens(Path::new(&a[2]), &a[3], Path::new(&a[4]), &a[5..])
         }
         _ => return None,

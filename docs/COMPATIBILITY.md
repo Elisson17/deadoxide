@@ -2446,11 +2446,11 @@ Menu screens, second pass (2026-12-10, branch `feat/ui-area`). `sh tools/oracle.
   drivers; UTC), the load screen (`getTextureFromSaveDir`, `getMapInfo` without active mods), DELETE then NO, CONFIG,
   BACK. PLAY (loading the game) is left out.
 Blocked, left for later:
-- NEXT on a mode other than Challenges, and a challenge with several spawn regions: MapSpawnSelect needs the world map
-  (UIWorldMapV3, WorldMapRenderer ~3400 lines, ImagePyramid, the map data). So the rest of New Game (map, spawn, sandbox
-  options) waits on that port.
-- The avatar screen (CharacterCreationMain, NEXT on the profession screen): `SurvivorDesc.getWornItems` (outfits),
-  `isGamePaused`, the clear button of `UITextBox2.render`, and the 3D avatar.
+- The spawn region list is covered by the new-game flow below. The optional map preview still needs UIWorldMapV3,
+  WorldMapRenderer, ImagePyramid and the map data. Sandbox options and challenges with several regions are outside
+  the menuscreens fixture.
+- The avatar screen (CharacterCreationMain, NEXT on the profession screen) has a desktop body preview. See the
+  preview's measured scope and remaining outfit initialization below.
 - In-game panels and multiplayer screens are not part of this branch: they come in a later one.
 Measure map (`tools/measure_ui.sh`): items 10 (options) and 11 (key bindings) and 31 (mods) are checked by
 `menuscreens`, item 30 (load game) by `menuload`; 13 (new game) and 14 (character creation) are partial and unmapped.
@@ -2584,3 +2584,73 @@ rebuilt (resident-page mode rebuilds just those chunks' tiles from the already r
   character's heading (`cos/sin` of the model angle). `IsoThumpable` windows are not considered when choosing the window-frame
   mask. On-screen chunks are the 5x5 around the player, not the exact camera frustum. The view is rebuilt when the player changes
   chunk or a chunk in the window changes revision (81 chunks x levels cloned: a stutter on chunk change, UNKNOWN cost).
+
+## Character appearance preview (2026-12-10, Windows)
+
+The installed Lua still owns the profession and appearance screens. The desktop host consumes a `UI3DModel`
+draw at the original widget's position in the menu's sprite list. It renders the descriptor's body mesh and skin
+from the local installation in a fixed idle pose, then caches unchanged preview images. The direction buttons use
+the existing `IsoDirections` rotations. The desktop preview loads base skin names only when enabled. The headless
+Lua probe keeps its original uninitialized ModelManager conditions.
+
+Verified:
+- The real-Lua MenuSession test `profession_next_queues_avatar_and_skin_picker_updates_it` clicks NEXT from the
+  profession screen at 1280×720 and observes a queued model. It invokes the installed skin picker and turn-right
+  callbacks and checks that the next frames queue a different skin and direction.
+- The WGPU test `headless_menu_human_skin_changes_are_visible` renders both installed `MaleBody01` and
+  `MaleBody05` at 256×420. Each produces visible pixels and the two pixel buffers differ. The test also renders
+  visible pixels from the installed `FemaleBody01` mesh and texture at the same viewport size.
+- Existing `menuscreens` fixture: 45,225 lines byte-identical at 1280×720 with the new Rust code.
+- `menucharacter` diagnostic follows SOLO → Challenges → profession → appearance. On the final 1280×720 frame,
+  Java logged a null model in AnimatedModel.updateInternal and queued 31 draws; Rust queued 431. The diagnostic
+  remains opt-in and has no matching golden hash.
+
+The first slice stopped at `ResourceLocation.of` while applying the initial outfit. See the follow-up below for
+the outfit, hair and beard support measured after that change. The preview still uses the client's isometric
+projection; the appearance screen's exact camera, animation choices and original pixels remain UNKNOWN.
+The spawn flow is outside these tests.
+
+### Hair, beard and clothing controls (2026-12-10, Windows)
+
+The installed Lua assembles the initial outfit through `ResourceLocation.of`, the body location registry,
+`instanceItem`, and `SurvivorDesc`'s worn slots. Item choices and mesh/texture metadata come from the installed
+scripts and ClothingItem assets. The menu passes chosen hair and beard meshes, color, worn clothing tint and
+texture selections to the desktop preview. It uses the existing skinned equipment and body-layer compositor,
+including texture-only garments, and caches by the visible appearance. Body skin initialization is still
+desktop-only; the Java headless menu probe has no initialized AnimatedModel instance.
+
+Verified:
+- `profession_next_queues_avatar_and_appearance_controls_update_it` clicks NEXT at 1280×720, checks the
+  initial outfit, then invokes the installed appearance callbacks for body, skin, rotation, haircut, beard,
+  hair color, and garment removal. The next queued model reflects the changes.
+- The three headless menu GPU tests include the real MenuSession's initial clothed overlay and pixel differences
+  for hair, beard, garment and garment texture choice. The independent asset test uses a 300×460 avatar target.
+- `menuscreens`, rerun with the rebased Rust build against the original Java dump, remains byte-identical
+  (45,225 lines). The split `menucharacter` diagnostic agrees through frame 29; frames 30 and 31 have 31 draws
+  in headless Java and 721 in Rust. Full appearance-screen parity remains UNKNOWN.
+
+The start screen subset uses installed vanilla outfit assets. Full worn-item stacking and exclusivity, body
+stubble overlays, hat-specific hair variations and decal controls have not been verified end to end.
+
+### Spawn region and new-game avatar (2026-12-10, Windows)
+
+The installed MapSpawnSelect lists regions from the installed maps and their spawnpoints Lua files.
+The installed CharacterCreationProfession.initWorld callback selects a square from that region,
+using the chosen profession with the original unemployed fallback. The desktop client streams around
+that square and builds the local player with the selected descriptor, traits and resolved appearance.
+New save directories are made under the menu cache. The existing saved-player path still reads
+players.db when opening a saved character.
+
+UNKNOWN: Java parity for the full route, initial-room relocation, save/reload of a newly created
+character, and custom maps. The region list currently runs without the rendered map preview.
+Clothing uses the installed visual layers. Inventory items and profession or trait XP bonuses
+are outside this handoff.
+
+Controllable new-game player (2026-12-10, Windows, not an oracle): `zomboid-client .. --new-game-trace --cachedir <dir>`
+drives the installed menus headless (Solo, first preset, Rosewood, Unemployed + Slow Reader, a female character, Play,
+loading click-through) and hands the menu's `WorldStart` to `--player-trace`. Measured: square 8078.5 11547.5 z1 (a
+Rosewood spawnpoints.lua point), Kate Trace, female, FemaleBody01, 5 clothing layers, 35 bones; idle → walk 1.70 tiles
+west → run into a wall (`collided=true`) → turn 45° → idle, needs moodles updated. A new game's save folder has no
+`WorldDictionary.bin` or chunk yet: `WorldDictionary.init` and the new game's saves are NOT PORTED, so the client
+loads that world from the map's lotpacks (as without `--save`) and writes nothing to the save this session.
+The original's route was not measured for comparison (UNKNOWN: same square for the same seed, initial-room relocation).

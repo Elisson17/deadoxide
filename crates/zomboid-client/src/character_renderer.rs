@@ -175,6 +175,46 @@ fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
     })
 }
 
+/// Fit the actual skinned mesh bounds into a transparent preview viewport using the same projection as the render pass.
+pub fn fit_character_view(mesh: &ImportedSkinnedMesh, palette: &[Matrix4f], mut view: CharacterView, margin: f32) -> Result<CharacterView, String> {
+    let (w, h) = view.viewport;
+    if w == 0 || h == 0 || !margin.is_finite() || !(0.0..0.5).contains(&margin) { return Err("invalid menu avatar fit bounds".into()); }
+    view.zoom = 1.0;
+    view.camera_center = [0.0; 2];
+    let camera = uniforms(view)?;
+    let base = vertex_data(&mesh.vertices)?;
+    let prepared = PreparedVertices::new(&mesh.vertices, base)?;
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    let dot = |a: [f32; 4], p: [f32; 3]| a[0] * p[0] + a[1] * p[1] + a[2] * p[2] + a[3];
+    let mut visible = 0usize;
+    for vertex in &prepared.vertices {
+        let mut p = [0.0f32; 3];
+        for i in 0..4 {
+            let weight = vertex.weights[i];
+            if weight <= 0.0 { continue; }
+            let bone = palette.get(vertex.indices[i] as usize).ok_or("menu avatar fit: bone index out of range")?;
+            let rows = BoneRows::from(bone).rows;
+            for axis in 0..3 {
+                let row = rows[axis];
+                p[axis] += (row[0] * vertex.base.position[0] + row[1] * vertex.base.position[1] + row[2] * vertex.base.position[2] + row[3]) * weight;
+            }
+        }
+        let clip = [dot(camera.clip_x, p), dot(camera.clip_y, p)];
+        if clip.iter().any(|v| !v.is_finite()) { return Err("menu avatar fit: non-finite projected vertex".into()); }
+        for axis in 0..2 { min[axis] = min[axis].min(clip[axis]); max[axis] = max[axis].max(clip[axis]); }
+        visible += 1;
+    }
+    if visible == 0 { return Err("menu avatar fit: empty mesh".into()); }
+    let extent = [max[0] - min[0], max[1] - min[1]];
+    if extent.iter().any(|v| !v.is_finite() || *v <= f32::EPSILON) { return Err("menu avatar fit: degenerate mesh bounds".into()); }
+    let fit = ((2.0 * (1.0 - margin)) / extent[0]).min((2.0 * (1.0 - margin)) / extent[1]).clamp(0.01, 12.0);
+    let center = [(min[0] + max[0]) * 0.5 * fit, (min[1] + max[1]) * 0.5 * fit];
+    view.zoom = fit;
+    view.camera_center = [center[0] * w as f32 / (2.0 * fit), -center[1] * h as f32 / (2.0 * fit)];
+    Ok(view)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
@@ -566,6 +606,149 @@ impl InstanceResources{
     }
 }
 impl CharacterRenderer {
+    /// Replace only the body diffuse map while retaining the imported mesh and live equipment instances.
+    pub fn set_body_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rgba: &[u8],
+        size: (u32, u32),
+    ) -> Result<(), String> {
+        let (w, h) = size;
+        let expected = u64::from(w)
+            .checked_mul(u64::from(h))
+            .and_then(|n| n.checked_mul(4));
+        if w == 0
+            || h == 0
+            || expected != Some(rgba.len() as u64)
+            || w > device.limits().max_texture_dimension_2d
+            || h > device.limits().max_texture_dimension_2d
+        {
+            return Err("invalid menu Human body texture".into());
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("menu Human outfit texture"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&Default::default());
+        self.bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Human outfit bindings"),
+            layout: &self.shared.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.shared.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.palette_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        self._texture = texture;
+        Ok(())
+    }
+
+
+    /// Render one transparent UI-sized Human image and synchronously read it back for ordered menu composition.
+    /// This is used only when a UI3DModel appearance or view changes; callers cache unchanged results.
+    pub fn render_preview_rgba(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        palette: &[Matrix4f],
+        view: CharacterView,
+        pose: &SkeletonPose,
+        skinning: &SkinningData,
+    ) -> Result<Vec<u8>, String> {
+        let (w, h) = view.viewport;
+        if w == 0 || h == 0 { return Err("menu avatar: empty viewport".into()); }
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("menu Human preview"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear menu Human preview"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        self.render_inner(device, queue, &mut encoder, &target_view, palette, view, None, Some((pose, skinning)))?;
+        let stride = w.saturating_mul(4).div_ceil(256).saturating_mul(256);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("menu Human preview readback"), size: u64::from(stride) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(target.as_image_copy(), wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(h) },
+        }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| { let _ = tx.send(result); });
+        device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("menu avatar readback: {e}"))?;
+        rx.recv().map_err(|e| format!("menu avatar readback callback: {e}"))?.map_err(|e| format!("menu avatar map: {e}"))?;
+        let data = slice.get_mapped_range().map_err(|e| format!("menu avatar mapped range: {e}"))?;
+        let mut rgba = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(4));
+        for row in data.chunks_exact(stride as usize) { rgba.extend_from_slice(&row[..w as usize * 4]); }
+        drop(data);
+        buffer.unmap();
+        Ok(rgba)
+    }
+
     pub(crate) fn mesh_resources(&self)->(usize,u64){
         let registry=self.shared.meshes.borrow();
         registry.values().flatten().filter_map(std::rc::Weak::upgrade).fold((0,0),|(n,b),m|(n+1,b+m.vertices.size()+m.indices.size()))

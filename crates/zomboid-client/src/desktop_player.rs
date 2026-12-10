@@ -3,11 +3,12 @@
 //! rewrites supported fields and preserves the original remaining record.
 use crate::{
     character_renderer::{load_body_texture, CharacterRenderer},
+    character_renderer::equipment_visual::{EquipmentAssetLoader, EquipmentVisual, Hand},
     desktop_inventory::{DesktopInventory, InventoryColumn},
     player_scene::PlayerCollision,
 };
-use std::{path::{Path,PathBuf},cell::{Cell,RefCell}};
-use crate::character_renderer::equipment_visual::{EquipmentAssetLoader,EquipmentVisual,Hand};
+use crate::zombie_outfit_visual::ZombieOutfitVisualLoader;
+use std::{path::{Path,PathBuf},cell::{Cell,RefCell},collections::HashSet};
 use zomboid_engine::{
     java::Random,
     org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng,
@@ -23,9 +24,10 @@ use zomboid_engine::{
             player_window::{WindowMutation, WindowAuxAction},
             player_runtime::{BareHandsIdentity, FootInjuryInputs, LocalPlayer, LocalPlayerInput, LocalPlayerSpawn},
             survivor_desc::SurvivorDesc,
+            traits::character_traits::CharacterTraits,
         },
         core::{
-            random::rand_abstract::RandAbstract, skinnedmodel::visual::human_visual::HumanVisual,
+            random::rand_abstract::RandAbstract, skinnedmodel::{visual::{human_visual::HumanVisual,item_visual::ItemVisual},model::{jassimp::{imported_skinned_mesh::ImportedSkinnedMesh,processed_ai_scene::{ProcessedAiScene,ProcessedAiSceneParams}},skinning_data::SkinningData}},
         },
         game_time::GameTime,
         scripting::objects::moodle_type::MoodleType,
@@ -89,6 +91,10 @@ pub struct DesktopPlayer {
     shove_weight: f32,
     shove_uses_endurance: bool,
     texture: (Vec<u8>, u32, u32),
+    appearance_visuals: Vec<EquipmentVisual>,
+    female: bool,
+    body_mesh: Option<ImportedSkinnedMesh>,
+    body_skin: Option<SkinningData>,
     equipment_root: PathBuf,
     equipment_loader: RefCell<Option<EquipmentAssetLoader>>,
     equipment_visuals: RefCell<Vec<EquipmentVisual>>,
@@ -114,13 +120,55 @@ pub struct DesktopPlayer {
 
 impl DesktopPlayer {
     pub fn new(root: &Path, scene: &Scene, spawn: Player, world_clock: Option<&GameClock>) -> Result<Self, String> {
+        Self::new_with_character(root, scene, spawn, world_clock, None)
+    }
+
+    pub fn new_with_character(
+        root: &Path,
+        scene: &Scene,
+        spawn: Player,
+        world_clock: Option<&GameClock>,
+        character: Option<&zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
+    ) -> Result<Self, String> {
         let fs = ZomboidFileSystem::init(root)?;
         let assets = PlayerLocomotionAssets::load(&fs)?;
-        // Controlled empty male descriptor and skin index 0. PopTemplateManager.init
-        // populates MaleBody01..05; HumanVisual.getSkinTexture appends no body-hair
-        // suffix when bodyHair == -1. No random outfit or character-creation UI yet.
-        let skin_name = "MaleBody01";
-        let texture = load_body_texture(root, skin_name)?;
+        let female = character.is_some_and(|c| c.descriptor.female);
+        let (body_mesh, body_skin) = if female {
+            let path = root.join("media/models_X/Skinned/FemaleBody.x");
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let imported = zomboid_engine::native::assimp::import_file(&path.to_string_lossy(), &bytes, "mesh")?;
+            let processed = ProcessedAiScene::process(&ProcessedAiSceneParams::create(&imported))?;
+            let mesh = processed.skinned_mesh.ok_or("installed female body has no skinned mesh")?;
+            let skeleton = processed.skeleton.ok_or("installed female body has no skeleton")?;
+            let skin = SkinningData::new(
+                skeleton.clips,
+                skeleton.bind_pose,
+                skeleton.inv_bind_pose,
+                &skeleton.skin_offset_matrices,
+                skeleton.skeleton_hierarchy,
+                skeleton.bone_indices,
+            )?;
+            (Some(mesh), Some(skin))
+        } else {
+            (None, None)
+        };
+        if let Some(target) = &body_skin {
+            let names = |skin: &SkinningData| skin.bone_indices.iter().map(|(name, _)| name.to_owned()).collect::<HashSet<_>>();
+            if names(assets.skinning()) != names(target) {
+                return Err("female body and Human animation skeleton bone names differ".into());
+            }
+        }
+        let skin_name = character.map_or("MaleBody01", |c| c.skin_texture.as_str());
+        let mut texture = load_body_texture(root, skin_name)?;
+        let body_visuals = character.map(|c| c.clothing.iter().map(|item| ItemVisual {
+            full_type: item.asset.clone(),
+            clothing_item_name: item.asset.clone(),
+            tint: Some(item.tint.map(i32::from)),
+            texture_choice: item.texture_choice.map_or(-1, |v| v as i32),
+            base_texture: item.base_texture.map_or(-1, |v| v as i32),
+            ..ItemVisual::default()
+        }).collect::<Vec<_>>()).unwrap_or_default();
+        let render_skinning = body_skin.as_ref().unwrap_or_else(|| assets.skinning());
         let scripts = Scripts::new(
             &scene
                 .state
@@ -150,33 +198,73 @@ impl DesktopPlayer {
             .and_then(|(_,v)|v.parse::<f32>().ok()).filter(|v|v.is_finite()&&*v>=0.0)
             .ok_or("missing original BareHands weight")?;
         let mut rng = RandAbstract::new(Random::new(1));
+        let descriptor = character.map_or_else(|| SurvivorDesc {
+            female: false,
+            ..Default::default()
+        }, |c| c.descriptor.clone());
         let mut player = LocalPlayer::new(
             &mut rng,
             LocalPlayerSpawn {
                 x: spawn.x.floor() as i32,
                 y: spawn.y.floor() as i32,
                 z: spawn.z,
-                descriptor: Some(SurvivorDesc {
-                    female: false,
-                    ..Default::default()
-                }),
+                descriptor: Some(descriptor),
                 last_stand: false,
             },
             &mut 0,
             |r| BareHandsIdentity::create_plain(r, registry_id, None),
-            |_, _| {
+            |_, desc| {
+                let color = |value: Option<zomboid_engine::zombie::core::immutable_color::ImmutableColor>| {
+                    value.map(|c| [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0) as i32))
+                };
                 Ok(HumanVisual {
-                    skin_texture: 0,
-                    skin_texture_name: Some(skin_name.into()),
+                    skin_color: color(desc.human_visual.skin_color),
+                    skin_texture: desc.human_visual.skin_texture,
+                    skin_texture_name: desc.human_visual.skin_texture_name.clone().or(Some(skin_name.into())),
+                    zombie_rot_stage: desc.human_visual.zombie_rot_stage,
+                    hair_model: desc.human_visual.hair_model.clone(),
+                    beard_model: desc.human_visual.beard_model.clone(),
+                    hair_color: color(desc.human_visual.hair_color),
+                    beard_color: color(desc.human_visual.beard_color),
+                    natural_hair_color: color(desc.human_visual.natural_hair_color),
+                    natural_beard_color: color(desc.human_visual.natural_beard_color),
+                    body_hair: desc.human_visual.body_hair,
+                    non_attached_hair: desc.human_visual.non_attached_hair.clone(),
+                    body_visuals: body_visuals.clone(),
                     ..Default::default()
                 })
             },
             |_, _| Ok(()),
         )?;
+        if let Some(character) = character {
+            let mut traits = CharacterTraits::default();
+            for trait_id in &character.traits {
+                traits.add(trait_id.clone());
+            }
+            player.traits = traits;
+        }
         // Original IsoWorld calls applyTraits after constructing the player.
-        // The neutral desktop descriptor has no profession/trait bonuses.
-        // Admitted native save progress replaces this fresh profile on restore.
-        player.initialize_neutral_perks()?;
+        // Keep selected trait membership; profession and XP application are not
+        // implemented by this desktop runtime, so don't overwrite the selected descriptor.
+        if character.is_none_or(|c| c.descriptor.profession.is_empty() && c.descriptor.xp_boosts.is_empty()) {
+            player.initialize_neutral_perks()?;
+        } else {
+            log::warn!("selected profession/XP boosts retained on descriptor; desktop progression initialization is not ported");
+        }
+        let mut appearance_visuals = Vec::new();
+        if let Some(character) = character {
+            let mut outfits = ZombieOutfitVisualLoader::new(root)?;
+            let outfit = outfits.load(female, skin_name, &body_visuals, render_skinning)?;
+            texture = (outfit.rgba, outfit.size.0, outfit.size.1);
+            appearance_visuals.extend(outfit.equipment);
+            let features = EquipmentAssetLoader::new(root, female)?;
+            for feature in [&character.hair, &character.beard].into_iter().flatten() {
+                match features.load_menu_feature(&feature.model, &feature.texture, feature.tint, render_skinning) {
+                    Ok(visual) => appearance_visuals.push(visual),
+                    Err(error) => log::warn!("selected avatar feature {} skipped: {error}", feature.model),
+                }
+            }
+        }
         let square = scene
             .current_square(spawn.x, spawn.y, spawn.z as f32)
             .ok_or("player spawn has no resident square")?;
@@ -216,6 +304,10 @@ impl DesktopPlayer {
             shove_damage_bounds:ShoveWeapon::bare_hands_damage_bounds(scripts.item(index))?,
             shove_endurance_mod,shove_uses_endurance,shove_weight,
             texture,
+            appearance_visuals,
+            female,
+            body_mesh,
+            body_skin,
             equipment_root:root.to_owned(),equipment_loader:RefCell::new(None),equipment_visuals:RefCell::new(Vec::new()),equipment_key:RefCell::new(None),equipment_uploaded:Cell::new(false),
             previous_run: false,
             auto_drink: true,
@@ -242,7 +334,14 @@ impl DesktopPlayer {
     ) -> Result<CharacterRenderer, String> {
         self.equipment_uploaded.set(false);
         let (rgba, w, h) = &self.texture;
-        CharacterRenderer::new(device, queue, format, self.assets.mesh(), rgba, (*w, *h))
+        CharacterRenderer::new(
+            device,
+            queue,
+            format,
+            self.body_mesh.as_ref().unwrap_or_else(|| self.assets.mesh()),
+            rgba,
+            (*w, *h),
+        )
     }
 
     /// Original ordinary static held-weapon branch and clean maskless worn models.
@@ -254,10 +353,10 @@ impl DesktopPlayer {
         let hide=self.controller.fence_climb_pending_or_active()||self.controller.rope_pending_or_active()||(self.controller.window_action_pending_or_active()&&!welding);
         let key=(e.primary(),if welding{None}else{e.secondary()},e.worn().iter().map(|w|w.item).collect::<Vec<_>>(),hide);
         if self.equipment_key.borrow().as_ref()!=Some(&key){
-            let mut visuals=Vec::new();
+            let mut visuals=self.appearance_visuals.clone();
             if key.0.is_some()||key.1.is_some()||!key.2.is_empty(){
                 let mut loader=self.equipment_loader.borrow_mut();
-                if loader.is_none(){*loader=Some(EquipmentAssetLoader::new(&self.equipment_root,false)?);}
+                if loader.is_none(){*loader=Some(EquipmentAssetLoader::new(&self.equipment_root,self.female)?);}
                 let loader=loader.as_ref().unwrap();
                 let scripts=&scene.state.as_ref().ok_or("missing engine world")?.world.scripts;
                 if !hide{
@@ -271,7 +370,7 @@ impl DesktopPlayer {
                 for w in e.worn(){
                     let item=inv.items().get(w.item).ok_or("stale worn item")?;
                     let clothing=item.clothing().ok_or("worn visual not supported")?;
-                    visuals.push(loader.load_worn(&clothing.asset,&clothing.visual,self.assets.skinning())?);
+                    visuals.push(loader.load_worn(&clothing.asset,&clothing.visual,self.render_skinning())?);
                 }
             }
             *self.equipment_visuals.borrow_mut()=visuals;
@@ -287,8 +386,11 @@ impl DesktopPlayer {
 
     pub fn skinning(&self)->&zomboid_engine::zombie::core::skinnedmodel::model::skinning_data::SkinningData {self.assets.skinning()}
 
+    /// Target bone ordering used by this character's body renderer and all skinned equipment.
+    pub fn render_skinning(&self)->&SkinningData {self.body_skin.as_ref().unwrap_or_else(|| self.assets.skinning())}
+
     pub fn palette(&self) -> Result<Vec<Matrix4f>, String> {
-        self.controller.skin_palette(self.assets.skinning())
+        self.controller.skin_palette(self.body_skin.as_ref().unwrap_or_else(|| self.assets.skinning()))
     }
 
     pub fn angle(&self) -> f32 {
@@ -1664,5 +1766,60 @@ impl DesktopPlayer {
             }
         });
         result.map(|()| door_target)
+    }
+}
+
+#[cfg(test)]
+mod character_handoff_tests {
+    use super::*;
+    use zomboid_engine::zombie::{
+        lua::character_spawn::SelectedCharacter,
+        scripting::objects::resource_location::ResourceLocation,
+        ui::ui_3d_model::MenuAvatarClothing,
+    };
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 map/assets (PZ_ROOT)"]
+    fn authored_scene_new_game_character_reaches_desktop_player() -> Result<(), String> {
+        let root = PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let spawn = Player { x: 8303.5, y: 11689.5, z: 0 };
+        let scene = zomboid_scene::scene::load_streaming(&root, None, spawn.x, spawn.y, 2, false)
+            .map_err(|e| e.to_string())?;
+        let trait_id = ResourceLocation::of("Brave")?;
+        let character = SelectedCharacter {
+            descriptor: SurvivorDesc {
+                female: true,
+                forename: "Rust Handoff".into(),
+                ..Default::default()
+            },
+            traits: vec![trait_id.clone()],
+            skin_texture: "FemaleBody05".into(),
+            hair: None,
+            beard: None,
+            clothing: vec![MenuAvatarClothing {
+                asset: "Apron_BBQ".into(),
+                tint: [255; 3],
+                texture_choice: Some(0),
+                base_texture: None,
+            }],
+        };
+        let mut player = DesktopPlayer::new_with_character(&root, &scene, spawn, None, Some(&character))?;
+        let local = &player.controller.player;
+        assert_eq!((local.base.moving.x, local.base.moving.y, local.base.moving.z), (spawn.x, spawn.y, spawn.z as f32));
+        assert_eq!(local.base.descriptor.as_ref().map(|d| d.forename.as_str()), Some("Rust Handoff"));
+        assert_eq!(local.base.human_visual.skin_texture_name.as_deref(), Some("FemaleBody05"));
+        assert!(local.base.female);
+        assert!(local.traits.get(&trait_id), "selected trait was dropped at desktop handoff");
+        assert!(!player.appearance_visuals.is_empty(), "installed hair/clothing produced no desktop model visuals");
+        assert!(player.texture.0.chunks_exact(4).any(|pixel| pixel[3] != 0), "composited body texture is transparent");
+        let palette = player.palette()?;
+        assert_eq!(palette.len(), player.render_skinning().num_bones(), "female palette uses the wrong target skeleton");
+        let before = player.position();
+        for _ in 0..10 {
+            player.tick(&scene, [false, false, false, true], false, false, None, |_, _| {})?;
+        }
+        let after = player.position();
+        assert!((after.x - before.x).abs() + (after.y - before.y).abs() > 0.01, "selected character did not move in the authored scene");
+        Ok(())
     }
 }

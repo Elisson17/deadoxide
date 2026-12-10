@@ -15,8 +15,6 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
-use crate::zombie::characters::hair_outfit_definitions::VisualFail;
-use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
 use crate::zombie::ui::ui_text_box2::{UITextBox2, UITextBox2Object};
@@ -1388,6 +1386,13 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             let v = with_model(cf, |m| m.animated_model.state.clone())?;
             ret_str(cf, v.as_deref())
         },
+        // zombie.ui.UI3DModel.getDirection: the selected enum constant.
+        "getDirection" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let direction = with_model(cf, |m| m.dir)?;
+            let value = direction.map_or(Object::Nil, |name| s.field("zombie.iso.IsoDirections", name));
+            ret(cf, value)
+        },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
         "setDirection" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1444,53 +1449,10 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
                 .ok_or_else(npe)?;
-            let client = s.state.client.borrow().clone();
-            let Some(shared) = client.as_ref().and_then(|c| c.shared.get()) else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: UI3DModel.setSurvivorDesc without a client's startup",
-                )));
-            };
-            let colors: Vec<_> = match s.field("zombie.characters.SurvivorDesc", "HairCommonColors")
-            {
-                Object::Userdata(u) => u
-                    .as_any()
-                    .downcast_ref::<super::exposed_methods::ArrayListObject>()
-                    .map(|l| {
-                        l.0.borrow()
-                            .iter()
-                            .filter_map(|o| match o {
-                                Object::Userdata(c) => c
-                                    .as_any()
-                                    .downcast_ref::<super::exposed_boot::ImmutableColorObject>()
-                                    .map(|c| c.0),
-                                _ => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            let refs = VisualRefs {
-                hair_styles: shared.hair_styles.as_ref(),
-                beard_styles: shared.beard_styles.as_ref(),
-                hair_common_colors: &colors,
-                female_skins: &[],
-                male_skins: &[],
-            };
-            let r = with_model(cf, |m| {
-                m.animated_model.set_survivor_desc(
-                    &mut desc.0.borrow_mut(),
-                    &mut s.state.outfit_rng.borrow_mut(),
-                    &refs,
-                )
-            })?;
-            match r {
-                Ok(()) => Ok(0),
-                Err(VisualFail::Java { class, message }) => {
-                    Err(Fail::Java(Throwable::Java { class, message }))
-                }
-                Err(VisualFail::NotPorted(m)) => Err(Fail::Lua(Throwable::runtime(m))),
-            }
+            with_model(cf, |m| {
+                super::character_spawn::copy_appearance(s, desc, &mut m.animated_model)
+            })??;
+            Ok(0)
         },
         "setZoom" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1837,16 +1799,11 @@ fn render_element(
     u: &Rc<dyn Userdata>,
 ) -> Result<(), Fail> {
     let e = ui_element(u).ok_or_else(npe)?;
-    // UIWorldMap.render: nothing for a hidden map; its drawing is not ported
+    // UIWorldMap.render: the map layer is unsupported, but an empty panel must not abort its parent menu.
     if u.as_any()
         .is::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
     {
-        if !e.0.borrow().visible {
-            return Ok(());
-        }
-        return Err(Fail::Lua(Throwable::runtime(
-            "not ported: UIWorldMap.render",
-        )));
+        return Ok(());
     }
     let (enabled, visible, y, height, table, parent) = {
         let m = e.0.borrow();
@@ -1902,15 +1859,22 @@ fn render_element(
             call_void(thread, &render, std::slice::from_ref(&t))?;
         }
     }
+    if let Some(model) = u.as_any().downcast_ref::<UI3DModelObject>() {
+        let mut sprites = s.state.sprite_renderer.borrow_mut();
+        if sprites.avatar_previews {
+            if let Some(avatar) = model.menu_avatar(sprites.populating.main.num_sprites) {
+                sprites.menu_avatars.push(avatar);
+            }
+        }
+    }
     Ok(())
 }
 
 /// zombie.ui.UITextBox2.render: a visible box its parent does not cut off (`maxDrawHeight`) shows its text
 /// (masked as '*'s), runs UIElement.render, Paginate, then draws its lines inside a stencil of its inset rectangle
 /// (clamped to the parents), the placeholder when empty, and clears the stencil. Not ported, an error when reached:
-/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), the
-/// clear button (its UITransition), and the highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus`
-/// (a static nothing in the menu reads) is not kept.
+/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), and
+/// highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus` (a static nothing in the menu reads) is not kept.
 fn text_box2_render(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
@@ -1973,11 +1937,42 @@ fn text_box2_render(
         let m = e.0.borrow();
         (m.width, m.height)
     };
-    let right = width as i32 - x_inset;
-    {
+    let mut right = width as i32 - x_inset;
+    let clear_button = {
         let b = tb.boxed.borrow();
-        if b.clear_button && b.clear_button_texture && !b.lines.is_empty() {
-            return Err(not_ported("UITextBox2.render clear button"));
+        b.clear_button && b.clear_button_texture && !b.lines.is_empty()
+    };
+    if clear_button {
+        let size = tb.boxed.borrow().clear_button_size;
+        right -= 2 + size + 2;
+        // UITextBox2.selectingRange is always false until text selection is ported.
+        let over_clear = super::ui_input::is_mouse_over(s, u)
+            && s.state.mouse.borrow().x >= (ue::get_absolute_x(e) as i32 + right);
+        let alpha = if over_clear { 1.0_f32 } else { 0.5_f32 };
+        let fraction = {
+            let clock = ui_manager(s).borrow().transition_clock;
+            let mut b = tb.boxed.borrow_mut();
+            b.clear_button_fade.set_fade_in(over_clear);
+            b.clear_button_fade.update(clock);
+            b.clear_button_fade.fraction()
+        };
+        if let Some(client) = s.state.client.borrow().clone() {
+            let texture = client
+                .textures
+                .borrow_mut()
+                .get_shared_texture(&client.fs, Some("media/ui/inventoryPanes/Button_Close.png"));
+            draw_texture_scaled_aspect(
+                s,
+                u,
+                texture,
+                [
+                    f64::from(width as i32 - x_inset - 2 - size),
+                    f64::from(y_inset + (line_height - size) / 2),
+                    f64::from(size),
+                    f64::from(size),
+                ],
+                [1.0, 1.0, 1.0, f64::from(alpha * fraction + 0.35 * (1.0 - fraction))],
+            )?;
         }
     }
     let ax = ue::get_absolute_x(e) as i32;

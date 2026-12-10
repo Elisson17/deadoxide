@@ -431,6 +431,33 @@ fn ret_imm(cf: &FrameRef, c: ImmutableColor) -> super::exposer::Ret {
     )
 }
 
+/// HumanVisual's color setters assign the nullable ImmutableColor argument without another random draw.
+fn set_visual_color(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    count: i32,
+    field: fn(&mut LiveHumanVisual) -> &mut Option<ImmutableColor>,
+) -> super::exposer::Ret {
+    want_args(count, true, 1)?;
+    let argument = cf.get(1);
+    let color = match &argument {
+        Object::Nil => None,
+        Object::Userdata(value) => Some(
+            value
+                .as_any()
+                .downcast_ref::<super::exposed_boot::ImmutableColorObject>()
+                .ok_or_else(|| super::exposed_methods::type_error("ImmutableColor", &argument))?
+                .0,
+        ),
+        _ => return Err(super::exposed_methods::type_error("ImmutableColor", &argument)),
+    };
+    with_visual(s, cf, |visual, _, _, _| {
+        *field(visual) = color;
+        Ok(())
+    })?;
+    Ok(0)
+}
+
 /// HumanVisual's instance methods (on a SurvivorDesc's visual).
 pub fn human_visual_method(name: &str) -> Option<Imp> {
     Some(match name {
@@ -479,6 +506,14 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
                 Ok(())
             })?;
             Ok(0)
+        },
+        "setHairColor" => |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.hair_color),
+        "setBeardColor" => |s, _, cf, n| set_visual_color(s, cf, n, |v| &mut v.beard_color),
+        "setNaturalHairColor" => |s, _, cf, n| {
+            set_visual_color(s, cf, n, |v| &mut v.natural_hair_color)
+        },
+        "setNaturalBeardColor" => |s, _, cf, n| {
+            set_visual_color(s, cf, n, |v| &mut v.natural_beard_color)
         },
         "getHairColor" => |s, _, cf, n| {
             want_args(n, true, 0)?;

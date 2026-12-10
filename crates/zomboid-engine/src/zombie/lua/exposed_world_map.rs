@@ -3,7 +3,7 @@
 //! UIWorldMap are `exposed_ui`'s. Same conventions as `exposed_methods`.
 use std::rc::Rc;
 
-use super::exposed_methods::{bool_arg, ret, ret_bool, string_arg, ud, want_args, with_this};
+use super::exposed_methods::{bool_arg, ret, ret_bool, ret_int, string_arg, ud, want_args, with_this};
 use super::exposer::{Fail, Imp};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Throwable};
@@ -91,6 +91,36 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 None => false,
             };
             ret_bool(cf, b)
+        },
+        // The stock spawn selection menu only needs map counts to decide whether to reset its preview.
+        // Map layers and image pyramids are not rendered by this runtime yet.
+        (UI_WORLD_MAP_V3, "clearData" | "clearImages" | "endDirectoryData" | "resetView") => {
+            |_, _, _, n| {
+                want_args(n, true, 0)?;
+                Ok(0)
+            }
+        },
+        (UI_WORLD_MAP_V3, "addData" | "addImages" | "addImagePyramid") => |_, _, _, n| {
+            want_args(n, true, 1)?;
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "setBoundsInSquares") => |_, _, _, n| {
+            want_args(n, true, 4)?;
+            Ok(0)
+        },
+        (UI_WORLD_MAP_V3, "getDataCount" | "getImagesCount") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_int(cf, 0)
+        },
+        (UI_WORLD_MAP_V3, "getImagePyramidWidthInSquares" | "getImagePyramidHeightInSquares") => {
+            |_, _, cf, n| {
+                want_args(n, true, 1)?;
+                ret_int(cf, 0)
+            }
+        },
+        (UI_WORLD_MAP_V3, "isDataLoaded") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, false)
         },
         _ => return None,
     })
