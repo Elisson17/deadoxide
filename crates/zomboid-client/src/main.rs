@@ -204,6 +204,9 @@ struct Gfx {
     atlas_tex: wgpu::Texture,
     player_buf: wgpu::Buffer,
     clear: [f64; 3],
+    /// the wall cutaway of player 0 (zomboid-scene cutaway_view.rs) and the client's frame clock for it
+    cutaway: zomboid_scene::cutaway_view::CutawayView,
+    cutaway_clock: std::time::Instant,
 }
 
 struct GpuInstanceBand {
@@ -558,6 +561,8 @@ impl Gfx {
             let mut depth=world_depth::WorldDepth::new(&device,format,root)?;
             depth.set_fbo_cache_enabled(fbo);
             depth.set_gpu_pages_enabled(root,page_mode,scene.shared_decoded_pages())?;
+            // ZOMBOID_NO_CUTAWAY=1 keeps the walls whole (the before-shot of the wall cutaway)
+            if std::env::var_os("ZOMBOID_NO_CUTAWAY").is_none(){depth.load_cutaway_masks(&device,&queue,root);}
             Some(depth)
         } else { None };
         let mut gfx = Self {
@@ -579,6 +584,8 @@ impl Gfx {
             atlas_tex: tex,
             player_buf,
             clear: scene.clear.map(|c| c as f64),
+            cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
+            cutaway_clock: std::time::Instant::now(),
         };
         gfx.set_instances(scene);
         if let Some(e) = gfx.depth_error.take() { return Err(e); }
@@ -669,6 +676,18 @@ impl Gfx {
         let z = p.z.floor() as i32;
         let max_z = self.min_level.saturating_add(cam.max_level as i32);
         let center=[p.x,p.y];
+        // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
+        // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
+        if self.world_depth.as_ref().is_some_and(|d|d.cutaway_enabled()){
+            let a=sample.map_or_else(||player.angle(),|s|s.angle);
+            let time_ms=1_000_000+self.cutaway_clock.elapsed().as_millis() as i64;
+            let changed=self.cutaway.update(scene,zomboid_scene::cutaway_view::CutawayPlayer{
+                x:p.x,y:p.y,z:p.z,forward:(a.cos(),a.sin())},time_ms);
+            if let Some(d)=self.world_depth.as_mut(){
+                d.apply_cutaway(&self.cutaway,&changed);
+                d.refresh_cutaway(&self.device,&self.queue,&self.atlas_tex,scene)?;
+            }
+        }
         let mut enc = self.device.create_command_encoder(&Default::default());
         if let Some(gpu)=&self.gpu_profiler{gpu.mark(&mut enc,0);}
         let depth=self.world_depth.as_mut().ok_or("missing world depth renderer")?

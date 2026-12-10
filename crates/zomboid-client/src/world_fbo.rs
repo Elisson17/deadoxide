@@ -25,9 +25,12 @@ struct FboTile {
 #[derive(Clone,Copy,Debug,Default)]
 pub(super) struct ParentDepth {pub uv:[f32;4],pub layer:u32,pub generation:u32,pub origin:[u32;2]}
 pub(super) struct SeamDraw {pub quad:SeamQuad,pub depth:ParentDepth}
+/// A wall pass of the cutaway: which cutaway texture layer masks it and where the quad's top-left corner is in it.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(super) struct CutMask {pub layer:u32,pub origin:[f32;2],pub attached:bool}
 pub(super) struct FboInput {
     pub tile:Tile,pub info:StaticRenderInfo,pub page:Option<PageHandle>,
-    pub parent:Option<ParentDepth>,pub seams:Vec<SeamDraw>,
+    pub parent:Option<ParentDepth>,pub seams:Vec<SeamDraw>,pub cut:Option<CutMask>,
 }
 impl FboTile{
     fn new(tile:Tile,alpha:f32,parent:ParentDepth,depth_delta:f32)->Self{
@@ -84,12 +87,16 @@ fn source_batches(tiles:impl Iterator<Item=FboInput>,dirty:Option<&HashSet<(i32,
         let mut groups:BTreeMap<GroupKey,Vec<(u8,SourceTile)>>=BTreeMap::new();
         let mut dynamic:BTreeMap<DynamicKey,Vec<(u8,SourceTile)>>=BTreeMap::new();
         use StaticRenderLayer::*;
-        let source=tiles.map(|FboInput{mut tile,info,page,parent,seams}|{
+        let source=tiles.map(|FboInput{mut tile,info,page,parent,seams,cut}|{
             if info.depth_flags&4!=0{tile.mode|=4;}
             if page.is_some(){tile.mode|=8;}
             if parent.is_some(){tile.mode=(tile.mode&!3)|16;}
             let parent=parent.unwrap_or_default();
-            let item=SourceTile{tile:FboTile::new(tile,info.alpha,parent,-info.depth_z_offset*0.0028867084),page};
+            let mut item=SourceTile{tile:FboTile::new(tile,info.alpha,parent,-info.depth_z_offset*0.0028867084),page};
+            if let Some(c)=cut{
+                item.tile.tile.mode|=if c.attached{128|256}else{128};
+                item.tile.seam_trim=c.origin;item.tile.mask_slot=c.layer;
+            }
             (item,info.layer,seams,info.roof_joins)
         }).collect::<Vec<_>>();
         for (item,layer,seams,joins) in &source{
@@ -736,7 +743,7 @@ mod tests{
             square:[x as f32,y as f32,z as f32],mode:0},
             info:StaticRenderInfo{layer,alpha:1.,depth_flags:0,parent_depth:None,
                 parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:joins,object:0,sprite_index:0},
-            page:None,parent:None,seams:Vec::new()}
+            page:None,parent:None,seams:Vec::new(),cut:None}
     }
     #[test] fn partial_instance_writes_reconstruct_full_geometry(){
         let make=|x|FboTile::new(Tile{rect:[x,0.,8.,8.],uv:[0.,0.,0.25,0.25],layer:0.,

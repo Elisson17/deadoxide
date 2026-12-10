@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 use zomboid_content::atlas::{Atlas,Sprite};
-use zomboid_scene::scene::{Scene, SpriteDepthKind,Instance,StreamSnapshot,StaticRenderFlags,StaticRenderInfoCache,FboRenderChunk,FboSpriteIdentity,FboDepthUsage};
+use zomboid_scene::scene::{Scene, SpriteDepthKind,Instance,StreamSnapshot,StaticRenderFlags,StaticRenderInfo,StaticRenderLayer,StaticRenderInfoCache,FboRenderChunk,FboSpriteIdentity,FboDepthUsage};
 #[path = "world_depth_cache.rs"]
 mod world_depth_cache;
 use world_depth_cache::{BandCommands,BufferPool,BUNDLE_BUILD_BUDGET};
@@ -20,7 +20,10 @@ use world_depth_cache::{BandCommands,BufferPool,BUNDLE_BUILD_BUDGET};
 mod world_fbo;
 #[path = "world_fbo_seams.rs"]
 mod world_fbo_seams;
-use world_fbo::{FboCache,SourceBindings,ParentDepth,FboInput,SeamDraw};
+#[path = "world_cutaway.rs"]
+mod world_cutaway;
+use world_fbo::{FboCache,SourceBindings,ParentDepth,FboInput,SeamDraw,CutMask};
+use zomboid_scene::cutaway_view::{CutawayFrame,CutawayView};
 use world_fbo_seams::{SeamAssets,seam_quad,STATIC_LAYERS};
 pub use world_fbo::FboCacheStats;
 
@@ -135,6 +138,12 @@ pub struct WorldDepth {
     parent_generation:u32,
     seam_assets:Option<SeamAssets>,
     seams_uploaded:bool,
+    /// media/wallcutaways.png and windowframe_cutaways(_2,_3).png, one array layer each (world_cutaway.rs)
+    cut_masks:wgpu::Texture,
+    cut_enabled:bool,
+    cut_refresh:bool,
+    cut_frame:CutawayFrame,
+    cut_dirty:HashSet<ChunkKey>,
     static_flags:StaticRenderFlags,
     render_info_cache:StaticRenderInfoCache,
     chunk_usage:HashMap<(i32,i32),ChunkUsage>,
@@ -273,6 +282,13 @@ fn parent_slot_plan(old:&HashMap<String,(u32,u32)>,names:&[String],generation:u3
     }
     Ok((next,generation,added))
 }
+/// The passes of a cut wall object, when this sprite belongs to one that `DoCutawayShader` draws through a mask
+/// (and whether it is the attached/overlay part of the object rather than its main sprite).
+fn cut_object<'a>(frame:&'a CutawayFrame,info:&StaticRenderInfo,m:(i32,i32,i32,i32))
+    ->Option<(&'a zomboid_scene::cutaway_view::CutObject,bool)>{
+    if !matches!(info.layer,StaticRenderLayer::MinusFloor|StaticRenderLayer::MinusFloorSE){return None;}
+    frame.objects.get(&(m.0,m.1,m.2,info.object)).map(|c|(c,info.sprite_index>0))
+}
 fn array_view(t: &wgpu::Texture) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -372,6 +388,7 @@ impl WorldDepth {
                     binding:5,visibility:wgpu::ShaderStages::FRAGMENT,
                     ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None,
                 },
+                tex_layout(6),
             ],
         });
         let shader = device.create_shader_module(wgpu::include_wgsl!("world_depth.wgsl"));
@@ -437,6 +454,16 @@ impl WorldDepth {
             parent_generation:0,
             seam_assets:None,
             seams_uploaded:false,
+            cut_masks:device.create_texture(&wgpu::TextureDescriptor{
+                label:Some("wall cutaway masks"),
+                size:wgpu::Extent3d{width:world_cutaway::MASK_W,height:world_cutaway::MASK_H,depth_or_array_layers:world_cutaway::MASK_LAYERS},
+                mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Rgba8Unorm,
+                usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[],
+            }),
+            cut_enabled:false,
+            cut_refresh:false,
+            cut_frame:CutawayFrame::default(),
+            cut_dirty:HashSet::new(),
             static_flags:StaticRenderFlags::load(root)?,
             render_info_cache:StaticRenderInfoCache::default(),
             chunk_usage:HashMap::new(),
@@ -512,6 +539,40 @@ impl WorldDepth {
         Ok(())
     }
     pub fn uses_gpu_pages(&self)->bool{self.gpu_pages.is_some()}
+    /// Upload the cutaway mask PNGs of the player's install. Without them (or without the FBO cache) no wall is cut.
+    pub fn load_cutaway_masks(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,root:&Path){
+        if !self.fbo_enabled{return;}
+        match world_cutaway::load_masks(root){
+            Ok(layers)=>{
+                let rects=layers.iter().enumerate().map(|(i,bytes)|TextureRect{layer:i as u32,x:0,y:0,
+                    width:world_cutaway::MASK_W,height:world_cutaway::MASK_H,bytes});
+                match upload_rects(device,queue,&self.cut_masks,4,rects){
+                    Ok(())=>self.cut_enabled=true,
+                    Err(e)=>log::warn!("wall cutaway masks not uploaded: {e}"),
+                }
+            }
+            Err(e)=>log::warn!("wall cutaway disabled: {e}"),
+        }
+    }
+    pub fn cutaway_enabled(&self)->bool{self.cut_enabled&&self.fbo_enabled}
+    /// Take the frame `view` just computed; the chunks in `changed` are rebuilt by `refresh_cutaway`.
+    pub fn apply_cutaway(&mut self,view:&CutawayView,changed:&[(i32,i32)]){
+        if changed.is_empty(){return;}
+        self.cut_frame=view.frame().clone();
+        self.cut_dirty.extend(changed.iter().copied());
+    }
+    /// Rebuild the chunk tiles of walls that were cut or restored. Page mode rebuilds only those chunks; the atlas mode
+    /// publishes the whole scene again (its FBO cache keeps the rasters of unchanged chunks).
+    pub fn refresh_cutaway(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,color:&wgpu::Texture,scene:&Scene)->Result<(),String>{
+        if self.cut_dirty.is_empty(){return Ok(());}
+        let done=if self.uses_gpu_pages(){
+            self.cut_refresh=true;
+            let r=self.sync_page_scene(device,queue,scene);
+            self.cut_refresh=false;r
+        }else{self.sync_prepared(device,queue,color,scene)};
+        self.cut_dirty.clear();
+        done
+    }
     pub(crate) fn depth_cache_stats(&self)->[crate::byte_cache::CacheStats;6]{
         let a=self.loader.cache_stats();
         let b=self.gpu_pages.as_ref().map_or_else(Default::default,GpuPages::depth_cache_stats);
@@ -572,6 +633,8 @@ impl WorldDepth {
         let (hits,misses)=self.render_info_cache.last_counts();
         let (updated,removed)=self.render_info_cache.last_changed_chunks();
         let mut dirty:HashSet<ChunkKey>=updated.iter().chain(removed).copied().collect();
+        // chunks whose cut walls changed since their tiles were built (cutaway_view.rs)
+        dirty.extend(self.cut_dirty.iter().copied());
         let atlas=&scene.atlas;
         for key in removed {
             if let Some(usage)=self.chunk_usage.remove(key){self.depth_usage_index.remove(&usage.depth_usage);}
@@ -601,7 +664,8 @@ impl WorldDepth {
         }).collect::<Result<Vec<_>,String>>()?;
         let pages=self.gpu_pages.as_mut().ok_or("GPU pages disabled")?;
         let requests=Self::page_requests(pages,&names)?;
-        pages.commit(&requests)?;
+        // a cutaway refresh republishes the same resident pages (nothing staged): only the cut chunks' tiles are rebuilt
+        if !self.cut_refresh{pages.commit(&requests)?;}
         let commit_ms=timing.elapsed().as_secs_f64()*1000.;
         let timing=std::time::Instant::now();
         self.page_binds.retain(|handle,_|pages.is_pinned(handle));
@@ -673,6 +737,7 @@ impl WorldDepth {
         // still apply. Parent texture growth recreates bindings, not geometry.
         let mut active_generations=HashSet::new();
         let parent_view=array_view(&self.parent_maps);
+        let cut_view=array_view(&self.cut_masks);
         for handle in pages.active_handles(){
             active_generations.insert(handle.generation);
             let views=pages.views(handle).ok_or("missing active source page")?;
@@ -686,6 +751,7 @@ impl WorldDepth {
                         wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&self.sampler)},
                         wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&parent_view)},
                         wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(&self.world_sampler)},
+                        wgpu::BindGroupEntry{binding:6,resource:wgpu::BindingResource::TextureView(&cut_view)},
                     ],
                 });
                 self.page_binds.insert(handle.clone(),bind);
@@ -788,8 +854,20 @@ impl WorldDepth {
                     };
                     seams.push(SeamDraw{quad,depth});
                 }
-                tiles.push(FboInput{tile:Tile{rect:v.rect,uv:*uv,layer:0.,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode},
-                    info,page:Some(handle.clone()),parent,seams});
+                let tile=Tile{rect:v.rect,uv:*uv,layer:0.,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode};
+                if let Some((cut,attached))=cut_object(&self.cut_frame,&info,m){
+                    // DoCutawayShader draws this wall through the mask instead of the whole sprite (no seam fix)
+                    for pass in &cut.passes{
+                        let Some(c)=world_cutaway::clip(sprite,tile.rect,tile.uv,parent.map(|p|p.uv),pass,attached)else{continue;};
+                        let mut info=info.clone();info.roof_joins.clear();info.seams=0;
+                        let mut parent=parent;
+                        if let (Some(p),Some(uv))=(parent.as_mut(),c.parent_uv){p.uv=uv;}
+                        tiles.push(FboInput{tile:Tile{rect:c.rect,uv:c.uv,..tile},info,page:Some(handle.clone()),parent,
+                            seams:Vec::new(),cut:Some(c.mask)});
+                    }
+                    continue;
+                }
+                tiles.push(FboInput{tile,info,page:Some(handle.clone()),parent,seams,cut:None});
             }
         }
         for (index,refs) in links{
@@ -984,6 +1062,7 @@ impl WorldDepth {
                 },
                 wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&array_view(&self.parent_maps))},
                 wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(&self.sampler)},
+                wgpu::BindGroupEntry{binding:6,resource:wgpu::BindingResource::TextureView(&array_view(&self.cut_masks))},
             ],
         }));
         self.bound_color=Some(color.clone());
@@ -992,15 +1071,29 @@ impl WorldDepth {
             let changed=uploads.iter().map(|(s,_)|sprite_key(s)).collect();
             let fbo=self.fbo.get_or_insert_with(||FboCache::new(device,self.format,&self.layout));
             fbo.set_high_res(self.fbo_high_res);
-            let tiles=scene.instances.iter().zip(&scene.meta).zip(&scene.depth_kind).zip(info).map(|(((v,m),kind),info)|{
+            // sprite rectangles of the cut walls only, found by atlas position
+            let cut_frame=&self.cut_frame;
+            let cut_sprites:HashMap<(u32,u32,u32),Sprite>=if cut_frame.objects.is_empty(){HashMap::new()}else{
+                atlas.sprites.values().map(|s|(sprite_key(s),*s)).collect()
+            };
+            let tiles=scene.instances.iter().zip(&scene.meta).zip(&scene.depth_kind).zip(info).flat_map(|(((v,m),kind),info)|{
                 let mode=match kind{
                     SpriteDepthKind::Tree=>2,
                     SpriteDepthKind::WorldItem=>3,
                     _ if map_available.get(&key(v)).copied().unwrap_or(false)=>0,
                     _=>1,
                 };
-                FboInput{tile:Tile{rect:v.rect,uv:v.uv,layer:v.layer,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode},
-                    info,page:None,parent:None,seams:Vec::new()}
+                let tile=Tile{rect:v.rect,uv:v.uv,layer:v.layer,square:[m.0 as f32,m.1 as f32,m.2 as f32],mode};
+                if let Some((cut,attached))=cut_object(cut_frame,&info,*m){
+                    let Some(sprite)=cut_sprites.get(&key(v))else{return Vec::new();};
+                    return cut.passes.iter().filter_map(|pass|{
+                        let c=world_cutaway::clip(sprite,tile.rect,tile.uv,None,pass,attached)?;
+                        let mut info=info.clone();info.roof_joins.clear();info.seams=0;
+                        Some(FboInput{tile:Tile{rect:c.rect,uv:c.uv,..tile},info,page:None,parent:None,
+                            seams:Vec::new(),cut:Some(c.mask)})
+                    }).collect();
+                }
+                vec![FboInput{tile,info,page:None,parent:None,seams:Vec::new(),cut:None}]
             });
             fbo.sync(device,queue,tiles,&changed,(atlas.width,atlas.height),!preserve_maps);
             // FBO path owns its source buffers. Direct diagnostic path is
