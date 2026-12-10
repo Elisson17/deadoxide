@@ -32,6 +32,9 @@ pub struct IsoChunk {
     pub refs: Vec<i32>,
     /// zombie.iso.IsoChunk.jobType
     pub job_type: JobType,
+    /// zombie.iso.IsoChunk.adjacentChunkLoadedCounter: how many neighbouring chunks have finished loading
+    /// (`checkAdjacentChunks`); the cutaway data of the chunk is rebuilt when it changes.
+    pub adjacent_chunk_loaded_counter: i32,
 }
 
 /// zombie.iso.IsoChunk.JobType
@@ -80,6 +83,19 @@ impl IsoChunk {
             return None;
         }
         self.squares.get_mut(&z)?[(x + y * 8) as usize].as_deref_mut()
+    }
+    /// zombie.iso.IsoChunk.isValidLevel
+    pub fn is_valid_level(&self, level: i32) -> bool {
+        level >= self.min_level && level <= self.max_level
+    }
+    /// zombie.iso.IsoChunk.squaresIndexOfLevel
+    pub fn squares_index_of_level(&self, world_square_z: i32) -> i32 {
+        world_square_z - self.min_level
+    }
+    /// zombie.iso.IsoChunk.getSquaresForLevel: the 64 squares (`x + y * 8`) of a level of the chunk's range; a level
+    /// outside the range is an ArrayIndexOutOfBoundsException in the original, an empty slice here.
+    pub fn get_squares_for_level(&self, world_square_z: i32) -> &[Option<Box<IsoGridSquare>>] {
+        self.squares.get(&world_square_z).map_or(&[], Vec::as_slice)
     }
     /// zombie.iso.IsoChunk.setMinMaxLevel: levels outside the new range are dropped, new levels start empty.
     pub fn set_min_max_level(&mut self, min_level: i32, max_level: i32) {

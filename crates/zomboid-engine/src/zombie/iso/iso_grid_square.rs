@@ -46,6 +46,12 @@ pub struct IsoGridSquare {
     /// `properties` cannot say it: one object with both `HoppableN` and `HoppableW` is a NORTH_SOUTH hoppable only, and
     /// a non-hoppable wall removes `HoppableN` from the union.
     pub hoppable_edges: u8,
+    /// zombie.iso.IsoGridSquare.playerCutawayFlags: per player, bit 1 = north wall cut away, bit 2 = west wall.
+    pub player_cutaway_flags: [i8; 4],
+    /// zombie.iso.IsoGridSquare.playerCutawayFlagLockUntilTimes
+    pub player_cutaway_flag_lock_until_times: [i64; 4],
+    /// zombie.iso.IsoGridSquare.targetPlayerCutawayFlags
+    pub target_player_cutaway_flags: [i8; 4],
 }
 
 impl IsoGridSquare {
@@ -71,7 +77,58 @@ impl IsoGridSquare {
             properties_dirty: true,
             chunk_loaded: true,
             hoppable_edges: 0,
+            player_cutaway_flags: [0; 4],
+            player_cutaway_flag_lock_until_times: [0; 4],
+            target_player_cutaway_flags: [0; 4],
         }
+    }
+
+    /// zombie.iso.IsoGridSquare.setPlayerCutawayFlag: the target flags are `flags & 3` at once; the shown flags follow
+    /// them only once the 750 ms lock of the last change has passed.
+    pub fn set_player_cutaway_flag(&mut self, player_index: usize, flags: i32, current_time_millis: i64) {
+        self.target_player_cutaway_flags[player_index] = (flags & 3) as i8;
+        if current_time_millis > self.player_cutaway_flag_lock_until_times[player_index]
+            && self.player_cutaway_flags[player_index] != self.target_player_cutaway_flags[player_index]
+        {
+            self.player_cutaway_flags[player_index] = self.target_player_cutaway_flags[player_index];
+            self.player_cutaway_flag_lock_until_times[player_index] = current_time_millis + 750;
+        }
+    }
+
+    /// zombie.iso.IsoGridSquare.addPlayerCutawayFlag
+    pub fn add_player_cutaway_flag(&mut self, player_index: usize, flag: i32, current_time_millis: i64) {
+        let flags = i32::from(self.target_player_cutaway_flags[player_index]) | flag;
+        self.set_player_cutaway_flag(player_index, flags, current_time_millis);
+    }
+
+    /// zombie.iso.IsoGridSquare.clearPlayerCutawayFlag
+    pub fn clear_player_cutaway_flag(&mut self, player_index: usize, flag: i32, current_time_millis: i64) {
+        let flags = i32::from(self.target_player_cutaway_flags[player_index]) & !flag;
+        self.set_player_cutaway_flag(player_index, flags, current_time_millis);
+    }
+
+    /// zombie.iso.IsoGridSquare.getPlayerCutawayFlag: with `PerformanceSettings.fboRenderChunk` (`fbo_render_chunk`,
+    /// true in the game's default) the target flags, else the shown flags while the lock lasts.
+    pub fn get_player_cutaway_flag(&self, player_index: usize, current_time_millis: i64, fbo_render_chunk: bool) -> i32 {
+        if fbo_render_chunk || current_time_millis > self.player_cutaway_flag_lock_until_times[player_index] {
+            i32::from(self.target_player_cutaway_flags[player_index])
+        } else {
+            i32::from(self.player_cutaway_flags[player_index])
+        }
+    }
+
+    /// zombie.iso.IsoGridSquare.getObjectWithSprite: the first object whose sprite has that name.
+    pub fn get_object_with_sprite(&self, sm: &IsoSpriteManager, sprite_name: &str) -> Option<usize> {
+        self.objects.iter().position(|o| {
+            o.sprite
+                .is_some_and(|s| sm.sprite(s).name.as_deref() == Some(sprite_name))
+        })
+    }
+
+    /// zombie.iso.IsoGridSquare.getStairPillar
+    pub fn get_stair_pillar(&self, sm: &IsoSpriteManager) -> Option<usize> {
+        self.get_object_with_sprite(sm, "carpentry_02_94")
+            .or_else(|| self.get_object_with_sprite(sm, "carpentry_02_95"))
     }
 
     /// Remove an ordinary/special object without shifting the saved world-item membership.

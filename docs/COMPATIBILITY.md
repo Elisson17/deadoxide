@@ -2454,3 +2454,38 @@ Blocked, left for later:
 - In-game panels and multiplayer screens are not part of this branch: they come in a later one.
 Measure map (`tools/measure_ui.sh`): items 10 (options) and 11 (key bindings) and 31 (mods) are checked by
 `menuscreens`, item 30 (load game) by `menuload`; 13 (new game) and 14 (character creation) are partial and unmapped.
+
+## Wall cutaway, slice 1: `FBORenderCutaways` and the cutaway part of `IsoCell` (cutaway slice, 2026-12-10, Windows)
+
+Ported (`zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs`, `fbo_render_levels.rs`): `checkPlayerRoom`, `checkExteriorWalls`,
+`checkSlopedSurfaces`, `checkOccludedRooms`, `checkOrphanStructures`, both `doCutawayVisitSquares`, `IsCutawaySquare`,
+`isCutawayDueToPeeking` (garage door chain), `cutawayVisit`, `hasAnyCutawayWalls`, `invalidateChunk`, `IsCollapsibleBuildingSquare`,
+`CalculatePointsOfInterest`, `CalculateBuildingsToCollapse`, `checkHiddenBuildingLevels`, the getters (`getCollapsedBuildings`,
+`isBuildingCollapsed`, `CanBuildingSquareOccludePlayer`, `getFirstMultiLevelObject`, `isForceRenderSquare`,
+`shouldHideElevatedFloor`, `shouldRenderBuildingSquare`, `isRoofRoomSquare`), `ChunkLevelsData` (`recreateLevel*`,
+`clearPlayerCutawayFlags(2)`, `isAdjacentToRoom`, `hasRoomBelow`, `invalidateAll`, `removeFromWorld`), `OrphanStructures`,
+`CutawayWall`, `SlopedSurface`; `IsoCell.SetCutawayRoomsForPlayer`, `GetBuildingsInFrontOfCharacter`,
+`GetSquaresAroundPlayerSquare`; `IsoGridOcclusionData` (floors projected on a square); the `IsoGridSquare` player cutaway flags
+and their 750 ms lock; the part of `FBORenderLevels` the cutaway touches (on-screen, dirty flags).
+Entry point: `FboRenderCutaways::run_frame(&mut Env, &[chunk handles])`, the sequence of `FBORenderCell.renderTilesInternal`.
+
+Measured: `sh tools/oracle.sh cutaway` (`CutawayProbe`, `ClockAgent`, `tests/cutaway_walk.txt`): the ORIGINAL classes inside the
+booted oracle server over the `chunkload` window (19x19 chunks of the Continue save), per chunk level the exterior/all walls
+(with occluded room ids), sloped surfaces, orphan structure bits, `adjacentChunkLoadedCounter` and the four edge flags; then 13
+frames of a player walking around and through the two-storey house at 8034,11554 (streets on three sides, three ground-floor rooms,
+the roof level, 100 ms re-frames inside the 750 ms lock): per frame the eight booleans of the renderer, points of interest,
+buildings to collapse, cutaway room ids, every square with a cutaway flag (target, shown, lock time, flag at two clocks), the
+walls in range (exterior, all with occluded-squares masks, sloped, orphan), and the render levels' dirty flags. 2752 lines
+identical.
+Conditions: tileScale 2, zoom 1.0, `fboRenderChunk` on, one player, not aiming, no joypad, offscreen 1920x1080 centred on the
+player, `playerWindowPeekingRoomId` -1, fixed clock (`System.currentTimeMillis` inside `FBORenderCutaways` replaced by the
+probe's value), visibility all false.
+Not covered by the oracle (ported from the same Java, UNKNOWN until measured): aiming (the mouse point of interest, the second
+point of interest of `shouldCutaway*`), peeking through a window (`playerWindowPeekingRoomId != -1`, `isCutawayDueToPeeking`),
+garage doors, sloped surfaces in range (the window has none the walk reaches), visible squares (`isCouldSee`/`isCanSee`) and
+several players.
+PLACEHOLDERS: square visibility is the caller's `Visibility` (the native lighting is not ported); the renderer's "square has light
+info" test in `prepareChunksForUpdating` is taken as true; `IsoGridOcclusionData` is recomputed per call (the original caches it
+until `SquareChanged`), and its building set keeps discovery order where the original's `THashSet` iterates by identity hash (the
+probe's walk keeps one building in front of the player, so the order cannot matter there).
+Not ported: `LineDrawer` debug drawing, `ChunkLevelData.debugRender`, the object pools, everything else of `FBORenderCell`.

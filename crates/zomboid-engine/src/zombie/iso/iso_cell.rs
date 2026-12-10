@@ -15,6 +15,16 @@ pub struct IsoCell {
     pub height: i32,
     /// IsoCell.chunkMap: one per player slot
     pub chunk_map: [IsoChunkMap; 4],
+    /// IsoCell.occludedByOrphanStructureFlag
+    pub occluded_by_orphan_structure_flag: bool,
+    /// IsoCell.playerWindowPeekingRoomId
+    pub player_window_peeking_room_id: [i64; 4],
+    /// IsoCell.playerCutawaysDirty
+    pub player_cutaways_dirty: [bool; 4],
+    /// IsoCell.tempPlayerCutawayRoomIds
+    pub temp_player_cutaway_room_ids: [Vec<i64>; 4],
+    /// IsoCell.tempPrevPlayerCutawayRoomIds
+    pub temp_prev_player_cutaway_room_ids: [Vec<i64>; 4],
 }
 
 impl IsoCell {
@@ -32,6 +42,11 @@ impl IsoCell {
             width,
             height,
             chunk_map,
+            occluded_by_orphan_structure_flag: false,
+            player_window_peeking_room_id: [0; 4],
+            player_cutaways_dirty: [false; 4],
+            temp_player_cutaway_room_ids: Default::default(),
+            temp_prev_player_cutaway_room_ids: Default::default(),
         }
     }
 

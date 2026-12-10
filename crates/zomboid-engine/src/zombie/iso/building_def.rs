@@ -1,4 +1,5 @@
-use super::iso_meta_grid::RoomRef;
+use super::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
+use super::room_id;
 use super::room_def::RoomDef;
 use crate::zombie::core::math::pz_math;
 
@@ -142,6 +143,31 @@ impl BuildingDef {
             .map(|r| room_list[r.0 as usize].level)
             .fold(-100, i32::max)
     }
+    /// zombie.iso.BuildingDef.isEntirelyEmptyOutside: no proper room, only "emptyoutside" ones.
+    pub fn is_entirely_empty_outside(&self) -> bool {
+        self.rooms.is_empty() && !self.emptyoutside.is_empty()
+    }
+
+    /// zombie.iso.BuildingDef.getRoofRoomID: the id of the building's roof "room" on a level, made from the position of
+    /// the building in its meta cell (`me` is this building's handle). -1 when the cell or the building is not in the
+    /// meta grid. The original caches the answer per level in `roofRoomId`; nothing it reads changes afterwards, so the
+    /// answer is computed again here.
+    pub fn get_roof_room_id(&self, me: BuildingRef, meta: &IsoMetaGrid, level: i32) -> i64 {
+        let cell_x = self.x / 256;
+        let cell_y = self.y / 256;
+        let Some(meta_cell) = meta.get_cell_data(cell_x, cell_y) else {
+            return -1;
+        };
+        let Some(building_index) = meta_cell.buildings.iter().position(|b| *b == me) else {
+            return -1;
+        };
+        let room_index = (meta_cell.rooms.len() as i32)
+            .wrapping_add((building_index as i32).wrapping_mul(64))
+            .wrapping_add(32)
+            .wrapping_add(level);
+        room_id::make_id(cell_x, cell_y, room_index)
+    }
+
     /// zombie.iso.BuildingDef.getW
     pub fn get_w(&self) -> i32 {
         self.x2 - self.x

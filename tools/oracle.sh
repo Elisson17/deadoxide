@@ -82,7 +82,7 @@ server_case() {
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
@@ -533,6 +533,17 @@ sel chunkload && server_case chunkload ChunkLoadProbe "$PZ_SAVE" 8036 11561 19 0
 # starts with) for every registry id, on a worker thread as the World Streamer's loads run, a counting java.util.Random(id)
 # per id; the port's InventoryItemFactory::create_draws over the save's WorldDictionary.bin
 sel itemcreate && server_case itemcreate ItemCreateProbe "$PZ_SAVE"
+# cutaway: the ORIGINAL FBORenderCutaways (wall cutaway of the FBO chunk renderer), IsoCell.SetCutawayRoomsForPlayer /
+# GetBuildingsInFrontOfCharacter / GetSquaresAroundPlayerSquare, IsoGridOcclusionData and the IsoGridSquare cutaway flags
+# over the chunk window of chunkload, then a player walking the positions of tests/cutaway_walk.txt (fixed clock through
+# ClockAgent, visibility all false). See the header of tests/original_probe/CutawayProbe.java.
+if sel cutaway; then
+  mkdir -p target/original-probe/clock && javac -nowarn -encoding UTF-8 -d target/original-probe/clock tests/original_probe/ClockAgent.java \
+    && printf 'Premain-Class: ClockAgent\n' >target/original-probe/clock.mf \
+    && jar --create --file target/original-probe/clock.jar --manifest target/original-probe/clock.mf -C target/original-probe/clock . \
+    && { jvm_agent="$HERE_J/target/original-probe/clock.jar"; server_case cutaway CutawayProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62 "$HERE_J/tests/cutaway_walk.txt"; jvm_agent=; } \
+    || { echo "FAIL cutaway (ClockAgent)"; fail=1; }
+fi
 # msstate: MainScreenState's constructor, enter and update, ScreenElement's constructor, setY and update, the original
 # class over scripted runs (screen sizes, logo sizes, scrolling/jump-back/fading elements, a resize, a totalScale
 # change): the state's fields and every element's after each step
