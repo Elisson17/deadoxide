@@ -389,6 +389,26 @@ impl TextManager {
         Ok(())
     }
 
+    /// zombie.ui.TextManager.DrawStringRight(UIFont, double x, double y, String, double r, g, b, a): `x` moves left
+    /// by the font's width, then drawString.
+    pub fn draw_string_right(
+        &self,
+        sr: &mut crate::zombie::core::sprite_renderer::SpriteRenderer,
+        font: Option<UIFont>,
+        (mut x, y): (f64, f64),
+        str: Option<&[u16]>,
+        [r, g, b, a]: [f64; 4],
+    ) -> Result<(), String> {
+        let to_use = self.get_font_from_enum(font).ok_or(NPE)?;
+        let str = str.ok_or(NPE)?;
+        let f = to_use.borrow();
+        x -= f64::from(f.get_width(str));
+        f.draw_string(
+            sr, x as f32, y as f32, str, r as f32, g as f32, b as f32, a as f32,
+        );
+        Ok(())
+    }
+
     /// zombie.ui.TextManager.CentreStringYOffset
     pub fn centre_string_y_offset(
         &self,

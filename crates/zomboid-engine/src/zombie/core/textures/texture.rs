@@ -570,6 +570,30 @@ impl Textures {
             .clone()
     }
 
+    /// zombie.core.textures.Texture.trygetTexture (a client): getSharedTexture(name); none: null for a name with
+    /// "..", else `media/textures/<name>` (".png" added when missing) from the shared table, or loaded from the game
+    /// folder's file when the file map has one (registered in the bucket and the shared table).
+    pub fn try_get_texture(&mut self, fs: &ZomboidFileSystem, name: &str) -> Option<TextureRef> {
+        if let Some(t) = self.get_shared_texture(fs, Some(name)) {
+            return Some(t);
+        }
+        if name.contains("..") {
+            return None;
+        }
+        let mut file_name = format!("media/textures/{name}");
+        if !name.ends_with(".png") {
+            file_name.push_str(".png");
+        }
+        if let Some(t) = self.shared.get(&file_name) {
+            return Some(t.clone());
+        }
+        if fs.get_string_or(&file_name) == file_name {
+            return None;
+        }
+        // the file is there: getSharedTexture of that name loads and registers it the same way
+        self.get_shared_texture(fs, Some(&file_name))
+    }
+
     /// zombie.core.textures.Texture.getSharedTexture(String) (getSharedTextureInternal): cached by name; a ".png"
     /// name (not under "/mods/", not ".txt") by its file name without the extension in the packs' lookup; then the
     /// name itself in the lookup; then the bucket; a name without '.' is null; else the file of the game folder

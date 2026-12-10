@@ -394,6 +394,23 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // Core.getMicVolumeIndicator: VoiceManager.instance.getMicVolumeIndicator, `fmodReceiveBuffer == null ? 0 :
         // loudness`; only VoiceInitClient / ResetRecSound / InitRecDeviceForTest allocate the buffer, and nothing on
         // the menu path calls them: 0
+        // Core.getGameMode: the static `gameMode`
+        "getGameMode" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().game_mode.clone();
+            super::exposed_methods::ret_str(cf, Some(&v))
+        },
+        // Core.isChallenge / getChallengeID: the field `isChallenge` and the static `challengeId`
+        "isChallenge" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().challenge;
+            super::exposed_methods::ret_bool(cf, v)
+        },
+        "getChallengeID" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().challenge_id.clone();
+            super::exposed_methods::ret_str(cf, v.as_deref())
+        },
         "getMicVolumeIndicator" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             ret_int(cf, 0)

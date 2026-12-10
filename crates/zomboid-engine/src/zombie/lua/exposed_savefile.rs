@@ -329,6 +329,52 @@ pub fn global(name: &str) -> Option<Imp> {
             put("only_for_game_mode", opt(map.get_only_for_game_mode()));
             ret(cf, Object::Table(t))
         },
+        // zombie.Lua.LuaManager.GlobalObject.doChallenge(challenge): Core.setGameMode(challenge.gameMode) (and
+        // addZombieOnCellLoad), Core.challengeId = challenge.id, Core.lastStand, setChallenge(true),
+        // IsoWorld.setMap(challenge.world), IsoWorld.setWorld(Integer.toString(Rand.Next(100000000))) (setWorld trims)
+        // and doChunkMapUpdate = false (not kept: nothing on the menu path reads it). A missing gameMode or id is the
+        // NullPointerException of toString(), a non-string world the ClassCastException of getString
+        "doChallenge" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let Object::Table(t) = cf.get(0) else {
+                return Err(Fail::Java(Throwable::runtime("java.lang.NullPointerException")));
+            };
+            let get = |k: &str| KahluaTableImpl::rawget(&t, &Object::str(k)).map_err(Fail::Lua);
+            let text = |o: Object| -> Result<String, Fail> {
+                match o {
+                    Object::String(v) => Ok(crate::se::krka::kahlua::vm::object::rstr(&v)),
+                    Object::Nil => Err(Fail::Java(Throwable::runtime("java.lang.NullPointerException"))),
+                    _ => Err(Fail::Lua(Throwable::runtime(
+                        "not ported: doChallenge with a non-string field (Java toString)",
+                    ))),
+                }
+            };
+            let mode = text(get("gameMode")?)?;
+            let id = text(get("id")?)?;
+            let world = match get("world")? {
+                Object::String(v) => Some(crate::se::krka::kahlua::vm::object::rstr(&v)),
+                Object::Nil => None,
+                _ => return Err(Fail::Java(Throwable::runtime("java.lang.ClassCastException"))),
+            };
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime("not ported: doChallenge without a client startup"))
+            })?;
+            {
+                let mut g = s.state.game.borrow_mut();
+                g.game_mode = mode.clone();
+                g.add_zombie_on_cell_load = mode != "Tutorial" && mode != "LastStand";
+                g.challenge_id = Some(id);
+                g.last_stand = mode == "LastStand";
+                g.challenge = true;
+                // setMap(null): Core.gameMap null, which the port's String cannot hold
+                g.game_map = world.ok_or_else(|| {
+                    Fail::Lua(Throwable::runtime("not ported: doChallenge without a world"))
+                })?;
+            }
+            let r = client.rand_standard.borrow_mut().next(100000000);
+            s.state.game.borrow_mut().game_save_world = java::trim(&r.to_string()).to_string();
+            Ok(0)
+        },
         "getSaveInfo" => |s, _, cf, n| {
             static_args(n, 1)?;
             let mode = s.state.game.borrow().game_mode.clone();

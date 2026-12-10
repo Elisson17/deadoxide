@@ -1639,6 +1639,24 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, l.0.borrow().iter().any(|y| java_equals(y, &x)))
             )
         },
+        // ArrayList.remove(Object): the first element `equals` to it removed, true; false when none. A number
+        // argument would also match remove(int), whose choice by MultiLuaJavaInvoker is not measured: not ported
+        ("java.util.ArrayList", "remove") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let x = cf.get(1);
+            if matches!(x, Object::Number(_)) {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: java.util.ArrayList.remove of a number (remove(int) or remove(Object))",
+                )));
+            }
+            with_this!(cf, ArrayListObject, l, {
+                let i = l.0.borrow().iter().position(|y| java_equals(y, &x));
+                if let Some(i) = i {
+                    l.0.borrow_mut().remove(i);
+                }
+                ret_bool(cf, i.is_some())
+            })
+        },
         ("java.util.ArrayList", "indexOf") => |_, _, cf, _| {
             let x = cf.get(1);
             with_this!(cf, ArrayListObject, l, {

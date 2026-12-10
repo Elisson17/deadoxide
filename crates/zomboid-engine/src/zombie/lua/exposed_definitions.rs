@@ -298,6 +298,56 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             ret_str(cf, Some(&view(s, cf)?.display_name))
         },
+        // CharacterProfessionDefinition.getTexture: what the constructor set, Texture.trygetTexture of a non-empty
+        // icon path (else null). CharacterTraitDefinition.getTexture: getSharedTexture of
+        // `media/ui/Traits/trait_<the trait's registry path, lower case>.png`, else of trait_generic.png. Looked up
+        // here rather than at load (the port's definitions keep no texture); setTexture is not ported
+        "getTexture" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (profession, index) = this_def(cf)?;
+            let key = with_shared(s, |sh| {
+                if profession {
+                    sh.professions
+                        .definitions
+                        .get(index)
+                        .map(|d| d.icon_path_name.clone())
+                } else {
+                    sh.traits
+                        .definitions
+                        .get(index)
+                        .map(|d| Some(crate::java::to_lower_case(&d.character_trait_type.path)))
+                }
+            })
+            .flatten()
+            .ok_or_else(npe)?;
+            let Some(client) = s.state.client.borrow().clone() else {
+                return ret(cf, Object::Nil);
+            };
+            let mut textures = client.textures.borrow_mut();
+            let t = match key {
+                Some(icon) if profession && !icon.is_empty() => {
+                    textures.try_get_texture(&client.fs, &icon)
+                }
+                _ if profession => None,
+                Some(name) => textures
+                    .get_shared_texture(
+                        &client.fs,
+                        Some(&format!("media/ui/Traits/trait_{name}.png")),
+                    )
+                    .or_else(|| {
+                        textures.get_shared_texture(
+                            &client.fs,
+                            Some("media/ui/Traits/trait_generic.png"),
+                        )
+                    }),
+                None => None,
+            };
+            drop(textures);
+            ret(
+                cf,
+                t.map_or(Object::Nil, |t| super::exposed_game::texture_object(s, &t)),
+            )
+        },
         "getCost" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             ret_int(cf, view(s, cf)?.cost)

@@ -5,7 +5,10 @@
 # its seven tabs' labels centre at y 115 (x 298 462 574 667 787 904 1016, from the Rust dump of the opened screen);
 # on the key bindings tab the first binding's button is at x 463-539, y 158-180. The new game screen's six mode panels
 # are 211 wide from x 10 (y 438-677), BACK at x 11-92 and NEXT at x 1188-1269 (y 687-709). NEXT on a mode other than
-# Challenges opens MapSpawnSelect, whose world map (UIWorldMapV3 data and renderer) is not ported: left out.
+# Challenges opens MapSpawnSelect, whose world map (UIWorldMapV3 data and renderer) is not ported: left out. A
+# challenge (not Last Stand) whose map has one spawn region goes straight to the profession screen: lists at x 11-423
+# (professions), 433-845 (good traits y 117-349, ADD at 778-846 y 359-381; bad traits y 412-645, ADD y 655-677), RESET
+# at x 946-1068 and NEXT at 1188-1269 (y 687-709). NEXT there (the avatar screen) is not ported: left out.
 0 0 0 0 0
 609 506 0 0 0     # over the terms' ACCEPT
 609 506 1 0 0
@@ -46,10 +49,42 @@
 1228 698 1 0 0
 1228 698 0 0 0
 1228 698 0 0 1
-321 520 0 0 0     # the second challenge
+321 520 0 0 0     # the first challenge
 321 520 1 0 0
 321 520 0 0 0
 321 520 0 0 1
+1228 698 0 0 0     # NEXT: doChallenge, useDefaultSpawnRegion, the profession screen (CharacterCreationProfession)
+1228 698 1 0 0
+1228 698 0 0 0
+1228 698 0 0 1
+200 230 0 0 0     # a profession
+200 230 1 0 0
+200 230 0 0 0
+200 230 0 0 1
+600 135 0 0 0     # a good trait
+600 135 1 0 0
+600 135 0 0 0
+600 135 0 0 1
+812 370 0 0 0     # its ADD
+812 370 1 0 0
+812 370 0 0 0
+812 370 0 0 1
+600 430 0 0 0     # a bad trait
+600 430 1 0 0
+600 430 0 0 0
+600 430 0 0 1
+812 666 0 0 0     # its ADD
+812 666 1 0 0
+812 666 0 0 0
+812 666 0 0 1
+1007 698 0 0 0     # RESET (resetTraits)
+1007 698 1 0 0
+1007 698 0 0 0
+1007 698 0 0 1
+51 698 0 0 0     # BACK: the challenge list
+51 698 1 0 0
+51 698 0 0 0
+51 698 0 0 1
 51 698 0 0 0      # BACK: the modes again
 51 698 1 0 0
 51 698 0 0 0

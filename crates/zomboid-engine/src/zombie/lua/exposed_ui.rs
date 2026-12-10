@@ -1307,6 +1307,37 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             })?;
             Ok(0)
         },
+        // DrawTextRight(UIFont, String, double x, y, r, g, b, alpha): TextManager.DrawStringRight at the element's
+        // absolute position plus its scroll (the overload without a font is not ported)
+        "DrawTextRight" => |s, _, cf, n| {
+            if n != 9 {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: UIElement.DrawTextRight without a UIFont",
+                )));
+            }
+            let font = super::exposed_game::font_arg(cf, 1)?;
+            let text = text_arg(cf, 2)?;
+            let v: Vec<f64> = (3..9)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            let e = ui_element(&u).ok_or_else(npe)?;
+            let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
+            let (xs, ys) = {
+                let m = e.0.borrow();
+                (m.x_scroll, m.y_scroll)
+            };
+            with_text_manager(s, |tm, sr| {
+                tm.draw_string_right(
+                    sr,
+                    font,
+                    (v[0] + ax + xs, v[1] + ay + ys),
+                    text.as_deref(),
+                    [v[2], v[3], v[4], v[5]],
+                )
+            })?;
+            Ok(0)
+        },
         // UIElement.isMouseOver / isPointOver(screenX, screenY)
         "isMouseOver" => |s, _, cf, n| {
             want_args(n, true, 0)?;

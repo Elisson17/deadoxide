@@ -54,6 +54,11 @@ state_object!(
     WorldGenUtils,
     "zombie.iso.worldgen.WorldGenUtils"
 );
+state_object!(
+    WorldGenParamsObject,
+    crate::zombie::iso::worldgen::world_gen_params::WorldGenParams,
+    "zombie.iso.worldgen.WorldGenParams"
+);
 
 /// The singletons whose state the port keeps; `None` for the opaque ones.
 pub fn make_singleton(class: &str) -> Option<Object> {
@@ -63,6 +68,7 @@ pub fn make_singleton(class: &str) -> Option<Object> {
         "zombie.iso.BentFences" => ud(Rc::new(BentFencesObject::default())),
         "zombie.iso.BrokenFences" => ud(Rc::new(BrokenFencesObject::default())),
         "zombie.iso.worldgen.WorldGenUtils" => ud(Rc::new(WorldGenUtilsObject::default())),
+        "zombie.iso.worldgen.WorldGenParams" => ud(Rc::new(WorldGenParamsObject::default())),
         _ => return None,
     })
 }
@@ -272,6 +278,51 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 o.0.borrow_mut().add_debris_tiles(&t)
             )?;
             Ok(0)
+        },
+        // zombie.iso.worldgen.WorldGenUtils.generateSeed: 16 letters, each `rnd.nextInt(52)` as 'A'..'Z' (< 26) or
+        // 'a'..'z'. PLACEHOLDER seed: the original's `new Random()` seeds from System.nanoTime (different every run,
+        // so no oracle can compare the letters); the port draws from a fixed seed (no wall clock) and only the value
+        // differs. On the menu the seed goes to MapSpawnSelect's hidden text box and WorldGenParams, never drawn
+        // zombie.iso.worldgen.WorldGenParams.setSeedString: the string and its hashCode (a nil string is the
+        // NullPointerException of hashCode, after the field is set)
+        ("zombie.iso.worldgen.WorldGenParams", "setSeedString") => {
+            |_, _, cf, n| {
+                want_args(n, true, 1)?;
+                let v = string_arg(cf, 1)?;
+                match v {
+                    Some(v) => with_this!(
+                        cf,
+                        WorldGenParamsObject,
+                        o,
+                        o.0.borrow_mut().set_seed_string(&v)
+                    ),
+                    None => return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: WorldGenParams.setSeedString(null) (a null seedString field)",
+                    ))),
+                }
+                Ok(0)
+            }
+        }
+        ("zombie.iso.worldgen.WorldGenParams", "getSeedString") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_this!(
+                cf,
+                WorldGenParamsObject,
+                o,
+                o.0.borrow().seed_string.clone()
+            );
+            ret_str(cf, Some(&v))
+        },
+        ("zombie.iso.worldgen.WorldGenUtils", "generateSeed") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mut rnd = crate::java::Random::new(0);
+            let mut res = String::new();
+            for _ in 0..16 {
+                let r = rnd.next_int_bound(52);
+                let c = if r < 26 { r + 65 } else { r + 97 - 26 };
+                res.push(char::from(c as u8));
+            }
+            ret_str(cf, Some(&res))
         },
         ("zombie.iso.worldgen.WorldGenUtils", "getFiles") => |s, _, cf, n| {
             want_args(n, true, 1)?;

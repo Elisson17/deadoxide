@@ -35,6 +35,8 @@
 //! (statics and method order as measured), for getPerformance() of the options screen (MainOptions).
 //! zombie.input.GameKeyboard (186) from the same measurement, for MainOptions:onKeyBindingBtnPress's
 //! GameKeyboard.setDoLuaKeyPressed.
+//! zombie.iso.worldgen.WorldGenParams (187) from the same measurement, for MapSpawnSelect:saveGenParams (a challenge's
+//! NEXT).
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -42,7 +44,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 187] = [
+pub static JAVA_CLASSES: [JavaClass; 188] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -231,10 +233,11 @@ pub static JAVA_CLASSES: [JavaClass; 187] = [
     JavaClass { name: "[Lzombie.characters.IsoPlayer;", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.PerformanceSettings", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.input.GameKeyboard", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.iso.worldgen.WorldGenParams", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 158] = [
+pub static CLASSES: [Exposed; 159] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1339,6 +1342,13 @@ pub static CLASSES: [Exposed; 158] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("update", S::Method(1)), ("poll", S::Method(1)), ("isKeyDown", S::Method(3)), ("isKeyPressed", S::Method(3)), ("isKeyDownRaw", S::Method(1)), ("eatKeyPress", S::Method(1)), ("whichKeyPressed", S::Method(1)), ("whichKeyWasDown", S::Method(1)), ("wasKeyDown", S::Method(3)), ("getEventQueuePolling", S::Method(1)), ("setDoLuaKeyPressed", S::Method(1)), ("getEventQueue", S::Method(1)), ("whichKeyDownIgnoreMouse", S::Method(1)), ("whichKeyDown", S::Method(2)), ("wasKeyDownRaw", S::Method(1)), ("noEventsWhileLoading", S::Bool(false)), ("doLuaKeyPressed", S::Bool(true)), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 187,
+        global: Some("WorldGenParams"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("INSTANCE", S::Object(187, "")), ("GENERATION_SIZE", S::Object(125, "")), ("GENERATION_SQUARES", S::Object(125, ""))],
+        methods: &[("load", 1), ("save", 1), ("getSeed", 1), ("getRandom", 2), ("getSeedString", 1), ("getMinYCell", 1), ("getMaxYCell", 1), ("getMaxXCell", 1), ("getMinXCell", 1), ("setSeedString", 1), ("setMinYCell", 1), ("setMaxXCell", 1), ("setMaxYCell", 1), ("setMinXCell", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 
