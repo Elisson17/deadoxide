@@ -38,7 +38,11 @@ sh tools/worktree.sh ls
 
 - A slice agent works only in its own worktree, builds only `-p zomboid-engine`, runs only its own oracle cases, commits to
   its branch and does **not** push, regenerate `docs/CLASS_LEDGER.md` / `site/progress.json` or run the full gate.
-- One integrator merges the branches into `main` in the main checkout: resolve the doc/`oracle.sh`/`pz-dump.rs` conflicts
+- A new oracle case touches only new files: `tools/oracle.d/<NNNN>-<case>.sh` (next free number; see the header of `tools/oracle.sh`),
+  `crates/zomboid-engine/src/bin/pz-dump/cases/<case>.rs` plus one sorted line in its `mod.rs` list, the Java probe, and (for a
+  save-based case) `tests/original_probe/SaveProbeBase.java` as the base. A new exposed Lua class: a file in
+  `tools/lua_expose_classes.d/` (see `tools/gen_lua_expose.py`).
+- One integrator merges the branches into `main` in the main checkout: resolve the doc conflicts and the shared lists
   (both sides add a case: keep both), re-run the oracle cases of every module the branches share, then
   `sh tools/engine_check.sh`, regenerate the ledger and progress, commit and push.
 - Never use bare `git stash` (the stash is shared by all worktrees); never edit `decompiled/` or `profile/` through the symlinks.
@@ -55,7 +59,7 @@ sh tools/worktree.sh ls
 
 | Crate | Owns |
 |---|---|
-| `zomboid-engine` | The direct port. `src/zombie/**` mirrors the Java packages (`zombie.iso.IsoWorld` → `zombie/iso/iso_world.rs`); `src/java.rs` holds JDK semantics (String.trim, parseInt, java.util.Random); `src/bin/pz-dump.rs` prints state for oracle diffs. New gameplay code goes here; the older crates below get rewired onto it. |
+| `zomboid-engine` | The direct port. `src/zombie/**` mirrors the Java packages (`zombie.iso.IsoWorld` → `zombie/iso/iso_world.rs`); `src/java.rs` holds JDK semantics (String.trim, parseInt, java.util.Random); `src/bin/pz-dump.rs` (main) routes to one module per oracle case in `src/bin/pz-dump/cases/` (shared helpers: `pz-dump/common.rs`) and prints state for oracle diffs. New gameplay code goes here; the older crates below get rewired onto it. |
 | `zomboid-content` | Real-file readers: `lot` (LOTH/LOTP), `pack` (PZPK), `atlas` (sprite atlas), `script` (script blocks), `tiledefs`, `zones` (objects.lua). Window-free. |
 | `zomboid-scene` | Window-free `scene.rs` (engine chunks → instances, collision, overlays) and `sim.rs` (deterministic world, collision, RNG); shared by desktop and browser. |
 | `zomboid-web` | wasm-bindgen entry points for `site/play/` (files mounted from the player's folder into `zomboid_engine::vfs`; WebGL2 drawing in `site/play/render.js`). Build + Node check: `sh tools/build_web.sh`. |
@@ -68,7 +72,7 @@ sh tools/worktree.sh ls
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 sh tools/decompile.sh        # once per jar: Vineflower -> ./decompiled (checks the jar hash against reference.lock.json)
-sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux)
+sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux); one file per case in tools/oracle.d/
 node tools/class_ledger.mjs  # docs/CLASS_LEDGER.md: which Java classes/methods the Rust code cites
 node tools/version_upgrade.mjs decompiled-42.21 decompiled-42.22  # ONLY once 42.21 is 100% ported: docs/VERSION_UPGRADE.md
 cargo test -q --release
