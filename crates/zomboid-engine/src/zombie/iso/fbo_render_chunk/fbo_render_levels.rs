@@ -157,7 +157,13 @@ pub fn x_to_screen(object_x: f32, object_y: f32, tile_scale: i32) -> f32 {
 }
 
 /// zombie.iso.IsoUtils.YToScreen
-pub fn y_to_screen(object_x: f32, object_y: f32, object_z: f32, screen_z: i32, tile_scale: i32) -> f32 {
+pub fn y_to_screen(
+    object_x: f32,
+    object_y: f32,
+    object_z: f32,
+    screen_z: i32,
+    tile_scale: i32,
+) -> f32 {
     let mut sy = 0.0f32;
     sy += object_y * (16 * tile_scale) as f32;
     sy += object_x * (16 * tile_scale) as f32;

@@ -35,6 +35,8 @@ mod cellload_dump;
 mod chunkrest_dump;
 #[path = "pz-dump-chunkload.rs"]
 mod chunkload_dump;
+#[path = "pz-dump-cutaway.rs"]
+mod cutaway_dump;
 #[path = "pz-dump-player-move.rs"]
 mod player_move;
 #[path = "pz-dump-player-aim.rs"]
@@ -254,6 +256,9 @@ fn main() {
         Some("itemcreate") if a.len() == 4 => chunkload_dump::itemcreate(Path::new(&a[2]), Path::new(&a[3])),
         Some("chunkload" | "chunkload-edge") if a.len() == 11 => {
             chunkload_dump::chunkload(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
+        }
+        Some("cutaway") if a.len() == 12 => {
+            cutaway_dump::cutaway(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
         }
         Some("msstartup") if a.len() == 5 => msstartup(&a[2], &a[3], Path::new(&a[4])),
         Some("msrender") if a.len() == 4 => msrender(Path::new(&a[2])),

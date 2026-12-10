@@ -58,6 +58,8 @@ struct Host<'a> {
     world: World<'a>,
     pending: Option<IsoChunk>,
     out: String,
+    /// the chunks loadInWorldStreamerThread ran on, in the streamer's order (what `cutaway` builds its chunk window from)
+    placed: Vec<IsoChunk>,
 }
 
 impl Host<'_> {
@@ -172,6 +174,7 @@ impl ChunkLoadHost for Host<'_> {
             &mut |n| rand.next(n),
         );
         self.pending = Some(c.clone());
+        self.placed.push(c.clone());
     }
     fn do_load_gridsquare(&mut self, _c: &mut IsoChunk) {}
     fn set_cache(&mut self, _c: &mut IsoChunk) {}
@@ -228,7 +231,21 @@ fn tile_definitions(
     Ok((sm, alias, defs))
 }
 
+/// The oracle world after the chunk window is loaded: the chunk dump, the chunks the streamer placed, the sprites, the
+/// property aliases and the meta grid.
+pub struct Built {
+    pub out: String,
+    pub placed: Vec<IsoChunk>,
+    pub sprites: IsoSpriteManager,
+    pub alias: TilePropertyAliasMap,
+    pub meta: IsoMetaGrid,
+}
+
 pub fn chunkload(root: &Path, save: &Path, args: &[String]) -> Result<String, String> {
+    Ok(build(root, save, args)?.out)
+}
+
+pub fn build(root: &Path, save: &Path, args: &[String]) -> Result<Built, String> {
     let n: Vec<i32> = args
         .iter()
         .map(|s| s.parse::<i32>().map_err(|e| format!("{s}: {e}")))
@@ -302,6 +319,7 @@ pub fn chunkload(root: &Path, save: &Path, args: &[String]) -> Result<String, St
         },
         pending: None,
         out: String::new(),
+        placed: Vec::new(),
     };
     // zombie.iso.IsoMetaGrid.isValidChunk over the given bounds
     let valid = |x: i32, y: i32| {
@@ -317,7 +335,15 @@ pub fn chunkload(root: &Path, save: &Path, args: &[String]) -> Result<String, St
     for l in &h.world.logged {
         eprintln!("logged: {l}");
     }
-    Ok(h.out)
+    let (out, placed) = (std::mem::take(&mut h.out), std::mem::take(&mut h.placed));
+    drop(h);
+    Ok(Built {
+        out,
+        placed,
+        sprites: sm,
+        alias,
+        meta: g,
+    })
 }
 
 /// A `java.util.Random` that counts its `next(bits)` calls (the probe's CountingRandom).

@@ -231,9 +231,13 @@ impl Env<'_> {
     pub fn chunk_at(&self, player_index: usize, wx: i32, wy: i32) -> Option<usize> {
         let map = &self.cell.chunk_map[player_index];
         let w = self.st.chunk_grid_width;
-        map.get_chunk(self.st, wx - (map.world_x - w / 2), wy - (map.world_y - w / 2))
-            .ok()
-            .flatten()
+        map.get_chunk(
+            self.st,
+            wx - (map.world_x - w / 2),
+            wy - (map.world_y - w / 2),
+        )
+        .ok()
+        .flatten()
     }
 
     /// zombie.iso.IsoChunk.getGridSquare(x, y, z) with the chunk-local x and y
@@ -283,7 +287,8 @@ impl Env<'_> {
 
     /// zombie.iso.IsoGridSquare.HasStairsBelow
     fn has_stairs_below(&self, s: &IsoGridSquare) -> bool {
-        self.sq(s.x, s.y, s.z - 1).is_some_and(IsoGridSquare::has_stairs)
+        self.sq(s.x, s.y, s.z - 1)
+            .is_some_and(IsoGridSquare::has_stairs)
     }
 
     /// zombie.iso.IsoGridSquare.hasFloorAtTopOfStairs
@@ -303,15 +308,10 @@ impl Env<'_> {
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.isRoofRoomSquare
     pub fn is_roof_room_square(&self, s: Option<&IsoGridSquare>) -> bool {
         let Some(s) = s else { return false };
-        if s.z == 0 {
-            false
-        } else if s.room_id != -1 {
-            false
-        } else if self.associated_building(s).is_none() {
-            false
-        } else {
-            s.treat_as_solid_floor(self.alias)
-        }
+        s.z != 0
+            && s.room_id == -1
+            && self.associated_building(s).is_some()
+            && s.treat_as_solid_floor(self.alias)
     }
 
     /// The room id of a square, a roof room's id when it has no room and is a roof room square (the lines
@@ -371,15 +371,10 @@ impl Env<'_> {
         min_y -= off_y;
         max_x -= off_x;
         max_y -= off_y;
-        if max_x <= 0.0 {
-            false
-        } else if max_y <= 0.0 {
-            false
-        } else if min_x >= (self.frame.offscreen_width) as f32 {
-            false
-        } else {
-            min_y < (self.frame.offscreen_height) as f32
-        }
+        max_x > 0.0
+            && max_y > 0.0
+            && min_x < self.frame.offscreen_width as f32
+            && min_y < self.frame.offscreen_height as f32
     }
 
     /// zombie.iso.IsoCell.GetSquaresAroundPlayerSquare
@@ -436,7 +431,9 @@ impl Env<'_> {
                 let mut building = self.building_of(test);
                 if building.is_none() {
                     building = test.roof_hide_building;
-                    if test.z > 0 && building.is_some_and(|b| self.building_entirely_empty_outside(b)) {
+                    if test.z > 0
+                        && building.is_some_and(|b| self.building_entirely_empty_outside(b))
+                    {
                         building = None;
                         occluded_by_orphan = true;
                     }
@@ -534,14 +531,50 @@ impl Env<'_> {
         if let Some((x, y, z)) = square {
             self.get_buildings_in_front_of_character_square(x, y, z, b_right_of_square, buildings);
             if z < MAX_HEIGHT {
-                self.get_buildings_in_front_of_character_square(x - 1 + 3, y - 1 + 3, z + 1, b_right_of_square, buildings);
-                self.get_buildings_in_front_of_character_square(x - 2 + 3, y - 2 + 3, z + 1, b_right_of_square, buildings);
+                self.get_buildings_in_front_of_character_square(
+                    x - 1 + 3,
+                    y - 1 + 3,
+                    z + 1,
+                    b_right_of_square,
+                    buildings,
+                );
+                self.get_buildings_in_front_of_character_square(
+                    x - 2 + 3,
+                    y - 2 + 3,
+                    z + 1,
+                    b_right_of_square,
+                    buildings,
+                );
                 if b_right_of_square {
-                    self.get_buildings_in_front_of_character_square(x + 3, y - 1 + 3, z + 1, !b_right_of_square, buildings);
-                    self.get_buildings_in_front_of_character_square(x - 1 + 3, y - 2 + 3, z + 1, !b_right_of_square, buildings);
+                    self.get_buildings_in_front_of_character_square(
+                        x + 3,
+                        y - 1 + 3,
+                        z + 1,
+                        !b_right_of_square,
+                        buildings,
+                    );
+                    self.get_buildings_in_front_of_character_square(
+                        x - 1 + 3,
+                        y - 2 + 3,
+                        z + 1,
+                        !b_right_of_square,
+                        buildings,
+                    );
                 } else {
-                    self.get_buildings_in_front_of_character_square(x - 1 + 3, y + 3, z + 1, !b_right_of_square, buildings);
-                    self.get_buildings_in_front_of_character_square(x - 2 + 3, y - 1 + 3, z + 1, !b_right_of_square, buildings);
+                    self.get_buildings_in_front_of_character_square(
+                        x - 1 + 3,
+                        y + 3,
+                        z + 1,
+                        !b_right_of_square,
+                        buildings,
+                    );
+                    self.get_buildings_in_front_of_character_square(
+                        x - 2 + 3,
+                        y - 1 + 3,
+                        z + 1,
+                        !b_right_of_square,
+                        buildings,
+                    );
                 }
             }
         }
@@ -558,14 +591,26 @@ impl Env<'_> {
     ) {
         if self.sq(in_x, in_y, in_z).is_none() {
             if in_z < MAX_HEIGHT {
-                self.get_buildings_in_front_of_character_square(in_x + 3, in_y + 3, in_z + 1, b_right_of_square, out);
+                self.get_buildings_in_front_of_character_square(
+                    in_x + 3,
+                    in_y + 3,
+                    in_z + 1,
+                    b_right_of_square,
+                    out,
+                );
             }
         } else {
             let occlusion = self.occlusion_data(in_x, in_y, in_z);
             let (orphan, occluders) = if b_right_of_square {
-                (occlusion.right_occluded_by_orphan_structures, &occlusion.right)
+                (
+                    occlusion.right_occluded_by_orphan_structures,
+                    &occlusion.right,
+                )
             } else {
-                (occlusion.left_occluded_by_orphan_structures, &occlusion.left)
+                (
+                    occlusion.left_occluded_by_orphan_structures,
+                    &occlusion.left,
+                )
             };
             self.cell.occluded_by_orphan_structure_flag |= orphan;
             for b in occluders {
@@ -584,7 +629,10 @@ impl Env<'_> {
         let player = self.players[pi].unwrap_or_default();
         // the previous list and the current one swap, the new current one is emptied
         let c = &mut *self.cell;
-        std::mem::swap(&mut c.temp_prev_player_cutaway_room_ids[pi], &mut c.temp_player_cutaway_room_ids[pi]);
+        std::mem::swap(
+            &mut c.temp_prev_player_cutaway_room_ids[pi],
+            &mut c.temp_player_cutaway_room_ids[pi],
+        );
         c.temp_player_cutaway_room_ids[pi].clear();
         let Some(player_square) = player.current else {
             return false;
@@ -630,7 +678,8 @@ impl Env<'_> {
         }
         self.cell.temp_player_cutaway_room_ids[pi] = added;
         b_force_cutaway_update
-            || self.cell.temp_player_cutaway_room_ids[pi] != self.cell.temp_prev_player_cutaway_room_ids[pi]
+            || self.cell.temp_player_cutaway_room_ids[pi]
+                != self.cell.temp_prev_player_cutaway_room_ids[pi]
     }
 }
 
@@ -690,8 +739,16 @@ impl CutawayWall {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.CutawayWall.calculateOccludedRooms
     fn calculate_occluded_rooms(&mut self, env: &Env) {
-        let table: &[i32; 12] = if self.is_horizontal() { &NORTH_WALL_DXY } else { &WEST_WALL_DXY };
-        let range = if self.is_horizontal() { self.x1..self.x2 } else { self.y1..self.y2 };
+        let table: &[i32; 12] = if self.is_horizontal() {
+            &NORTH_WALL_DXY
+        } else {
+            &WEST_WALL_DXY
+        };
+        let range = if self.is_horizontal() {
+            self.x1..self.x2
+        } else {
+            self.y1..self.y2
+        };
         for v in range {
             for i in (0..table.len() - 1).step_by(2) {
                 let (x, y) = if self.is_horizontal() {
@@ -758,8 +815,16 @@ impl CutawayWall {
         let player_z = fastfloor(env.frame.cam_character_z);
         let mut mask = 0i32;
         let horizontal = self.is_horizontal();
-        let table: &[i32; 12] = if horizontal { &NORTH_WALL_DXY } else { &WEST_WALL_DXY };
-        let range = if horizontal { self.x1..self.x2 } else { self.y1..self.y2 };
+        let table: &[i32; 12] = if horizontal {
+            &NORTH_WALL_DXY
+        } else {
+            &WEST_WALL_DXY
+        };
+        let range = if horizontal {
+            self.x1..self.x2
+        } else {
+            self.y1..self.y2
+        };
         for v in range {
             for j in (0..table.len() - 1).step_by(2) {
                 let (x, y) = if horizontal {
@@ -768,7 +833,11 @@ impl CutawayWall {
                     (self.x1 + table[j], v + table[j + 1])
                 };
                 if let Some(square) = env.map_sq(player_index, x, y, player_z) {
-                    if !square.objects.is_empty() && env.vis.is_could_see(player_index, square.x, square.y, square.z) {
+                    if !square.objects.is_empty()
+                        && env
+                            .vis
+                            .is_could_see(player_index, square.x, square.y, square.z)
+                    {
                         let square_room_id = env.room_id_or_roof(square, player_z);
                         if square_room_id == room_id {
                             let bit = if horizontal { v - self.x1 } else { v - self.y1 };
@@ -783,7 +852,11 @@ impl CutawayWall {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.CutawayWall.calculateOccludedSquaresMaskForSeenRooms
-    fn calculate_occluded_squares_mask_for_seen_rooms(&self, env: &Env, player_index: usize) -> i32 {
+    fn calculate_occluded_squares_mask_for_seen_rooms(
+        &self,
+        env: &Env,
+        player_index: usize,
+    ) -> i32 {
         let mut mask = 0;
         for &room_id in &env.cell.temp_player_cutaway_room_ids[player_index] {
             mask |= self.calculate_occluded_squares_mask(env, player_index, room_id);
@@ -794,9 +867,17 @@ impl CutawayWall {
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.CutawayWall.setPlayerCutawayFlag
     fn set_player_cutaway_flag(&self, env: &mut Env, player_index: usize, cutaway: bool) {
         let horizontal = self.is_horizontal();
-        let range = if horizontal { self.x1..self.x2 } else { self.y1..self.y2 };
+        let range = if horizontal {
+            self.x1..self.x2
+        } else {
+            self.y1..self.y2
+        };
         for v in range {
-            let (x, y) = if horizontal { (v, self.y1) } else { (self.x1, v) };
+            let (x, y) = if horizontal {
+                (v, self.y1)
+            } else {
+                (self.x1, v)
+            };
             if let Some(square) = env.sq_mut(x, y, self.level) {
                 let bit = if horizontal { 1 } else { 2 };
                 if cutaway {
@@ -813,13 +894,15 @@ impl CutawayWall {
         if self.is_horizontal() {
             for x in self.x1..self.x2 {
                 if env.sq(x, self.y1, self.level).is_some() {
-                    pd.cutaway_visitor_results_north.insert((x, self.y1, self.level));
+                    pd.cutaway_visitor_results_north
+                        .insert((x, self.y1, self.level));
                 }
             }
         } else {
             for y in self.y1..self.y2 {
                 if env.sq(self.x1, y, self.level).is_some() {
-                    pd.cutaway_visitor_results_west.insert((self.x1, y, self.level));
+                    pd.cutaway_visitor_results_west
+                        .insert((self.x1, y, self.level));
                 }
             }
         }
@@ -905,7 +988,10 @@ impl SlopedSurface {
             return false;
         };
         if let Some(cam) = env.frame.cam_character_square {
-            if env.sq_at(cam).is_some_and(|s| s.has_sloped_surface(env.alias)) {
+            if env
+                .sq_at(cam)
+                .is_some_and(|s| s.has_sloped_surface(env.alias))
+            {
                 return false;
             }
         }
@@ -922,9 +1008,17 @@ impl SlopedSurface {
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.SlopedSurface.setPlayerCutawayFlag (the last square is included)
     fn set_player_cutaway_flag(&self, env: &mut Env, player_index: usize, cutaway: bool) {
         let horizontal = self.is_horizontal();
-        let range = if horizontal { self.x1..=self.x2 } else { self.y1..=self.y2 };
+        let range = if horizontal {
+            self.x1..=self.x2
+        } else {
+            self.y1..=self.y2
+        };
         for v in range {
-            let (x, y) = if horizontal { (v, self.y1) } else { (self.x1, v) };
+            let (x, y) = if horizontal {
+                (v, self.y1)
+            } else {
+                (self.x1, v)
+            };
             if let Some(square) = env.sq_mut(x, y, self.level) {
                 let bit = if horizontal { 1 } else { 2 };
                 if cutaway {
@@ -1015,7 +1109,13 @@ impl ChunkLevelData {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelData.shouldRenderSquare: `chunk_wx`/`chunk_wy` are the
     /// position of the chunk the square is in.
-    pub fn should_render_square(&self, player_index: usize, chunk_wx: i32, chunk_wy: i32, square: Sq) -> bool {
+    pub fn should_render_square(
+        &self,
+        player_index: usize,
+        chunk_wx: i32,
+        chunk_wy: i32,
+        square: Sq,
+    ) -> bool {
         if square.2 == self.level {
             let lx = square.0 - chunk_wx * 8;
             let ly = square.1 - chunk_wy * 8;
@@ -1047,7 +1147,8 @@ pub struct PointOfInterest {
 impl PointOfInterest {
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.PointOfInterest.getSquare
     pub fn get_square(&self, env: &Env) -> Option<Sq> {
-        env.sq(self.x, self.y, self.z).map(|_| (self.x, self.y, self.z))
+        env.sq(self.x, self.y, self.z)
+            .map(|_| (self.x, self.y, self.z))
     }
 }
 
@@ -1155,7 +1256,8 @@ impl FboRenderCutaways {
     }
 
     fn invalidate_level(&mut self, chunk: usize, player_index: usize, level: i32, flags: u64) {
-        self.render_levels(chunk, player_index).invalidate_level(level, flags);
+        self.render_levels(chunk, player_index)
+            .invalidate_level(level, flags);
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.squareChanged
@@ -1191,7 +1293,12 @@ impl FboRenderCutaways {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.checkExteriorWalls
     pub fn check_exterior_walls(&mut self, env: &mut Env, on_screen_chunks: &[usize]) -> bool {
-        if env.frame.cam_character_square.and_then(|p| env.sq_at(p)).is_none() {
+        if env
+            .frame
+            .cam_character_square
+            .and_then(|p| env.sq_at(p))
+            .is_none()
+        {
             return false;
         }
         let player_index = env.frame.player_index;
@@ -1201,7 +1308,11 @@ impl FboRenderCutaways {
         for &chunk in on_screen_chunks {
             let (c_min, c_max, c_counter) = {
                 let c = &env.st.chunks[chunk];
-                (c.get_min_level(), c.get_max_level(), c.adjacent_chunk_loaded_counter)
+                (
+                    c.get_min_level(),
+                    c.get_max_level(),
+                    c.adjacent_chunk_loaded_counter,
+                )
             };
             if !self.render_levels(chunk, player_index).is_on_screen(z) {
                 continue;
@@ -1210,7 +1321,9 @@ impl FboRenderCutaways {
                 let rl = self.render_levels(chunk, player_index);
                 (rl.get_min_level(z, c_min), rl.get_max_level(z, c_max))
             };
-            let level_counter = self.get_data_for_level(chunk, z).map(|d| d.adjacent_chunk_loaded_counter);
+            let level_counter = self
+                .get_data_for_level(chunk, z)
+                .map(|d| d.adjacent_chunk_loaded_counter);
             if level_counter != Some(c_counter) {
                 if let Some(d) = self.get_data_for_level(chunk, z) {
                     d.adjacent_chunk_loaded_counter = c_counter;
@@ -1265,7 +1378,12 @@ impl FboRenderCutaways {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.checkSlopedSurfaces
     pub fn check_sloped_surfaces(&mut self, env: &mut Env, on_screen_chunks: &[usize]) -> bool {
-        if env.frame.cam_character_square.and_then(|p| env.sq_at(p)).is_none() {
+        if env
+            .frame
+            .cam_character_square
+            .and_then(|p| env.sq_at(p))
+            .is_none()
+        {
             return false;
         }
         let player_index = env.frame.player_index;
@@ -1308,8 +1426,17 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.checkOccludedRooms
-    pub fn check_occluded_rooms(&mut self, env: &mut Env, player_index: usize, on_screen_chunks: &[usize]) -> bool {
-        let Some(cam_square) = env.frame.cam_character_square.filter(|p| env.sq_at(*p).is_some()) else {
+    pub fn check_occluded_rooms(
+        &mut self,
+        env: &mut Env,
+        player_index: usize,
+        on_screen_chunks: &[usize],
+    ) -> bool {
+        let Some(cam_square) = env
+            .frame
+            .cam_character_square
+            .filter(|p| env.sq_at(*p).is_some())
+        else {
             return false;
         };
         if self.per_player_data[player_index].check_square == Some(cam_square) {
@@ -1334,7 +1461,8 @@ impl FboRenderCutaways {
                 for wall in &mut walls {
                     if wall.should_cutaway_building(env, player_index) {
                         if wall.is_player_in_range(player_index, PlayerInRange::True) {
-                            let mask = wall.calculate_occluded_squares_mask_for_seen_rooms(env, player_index);
+                            let mask = wall
+                                .calculate_occluded_squares_mask_for_seen_rooms(env, player_index);
                             if mask != wall.occluded_squares_mask_for_seen_rooms[player_index] {
                                 wall.occluded_squares_mask_for_seen_rooms[player_index] = mask;
                                 b_force_cutaway_update = true;
@@ -1342,8 +1470,8 @@ impl FboRenderCutaways {
                             }
                         } else {
                             wall.player_in_range[player_index] = PlayerInRange::True;
-                            wall.occluded_squares_mask_for_seen_rooms[player_index] =
-                                wall.calculate_occluded_squares_mask_for_seen_rooms(env, player_index);
+                            wall.occluded_squares_mask_for_seen_rooms[player_index] = wall
+                                .calculate_occluded_squares_mask_for_seen_rooms(env, player_index);
                             b_force_cutaway_update = true;
                             b_invalidate = true;
                         }
@@ -1380,8 +1508,10 @@ impl FboRenderCutaways {
                     d.orphan_structures.has_orphan_structures,
                     env.cell.occluded_by_orphan_structure_flag
                         && d.orphan_structures.level > fastfloor(env.frame.cam_character_z),
-                    d.orphan_structures.is_player_in_range(player_index, PlayerInRange::True),
-                    d.orphan_structures.is_player_in_range(player_index, PlayerInRange::False),
+                    d.orphan_structures
+                        .is_player_in_range(player_index, PlayerInRange::True),
+                    d.orphan_structures
+                        .is_player_in_range(player_index, PlayerInRange::False),
                 )
             };
             if has {
@@ -1406,7 +1536,12 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.doCutawayVisitSquares (int, ArrayList)
-    pub fn do_cutaway_visit_squares(&mut self, env: &mut Env, player_index: usize, on_screen_chunks: &[usize]) {
+    pub fn do_cutaway_visit_squares(
+        &mut self,
+        env: &mut Env,
+        player_index: usize,
+        on_screen_chunks: &[usize],
+    ) {
         {
             let pd = &mut self.per_player_data[player_index];
             pd.last_cutaway_visitor_results.clear();
@@ -1426,7 +1561,12 @@ impl FboRenderCutaways {
                 let c = &env.st.chunks[chunk];
                 (c.get_min_level(), c.get_max_level())
             };
-            if player_z >= c_min && player_z <= c_max && self.render_levels(chunk, player_index).is_on_screen(player_z) {
+            if player_z >= c_min
+                && player_z <= c_max
+                && self
+                    .render_levels(chunk, player_index)
+                    .is_on_screen(player_z)
+            {
                 if let Some(d) = self.get_data_for_level(chunk, player_z) {
                     walls.extend(d.all_walls.iter().cloned());
                 }
@@ -1437,17 +1577,23 @@ impl FboRenderCutaways {
         for i in 0..self.point_of_interest.len() {
             let poi = self.point_of_interest[i];
             if poi.z == player_z {
-                let pos = env.map_sq(player_index, poi.x, poi.y, poi.z).map(|s| (s.x, s.y, s.z));
+                let pos = env
+                    .map_sq(player_index, poi.x, poi.y, poi.z)
+                    .map(|s| (s.x, s.y, s.z));
                 if let Some(sq) = pos {
                     let pd = &self.per_player_data[player_index];
-                    if !pd.cutaway_visitor_visited_north.contains(&sq) && !pd.cutaway_visitor_visited_west.contains(&sq) {
+                    if !pd.cutaway_visitor_visited_north.contains(&sq)
+                        && !pd.cutaway_visitor_visited_west.contains(&sq)
+                    {
                         self.cutaway_visit(env, sq, current_time_millis);
                     }
                 }
             }
         }
         let mut invalidated_chunks: BTreeSet<usize> = BTreeSet::new();
-        let last: Vec<Sq> = self.per_player_data[player_index].last_cutaway_visitor_results.clone();
+        let last: Vec<Sq> = self.per_player_data[player_index]
+            .last_cutaway_visitor_results
+            .clone();
         for (x, y, z) in last {
             if let Some(square) = env.sq_mut(x, y, z) {
                 square.set_player_cutaway_flag(player_index, 0, current_time_millis);
@@ -1456,7 +1602,11 @@ impl FboRenderCutaways {
                 if invalidated_chunks.insert(chunk) {
                     self.invalidate_level(chunk, player_index, z, 2048);
                     if !env.chunk_is_on_screen(chunk, false) {
-                        self.invalidate_occluded_squares_mask_for_seen_rooms(chunk, player_index, z);
+                        self.invalidate_occluded_squares_mask_for_seen_rooms(
+                            chunk,
+                            player_index,
+                            z,
+                        );
                     }
                 }
             }
@@ -1466,7 +1616,12 @@ impl FboRenderCutaways {
                 let c = &env.st.chunks[chunk];
                 (c.get_min_level(), c.get_max_level())
             };
-            if player_z >= c_min && player_z <= c_max && self.render_levels(chunk, player_index).is_on_screen(player_z) {
+            if player_z >= c_min
+                && player_z <= c_max
+                && self
+                    .render_levels(chunk, player_index)
+                    .is_on_screen(player_z)
+            {
                 let walls = self
                     .get_data_for_level(chunk, player_z)
                     .map(|d| d.exterior_walls.clone())
@@ -1480,7 +1635,11 @@ impl FboRenderCutaways {
                 }
             }
         }
-        let north: Vec<Sq> = self.per_player_data[player_index].cutaway_visitor_results_north.iter().copied().collect();
+        let north: Vec<Sq> = self.per_player_data[player_index]
+            .cutaway_visitor_results_north
+            .iter()
+            .copied()
+            .collect();
         for (x, y, z) in north {
             if let Some(square) = env.sq_mut(x, y, z) {
                 square.add_player_cutaway_flag(player_index, 1, current_time_millis);
@@ -1491,7 +1650,11 @@ impl FboRenderCutaways {
                 }
             }
         }
-        let west: Vec<Sq> = self.per_player_data[player_index].cutaway_visitor_results_west.iter().copied().collect();
+        let west: Vec<Sq> = self.per_player_data[player_index]
+            .cutaway_visitor_results_west
+            .iter()
+            .copied()
+            .collect();
         for (x, y, z) in west {
             if let Some(square) = env.sq_mut(x, y, z) {
                 square.add_player_cutaway_flag(player_index, 2, current_time_millis);
@@ -1507,32 +1670,44 @@ impl FboRenderCutaways {
             if self.get_data_for_level(chunk, player_z).is_none() {
                 continue;
             }
-            let west_edge = self.has_any_cutaway_walls(env, player_index, chunk, player_z, 1, 0, 0, 0, 7);
-            let old = self.get_data_for_level(chunk, player_z).map(|d| d.has_cutaway_north_walls_on_west_edge);
+            let west_edge =
+                self.has_any_cutaway_walls(env, player_index, chunk, player_z, 1, 0, 0, 0, 7);
+            let old = self
+                .get_data_for_level(chunk, player_z)
+                .map(|d| d.has_cutaway_north_walls_on_west_edge);
             if Some(west_edge) != old {
                 if let Some(d) = self.get_data_for_level(chunk, player_z) {
                     d.has_cutaway_north_walls_on_west_edge = west_edge;
                 }
                 self.invalidate_chunk(env, player_index, wx - 1, wy, player_z);
             }
-            let east_edge = self.has_any_cutaway_walls(env, player_index, chunk, player_z, 1, 7, 0, 7, 7);
-            let old = self.get_data_for_level(chunk, player_z).map(|d| d.has_cutaway_north_walls_on_east_edge);
+            let east_edge =
+                self.has_any_cutaway_walls(env, player_index, chunk, player_z, 1, 7, 0, 7, 7);
+            let old = self
+                .get_data_for_level(chunk, player_z)
+                .map(|d| d.has_cutaway_north_walls_on_east_edge);
             if Some(east_edge) != old {
                 if let Some(d) = self.get_data_for_level(chunk, player_z) {
                     d.has_cutaway_north_walls_on_east_edge = east_edge;
                 }
                 self.invalidate_chunk(env, player_index, wx + 1, wy, player_z);
             }
-            let north_edge = self.has_any_cutaway_walls(env, player_index, chunk, player_z, 2, 0, 0, 7, 0);
-            let old = self.get_data_for_level(chunk, player_z).map(|d| d.has_cutaway_west_walls_on_north_edge);
+            let north_edge =
+                self.has_any_cutaway_walls(env, player_index, chunk, player_z, 2, 0, 0, 7, 0);
+            let old = self
+                .get_data_for_level(chunk, player_z)
+                .map(|d| d.has_cutaway_west_walls_on_north_edge);
             if Some(north_edge) != old {
                 if let Some(d) = self.get_data_for_level(chunk, player_z) {
                     d.has_cutaway_west_walls_on_north_edge = north_edge;
                 }
                 self.invalidate_chunk(env, player_index, wx, wy - 1, player_z);
             }
-            let south_edge = self.has_any_cutaway_walls(env, player_index, chunk, player_z, 2, 0, 7, 7, 7);
-            let old = self.get_data_for_level(chunk, player_z).map(|d| d.has_cutaway_west_walls_on_south_edge);
+            let south_edge =
+                self.has_any_cutaway_walls(env, player_index, chunk, player_z, 2, 0, 7, 7, 7);
+            let old = self
+                .get_data_for_level(chunk, player_z)
+                .map(|d| d.has_cutaway_west_walls_on_south_edge);
             if Some(south_edge) != old {
                 if let Some(d) = self.get_data_for_level(chunk, player_z) {
                     // the original stores the north edge's answer here (decompiled: `= bHasCutawayWestWallsOnNorthEdge`)
@@ -1567,7 +1742,9 @@ impl FboRenderCutaways {
         for y in y1..=y2 {
             for x in x1..=x2 {
                 if let Some(square) = env.chunk_sq(chunk, x, y, z) {
-                    if square.get_player_cutaway_flag(player_index, 0, env.fbo_render_chunk) & pcf != 0 {
+                    if square.get_player_cutaway_flag(player_index, 0, env.fbo_render_chunk) & pcf
+                        != 0
+                    {
                         return true;
                     }
                 }
@@ -1593,8 +1770,14 @@ impl FboRenderCutaways {
         } else {
             for room_id in temp_ids {
                 if wall.occluded_room_ids.contains(room_id) {
-                    let bit = if wall.is_horizontal() { sq.x - wall.x1 } else { sq.y - wall.y1 };
-                    return wall.occluded_squares_mask_for_seen_rooms[player_index] & 1i32.wrapping_shl(bit as u32) != 0;
+                    let bit = if wall.is_horizontal() {
+                        sq.x - wall.x1
+                    } else {
+                        sq.y - wall.y1
+                    };
+                    return wall.occluded_squares_mask_for_seen_rooms[player_index]
+                        & 1i32.wrapping_shl(bit as u32)
+                        != 0;
                 }
             }
             false
@@ -1602,7 +1785,12 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.isCutawayDueToPeeking
-    fn is_cutaway_due_to_peeking(&self, env: &Env, wall: &CutawayWall, square: &IsoGridSquare) -> bool {
+    fn is_cutaway_due_to_peeking(
+        &self,
+        env: &Env,
+        wall: &CutawayWall,
+        square: &IsoGridSquare,
+    ) -> bool {
         let player_index = env.frame.player_index;
         if env.cell.player_window_peeking_room_id[player_index] == -1 {
             return false;
@@ -1617,7 +1805,10 @@ impl FboRenderCutaways {
                     return square.x >= first.0 .0 && square.x <= last.0 .0;
                 }
             }
-            if (player_y == wall.y1 - 1 || player_y == wall.y1) && square.x >= player_x && square.x <= player_x + 1 {
+            if (player_y == wall.y1 - 1 || player_y == wall.y1)
+                && square.x >= player_x
+                && square.x <= player_x + 1
+            {
                 return true;
             }
         } else {
@@ -1627,7 +1818,10 @@ impl FboRenderCutaways {
                     return square.y >= first.0 .1 && square.y <= last.0 .1;
                 }
             }
-            if (player_x == wall.x1 - 1 || player_x == wall.x1) && square.y >= player_y && square.y <= player_y + 1 {
+            if (player_x == wall.x1 - 1 || player_x == wall.x1)
+                && square.y >= player_y
+                && square.y <= player_y + 1
+            {
                 return true;
             }
         }
@@ -1644,9 +1838,17 @@ impl FboRenderCutaways {
         for wall in &walls {
             let level = wall.level;
             let horizontal = wall.is_horizontal();
-            let range = if horizontal { wall.x1..wall.x2 } else { wall.y1..wall.y2 };
+            let range = if horizontal {
+                wall.x1..wall.x2
+            } else {
+                wall.y1..wall.y2
+            };
             for v in range {
-                let (x, y) = if horizontal { (v, wall.y1) } else { (wall.x1, v) };
+                let (x, y) = if horizontal {
+                    (v, wall.y1)
+                } else {
+                    (wall.x1, v)
+                };
                 // north walls look the square up in the player's chunk map, west walls in the cell: the same square
                 let found = if horizontal {
                     env.map_sq(player_index, x, y, poi_square.2)
@@ -1670,7 +1872,11 @@ impl FboRenderCutaways {
                             .map(|d| d.should_render_square(player_index, wx, wy, test_pos))
                     })
                     .unwrap_or(false);
-                if should_render && !test.objects.is_empty() && !b_visited && self.is_cutaway_square(env, wall, poi_square, test_pos) {
+                if should_render
+                    && !test.objects.is_empty()
+                    && !b_visited
+                    && self.is_cutaway_square(env, wall, poi_square, test_pos)
+                {
                     let wall_se = test.has(F::WallSE);
                     let pd = &mut self.per_player_data[player_index];
                     if horizontal {
@@ -1692,19 +1898,22 @@ impl FboRenderCutaways {
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.CalculateBuildingsToCollapse
     pub fn calculate_buildings_to_collapse(&mut self, env: &mut Env) -> bool {
         let player_index = env.frame.player_index;
-        self.per_player_data[player_index].buildings_to_collapse.buildings_to_collapse.clear();
+        self.per_player_data[player_index]
+            .buildings_to_collapse
+            .buildings_to_collapse
+            .clear();
         let mut buildings: Vec<usize> = Vec::new();
         let mut b_occluded_by_orphan_structure_flag = false;
         let mut collapse: Vec<BuildingRef> = Vec::new();
-        for j in 0..self.point_of_interest.len() {
-            let poi = self.point_of_interest[j];
+        for poi in &self.point_of_interest {
             if !poi.mouse_pointer {
                 let square = env.sq(poi.x, poi.y, poi.z).map(|s| (s.x, s.y, s.z));
                 env.get_buildings_in_front_of_character(&mut buildings, square, false);
                 b_occluded_by_orphan_structure_flag |= env.cell.occluded_by_orphan_structure_flag;
                 if buildings.is_empty() {
                     env.get_buildings_in_front_of_character(&mut buildings, square, true);
-                    b_occluded_by_orphan_structure_flag |= env.cell.occluded_by_orphan_structure_flag;
+                    b_occluded_by_orphan_structure_flag |=
+                        env.cell.occluded_by_orphan_structure_flag;
                 }
                 for &b in &buildings {
                     let def = env.meta.iso_buildings[b].def;
@@ -1734,12 +1943,24 @@ impl FboRenderCutaways {
             let now = btc.buildings_to_collapse.clone();
             for def in &last {
                 if !now.contains(def) {
-                    self.invalidate_overlapped_chunk_levels_above(env, *def, player_index, player_z, 18432);
+                    self.invalidate_overlapped_chunk_levels_above(
+                        env,
+                        *def,
+                        player_index,
+                        player_z,
+                        18432,
+                    );
                 }
             }
             for def in &now {
                 if !last.contains(def) {
-                    self.invalidate_overlapped_chunk_levels_above(env, *def, player_index, player_z, 18432);
+                    self.invalidate_overlapped_chunk_levels_above(
+                        env,
+                        *def,
+                        player_index,
+                        player_z,
+                        18432,
+                    );
                 }
             }
         }
@@ -1758,7 +1979,7 @@ impl FboRenderCutaways {
         dirty_flags: u64,
     ) {
         let def = env.meta.building(building);
-        for pair in def.overlapped_chunks.chunks_exact(2) {
+        for pair in def.overlapped_chunks.as_chunks::<2>().0 {
             let (wx, wy) = (i32::from(pair[0]), i32::from(pair[1]));
             if let Some(chunk) = env.chunk_at(player_index, wx, wy) {
                 let (c_min, c_max) = {
@@ -1774,7 +1995,9 @@ impl FboRenderCutaways {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.getCollapsedBuildings
     pub fn get_collapsed_buildings(&self, player_index: usize) -> &[BuildingRef] {
-        &self.per_player_data[player_index].buildings_to_collapse.buildings_to_collapse
+        &self.per_player_data[player_index]
+            .buildings_to_collapse
+            .buildings_to_collapse
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.isAnyBuildingCollapsed
@@ -1784,7 +2007,8 @@ impl FboRenderCutaways {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.isBuildingCollapsed
     pub fn is_building_collapsed(&self, player_index: usize, building: BuildingRef) -> bool {
-        self.get_collapsed_buildings(player_index).contains(&building)
+        self.get_collapsed_buildings(player_index)
+            .contains(&building)
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.checkHiddenBuildingLevels
@@ -1806,7 +2030,13 @@ impl FboRenderCutaways {
                         .buildings_to_collapse
                         .max_visible_level
                         .insert(def, player_z);
-                    self.invalidate_overlapped_chunk_levels_above(env, def, player_index, min_level, 2048);
+                    self.invalidate_overlapped_chunk_levels_above(
+                        env,
+                        def,
+                        player_index,
+                        min_level,
+                        2048,
+                    );
                     b_force_cutaway_update = true;
                 }
             } else {
@@ -1814,14 +2044,25 @@ impl FboRenderCutaways {
                     .buildings_to_collapse
                     .max_visible_level
                     .insert(def, player_z);
-                self.invalidate_overlapped_chunk_levels_above(env, def, player_index, player_z, 2048);
+                self.invalidate_overlapped_chunk_levels_above(
+                    env,
+                    def,
+                    player_index,
+                    player_z,
+                    2048,
+                );
             }
         }
         b_force_cutaway_update
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.CanBuildingSquareOccludePlayer
-    pub fn can_building_square_occlude_player(&self, env: &Env, square: Sq, player_index: usize) -> bool {
+    pub fn can_building_square_occlude_player(
+        &self,
+        env: &Env,
+        square: Sq,
+        player_index: usize,
+    ) -> bool {
         for &def_ref in self.get_collapsed_buildings(player_index) {
             let def = env.meta.building(def_ref);
             let (bx, by) = (def.x, def.y);
@@ -1848,7 +2089,12 @@ impl FboRenderCutaways {
 
     /// The `z - spriteGrid.getSpriteGridPosZ(sprite) <= playerZ` test of `isForceRenderSquare` and
     /// `shouldRenderBuildingSquare`.
-    fn multi_level_object_reaches(&self, env: &Env, square: &IsoGridSquare, player_z: i32) -> Option<bool> {
+    fn multi_level_object_reaches(
+        &self,
+        env: &Env,
+        square: &IsoGridSquare,
+        player_z: i32,
+    ) -> Option<bool> {
         let obj = self.get_first_multi_level_object(env, square)?;
         let sprite = env.sm.sprite(square.objects[obj].sprite?);
         let grid = env.sm.grid(sprite.sprite_grid?);
@@ -1857,7 +2103,12 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.isForceRenderSquare
-    pub fn is_force_render_square(&self, env: &Env, player_index: usize, square: &IsoGridSquare) -> bool {
+    pub fn is_force_render_square(
+        &self,
+        env: &Env,
+        player_index: usize,
+        square: &IsoGridSquare,
+    ) -> bool {
         let player_z = fastfloor(env.frame.cam_character_z);
         let btc = &self.per_player_data[player_index].buildings_to_collapse;
         if let Some(b) = env.associated_building(square) {
@@ -1869,7 +2120,13 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.shouldHideElevatedFloor
-    pub fn should_hide_elevated_floor(&self, env: &Env, player_index: usize, square: Sq, object: usize) -> bool {
+    pub fn should_hide_elevated_floor(
+        &self,
+        env: &Env,
+        player_index: usize,
+        square: Sq,
+        object: usize,
+    ) -> bool {
         let Some(sq) = env.sq_at(square) else {
             return false;
         };
@@ -1890,14 +2147,22 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.shouldRenderBuildingSquare
-    pub fn should_render_building_square(&mut self, env: &Env, player_index: usize, square: Sq) -> bool {
+    pub fn should_render_building_square(
+        &mut self,
+        env: &Env,
+        player_index: usize,
+        square: Sq,
+    ) -> bool {
         let Some(sq) = env.sq_at(square) else {
             return false;
         };
         let player_z = fastfloor(env.frame.cam_character_z);
-        let in_collapsed = env
-            .associated_building(sq)
-            .is_some_and(|b| self.per_player_data[player_index].buildings_to_collapse.buildings_to_collapse.contains(&b));
+        let in_collapsed = env.associated_building(sq).is_some_and(|b| {
+            self.per_player_data[player_index]
+                .buildings_to_collapse
+                .buildings_to_collapse
+                .contains(&b)
+        });
         if in_collapsed && sq.z > player_z {
             return self.multi_level_object_reaches(env, sq, player_z) == Some(true);
         }
@@ -1926,11 +2191,16 @@ impl FboRenderCutaways {
                 .map(|d| {
                     (
                         d.orphan_structures.has_orphan_structures,
-                        d.orphan_structures.is_player_in_range(player_index, PlayerInRange::True),
+                        d.orphan_structures
+                            .is_player_in_range(player_index, PlayerInRange::True),
                     )
                 })
                 .unwrap_or((false, false));
-            if has && in_range && (self.is_orphan_structure_square(env, chunk, sq.z, Some(square)) || self.is_adjacent_to_orphan_structure(env, chunk, sq.z, square)) {
+            if has
+                && in_range
+                && (self.is_orphan_structure_square(env, chunk, sq.z, Some(square))
+                    || self.is_adjacent_to_orphan_structure(env, chunk, sq.z, square))
+            {
                 return false;
             }
         }
@@ -1938,7 +2208,12 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.IsCollapsibleBuildingSquare
-    fn is_collapsible_building_square(&self, env: &Env, wall: &CutawayWall, square: &IsoGridSquare) -> bool {
+    fn is_collapsible_building_square(
+        &self,
+        env: &Env,
+        wall: &CutawayWall,
+        square: &IsoGridSquare,
+    ) -> bool {
         if square.properties.has(F::forceRender) {
             return false;
         }
@@ -1947,7 +2222,14 @@ impl FboRenderCutaways {
             for &b in self.get_collapsed_buildings(player_index) {
                 if wall.is_part_of_building(env, b) {
                     let def = env.meta.building(b);
-                    if rect_contains(def.x - 1, def.y - 1, def.get_w() + 2, def.get_h() + 2, square.x, square.y) {
+                    if rect_contains(
+                        def.x - 1,
+                        def.y - 1,
+                        def.get_w() + 2,
+                        def.get_h() + 2,
+                        square.x,
+                        square.y,
+                    ) {
                         return true;
                     }
                 }
@@ -1981,7 +2263,9 @@ impl FboRenderCutaways {
             let player_building = env.sq_at(current).and_then(|s| env.building_of(s));
             for list in [&left, &right] {
                 for &(x, y, z) in list {
-                    let Some(square) = env.sq(x, y, z) else { continue };
+                    let Some(square) = env.sq(x, y, z) else {
+                        continue;
+                    };
                     if env.vis.is_could_see(player_index, x, y, z) {
                         let b = env.building_of(square);
                         if b.is_none() || b == player_building {
@@ -2004,7 +2288,12 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData.invalidateOccludedSquaresMaskForSeenRooms
-    pub fn invalidate_occluded_squares_mask_for_seen_rooms(&mut self, chunk: usize, player_index: usize, level: i32) {
+    pub fn invalidate_occluded_squares_mask_for_seen_rooms(
+        &mut self,
+        chunk: usize,
+        player_index: usize,
+        level: i32,
+    ) {
         if let Some(d) = self.get_data_for_level(chunk, level) {
             for wall in &mut d.all_walls {
                 wall.occluded_squares_mask_for_seen_rooms[player_index] = 0;
@@ -2056,7 +2345,9 @@ impl FboRenderCutaways {
         let (occluded_x1, occluded_y1, occluded_x2, occluded_y2) = occluded;
         let occluded_width = occluded_x2 - occluded_x1 + 1;
         let (wx, wy) = (env.st.chunks[chunk].wx, env.st.chunks[chunk].wy);
-        let old = self.get_data_for_level(chunk, level).map_or(0, |d| d.occluding_squares[player_index]);
+        let old = self
+            .get_data_for_level(chunk, level)
+            .map_or(0, |d| d.occluding_squares[player_index]);
         let mut now: i64 = 0;
         let squares = env.st.chunks[chunk].get_squares_for_level(level);
         for i in 0..64usize {
@@ -2069,9 +2360,9 @@ impl FboRenderCutaways {
                 && zero_y >= 0
                 && zero_x <= occluded_x2 - occluded_x1
                 && zero_y <= occluded_y2 - occluded_y1
-                && self
-                    .level_data(chunk, level)
-                    .is_some_and(|d| d.should_render_square(player_index, wx, wy, (square.x, square.y, square.z)))
+                && self.level_data(chunk, level).is_some_and(|d| {
+                    d.should_render_square(player_index, wx, wy, (square.x, square.y, square.z))
+                })
                 && (vision_matrix_bit(square.vision_matrix, 0, 0, -1)
                     || env.st.chunks[chunk]
                         .get_grid_square(i as i32 % 8, i as i32 / 8, square.z - 1)
@@ -2088,6 +2379,94 @@ impl FboRenderCutaways {
             d.occluding_squares[player_index] = now;
         }
         now != old
+    }
+
+    /// zombie.iso.fboRenderChunk.FBORenderCell.prepareChunksForUpdating (prepareChunkForUpdating): for the dirty
+    /// levels the renderer is about to redraw, which squares it will draw (`squareFlags`), by
+    /// `FBORenderCutaways.shouldRenderBuildingSquare`. PLACEHOLDER: the renderer's own condition that the square has
+    /// light info (native lighting) is taken as true.
+    pub fn prepare_chunks_for_updating(
+        &mut self,
+        env: &Env,
+        player_index: usize,
+        on_screen_chunks: &[usize],
+    ) {
+        let zoom = env.frame.zoom;
+        for &chunk in on_screen_chunks {
+            let (c_min, c_max) = {
+                let c = &env.st.chunks[chunk];
+                (c.get_min_level(), c.get_max_level())
+            };
+            for z in c_min..=c_max {
+                let rl = self.render_levels(chunk, player_index);
+                if z == rl.get_min_level(z, c_min) && rl.is_on_screen(z) && rl.is_dirty(z, zoom) {
+                    let (min_level, max_level) =
+                        (rl.get_min_level(z, c_min), rl.get_max_level(z, c_max));
+                    for z2 in min_level..=max_level {
+                        for y in 0..8 {
+                            for x in 0..8 {
+                                let pos = env.chunk_sq(chunk, x, y, z2).map(|s| (s.x, s.y, s.z));
+                                let render = match pos {
+                                    Some(p) => {
+                                        self.should_render_building_square(env, player_index, p)
+                                    }
+                                    None => false,
+                                };
+                                if let Some(d) = self.get_data_for_level(chunk, z2) {
+                                    d.square_flags[player_index][(x + y * 8) as usize] = if render {
+                                        CLDSF_SHOULD_RENDER
+                                    } else {
+                                        CLDSF_NONE
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One frame of the cutaway as zombie.iso.fboRenderChunk.FBORenderCell.renderTilesInternal runs it for the player
+    /// of `env.frame.player_index` (the player's square, camera and clock are in `env`): points of interest, buildings
+    /// to collapse, hidden levels, player room, cutaway rooms, exterior walls, sloped surfaces, occluded rooms, the
+    /// renderer's prepareChunksForUpdating and, when anything forced it, doCutawayVisitSquares. `on_screen_chunks` are
+    /// the chunk handles of the chunks on screen, in the renderer's order. Afterwards a square's cutaway flag is
+    /// `env.sq(x, y, z)?.get_player_cutaway_flag(player_index, env.current_time_millis, env.fbo_render_chunk)`
+    /// (bit 1: north wall cut away, bit 2: west wall).
+    pub fn run_frame(&mut self, env: &mut Env, on_screen_chunks: &[usize]) -> FrameResult {
+        let pi = env.frame.player_index;
+        let mut r = FrameResult::default();
+        let mut force = false;
+        self.calculate_points_of_interest(env);
+        r.buildings_changed = self.calculate_buildings_to_collapse(env);
+        r.hidden_levels_changed = self.check_hidden_building_levels(env);
+        force |= r.buildings_changed;
+        force |= r.hidden_levels_changed;
+        force |= env.players[pi].is_some_and(|p| p.dirty_recalc_grid_stack);
+        if force {
+            self.square_changed(env);
+        }
+        r.player_room_changed = self.check_player_room(env, pi);
+        r.cutaway_rooms_changed = env.set_cutaway_rooms_for_player();
+        r.exterior_walls_changed = self.check_exterior_walls(env, on_screen_chunks);
+        r.sloped_surfaces_changed = self.check_sloped_surfaces(env, on_screen_chunks);
+        force |= r.player_room_changed
+            | r.cutaway_rooms_changed
+            | r.exterior_walls_changed
+            | r.sloped_surfaces_changed;
+        if force {
+            self.square_changed(env);
+        }
+        r.occluded_rooms_changed = self.check_occluded_rooms(env, pi, on_screen_chunks);
+        force |= r.occluded_rooms_changed;
+        self.prepare_chunks_for_updating(env, pi, on_screen_chunks);
+        if force {
+            self.do_cutaway_visit_squares(env, pi, on_screen_chunks);
+        }
+        env.cell.player_cutaways_dirty[pi] = false;
+        r.force = force;
+        r
     }
 
     // ---- ChunkLevelsData: the walls, sloped surfaces and orphan structures of a chunk's levels ----
@@ -2184,12 +2563,20 @@ impl FboRenderCutaways {
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.OrphanStructures.isPlayerBuiltSquare
     fn is_player_built_square(&self, env: &Env, square: &IsoGridSquare) -> bool {
-        env.has_player_built_floor(square) || square.has_stairs() || square.get_stair_pillar(env.sm).is_some()
+        env.has_player_built_floor(square)
+            || square.has_stairs()
+            || square.get_stair_pillar(env.sm).is_some()
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.OrphanStructures.isOrphanStructureSquare of the orphan structures of
     /// `owner_chunk`'s level `level`.
-    fn is_orphan_structure_square(&mut self, env: &Env, owner_chunk: usize, level: i32, square: Option<Sq>) -> bool {
+    fn is_orphan_structure_square(
+        &mut self,
+        env: &Env,
+        owner_chunk: usize,
+        level: i32,
+        square: Option<Sq>,
+    ) -> bool {
         let Some(sq) = square else { return false };
         let Some(chunk) = env.chunk_for_tile(env.frame.player_index, sq.0, sq.1) else {
             return false;
@@ -2198,9 +2585,9 @@ impl FboRenderCutaways {
             let lvl = sq.2;
             if env.st.chunks[chunk].is_valid_level(lvl) {
                 let c_counter = env.st.chunks[chunk].adjacent_chunk_loaded_counter;
-                let stale = self
-                    .get_data_for_level(chunk, lvl)
-                    .is_some_and(|d| d.orphan_structures.adjacent_chunk_loaded_counter != c_counter);
+                let stale = self.get_data_for_level(chunk, lvl).is_some_and(|d| {
+                    d.orphan_structures.adjacent_chunk_loaded_counter != c_counter
+                });
                 if stale {
                     if let Some(d) = self.get_data_for_level(chunk, lvl) {
                         d.orphan_structures.adjacent_chunk_loaded_counter = c_counter;
@@ -2217,14 +2604,24 @@ impl FboRenderCutaways {
             let index = lx + ly * 8;
             let _ = level;
             self.get_data_for_level(owner_chunk, level)
-                .is_some_and(|d| d.orphan_structures.is_orphan_structure_square & (1u64 << index) != 0)
+                .is_some_and(|d| {
+                    d.orphan_structures.is_orphan_structure_square & (1u64 << index) != 0
+                })
         }
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.OrphanStructures.isAdjacentToOrphanStructure
-    fn is_adjacent_to_orphan_structure(&mut self, env: &Env, owner_chunk: usize, level: i32, square: Sq) -> bool {
+    fn is_adjacent_to_orphan_structure(
+        &mut self,
+        env: &Env,
+        owner_chunk: usize,
+        level: i32,
+        square: Sq,
+    ) -> bool {
         for dir in DIRECTIONS {
-            let adj = env.sq(square.0 + dir.dx(), square.1 + dir.dy(), square.2).map(|s| (s.x, s.y, s.z));
+            let adj = env
+                .sq(square.0 + dir.dx(), square.1 + dir.dy(), square.2)
+                .map(|s| (s.x, s.y, s.z));
             if self.is_orphan_structure_square(env, owner_chunk, level, adj) {
                 return true;
             }
@@ -2237,7 +2634,11 @@ impl FboRenderCutaways {
         let adj = env.sq(square.x + dir.dx(), square.y + dir.dy(), square.z);
         let adj_free = match adj {
             None => true,
-            Some(a) => env.building_of(a).is_none() && a.roof_hide_building.is_none() && !self.has_room_below(env, a),
+            Some(a) => {
+                env.building_of(a).is_none()
+                    && a.roof_hide_building.is_none()
+                    && !self.has_room_below(env, a)
+            }
         };
         if adj_free {
             FboRenderCutaways::room_of(square).is_some()
@@ -2356,11 +2757,17 @@ impl FboRenderCutaways {
         let like = |this: &Self, env: &Env, s: &IsoGridSquare, north: bool| -> bool {
             if north {
                 s.get_wall(env.sm, true).is_some()
-                    && (s.has(F::WallN) || s.has(F::WallNW) || s.has(F::DoorWallN) || s.has(F::WindowN))
+                    && (s.has(F::WallN)
+                        || s.has(F::WallNW)
+                        || s.has(F::DoorWallN)
+                        || s.has(F::WindowN))
                     && !this.is_adjacent_to_room(env, s, IsoDirections::N)
             } else {
                 s.get_wall(env.sm, false).is_some()
-                    && (s.has(F::WallW) || s.has(F::WallNW) || s.has(F::DoorWallW) || s.has(F::WindowW))
+                    && (s.has(F::WallW)
+                        || s.has(F::WallNW)
+                        || s.has(F::DoorWallW)
+                        || s.has(F::WindowW))
                     && !this.is_adjacent_to_room(env, s, IsoDirections::W)
             }
         };
@@ -2381,10 +2788,16 @@ impl FboRenderCutaways {
         let like = |_this: &Self, env: &Env, s: &IsoGridSquare, north: bool| -> bool {
             let mut wall_like = if north {
                 (s.get_wall(env.sm, true).is_some() || s.has(F::WindowN))
-                    && (s.has(F::WallN) || s.has(F::WallNW) || s.has(F::DoorWallN) || s.has(F::WindowN))
+                    && (s.has(F::WallN)
+                        || s.has(F::WallNW)
+                        || s.has(F::DoorWallN)
+                        || s.has(F::WindowN))
             } else {
                 (s.get_wall(env.sm, false).is_some() || s.has(F::WindowW))
-                    && (s.has(F::WallW) || s.has(F::WallNW) || s.has(F::DoorWallW) || s.has(F::WindowW))
+                    && (s.has(F::WallW)
+                        || s.has(F::WallNW)
+                        || s.has(F::DoorWallW)
+                        || s.has(F::WindowW))
             };
             if !wall_like {
                 wall_like |= matches!(s.get_garage_door(env.sm, env.alias, north), Ok(Some(_)));
@@ -2410,7 +2823,9 @@ impl FboRenderCutaways {
         if level >= c.get_min_level() && level <= c.get_max_level() {
             let squares = c.get_squares_for_level(level);
             let at = |x: i32, y: i32| squares[(x + y * 8) as usize].as_deref();
-            let dir_of = |s: Option<&IsoGridSquare>| s.and_then(|s| s.get_sloped_surface_direction(env.alias));
+            let dir_of = |s: Option<&IsoGridSquare>| {
+                s.and_then(|s| s.get_sloped_surface_direction(env.alias))
+            };
             let new_surface = |s: &IsoGridSquare| SlopedSurface {
                 chunk,
                 level,
@@ -2469,7 +2884,13 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData.clearPlayerCutawayFlags
-    fn clear_player_cutaway_flags(&mut self, env: &mut Env, chunk: usize, level: i32, walls: &[CutawayWall]) {
+    fn clear_player_cutaway_flags(
+        &mut self,
+        env: &mut Env,
+        chunk: usize,
+        level: i32,
+        walls: &[CutawayWall],
+    ) {
         let mut b_invalidate = 0;
         for wall in walls {
             for player_index in 0..4 {
@@ -2489,7 +2910,13 @@ impl FboRenderCutaways {
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.ChunkLevelsData.clearPlayerCutawayFlags2
-    fn clear_player_cutaway_flags2(&mut self, env: &mut Env, chunk: usize, level: i32, surfaces: &[SlopedSurface]) {
+    fn clear_player_cutaway_flags2(
+        &mut self,
+        env: &mut Env,
+        chunk: usize,
+        level: i32,
+        surfaces: &[SlopedSurface],
+    ) {
         let mut b_invalidate = 0;
         for s in surfaces {
             for player_index in 0..4 {
@@ -2522,9 +2949,16 @@ type ObjRef = (Sq, usize);
 /// malformed `GarageDoor` property (a NumberFormatException in the original) counts as -1.
 fn garage_door_index(env: &Env, o: ObjRef) -> i32 {
     let Some(sq) = env.sq_at(o.0) else { return -1 };
-    let Some(obj) = sq.objects.get(o.1) else { return -1 };
+    let Some(obj) = sq.objects.get(o.1) else {
+        return -1;
+    };
     let Some(sprite) = obj.sprite else { return -1 };
-    let Some(v) = env.sm.sprite(sprite).properties.get(env.alias, pt::GARAGE_DOOR) else {
+    let Some(v) = env
+        .sm
+        .sprite(sprite)
+        .properties
+        .get(env.alias, pt::GARAGE_DOOR)
+    else {
         return -1;
     };
     let Some(dd_index) = crate::java::parse_int(v) else {
@@ -2560,7 +2994,9 @@ fn garage_door_north(env: &Env, o: ObjRef) -> Option<bool> {
 fn garage_door_of(env: &Env, square: &IsoGridSquare, b_north: bool) -> Option<ObjRef> {
     let pos = (square.x, square.y, square.z);
     for n in 0..square.objects.len() {
-        if garage_door_index(env, (pos, n)) != -1 && garage_door_north(env, (pos, n)) == Some(b_north) {
+        if garage_door_index(env, (pos, n)) != -1
+            && garage_door_north(env, (pos, n)) == Some(b_north)
+        {
             return Some((pos, n));
         }
     }
@@ -2571,7 +3007,10 @@ fn garage_door_of(env: &Env, square: &IsoGridSquare, b_north: bool) -> Option<Ob
 fn find_garage_door_part(env: &Env, at: Sq, o: ObjRef, ok: &dyn Fn(i32) -> bool) -> Option<ObjRef> {
     let sq = env.sq_at(at)?;
     let north = garage_door_north(env, o)?;
-    let is_door = matches!(env.sq_at(o.0)?.objects.get(o.1)?.kind, ObjectKind::IsoDoor(_));
+    let is_door = matches!(
+        env.sq_at(o.0)?.objects.get(o.1)?.kind,
+        ObjectKind::IsoDoor(_)
+    );
     for (i, obj) in sq.objects.iter().enumerate() {
         if !obj.special {
             continue;
