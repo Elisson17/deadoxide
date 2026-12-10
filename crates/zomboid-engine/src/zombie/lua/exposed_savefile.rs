@@ -440,6 +440,31 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             });
             Ok(0)
         },
+        // zombie.modding.ActiveMods.checkMissingMods: nothing for an empty `mods`; otherwise each mod that
+        // ChooseGameInfo.getAvailableModDetails does not find is removed (ChooseGameInfo is not held by this Lua
+        // state: not ported for active mods)
+        ("zombie.modding.ActiveMods", "checkMissingMods") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
+            if !mods.get_mods().is_empty() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.modding.ActiveMods.checkMissingMods with active mods",
+                )));
+            }
+            Ok(0)
+        },
+        // zombie.modding.ActiveMods.checkMissingMaps: nothing for an empty `mapOrder`; otherwise MapGroups'
+        // createGroups / checkMapConflicts prune it (not ported)
+        ("zombie.modding.ActiveMods", "checkMissingMaps") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));
+            if !mods.get_map_order().is_empty() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.modding.ActiveMods.checkMissingMaps with a map order",
+                )));
+            }
+            Ok(0)
+        },
         ("zombie.modding.ActiveMods", "getMods") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let mods = with_this!(cf, ActiveModsObject, this, read_mods(s, this));

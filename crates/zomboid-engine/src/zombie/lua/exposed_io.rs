@@ -291,6 +291,26 @@ pub fn global(name: &str) -> Option<Imp> {
             }
             ret(cf, Object::Table(t))
         },
+        // LuaManager.GlobalObject.saveModsFile: ZomboidFileSystem.saveModsFile, `<cache>/mods` made when missing and
+        // ActiveModsFile.write of ActiveMods.getById("default") to `<cache>/mods/default.txt` (Core.noSave is false
+        // in the client); a failure is logged, not thrown
+        "saveModsFile" => |s, _, _, n| {
+            want_args(n, false, 0)?;
+            let dir = PathBuf::from(s.cache_dir()?).join("mods");
+            if !dir.is_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+            }
+            let path = dir.join("default.txt");
+            let mods = {
+                let mut all = s.state.active_mods.borrow_mut();
+                let i = all
+                    .get_by_id("default")
+                    .map_err(|e| Fail::Lua(Throwable::runtime(format!("{e:?}"))))?;
+                all.get(i).clone()
+            };
+            crate::zombie::modding::active_mods_file::write(&path.to_string_lossy(), &mods);
+            Ok(0)
+        },
         // LuaManager.GlobalObject.getServerList: AccountDBHelper.getInstance().getServerList() into a new table,
         // `table.rawset((double)count, server)` from 1
         "getServerList" => |s, _, cf, n| {

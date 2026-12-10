@@ -61,10 +61,55 @@
 170 605 0 0 0     # MODS
 170 605 1 0 0
 170 605 0 0 0
-170 605 0 0 1     # the mods screen
-170 605 0 1 0     # Escape
-170 605 0 0 0
-170 605 0 0 1
+170 605 0 0 1     # the mods screen (ISModsNagPanel over it)
+640 538 0 0 0     # the nag panel's OK
+640 538 1 0 0
+640 538 0 0 0
+640 538 0 0 1
+1167 58 0 0 0     # HELP (ISModsHelpPanel)
+1167 58 1 0 0
+1167 58 0 0 0
+1167 58 0 0 1
+640 662 0 0 0     # the help panel's close
+640 662 1 0 0
+640 662 0 0 0
+640 662 0 0 1
+1042 662 0 0 0     # MODSORDER (ModLoadOrderPanel)
+1042 662 1 0 0
+1042 662 0 0 0
+1042 662 0 0 1
+687 630 0 0 0     # its AUTO
+687 630 1 0 0
+687 630 0 0 0
+687 630 0 0 1
+475 630 0 0 0     # its BACK
+475 630 1 0 0
+475 630 0 0 0
+475 630 0 0 1
+916 662 0 0 0     # MAPSORDER (disabled without map mods)
+916 662 1 0 0
+916 662 0 0 0
+916 662 0 0 1
+236 105 0 0 0     # the filter combo
+236 105 1 0 0
+236 105 0 0 0
+236 105 0 0 1
+236 173 0 0 0     # its third option
+236 173 1 0 0
+236 173 0 0 0
+236 173 0 0 1
+95 137 0 0 0     # the enabled-mods tickbox
+95 137 1 0 0
+95 137 0 0 0
+95 137 0 0 1
+575 137 0 0 0     # the favourites button
+575 137 1 0 0
+575 137 0 0 0
+575 137 0 0 1
+115 662 0 0 0     # BACK (acceptChanges, saveModsFile): the main menu
+115 662 1 0 0
+115 662 0 0 0
+115 662 0 0 1
 170 553 0 0 0     # OPTIONS
 170 553 1 0 0
 170 553 0 0 0
