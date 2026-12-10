@@ -17,9 +17,9 @@
   "engine": {
     "classesTouched": 2848,
     "classes": 3432,
-    "methodsCited": 4610,
+    "methodsCited": 4618,
     "methods": 46318,
-    "methodPercent": 9.95,
+    "methodPercent": 9.97,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
