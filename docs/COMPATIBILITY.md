@@ -2527,3 +2527,12 @@ with 66x226, the dead branches of `DoCutawayShaderSprite`, and its unguarded `In
   five flags (`FBORenderCell`, another slice).
 
 Also fixed on the way: `IsoGridSquare::get_garage_door` ignored an `IsoThumpable` garage door (`IsoDoor.getGarageDoorIndex` takes either class); the E section of the case found it.
+
+## Process note: parallel slices (2026-12-10)
+
+Oracle cases now live one per file (`tools/oracle.d/<NNNN>-<case>.sh`, `crates/zomboid-engine/src/bin/pz-dump/cases/<case>.rs`),
+so branches that add cases no longer edit the same lines; save-based probes extend `tests/original_probe/SaveProbeBase.java`.
+After the split the full `oracle.sh` gave the same OK set and the same golden hashes as before (feat/infra-split report).
+`exposed_table.rs` does NOT regenerate byte-identically from `tools/gen_lua_expose.py` (it was spliced from macOS, Linux and
+Windows measurements, and the macOS one no longer exists): extend it through `tools/lua_expose_classes.d/`. The supervised
+flow (Haiku maps, Sonnet ports, the oracle gates the review, slices by Java package) is described in `CLAUDE.md`, "Parallel work".
