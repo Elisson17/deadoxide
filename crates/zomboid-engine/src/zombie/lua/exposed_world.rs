@@ -218,7 +218,6 @@ fn map_objects_add(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, on_load: bool) ->
     Ok(0)
 }
 
-/// The instance methods this module owns.
 /// zombie.iso.IsoDirections.RotLeft/RotRight: return the canonical enum for the rotated direction.
 fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> Ret {
     let times = if n == 1 { 1 } else {
@@ -236,6 +235,7 @@ fn rotate_direction(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, left: bool) -> R
     ret(cf, s.field(class, direction.name()))
 }
 
+/// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class == "zombie.randomizedWorld.RandomizedWorldBase" {
         return super::exposed_table::randomized_world_base_list(name);

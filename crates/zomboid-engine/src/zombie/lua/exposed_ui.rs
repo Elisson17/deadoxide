@@ -1492,9 +1492,11 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 female_skins: &female_skins,
                 male_skins: &male_skins,
             };
+            let worn = desc.menu_worn_visuals();
             let r = with_model(cf, |m| {
                 m.animated_model.set_survivor_desc(
                     &mut desc.0.borrow_mut(),
+                    &worn,
                     &mut s.state.outfit_rng.borrow_mut(),
                     &refs,
                 )
@@ -2003,6 +2005,7 @@ fn text_box2_render(
     if clear_button {
         let size = tb.boxed.borrow().clear_button_size;
         right -= 2 + size + 2;
+        // UITextBox2.selectingRange is always false until text selection is ported.
         let over_clear = super::ui_input::is_mouse_over(s, u)
             && s.state.mouse.borrow().x >= (ue::get_absolute_x(e) as i32 + right);
         let alpha = if over_clear { 1.0_f32 } else { 0.5_f32 };

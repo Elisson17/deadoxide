@@ -2602,7 +2602,29 @@ Verified:
   Java logged a null model in AnimatedModel.updateInternal and queued 31 draws; Rust queued 431. The diagnostic
   remains opt-in and has no matching golden hash.
 
-Pending: dressing the descriptor through the item and clothing APIs. The installed
-`randomGenericOutfit` reaches the unexposed `ResourceLocation.of` before filling the worn items. The body preview
-has no outfit, hair or beard geometry, and reuses the world's isometric camera for now. The original appearance
-screen's pixels, non-isometric camera, and animation choices remain UNKNOWN. The spawn flow is outside this test.
+The first slice stopped at `ResourceLocation.of` while applying the initial outfit. See the follow-up below for
+the outfit, hair and beard support measured after that change. The preview still uses the client's isometric
+projection; the appearance screen's exact camera, animation choices and original pixels remain UNKNOWN.
+The spawn flow is outside these tests.
+
+### Hair, beard and clothing controls (2026-12-10, Windows)
+
+The installed Lua assembles the initial outfit through `ResourceLocation.of`, the body location registry,
+`instanceItem`, and `SurvivorDesc`'s worn slots. Item choices and mesh/texture metadata come from the installed
+scripts and ClothingItem assets. The menu passes chosen hair and beard meshes, color, worn clothing tint and
+texture selections to the desktop preview. It uses the existing skinned equipment and body-layer compositor,
+including texture-only garments, and caches by the visible appearance. Body skin initialization is still
+desktop-only; the Java headless menu probe has no initialized AnimatedModel instance.
+
+Verified:
+- `profession_next_queues_avatar_and_appearance_controls_update_it` clicks NEXT at 1280×720, checks the
+  initial outfit, then invokes the installed appearance callbacks for body, skin, rotation, haircut, beard,
+  hair color, and garment removal. The next queued model reflects the changes.
+- The three headless menu GPU tests include the real MenuSession's initial clothed overlay and pixel differences
+  for hair, beard, garment and garment texture choice. The independent asset test uses a 300×460 avatar target.
+- `menuscreens`, rerun with the rebased Rust build against the original Java dump, remains byte-identical
+  (45,225 lines). The split `menucharacter` diagnostic agrees through frame 29; frames 30 and 31 have 31 draws
+  in headless Java and 721 in Rust. Full appearance-screen parity remains UNKNOWN.
+
+The start screen subset uses installed vanilla outfit assets. Full worn-item stacking and exclusivity, body
+stubble overlays, hat-specific hair variations and decal controls have not been verified end to end.

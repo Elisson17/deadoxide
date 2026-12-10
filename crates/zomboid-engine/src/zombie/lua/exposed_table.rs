@@ -39,12 +39,15 @@
 //! GameKeyboard.setDoLuaKeyPressed; zombie.iso.worldgen.WorldGenParams (239), for MapSpawnSelect:saveGenParams.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
+//! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
+//! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
+
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 240] = [
+pub static JAVA_CLASSES: [JavaClass; 243] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -286,10 +289,14 @@ pub static JAVA_CLASSES: [JavaClass; 240] = [
     JavaClass { name: "zombie.core.PerformanceSettings", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.input.GameKeyboard", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.worldgen.WorldGenParams", superclass: Some(&OBJECT), interfaces: &[] },
+    // The installed Windows luaexpose dump used by the character menu's clothing lookups.
+    JavaClass { name: "zombie.scripting.objects.ResourceLocation", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.visual.ItemVisual", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.skinnedmodel.population.ClothingItem", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 207] = [
+pub static CLASSES: [Exposed; 210] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1737,6 +1744,27 @@ pub static CLASSES: [Exposed; 207] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("INSTANCE", S::Object(239, "")), ("GENERATION_SIZE", S::Object(125, "")), ("GENERATION_SQUARES", S::Object(125, ""))],
         methods: &[("load", 1), ("save", 1), ("getSeed", 1), ("getRandom", 2), ("getSeedString", 1), ("getMinYCell", 1), ("getMaxYCell", 1), ("getMaxXCell", 1), ("getMinXCell", 1), ("setSeedString", 1), ("setMinYCell", 1), ("setMaxXCell", 1), ("setMaxYCell", 1), ("setMinXCell", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 240,
+        global: Some("ResourceLocation"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("of", S::Method(1)), ("DEFAULT_NAMESPACE", S::Str("base")), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getPath", 1), ("getNamespace", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 241,
+        global: Some("ItemVisual"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("createLastStandItem", S::Method(1)), ("NULL_HUE", S::Object(126, "")), ("new", S::Method(2))],
+        methods: &[("toString", 1), ("load", 1), ("clear", 1), ("save", 1), ("copyFrom", 1), ("setAlternateModelName", 1), ("getAlternateModelName", 1), ("pickUninitializedValues", 1), ("setClothingItemName", 1), ("setLeatherPatch", 1), ("removePatch", 1), ("setDenimPatch", 1), ("setBasicPatch", 1), ("getDescription", 1), ("synchWithOutfit", 1), ("getClothingItem", 1), ("getTotalBlood", 1), ("getScriptItem", 1), ("getHole", 1), ("getItemType", 1), ("getInventoryItem", 1), ("getTextureChoice", 2), ("getBaseTexture", 2), ("setItemType", 1), ("getClothingItemName", 1), ("getBlood", 1), ("getDirt", 1), ("removeBlood", 1), ("getHolesNumber", 1), ("setBaseTexture", 1), ("setDirt", 1), ("setBlood", 1), ("setHole", 1), ("removeHole", 1), ("setHue", 1), ("getTint", 2), ("setDecal", 1), ("getDecal", 1), ("getHue", 2), ("copyBlood", 1), ("copyDirt", 1), ("copyHoles", 1), ("removeDirt", 1), ("setTextureChoice", 1), ("setTint", 1), ("getClothingItemCombinedMask", 1), ("getLastStandString", 1), ("copyVisualFrom", 1), ("setInventoryItem", 1), ("getDenimPatch", 1), ("getLeatherPatch", 1), ("copyPatches", 1), ("getBasicPatchesNumber", 1), ("getBasicPatch", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 242,
+        global: Some("ClothingItem"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("tryGetCombinedMask", S::Method(2)), ("s_masksFolderDefault", S::Str("media/textures/Body/Masks")), ("ASSET_TYPE", S::Object(138, "")), ("new", S::Method(1))],
+        methods: &[("toString", 1), ("getType", 1), ("getModel", 1), ("hasModel", 1), ("isHat", 1), ("isMask", 1), ("getAltMaleModel", 1), ("getSpawnWith", 1), ("getBaseTextures", 1), ("getMaleModel", 1), ("getCombinedMask", 1), ("getDecalGroup", 1), ("getAltFemaleModel", 1), ("getFemaleModel", 1), ("getTextureChoices", 1), ("getAltModel", 1), ("GetATexture", 1), ("getAllowRandomHue", 1), ("getAllowRandomTint", 1), ("isEmpty", 1), ("getState", 1), ("getPath", 1), ("isReady", 1), ("getObserverCb", 1), ("isFailure", 1), ("onCreated", 1), ("addDependency", 1), ("removeDependency", 1), ("getRefCount", 1), ("getAssetManager", 1), ("setAssetParams", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

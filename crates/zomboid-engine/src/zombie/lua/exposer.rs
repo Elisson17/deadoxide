@@ -308,6 +308,7 @@ pub fn is_instance(o: &Object, class: &JavaClass) -> bool {
 impl JavaFunction for Invoker {
     /// se.krka.kahlua.integration.expose.LuaJavaInvoker.call
     fn call(&self, thread: &mut KahluaThread, cf: &FrameRef, n: i32) -> R<i32> {
+        let mut implementation = self.imp;
         if self.has_self {
             let s = if n <= 0 { Object::Nil } else { cf.get(0) };
             if !is_instance(&s, self.class) {
@@ -316,8 +317,17 @@ impl JavaFunction for Invoker {
                     self.name
                 )));
             }
+            // The menu has descriptor-owned Clothing userdata. The same Java metatable normally
+            // dispatches to the saved-player inventory facade, which needs an actual player handle.
+            if self.class.name == "zombie.inventory.types.Clothing"
+                && matches!(s, Object::Userdata(value)
+                    if value.as_any().is::<super::exposed_boot::MenuClothingItemObject>())
+            {
+                implementation = super::exposed_boot::instance_method(self.class.name, self.name)
+                    .or(implementation);
+            }
         }
-        match self.imp {
+        match implementation {
             Some(f) => match f(&self.statics, thread, cf, n) {
                 Ok(results) => Ok(results),
                 Err(Fail::Lua(t)) => Err(t),

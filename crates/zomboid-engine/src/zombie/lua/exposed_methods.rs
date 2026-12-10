@@ -38,6 +38,9 @@ use crate::zombie::world_map::symbols::map_symbol_definitions::{
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
+    /// The installed clothing registry and decals used by main-menu `instanceItem` choices.
+    pub menu_clothing_assets: RefCell<Option<(Vec<Option<crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem>>, Option<crate::zombie::core::skinnedmodel::population::clothing_decals::ClothingDecals>)>>,
+    pub menu_outfit_rng: RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
     /// Which game is being played (Core.gameMode and the like).
     pub game: RefCell<super::exposed_savefile::CoreGame>,
     /// zombie.modding.ActiveMods' statics, and the Lua value of each list.

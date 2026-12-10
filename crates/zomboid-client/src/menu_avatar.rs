@@ -18,17 +18,24 @@ use zomboid_engine::zombie::{
         },
     },
     lua::client_boot::MenuSession,
-    ui::ui_3d_model::MenuAvatar,
+    ui::ui_3d_model::{MenuAvatar, MenuAvatarClothing, MenuAvatarFeature},
     zomboid_file_system::ZomboidFileSystem,
 };
 
 use crate::character_renderer::{
-    fit_character_view, load_body_texture, CharacterRenderer, CharacterView,
+    CharacterRenderer, CharacterView,
+    equipment_visual::{EquipmentAssetLoader, EquipmentVisual},
+    fit_character_view, load_body_texture,
 };
+use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
+use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct FrameKey {
     appearance: (bool, String),
+    hair: Option<MenuAvatarFeature>,
+    beard: Option<MenuAvatarFeature>,
+    clothing: Vec<MenuAvatarClothing>,
     viewport: [i32; 2],
     angle: [u32; 2],
     zoom: u32,
@@ -41,6 +48,9 @@ impl From<&MenuAvatar> for FrameKey {
     fn from(a: &MenuAvatar) -> Self {
         Self {
             appearance: (a.female, a.skin_texture.clone()),
+            hair: a.hair.clone(),
+            beard: a.beard.clone(),
+            clothing: a.clothing.clone(),
             viewport: [a.rect[2], a.rect[3]],
             angle: [a.angle.0.to_bits(), a.angle.1.to_bits()],
             zoom: a.zoom.to_bits(),
@@ -56,11 +66,30 @@ struct BodyAsset {
     skin: Rc<SkinningData>,
 }
 
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct EquipmentKey {
+    female: bool,
+    hair: Option<MenuAvatarFeature>,
+    beard: Option<MenuAvatarFeature>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct OutfitKey {
+    female: bool,
+    skin: String,
+    clothing: Vec<MenuAvatarClothing>,
+}
+
 /// Long-lived renderer/assets plus pixel cache: unchanged Lua preview models do no import, skin upload or draw work.
 struct MenuAvatarPreviews {
     clips: AnimationClips,
     bodies: HashMap<bool, BodyAsset>,
     renderers: HashMap<(bool, String), CharacterRenderer>,
+    equipment_loaders: HashMap<bool, EquipmentAssetLoader>,
+    equipment_cache: HashMap<EquipmentKey, Vec<EquipmentVisual>>,
+    outfit_loader: Option<ZombieOutfitVisualLoader>,
+    outfit_cache: HashMap<OutfitKey, Rc<ZombieOutfitVisual>>,
+    body_outfit: HashMap<(bool, String), OutfitKey>,
     images: HashMap<FrameKey, Vec<u8>>,
     root: std::path::PathBuf,
 }
@@ -145,6 +174,11 @@ impl MenuAvatarPreviews {
             clips,
             bodies: HashMap::new(),
             renderers: HashMap::new(),
+            equipment_loaders: HashMap::new(),
+            equipment_cache: HashMap::new(),
+            outfit_loader: None,
+            outfit_cache: HashMap::new(),
+            body_outfit: HashMap::new(),
             images: HashMap::new(),
             root: root.to_owned(),
         })
@@ -263,6 +297,98 @@ impl MenuAvatarPreviews {
         idle.move_current_time_value_to_fraction(0.2);
         let pose = SkeletonPose::sample_bound_pose(source, &[idle], None, true, None)?;
         let palette = pose.skin_transforms(source, &target)?;
+        let equipment_key = EquipmentKey {
+            female: a.female,
+            hair: a.hair.clone(),
+            beard: a.beard.clone(),
+        };
+        if !self.equipment_cache.contains_key(&equipment_key) {
+            if !self.equipment_loaders.contains_key(&a.female) {
+                self.equipment_loaders
+                    .insert(a.female, EquipmentAssetLoader::new(&self.root, a.female)?);
+            }
+            let loader = self
+                .equipment_loaders
+                .get(&a.female)
+                .ok_or("menu avatar equipment loader invariant")?;
+            let mut visuals = Vec::new();
+            for feature in [&a.hair, &a.beard].into_iter().flatten() {
+                match loader.load_menu_feature(
+                    &feature.model,
+                    &feature.texture,
+                    feature.tint,
+                    source,
+                ) {
+                    Ok(visual) => visuals.push(visual),
+                    Err(error) => log::warn!("menu hair/beard {} skipped: {error}", feature.model),
+                }
+            }
+            if self.equipment_cache.len() >= 64 {
+                self.equipment_cache.clear();
+            }
+            self.equipment_cache.insert(equipment_key.clone(), visuals);
+        }
+        let outfit_key = OutfitKey {
+            female: a.female,
+            skin: a.skin_texture.clone(),
+            clothing: a.clothing.clone(),
+        };
+        if !self.outfit_cache.contains_key(&outfit_key) {
+            if self.outfit_loader.is_none() {
+                self.outfit_loader = Some(ZombieOutfitVisualLoader::new(&self.root)?);
+            }
+            let items = a
+                .clothing
+                .iter()
+                .map(|clothing| ItemVisual {
+                    full_type: clothing.asset.clone(),
+                    clothing_item_name: clothing.asset.clone(),
+                    tint: Some(clothing.tint.map(i32::from)),
+                    texture_choice: clothing.texture_choice.map_or(-1, |v| v as i32),
+                    base_texture: clothing.base_texture.map_or(-1, |v| v as i32),
+                    ..ItemVisual::default()
+                })
+                .collect::<Vec<_>>();
+            let outfit = self
+                .outfit_loader
+                .as_mut()
+                .ok_or("menu outfit loader invariant")?
+                .load(a.female, &a.skin_texture, &items, source)?;
+            for skipped in &outfit.omitted {
+                log::warn!("menu clothing omitted: {skipped}");
+            }
+            if self.outfit_cache.len() >= 64 {
+                self.outfit_cache.clear();
+                self.body_outfit.clear();
+            }
+            self.outfit_cache
+                .insert(outfit_key.clone(), Rc::new(outfit));
+        }
+        if self.body_outfit.get(&(a.female, a.skin_texture.clone())) != Some(&outfit_key) {
+            let outfit = self
+                .outfit_cache
+                .get(&outfit_key)
+                .ok_or("menu outfit cache invariant")?;
+            self.renderers
+                .get_mut(&key)
+                .ok_or("menu avatar renderer cache invariant")?
+                .set_body_texture(device, queue, &outfit.rgba, outfit.size)?;
+            self.body_outfit
+                .insert((a.female, a.skin_texture.clone()), outfit_key.clone());
+        }
+        let mut equipment = self
+            .outfit_cache
+            .get(&outfit_key)
+            .ok_or("menu outfit cache invariant")?
+            .equipment
+            .clone();
+        equipment.extend(
+            self.equipment_cache
+                .get(&equipment_key)
+                .ok_or("menu avatar equipment cache invariant")?
+                .iter()
+                .cloned(),
+        );
         let [_, _, rw, rh] = a.rect;
         if rw <= 0 || rh <= 0 {
             return Err("menu avatar: invalid UI3DModel rectangle".into());
@@ -300,7 +426,7 @@ impl MenuAvatarPreviews {
                 .ok_or("menu avatar body cache invariant")?
                 .mesh,
         );
-        view = fit_character_view(&mesh, &palette, view, 0.08)?;
+        view = fit_character_view(&mesh, &palette, view, 0.16)?;
         // UI3DModel begins at 25 (male) or 22 (female) and subtracts its zoom field.
         // Fit establishes the maximum visible size; larger model-space sizes reduce it proportionally.
         view.zoom *= (11.0 / ui_model_size).clamp(0.35, 1.0);
@@ -308,10 +434,12 @@ impl MenuAvatarPreviews {
             view.camera_center[0] -= a.offset.0 * rw as f32 / (2.0 * view.zoom);
             view.camera_center[1] -= a.offset.1 * rh as f32 / (2.0 * view.zoom);
         }
-        self.renderers
+        let renderer = self
+            .renderers
             .get_mut(&key)
-            .ok_or("menu avatar renderer cache invariant")?
-            .render_preview_rgba(device, queue, &palette, view, &pose, &target)
+            .ok_or("menu avatar renderer cache invariant")?;
+        renderer.set_equipment(device, queue, wgpu::TextureFormat::Rgba8Unorm, &equipment)?;
+        renderer.render_preview_rgba(device, queue, &palette, view, &pose, source)
     }
 }
 
@@ -335,6 +463,9 @@ mod tests {
             rect: [0, 0, 256, 420],
             female: false,
             skin_texture: skin_texture.into(),
+            hair: None,
+            beard: None,
+            clothing: Vec::new(),
             angle: (0.0, 1.0),
             isometric: true,
             zoom: 14.0,
@@ -367,6 +498,164 @@ mod tests {
         assert!(
             body.chunks_exact(4).any(|p| p[3] != 0),
             "FemaleBody01 preview is fully transparent"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 and a WGPU adapter (PZ_ROOT)"]
+    fn headless_menu_hair_beard_and_clothing_changes_are_visible() -> Result<(), String> {
+        let root = std::path::PathBuf::from(std::env::var_os("PZ_ROOT").ok_or("PZ_ROOT")?);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .map_err(|e| e.to_string())?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .map_err(|e| e.to_string())?;
+        let mut previews = MenuAvatarPreviews::new(&root)?;
+        let base = MenuAvatar {
+            rect: [0, 0, 300, 460],
+            female: false,
+            skin_texture: "MaleBody01".into(),
+            hair: None,
+            beard: None,
+            clothing: Vec::new(),
+            angle: (0.0, 1.0),
+            isometric: true,
+            zoom: 14.0,
+            offset: (0.0, 0.0),
+            direction: Some("E"),
+            draw_index: 0,
+        };
+        let body = previews.render_one(&base, &device, &queue)?;
+        let hair = MenuAvatar {
+            hair: Some(MenuAvatarFeature {
+                model: "skinned/hair/m_hair_crewcut".into(),
+                texture: "F_Hair_White".into(),
+                tint: [160, 70, 20],
+            }),
+            ..base.clone()
+        };
+        let with_hair = previews.render_one(&hair, &device, &queue)?;
+        assert!(
+            with_hair.chunks_exact(4).any(|p| p[3] != 0),
+            "hair preview is fully transparent"
+        );
+        assert_ne!(body, with_hair, "adding hair did not change preview pixels");
+        let tinted_hair = MenuAvatar {
+            hair: Some(MenuAvatarFeature {
+                tint: [20, 80, 190],
+                ..hair.hair.clone().ok_or("missing test hair")?
+            }),
+            ..base.clone()
+        };
+        let with_tinted_hair = previews.render_one(&tinted_hair, &device, &queue)?;
+        assert_ne!(
+            with_hair, with_tinted_hair,
+            "hair tint did not change preview pixels"
+        );
+
+        let beard = MenuAvatar {
+            beard: Some(MenuAvatarFeature {
+                model: "skinned/beards/bob_beard_full".into(),
+                texture: "F_Hair_White".into(),
+                tint: [90, 45, 20],
+            }),
+            ..base.clone()
+        };
+        let with_beard = previews.render_one(&beard, &device, &queue)?;
+        assert_ne!(
+            body, with_beard,
+            "adding a beard did not change preview pixels"
+        );
+
+        let apron = MenuAvatar {
+            clothing: vec![MenuAvatarClothing {
+                asset: "Apron_BBQ".into(),
+                tint: [255; 3],
+                texture_choice: Some(0),
+                base_texture: None,
+            }],
+            ..base.clone()
+        };
+        let with_apron = previews.render_one(&apron, &device, &queue)?;
+        assert_ne!(
+            body, with_apron,
+            "adding a garment did not change preview pixels"
+        );
+        let apron_variant = MenuAvatar {
+            clothing: vec![MenuAvatarClothing {
+                texture_choice: Some(1),
+                ..apron.clothing[0].clone()
+            }],
+            ..base
+        };
+        let with_apron_variant = previews.render_one(&apron_variant, &device, &queue)?;
+        assert_ne!(
+            with_apron, with_apron_variant,
+            "garment texture choice did not change preview pixels"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires installed Project Zomboid 42.21 and a WGPU adapter (PZ_ROOT)"]
+    fn real_menu_profession_next_renders_initial_outfit_snapshot() -> Result<(), String> {
+        let root = std::env::var_os("PZ_ROOT").map_or_else(
+            || std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+            std::path::PathBuf::from,
+        );
+        if !root.join("media/lua").is_dir() {
+            return Err("PZ_ROOT does not point to the installed game".into());
+        }
+        let cache = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let mut session = MenuSession::boot(&root, &cache.path().to_string_lossy(), 0, false)?;
+        session.enable_avatar_previews();
+        session.states.states =
+            vec![zomboid_engine::zombie::lua::client_boot::MenuState::MainScreen];
+        session.states.loop_to_state = 0;
+        for frame in 0..60 {
+            session.mouse(0, 0, [false; 8], frame * 100);
+            session.frame(true)?;
+        }
+        session.run_lua("MainScreen.instance.charCreationProfession:setVisible(true)")?;
+        let mut now = 6000;
+        for pressed in [false, true, false, false] {
+            let mut buttons = [false; 8];
+            buttons[0] = pressed;
+            session.mouse(1228, 698, buttons, now);
+            session.frame(true)?;
+            now += 1100;
+        }
+        let avatars = session.menu_avatars();
+        assert!(
+            !avatars.is_empty(),
+            "NEXT produced no live UI3DModel snapshot"
+        );
+        assert!(
+            !avatars[0].clothing.is_empty(),
+            "NEXT did not provide the initial outfit"
+        );
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .map_err(|e| e.to_string())?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .map_err(|e| e.to_string())?;
+        let mut previews = MenuAvatarPreviews::new(&root)?;
+        let layers = previews.render(&avatars, &device, &queue)?;
+        assert!(
+            !layers.is_empty(),
+            "live menu avatar snapshot produced no compositing layer"
+        );
+        assert!(
+            layers
+                .iter()
+                .any(|layer| layer.rgba.chunks_exact(4).any(|p| p[3] != 0)),
+            "real initial outfit preview is fully transparent"
         );
         Ok(())
     }

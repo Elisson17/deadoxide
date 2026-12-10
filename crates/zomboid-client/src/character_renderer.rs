@@ -606,6 +606,87 @@ impl InstanceResources{
     }
 }
 impl CharacterRenderer {
+    /// Replace only the body diffuse map while retaining the imported mesh and live equipment instances.
+    pub fn set_body_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rgba: &[u8],
+        size: (u32, u32),
+    ) -> Result<(), String> {
+        let (w, h) = size;
+        let expected = u64::from(w)
+            .checked_mul(u64::from(h))
+            .and_then(|n| n.checked_mul(4));
+        if w == 0
+            || h == 0
+            || expected != Some(rgba.len() as u64)
+            || w > device.limits().max_texture_dimension_2d
+            || h > device.limits().max_texture_dimension_2d
+        {
+            return Err("invalid menu Human body texture".into());
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("menu Human outfit texture"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&Default::default());
+        self.bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Human outfit bindings"),
+            layout: &self.shared.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.shared.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.palette_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        self._texture = texture;
+        Ok(())
+    }
+
+
     /// Render one transparent UI-sized Human image and synchronously read it back for ordered menu composition.
     /// This is used only when a UI3DModel appearance or view changes; callers cache unchanged results.
     pub fn render_preview_rgba(

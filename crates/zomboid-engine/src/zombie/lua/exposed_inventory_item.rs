@@ -472,8 +472,8 @@ const WORN_ITEM: &str = "zombie.characters.WornItems.WornItem";
 /// zombie.characters.WornItems.WornItems as a Lua value.
 pub enum WornItemsObject {
     Player(Weak<IsoPlayerObject>),
-    /// The descriptor's list exists before the clothing editor fills it.
-    EmptyDescriptor,
+    /// The main-menu descriptor's clothing slots and the item visuals which drive its preview.
+    Descriptor(MenuWornItems),
 }
 
 impl Userdata for WornItemsObject {
@@ -517,21 +517,29 @@ fn worn_owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
         .ok_or_else(npe)?;
     match o {
         WornItemsObject::Player(owner) => owner.upgrade().ok_or_else(npe),
-        WornItemsObject::EmptyDescriptor => Err(npe()),
+        WornItemsObject::Descriptor(_) => Err(npe()),
     }
 }
 
-fn is_empty_desc_worn_items(cf: &FrameRef) -> bool {
-    matches!(cf.get(0), Object::Userdata(u)
-        if matches!(u.as_any().downcast_ref::<WornItemsObject>(), Some(WornItemsObject::EmptyDescriptor)))
+type MenuWornItems = Rc<RefCell<Vec<(
+    crate::zombie::scripting::objects::resource_location::ResourceLocation,
+    Rc<super::exposed_boot::MenuClothingItemObject>,
+)>>>;
+
+fn menu_worn_items(cf: &FrameRef) -> Option<MenuWornItems> {
+    let Object::Userdata(value) = cf.get(0) else { return None };
+    match value.as_any().downcast_ref::<WornItemsObject>()? {
+        WornItemsObject::Descriptor(items) => Some(Rc::clone(items)),
+        WornItemsObject::Player(_) => None,
+    }
 }
 
 fn worn_items_method(name: &str) -> Option<Imp> {
     Some(match name {
         "size" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            if is_empty_desc_worn_items(cf) {
-                return ret_int(cf, 0);
+            if let Some(items) = menu_worn_items(cf) {
+                return ret_int(cf, items.borrow().len() as i32);
             }
             let p = worn_owner(cf)?;
             let len = p.player.borrow().worn_items.len() as i32;
@@ -539,8 +547,8 @@ fn worn_items_method(name: &str) -> Option<Imp> {
         },
         "isEmpty" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            if is_empty_desc_worn_items(cf) {
-                return ret_bool(cf, true);
+            if let Some(items) = menu_worn_items(cf) {
+                return ret_bool(cf, items.borrow().is_empty());
             }
             let p = worn_owner(cf)?;
             let empty = p.player.borrow().worn_items.is_empty();
@@ -550,11 +558,8 @@ fn worn_items_method(name: &str) -> Option<Imp> {
         "get" => |_, _, cf, n| {
             want_args(n, true, 1)?;
             let i = int_arg(cf, 1)?;
-            if is_empty_desc_worn_items(cf) {
-                return Err(Throwable::Java {
-                    class: "java.lang.IndexOutOfBoundsException",
-                    message: Some(format!("Index {i} out of bounds for length 0")),
-                }.into());
+            if menu_worn_items(cf).is_some() {
+                return Err(Throwable::runtime("not ported: WornItems.get on a menu descriptor").into());
             }
             let p = worn_owner(cf)?;
             let len = p.player.borrow().worn_items.len();
@@ -575,17 +580,18 @@ fn worn_items_method(name: &str) -> Option<Imp> {
         },
         "clear" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            if !is_empty_desc_worn_items(cf) {
-                return Err(Throwable::runtime("not ported: clearing player WornItems through this facade").into());
-            }
+            let items = menu_worn_items(cf).ok_or_else(|| {
+                Throwable::runtime("not ported: clearing player WornItems through this facade")
+            })?;
+            items.borrow_mut().clear();
             Ok(0)
         },
         "getItemVisuals" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            if !is_empty_desc_worn_items(cf) {
-                return Err(Throwable::runtime("not ported: player WornItems.getItemVisuals").into());
+            if menu_worn_items(cf).is_some_and(|items| items.borrow().is_empty()) {
+                return Ok(0);
             }
-            Ok(0)
+            Err(Throwable::runtime("not ported: Lua WornItems.getItemVisuals on a populated list").into())
         },
         _ => return None,
     })

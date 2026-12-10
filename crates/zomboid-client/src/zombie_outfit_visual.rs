@@ -278,6 +278,7 @@ struct Layer{
     geometry:Option<EquipmentVisual>,
 }
 
+#[derive(Clone)]
 pub struct ZombieOutfitVisual {
     pub rgba:Vec<u8>,
     pub size:(u32,u32),

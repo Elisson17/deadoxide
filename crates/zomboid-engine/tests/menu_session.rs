@@ -746,7 +746,7 @@ fn continue_reads_a_save_the_game_wrote() {
 
 /// The real menu scripts must route the profession's NEXT to a visible preview and update its draw data.
 #[test]
-fn profession_next_queues_avatar_and_skin_picker_updates_it() {
+fn profession_next_queues_avatar_and_appearance_controls_update_it() {
     let root = std::env::var_os("PZ_ROOT").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
         std::path::PathBuf::from,
@@ -814,4 +814,62 @@ fn profession_next_queues_avatar_and_skin_picker_updates_it() {
     session.frame(true).expect("rotated preview");
     let rotated = session.menu_avatars().pop().expect("avatar stays visible");
     assert_ne!(after.direction, rotated.direction);
+    if before.clothing.is_empty() {
+        let outfit = session.run_lua("CharacterCreationMain.instance:randomGenericOutfit()");
+        panic!("NEXT did not fill the initial worn outfit: {outfit:?}");
+    }
+
+    session.run_lua(
+        "local screen = CharacterCreationMain.instance
+         local options = false
+         for _, _ in pairs(screen.clothingCombo) do options = true break end
+         assert(options, 'initial clothing controls')
+         screen.genderCombo.selected = 2
+         screen:onGenderSelected(screen.genderCombo)",
+    ).expect("body selection and its default outfit");
+    session.frame(true).expect("male avatar");
+    let male = session.menu_avatars().pop().expect("male avatar");
+    assert!(!male.female);
+
+    session.run_lua(
+        "local screen = CharacterCreationMain.instance
+         local visual = MainScreen.instance.desc:getHumanVisual()
+         local function selectOther(combo, old, first, second, apply)
+             local replacement = old == first and second or first
+             for i = 1, #combo.options do
+                 if combo:getOptionData(i) == replacement then
+                     combo.selected = i
+                     apply(screen, combo)
+                     return
+                 end
+             end
+             error('missing appearance option: ' .. replacement)
+         end
+         selectOther(screen.hairTypeCombo, visual:getHairModel(), 'CrewCut', 'Picard', screen.onHairTypeSelected)
+         selectOther(screen.beardTypeCombo, visual:getBeardModel(), 'Chops', 'Moustache', screen.onBeardTypeSelected)
+         screen:onHairColorPicked({r=1, g=0, b=0}, true)",
+    ).expect("haircut, beard and color controls");
+    session.frame(true).expect("hair and beard preview");
+    let styled = session.menu_avatars().pop().expect("styled avatar");
+    let hair = styled.hair.as_ref().expect("visible hair style");
+    let beard = styled.beard.as_ref().expect("visible beard style");
+    assert_ne!(male.hair.as_ref().map(|style| &style.model), Some(&hair.model));
+    assert_ne!(male.beard.as_ref().map(|style| &style.model), Some(&beard.model));
+    assert_eq!(hair.tint, [255, 0, 0]);
+    assert_eq!(beard.tint, [255, 0, 0]);
+
+    session.run_lua(
+        "local screen = CharacterCreationMain.instance
+         for slot, combo in pairs(screen.clothingCombo) do
+             if combo.selected > 1 then
+                 combo.selected = 1
+                 screen:onClothingComboSelected(combo, slot)
+                 return
+             end
+         end
+         error('no worn garment in clothing controls')",
+    ).expect("remove a selected garment");
+    session.frame(true).expect("outfit preview after removing garment");
+    let undressed = session.menu_avatars().pop().expect("avatar stays visible");
+    assert_eq!(styled.clothing.len(), undressed.clothing.len() + 1);
 }

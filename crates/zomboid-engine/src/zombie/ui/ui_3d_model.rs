@@ -5,8 +5,10 @@ use super::ui_element::{get_absolute_x, get_absolute_y, UIElement, UIElementObje
 use crate::se::krka::kahlua::vm::object::{JavaClass, TableRef, Userdata};
 use crate::zombie::characters::hair_outfit_definitions::VisualFail;
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
+use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng;
 use crate::zombie::core::skinnedmodel::visual::human_visual::{LiveHumanVisual, VisualRefs};
+use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use crate::zombie::lua::exposer::class_named;
 
 /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel, the fields UI3DModel's simple setters write. Not
@@ -21,7 +23,7 @@ pub struct AnimatedModel {
     pub angle: (f32, f32),
     pub isometric: bool,
     pub animate: bool,
-    appearance: Option<(bool, String)>,
+    appearance: Option<AvatarAppearance>,
 }
 
 impl Default for AnimatedModel {
@@ -38,17 +40,13 @@ impl Default for AnimatedModel {
 }
 
 impl AnimatedModel {
-    /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.setSurvivorDesc: `outfitName = null`, the own
-    /// visual cleared, the item visuals refilled from the descriptor's worn items (a SurvivorDesc here wears
-    /// nothing), then setModelData(desc.getHumanVisual(), itemVisuals), which makes its own HumanVisual and
-    /// `copyFrom`s the descriptor's: the descriptor's visual keeps every value the lazy getters drew. With
-    /// PopTemplateManager's skins empty (no ModelManager.create) the copy throws IndexOutOfBounds at
-    /// `getSkinTexture` and nothing past it runs; MethodCaller logs it and Lua goes on (measured on the original:
-    /// `UI3DModel.setSurvivorDesc` called from Lua returns normally, called from Java it throws there). The own
-    /// visual is exposed to the desktop menu after a successful copy. Equipment and AdvancedAnimator are pending.
+    /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.setSurvivorDesc: copy the live descriptor and
+    /// worn visuals. Lazy source values are resolved in HumanVisual.copyFrom's order. With no populated skin
+    /// registry that copy throws at getSkinTexture, as in the original headless menu probe.
     pub fn set_survivor_desc(
         &mut self,
         desc: &mut SurvivorDesc,
+        worn: &[ItemVisual],
         rng: &mut OutfitRng,
         refs: &VisualRefs,
     ) -> Result<(), VisualFail> {
@@ -57,7 +55,43 @@ impl AnimatedModel {
         let mut base_visual = LiveHumanVisual::default();
         base_visual.copy_from(&mut desc.human_visual, desc.female, rng, refs)?;
         let skin = base_visual.get_skin_texture(desc.female, rng, refs)?;
-        self.appearance = Some((desc.female, skin));
+        let hair = refs
+            .hair_styles
+            .and_then(|styles| {
+                if desc.female {
+                    styles.find_female_style(base_visual.hair_model.as_deref())
+                } else {
+                    styles.find_male_style(base_visual.hair_model.as_deref())
+                }
+            })
+            .and_then(|style| {
+                MenuAvatarFeature::from_style(
+                    style.model.as_deref(),
+                    style.texture.as_deref(),
+                    base_visual.hair_color,
+                )
+            });
+        let beard = refs
+            .beard_styles
+            .and_then(|styles| styles.find_style(base_visual.beard_model.as_deref()))
+            .and_then(|style| {
+                MenuAvatarFeature::from_style(
+                    style.model.as_deref(),
+                    style.texture.as_deref(),
+                    base_visual.beard_color.or(base_visual.hair_color),
+                )
+            });
+        self.appearance = Some(AvatarAppearance {
+            female: desc.female,
+            skin,
+            hair,
+            beard,
+            clothing: worn
+                .iter()
+                .filter(|item| !item.clothing_item_name.is_empty())
+                .map(MenuAvatarClothing::from)
+                .collect(),
+        });
         Ok(())
     }
 }
@@ -100,12 +134,72 @@ pub struct UI3DModelObject {
     pub model: RefCell<UI3DModel>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct AvatarAppearance {
+    female: bool,
+    skin: String,
+    hair: Option<MenuAvatarFeature>,
+    beard: Option<MenuAvatarFeature>,
+    clothing: Vec<MenuAvatarClothing>,
+}
+
+/// Installed mesh and texture selected by a HumanVisual hair or beard style.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MenuAvatarFeature {
+    pub model: String,
+    pub texture: String,
+    pub tint: [u8; 3],
+}
+
+impl MenuAvatarFeature {
+    fn from_style(
+        model: Option<&str>,
+        texture: Option<&str>,
+        color: Option<ImmutableColor>,
+    ) -> Option<Self> {
+        let model = model.filter(|name| !name.is_empty())?;
+        let texture = texture.filter(|name| !name.is_empty())?;
+        let color = color.unwrap_or(ImmutableColor::WHITE);
+        Some(Self {
+            model: model.to_owned(),
+            texture: texture.to_owned(),
+            tint: [color.r, color.g, color.b].map(|value| (value.clamp(0.0, 1.0) * 255.0) as u8),
+        })
+    }
+}
+
+/// Installed clothing XML name and the current item visual choices.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MenuAvatarClothing {
+    pub asset: String,
+    pub tint: [u8; 3],
+    pub texture_choice: Option<usize>,
+    pub base_texture: Option<usize>,
+}
+
+impl From<&ItemVisual> for MenuAvatarClothing {
+    fn from(visual: &ItemVisual) -> Self {
+        Self {
+            asset: visual.clothing_item_name.clone(),
+            tint: visual
+                .tint
+                .unwrap_or([255; 3])
+                .map(|channel| channel.clamp(0, 255) as u8),
+            texture_choice: usize::try_from(visual.texture_choice).ok(),
+            base_texture: usize::try_from(visual.base_texture).ok(),
+        }
+    }
+}
+
 /// An avatar queued between two menu sprites. Pixels are relative to the menu canvas.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuAvatar {
     pub rect: [i32; 4],
     pub female: bool,
     pub skin_texture: String,
+    pub hair: Option<MenuAvatarFeature>,
+    pub beard: Option<MenuAvatarFeature>,
+    pub clothing: Vec<MenuAvatarClothing>,
     pub angle: (f32, f32),
     pub isometric: bool,
     pub zoom: f32,
@@ -118,17 +212,25 @@ impl UI3DModelObject {
     /// zombie.ui.UI3DModel.render: snapshot the drawer's placement and the current model for the desktop host.
     pub(crate) fn menu_avatar(&self, draw_index: usize) -> Option<MenuAvatar> {
         let model = self.model.borrow();
-        let (female, skin) = model.animated_model.appearance.as_ref()?;
+        let appearance = model.animated_model.appearance.as_ref()?;
         let rect = {
             let x = get_absolute_x(&self.element);
             let y = get_absolute_y(&self.element);
             let element = self.element.0.borrow();
-            [x as i32, y as i32, element.width as i32, element.height as i32]
+            [
+                x as i32,
+                y as i32,
+                element.width as i32,
+                element.height as i32,
+            ]
         };
         (rect[2] > 0 && rect[3] > 0).then(|| MenuAvatar {
             rect,
-            female: *female,
-            skin_texture: skin.clone(),
+            female: appearance.female,
+            skin_texture: appearance.skin.clone(),
+            hair: appearance.hair.clone(),
+            beard: appearance.beard.clone(),
+            clothing: appearance.clothing.clone(),
             angle: model.animated_model.angle,
             isometric: model.animated_model.isometric,
             zoom: model.zoom,
