@@ -64,6 +64,11 @@ pub(super) fn set(
                     Object::Number(d) => x.set_value(d, &mut log),
                     o => return Err(type_error("double", &o)),
                 },
+                // a float parameter widened to the DoubleConfigOption's double
+                ('f', Opt::Double(x)) => {
+                    let v = super::exposed_methods::float_arg(cf, 1)?;
+                    x.set_value(f64::from(v), &mut log);
+                }
                 ('s', Opt::Str(x)) => {
                     let v = string_arg(cf, 1)?;
                     x.set_value(v.as_deref(), &mut log);
@@ -351,6 +356,75 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, key_b.key_value == key || key_b.alt_key == key)
             })
         },
+        // Core.setOptionSoundVolume / setOptionMusicVolume / setOptionVehicleEngineVolume(int): the option's setValue,
+        // then `SoundManager.instance.setXVolume(v / 10.0F)` when there is one: the client's DummySoundManager, whose
+        // setters do nothing (null without a client startup)
+        "setOptionSoundVolume" => |s, _, cf, n| set(s, cf, n, "optionSoundVolume", 'i'),
+        "setOptionMusicVolume" => |s, _, cf, n| set(s, cf, n, "optionMusicVolume", 'i'),
+        "setOptionVehicleEngineVolume" => {
+            |s, _, cf, n| set(s, cf, n, "optionVehicleEngineVolume", 'i')
+        }
+        // Core.setFramerate(index): `PerformanceSettings.instance.setFramerateUncapped(index == 1)`, then the lock for
+        // the index (1 and 10: 60; other indices keep it)
+        "setFramerate" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let index = int_arg(cf, 1)?;
+            let mut p = s.state.performance_settings.borrow_mut();
+            p.uncapped_fps = index == 1;
+            let lock = match index {
+                1 => 60,
+                2 => 244,
+                3 => 240,
+                4 => 165,
+                5 => 144,
+                6 => 120,
+                7 => 95,
+                8 => 90,
+                9 => 75,
+                10 => 60,
+                11 => 55,
+                12 => 45,
+                13 => 30,
+                14 => 24,
+                _ => p.lock_fps,
+            };
+            p.lock_fps = lock;
+            Ok(0)
+        },
+        // Core.getMicVolumeIndicator: VoiceManager.instance.getMicVolumeIndicator, `fmodReceiveBuffer == null ? 0 :
+        // loudness`; only VoiceInitClient / ResetRecSound / InitRecDeviceForTest allocate the buffer, and nothing on
+        // the menu path calls them: 0
+        "getMicVolumeIndicator" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_int(cf, 0)
+        },
+        // Core.getMicVolumeError: VoiceManager.instance.getMicVolumeError, `fmodReceiveBuffer == null ? true : ...`;
+        // the buffer is null on the menu path (see getMicVolumeIndicator)
+        "getMicVolumeError" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, true)
+        },
+        // Core.getServerVOIPEnable: VoiceManager's static `serverVOIPEnable = true`, set again only by a server's
+        // voice config (VoiceConnectAccept, InitVMServer)
+        "getServerVOIPEnable" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, true)
+        },
+        // Core.setTestingMicrophone(bool): VoiceManager.instance.setTestingMicrophone, the flag (and a notify of the
+        // voice thread's monitor, which no thread waits on here)
+        "setTestingMicrophone" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let testing = match cf.get(1) {
+                Object::Boolean(b) => b,
+                o => return Err(type_error("boolean", &o)),
+            };
+            s.state.voice_testing_microphone.set(testing);
+            Ok(0)
+        },
+        // Core.setOptionPrecipitationSpeedMultiplier(float): `optionPrecipitationSpeedMultiplier.setValue(f)`
+        "setOptionPrecipitationSpeedMultiplier" => {
+            |s, _, cf, n| set(s, cf, n, "optionPrecipitationSpeedMultiplier", 'f')
+        }
         // Core.isModsPopupDone / setModsPopupDone: the field `modsPopupDone`
         "isModsPopupDone" => |_, _, cf, n| {
             want_args(n, true, 0)?;

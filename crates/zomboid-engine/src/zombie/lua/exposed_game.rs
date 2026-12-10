@@ -488,6 +488,18 @@ pub fn global(name: &str) -> Option<Imp> {
 
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // PerformanceSettings.getLockFPS / setLockFPS: the static `lockFps`
+        ("zombie.core.PerformanceSettings", "getLockFPS") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let v = s.state.performance_settings.borrow().lock_fps;
+            ret_int(cf, v)
+        },
+        ("zombie.core.PerformanceSettings", "setLockFPS") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let v = int_arg(cf, 0)?;
+            s.state.performance_settings.borrow_mut().lock_fps = v;
+            Ok(0)
+        },
         // Texture.getWhite (zombie::core::textures::texture::Textures::get_white): the startup's texture state
         ("zombie.core.textures.Texture", "getWhite") => |s, _, cf, n| {
             want_args(n, false, 0)?;
@@ -690,6 +702,9 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
 }
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == "zombie.core.PerformanceSettings" {
+        return performance_method(name);
+    }
     if class == "zombie.core.Language" {
         return language_method(name);
     }
@@ -1428,6 +1443,152 @@ fn language_method(name: &str) -> Option<Imp> {
         "toString" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_this!(cf, LanguageObject, l, ret_str(cf, Some(&l.0.name)))
+        },
+        _ => return None,
+    })
+}
+
+/// PerformanceSettings.instance (LuaManager.GlobalObject.getPerformance): one object; its methods read and write the
+/// statics (`JavaStatics::state.performance_settings`).
+pub struct PerformanceSettingsObject;
+
+impl Userdata for PerformanceSettingsObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.core.PerformanceSettings")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.core.PerformanceSettings@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// PerformanceSettings.instance, made on first use.
+pub fn performance_settings_instance(s: &Rc<JavaStatics>) -> Object {
+    s.singleton("zombie.core.PerformanceSettings", || {
+        ud(Rc::new(PerformanceSettingsObject))
+    })
+}
+
+/// The instance methods of zombie.core.PerformanceSettings.
+fn performance_method(name: &str) -> Option<Imp> {
+    fn bool_ret(cf: &FrameRef, v: bool) -> Ret {
+        ret(cf, Object::Boolean(v))
+    }
+    fn this_bool(cf: &FrameRef, i: i32) -> Result<bool, Fail> {
+        match cf.get(i) {
+            Object::Boolean(b) => Ok(b),
+            o => Err(super::exposed_methods::type_error("boolean", &o)),
+        }
+    }
+    Some(match name {
+        "getFramerate" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().lock_fps;
+            ret_int(cf, v)
+        },
+        // setFramerate: setLockFPS
+        "setFramerate" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            s.state.performance_settings.borrow_mut().lock_fps = v;
+            Ok(0)
+        },
+        "isFramerateUncapped" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().uncapped_fps;
+            bool_ret(cf, v)
+        },
+        "setFramerateUncapped" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = this_bool(cf, 1)?;
+            s.state.performance_settings.borrow_mut().uncapped_fps = v;
+            Ok(0)
+        },
+        // getLightingQuality: 0; setLightingQuality: does nothing
+        "getLightingQuality" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_int(cf, 0)
+        },
+        "setLightingQuality" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            int_arg(cf, 1)?;
+            Ok(0)
+        },
+        "getWaterQuality" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().water_quality;
+            ret_int(cf, v)
+        },
+        "getPuddlesQuality" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().puddles_quality;
+            ret_int(cf, v)
+        },
+        // setWaterQuality / setPuddlesQuality: they also apply the quality to IsoWater / IsoPuddles
+        "setWaterQuality" | "setPuddlesQuality" => |_, _, _, _| {
+            Err(Fail::Lua(Throwable::runtime(
+                "not ported: zombie.core.PerformanceSettings.setWaterQuality/setPuddlesQuality (IsoWater, IsoPuddles)",
+            )))
+        },
+        "getNewRoofHiding" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().new_roof_hiding;
+            bool_ret(cf, v)
+        },
+        "setNewRoofHiding" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = this_bool(cf, 1)?;
+            s.state.performance_settings.borrow_mut().new_roof_hiding = v;
+            Ok(0)
+        },
+        "getLightingFPS" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().lighting_fps;
+            ret_int(cf, v)
+        },
+        // setLightingFPS: the original prints its line on System.out (the process's stdout)
+        "setLightingFPS" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            let line = s
+                .state
+                .performance_settings
+                .borrow_mut()
+                .set_lighting_fps(v);
+            println!("{line}");
+            Ok(0)
+        },
+        "getUIRenderFPS" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().get_ui_render_fps();
+            ret_int(cf, v)
+        },
+        "getFogQuality" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().fog_quality;
+            ret_int(cf, v)
+        },
+        "setFogQuality" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            s.state.performance_settings.borrow_mut().set_fog_quality(v);
+            Ok(0)
+        },
+        "getViewConeOpacity" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.performance_settings.borrow().view_cone_opacity;
+            ret_int(cf, v)
+        },
+        "setViewConeOpacity" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            s.state
+                .performance_settings
+                .borrow_mut()
+                .set_view_cone_opacity(v);
+            Ok(0)
         },
         _ => return None,
     })

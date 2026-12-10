@@ -84,6 +84,9 @@ pub struct State {
         RefCell<crate::zombie::core::performance_settings::PerformanceSettings>,
     /// TextureID.useFiltering (`useTextureFiltering(bool)`).
     pub use_texture_filtering: std::cell::Cell<bool>,
+    /// VoiceManager.instance.testingMicrophone (setTestingMicrophone). Its `testingMicrophoneMs` (the wall clock) is
+    /// read only by the voice thread, which nothing on the menu path starts (VoiceInitClient), so it is not kept.
+    pub voice_testing_microphone: std::cell::Cell<bool>,
     /// GameWindow.doRenderEvent (private: whether a frame fires OnRenderTick/OnPostRender).
     pub do_render_event: std::cell::Cell<bool>,
     /// The Language objects handed to Lua (a Language is one object in Java: found again by identity) and

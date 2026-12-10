@@ -1157,6 +1157,74 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // DrawLine(Texture, double x1, y1, x2, y2, float thickness, double r, g, b, a): a visible element queues
+        // SpriteRenderer.renderline at the absolute ends plus the scroll, cast to int
+        "DrawLine" => |s, _, cf, n| {
+            want_args(n, true, 10)?;
+            let tex = texture_arg(cf, 1)?;
+            let [x1, y1, x2, y2] = [
+                double_arg(cf, 2)?,
+                double_arg(cf, 3)?,
+                double_arg(cf, 4)?,
+                double_arg(cf, 5)?,
+            ];
+            let thickness = super::exposed_methods::float_arg(cf, 6)?;
+            let [r, g, b, a] = [
+                double_arg(cf, 7)?,
+                double_arg(cf, 8)?,
+                double_arg(cf, 9)?,
+                double_arg(cf, 10)?,
+            ];
+            let u = me(cf)?;
+            let e = ui_element(&u).ok_or_else(npe)?;
+            if !e.0.borrow().visible {
+                return Ok(0);
+            }
+            let (ax, ay) = (ue::get_absolute_x(e), ue::get_absolute_y(e));
+            let (xs, ys) = {
+                let m = e.0.borrow();
+                (m.x_scroll, m.y_scroll)
+            };
+            let ends = [
+                ((x1 + ax) + xs) as i32 as f32,
+                ((y1 + ay) + ys) as i32 as f32,
+                ((x2 + ax) + xs) as i32 as f32,
+                ((y2 + ay) + ys) as i32 as f32,
+            ];
+            s.state
+                .sprite_renderer
+                .borrow_mut()
+                .populating
+                .get_active_state()
+                .renderline(
+                    tex.as_ref(),
+                    ends,
+                    r as f32,
+                    g as f32,
+                    b as f32,
+                    a as f32,
+                    thickness,
+                );
+            Ok(0)
+        },
+        // DrawSubTextureRGBA(Texture, double subX, subY, subW, subH, x, y, w, h, r, g, b, a)
+        "DrawSubTextureRGBA" => |s, _, cf, n| {
+            want_args(n, true, 13)?;
+            let tex = texture_arg(cf, 1)?;
+            let v: Vec<f64> = (2..14)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            draw_sub_texture_rgba(
+                s,
+                &u,
+                tex,
+                [v[0], v[1], v[2], v[3]],
+                [v[4], v[5], v[6], v[7]],
+                [v[8], v[9], v[10], v[11]],
+            )?;
+            Ok(0)
+        },
         // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
         "DrawTextureScaledAspect" => |s, _, cf, n| {
             want_args(n, true, 9)?;
@@ -1484,6 +1552,80 @@ fn draw_texture_scaled_col(
             a as f32,
         );
     }
+    Ok(())
+}
+
+/// zombie.ui.UIElement.DrawSubTextureRGBA: a texture, a visible element and positive sizes; the absolute position
+/// plus the scroll and the texture's offset; on screen when `!(drawY + h < 0) && !(drawY > 4096)`; the sub-rectangle
+/// clamped to the texture (floats), its UVs mapped into xStart..xEnd / yStart..yEnd, then the UV render.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn draw_sub_texture_rgba(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
+    [sub_x, sub_y, sub_w, sub_h]: [f64; 4],
+    [x, y, w, h]: [f64; 4],
+    [r, g, b, a]: [f64; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let Some(t) = tex else {
+        return Ok(());
+    };
+    if !(e.0.borrow().visible && !(sub_w <= 0.0) && !(sub_h <= 0.0) && !(w <= 0.0) && !(h <= 0.0)) {
+        return Ok(());
+    }
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    let mut draw_x = x + ue::get_absolute_x(e) + xs;
+    let mut draw_y = y + ue::get_absolute_y(e) + ys;
+    let (tw, th, x_start, x_end, y_start, y_end) = {
+        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+        let mut textures = client.textures.borrow_mut();
+        let root = textures.root().to_path_buf();
+        let mut tb = t.borrow_mut();
+        draw_x += f64::from(tb.offset_x);
+        draw_y += f64::from(tb.offset_y);
+        if draw_y + h < 0.0 || draw_y > 4096.0 {
+            return Ok(());
+        }
+        let tw = tb.get_width(&root, &mut textures.png_size) as f32;
+        let th = tb.get_height(&root, &mut textures.png_size) as f32;
+        (tw, th, tb.x_start, tb.x_end, tb.y_start, tb.y_end)
+    };
+    use crate::zombie::core::math::pz_math::clamp;
+    let fsub_x = clamp(sub_x as f32, 0.0, tw);
+    let fsub_y = clamp(sub_y as f32, 0.0, th);
+    let fsub_w = clamp((f64::from(fsub_x) + sub_w) as f32, 0.0, tw) - fsub_x;
+    let fsub_h = clamp((f64::from(fsub_y) + sub_h) as f32, 0.0, th) - fsub_y;
+    let mut u0 = fsub_x / tw;
+    let mut v0 = fsub_y / th;
+    let mut u1 = (fsub_x + fsub_w) / tw;
+    let mut v1 = (fsub_y + fsub_h) / th;
+    let u_span = x_end - x_start;
+    let v_span = y_end - y_start;
+    u0 = x_start + u0 * u_span;
+    u1 = x_start + u1 * u_span;
+    v0 = y_start + v0 * v_span;
+    v1 = y_start + v1 * v_span;
+    s.state
+        .sprite_renderer
+        .borrow_mut()
+        .populating
+        .get_active_state()
+        .render_uv(
+            Some(&t),
+            draw_x as f32,
+            draw_y as f32,
+            w as f32,
+            h as f32,
+            r as f32,
+            g as f32,
+            b as f32,
+            a as f32,
+            [u0, v0, u1, v0, u1, v1, u0, v1],
+        );
     Ok(())
 }
 

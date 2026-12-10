@@ -137,6 +137,28 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             );
             ret(cf, ud(Rc::new(ImmutableListObject::of(v))))
         },
+        // CreditsRole.getTranslatorCreditsList(Language): a new ArrayList of the translators in
+        // `<TRANSLATION_FOLDER>/<language.name()>/Credits_Translator.json` (credits_role::get_translator_credits_list)
+        (ROLE, "getTranslatorCreditsList") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let name = match cf.get(0) {
+                Object::Userdata(u) => match u.as_any().downcast_ref::<super::exposed_game::LanguageObject>() {
+                    Some(l) => l.0.name.clone(),
+                    None => {
+                        return Err(Fail::Lua(Throwable::runtime(
+                            "not ported: CreditsRole.getTranslatorCreditsList of a non-Language argument",
+                        )))
+                    }
+                },
+                // `language.name()` of null
+                _ => return Err(Fail::Lua(Throwable::runtime("java.lang.NullPointerException"))),
+            };
+            let root = s.loader.borrow().game_root().to_path_buf();
+            let list = credits_role::get_translator_credits_list(&root, &name)
+                .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+            let names = list.iter().map(|n| Object::str(n)).collect();
+            ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(names)))))
+        },
         // CreditsRole.getTranslatorCredits: a new table, `language.text()` -> the ArrayList of translators, rawset in
         // the walk's order (credits_role::get_translator_credits). The DebugLog lines are not routed anywhere.
         (ROLE, "getTranslatorCredits") => |s, _, cf, n| {

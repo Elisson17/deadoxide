@@ -90,6 +90,79 @@ impl GenericSpriteRenderState {
         }
     }
 
+    /// zombie.core.sprite.GenericSpriteRenderState.renderline(Texture, float x1, y1, x2, y2, r, g, b, a, thickness)
+    /// (SpriteRenderer.renderline's int ends widened): a quad around the segment, its corners by the ends' order;
+    /// no alpha test, and the slot is taken even when no branch matches (a NaN end).
+    #[allow(clippy::too_many_arguments)]
+    pub fn renderline(
+        &mut self,
+        tex: Option<&TextureRef>,
+        [x1, y1, x2, y2]: [f32; 4],
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+        thickness: f32,
+    ) {
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        self.sprite[n].reset();
+        let t = thickness;
+        let c = color_to_abgr(r, g, b, a);
+        let q = if x1 <= x2 && y1 <= y2 {
+            Some([
+                x1 + t,
+                y1 - t,
+                x2 + t,
+                y2 - t,
+                x2 - t,
+                y2 + t,
+                x1 - t,
+                y1 + t,
+            ])
+        } else if x1 >= x2 && y1 >= y2 {
+            Some([
+                x1 + t,
+                y1 - t,
+                x1 - t,
+                y1 + t,
+                x2 - t,
+                y2 + t,
+                x2 + t,
+                y2 - t,
+            ])
+        } else if x1 >= x2 && y1 <= y2 {
+            Some([
+                x2 - t,
+                y2 - t,
+                x1 - t,
+                y1 - t,
+                x1 + t,
+                y1 + t,
+                x2 + t,
+                y2 + t,
+            ])
+        } else if x1 <= x2 && y1 >= y2 {
+            Some([
+                x1 - t,
+                y1 - t,
+                x1 + t,
+                y1 + t,
+                x2 + t,
+                y2 + t,
+                x2 - t,
+                y2 - t,
+            ])
+        } else {
+            None
+        };
+        if let Some([a0, b0, a1, b1, a2, b2, a3, b3]) = q {
+            self.sprite[n].create(tex, a0, b0, a1, b1, a2, b2, a3, b3, c, c, c, c);
+        }
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, float x, y, width, height, r, g, b, a, u1, v1,
     /// u2, v2, u3, v3, u4, v4, Consumer) with a null modifier: unlike the overload above, no readiness check.
     /// `uv`: the four corners' (u, v), top left, top right, bottom right, bottom left.

@@ -334,6 +334,11 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             ret(cf, Object::Nil)
         },
+        // LuaManager.GlobalObject.getPerformance: PerformanceSettings.instance
+        "getPerformance" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, super::exposed_game::performance_settings_instance(s))
+        },
         // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA, the cursor in UI pixels. With a live
         // viewport (upstream's desktop ui_runtime) its pointer answers instead.
         "getMouseX" => |s, t, cf, n| {
@@ -510,6 +515,12 @@ pub fn global(name: &str) -> Option<Imp> {
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // Core.getTileScale: the static `tileScale`, which GameWindow.enter sets to `getOptionTexture2x() ? 2 : 1`;
+        // its port (zombie::game_window::ClientStartup::enter) loads the 2x packs, so 2 (the initialiser too)
+        ("zombie.core.Core", "getTileScale") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_int(cf, 2)
+        },
         // Color(float, float, float, float) (MultiLuaJavaInvoker tries the float constructor before the all-int one
         // for Lua numbers): the channels clamped to [0, 1]; Color(float, float, float): not clamped, alpha 1
         ("zombie.core.Color", "new") => |_, _, cf, n| {

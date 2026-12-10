@@ -30,7 +30,7 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 7|Continue to the loading screen|loadingqueue gameloading|J:zombie/gameStates/LoadingQueueState.java J:zombie/gameStates/GameLoadingState.java J:zombie/ui/LoadingQueueUI.java
 8|in-game state control flow|ingame|J:zombie/gameStates/IngameState.java
 9|settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes)|options|J:zombie/config J:zombie/core/Core.java#loadOptions#saveOptions#addFakeOptionsForWriting#upgradeOptionValue#handleNewSaveFolderFormat
-10|options screen|-|L:client/OptionScreens/MainOptions.lua L:client/OptionScreens/GameOption.lua L:client/OptionScreens/ISGameSounds.lua
+10|options screen|menuscreens|L:client/OptionScreens/MainOptions.lua L:client/OptionScreens/GameOption.lua L:client/OptionScreens/ISGameSounds.lua
 11|key bindings (keys.ini, rebinding)|-|L:shared/keyBinding.lua L:client/ISUI/ISSetKeybindDialog.lua L:client/ISUI/ISDuplicateKeybindDialog.lua
 12|mod and map info (ChooseGameInfo) and mod loading|mods choosegameinfo|J:zombie/gameStates/ChooseGameInfo.java
 13|new game: mode, world, map, sandbox options, spawn|-|L:client/OptionScreens/NewGameScreen.lua L:client/OptionScreens/WorldSelect.lua L:client/OptionScreens/MapSpawnSelect.lua L:client/OptionScreens/MapsOrder.lua L:client/OptionScreens/SandboxOptions.lua
