@@ -249,6 +249,7 @@ impl RopeClimb {
     /// rope_here is the original current square's rope flag before this
     /// execute (IsoMovingObject.setZ does not change current membership).
     /// No random draw or arm strain occurs on a completion tick.
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     pub fn execute<R: JavaRandom>(
         &mut self,
         player: &mut LocalPlayer,

@@ -161,7 +161,9 @@ pub fn export_original_inventory_section(
 }
 
 /// Split checked native container framing without interpreting item subclasses.
-fn raw_groups(bytes: &[u8]) -> Result<(&[u8], Vec<(&[u8], Vec<i32>)>, &[u8]), String> {
+type RawGroups<'a> = (&'a [u8], Vec<(&'a [u8], Vec<i32>)>, &'a [u8]);
+
+fn raw_groups(bytes: &[u8]) -> Result<RawGroups<'_>, String> {
     let mut b = ByteBuffer::wrap(bytes);
     read_string(&mut b)?;
     b.get()?;
@@ -848,6 +850,7 @@ pub fn export_mutated_player_record_with_equipment(
     export_player_impl(w, root, origin, position, stats, Some((e, protected)), None)
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 pub fn export_player_with_welding_xp(
     w: &World<'_>,
     root: ContainerId,
@@ -918,7 +921,7 @@ fn export_player_impl(
     // live root: a caller cannot bypass an opaque hand with a false mask.
     let mut original_protection = [false; 2];
     let mut editable_worn = false;
-    if equipment.is_some() {
+    if let Some(current) = &equipment {
         let mut stage = World::new(
             w.scripts,
             w.sandbox.clone(),
@@ -939,7 +942,7 @@ fn export_player_impl(
                     let it=world.items.get(r.item).ok_or("missing worn handle")?;
                     Ok((r.location.clone(),it.registry_id,it.id))
                 }).collect::<Result<Vec<_>,String>>();
-            if identities(&stage, &original_equipment)? != identities(w, equipment.unwrap().0)? {
+            if identities(&stage, &original_equipment)? != identities(w, current.0)? {
                 return Err("cannot change native worn records alongside opaque clothing".into());
             }
         }

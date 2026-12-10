@@ -624,9 +624,11 @@ mod tests {
     fn new_skeleton_and_reset_start_fresh_without_mutating_motion() {
         let a = skeleton("a");
         let b = skeleton("b");
-        let mut player = AnimationPlayer::default();
-        player.angle = 2.0;
-        player.deferred_movement = Vector2::new(1.0, 3.0);
+        let mut player = AnimationPlayer {
+            angle: 2.0,
+            deferred_movement: Vector2::new(1.0, 3.0),
+            ..Default::default()
+        };
         player
             .update_standard_pose(&a, &[track(8.0, 1.0)], true)
             .unwrap();

@@ -2,6 +2,12 @@
 
 use std::path::Path;
 
+/// A cell's buildings with their rooms.
+type CellBuildings = Vec<(
+    zomboid_engine::zombie::iso::building_def::BuildingDef,
+    Vec<zomboid_engine::zombie::iso::room_def::RoomDef>,
+)>;
+
 /// `pz-dump ingame <game> <cases>`: IngameProbe's commands over zombie::game_states::ingame_state, its host logging
 /// every call.
 pub fn ingame(cases: &Path) -> Result<String, String> {
@@ -26,7 +32,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         ui: Vec<UiElement>,
         start_frame_ui_false: bool,
         squares: HashMap<(i32, i32, i32), (DebugSquare, bool)>,
-        cells: HashMap<(i32, i32), Option<Vec<(BuildingDef, Vec<RoomDef>)>>>,
+        cells: HashMap<(i32, i32), Option<CellBuildings>>,
         building: Option<BuildingDef>,
         last_cell: (i32, i32),
         clock: i64,

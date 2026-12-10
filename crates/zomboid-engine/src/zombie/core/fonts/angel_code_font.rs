@@ -390,9 +390,7 @@ impl AngelCodeFont {
 
     /// zombie.core.fonts.AngelCodeFont.destroy: every character gone (the array keeps its length), pages cleared.
     pub fn destroy(&mut self) {
-        for c in &mut self.chars {
-            *c = None;
-        }
+        self.chars.fill(None);
         self.page_textures.clear();
     }
 

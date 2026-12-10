@@ -85,6 +85,8 @@ impl WorldGenTile {
         let mut probability = 0.0f32;
         for feature in features {
             probability += feature.probability.get_value() / postfilter_proba * prefilter_proba;
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            // the Java `!(a < b)` form: also true when an operand is NaN
             if !(rnd_value >= probability) {
                 return Some(feature);
             }
@@ -197,7 +199,7 @@ impl WorldGenTile {
                 return TileLookupRetValue::new(L::TileGroupsEmpty, None);
             }
             let group = tile_groups[rnd.next_int_bound(tile_groups.len() as i32) as usize];
-            if tile_x + group.sx - 1 >= 16 || tile_y + group.sy - 1 >= 16 {
+            if tile_x + group.sx > 16 || tile_y + group.sy > 16 {
                 return TileLookupRetValue::new(L::TooBig, None);
             }
             let cx = x - wx * 8;

@@ -352,7 +352,9 @@ impl Zone {
         };
         let pts: Vec<(f32, f32)> = self
             .points
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| (c[0] as f32 + dxy, c[1] as f32 + dxy))
             .collect();
         self.polyline_outline_points =
@@ -527,9 +529,18 @@ impl Zone {
         }
         let pairs: Vec<(f32, f32)> = if self.is_clockwise() {
             // for (i = size - 1; i > 0; i -= 2) put(points[i - 1]), put(points[i])
-            pts.chunks_exact(2).rev().map(|c| (c[0], c[1])).collect()
+            pts.as_chunks::<2>()
+                .0
+                .iter()
+                .rev()
+                .map(|c| (c[0], c[1]))
+                .collect()
         } else {
-            pts.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+            pts.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect()
         };
         clipper.clear();
         clipper.add_path(&pairs, false, true);
@@ -550,7 +561,7 @@ impl Zone {
         let t = self.triangles.as_deref().unwrap_or(&[]);
         let mut areas = vec![0.0f32; t.len() / 6];
         let mut total = 0.0f32;
-        for (k, c) in t.chunks_exact(6).enumerate() {
+        for (k, c) in t.as_chunks::<6>().0.iter().enumerate() {
             let area = triangle_area(c[0], c[1], c[2], c[3], c[4], c[5]);
             areas[k] = area;
             total += area;

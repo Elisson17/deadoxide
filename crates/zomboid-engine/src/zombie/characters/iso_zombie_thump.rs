@@ -689,7 +689,7 @@ impl LiveThumpBatch {
                         health, max_health, ..
                     },
                 ) => {
-                    let save = o.save.get_or_insert_with(|| Box::new(Default::default()));
+                    let save = o.save.get_or_insert_with(Box::default);
                     match &mut save.class {
                         ClassSave::Door {
                             health: h,

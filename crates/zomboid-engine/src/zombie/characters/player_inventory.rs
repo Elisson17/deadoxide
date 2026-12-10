@@ -76,6 +76,7 @@ impl PlayerInventory {
     /// InventoryItem.damageCheck for the actual equipped melee item.
     /// All three original rolls are independent and ordered: blade, head,
     /// then the item's ordinary condition. No inventory identities change.
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     pub fn melee_damage_check(
         &mut self,
         id: ItemId,
@@ -728,6 +729,7 @@ pub(super) fn transfer_item_with_equipment_and_floor(
     transfer_item_inner(world, root, src, dest, item, traits, equipment, true)
 }
 
+#[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
 fn transfer_item_inner(
     world: &mut World<'_>,
     root: ContainerId,

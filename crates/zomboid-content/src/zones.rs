@@ -327,7 +327,7 @@ pub fn parse_worldgen_zones(src: &[u8]) -> Result<Vec<WorldGenZoneSpec>, String>
         // IsoMetaGrid.registerGeometryZone forwards a geometry's point list and the
         // properties.LineWidth value, not the rectangle's `width` field.
         let line_width = match v.get("properties").and_then(|p| p.num("LineWidth")) {
-            Some(n) if n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= 255.0 => n as i32,
+            Some(n) if n.is_finite() && n.fract() == 0.0 && (0.0..=255.0).contains(&n) => n as i32,
             Some(_) => return Err("WorldGen LineWidth must be an integer 0..255".into()),
             None => 0,
         };

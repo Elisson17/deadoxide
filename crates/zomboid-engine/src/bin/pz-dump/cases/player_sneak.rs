@@ -126,7 +126,7 @@ pub fn playersneak() -> Result<String, String> {
         let wall = if n < 16 { n & 2 != 0 } else { n == 18 || n == 20 };
         let injury = if n < 16 { n & 4 != 0 } else { n != 22 };
         let run = if n < 16 { n & 8 != 0 } else { n == 19 };
-        let sprint = matches!(n, 16 | 17 | 18);
+        let sprint = matches!(n, 16..=18);
         let endurance = if n == 17 { 2 } else if n == 19 { 3 } else { 0 };
         // Like the original Java probe, isolate calculateWalkSpeed from the
         // world geometry query by injecting the near-wall flag directly.

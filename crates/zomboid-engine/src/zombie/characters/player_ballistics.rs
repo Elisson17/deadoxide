@@ -426,9 +426,10 @@ fn build_absolute(
     }
     Ok(absolute)
 }
-fn skeleton_indices(
-    skin: &SkinningData,
-) -> Result<([Option<usize>; 35], [Option<usize>; 35]), String> {
+/// One optional skinning-bone index per ballistics bone.
+type BoneSlots = [Option<usize>; 35];
+
+fn skeleton_indices(skin: &SkinningData) -> Result<(BoneSlots, BoneSlots), String> {
     let mut indices = [None; 35];
     let mut parents = [None; 35];
     for (i, name) in BONE_NAMES.iter().enumerate() {

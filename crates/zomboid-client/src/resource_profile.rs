@@ -42,6 +42,7 @@ impl ResourceProfiler {
     pub fn due(&self) -> bool {
         Instant::now() >= self.next
     }
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn record(
         &mut self,
         frame: u64,

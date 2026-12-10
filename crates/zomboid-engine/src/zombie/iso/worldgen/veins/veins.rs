@@ -54,6 +54,8 @@ impl Veins {
         let mut rnd = params.get_random(cell_x, cell_y);
         let mut ret: Vec<OreVein> = Vec::new();
         for sub_config in self.config.values() {
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            // the Java `!(a < b)` form: also true when an operand is NaN
             if !(rnd.next_float() > sub_config.probability) {
                 ret.push(OreVein::new(cell_x, cell_y, sub_config, &mut rnd));
             }

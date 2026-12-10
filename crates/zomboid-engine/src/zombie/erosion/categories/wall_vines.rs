@@ -264,6 +264,8 @@ impl ErosionCategory for WallVines {
 
     /// zombie.erosion.categories.WallVines.init
     fn init(&mut self, _sm: &mut IsoSpriteManager, _ice_queen: &mut ErosionIceQueen) {
+        #[allow(clippy::needless_range_loop)]
+        // the Java `for (int i = 0; i < 100; i++)`: i is also the input
         for i in 0..100 {
             self.spawn_chance[i] = if i >= 50 { 100 } else { 0 };
         }

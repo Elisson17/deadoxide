@@ -249,10 +249,10 @@ impl World<'_> {
             .items
             .iter()
             .any(|owner| matches!(owner.kind,Kind::KeyRing{container:Some(inner),..} if inner==c))
+            && self.category(item) != "Key"
+            && !self.has_tag(item, "base:fitskeyring")
         {
-            if self.category(item) != "Key" && !self.has_tag(item, "base:fitskeyring") {
-                return false;
-            }
+            return false;
         }
         // `item.getType().contains("Corpse") && parent instanceof IsoDeadBody` needs a parent
         if let Some(cat) = &self.containers[c].only_accept_category {
@@ -261,13 +261,10 @@ impl World<'_> {
             }
         }
         // `this.isInvalidClothingRackItem(item)`: the container type clothingrack takes clothing and rack-fitting items
-        if self.containers[c].type_name == "clothingrack"
+        let invalid_clothing_rack_item = self.containers[c].type_name == "clothingrack"
             && !it.is_clothing()
-            && !self.has_tag(item, "base:fitsclothingrack")
-        {
-            return false;
-        }
-        true
+            && !self.has_tag(item, "base:fitsclothingrack");
+        !invalid_clothing_rack_item
     }
 
     fn would_create_container_cycle(&self, c: ContainerId, item: ItemId) -> bool {

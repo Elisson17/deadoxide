@@ -528,6 +528,8 @@ impl IsoObject {
             if count < 0 {
                 return Err("invalid barricade plank count".into());
             }
+            #[allow(clippy::needless_range_loop)]
+            // reads all `count` shorts, keeps the first 4 (as the Java loop)
             for i in 0..count as usize {
                 let health = i32::from(b.get_short()?);
                 if i < 4 {

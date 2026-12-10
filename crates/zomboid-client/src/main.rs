@@ -726,6 +726,7 @@ impl Gfx {
 
     /// Preserve the existing tile painter order around a character render pass.
     /// This is a presentation approximation, not the original shared IsoDepthHelper depth buffer.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn draw_tiles(
         &self,
         enc: &mut wgpu::CommandEncoder,
@@ -800,6 +801,7 @@ impl Gfx {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn draw_player(
         &mut self,
         target: &wgpu::TextureView,
@@ -815,6 +817,7 @@ impl Gfx {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn draw_player_sample(
         &mut self,
         target: &wgpu::TextureView,
@@ -1043,7 +1046,7 @@ fn screenshot(
     cam: Camera,
     size: (u32, u32),
     player: Option<(f32, f32, i32)>,
-    mut real_player: Option<&mut DesktopPlayer>,
+    real_player: Option<&mut DesktopPlayer>,
     diagnostic_inventory: bool,
     hud: hud_bridge::HudOptions,
     clock: Option<&zomboid_scene::sim::GameClock>,
@@ -1082,7 +1085,7 @@ fn screenshot(
     });
     let view = tex.create_view(&Default::default());
     let mut mk: Vec<Instance> = extra;
-    if let Some(p) = real_player.as_deref_mut() {
+    if let Some(p) = real_player {
         let mut renderer = p
             .renderer(&gfx.device, &gfx.queue, format)
             .map_err(anyhow::Error::msg)?;
@@ -1523,6 +1526,7 @@ impl StreamPublication {
 /// Real map, same GPU world renderer and same async publication scheduler as
 /// the desktop. A fixed camera route isolates streaming from player input,
 /// collision, animation and UI; no save or world mutation is performed.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn stream_benchmark(
     root: &std::path::Path,
     scene: &mut Scene,
@@ -1760,7 +1764,7 @@ fn capture_surface(
     for row in 0..size.1 {
         let line = &data[(row * bpr) as usize..(row * bpr + size.0 * 4) as usize];
         if bgra {
-            for px in line.chunks_exact(4) {
+            for px in line.as_chunks::<4>().0.iter() {
                 rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         } else {

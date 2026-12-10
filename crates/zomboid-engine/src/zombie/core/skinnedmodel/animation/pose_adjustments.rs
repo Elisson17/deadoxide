@@ -178,9 +178,9 @@ fn desired_twist(
         Vector3f::of(0., 0., 1.),
     )?;
     let current = normalize(Vector3f::of(
-        head_model.m00 * 0. + head_model.m01 * 0. + head_model.m02 * (-1.),
+        head_model.m00 * 0. + head_model.m01 * 0. + -head_model.m02,
         0.,
-        head_model.m20 * 0. + head_model.m21 * 0. + head_model.m22 * (-1.),
+        head_model.m20 * 0. + head_model.m21 * 0. + -head_model.m22,
     ))?;
     let axis = cross(desired, current);
     if pz_math::equal_default(axis.length_squared(), 0.) {
@@ -251,6 +251,7 @@ fn reparent_sample(
 /// The ordinary blend and both visual stages, in the original order. Missing
 /// configured bindings and singular reparent inverses are explicit errors.
 /// No ragdoll/parent player/debug override or per-bone diagnostic twist scalar.
+#[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
 pub fn sample_adjusted_pose(
     skin: &SkinningData,
     tracks: &[AnimationTrack],

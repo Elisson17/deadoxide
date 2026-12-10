@@ -65,23 +65,20 @@ pub fn wgutils() -> Result<String, String> {
     let triangulation_case = |out: &mut String, id: i32, points: &[Rc<Vector2D>]| {
         let _ = writeln!(out, "DSET {id} PTS {}", points.len());
         let mut t = DelaunayTriangulator::new(points.to_vec());
-        match t.triangulate() {
-            Err(e) => {
-                if points.len() < 3 {
-                    // WgUtilsProbe prints getMessage() for the NotEnoughPointsException branch.
-                    let message = e
-                        .strip_prefix(
-                            "zombie.iso.worldgen.utils.triangulation.NotEnoughPointsException: ",
-                        )
-                        .unwrap_or(&e);
-                    let _ = writeln!(out, "DSET {id} NEE {}", esc(message));
-                } else {
-                    // WgUtilsProbe prints Exception.toString() for triangulation failures.
-                    let _ = writeln!(out, "DSET {id} ERR {}", esc(&e));
-                }
-                return;
+        if let Err(e) = t.triangulate() {
+            if points.len() < 3 {
+                // WgUtilsProbe prints getMessage() for the NotEnoughPointsException branch.
+                let message = e
+                    .strip_prefix(
+                        "zombie.iso.worldgen.utils.triangulation.NotEnoughPointsException: ",
+                    )
+                    .unwrap_or(&e);
+                let _ = writeln!(out, "DSET {id} NEE {}", esc(message));
+            } else {
+                // WgUtilsProbe prints Exception.toString() for triangulation failures.
+                let _ = writeln!(out, "DSET {id} ERR {}", esc(&e));
             }
-            Ok(()) => {}
+            return;
         }
         let mut tris: Vec<&Rc<Triangle2D>> = t.get_triangles().iter().collect();
         tris.sort_by(|a, b| {
@@ -247,7 +244,7 @@ pub fn wgutils() -> Result<String, String> {
         asv.set_xmax(30);
         asv.set_ymin(-9);
         asv.set_ymax(41);
-        let _ = writeln!(out, "ASV set {}", asv.to_string());
+        let _ = writeln!(out, "ASV set {}", asv);
     }
 
     // the enums

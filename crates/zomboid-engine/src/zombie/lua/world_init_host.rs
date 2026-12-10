@@ -50,6 +50,9 @@ use crate::zombie::savefile::player_db_helper;
 use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
 use crate::zombie::world::dictionary_data::DictionaryData;
 
+/// One vehicle row `VehiclesDB2.loadChunk` took: sqlId, the chunk's wx and wy, and the square vehicleLoaded computes.
+pub type LoadedVehicle = (i32, i32, i32, i32, i32);
+
 /// Where the window client goes when the loading screen is clicked through: the save the load read and the player's
 /// position `LoadPlayerForInfo` read from it. The IngameState is not made; the client's own world scene takes over.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +125,7 @@ pub struct WorldLoad {
     pub vehicles_db: Option<VehiclesDb2>,
     /// Each vehicle row `VehiclesDB2.loadChunk` took on the World Streamer thread, in order: sqlId, the chunk's wx and
     /// wy, and the square vehicleLoaded computes (`new BaseVehicle` from there on is NOT PORTED)
-    pub vehicles_loaded: Vec<(i32, i32, i32, i32, i32)>,
+    pub vehicles_loaded: Vec<LoadedVehicle>,
 }
 
 /// The game's tables the chunk loads read, loaded once per Continue (they are heavy).
@@ -179,7 +182,7 @@ struct ChunkHost<'a> {
     data: Option<ChunkData<'a>>,
     /// VehiclesDB2.instance (None outside the World Streamer, or no store)
     vehicles: Option<&'a VehiclesDb2>,
-    vehicles_loaded: Option<&'a mut Vec<(i32, i32, i32, i32, i32)>>,
+    vehicles_loaded: Option<&'a mut Vec<LoadedVehicle>>,
     /// Exceptions the original logs (ExceptionLogger.logException) and goes on, for `WorldLoad::logged`
     exceptions: Vec<String>,
 }

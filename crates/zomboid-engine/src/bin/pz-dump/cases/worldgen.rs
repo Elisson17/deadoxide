@@ -477,7 +477,7 @@ impl BiomeMapFixture {
             .write_header()
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let mut pixels = vec![0u8; 256 * 256 * 4];
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel[0] = base_red;
             pixel[1] = base_green;
             pixel[3] = 255;
@@ -721,7 +721,7 @@ pub fn mapchunk(root: &Path) -> Result<String, String> {
     let mut candidates = lookup.zone_map.iter()
         .filter_map(|(pixel, entry)| {
             let name = entry.biome.as_deref()?;
-            (pixel >= 0 && pixel <= 255 && name != "$random")
+            ((0..=255).contains(&pixel) && name != "$random")
                 .then(|| (pixel, name.to_owned()))
         }).collect::<Vec<_>>();
     candidates.sort_by_key(|(pixel, _)| *pixel);
@@ -1336,7 +1336,6 @@ pub fn savereload(root: &Path) -> Result<String, String> {
             rand: &mut rng, has_lot_header: true,
         };
         let reloaded = IsoChunk::load_from_disk_or_buffer(&on_disk, X, Y, &mut ctx)?;
-        drop(ctx);
         savereload_dump(&mut out, "RELOADED", &reloaded, &world.sprites)?;
         let again = reloaded.save_to_buffer(&world.sprites, None)?;
         let _ = writeln!(out, "RESAVE_EQUALS {}", original == again);
@@ -1443,12 +1442,10 @@ pub fn specialzones() -> Result<String, String> {
     use zomboid_engine::zombie::iso::worldgen::zones::world_gen_zone::WorldGenZone;
     use zomboid_engine::zombie::iso::zones::zone::Zone;
     use zomboid_engine::zombie::iso::zones::zone_geometry_type::ZoneGeometryType;
-    let mut zones = vec![
-        WorldGenZone::new(Zone::new("default", "WorldGen", -16, -16, 0, 8, 8), None),
+    let mut zones = [WorldGenZone::new(Zone::new("default", "WorldGen", -16, -16, 0, 8, 8), None),
         WorldGenZone::new(Zone::new("off", "WorldGen", -4, 6, 0, 8, 8), Some(false)),
         WorldGenZone::new(Zone::new("on", "WorldGen", -4, 6, 1, 8, 8), Some(true)),
-        WorldGenZone::new(Zone::new("polygon", "WorldGen", 10, 10, 0, 8, 8), Some(false)),
-    ];
+        WorldGenZone::new(Zone::new("polygon", "WorldGen", 10, 10, 0, 8, 8), Some(false))];
     zones[3].zone.geometry_type = ZoneGeometryType::Polygon;
     zones[3].zone.points = vec![10,10,17,10,17,17,10,17];
     let mut out = String::new();

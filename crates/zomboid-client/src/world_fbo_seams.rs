@@ -80,7 +80,7 @@ pub(super) fn seam_quad(index: u8, s: &Sprite) -> Option<SeamQuad> {
         x,
         y,
         trim: [s.off_x as f32, s.off_y as f32],
-        shift: [if index % 2 == 0 { -6. } else { 6. }, 3.],
+        shift: [if index.is_multiple_of(2) { -6. } else { 6. }, 3.],
         mask_layer: index as u32,
     })
 }

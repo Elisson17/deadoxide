@@ -1105,13 +1105,10 @@ impl<'a> LootRoller<'a> {
             }
         }
         // isInvalidClothingRackItem
-        if container.type_name == "clothingrack"
+        let invalid_clothing_rack_item = container.type_name == "clothingrack"
             && !is_clothing(item.class)
-            && !has_tag(self.script(item.script)?, "FitsClothingRack")
-        {
-            return Ok(false);
-        }
-        Ok(true)
+            && !has_tag(self.script(item.script)?, "FitsClothingRack");
+        Ok(!invalid_clothing_rack_item)
     }
 
     /// ItemPickerJava.tryAddItemToContainer for the container `path` leads to in `root`: `Ok(Some(index))` of the new

@@ -525,7 +525,9 @@ impl SceneState {
             .meta_grid
             .building(building)
             .overlapped_chunks
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .all(|p| {
                 self.chunk_index
                     .contains_key(&(i32::from(p[0]), i32::from(p[1])))
@@ -579,6 +581,7 @@ impl SceneState {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn population_spawn_room_into<R: JavaRandom, T>(
         &mut self,
         room: RoomRef,

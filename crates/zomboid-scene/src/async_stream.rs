@@ -81,6 +81,7 @@ enum Command {
     },
 }
 
+#[allow(clippy::large_enum_variant)] // one message per stream job, moved once; boxing buys nothing here
 pub enum Completion {
     Prepared(StreamSnapshot),
     /// Acknowledged after any changed snapshot, or immediately for a denial.
@@ -719,6 +720,7 @@ fn handle_command(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn run_worker(
     root: PathBuf,
     save: Option<PathBuf>,

@@ -26,7 +26,7 @@ fn attachment_direction(
     sprites: &IsoSpriteManager,
 ) -> Result<Direction, String> {
     let props = &sprites.sprite(sprite).properties;
-    let location = (i32::from(props.has(IsoFlagType::FloorAttachmentN)) << 0)
+    let location = i32::from(props.has(IsoFlagType::FloorAttachmentN))
         | (i32::from(props.has(IsoFlagType::FloorAttachmentS)) << 1)
         | (i32::from(props.has(IsoFlagType::FloorAttachmentE)) << 2)
         | (i32::from(props.has(IsoFlagType::FloorAttachmentW)) << 3);
@@ -169,6 +169,7 @@ impl AttachmentsHandler {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     fn attach(
         &self,
         generator: &WorldGenChunk,
@@ -307,6 +308,7 @@ impl AttachmentsHandler {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     fn apply_attachment(
         &self,
         generator: &WorldGenChunk,

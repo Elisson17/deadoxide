@@ -557,6 +557,7 @@ pub fn load_streaming_with_cache(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 pub fn load_streaming_with_metadata(
     root: &Path,
     save: Option<&Path>,
@@ -632,6 +633,7 @@ pub fn load_streaming_with_menu(
 /// as `load_streaming_with_metadata` makes them, but no chunk, no WorldGen runtime and an atlas of the runtime window
 /// sprites only. The caller must accept the worker's first snapshot (every chunk of the window and the full atlas)
 /// before using the scene: the original has one loader (zombie.iso.WorldStreamer), so the chunks are read once.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 pub fn load_streaming_mirror(
     root: &Path,
     save: Option<&Path>,
@@ -739,6 +741,7 @@ pub fn load_region_from_save_persist(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn load_region_from_save_internal(
     root: &Path,
     save: Option<&Path>,
@@ -1414,12 +1417,12 @@ pub struct StreamReport {
 /// integrates squares individually; a newly completed chunk does not invalidate the
 /// entire IsoChunkMap. Our contiguous wgpu vertex stream is assembled from these
 /// per-chunk parts in (z, y, x) painter order, without recalculating existing squares.
+/// One sprite of a chunk presentation level, as `present_chunk` stores it.
+type PlacedSprite = (Instance, (i32, i32, i32, i32), bool, SpriteDepthKind);
+
 #[derive(Clone, Default)]
 pub struct ChunkPresentation {
-    levels: BTreeMap<
-        i32,
-        BTreeMap<(i32, i32), Vec<(Instance, (i32, i32, i32, i32), bool, SpriteDepthKind)>>,
-    >,
+    levels: BTreeMap<i32, BTreeMap<(i32, i32), Vec<PlacedSprite>>>,
     collision: Collision,
     unresolved: u64,
     /// First occurrence of each atlas placement, computed once by the worker.
@@ -1451,10 +1454,7 @@ struct PresentationBand {
 }
 
 impl PresentationBand {
-    fn push(
-        &mut self,
-        &(sprite, location, floor, depth): &(Instance, (i32, i32, i32, i32), bool, SpriteDepthKind),
-    ) {
+    fn push(&mut self, &(sprite, location, floor, depth): &PlacedSprite) {
         self.instances.push(sprite);
         self.meta.push(location);
         self.floor_pass.push(floor);
@@ -1573,12 +1573,15 @@ fn room_index(state: &SceneState) -> HashMap<(i32, i32, i32), i32> {
     rooms
 }
 
+/// A square's matrix change found while presenting a chunk: x, y, z, matrix, path, vision.
+type MatrixUpdate = (i32, i32, i32, i32, i32, i32);
+
 fn present_chunk(
     state: &SceneState,
     chunk: &IsoChunk,
     atlas: &Atlas,
     rooms: &HashMap<(i32, i32, i32), i32>,
-) -> (ChunkPresentation, Vec<(i32, i32, i32, i32, i32, i32)>) {
+) -> (ChunkPresentation, Vec<MatrixUpdate>) {
     let mut out = ChunkPresentation::default();
     let mut matrix_updates = Vec::new();
     let world = &state.world;
@@ -1702,7 +1705,7 @@ pub struct StreamSnapshot {
     /// Grid-square vision matrices recalculated when neighbouring chunks change.
     /// These are part of the native IsoGridSquare state, not merely GPU data.
     /// Resident square coordinates and native collide/path/vision matrices.
-    pub matrix_updates: Vec<(i32, i32, i32, i32, i32, i32)>,
+    pub matrix_updates: Vec<MatrixUpdate>,
     pub min_level: i32,
     pub missing: u64,
     pub rooms: Option<HashMap<(i32, i32, i32), i32>>,
@@ -3220,6 +3223,7 @@ pub type TraversalSpan = ((i32, i32, i32), (i32, i32, i32));
 
 /// An admitted horizontal rope transition, in the actual traversal direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a Copy value type: a Box would lose Copy
 pub enum RopeTransition {
     Window(WindowTarget),
     Fence(TraversalSpan),
@@ -3235,6 +3239,7 @@ pub struct RopeTarget {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a Copy value type: a Box would lose Copy
 pub enum RopeEntry {
     Direct,
     Window(WindowTarget),
@@ -5202,6 +5207,9 @@ fn player_floor_flags(name: &str) -> (bool, bool) {
     (natural, sand)
 }
 
+/// A window the context action reaches: its square (x, y, z), the facing direction, and the edge.
+type WindowContextHit = ((i32, i32, i32), IsoDirections, WindowContextEdge);
+
 impl Scene {
     /// zombie.characters.IsoPlayer.getContextDoorOrWindowOrWindowFrame:
     /// resolve the actual adjacent ordinary window, if selected on this edge.
@@ -5226,8 +5234,7 @@ impl Scene {
         &self,
         pos: Mover,
         dir: IsoDirections,
-    ) -> std::result::Result<Option<((i32, i32, i32), IsoDirections, WindowContextEdge)>, String>
-    {
+    ) -> std::result::Result<Option<WindowContextHit>, String> {
         use zomboid_engine::zombie::characters::player_context::context_direction_order;
         use IsoFlagType as F;
         let st = self.state.as_ref().ok_or("player world unavailable")?;

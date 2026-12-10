@@ -157,58 +157,6 @@ pub fn bump_fall_bound(f: BumpChance) -> i32 {
     chance.clamp(1, 80)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn wall_requires_actual_wall_or_door_and_no_vault() {
-        let c = WallContact {
-            north: true,
-            wall_type: 1,
-            ..Default::default()
-        };
-        assert!(c.valid(IsoDirections::N));
-        assert!(!c.valid(IsoDirections::NE));
-        assert!(!WallContact {
-            vault_over: true,
-            ..c
-        }
-        .valid(IsoDirections::N));
-        assert!(!WallContact { wall_type: 0, ..c }.valid(IsoDirections::N));
-        assert!(WallContact {
-            wall_type: 0,
-            door_north: Some(true),
-            ..c
-        }
-        .valid(IsoDirections::NE));
-        assert_eq!(
-            WallContact { west: true, ..c }.enter_direction(),
-            Some(IsoDirections::W)
-        );
-    }
-    #[test]
-    fn bump_direction_and_fall_bound() {
-        assert_eq!(bump_side(IsoDirections::N, 1.0, 0.0), BumpSide::Left);
-        assert_eq!(bump_side(IsoDirections::S, 1.0, 0.0), BumpSide::Right);
-        assert_eq!(bump_side(IsoDirections::W, 0.0, -1.0), BumpSide::Left);
-        let f = BumpChance {
-            count: 1,
-            fitness: 5,
-            strength: 5,
-            drunk: 0,
-            clumsy: false,
-            graceful: false,
-            very_underweight: false,
-            underweight: false,
-            obese: false,
-            overweight: false,
-            torso_pain: 31.0,
-        };
-        assert_eq!(bump_fall_bound(f), 16);
-        assert_eq!(bump_fall_bound(BumpChance { count: 10, ..f }), 1);
-    }
-}
-
 // The controlled character has no equipped hands, worn clothing or helmet.
 // Visual dirt/blood still use HumanVisual's original quantized byte fields.
 // OutfitRNG's clothing intensity draws do not affect a bare body's +.05
@@ -321,4 +269,56 @@ pub fn fallen_on_knees<R: JavaRandom>(
         p.set_foot_scratch(rand, fast, slow, severity);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wall_requires_actual_wall_or_door_and_no_vault() {
+        let c = WallContact {
+            north: true,
+            wall_type: 1,
+            ..Default::default()
+        };
+        assert!(c.valid(IsoDirections::N));
+        assert!(!c.valid(IsoDirections::NE));
+        assert!(!WallContact {
+            vault_over: true,
+            ..c
+        }
+        .valid(IsoDirections::N));
+        assert!(!WallContact { wall_type: 0, ..c }.valid(IsoDirections::N));
+        assert!(WallContact {
+            wall_type: 0,
+            door_north: Some(true),
+            ..c
+        }
+        .valid(IsoDirections::NE));
+        assert_eq!(
+            WallContact { west: true, ..c }.enter_direction(),
+            Some(IsoDirections::W)
+        );
+    }
+    #[test]
+    fn bump_direction_and_fall_bound() {
+        assert_eq!(bump_side(IsoDirections::N, 1.0, 0.0), BumpSide::Left);
+        assert_eq!(bump_side(IsoDirections::S, 1.0, 0.0), BumpSide::Right);
+        assert_eq!(bump_side(IsoDirections::W, 0.0, -1.0), BumpSide::Left);
+        let f = BumpChance {
+            count: 1,
+            fitness: 5,
+            strength: 5,
+            drunk: 0,
+            clumsy: false,
+            graceful: false,
+            very_underweight: false,
+            underweight: false,
+            obese: false,
+            overweight: false,
+            torso_pain: 31.0,
+        };
+        assert_eq!(bump_fall_bound(f), 16);
+        assert_eq!(bump_fall_bound(BumpChance { count: 10, ..f }), 1);
+    }
 }

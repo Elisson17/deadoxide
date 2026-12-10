@@ -190,7 +190,9 @@ impl BuildingDef {
     /// zombie.iso.BuildingDef.overlapsChunk
     pub fn overlaps_chunk(&self, wx: i32, wy: i32) -> bool {
         self.overlapped_chunks
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .any(|c| wx == c[0] as i32 && wy == c[1] as i32)
     }
 

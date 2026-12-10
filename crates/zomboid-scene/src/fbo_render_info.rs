@@ -16,6 +16,9 @@ pub enum StaticRenderLayer {
     TranslucentSE,
     WorldItem,
 }
+/// The chunks (wx, wy) the last update changed, and those it removed.
+pub type ChangedChunks<'a> = (&'a [(i32, i32)], &'a [(i32, i32)]);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticRenderInfo {
     pub layer: StaticRenderLayer,
@@ -901,7 +904,7 @@ impl StaticRenderInfoCache {
     pub fn last_counts(&self) -> (usize, usize) {
         (self.last_hits, self.last_misses)
     }
-    pub fn last_changed_chunks(&self) -> (&[(i32, i32)], &[(i32, i32)]) {
+    pub fn last_changed_chunks(&self) -> ChangedChunks<'_> {
         (&self.last_changed, &self.last_removed)
     }
     pub fn clear(&mut self) {

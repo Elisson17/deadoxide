@@ -1637,7 +1637,7 @@ impl InventoryUi {
                             Object::Number(k) if k == 42.0 || k == 54.0 => modifiers[0],
                             Object::Number(k) if k == 29.0 || k == 157.0 => modifiers[1],
                             Object::Number(k) if k == 56.0 || k == 184.0 => modifiers[2],
-                            Object::Number(k) if k == 30.0 => state.select_all_key,
+                            Object::Number(30.0) => state.select_all_key,
                             _ => false,
                         },
                         _ => false,
@@ -3284,7 +3284,8 @@ fn dispatch(
                     // actual Lua predicate on matching live proxies in list order.
                     drop(s);
                     for candidate in candidates {
-                        let result = thread.call_args(&cf.get(2), &[candidate.clone()])?;
+                        let result =
+                            thread.call_args(&cf.get(2), std::slice::from_ref(&candidate))?;
                         if matches!(result, Object::Boolean(true)) {
                             return Ok(Some(candidate));
                         }

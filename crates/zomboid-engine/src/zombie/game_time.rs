@@ -409,15 +409,18 @@ mod tests {
         );
         let wv = b.get_int().unwrap();
         assert_eq!(wv, 249);
-        let mut loaded = GameTime::default();
-        loaded.multiplier = b.get_float().unwrap();
-        loaded.nights_survived = b.get_int().unwrap();
-        loaded.target_zombies = b.get_int().unwrap();
-        loaded.last_time_of_day = b.get_float().unwrap();
-        loaded.time_of_day = b.get_float().unwrap();
-        loaded.day = b.get_int().unwrap();
-        loaded.month = b.get_int().unwrap();
-        loaded.year = b.get_int().unwrap();
+        // fields are evaluated in the written order, which is the stream order
+        let mut loaded = GameTime {
+            multiplier: b.get_float().unwrap(),
+            nights_survived: b.get_int().unwrap(),
+            target_zombies: b.get_int().unwrap(),
+            last_time_of_day: b.get_float().unwrap(),
+            time_of_day: b.get_float().unwrap(),
+            day: b.get_int().unwrap(),
+            month: b.get_int().unwrap(),
+            year: b.get_int().unwrap(),
+            ..Default::default()
+        };
         let _ = (
             b.get_float().unwrap(),
             b.get_float().unwrap(),

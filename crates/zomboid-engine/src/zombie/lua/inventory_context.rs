@@ -38,24 +38,6 @@ fn guard(source: &mut String, anchor: &str, capability: &str) -> R<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capability_gates_both_fluid_menu_branches() {
-        let mut source =
-            "if tests.fluidContainer or tests.waterContainer then\n    openMenu()\nend".to_owned();
-        guard(
-            &mut source,
-            "if tests.fluidContainer or tests.waterContainer then",
-            "fluid_management",
-        )
-        .unwrap();
-        assert_eq!(source, "if capabilities.fluid_management and (tests.fluidContainer or tests.waterContainer) then\n    openMenu()\nend");
-    }
-}
-
 pub(super) fn install(manager: &mut LuaManager, state: &Rc<RefCell<State>>) -> R<()> {
     let client = manager
         .statics
@@ -353,4 +335,22 @@ end
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capability_gates_both_fluid_menu_branches() {
+        let mut source =
+            "if tests.fluidContainer or tests.waterContainer then\n    openMenu()\nend".to_owned();
+        guard(
+            &mut source,
+            "if tests.fluidContainer or tests.waterContainer then",
+            "fluid_management",
+        )
+        .unwrap();
+        assert_eq!(source, "if capabilities.fluid_management and (tests.fluidContainer or tests.waterContainer) then\n    openMenu()\nend");
+    }
 }

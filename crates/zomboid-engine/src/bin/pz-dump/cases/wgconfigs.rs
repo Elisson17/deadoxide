@@ -66,8 +66,8 @@ pub fn wgconfigs(root: &std::path::Path, cache_dir: &str) -> Result<String, Stri
             .map_err(|e| format!("{e:?}"))?
             .is_nil())
     }
-    fn env_table<'a>(
-        lm: &'a LuaManager,
+    fn env_table(
+        lm: &LuaManager,
         key: &str,
     ) -> Option<zomboid_engine::se::krka::kahlua::vm::object::TableRef> {
         match KahluaTableImpl::rawget(&lm.env, &Object::str(key)) {

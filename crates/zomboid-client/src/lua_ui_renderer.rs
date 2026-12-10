@@ -73,6 +73,7 @@ fn scissor(rect: Rect, width: u32, height: u32) -> Option<[u32; 4]> {
     (right > x && bottom > y).then(|| [x, y, right - x, bottom - y])
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn quad(
     vertices: &mut Vec<Vertex>,
     batches: &mut Vec<Batch>,

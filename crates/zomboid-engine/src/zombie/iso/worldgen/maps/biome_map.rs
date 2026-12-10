@@ -83,10 +83,13 @@ impl BiomeMapSource {
 
 /// BiomeMap: Java's 16-entry CacheMap and the WorldGenReader.loadBiomeMapConfig entries.
 /// `new_with_filesystem` additionally enables automatic PNG discovery and on-demand decoding.
+/// Loaded rasters by cell; `None` remembers a cell without one.
+type RasterCache = Mutex<HashMap<(i32, i32), Option<Arc<BiomeRaster>>>>;
+
 #[derive(Debug)]
 pub struct BiomeMap {
     pub zone_map: JavaIntHashMap<BiomeMapEntry>,
-    cache: Mutex<HashMap<(i32, i32), Option<Arc<BiomeRaster>>>>,
+    cache: RasterCache,
     source: Option<BiomeMapSource>,
     pub foraging_zones: Vec<Option<String>>,
 }
@@ -288,7 +291,7 @@ mod tests {
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             let mut writer = encoder.write_header().expect("write PNG header");
-            let mut image = vec![red, green, 0, 255].repeat(256 * 256);
+            let mut image = [red, green, 0, 255].repeat(256 * 256);
             // A pixel at x=8,y=0 is in the next chunk to the east.
             image[(8 * 4)..(8 * 4 + 2)]
                 .copy_from_slice(&[red.wrapping_add(1), green.wrapping_add(1)]);

@@ -90,10 +90,18 @@ impl LoadedChunks {
 /// Tick snapshot for exact local crowd counts. For small crowds the linear
 /// scan is cheaper; large crowds are indexed once, with the original distance
 /// predicate still applied to every candidate (including the actor itself).
+/// The optional hearing hook of the SP tick (IsoZombie.update's RespondToSound site).
+type Hearing<'a> = Option<
+    &'a mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+>;
+
+/// Crowd position indices bucketed by integer cell.
+type CrowdBuckets = Rc<std::collections::HashMap<(i32, i32), Vec<usize>>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct CrowdPositions {
     positions: Rc<[(f32, f32)]>,
-    buckets: Option<Rc<std::collections::HashMap<(i32, i32), Vec<usize>>>>,
+    buckets: Option<CrowdBuckets>,
 }
 impl FromIterator<(f32, f32)> for CrowdPositions {
     fn from_iter<T: IntoIterator<Item = (f32, f32)>>(iter: T) -> Self {
@@ -1330,9 +1338,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         squares: &dyn GetSquare,
         alpha: Option<f32>,
-        hearing: Option<
-            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
-        >,
+        hearing: Hearing<'_>,
     ) -> Result<(), String> {
         let spw = world
             .sp
@@ -1387,9 +1393,7 @@ impl IsoZombie {
         &mut self,
         world: &mut ZombieWorld,
         rd: &SpRead,
-        hearing: Option<
-            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
-        >,
+        hearing: Hearing<'_>,
     ) -> Result<(), String> {
         let mult = world.multiplier;
         let thirty = world.thirty_fps_multiplier();

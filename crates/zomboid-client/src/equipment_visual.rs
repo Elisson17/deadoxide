@@ -267,10 +267,9 @@ pub(crate) fn asset_path(root: &Path, relative: &str) -> Result<PathBuf, String>
                 .file_name()
                 .to_string_lossy()
                 .eq_ignore_ascii_case(component)
+                && found.replace(entry.path()).is_some()
             {
-                if found.replace(entry.path()).is_some() {
-                    return Err(format!("ambiguous equipment path {relative}"));
-                }
+                return Err(format!("ambiguous equipment path {relative}"));
             }
         }
         path = found.ok_or_else(|| format!("equipment asset not found: {relative}"))?;

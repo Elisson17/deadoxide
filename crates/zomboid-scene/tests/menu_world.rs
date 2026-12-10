@@ -71,7 +71,9 @@ fn objects(scene: &Scene) -> HashMap<(i32, i32, i32), Vec<Option<String>>> {
 
 /// map_meta.bin's rooms: (cell x, cell y, room meta id) -> flags (1 explored, 2 lights active, 4 done spawn, 8 roof
 /// fixed), and its buildings: (cell x, cell y, building meta id) -> key id. The layout of IsoMetaGrid.save.
-fn read_map_meta(data: &[u8]) -> (HashMap<(i32, i32, i64), i16>, HashMap<(i32, i32, i64), i32>) {
+type MapMeta = (HashMap<(i32, i32, i64), i16>, HashMap<(i32, i32, i64), i32>);
+
+fn read_map_meta(data: &[u8]) -> MapMeta {
     let mut p = 0usize;
     let mut take = |n: usize| {
         let s = &data[p..p + n];

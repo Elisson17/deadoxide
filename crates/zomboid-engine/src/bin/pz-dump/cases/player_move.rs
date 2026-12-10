@@ -76,7 +76,7 @@ pub fn playermove() -> Result<String, String> {
             run_button: matches!(n, 1 | 4 | 6 | 8 | 12 | 13 | 14) && n != 13,
             previous_run_button: matches!(n, 5 | 7 | 9),
             sprint_button: matches!(n, 2 | 3 | 12 | 15),
-            aim_button: matches!(n, 0 | 1 | 2) || p.force_aim,
+            aim_button: matches!(n, 0..=2) || p.force_aim,
             allow_sprint: n != 3 && n != 14,
             allow_run: n != 13,
             double_tap_jog: (4..=9).contains(&n),

@@ -895,7 +895,7 @@ impl Atlas {
     ) -> Result<bool, String> {
         self.validate_delta(delta)?;
         let layer_bytes = rgba_bytes(self.width, self.height)?;
-        if layer_bytes == 0 || self.rgba.len() % layer_bytes != 0 {
+        if layer_bytes == 0 || !self.rgba.len().is_multiple_of(layer_bytes) {
             return Err("invalid CPU atlas prefix".into());
         }
         let base = self.rgba.len() / layer_bytes;
@@ -917,7 +917,7 @@ impl Atlas {
                     self.rgba[start..start + bytes.len()].copy_from_slice(bytes);
                 } else {
                     let bits = &mut alpha.layers[patch.layer as usize - base];
-                    for (i, pixel) in bytes.chunks_exact(4).enumerate() {
+                    for (i, pixel) in bytes.as_chunks::<4>().0.iter().enumerate() {
                         let p = index + i;
                         let bit = 1u64 << (p % 64);
                         if pixel[3] != 0 {
@@ -969,7 +969,7 @@ impl TextureCatalog {
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("pack"))
             .collect();
-        paths.sort_by_key(|p| pack_order(&p.file_name().and_then(|n| n.to_str()).unwrap_or("")));
+        paths.sort_by_key(|p| pack_order(p.file_name().and_then(|n| n.to_str()).unwrap_or("")));
         let mut entries = HashMap::new();
         for path in paths {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;

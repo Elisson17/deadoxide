@@ -872,8 +872,8 @@ impl<'a> Conv<'a> {
             out.texture_coords[i] = vec![Vec3::default(); count_vertices];
             out.num_uv_components[i] = 2;
         }
-        for i in 0..num_vcs {
-            out.colors[i] = vec![[0.0; 4]; count_vertices];
+        for colors in out.colors.iter_mut().take(num_vcs) {
+            *colors = vec![[0.0; 4]; count_vertices];
         }
         let _ = vertices;
         let mut cursor = 0usize;

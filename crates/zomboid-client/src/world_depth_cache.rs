@@ -108,6 +108,7 @@ impl BandCommands {
     /// Vertex data and uniform contents remain live GPU buffers. Replacing
     /// the vertex buffer or atlas bind group MUST clear this cache; updating
     /// their contents in place is safe as the bundle replays the same draws.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -167,6 +168,7 @@ mod tests {
         assert_eq!(best_fit([128, 128, 256].into_iter(), 128), Some(0));
     }
     #[test]
+    #[allow(clippy::single_range_in_vec_init)] // `&[0..16]` is a list holding one range, as meant
     fn cache_requires_exact_ordered_repeated_ranges() {
         let mut p = Pattern::default();
         assert!(!p.observe(&[0..8, 12..16]));

@@ -126,6 +126,8 @@ impl OreVein {
             // OreVein.java:62 — `!(lengthSquared > this.armsDistance[i] * this.armsDistance[i])`: the
             // distances multiply as floats; the negation means the arm is tested when lengthSquared is
             // less than or equal to the squared distance — and also when either operand is NaN.
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            // the Java `!(a < b)` form: also true when an operand is NaN
             if !(length_squared > self.arms_distance[i as usize] * self.arms_distance[i as usize]) {
                 let mut d1p = Vector2::new(
                     self.end_points[i as usize].x - self.start_point.x,
