@@ -1236,7 +1236,8 @@ local cases = {
     -- DrawTextureScaledColor is ported (exposed_ui, the menudraw oracle) and validates its arguments first; this
     -- one only the live runtime answers
     { function() element:DrawTextureScaled() end, 'zombie.ui.UIElement.DrawTextureScaled' },
-    { function() UIManager.getUI() end, 'zombie.ui.UIManager.getUI' },
+    -- UIManager.getUI is ported (exposed_ui, the menuscreens oracle); this one only the live runtime answers
+    { function() UIManager.getMillisSinceLastUpdate() end, 'zombie.ui.UIManager.getMillisSinceLastUpdate' },
     { function() timSort({}, nil) end, 'zombie.Lua.LuaManager$GlobalObject.timSort' },
     { function() getSoundManager() end, 'zombie.Lua.LuaManager$GlobalObject.getSoundManager' },
     { function() getTimestampMs() end, 'zombie.Lua.LuaManager$GlobalObject.getTimestampMs' },

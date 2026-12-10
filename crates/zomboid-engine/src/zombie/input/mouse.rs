@@ -9,6 +9,8 @@ pub struct Mouse {
     pub down: [bool; 8],
     pub prev: [bool; 8],
     pub now_ms: i64,
+    /// `uiCaptured` (`new boolean[10]`; UIBlockButtonDown sets an entry: NOT PORTED, so it stays false)
+    pub ui_captured: [bool; 10],
 }
 
 impl Mouse {
@@ -34,6 +36,25 @@ impl Mouse {
     /// Mouse.isButtonPressed
     pub fn is_button_pressed(&self, n: usize) -> bool {
         !self.prev[n] && self.down[n]
+    }
+
+    /// Mouse.isButtonDownUICheck: the button's state, clearing `uiCaptured` when up and false while captured. Button 1
+    /// returns isRightDelay (`timeRightPressed >= 0.15F`, NOT PORTED: an error). Out of `buttonDownStates` (8) or of
+    /// `uiCaptured` (10) is Java's ArrayIndexOutOfBoundsException, the error's message.
+    pub fn is_button_down_ui_check(&mut self, number: i32) -> Result<bool, String> {
+        let oob = |len: usize| format!("Index {number} out of bounds for length {len}");
+        let i = usize::try_from(number).map_err(|_| oob(self.down.len()))?;
+        let b = *self.down.get(i).ok_or_else(|| oob(self.down.len()))?;
+        let captured = self.ui_captured.get_mut(i).ok_or_else(|| oob(10))?;
+        if !b {
+            *captured = false;
+        } else if *captured {
+            return Ok(false);
+        }
+        if number == 1 {
+            return Err("not ported: zombie.input.Mouse.isRightDelay".into());
+        }
+        Ok(b)
     }
 
     /// Mouse.isButtonReleased

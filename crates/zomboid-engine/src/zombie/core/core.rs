@@ -123,6 +123,77 @@ impl KeyMaps {
             list.push(binding);
         }
     }
+
+    /// zombie.core.Core.invalidBindingShiftCtrl: whether the binding's modifiers rule the key out. `key_down_raw` is
+    /// GameKeyboard.isKeyDownRaw, `button_down_ui_check` Mouse.isButtonDownUICheck (it can fail: a branch not
+    /// ported). `other != keyB` is a reference test in Java; a list holds no two equal records (addKeyBinding's
+    /// `contains`), so value inequality picks the same entries.
+    pub fn invalid_binding_shift_ctrl<E>(
+        &self,
+        key_b: &KeyBinding,
+        key_down_raw: impl Fn(i32) -> bool,
+        mut button_down_ui_check: impl FnMut(i32) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        let shift_down = key_down_raw(42) || key_down_raw(54);
+        let ctrl_down = key_down_raw(29) || key_down_raw(157);
+        let alt_down = key_down_raw(56) || key_down_raw(184);
+        if key_b.alt_key >= 10000 && button_down_ui_check(key_b.alt_key - 10000)? {
+            return Ok(false);
+        }
+        if key_b.key_value >= 10000 && button_down_ui_check(key_b.key_value - 10000)? {
+            return Ok(false);
+        }
+        if key_b.key_value == 0 && key_b.alt_key == 0 {
+            return Ok(true);
+        }
+        if key_b.key_value == 42 || key_b.key_value == 54 {
+            return Ok(!shift_down);
+        }
+        if key_b.key_value == 29 || key_b.key_value == 157 {
+            return Ok(!ctrl_down);
+        }
+        if key_b.key_value == 56 || key_b.key_value == 184 {
+            return Ok(!alt_down);
+        }
+        if (key_b.shift && !shift_down) || (key_b.ctrl && !ctrl_down) || (key_b.alt && !alt_down) {
+            return Ok(true);
+        }
+        let Some(list) = self.key_binding_by_key_value.get(&key_b.key_value) else {
+            return Ok(false);
+        };
+        for other in list {
+            if other != key_b
+                && (other.shift != key_b.shift
+                    || other.ctrl != key_b.ctrl
+                    || other.alt != key_b.alt)
+            {
+                let matches_input =
+                    key_b.shift == shift_down && key_b.ctrl == ctrl_down && key_b.alt == alt_down;
+                let other_matches_input =
+                    other.shift == shift_down && other.ctrl == ctrl_down && other.alt == alt_down;
+                if !matches_input && other_matches_input {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// zombie.core.Core.isKey(String, Integer): `invalidBindingShiftCtrl(keyB) ? false : keyB.keyValue() == key ||
+    /// keyB.altKey() == key`.
+    pub fn is_key<E>(
+        &self,
+        key_name: Option<&str>,
+        key: i32,
+        key_down_raw: impl Fn(i32) -> bool,
+        button_down_ui_check: impl FnMut(i32) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        let key_b = self.get_key_binding(key_name);
+        if self.invalid_binding_shift_ctrl(&key_b, key_down_raw, button_down_ui_check)? {
+            return Ok(false);
+        }
+        Ok(key_b.key_value == key || key_b.alt_key == key)
+    }
 }
 
 /// zombie.core.Core.setOptionActiveController: a controller in a slot gets JoypadManager.setControllerActive; no

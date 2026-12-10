@@ -175,6 +175,11 @@ pub struct CoreObject {
     pub i_perf_puddles: std::cell::Cell<i32>,
     /// `keyMaps` and `keyBindingByKeyValue`.
     pub key_maps: RefCell<crate::zombie::core::core::KeyMaps>,
+    /// `optionModsEnabled` (a static, true; only setOptionModsEnabled and IngameState change it, not the options
+    /// file).
+    pub option_mods_enabled: std::cell::Cell<bool>,
+    /// `modsPopupDone` (false; only setModsPopupDone changes it)
+    pub mods_popup_done: std::cell::Cell<bool>,
 }
 
 /// zombie.core.Core.height (public static, 720 until the display is created).
@@ -200,6 +205,8 @@ impl CoreObject {
             perf_reflections: std::cell::Cell::new(true),
             i_perf_puddles: std::cell::Cell::new(0),
             key_maps: RefCell::new(Default::default()),
+            option_mods_enabled: std::cell::Cell::new(true),
+            mods_popup_done: std::cell::Cell::new(false),
         }
     }
 

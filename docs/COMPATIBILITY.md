@@ -2242,7 +2242,27 @@ options; `luagame` OK on the measurement run. FAIL:
 New case `menuscreens` (`MenuScreensProbe`, script `tests/menuscreens_script.txt`: clicks and keys on the real main
 menu, dumps the draw list of marked frames). The original was measured: Options opens with 1,339 sprites and closes on
 Escape; Mods (375 sprites) does not close on Escape, only on its Back button; the button at y 381 is TUTORIAL, SOLO is
-at 433. The port does not pass it yet. What it needs, in order:
+at 433. Status 2026-12-10: the port passes it (`sh tools/oracle.sh menuscreens`: 2025 lines identical, Windows; the
+script clicks SOLO, Escape back to the main menu, then MODS; OPTIONS stays out until `getPerformance()` exists). What
+made it pass, each found as the Lua error that stopped a handler (the event's pcall swallows it):
+- the Escape that closes New Game (frames 17-19): `ToggleEscapeMenu` needs `Core.isKey` (with `invalidBindingShiftCtrl`,
+  GameKeyboard.isKeyDownRaw and Mouse.isButtonDownUICheck, whose right button `isRightDelay` stays NOT PORTED), the
+  global `getCell` (null: this branch makes no IsoCell) and `UIManager.isModalVisible` (UIElement.isModalVisible);
+- `UITextBox2.render` of a frameless box not doing text entry: text, placeholder, stencil of the inset rectangle.
+  Still NOT PORTED there (an error if reached): keepCursorVisible and the cursor/selection of a focused box, the clear
+  button, the highlight lines, `consoleHasFocus`;
+- the Mods screen (frames 20-25): the globals `getMouseX`/`getMouseY` (Mouse.getXA/getYA), `UIManager.getUI` (a copy
+  of `UI`: the menu Lua only walks it), `Core.getOptionModsEnabled`/`setOptionModsEnabled`,
+  `Core.isModsPopupDone`/`setModsPopupDone`, `MapGroups.checkMapConflicts` (its engine port existed, the Lua binding
+  did not) and `UIElement.DrawTextureScaledAspect`.
+Goldens: `menuscreens.windows.sha256` is new; `msmain`, `msrender`, `tislogo` were refreshed (their outputs hold no
+repo path); `msstartup`, `luagame` and `ingame` print the repo path, so their goldens hold for the main checkout only and
+were left alone here. `tools/oracle.sh` (game_case): a scratch folder Windows keeps delete-pending (seen 2026-12-10 on
+`pz-oracle-msstartup/version_blocked/version.txt` after two overlapping `measure_ui.sh` runs) no longer fails the case:
+it runs in a fresh sibling `pz-oracle-<name>.<n>` and does not refresh the golden. UI area (`sh tools/measure_ui.sh`,
+clean run): 12 of 32 items, 14.3% of the code, with item 3 down only by that folder; `msstartup` passed afterwards
+(123 lines), so 13 of 32, about 15.0%, on the next run. Item 15 (credits) is checked by `menuscreens`.
+The list below is what it needed before (kept for the history; the stencil items were ported earlier):
 - `getPerformance()` exposed to Lua (PerformanceSettings in `exposed_table.rs`, main session's slice): MainOptions
   calls it while building.
 - `zombie.core.opengl.GLState` (StencilMask/Test/Func/Op, ColorMask, AlphaFunc/Test) as queued TextureDraws, and

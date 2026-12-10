@@ -327,6 +327,8 @@ live_or_ported!(
     [
         "getMillisSinceLastRender",
         "getSecondsSinceLastRender",
+        "getUI",
+        "isModalVisible",
         "isShowPausedMessage",
         "setShowPausedMessage",
     ]
@@ -341,6 +343,7 @@ live_or_ported!(
         "DrawTextCentre",
         "DrawTextureColor",
         "DrawTextureScaledCol",
+        "DrawTextureScaledAspect",
         "DrawTextureScaledColor",
         "isMouseOver",
         "isPointOver",
@@ -474,6 +477,29 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             let ms = ui_manager(s).borrow().ui_render_interval_ms;
             ret(cf, Object::Number(ms as f64 / 1000.0))
+        },
+        // zombie.ui.UIManager.getUI: the `UI` list. A copy (an ArrayList of the same elements): the Lua that reads it
+        // in the menu (ISScrollingListBox.updateTooltip, ISUIHandler) only walks it with size/get.
+        ("zombie.ui.UIManager", "getUI") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ui: Vec<Object> = ui_manager(s)
+                .borrow()
+                .ui
+                .iter()
+                .map(|u| Object::Userdata(u.clone()))
+                .collect();
+            ret(
+                cf,
+                Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(
+                    RefCell::new(ui),
+                ))),
+            )
+        },
+        // zombie.ui.UIManager.isModalVisible: any element of `UI` whose isModalVisible holds
+        ("zombie.ui.UIManager", "isModalVisible") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let ui = ui_manager(s).borrow().ui.clone();
+            ret_bool(cf, ui.iter().any(|u| ue::is_modal_visible(u, &ui)))
         },
         ("zombie.ui.UIManager", "isShowPausedMessage") => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -1131,6 +1157,23 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // DrawTextureScaledAspect(Texture, double x, y, width, height, r, g, b, alpha)
+        "DrawTextureScaledAspect" => |s, _, cf, n| {
+            want_args(n, true, 9)?;
+            let tex = texture_arg(cf, 1)?;
+            let v: Vec<f64> = (2..10)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            draw_texture_scaled_aspect(
+                s,
+                &u,
+                tex,
+                [v[0], v[1], v[2], v[3]],
+                [v[4], v[5], v[6], v[7]],
+            )?;
+            Ok(0)
+        },
         // DrawTextureColor(Texture, double x, y, r, g, b, a): DrawTextureCol with tempcol
         "DrawTextureColor" => |s, _, cf, n| {
             want_args(n, true, 7)?;
@@ -1444,6 +1487,61 @@ fn draw_texture_scaled_col(
     Ok(())
 }
 
+/// zombie.ui.UIElement.DrawTextureScaledAspect: a visible element with a texture fits it in the box keeping the
+/// aspect (the ratio against getWidthOrig/getHeightOrig, the size from getWidth/getHeight, centred), then queues
+/// `renderi` at the absolute position plus the scroll (ints), without DrawTextureScaledCol's on-screen test.
+fn draw_texture_scaled_aspect(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    tex: Option<crate::zombie::core::textures::texture::TextureRef>,
+    [x, y, mut width, mut height]: [f64; 4],
+    [r, g, b, a]: [f64; 4],
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
+    let Some(t) = tex else {
+        return Ok(());
+    };
+    if !e.0.borrow().visible {
+        return Ok(());
+    }
+    let mut dx = x + ue::get_absolute_x(e);
+    let mut dy = y + ue::get_absolute_y(e);
+    {
+        let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+        let mut textures = client.textures.borrow_mut();
+        let root = textures.root().to_path_buf();
+        let mut tb = t.borrow_mut();
+        let w = tb.get_width(&root, &mut textures.png_size);
+        let h = tb.get_height(&root, &mut textures.png_size);
+        if w > 0 && h > 0 && width > 0.0 && height > 0.0 {
+            let wo = tb.get_width_orig(&root, &mut textures.png_size);
+            let ho = tb.get_height_orig(&root, &mut textures.png_size);
+            let ratio = (width / f64::from(wo)).min(height / f64::from(ho));
+            let (old_width, old_height) = (width, height);
+            width = f64::from(w) * ratio;
+            height = f64::from(h) * ratio;
+            dx -= (width - old_width) / 2.0;
+            dy -= (height - old_height) / 2.0;
+        }
+    }
+    let (xs, ys) = {
+        let m = e.0.borrow();
+        (m.x_scroll, m.y_scroll)
+    };
+    s.state.sprite_renderer.borrow_mut().renderi(
+        Some(&t),
+        (dx + xs) as i32,
+        (dy + ys) as i32,
+        width as i32,
+        height as i32,
+        r as f32,
+        g as f32,
+        b as f32,
+        a as f32,
+    );
+    Ok(())
+}
+
 /// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's offset and size (getWidth and
 /// getHeight, which read a file texture's size when it is not loaded); a null texture is 0 by 0.
 fn draw_texture_col(
@@ -1522,17 +1620,24 @@ fn draw_text(
 /// zombie.ui.UIElement.render: an enabled, visible element that its parent does not clip runs its table's
 /// `prerender`, its children, then `render` (protected calls: an error stays in the thread's pcall). Core.debug is
 /// false, so the outline is never drawn.
-pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fail> {
-    let e = ui_element(u).ok_or_else(npe)?;
-    // UITextBox2.render: nothing for a hidden box; its drawing is not ported
+pub fn render(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
     if u.as_any().is::<UITextBox2Object>() {
-        if !e.0.borrow().visible {
-            return Ok(());
-        }
-        return Err(Fail::Lua(Throwable::runtime(
-            "not ported: UITextBox2.render",
-        )));
+        return text_box2_render(s, thread, u);
     }
+    render_element(s, thread, u)
+}
+
+/// zombie.ui.UIElement.render, the body every element shares (see `render`).
+fn render_element(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let e = ui_element(u).ok_or_else(npe)?;
     // UIWorldMap.render: nothing for a hidden map; its drawing is not ported
     if u.as_any()
         .is::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
@@ -1589,7 +1694,7 @@ pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fai
         let Some(c) = child else {
             break;
         };
-        render(thread, &c)?;
+        render(s, thread, &c)?;
         i += 1;
     }
     if table.is_some() {
@@ -1597,6 +1702,160 @@ pub fn render(thread: &mut KahluaThread, u: &Rc<dyn Userdata>) -> Result<(), Fai
         if !render.is_nil() {
             call_void(thread, &render, std::slice::from_ref(&t))?;
         }
+    }
+    Ok(())
+}
+
+/// zombie.ui.UITextBox2.render: a visible box its parent does not cut off (`maxDrawHeight`) shows its text
+/// (masked as '*'s), runs UIElement.render, Paginate, then draws its lines inside a stencil of its inset rectangle
+/// (clamped to the parents), the placeholder when empty, and clears the stencil. Not ported, an error when reached:
+/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), the
+/// clear button (its UITransition), and the highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus`
+/// (a static nothing in the menu reads) is not kept.
+fn text_box2_render(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+) -> Result<(), Fail> {
+    let not_ported = |what: &str| Fail::Lua(Throwable::runtime(format!("not ported: {what}")));
+    let e = ui_element(u).ok_or_else(npe)?;
+    let tb = u
+        .as_any()
+        .downcast_ref::<UITextBox2Object>()
+        .ok_or_else(npe)?;
+    let (visible, y, parent) = {
+        let m = e.0.borrow();
+        (m.visible, m.y, m.parent())
+    };
+    if !visible {
+        return Ok(());
+    }
+    if let Some(p) = parent.as_ref().and_then(ui_element) {
+        let max_draw_height = p.0.borrow().max_draw_height;
+        if max_draw_height != -1 && f64::from(max_draw_height) <= y {
+            return Ok(());
+        }
+    }
+    tb.boxed.borrow_mut().show_text();
+    render_element(s, thread, u)?;
+    let mut line_height = 0;
+    let mut y_inset = 0;
+    let x_inset;
+    {
+        let b = &tb.boxed;
+        let el = &e.0;
+        with_text_manager(s, |tm, _| {
+            let mut b = b.borrow_mut();
+            b.paginate(&el.borrow(), tm)?;
+            line_height = tm
+                .get_font_from_enum(b.font)
+                .ok_or("java.lang.NullPointerException")?
+                .borrow()
+                .get_line_height();
+            y_inset = b.get_inset();
+            if b.center_vertically {
+                let internal: Vec<u16> = b.internal_text.encode_utf16().collect();
+                let h = tm.measure_string_y(b.font, Some(&internal))?;
+                y_inset = ((f64::from(el.borrow().height) - f64::from(h)) / 2.0) as i32;
+            }
+            Ok(())
+        })?;
+        x_inset = tb.boxed.borrow().get_inset();
+    }
+    // keepCursorVisible
+    {
+        let mut b = tb.boxed.borrow_mut();
+        if !b.lines.is_empty() && b.doing_text_entry && !b.multiple_line {
+            return Err(not_ported("UITextBox2.keepCursorVisible"));
+        }
+        b.x_offset = 0;
+    }
+    let (width, height) = {
+        let m = e.0.borrow();
+        (m.width, m.height)
+    };
+    let right = width as i32 - x_inset;
+    {
+        let b = tb.boxed.borrow();
+        if b.clear_button && b.clear_button_texture && !b.lines.is_empty() {
+            return Err(not_ported("UITextBox2.render clear button"));
+        }
+    }
+    let ax = ue::get_absolute_x(e) as i32;
+    let ay = ue::get_absolute_y(e) as i32;
+    let sx1 = ue::clamp_to_parent_x(e, f64::from(ax + x_inset)) as i32;
+    let sx2 = ue::clamp_to_parent_x(e, f64::from(ax + right)) as i32;
+    let sy1 = ue::clamp_to_parent_y(e, f64::from(ay + y_inset)) as i32;
+    let sy2 = ue::clamp_to_parent_y(e, f64::from(ay + height as i32 - y_inset)) as i32;
+    let rect = [
+        f64::from(sx1 - ax),
+        f64::from(sy1 - ay),
+        f64::from(sx2 - sx1),
+        f64::from(sy2 - sy1),
+    ];
+    set_stencil_rect(s, u, rect)?;
+    let b = tb.boxed.borrow().clone();
+    if !b.lines.is_empty() {
+        let mut y = y_inset;
+        let mut line_index = b.top_line_index;
+        while line_index < b.top_line_index + b.num_visible_lines
+            && line_index < i32::try_from(b.lines.len()).unwrap_or(i32::MAX)
+        {
+            let text: Vec<u16> = usize::try_from(line_index)
+                .ok()
+                .and_then(|i| b.lines.get(i))
+                .ok_or_else(|| {
+                    Fail::Lua(Throwable::runtime(format!(
+                        "java.lang.IndexOutOfBoundsException: Index {line_index} out of bounds for length {}",
+                        b.lines.len()
+                    )))
+                })?
+                .encode_utf16()
+                .collect();
+            let [r, g, bl, _] = b.text_color;
+            with_text_manager(s, |tm, sr| {
+                tm.draw_string(
+                    sr,
+                    b.font,
+                    (f64::from(-b.x_offset + ax + x_inset), f64::from(ay + y)),
+                    Some(&text),
+                    [f64::from(r), f64::from(g), f64::from(bl), 1.0],
+                )
+            })?;
+            y += line_height;
+            line_index += 1;
+        }
+    }
+    let doing_text_entry = {
+        let mut b = tb.boxed.borrow_mut();
+        b.clamp_cursor_to_text();
+        b.cursor_line = b.to_display_line(b.text_entry_cursor_pos);
+        b.doing_text_entry
+    };
+    if doing_text_entry {
+        return Err(not_ported("UITextBox2.render of a box doing text entry"));
+    }
+    if b.internal_text.is_empty() {
+        if let Some(placeholder) = &b.placeholder_text {
+            let text: Vec<u16> = placeholder.encode_utf16().collect();
+            let [r, g, bl, _] = b.placeholder_text_color;
+            with_text_manager(s, |tm, sr| {
+                tm.draw_string(
+                    sr,
+                    b.font,
+                    (
+                        f64::from(-b.x_offset + ax + x_inset),
+                        f64::from(ay + y_inset),
+                    ),
+                    Some(&text),
+                    [f64::from(r), f64::from(g), f64::from(bl), 1.0],
+                )
+            })?;
+        }
+    }
+    clear_stencil_rect(s);
+    if ui_manager(s).borrow().stencil_level > 0 {
+        repaint_stencil_rect(s, u, rect)?;
     }
     Ok(())
 }
@@ -1655,7 +1914,7 @@ pub fn ui_manager_render(
             !m.follow_game_world && m.default_draw
         });
         if draw == Some(true) {
-            render(thread, &el)?;
+            render(s, thread, &el)?;
         }
         i += 1;
     }

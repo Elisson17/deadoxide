@@ -364,6 +364,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             });
             Ok(0)
         },
+        // zombie.MapGroups.checkMapConflicts: every group's lot headers shared by two directories, each one's
+        // conflicts the translated `UI_MapConflict`
+        ("zombie.MapGroups", "checkMapConflicts") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.MapGroups.checkMapConflicts without a client startup",
+                ))
+            })?;
+            with_this!(cf, MapGroupsObject, g, {
+                let mut translator = client.translator.borrow_mut();
+                let v =
+                    g.0.borrow_mut()
+                        .check_map_conflicts(&mut translator)
+                        .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+                ret_bool(cf, v)
+            })
+        },
         ("zombie.iso.IsoWorld", "setGameMode") => |s, _, cf, n| {
             want_args(n, true, 1)?;
             s.state.game.borrow_mut().set_game_mode(&string_arg_nn(cf, 1)?);

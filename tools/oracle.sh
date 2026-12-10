@@ -121,7 +121,15 @@ game_case() {
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
+  scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch" 2>/dev/null; golden=1
+  # Windows can leave a scratch folder delete-pending (a handle held elsewhere) until a reboot: then run in a fresh
+  # sibling. Java and Rust get the same folder, so the comparison holds; a case that prints the scratch path would
+  # hash differently there, so the golden is not refreshed.
+  if [ -e "$scratch" ]; then
+    n=1; while rm -rf "$scratch.$n" 2>/dev/null; [ -e "$scratch.$n" ]; do n=$((n+1)); done
+    echo "note $name: $scratch cannot be removed; running in $scratch.$n (golden not refreshed)"
+    scratch="$scratch.$n"; golden=0
+  fi
   (cd "$ROOT" && java "-Dline.separator=$NL" $JENV -Djava.awt.headless=true $FFM -Djava.library.path="$PZ_NATIVES" -Xmx4g ${jvm_agent:+"-javaagent:$jvm_agent"} $jvm_extra -cp "$HERE_J/target/original-probe${CPS}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   # java_filter: a sed script for output the probe cannot keep out of its stdout (set per case below)
@@ -129,7 +137,7 @@ game_case() {
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    sha256sum target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
+    [ "$golden" = 1 ] && sha256sum target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1

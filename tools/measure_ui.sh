@@ -35,7 +35,7 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 12|mod and map info (ChooseGameInfo) and mod loading|mods choosegameinfo|J:zombie/gameStates/ChooseGameInfo.java
 13|new game: mode, world, map, sandbox options, spawn|-|L:client/OptionScreens/NewGameScreen.lua L:client/OptionScreens/WorldSelect.lua L:client/OptionScreens/MapSpawnSelect.lua L:client/OptionScreens/MapsOrder.lua L:client/OptionScreens/SandboxOptions.lua
 14|character creation|-|L:client/OptionScreens/CharacterCreationMain.lua L:client/OptionScreens/CharacterCreationProfession.lua L:client/OptionScreens/CharacterCreationAvatar.lua
-15|credits screen|-|L:client/OptionScreens/CreditsScreen.lua
+15|credits screen|menuscreens|L:client/OptionScreens/CreditsScreen.lua
 16|multiplayer screens (server list, connect, coop)|-|L:client/OptionScreens/ConnectToServer.lua L:client/OptionScreens/ServerConnectPopup.lua L:client/OptionScreens/BootstrapConnectPopup.lua L:client/OptionScreens/CoopCharacterCreation.lua L:client/OptionScreens/CoopCharacterCreationMain.lua L:client/OptionScreens/CoopCharacterCreationProfession.lua L:client/OptionScreens/CoopMapSpawnSelect.lua L:client/OptionScreens/CoopOptionsScreen.lua L:client/OptionScreens/CoopUserName.lua L:client/OptionScreens/MultiplayerUI.lua L:client/OptionScreens/ServerSettingsScreen.lua L:client/OptionScreens/InviteFriends.lua L:client/OptionScreens/ISScoreboard.lua
 17|fonts and text drawing|fonts|J:zombie/ui/TextManager.java J:zombie/core/fonts
 18|translations|translator|J:zombie/core/Translator.java

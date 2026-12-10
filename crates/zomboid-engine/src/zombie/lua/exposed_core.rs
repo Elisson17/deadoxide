@@ -319,6 +319,62 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_int(cf, binding.key_value)
             })
         },
+        // Core.isKey(String | KeybindId, Integer key): see KeyMaps::is_key. GameKeyboard.isKeyDownRaw reads `down`
+        // (false before the first GameKeyboard.update); a binding to a mouse button reads Mouse.isButtonDownUICheck.
+        // A nil key unboxes to Java's NullPointerException when the binding is valid.
+        "isKey" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            with_this!(cf, CoreObject, c, {
+                let name = key_name_arg(cf, 1)?;
+                let key = match cf.get(2) {
+                    Object::Nil => None,
+                    _ => Some(int_arg(cf, 2)?),
+                };
+                let keyboard = s.state.keyboard.borrow();
+                let raw = |k: i32| {
+                    keyboard
+                        .down
+                        .as_ref()
+                        .and_then(|d| d.get(usize::try_from(k).ok()?).copied())
+                        .unwrap_or(false)
+                };
+                let maps = c.key_maps.borrow();
+                let mut mouse = s.state.mouse.borrow_mut();
+                let key_b = maps.get_key_binding(name.as_deref());
+                let invalid = maps
+                    .invalid_binding_shift_ctrl(&key_b, raw, |b| mouse.is_button_down_ui_check(b))
+                    .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+                if invalid {
+                    return ret_bool(cf, false);
+                }
+                let key = key.ok_or_else(npe)?;
+                ret_bool(cf, key_b.key_value == key || key_b.alt_key == key)
+            })
+        },
+        // Core.isModsPopupDone / setModsPopupDone: the field `modsPopupDone`
+        "isModsPopupDone" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, c, ret_bool(cf, c.mods_popup_done.get()))
+        },
+        "setModsPopupDone" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_this!(cf, CoreObject, c, {
+                c.mods_popup_done.set(bool_arg(cf, 1)?);
+                Ok(0)
+            })
+        },
+        // Core.getOptionModsEnabled / setOptionModsEnabled: the static `optionModsEnabled`
+        "getOptionModsEnabled" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, c, ret_bool(cf, c.option_mods_enabled.get()))
+        },
+        "setOptionModsEnabled" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_this!(cf, CoreObject, c, {
+                c.option_mods_enabled.set(bool_arg(cf, 1)?);
+                Ok(0)
+            })
+        },
         // Core.getAltKey(String | KeybindId): `getKeyBinding(keyName).altKey()`
         "getAltKey" => |_, _, cf, n| {
             want_args(n, true, 1)?;

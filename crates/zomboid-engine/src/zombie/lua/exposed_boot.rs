@@ -328,6 +328,34 @@ pub fn global(name: &str) -> Option<Imp> {
             let p = s.state.iso_player_instance.borrow().clone();
             ret(cf, p.unwrap_or(Object::Nil))
         },
+        // LuaManager.GlobalObject.getCell: `IsoWorld.instance.getCell()`, the currentCell. Nothing on this branch makes
+        // an IsoCell (the world load is the host's), so it is null, as in the original's menu before a game loads.
+        "getCell" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, Object::Nil)
+        },
+        // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA, the cursor in UI pixels. With a live
+        // viewport (upstream's desktop ui_runtime) its pointer answers instead.
+        "getMouseX" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getMouseX") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            let x = s.state.mouse.borrow().x;
+            ret_int(cf, x)
+        },
+        "getMouseY" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getMouseY") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            let y = s.state.mouse.borrow().y;
+            ret_int(cf, y)
+        },
         // LuaManager.GlobalObject.getNumActivePlayers: `IsoPlayer.numPlayers`, 1 from its initialiser; the single
         // player paths the session runs (IsoWorld.init) only set it to 1 again
         "getNumActivePlayers" => |_, _, cf, n| {

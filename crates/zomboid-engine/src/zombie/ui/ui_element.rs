@@ -375,3 +375,19 @@ pub fn is_really_visible(this: &Rc<dyn Userdata>, ui: &[Rc<dyn Userdata>]) -> bo
         None => ui.iter().any(|u| same(u, this)),
     }
 }
+
+/// zombie.ui.UIElement.isModalVisible: really visible and capturing the mouse, or a child that is. An element that
+/// is not a UIElement (AtomUI: always false) answers false.
+pub fn is_modal_visible(this: &Rc<dyn Userdata>, ui: &[Rc<dyn Userdata>]) -> bool {
+    if !is_really_visible(this, ui) {
+        return false;
+    }
+    let Some(me) = ui_element(this) else {
+        return false;
+    };
+    let (capture, controls) = {
+        let e = me.0.borrow();
+        (e.capture, e.controls.clone())
+    };
+    capture || controls.iter().any(|c| is_modal_visible(c, ui))
+}

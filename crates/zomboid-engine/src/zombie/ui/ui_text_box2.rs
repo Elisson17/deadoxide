@@ -362,6 +362,41 @@ impl UITextBox2 {
         self.to_selection_index = self.text_entry_cursor_pos;
     }
 
+    /// The start of zombie.ui.UITextBox2.render: the shown text, '*'s for a masked box whose length differs, else
+    /// the internal text.
+    pub fn show_text(&mut self) {
+        if self.mask {
+            let n = len16(&self.internal_text);
+            if n != len16(&self.text) {
+                self.text = "*".repeat(n as usize);
+            }
+        } else {
+            self.text = self.internal_text.clone();
+        }
+    }
+
+    /// zombie.ui.UITextBox2.render: the cursor and the selection end kept within the shown text.
+    pub fn clamp_cursor_to_text(&mut self) {
+        let n = len16(&self.text);
+        if self.text_entry_cursor_pos > n {
+            self.text_entry_cursor_pos = n;
+        }
+        if self.to_selection_index > n {
+            self.to_selection_index = n;
+        }
+    }
+
+    /// zombie.ui.UITextBox2.toDisplayLine: the first line whose span holds the offset, else 0.
+    pub fn to_display_line(&self, text_offset: i32) -> i32 {
+        for (i, line) in self.lines.iter().enumerate() {
+            let start = self.text_offset_of_line_start[i];
+            if text_offset >= start && text_offset <= start + len16(line) {
+                return i as i32;
+            }
+        }
+        0
+    }
+
     /// zombie.ui.UITextBox2.selectAll
     pub fn select_all(&mut self) {
         self.text_entry_cursor_pos = len16(&self.internal_text);
