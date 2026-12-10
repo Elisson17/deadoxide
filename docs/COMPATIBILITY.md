@@ -2454,3 +2454,41 @@ Blocked, left for later:
 - In-game panels and multiplayer screens are not part of this branch: they come in a later one.
 Measure map (`tools/measure_ui.sh`): items 10 (options) and 11 (key bindings) and 31 (mods) are checked by
 `menuscreens`, item 30 (load game) by `menuload`; 13 (new game) and 14 (character creation) are partial and unmapped.
+
+## World rendering: the wall cutaway mask choice (2026-12-10, Windows 11)
+
+Ported literally (`zombie/iso/iso_grid_square_cutaway.rs`, a module of IsoGridSquare methods): the choice that
+`IsoGridSquare.DoCutawayShader` and `DoCutawayShaderSprite` make before they draw, as pure functions that return what the
+original would have handed to `SpriteRenderer.setCutawayTexture` (`do_cutaway_shader` -> `CutawayPass`: texture of
+wallcutaways.png / windowframe_cutaways.png / _2 / _3, source rectangle, depth preset, `WallShaderTexRender`, the outline flag, the
+`DoCutawayShaderAttached` arguments), plus `hasCutawayCapableWallNorth/West` and `calculateCutawayOutlineAlpha`. The five
+per-square cutaway flags (self, N, S, W, E) are plain inputs. Kept as in the original: the one `tex2` shared by the N and W
+pass of an NW call (a W pass without a window frame of its own keeps the N pass's frame texture), the SE pass's attached call
+with 66x226, the dead branches of `DoCutawayShaderSprite`, and its unguarded `Integer.parseInt` (a `location_community_medical*` or
+`walls_exterior_roofs*` name that does not end in an int returns `Err(NumberFormatException ...)`, as does `Core.tileScale == 0`
+(ArithmeticException)).
+
+- Measured: `sh tools/oracle.sh cutawaymask` -> `OK   cutawaymask: 195580 lines identical`. The probe (`CutawayMaskProbe.java`) runs the ORIGINAL `DoCutawayShader`,
+  `DoCutawayShaderSprite`, the private `hasCutawayCapableWallNorth/West` and `calculateCutawayOutlineAlpha` from the jar, with the
+  real tile definitions loaded (IsoWorld.init's sequence) and real `IsoGridSquare` objects whose neighbours are set with
+  `setAdjacentSquare`. Only the bytes of those two methods are rewritten (java.lang.classfile): the GL layer
+  (`SpriteRenderer.setCutawayTexture/2`, `setExtraWallShaderParams`, `TileDepthMapManager.getTextureForPreset`,
+  `renderWallTileOnly`, `DoCutawayShaderAttached`, `IndieGL.bindShader`) logs its arguments, `Texture.getSharedTexture` answers stub
+  textures (a good id, id -1, or null), and `PerformanceSettings.fboRenderChunk`, `FBORenderCell.lowestCutawayObjectN/W`,
+  `renderWindowFrameOutline` and `Core.tileScale` are inputs. The Rust printer (`pz-dump-cutawaymask.rs`) prints the same lines.
+  Covered: every value of the five flags {0..3}^5 x all 32 neighbour-capability combinations for the NW and SE calls of the
+  shader and for the NW (plain and WallSE sprite) and SE calls of the sprite version; every real (GarageDoor, CutawayHint,
+  WindowShape) combination of the vanilla tile definitions with every door/window boolean per direction, fboRenderChunk off, on
+  with the lowest-object gate true and false, with and without `renderWindowFrameOutline`; synthetic hints and shapes (0, 20, 21,
+  22, -1, "abc", " 7 ", "", ...) added to the alias map; all 16 combinations of loaded textures for N, W, NW, SE, S; the real sprites
+  named in the offset table and synthetic names (NumberFormatException cases) for the sprite version; texture sizes, offsets and
+  both `Core.tileScale`; the capability tests over every pair of real sprite kinds (and IsoDoor/IsoThumpable garage door
+  variants) and null; `calculateCutawayOutlineAlpha` for a window on the asked edge, on the other edge and none.
+- Not covered by `cutawaymask` (ported from the Java text only): the upstream gates `is_cutaway_nw/n/w` and `circle_stencil_*`
+  (`DoWallLighting*`, `calculateWallAlphaAndCircleStencilEdge/Corner`).
+- Not ported: the GL drawing itself, the vertex lighting colours (`getVertLight`, `WallShaper.col`), the blacked-out building fade
+  (`FBORenderCell.isBlackedOutBuildingSquare`), `DoCutawayShaderAttached`'s body, the debug-option gates, the `IsoWindow`
+  render-info lookup behind `calculateCutawayOutlineAlpha` (the caller passes the window's `targetAlpha`), and the choice of the
+  five flags (`FBORenderCell`, another slice).
+
+Also fixed on the way: `IsoGridSquare::get_garage_door` ignored an `IsoThumpable` garage door (`IsoDoor.getGarageDoorIndex` takes either class); the E section of the case found it.
