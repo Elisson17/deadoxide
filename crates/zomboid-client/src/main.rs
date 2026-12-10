@@ -697,8 +697,9 @@ impl Gfx {
         if z <= max_z {
             player.sync_equipment_visuals(scene,renderer,&self.device,&self.queue,self.format)?;
             let skin=player.skinning();
+            let render_skin=player.render_skinning();
             let pose=sample.map(|s|&s.pose).or_else(||player.controller.pose()).ok_or("missing animated pose")?;
-            let palette=if sample.is_some(){pose.skin_transforms(skin,skin)?}else{player.palette()?};
+            let palette=if sample.is_some(){pose.skin_transforms(skin,render_skin)?}else{player.palette()?};
             renderer.render_equipped(&self.device, &self.queue, &mut enc, target, &palette,
                 CharacterView { position: [p.x,p.y,p.z], rendered_angle: sample.map_or_else(||player.angle(),|s|s.angle),
                     camera_center: cam.center, zoom: cam.zoom, viewport: size, ambient: cam.ambient,
@@ -2537,6 +2538,15 @@ fn main() -> anyhow::Result<()> {
 /// `menu_world`: what the menu session's load made of the world (`--menu`), which the scene and the World Streamer
 /// take instead of making it again.
 fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<scene::MenuWorld>) -> anyhow::Result<()> {
+    run_main_with_character(a, sink, menu_world, None)
+}
+
+fn run_main_with_character(
+    a: Vec<String>,
+    sink: Option<&mut Option<App>>,
+    menu_world: Option<scene::MenuWorld>,
+    selected_character: Option<zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
+) -> anyhow::Result<()> {
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
     if a.iter().any(|s| s == "--menu") {
         let arg = |k: &str| {
@@ -2580,11 +2590,13 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
                 "--player".into(),
                 start.x.to_string(),
                 start.y.to_string(),
+                "--player-z".into(),
+                start.z.to_string(),
             ];
             let mut args = args;
             args.extend(forward.iter().cloned());
             let mut slot = None;
-            run_main(args, Some(&mut slot), menu_world)?;
+            run_main_with_character(args, Some(&mut slot), menu_world, start.character.clone())?;
             let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
             app.adopt_window = Some(window);
             app.session_ui = Some(ui);
@@ -2632,11 +2644,16 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
         return player_door_trace::run_windows(&root);
     }
     // --save <save folder or players.db>: read a consistent committed player row, including WAL.
-    let saved = a
-        .iter()
-        .position(|s| s == "--save")
-        .map(|j| load_saved_player(&a[j + 1]))
-        .transpose()?;
+    // New-game menu handoff has a save directory for map writes, but its local
+    // player is the live descriptor selected in Lua, not a `players.db` row.
+    let saved = if selected_character.is_some() {
+        None
+    } else {
+        a.iter()
+            .position(|s| s == "--save")
+            .map(|j| load_saved_player(&a[j + 1]))
+            .transpose()?
+    };
     let mut saved_time = None;
     let mut saved_day = None;
     if let Some(j) = a.iter().position(|s| s == "--save") {
@@ -2678,13 +2695,23 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
             }
         }
     }
+    let explicit_player = a
+        .iter()
+        .position(|s| s == "--player")
+        .and_then(|j| a.get(j + 1).zip(a.get(j + 2)))
+        .and_then(|(x, y)| Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?)));
+    let cell_position = if selected_character.is_some() {
+        explicit_player
+    } else {
+        saved.as_ref().map(|p| (p.x, p.y))
+    };
     let cell = a
         .get(2)
         .filter(|s| !s.starts_with("--"))
         .cloned()
-        .unwrap_or_else(|| match &saved {
+        .unwrap_or_else(|| match cell_position {
             Some(p) => {
-                let (cx, cy) = zomboid_content::save::cell_of(p.x, p.y);
+                let (cx, cy) = zomboid_content::save::cell_of(p.0, p.1);
                 format!("{cx}_{cy}")
             }
             None => "41_39".into(),
@@ -4189,8 +4216,19 @@ fn run_main(a: Vec<String>, sink: Option<&mut Option<App>>, menu_world: Option<s
         if saved.as_ref().is_some_and(|p| p.dead) {
             anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
         }
-        println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
-        let mut player = DesktopPlayer::new(&root,&scene,world.player,world.clock.as_ref()).map_err(anyhow::Error::msg)?;
+        if selected_character.is_some() {
+            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
+        } else {
+            println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
+        }
+        let mut player = DesktopPlayer::new_with_character(
+            &root,
+            &scene,
+            world.player,
+            world.clock.as_ref(),
+            selected_character.as_ref(),
+        )
+        .map_err(anyhow::Error::msg)?;
         player.configure_inventory(save_dir.as_deref(), inventory_demo).map_err(anyhow::Error::msg)?;
         player.inventory_ui.set_readonly_fallback(native_export.is_none());
         if let (Some(saved),Some(dir))=(saved.as_ref(),save_dir.as_deref()) {
