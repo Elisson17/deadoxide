@@ -155,7 +155,6 @@ pub fn cutaway(root: &Path, save: &Path, args: &[String]) -> Result<String, Stri
                 if dx != 0 || dy != 0 {
                     let e = env!(FrameState::default(), [None; 4], 0);
                     if let Some(a) = e.chunk_at(0, wx + dx, wy + dy) {
-                        drop(e);
                         st.chunks[a].adjacent_chunk_loaded_counter += 1;
                     }
                 }
@@ -220,6 +219,7 @@ pub fn cutaway(root: &Path, save: &Path, args: &[String]) -> Result<String, Stri
     for pos in &walk {
         let (pcx, pcy) = (fastfloor(pos.x / 8.0), fastfloor(pos.y / 8.0));
         let mut on_screen: Vec<usize> = Vec::new();
+        #[allow(clippy::needless_range_loop)] // `i` is also the chunk handle the cutaway state keeps
         for i in 0..placed_count {
             let (wx, wy, zmin, zmax) = {
                 let c = &st.chunks[i];

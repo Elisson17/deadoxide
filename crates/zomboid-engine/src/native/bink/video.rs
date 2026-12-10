@@ -472,9 +472,9 @@ fn read_motion(bd: &mut Bundle<i8>, t: &BinkTables, b: &mut Bits) -> Result<(), 
         let v = signed(v, b);
         bd.buf[..n].fill(v);
     } else {
-        for i in 0..n {
+        for slot in &mut bd.buf[..n] {
             let v = h.get(t, b);
-            bd.buf[i] = signed(v, b);
+            *slot = signed(v, b);
         }
     }
     Ok(())

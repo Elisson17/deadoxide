@@ -123,7 +123,7 @@ pub fn playercontext() -> Result<String, String> {
     ];
     for (n, row) in cases.iter().enumerate() {
         let candidates: Vec<_> = row
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|pair| ContextCandidate {
                 action: ContextAction::ToggleDoor,
                 priority: pair[0],

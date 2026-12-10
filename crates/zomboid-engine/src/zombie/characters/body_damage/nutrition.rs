@@ -183,8 +183,8 @@ impl Nutrition {
         if calories_to_lose_weight > 0.0 {
             calories_to_lose_weight = 0.0;
         }
-        let weight: f64;
-        if self.calories > calories_to_gain_weight {
+
+        let weight: f64 = if self.calories > calories_to_gain_weight {
             self.inc_weight = true;
             let mut delta = self.calories / calories_to_gain_weight_max;
             if delta > 1.0 {
@@ -198,17 +198,17 @@ impl Nutrition {
                 real_weight_gain *= 2.0;
                 self.inc_weight_lot = true;
             }
-            weight = self.weight + f64::from(real_weight_gain * delta * secs);
+            self.weight + f64::from(real_weight_gain * delta * secs)
         } else if self.calories < calories_to_lose_weight {
             self.dec_weight = true;
             let mut delta = self.calories.abs() / 2500.0;
             if delta > 1.0 {
                 delta = 1.0;
             }
-            weight = self.weight - f64::from(8.5E-6f32 * delta * secs);
+            self.weight - f64::from(8.5E-6f32 * delta * secs)
         } else {
-            weight = self.weight;
-        }
+            self.weight
+        };
         if self.set_weight(weight) {
             c.low_weight_damage_due = true;
         }

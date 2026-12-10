@@ -901,6 +901,8 @@ impl World<'_> {
             None
         };
         let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Integer, w);
+        // a one-row table, kept in the shape of the (flag, key, default) rows that follow
+        #[allow(clippy::single_element_loop)]
         for (flag, key, default) in [(1, "maxRange", 1.0)] {
             let value = script_float(script, key);
             if value != default {

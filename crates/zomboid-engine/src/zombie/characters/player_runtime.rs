@@ -1436,6 +1436,7 @@ impl LocalPlayer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     pub(crate) fn update_movement_input_with_hooks(
         &mut self,
         input: LocalPlayerInput,

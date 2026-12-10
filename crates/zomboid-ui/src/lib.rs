@@ -331,7 +331,12 @@ mod tests {
         let rgba = font::build_atlas_rgba();
         assert_eq!(rgba.len(), (font::ATLAS_W * font::ATLAS_H * 4) as usize);
         // Space (index 0) is blank; 'A' and '°' have lit pixels.
-        let lit_pixels = rgba.chunks_exact(4).filter(|px| px[3] == 255).count();
+        let lit_pixels = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] == 255)
+            .count();
         assert!(lit_pixels > 500, "expected glyph pixels in atlas");
         let uv_deg = font::glyph_uv('°');
         assert!(uv_deg[2] > uv_deg[0] && uv_deg[3] > uv_deg[1]);
@@ -631,8 +636,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     #[test]
     fn minimap_renders_buildings_vehicles_and_clips_outside_bounds() {
         let snap = sample_snapshot();
-        let mut state = UiState::default();
-        state.show_minimap = true;
+        let mut state = UiState {
+            show_minimap: true,
+            ..Default::default()
+        };
         state.minimap.buildings.push(MinimapBuilding {
             x: 5,
             y: 5,
@@ -660,8 +667,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     #[test]
     fn title_screen_renders_authentic_mainscreen_items() {
         let snap = sample_snapshot();
-        let mut state = UiState::default();
-        state.show_title_screen = true;
+        let state = UiState {
+            show_title_screen: true,
+            ..Default::default()
+        };
         let dl = build_hud((1280, 720), &snap, &state);
         for item in [
             "CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS",
@@ -723,8 +732,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     fn char_tabs_options_tabs_craft_button_and_title_continue_work() {
         let snap = sample_snapshot();
         let vp = (1280, 720);
-        let mut state = UiState::default();
-        state.show_title_screen = true;
+        let mut state = UiState {
+            show_title_screen: true,
+            ..Default::default()
+        };
 
         // Title CONTINUE dismisses title screen
         let (tx, ty) = hud::title_continue_rect().center();
@@ -780,10 +791,11 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     fn worldmap_fullscreen_and_load_game_screen_work() {
         let snap = sample_snapshot();
         let vp = (1280, 720);
-        let mut state = UiState::default();
-
         // Title -> LOAD -> LoadGameScreen -> PLAY
-        state.show_title_screen = true;
+        let mut state = UiState {
+            show_title_screen: true,
+            ..Default::default()
+        };
         let (lx, ly) = hud::title_load_rect().center();
         assert_eq!(
             handle_click_with_action(vp, &snap, &mut state, lx, ly, false).0,
@@ -816,8 +828,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     fn newgame_and_char_creation_flow_works() {
         let snap = sample_snapshot();
         let vp = (1280, 720);
-        let mut state = UiState::default();
-        state.show_title_screen = true;
+        let mut state = UiState {
+            show_title_screen: true,
+            ..Default::default()
+        };
 
         // Title SOLO -> NewGameScreen -> NEXT -> CharacterCreationMain -> PLAY
         let (sx, sy) = hud::title_solo_rect().center();
@@ -853,8 +867,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
     fn sandbox_options_and_occupation_selection_and_toast_work() {
         let snap = sample_snapshot();
         let vp = (1280, 720);
-        let mut state = UiState::default();
-        state.show_newgame_screen = true;
+        let mut state = UiState {
+            show_newgame_screen: true,
+            ..Default::default()
+        };
 
         // Pick CUSTOM SANDBOX (3) -> NEXT opens SandboxOptionsScreen
         let (sx, sy) = hud::newgame_playstyle_rect(vp.0 as f32, vp.1 as f32, 3).center();

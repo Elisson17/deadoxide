@@ -101,8 +101,10 @@ impl GpuProfiler {
                     .ok()
                     .and_then(|view| {
                         let values: Vec<u64> = view
-                            .chunks_exact(8)
-                            .map(|b| u64::from_ne_bytes(b.try_into().unwrap()))
+                            .as_chunks::<8>()
+                            .0
+                            .iter()
+                            .map(|b| u64::from_ne_bytes(*b))
                             .collect();
                         durations(&values, self.period)
                     });

@@ -123,7 +123,7 @@ fn dump_vertex_array(out: &mut String, full: bool, va: &VertexArray) {
 /// The `elements` section: the index triples, and `tail <n>` when the length is not a multiple of three.
 fn dump_elements(out: &mut String, full: bool, el: &[i32]) {
     let mut es: Vec<String> = el
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|c| format!("{} {} {}", c[0], c[1], c[2]))
         .collect();
     if !el.len().is_multiple_of(3) {
@@ -346,7 +346,7 @@ fn property_data(p: &zomboid_engine::native::assimp::scene::MaterialProperty) ->
         s
     };
     let fl = |d: &[u8]| -> Vec<f32> {
-        d.chunks_exact(4)
+        d.as_chunks::<4>().0.iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect()
     };
@@ -418,8 +418,8 @@ fn dump_scene(out: &mut String, full: bool, mats: bool, sc: &Scene) -> Result<()
                 let _ = write!(h, " uv{u}={}", m.num_uv_components[u]);
             }
         }
-        for u in 0..8 {
-            if !m.colors[u].is_empty() {
+        for (u, colors) in m.colors.iter().enumerate() {
+            if !colors.is_empty() {
                 let _ = write!(h, " color{u}");
             }
         }
@@ -472,11 +472,11 @@ fn dump_scene(out: &mut String, full: bool, mats: bool, sc: &Scene) -> Result<()
                 .collect();
             section(out, full, &format!("uv{u}"), &l);
         }
-        for u in 0..8 {
-            if m.colors[u].is_empty() {
+        for (u, colors) in m.colors.iter().enumerate() {
+            if colors.is_empty() {
                 continue;
             }
-            let l: Vec<String> = m.colors[u]
+            let l: Vec<String> = colors
                 .iter()
                 .map(|c| format!("{} {} {} {}", f(c[0]), f(c[1]), f(c[2]), f(c[3])))
                 .collect();

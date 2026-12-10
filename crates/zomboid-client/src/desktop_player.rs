@@ -91,6 +91,9 @@ pub enum WindowMenuAction {
     MetalBars,
     RemoveMetal,
 }
+/// The equipment state the uploaded equipment visuals were built from.
+type EquipmentKey = (Option<usize>, Option<usize>, Vec<usize>, bool);
+
 #[derive(Clone, Debug, Default)]
 struct WindowMaterials {
     required: Vec<usize>,
@@ -137,7 +140,7 @@ pub struct DesktopPlayer {
     equipment_root: PathBuf,
     equipment_loader: RefCell<Option<EquipmentAssetLoader>>,
     equipment_visuals: RefCell<Vec<EquipmentVisual>>,
-    equipment_key: RefCell<Option<(Option<usize>, Option<usize>, Vec<usize>, bool)>>,
+    equipment_key: RefCell<Option<EquipmentKey>>,
     equipment_uploaded: Cell<bool>,
     previous_run: bool,
     auto_drink: bool,
@@ -839,7 +842,7 @@ impl DesktopPlayer {
         scene: &Scene,
         clock: Option<&GameClock>,
         recipe_query: Option<&str>,
-    ) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+    ) -> Result<Option<crate::desktop_inventory::CraftOutcome>, String> {
         if self.window_action_busy() {
             return Err("window action owns inventory materials".into());
         }
@@ -1165,6 +1168,7 @@ impl DesktopPlayer {
 
     /// Keyboard Crouch is sampled as raw key-down state; the player input
     /// component owns the rising-edge toggle, not the window event handler.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn tick_with_crouch(
         &mut self,
         scene: &Scene,
@@ -1180,6 +1184,7 @@ impl DesktopPlayer {
 
     /// The optional target is the original normalized mouse direction at chest
     /// height. None means the effective aim key is not down.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn tick_with_controls(
         &mut self,
         scene: &Scene,
@@ -1204,6 +1209,7 @@ impl DesktopPlayer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn tick_with_contacts(
         &mut self,
         scene: &Scene,
@@ -1381,6 +1387,7 @@ impl DesktopPlayer {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn tick_with_melee(
         &mut self,
         scene: &Scene,
@@ -1399,6 +1406,7 @@ impl DesktopPlayer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn tick_with_combat(
         &mut self,
         scene: &Scene,
@@ -2017,7 +2025,7 @@ impl DesktopPlayer {
         )?;
         drop(scripts);
         if let Some(w) = worker {
-            w.apply_lock_mutation(mutation.clone())?;
+            w.apply_lock_mutation(mutation)?;
         }
         scene.apply_lock_mutation(mutation)?;
         self.controller.player.inventory = inventory;

@@ -100,6 +100,7 @@ pub fn dress_live_actor(
 /// the choice and direction. Preserve the new-object constructor and native
 /// toughness and sub-square draws. The native descriptor is a persistent
 /// outfit ID, not a SurvivorDesc ID.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 pub(crate) fn construct_population_actor(
     world: &mut ZombieWorld,
     st: &SceneState,
@@ -184,6 +185,7 @@ pub(crate) fn construct_population_actor(
     Ok(actor)
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 pub(crate) fn construct_indoor_population_actor(
     world: &mut ZombieWorld,
     st: &SceneState,

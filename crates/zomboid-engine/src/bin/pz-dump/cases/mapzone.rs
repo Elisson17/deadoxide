@@ -71,7 +71,7 @@ pub fn mapzone(
         if let Some(o) = z.polyline_outline_points.as_ref().filter(|_| outlines) {
             let n = o.len() / 2;
             let _ = write!(sb, "O {i} {n}");
-            for p in o.chunks_exact(2) {
+            for p in o.as_chunks::<2>().0 {
                 let _ = write!(sb, " {},{}", p[0].to_bits() as i32, p[1].to_bits() as i32);
             }
             sb.push('\n');

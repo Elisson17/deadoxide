@@ -271,6 +271,8 @@ impl ErosionCategory for NatureTrees {
 
     /// zombie.erosion.categories.NatureTrees.init
     fn init(&mut self, sm: &mut IsoSpriteManager, ice_queen: &mut ErosionIceQueen) {
+        #[allow(clippy::needless_range_loop)]
+        // the Java `for (int i = 0; i < 100; i++)`: i is also the input
         for i in 0..100 {
             self.spawn_chance[i] = if i >= 50 {
                 clerp((i as i32 - 50) as f32 / 50.0, 0.0, 90.0) as i32

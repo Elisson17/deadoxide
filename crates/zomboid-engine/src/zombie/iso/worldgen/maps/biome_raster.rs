@@ -58,17 +58,17 @@ impl BiomeRaster {
         let buffer = &raw[..frame.buffer_size()];
         match frame.color_type {
             png::ColorType::Rgba => {
-                for pixel in buffer.chunks_exact(4) {
+                for pixel in buffer.as_chunks::<4>().0 {
                     pixels.extend_from_slice(&pixel[..2]);
                 }
             }
             png::ColorType::Rgb => {
-                for pixel in buffer.chunks_exact(3) {
+                for pixel in buffer.as_chunks::<3>().0 {
                     pixels.extend_from_slice(&pixel[..2]);
                 }
             }
             png::ColorType::GrayscaleAlpha => {
-                for pixel in buffer.chunks_exact(2) {
+                for pixel in buffer.as_chunks::<2>().0 {
                     pixels.extend_from_slice(&[pixel[0], pixel[0]]);
                 }
             }
@@ -108,7 +108,7 @@ impl BiomeRaster {
                 .checked_mul(2)
                 .ok_or("biome raster dimensions overflow")?,
         );
-        for pixel in rgba.chunks_exact(4).take(count) {
+        for pixel in rgba.as_chunks::<4>().0.iter().take(count) {
             pixels.extend_from_slice(&pixel[..2]);
         }
         Ok(Self {

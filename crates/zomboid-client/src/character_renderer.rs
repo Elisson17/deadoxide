@@ -955,6 +955,7 @@ impl CharacterRenderer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn new_mesh(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -979,7 +980,7 @@ impl CharacterRenderer {
         }
         let data = vertex_data(source)?;
         if elements.is_empty()
-            || elements.len() % 3 != 0
+            || !elements.len().is_multiple_of(3)
             || elements.len() > u32::MAX as usize
             || elements.iter().any(|&i| i < 0 || i as usize >= data.len())
         {
@@ -990,7 +991,9 @@ impl CharacterRenderer {
         let palette_upload = PaletteUpload::new(
             &data,
             rigid,
-            u64::from(device.limits().max_storage_buffer_binding_size)
+            device
+                .limits()
+                .max_storage_buffer_binding_size
                 .min(device.limits().max_buffer_size),
         )?;
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1104,6 +1107,7 @@ impl CharacterRenderer {
     /// Rigid meshes use the model transform, not a skin-offset palette.
     /// Record only one character per instance per submission: the dynamic
     /// palette and uniform buffers are shared by all draws of that instance.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn render_equipped(
         &mut self,
         device: &wgpu::Device,
@@ -1128,6 +1132,7 @@ impl CharacterRenderer {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn render_inner(
         &mut self,
         device: &wgpu::Device,

@@ -190,7 +190,7 @@ fn write_object(
             if a.is_some_and(|a| a.flip) {
                 f |= 4;
             }
-            if a.map_or(true, |a| a.copy_target_alpha) {
+            if a.is_none_or(|a| a.copy_target_alpha) {
                 f |= 8;
             }
             if a.is_some_and(|a| a.multiply_object_alpha) {
@@ -815,7 +815,7 @@ fn write_square(
         }
         for (index, obj) in sq.objects.iter().enumerate() {
             let in_world = s.world_objects.contains(&index);
-            w.put((u8::from(obj.special) * 2 | u8::from(in_world) * 4) as i8);
+            w.put(((u8::from(obj.special) * 2) | (u8::from(in_world) * 4)) as i8);
             write_object(w, obj, sprites, dictionary, sq.room_id)?;
         }
     }
@@ -1009,7 +1009,7 @@ impl IsoChunk {
         let written = (|| -> Result<(), String> {
             let mut file =
                 fs::File::create_new(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
-            file.write_all(&data)
+            file.write_all(data)
                 .map_err(|e| format!("{}: {e}", temp.display()))?;
             file.sync_all()
                 .map_err(|e| format!("{}: {e}", temp.display()))?;

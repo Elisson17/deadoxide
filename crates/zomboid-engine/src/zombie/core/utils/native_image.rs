@@ -58,12 +58,12 @@ impl NativeImage {
         match frame.color_type {
             png::ColorType::Rgba => pixels.extend_from_slice(buffer),
             png::ColorType::Rgb => {
-                for p in buffer.chunks_exact(3) {
+                for p in buffer.as_chunks::<3>().0 {
                     pixels.extend_from_slice(&[p[0], p[1], p[2], 255]);
                 }
             }
             png::ColorType::GrayscaleAlpha => {
-                for p in buffer.chunks_exact(2) {
+                for p in buffer.as_chunks::<2>().0 {
                     pixels.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
                 }
             }

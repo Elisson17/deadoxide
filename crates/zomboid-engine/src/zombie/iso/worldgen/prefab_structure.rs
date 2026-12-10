@@ -85,9 +85,7 @@ impl PrefabStructure {
 
     /// The `schematic` field the probe reads through reflection, in the java.util.HashMap iteration order.
     pub fn schematic_iter(&self) -> impl Iterator<Item = (&str, &Vec<Vec<i32>>)> {
-        self.schematic
-            .iter()
-            .map(|(category, rows)| (category, rows))
+        self.schematic.iter()
     }
 
     /// PrefabStructure.getZombies.

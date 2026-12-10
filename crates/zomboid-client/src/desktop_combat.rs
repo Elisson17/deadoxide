@@ -781,9 +781,9 @@ impl DesktopPlayer {
                         .get_grid_square(sx, sy + 1, z)
                         .is_some_and(|s| s.has(F::WallN) || s.has(F::WallNW));
                     let wall_type = i32::from(north)
-                        | 2 * i32::from(south)
-                        | 4 * i32::from(west)
-                        | 8 * i32::from(east);
+                        | (2 * i32::from(south))
+                        | (4 * i32::from(west))
+                        | (8 * i32::from(east));
                     if wall_type!=0&&!zomboid_engine::zombie::pathfind::line_clear_collide_main::is_not_clear_old(st,&st.world.alias,record.x,record.y,sx as f32+0.5,sy as f32+0.5,z,2)?{
                     sit=Some(([sx,sy,z],wall_type));
                     break 'candidate;
@@ -1761,6 +1761,7 @@ impl DesktopPlayer {
         Ok(())
     }
     /// Direct body-collider firearm hit with the original non-ragdoll reaction branch.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub(super) fn resolve_native_firearm_hit(
         &mut self,
         scene: &Scene,

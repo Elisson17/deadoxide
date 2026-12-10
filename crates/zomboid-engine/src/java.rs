@@ -320,7 +320,7 @@ impl<V> JavaIntHashMap<V> {
 
     /// java.util.HashMap.containsKey
     pub fn contains_key(&self, key: i32) -> bool {
-        self.keys.iter().any(|k| *k == key)
+        self.keys.contains(&key)
     }
 
     /// java.util.HashMap.getOrDefault

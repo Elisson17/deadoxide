@@ -14,6 +14,8 @@ type GroupKey = (i32, i32, i32); // wx,wy,even level
                                  // Items: (0,wx,wy,z,0); translucent: (1,z,phase,wx,wy).
 type DynamicKey = (u8, i32, i32, i32, i32);
 type RasterKey = (GroupKey, i32, i32, u32);
+/// One entry of the raster plan, as the scratch check reads it.
+type PlanEntry = (GroupKey, u32, Option<RasterKey>, [f32; 4], (u32, u32), bool);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -585,6 +587,7 @@ fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &ATTRS,
     }
 }
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -913,6 +916,7 @@ impl FboCache {
             false,
         );
     }
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn sync_selected(
         &mut self,
         device: &wgpu::Device,
@@ -1131,6 +1135,7 @@ impl FboCache {
         });
         (uniform, chunk)
     }
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub(super) fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -1239,9 +1244,7 @@ impl FboCache {
                 && size.0 <= device.limits().max_texture_dimension_2d
                 && size.1 <= device.limits().max_texture_dimension_2d
         };
-        let needs_scratch = |p: &(GroupKey, u32, Option<RasterKey>, [f32; 4], (u32, u32), bool)| {
-            p.2.is_none() && p.5 && scratch_ok(p.4)
-        };
+        let needs_scratch = |p: &PlanEntry| p.2.is_none() && p.5 && scratch_ok(p.4);
         let mut i = 0;
         while i < plan.len() {
             if needs_scratch(&plan[i]) {

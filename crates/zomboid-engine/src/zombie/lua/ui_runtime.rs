@@ -190,10 +190,10 @@ fn screen_rect(u: &Rc<dyn Userdata>, mut rect: [f64; 4], scroll: bool) -> Result
     Ok(rect.map(|v| (v as i32) as f32))
 }
 
-fn texture_info(
-    s: &Rc<JavaStatics>,
-    obj: &Object,
-) -> Result<Option<(TextureSource, [f64; 2], [f64; 2], [f64; 2])>, Fail> {
+/// A texture's source with three [x, y] pairs, as `texture_info` reads them.
+type TextureInfo = (TextureSource, [f64; 2], [f64; 2], [f64; 2]);
+
+fn texture_info(s: &Rc<JavaStatics>, obj: &Object) -> Result<Option<TextureInfo>, Fail> {
     if obj.is_nil() {
         return Ok(None);
     }
@@ -840,10 +840,7 @@ fn render_node(
     };
     {
         let e = e.0.borrow();
-        if !e.enabled
-            || !e.visible
-            || (e.render_this_player_only >= 0 && e.render_this_player_only != 0)
-        {
+        if !e.enabled || !e.visible || e.render_this_player_only > 0 {
             return Ok(());
         }
     }

@@ -274,9 +274,11 @@ fn original_color_mips(base: SourcePage) -> Vec<SourcePage> {
             {
                 let (top, bottom) = rows.split_at(stride);
                 for ((a, b), out) in top
-                    .chunks_exact(8)
-                    .zip(bottom.chunks_exact(8))
-                    .zip(dst.chunks_exact_mut(4))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .zip(bottom.as_chunks::<8>().0.iter())
+                    .zip(dst.as_chunks_mut::<4>().0.iter_mut())
                 {
                     let samples = [&a[..4], &a[4..], &b[..4], &b[4..]];
                     if discard {
@@ -291,6 +293,8 @@ fn original_color_mips(base: SourcePage) -> Vec<SourcePage> {
                                 sum[c] += u32::from(s[c]);
                             }
                         }
+                        #[allow(clippy::manual_checked_ops)]
+                        // count is checked once for all four channels
                         if count > 0 {
                             for c in 0..4 {
                                 out[c] = (sum[c] / count) as u8;
@@ -325,6 +329,8 @@ fn original_color_mips(base: SourcePage) -> Vec<SourcePage> {
                             }
                         }
                     }
+                    #[allow(clippy::manual_checked_ops)]
+                    // count is checked once for all four channels
                     if count > 0 {
                         let at = (y as usize * width as usize + x as usize) * 4;
                         for c in 0..4 {
@@ -341,7 +347,7 @@ fn original_color_mips(base: SourcePage) -> Vec<SourcePage> {
         });
     }
     for p in &mut levels {
-        for px in p.rgba.chunks_exact_mut(4) {
+        for px in p.rgba.as_chunks_mut::<4>().0.iter_mut() {
             let a = u16::from(px[3]);
             if a == 255 {
                 continue;
@@ -992,6 +998,8 @@ mod tests {
                                 }
                             }
                         }
+                        #[allow(clippy::manual_checked_ops)]
+                        // count is checked once for all four channels
                         if count > 0 {
                             for c in 0..4 {
                                 rgba[((y * w + x) * 4) as usize + c] = (sum[c] / count) as u8;
@@ -1006,7 +1014,7 @@ mod tests {
                 });
             }
             for p in &mut expected {
-                for px in p.rgba.chunks_exact_mut(4) {
+                for px in p.rgba.as_chunks_mut::<4>().0.iter_mut() {
                     let alpha = u16::from(px[3]);
                     for c in &mut px[..3] {
                         *c = (u16::from(*c) * alpha / 255) as u8;
@@ -1300,11 +1308,13 @@ mod tests {
         );
         let b = request(pages.catalog(), "second", Vec::new());
         let c = request(pages.catalog(), "third", Vec::new());
-        pages.wait(&device, &queue, &[a.clone()]).unwrap();
+        pages
+            .wait(&device, &queue, std::slice::from_ref(&a))
+            .unwrap();
         assert!(pages.handle(&a.page).is_none());
         let first = pages.staged_handle(&a.page).unwrap();
         assert!(pages.is_pinned(&first));
-        pages.commit(&[a.clone()]).unwrap();
+        pages.commit(std::slice::from_ref(&a)).unwrap();
         let v = pages.views(&first).unwrap();
         let pixels = read_texture(&device, &queue, &v._color_texture, 4);
         assert_eq!(
@@ -1352,15 +1362,21 @@ mod tests {
         assert_eq!(pages.staged_handle(&a.page), Some(first.clone()));
         pages.commit(&[named_variant]).unwrap();
         assert_eq!(pages.stats().color_uploads, 1);
-        pages.wait(&device, &queue, &[b.clone()]).unwrap();
+        pages
+            .wait(&device, &queue, std::slice::from_ref(&b))
+            .unwrap();
         assert!(pages.is_pinned(&first));
-        pages.commit(&[b.clone()]).unwrap();
+        pages.commit(std::slice::from_ref(&b)).unwrap();
         assert!(!pages.is_pinned(&first));
-        pages.wait(&device, &queue, &[c.clone()]).unwrap();
+        pages
+            .wait(&device, &queue, std::slice::from_ref(&c))
+            .unwrap();
         assert!(pages.views(&first).is_none());
         assert!(pages.handle(&b.page).is_some());
         pages.commit(&[c]).unwrap();
-        pages.wait(&device, &queue, &[a.clone()]).unwrap();
+        pages
+            .wait(&device, &queue, std::slice::from_ref(&a))
+            .unwrap();
         let reloaded = pages.staged_handle(&a.page).unwrap();
         assert_ne!(reloaded, first);
         assert_eq!(reloaded.id, first.id);
@@ -1423,7 +1439,9 @@ mod tests {
         pages.commit(&[r.clone()]).unwrap();
         assert_eq!(pages.stats().color_uploads, 1);
         let third = request(pages.catalog(), "third", Vec::new());
-        pages.wait(&device, &queue, &[third.clone()]).unwrap();
+        pages
+            .wait(&device, &queue, std::slice::from_ref(&third))
+            .unwrap();
         assert!(pages.views(&old).is_none());
         // Evicting a superseded depth generation must not destroy the
         // color texture still referenced by the active generation.

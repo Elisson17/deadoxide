@@ -194,8 +194,10 @@ pub struct ChatBase {
 impl ChatBase {
     /// zombie.chat.ChatBase.new
     pub fn new(id: i32, kind: DefaultChatKind, mode: ChatMode) -> Self {
-        let mut settings = ChatSettings::default();
-        settings.range = kind.default_range();
+        let settings = ChatSettings {
+            range: kind.default_range(),
+            ..Default::default()
+        };
         Self {
             id,
             kind,

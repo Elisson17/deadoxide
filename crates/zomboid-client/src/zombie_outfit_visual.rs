@@ -161,7 +161,7 @@ fn colorize(image: &mut Rgba, tint: [i32; 3], hue: f32) {
     if tint == [255; 3] && hue.abs() <= 0.0001 {
         return;
     }
-    for pixel in image.pixels.chunks_exact_mut(4) {
+    for pixel in image.pixels.as_chunks_mut::<4>().0.iter_mut() {
         let rgb = std::array::from_fn(|n| f32::from(pixel[n]) / 255.0);
         let rgb = if tint != [255; 3] {
             std::array::from_fn(|n| rgb[n] * tint[n] as f32 / 255.0)
@@ -182,8 +182,10 @@ fn blend(dst: &mut Rgba, src: &Rgba, mask: Option<&Rgba>) {
     if src.size == size && mask.is_none_or(|m| m.size == size) {
         for (i, (d, p)) in dst
             .pixels
-            .chunks_exact_mut(4)
-            .zip(src.pixels.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.pixels.as_chunks::<4>().0.iter())
             .enumerate()
         {
             let a = (f32::from(p[3]) / 255.0)
@@ -402,7 +404,7 @@ fn blend_decal(dst: &mut Rgba, src: &Rgba, rect: [u32; 4]) {
     }
 }
 
-fn selected<'a>(textures: &'a [String], index: i32) -> Result<&'a str, String> {
+fn selected(textures: &[String], index: i32) -> Result<&str, String> {
     if textures.len() == 1 && index <= 0 {
         return Ok(&textures[0]);
     }
@@ -1180,13 +1182,17 @@ mod tests {
             // visible surface. T-shirt/shoes remain actual opaque UV layers.
             assert!(rendered
                 .rgba
-                .chunks_exact(4)
-                .zip(naked.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(naked.as_chunks::<4>().0.iter())
                 .any(|(a, b)| a[3] == 0 && b[3] == 255));
             assert!(rendered
                 .rgba
-                .chunks_exact(4)
-                .zip(naked.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(naked.as_chunks::<4>().0.iter())
                 .any(|(a, b)| a[3] == 255 && b[3] == 255 && a[..3] != b[..3]));
             // Actual authored TShirtRJ print changes the clothing texture
             // without altering the selected trousers mesh.
@@ -1226,8 +1232,10 @@ mod tests {
         });
         let damaged = loader.load_with_human(false, &human, &[], skinning)?;
         let difference = |a: &[u8], b: &[u8]| {
-            a.chunks_exact(4)
-                .zip(b.chunks_exact(4))
+            a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0.iter())
                 .filter(|(p, q)| p != q)
                 .count()
         };
@@ -1245,7 +1253,8 @@ mod tests {
             ..Default::default()
         };
         human.body_visuals.clear();
-        let covered = loader.load_with_human(false, &human, &[tshirt.clone()], skinning)?;
+        let covered =
+            loader.load_with_human(false, &human, std::slice::from_ref(&tshirt), skinning)?;
         human.body_visuals.push(ItemVisual {
             full_type: "Base.ZedDmg_CHEST_Slash".into(),
             clothing_item_name: "ZedDmg_CHEST_Slash".into(),

@@ -48,6 +48,7 @@ pub fn gamestates(cases: &Path) -> Result<String, String> {
             }
         }
 
+        #[allow(clippy::wrong_self_convention)] // named after the states' Java fromLua0/fromLua1 hooks
         fn from_lua(&mut self, func: &str) {
             let arg = match func {
                 "<null>" => None,

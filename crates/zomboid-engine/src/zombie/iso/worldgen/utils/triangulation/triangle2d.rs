@@ -153,13 +153,7 @@ impl Triangle2D {
     fn compute_closest_point(edge: &Edge2D, point: &Vector2D) -> Vector2D {
         let ab = edge.b.sub(&edge.a);
         let t = point.sub(&edge.a).dot(&ab) / ab.dot(&ab);
-        let t = if t < 0.0 {
-            0.0
-        } else if t > 1.0 {
-            1.0
-        } else {
-            t
-        };
+        let t = t.clamp(0.0, 1.0);
         edge.a.add(&ab.mult(t))
     }
 

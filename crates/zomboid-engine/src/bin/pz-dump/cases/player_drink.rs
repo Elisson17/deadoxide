@@ -154,6 +154,7 @@ impl Fixture {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn scenario(out: &mut String, scripts: &Scripts<'_>, equipped_multiplier: f64,
             name: &str, mode: i32, amount: f32, operations: &[f32], drink: bool) -> Result<(), String> {
     let mut fixture = Fixture::new(mode);
@@ -205,6 +206,7 @@ fn factory(out: &mut String, scripts: &Scripts<'_>, multiplier: f64) -> Result<(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn auto(out: &mut String, scripts: &Scripts<'_>, multiplier: f64, label: &str, carbonated: bool, a: f32, b: f32, thirst: f32) -> Result<(), String> {
     let mut inventory = PlayerInventory::new(0);
     let root = inventory.root;

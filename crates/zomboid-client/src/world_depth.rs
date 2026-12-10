@@ -345,6 +345,10 @@ fn whole_depth(slot: u32, generation: u32) -> ParentDepth {
         origin: [x, y],
     }
 }
+
+/// `parent_slot_plan`'s result: the slot of each name, then a count and a list of names, as it builds them.
+type SlotPlan = (HashMap<String, (u32, u32)>, u32, Vec<String>);
+
 /// Stable slots are retained for active names. Recycled slots carry a new
 /// identity so a changed parent cannot accidentally hit an old raster.
 fn parent_slot_plan(
@@ -352,7 +356,7 @@ fn parent_slot_plan(
     names: &[String],
     generation: u32,
     cap: u32,
-) -> Result<(HashMap<String, (u32, u32)>, u32, Vec<String>), String> {
+) -> Result<SlotPlan, String> {
     let wanted: HashSet<_> = names.iter().map(String::as_str).collect();
     let mut next = old
         .iter()
@@ -1789,6 +1793,7 @@ impl WorldDepth {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn draw(
         &mut self,
         device: &wgpu::Device,

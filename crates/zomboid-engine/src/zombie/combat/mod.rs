@@ -473,6 +473,8 @@ impl Rect3D {
         if ty_min > ty_max {
             std::mem::swap(&mut ty_min, &mut ty_max);
         }
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        // the Java `!(a < b)` form: also true when an operand is NaN
         if !(t_min > ty_max) && !(ty_min > t_max) {
             t_min = t_min.max(ty_min);
             t_max = t_max.min(ty_max);
@@ -481,6 +483,8 @@ impl Rect3D {
             if tz_min > tz_max {
                 std::mem::swap(&mut tz_min, &mut tz_max);
             }
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
+            // the Java `!(a < b)` form: also true when an operand is NaN
             if !(t_min > tz_max) && !(tz_min > t_max) {
                 t_min = t_min.max(tz_min);
                 if t_min > 0.0 {

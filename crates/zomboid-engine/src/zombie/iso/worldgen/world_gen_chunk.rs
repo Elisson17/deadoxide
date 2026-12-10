@@ -297,12 +297,13 @@ impl WorldGenChunk {
                     // IsoChunk constructor defaults: map chunks are already populated and
                     // their attachment flags begin true. genRandomChunk explicitly resets
                     // them to false, but genMapChunk does not. Keep those two paths distinct.
-                    self.chunk_states.entry((wx, wy)).or_insert_with(|| {
-                        let mut state = WorldGenChunkState::default();
-                        state.attachments_done_full = true;
-                        state.attachments_state = [true; 5];
-                        state
-                    });
+                    self.chunk_states
+                        .entry((wx, wy))
+                        .or_insert_with(|| WorldGenChunkState {
+                            attachments_done_full: true,
+                            attachments_state: [true; 5],
+                            ..Default::default()
+                        });
                     self.gen_map_chunk(chunks, key, ctx, cell, map, zones, &mut to_be_done)?;
                     self.clean_chunk(
                         chunks,
@@ -721,6 +722,7 @@ impl WorldGenChunk {
     }
 
     /// WorldGenChunk.applyOreVeins: the original visits a 21x21 area of cells in x-then-y order.
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     fn apply_ore_veins<R: java::JavaRandom>(
         &mut self,
         chunks: &mut ChunksCache,
@@ -818,6 +820,7 @@ impl WorldGenChunk {
 
     /// WorldGenChunk.genMapChunk: a map raster supplies an 8x8 zone, then replacements, mapped
     /// biome features and ore features are applied to the existing squares.
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     fn gen_map_chunk<R: java::JavaRandom>(
         &mut self,
         chunks: &mut ChunksCache,
@@ -1180,6 +1183,7 @@ impl WorldGenChunk {
 
     /// WorldGenChunk.replaceSquare: iterate the live objects, drawing one feature when a sprite
     /// name appears in the biome's replacements map.
+    #[allow(clippy::too_many_arguments)] // the Java signature plus the state passed explicitly instead of singletons
     fn replace_square<R: java::JavaRandom>(
         &mut self,
         chunks: &mut ChunksCache,

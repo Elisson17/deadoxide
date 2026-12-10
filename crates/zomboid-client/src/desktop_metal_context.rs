@@ -20,7 +20,10 @@ use zomboid_scene::{
 
 type Square = (i32, i32, i32);
 type Mutation = MetalBarricadeMutation<DoorMetalTarget>;
+/// `material_tree`'s result: the container handles, then one tuple per material item.
+type MaterialTree = (Vec<usize>, Vec<(usize, i32, usize, usize, i32)>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // a Copy value type: a Box would lose Copy
 enum Phase {
     Approach,
     Equip,
@@ -48,7 +51,7 @@ pub(super) struct DoorMetalJob {
 impl DesktopPlayer {
     // The installed container codec admits only explicit ordinary material
     // bags. Traverse the actual ownership tree, never external inventories.
-    fn material_tree(&self) -> Result<(Vec<usize>, Vec<(usize, i32, usize, usize, i32)>), String> {
+    fn material_tree(&self) -> Result<MaterialTree, String> {
         let inv = &self.controller.player.inventory;
         let mut stack = vec![inv.root];
         let mut seen = std::collections::HashSet::new();

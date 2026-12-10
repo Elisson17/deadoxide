@@ -68,10 +68,7 @@ pub fn wgvoronoi(root: &std::path::Path, cache_dir: &str) -> Result<String, Stri
     };
     // SandboxOptions.instance.zombieVoronoiNoise.getValue() (the option exists in every table; its default
     // is true)
-    let noise_option = match sandbox_option_bool(&mut lm, "ZombieVoronoiNoise") {
-        Some(b) => b,
-        None => true,
-    };
+    let noise_option = sandbox_option_bool(&mut lm, "ZombieVoronoiNoise").unwrap_or(true);
     let entries =
         get_entries(&table).map_err(|e| format!("getEntries: {e:?}"))?;
     let mut out = String::new();

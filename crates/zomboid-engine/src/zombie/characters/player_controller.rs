@@ -3499,7 +3499,7 @@ impl PlayerController {
                     rates.rope_here,
                     floor.min_floor_z,
                     factor,
-                    rand.as_deref_mut().ok_or("rope requires original RNG")?,
+                    rand.ok_or("rope requires original RNG")?,
                 )?;
             if let RopeStep::FinishedUp(exit) = step {
                 let (start, end) = self.state.rope_exit.ok_or("missing validated rope exit")?;
@@ -6692,7 +6692,7 @@ mod tests {
             assert_eq!(c.player.base.moving.z, 0.0);
             assert_eq!(saw_fall, height >= 1.0);
             assert_eq!(impact.is_some(), height >= 0.4);
-            if height >= 0.5 && height < 1.5 {
+            if (0.5..1.5).contains(&height) {
                 assert!(clips.contains("Bob_FallLanding_Heavy"));
             }
             if (1.5..3.5).contains(&height) {

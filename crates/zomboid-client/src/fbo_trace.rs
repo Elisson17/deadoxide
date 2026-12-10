@@ -228,8 +228,10 @@ pub fn run(
         let mut inside = 0;
         let mut outside = 0;
         for (index, (a, b)) in world
-            .chunks_exact(4)
-            .zip(with_player.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(with_player.as_chunks::<4>().0.iter())
             .enumerate()
         {
             if a == b {
@@ -355,8 +357,10 @@ pub fn run(
         let after = stable_frame(&mut gfx, &texture, cam, wc, z)?;
         write_png("target/fbo-window-after.png", size, &after)?;
         let changed = before
-            .chunks_exact(4)
-            .zip(after.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         println!("FBO WINDOW changed pixels {changed}");

@@ -119,6 +119,9 @@ pub(crate) fn validate_desktop_item_class(item: &LiveItem) -> Result<(), String>
     }
 }
 
+/// What `perform_craft_recipe` reports for a performed craft: three text parts, as it builds them.
+pub type CraftOutcome = (String, Vec<String>, Vec<String>);
+
 impl DesktopInventory {
     /// A saved world must supply its own dictionary. Without a save, only an
     /// explicitly requested demo can create fixture items.
@@ -515,7 +518,8 @@ impl DesktopInventory {
                     w.add_item_type(root, name)?
                         .ok_or_else(|| format!("missing equipment demo item {name}"))?;
                 }
-                for name in ["Base.Glasses_Aviators"] {
+                {
+                    let name = "Base.Glasses_Aviators";
                     player_inventory::add_clothing_item_type(w, root, name)?
                         .ok_or_else(|| format!("missing clothing demo item {name}"))?;
                 }
@@ -523,6 +527,7 @@ impl DesktopInventory {
             })
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn complete_equipment(
         &self,
         scene: &Scene,
@@ -641,6 +646,7 @@ impl DesktopInventory {
             })
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn consume_food(
         &self,
         scene: &Scene,
@@ -691,6 +697,7 @@ impl DesktopInventory {
             })
     }
 
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn drink_water(
         &self,
         scene: &Scene,
@@ -1303,6 +1310,7 @@ impl DesktopInventory {
     /// Executes a real B42 `CraftRecipe` in read-only sessions: consumes input items,
     /// creates output items via `World::create_item_for_load` into the player's root inventory,
     /// and updates `status`. Returns `(recipe_name, consumed_types, created_types)`.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn perform_craft_recipe(
         &mut self,
         scene: &Scene,
@@ -1312,7 +1320,7 @@ impl DesktopInventory {
         clock: &GameTime,
         multiplier: f64,
         recipe_query: Option<&str>,
-    ) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+    ) -> Result<Option<CraftOutcome>, String> {
         use zomboid_engine::zombie::entity::components::crafting::recipe::craft_recipe_runner;
         if !self.readonly_fallback {
             return Err("B42 crafting requires readonly_fallback".into());

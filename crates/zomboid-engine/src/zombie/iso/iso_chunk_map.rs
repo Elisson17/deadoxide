@@ -200,7 +200,7 @@ impl IsoChunkMap {
         let stride = st.chunk_width_in_tiles;
         let (min_x, min_y) = self.world_min_tiles(st);
         let (sx, sy) = (x - min_x, y - min_y);
-        if z <= 31 && z >= -32 && sx >= 0 && sx < stride && sy >= 0 && sy < stride {
+        if (-32..=31).contains(&z) && sx >= 0 && sx < stride && sy >= 0 && sy < stride {
             return self.get_grid_square_direct(st, sx, sy, z);
         }
         Ok(None)

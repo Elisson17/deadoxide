@@ -106,7 +106,7 @@ impl RoadGenerator {
     /// both inclusive) a FRESH `Random rand = WorldGenParams.INSTANCE.getRandom(x, y, offset)`; on
     /// `rand.nextFloat() &lt; config.probability` (the float widens to double for the compare) the point is
     /// `Vector2D(x * 256 + (int)(256.0F * rand.nextFloat()), y * 256 + (int)(256.0F * rand.nextFloat()))`
-    /// - the x draw first, then the y draw, and `(int)` of the f32 truncates toward zero (the product is
+    /// with the x draw first, then the y draw, and `(int)` of the f32 truncates toward zero (the product is
     /// in [0, 256), so it is a floor). After the loop the two fixed points (-1.0, 9895.0) and
     /// (12598.0, 901.0) are added. The collecting HashSet keeps insertion order here (see the field doc).
     fn gen_road_delaunay_points(
