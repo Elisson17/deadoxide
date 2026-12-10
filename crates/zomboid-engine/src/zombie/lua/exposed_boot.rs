@@ -532,9 +532,11 @@ pub fn global(name: &str) -> Option<Imp> {
                 )))
             })?;
             let seed = client.rand_standard.borrow_mut().next(i32::MAX);
-            let mut visual = ItemVisual::default();
-            visual.full_type = full_type.clone();
-            visual.clothing_item_name = asset.mame.clone().unwrap_or(clothing_item_name);
+            let mut visual = ItemVisual {
+                full_type: full_type.clone(),
+                clothing_item_name: asset.mame.clone().unwrap_or(clothing_item_name),
+                ..ItemVisual::default()
+            };
             let mut outfit_rng = s.state.menu_outfit_rng.borrow_mut();
             let saved_seed = outfit_rng.get_seed();
             outfit_rng.set_seed(i64::from(seed));
@@ -1644,7 +1646,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .iter()
                 .find(|(where_, _)| where_ == &location)
                 .map(|(_, item)| item.clone());
-            ret(cf, item.map_or(Object::Nil, |item| ud(item)))
+            ret(cf, item.map_or(Object::Nil, ud))
         },
         ("zombie.characters.SurvivorDesc", "setTorso") => |_, _, cf, n| {
             want_args(n, true, 1)?;

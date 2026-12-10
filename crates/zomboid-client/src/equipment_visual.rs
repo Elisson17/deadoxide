@@ -415,6 +415,15 @@ impl EquipmentVisual {
     }
 }
 
+fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        for channel in 0..3 {
+            pixel[channel] =
+                ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -478,14 +487,5 @@ mod tests{
         assert!(bag.vertices.num_vertices>0 && !bag.elements.is_empty());
         let texture_only=loader.load_clothing_item("Shoes_TrainerTINT").unwrap();
         assert!(loader.load_worn(&texture_only,&visual,&skin).is_err());
-    }
-}
-
-fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
-    for pixel in rgba.chunks_exact_mut(4) {
-        for channel in 0..3 {
-            pixel[channel] =
-                ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
-        }
     }
 }
