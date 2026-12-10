@@ -235,6 +235,40 @@ pub fn get_map_details(media: &Path, dir: &str) -> Option<Map> {
     Some(map)
 }
 
+/// zombie.gameStates.ChooseGameInfo.getMapDetails' reading of a map not cached yet (`ChooseGameInfo::read_map_info`)
+/// with no active mod ids: `map.info` through the file map (none: `None`), the thumbnail, the spawn image pyramid or
+/// else the world map picture, and `Translator.readMapTranslation` of the game folder. An exception gives `None`.
+pub fn read_map_info_no_mods(
+    fs: &ZomboidFileSystem,
+    tr: &mut Translator,
+    host: &mut dyn ChooseGameInfoHost,
+    dir: &str,
+) -> Option<Map> {
+    let file = java::file_normalize_native(fs.get_string_or(&format!("media/maps/{dir}/map.info")));
+    let path = fs.open_path(&file);
+    if !crate::vfs::exists(&path) {
+        return None;
+    }
+    let mut map = Map {
+        dir: fs.to_absolute_path_native(java::file_parent_native(&file).unwrap_or("")),
+        title: dir.to_string(),
+        ..Map::default()
+    };
+    let bytes = crate::vfs::read(&path).ok()?;
+    map.read_lines(&bytes, &mut |id| host.game_mode(id)).ok()?;
+    map.thumb = host.shared_texture(fs, &format!("{}/thumb.png", map.dir));
+    let pyramid = fs
+        .get_string_or(&format!("{}/spawnSelectImagePyramid.zip", map.dir))
+        .to_string();
+    if crate::vfs::exists(&fs.open_path(&pyramid)) {
+        map.spawn_select_image_pyramid = Some(pyramid);
+    } else {
+        map.worldmap = host.shared_texture(fs, &format!("{}/worldmap.png", map.dir));
+    }
+    tr.read_map_translation_no_mods(fs, &mut map, dir).ok()?;
+    Some(map)
+}
+
 /// zombie.gameStates.ChooseGameInfo.getMinRequiredVersion: 42.0, the oldest version folder a mod may have.
 pub fn get_min_required_version() -> GameVersion {
     GameVersion::plain(42, 0)

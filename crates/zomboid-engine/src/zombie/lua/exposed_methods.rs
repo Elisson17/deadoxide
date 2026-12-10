@@ -87,6 +87,10 @@ pub struct State {
     /// VoiceManager.instance.testingMicrophone (setTestingMicrophone). Its `testingMicrophoneMs` (the wall clock) is
     /// read only by the voice thread, which nothing on the menu path starts (VoiceInitClient), so it is not kept.
     pub voice_testing_microphone: std::cell::Cell<bool>,
+    /// ChooseGameInfo.Maps as getMapInfo fills it: map folder name → its details (failures are not kept).
+    pub map_details: RefCell<
+        std::collections::HashMap<String, crate::zombie::game_states::choose_game_info::Map>,
+    >,
     /// GameWindow.doRenderEvent (private: whether a frame fires OnRenderTick/OnPostRender).
     pub do_render_event: std::cell::Cell<bool>,
     /// The Language objects handed to Lua (a Language is one object in Java: found again by identity) and

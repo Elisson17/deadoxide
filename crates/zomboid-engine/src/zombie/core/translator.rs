@@ -621,6 +621,29 @@ impl Translator {
         Ok(())
     }
 
+    /// zombie.core.Translator.readMapTranslation with no active mod ids (`fs.get_mod_ids()` empty, so its mods' loop
+    /// reads nothing): `tempMap` cleared, then per language of `forLanguageStack` the game folder's translation of the
+    /// map; its `title` and `description` replace the map's.
+    pub fn read_map_translation_no_mods(
+        &mut self,
+        fs: &ZomboidFileSystem,
+        map: &mut Map,
+        dir: &str,
+    ) -> Result<(), TranslatorError> {
+        self.temp_map.clear();
+        for lang in self.for_language_stack() {
+            let base = fs.base().to_string_lossy().into_owned();
+            try_fill_map_from_file(&base, dir, &mut self.temp_map, &lang)?;
+        }
+        if let Some(t) = self.temp_map.get("title") {
+            map.title = t.clone();
+        }
+        if let Some(d) = self.temp_map.get("description") {
+            map.desc = Some(d.clone());
+        }
+        Ok(())
+    }
+
     /// zombie.core.Translator.readModTranslation: `tempMap` cleared, then for each language of `forLanguageStack`
     /// the mod's `Mod.json` from its common folder, then from its version folder; the mod's name and description
     /// become the table's "name"/"description" when present. A file's error is the RuntimeException the original

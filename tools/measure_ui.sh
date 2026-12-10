@@ -50,8 +50,8 @@ ITEM_LIST='1|logo screens (TISLogoState)|tislogo|J:zombie/gameStates/TISLogoStat
 27|tooltips|-|L:client/ISUI/ISToolTip.lua L:client/ISUI/ISToolTipInv.lua J:zombie/ui/ObjectTooltip.java
 28|in-game menus: pause, death screen, sleep, dialogs|-|L:client/ISUI/ISPostDeathUI.lua L:client/ISUI/ISSleepDialog.lua L:client/ISUI/ISModalDialog.lua L:client/ISUI/ISModalRichText.lua J:zombie/ui/ModalDialog.java
 29|radial menus and gamepad UI|-|L:client/ISUI/ISRadialMenu.lua L:client/ISUI/ISFirearmRadialMenu.lua L:client/ISUI/ISEmoteRadialMenu.lua L:client/ISUI/Gamepad L:client/JoyPad J:zombie/ui/RadialMenu.java
-30|load game screen (the Lua list and its buttons)|-|L:client/OptionScreens/LoadGameScreen.lua
-31|mods screen (ModSelector, mod info, nag panel)|-|L:client/OptionScreens/ModSelector L:client/OptionScreens/ModMoreInfo.lua L:client/OptionScreens/ISModsNagPanel.lua
+30|load game screen (the Lua list and its buttons)|menuload|L:client/OptionScreens/LoadGameScreen.lua
+31|mods screen (ModSelector, mod info, nag panel)|menuscreens|L:client/OptionScreens/ModSelector L:client/OptionScreens/ModMoreInfo.lua L:client/OptionScreens/ISModsNagPanel.lua
 32|XUI skin and builder on the Lua side|-|L:client/ISUI/ISXuiSkin.lua L:client/ISUI/ISXuiBuilder.lua L:client/ISUI/ISXuiTableLayout.lua'
 
 want=" ${ITEMS:-$(echo "$ITEM_LIST" | cut -d'|' -f1 | tr '\n' ' ')} "

@@ -10,7 +10,8 @@ import zombie.core.sprite.SpriteRenderState;
  * with the mouse and keyboard through GameKeyboard.update, UIManager.update, SpriteRenderer.prePopulating and
  * UIManager.render, 1100 ms of wall clock apart) over the script of a file, to open the main menu's screens one after
  * the other. Script lines: `x y left key dump` (UI pixels, left button 0/1, the one LWJGL key held or 0, dump 0/1);
- * `#` starts a comment. Prints per frame its sprite counts; a frame with dump 1 also prints all its TextureDraws in
+ * `#` starts a comment; `file`, `dir` and `mtime` lines (SaveInfoProbe's escapes) seed the scratch cache before the
+ * menu is built, a save for the load screen. Prints per frame its sprite counts; a frame with dump 1 also prints all its TextureDraws in
  * MenuDrawProbe's format, under `DUMP <frame>`.
  * Args: <scratch cache dir> <script file> <dir>... ; run from the game root with GlChecksAgent. */
 public class MenuScreensProbe {
@@ -24,6 +25,22 @@ public class MenuScreensProbe {
             line = line.trim();
             if (line.isEmpty()) continue;
             String[] p = line.split("\\s+");
+            // seeds of the scratch cache, written before the menu is built: `file <path> <bytes>`, `dir <path>`,
+            // `mtime <path> <millis>` (SaveInfoProbe's escapes; paths relative to the cache)
+            if (p[0].equals("file")) {
+                Path path = Path.of(a[0], p[1]);
+                Files.createDirectories(path.getParent());
+                Files.write(path, SaveInfoProbe.unescape(p[2]));
+                continue;
+            }
+            if (p[0].equals("dir")) {
+                Files.createDirectories(Path.of(a[0], p[1]));
+                continue;
+            }
+            if (p[0].equals("mtime")) {
+                new java.io.File(a[0], p[1]).setLastModified(Long.parseLong(p[2]));
+                continue;
+            }
             script.add(new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]), Integer.parseInt(p[4])});
         }
         String[] rest = new String[a.length - 1];

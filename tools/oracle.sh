@@ -640,6 +640,9 @@ if sel menuinput && gl_agent menuinput; then jvm_agent="$HERE_J/target/original-
 # menuscreens: menuinput's run over tests/menuscreens_script.txt, opening the main menu's screens (load, new game,
 # options, mods, credits) one after the other: the sprite counts per frame and every TextureDraw of the marked frames
 if sel menuscreens && gl_agent menuscreens; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; game_case menuscreens MenuScreensProbe "$HERE_J/tests/menuscreens_script.txt" shared client; jvm_agent=; jvm_extra=; fi
+# menuload: menuscreens' run over tests/menuload_script.txt, with one save seeded (so the menu shows LOAD): the load
+# screen, its delete modal and config panel, then BACK; UTC for the save's last-played date
+if sel menuload && gl_agent menuload; then jvm_agent="$HERE_J/target/original-probe/glchecks.jar"; jvm_extra=-Duser.timezone=UTC; game_case menuload MenuScreensProbe "$HERE_J/tests/menuload_script.txt" shared client; jvm_agent=; jvm_extra=; fi
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
 sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")

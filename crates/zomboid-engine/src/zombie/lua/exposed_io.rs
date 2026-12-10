@@ -112,7 +112,7 @@ pub fn lua_cache_dir(s: &Rc<JavaStatics>) -> Result<PathBuf, Fail> {
 }
 
 /// zombie.Lua.LuaManager.GlobalObject.hasRelativePath: `StringUtils.containsDoubleDot(path)` (a warning is logged).
-fn has_relative_path(s: &Rc<JavaStatics>, path: &str) -> bool {
+pub(crate) fn has_relative_path(s: &Rc<JavaStatics>, path: &str) -> bool {
     if path.contains("..") || path.contains("\u{0}.\u{0}.") {
         s.loader
             .borrow_mut()

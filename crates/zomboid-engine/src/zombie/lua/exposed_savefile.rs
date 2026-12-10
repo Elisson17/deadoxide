@@ -226,6 +226,109 @@ fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
 /// The globals this module owns.
 pub fn global(name: &str) -> Option<Imp> {
     Some(match name {
+        // zombie.Lua.LuaManager.GlobalObject.getTextureFromSaveDir(filename, saveName): null when either holds a
+        // relative path; otherwise Texture.getSharedTexture of `<saves>/<saveName>/<filename>` (made with filtering:
+        // not observable headless)
+        "getTextureFromSaveDir" => |s, _, cf, n| {
+            static_args(n, 2)?;
+            let filename = string_arg_nn(cf, 0)?;
+            let save_name = string_arg_nn(cf, 1)?;
+            if super::exposed_io::has_relative_path(s, &filename)
+                || super::exposed_io::has_relative_path(s, &save_name)
+            {
+                return ret(cf, Object::Nil);
+            }
+            let sep = std::path::MAIN_SEPARATOR;
+            let path = format!("{}{sep}{save_name}{sep}{filename}", saves_dir(s)?);
+            let Some(client) = s.state.client.borrow().clone() else {
+                return ret(cf, Object::Nil);
+            };
+            let t = client.textures.borrow_mut().get_shared_texture(&client.fs, Some(&path));
+            match t {
+                Some(t) => ret(cf, super::exposed_game::texture_object(s, &t)),
+                None => ret(cf, Object::Nil),
+            }
+        },
+        // zombie.Lua.LuaManager.GlobalObject.getMapInfo(mapDir): the part before a ';'; ChooseGameInfo.getMapDetails
+        // (null: nil); else a table of its description, dir, lots (each lot set at index 1: the original's
+        // `rawset(1.0, lot)`), thumb, title, worldmap, spawnSelectImagePyramid, zoomX/Y/S, demoVideo and
+        // only_for_game_mode. Only without active mod ids (the mods' map folders and translations need the mutable
+        // file system the Lua state does not hold)
+        "getMapInfo" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let mut dir = string_arg_nn(cf, 0)?;
+            if dir.contains(';') {
+                // only separators: an empty array, whose [0] is an ArrayIndexOutOfBoundsException
+                dir = java::split_char(&dir, ';')
+                    .first()
+                    .map(|d| d.to_string())
+                    .ok_or_else(|| Fail::Java(Throwable::runtime("java.lang.ArrayIndexOutOfBoundsException")))?;
+            }
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime("not ported: getMapInfo without a client startup"))
+            })?;
+            if !client.fs.get_mod_ids().is_empty() {
+                return Err(Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.Lua.LuaManager$GlobalObject.getMapInfo with active mods",
+                )));
+            }
+            let cached = s.state.map_details.borrow().get(&dir).cloned();
+            let map = match cached {
+                Some(m) => m,
+                None => {
+                    struct Host<'a>(&'a crate::zombie::game_window::ClientStartup);
+                    impl crate::zombie::game_states::choose_game_info::ChooseGameInfoHost for Host<'_> {
+                        fn shared_texture(
+                            &mut self,
+                            fs: &crate::zombie::zomboid_file_system::ZomboidFileSystem,
+                            name: &str,
+                        ) -> Option<crate::zombie::core::textures::texture::TextureRef> {
+                            self.0.textures.borrow_mut().get_shared_texture(fs, Some(name))
+                        }
+                        fn is_failure(&mut self, _: &crate::zombie::core::textures::texture::TextureRef) -> bool {
+                            false
+                        }
+                        fn white(&mut self) -> Option<crate::zombie::core::textures::texture::TextureRef> {
+                            None
+                        }
+                    }
+                    let read = crate::zombie::game_states::choose_game_info::read_map_info_no_mods(
+                        &client.fs,
+                        &mut client.translator.borrow_mut(),
+                        &mut Host(&client),
+                        &dir,
+                    );
+                    let Some(m) = read else {
+                        return ret(cf, Object::Nil);
+                    };
+                    s.state.map_details.borrow_mut().insert(dir.clone(), m.clone());
+                    m
+                }
+            };
+            let t = s.platform.new_table();
+            let put = |k: &str, v: Object| KahluaTableImpl::rawset(&t, Object::str(k), v);
+            let opt = |v: Option<&str>| v.map_or(Object::Nil, Object::str);
+            let tex = |v: Option<&crate::zombie::core::textures::texture::TextureRef>| {
+                v.map_or(Object::Nil, |t| super::exposed_game::texture_object(s, t))
+            };
+            put("description", opt(map.get_description()));
+            put("dir", Object::str(map.get_directory()));
+            let lots = s.platform.new_table();
+            for lot in map.get_lot_directories() {
+                KahluaTableImpl::rawset(&lots, Object::Number(1.0), Object::str(lot));
+            }
+            put("lots", Object::Table(lots));
+            put("thumb", tex(map.get_thumbnail()));
+            put("title", Object::str(map.get_title()));
+            put("worldmap", tex(map.get_worldmap()));
+            put("spawnSelectImagePyramid", opt(map.get_spawn_select_image_pyramid()));
+            put("zoomX", Object::Number(f64::from(map.get_zoom_x())));
+            put("zoomY", Object::Number(f64::from(map.get_zoom_y())));
+            put("zoomS", Object::Number(f64::from(map.get_zoom_s())));
+            put("demoVideo", opt(map.get_demo_video()));
+            put("only_for_game_mode", opt(map.get_only_for_game_mode()));
+            ret(cf, Object::Table(t))
+        },
         "getSaveInfo" => |s, _, cf, n| {
             static_args(n, 1)?;
             let mode = s.state.game.borrow().game_mode.clone();
