@@ -2556,23 +2556,26 @@ rebuilt (resident-page mode rebuilds just those chunks' tiles from the already r
 
 - Measured: the squares flagged for player 0 at 8032.5 11551.5 z0 (frame `nw_behind`) equal, square for square and flag for flag, the
   engine's oracle-proven `pz-dump cutaway` output (`cargo test -p zomboid-scene --test cutaway_view`, the expected list is copied from
-  that output). Everything about the drawing itself is measured only against Rust shots: the one "original-game reference"
-  (`screenshots/cutaway/game_ref_original.png`, a copy of `screenshots/cutaway_game_load.png`) is NOT of this save (see below), so
-  the comparison of the cut with the original at the save's player is UNKNOWN.
-  Visual check of that frame (supervisor, by eye, not imgdiff) compared a different house: the reference shows yellow wallpaper,
-  a blue-tiled kitchen, wood floor, grey sofas and a blue fridge; the port at the save's player shows pink walls, a red-tile floor,
-  a steel fridge. Cause (measured 2026-12-10, Windows 11): the reference run was a NEW GAME, not a Continue of
-  `2026-11-28_18-31-51`. Its log (`profile/stdout.txt`, run 12:43-12:45, the shot is from 12:45:30) prints `isNewGame = true` and
-  `World seed: ZwxYQwysZOAxPElg`, while the save's `map_worldgen.bin` holds the seed `DENQfGylOSqCkdbr`; the map objects Lua
-  (`MOWoodenWalFrame`) replaced objects of brand-new chunks at x 10717-10725, y 9364-9455, far from the save's chunks (map/1000-1018,
-  x 8000-8151); no file of the save changed. The save's player (`players.db`: one row, Eleanor Branson, 8036.52 11561.73 z0) is not
-  the character in the shot. The port's interior is the save's: `cargo test -p zomboid-scene --test save_player_objects` checks that
-  the client scene (`load_region_from_save`) loads, square for square, the sprite names the ORIGINAL `IsoChunk.LoadChunk` reads
-  (`chunkload` oracle output copied in the test: kitchen floor `floors_interior_tilesandwood_01_32`, fridge
-  `appliances_refrigeration_01_8`, walls `walls_interior_house_04_5`...), and those names resolve in the mounted `Tiles2x.pack`
-  (the fridge and wall names are in no other 2x pack; the floor name is also in `Tiles2x.floor.pack`, mounted after it) to a red-brown tile (sheet index 32; the light-blue tile is 38), a steel fridge (index 8; blue is
-  4-7) and pink wallpaper. No blue-tile floor (`tilesandwood_01_38`) exists on level 0 of the whole Continue window (x 7960-8111,
-  y 11488-11639). A correct reference needs a Continue of the save (`-cachedir=<repo>/profile`, Load, not New Game): still to do.
+  that output).
+- Measured against the original (2026-12-10 17:50, Windows 11, supervisor): the original 42.21 loaded the save `2026-11-28_18-31-51`
+  with Continue in the isolated profile (log: `World seed: DENQfGylOSqCkdbr`, WorldDictionary read from `profile/Saves/Sandbox/2026-11-28_18-31-51`),
+  window 1280x720, default zoom, night, player at the save's 8036.52 11561.73 z0, survival guide and info panel closed:
+  `screenshots/cutaway/game_save_original.png`. The Rust windowed client on the same save, same window size:
+  `screenshots/cutaway/janela_rust_recorte.png`. `zomboid-ctl imgdiff .. game_save_original.png janela_rust_recorte.png 330 60 850 500`
+  gives mean luma diff 33.18 with the best shift at 0,0: same camera, same zoom, same house. By eye: in both the kitchen's two
+  camera-facing walls are cut down to the stub, the player stands visible on the red-brown tile floor, and the long east siding
+  wall of the next room stays up. Differences: (1) the port still draws the DOORS of the cut walls (the front door of the kitchen
+  and the door right of the fridge) where the original cuts them away with them: the door masks (`bHasDoorN/W`, rect y 904) are
+  not reached because the placeholder visibility passes no door/window flags; (2) everything the original leaves dark (unseen,
+  unlit squares, roofs of the next house drawn at night) is lit in the port: lighting/visibility are not ported. The diff value is
+  dominated by (2).
+- Corrected 2026-12-10: the first "original reference" (`screenshots/cutaway/game_ref_original.png`, a copy of
+  `screenshots/cutaway_game_load.png`) is NOT of this save. The launch passed `-cachedir=C:\Program Files (x86)\...` unquoted, the
+  game cut it at the space and used `C:\Program` as its cache dir, found no save there and started a NEW GAME (log:
+  `isNewGame = true`, `World seed: ZwxYQwysZOAxPElg`), a different house. The port's interior is the save's:
+  `cargo test -p zomboid-scene --test save_player_objects` checks that the client scene loads, square for square, the sprite names
+  the ORIGINAL `IsoChunk.LoadChunk` reads (`chunkload` oracle output: kitchen floor `floors_interior_tilesandwood_01_32`, fridge
+  `appliances_refrigeration_01_8`, walls `walls_interior_house_04_5`...), confirmed by the correct reference above.
 - PLACEHOLDER: `isCouldSee/isCanSee` (native lighting thread, not ported). With the player inside a room the squares of that room
   and the room-less squares within 6 tiles on the player's level count as seen, no line of sight; outdoors nothing is seen (the oracle's
   answer). Consequences: doors and windows never get a mask rectangle of their own (bHasDoor/bHasWindow false), rooms behind an open
