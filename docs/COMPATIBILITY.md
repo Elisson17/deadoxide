@@ -2556,15 +2556,23 @@ rebuilt (resident-page mode rebuilds just those chunks' tiles from the already r
 
 - Measured: the squares flagged for player 0 at 8032.5 11551.5 z0 (frame `nw_behind`) equal, square for square and flag for flag, the
   engine's oracle-proven `pz-dump cutaway` output (`cargo test -p zomboid-scene --test cutaway_view`, the expected list is copied from
-  that output). Everything about the drawing itself is measured only against Rust shots and one original-game reference
-  (`screenshots/cutaway/game_ref_original.png`, night, lighting not ported): see the shots in `screenshots/cutaway/` and the imgdiff in the
-  report of the slice; the pixel-level comparison of the cut itself with the original is UNKNOWN beyond that one frame.
-  Visual check of that frame (supervisor, by eye, not imgdiff): in both, the walls of the player's room that face the camera are
-  cut and the player shows; doors and windows of the cut walls stay drawn. Differences: the original also cuts the long east wall
-  (the port's all-false/one-room visibility does not), and the original's interior differs from the port's at the same position
-  (original: yellow wallpaper, blue-tiled kitchen, wood floor, grey sofas; port: pink walls, red-tile floor, steel fridge), with
-  the same chunk files (`map/1004/1445.bin` byte-identical in both saves of the profile). That is a client drawing issue outside
-  the cutaway (tile variants or object source), UNKNOWN cause, still to be diagnosed.
+  that output). Everything about the drawing itself is measured only against Rust shots: the one "original-game reference"
+  (`screenshots/cutaway/game_ref_original.png`, a copy of `screenshots/cutaway_game_load.png`) is NOT of this save (see below), so
+  the comparison of the cut with the original at the save's player is UNKNOWN.
+  Visual check of that frame (supervisor, by eye, not imgdiff) compared a different house: the reference shows yellow wallpaper,
+  a blue-tiled kitchen, wood floor, grey sofas and a blue fridge; the port at the save's player shows pink walls, a red-tile floor,
+  a steel fridge. Cause (measured 2026-12-10, Windows 11): the reference run was a NEW GAME, not a Continue of
+  `2026-11-28_18-31-51`. Its log (`profile/stdout.txt`, run 12:43-12:45, the shot is from 12:45:30) prints `isNewGame = true` and
+  `World seed: ZwxYQwysZOAxPElg`, while the save's `map_worldgen.bin` holds the seed `DENQfGylOSqCkdbr`; the map objects Lua
+  (`MOWoodenWalFrame`) replaced objects of brand-new chunks at x 10717-10725, y 9364-9455, far from the save's chunks (map/1000-1018,
+  x 8000-8151); no file of the save changed. The save's player (`players.db`: one row, Eleanor Branson, 8036.52 11561.73 z0) is not
+  the character in the shot. The port's interior is the save's: `cargo test -p zomboid-scene --test save_player_objects` checks that
+  the client scene (`load_region_from_save`) loads, square for square, the sprite names the ORIGINAL `IsoChunk.LoadChunk` reads
+  (`chunkload` oracle output copied in the test: kitchen floor `floors_interior_tilesandwood_01_32`, fridge
+  `appliances_refrigeration_01_8`, walls `walls_interior_house_04_5`...), and those names resolve in the mounted `Tiles2x.pack`
+  (the fridge and wall names are in no other 2x pack; the floor name is also in `Tiles2x.floor.pack`, mounted after it) to a red-brown tile (sheet index 32; the light-blue tile is 38), a steel fridge (index 8; blue is
+  4-7) and pink wallpaper. No blue-tile floor (`tilesandwood_01_38`) exists on level 0 of the whole Continue window (x 7960-8111,
+  y 11488-11639). A correct reference needs a Continue of the save (`-cachedir=<repo>/profile`, Load, not New Game): still to do.
 - PLACEHOLDER: `isCouldSee/isCanSee` (native lighting thread, not ported). With the player inside a room the squares of that room
   and the room-less squares within 6 tiles on the player's level count as seen, no line of sight; outdoors nothing is seen (the oracle's
   answer). Consequences: doors and windows never get a mask rectangle of their own (bHasDoor/bHasWindow false), rooms behind an open
