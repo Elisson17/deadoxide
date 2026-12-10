@@ -302,7 +302,7 @@ fn sprite(call: SpriteCall<'_>) -> (Vec<String>, String) {
 }
 
 pub fn cutawaymask(root: &Path) -> Result<String, String> {
-    let (sm, mut alias) = crate::vanilla_sprite_manager(root)?;
+    let (sm, mut alias) = crate::common::vanilla_sprite_manager(root)?;
     // extra property values (the probe adds the same)
     let extra: [(&str, &[&str]); 2] = [
         (
