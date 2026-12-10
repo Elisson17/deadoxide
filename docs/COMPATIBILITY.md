@@ -2273,3 +2273,34 @@ The list below is what it needed before (kept for the history; the stencil items
 Joypads with no controller connected (the case the menus run headless): `JoypadButton.isDown` false, axes 0,
 `JoypadAxis2d.isApplied` false, slot index outside -1..15 throws the JDK's ArrayIndexOutOfBoundsException text
 (`exposed_client.rs`); `Keyboard.initKeyNames` exposed. `menudraw` and `menuinput` stay identical with these.
+
+Menu screens, second pass (2026-12-10, branch `feat/ui-area`). `sh tools/oracle.sh menuscreens`: 45225 lines identical
+(Windows); new case `menuload`: 3720 lines identical; `msmain`, `menuinput`, `saveinfo` stay identical. The script now:
+- OPTIONS: the seven tabs and back (PerformanceSettings exposed, class 185: lock FPS, lighting FPS, fog, view cone;
+  `setWaterQuality`/`setPuddlesQuality` stay NOT PORTED, they touch IsoWater/IsoPuddles); the key bindings tab, a binding's
+  button and a key press (GameKeyboard class 186, `Keyboard.isKeyDown`). Headless, `glfwGetKey` with no window is a
+  NullPointerException, so `isKeyDown` gives Lua nil (MethodCaller logs it) and ISDuplicateKeybindDialog cannot open
+  there: the duplicate-binding dialog is UNKNOWN until measured with a window.
+- SOLO: the five mode panels, NEXT on Challenges (the list), the first challenge, NEXT: `doChallenge`, then (one spawn
+  region) CharacterCreationProfession: a profession, a good and a bad trait with ADD, RESET, BACK. Ported for it:
+  `doChallenge`, Core `getGameMode`/`isChallenge`/`getChallengeID`, WorldGenParams (class 187), the definitions'
+  `getTexture` (Texture.trygetTexture), `UIElement.DrawTextRight`, `ArrayList.remove(Object)`.
+  `WorldGenUtils.generateSeed` is a PLACEHOLDER seed: the original's `new Random()` seeds from nanoTime (no oracle can
+  compare it); the value only reaches MapSpawnSelect's hidden text box and WorldGenParams.
+- MODS: nag panel, help, mod load order (AUTO, BACK), map order (disabled: no map mods), filter combo, enabled tickbox,
+  favourites, BACK (acceptChanges: `checkMissingMods`/`checkMissingMaps` for empty lists, `saveModsFile` with
+  ActiveModsFile.write, ScriptParser prettyPrintElements). With active mods both checks stay NOT PORTED (ChooseGameInfo
+  and the mutable file system are not held by the Lua state). The mod list itself is empty in the probe (the game folder's
+  `mods/examplemod` is not listed there): selecting a mod and ModMoreInfo are UNKNOWN.
+- LOAD (`menuload`, `tests/menuload_script.txt`): a save seeded in the scratch cache (`file`/`mtime` lines, read by both
+  drivers; UTC), the load screen (`getTextureFromSaveDir`, `getMapInfo` without active mods), DELETE then NO, CONFIG,
+  BACK. PLAY (loading the game) is left out.
+Blocked, left for later:
+- NEXT on a mode other than Challenges, and a challenge with several spawn regions: MapSpawnSelect needs the world map
+  (UIWorldMapV3, WorldMapRenderer ~3400 lines, ImagePyramid, the map data). So the rest of New Game (map, spawn, sandbox
+  options) waits on that port.
+- The avatar screen (CharacterCreationMain, NEXT on the profession screen): `SurvivorDesc.getWornItems` (outfits),
+  `isGamePaused`, the clear button of `UITextBox2.render`, and the 3D avatar.
+- In-game panels and multiplayer screens are not part of this branch: they come in a later one.
+Measure map (`tools/measure_ui.sh`): items 10 (options) and 11 (key bindings) and 31 (mods) are checked by
+`menuscreens`, item 30 (load game) by `menuload`; 13 (new game) and 14 (character creation) are partial and unmapped.
