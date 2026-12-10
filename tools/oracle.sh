@@ -513,6 +513,10 @@ sel worldinit && run_case worldinit WorldInitProbe "$HERE/tests/worldinit_cases.
 sel cellload && run_case cellload CellLoadProbe "$PZ_SAVE" 8036 11561 19 0 0 77 62
 # the map's corners: invalid chunks are skipped, chunks the save never wrote are brand new (chunkGridWidth 13)
 sel cellload-edge && run_case cellload-edge CellLoadProbe "$PZ_SAVE" 20 15990 13 0 0 77 62
+# cutawaymask: the ORIGINAL IsoGridSquare.DoCutawayShader / DoCutawayShaderSprite (which cutaway texture and source rectangle
+# masks a wall), hasCutawayCapableWallNorth / West and calculateCutawayOutlineAlpha over the REAL tile definitions: the GL calls
+# in the two methods' bytecode are rewritten to a logging probe, every other call is the original's own. Arg: a scratch cache dir.
+sel cutawaymask && run_case cutawaymask CutawayMaskProbe "$HERE_J/target/oracle/cutawaymask-scratch"
 # zextents: the ORIGINAL IsoChunkMap.calculateZExtentsForChunkMap (and getChunk) over the scripted chunk maps of
 # tests/zextents_cases.txt (array widths vs the static chunkGridWidth, both read buffers, an index past the array), then
 # IsoCell.setCacheChunk and IsoChunk.updateBuildings (no effect in 42.21.0)

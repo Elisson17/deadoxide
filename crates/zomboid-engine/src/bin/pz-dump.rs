@@ -31,6 +31,8 @@ mod player_dump;
 mod worldinit_dump;
 #[path = "pz-dump-cellload.rs"]
 mod cellload_dump;
+#[path = "pz-dump-cutawaymask.rs"]
+mod cutawaymask_dump;
 #[path = "pz-dump-chunkrest.rs"]
 mod chunkrest_dump;
 #[path = "pz-dump-chunkload.rs"]
@@ -249,6 +251,7 @@ fn main() {
         Some("cellload" | "cellload-edge") if a.len() == 11 => {
             cellload_dump::cellload(Path::new(&a[3]), &a[4..])
         }
+        Some("cutawaymask") if a.len() == 4 => cutawaymask_dump::cutawaymask(Path::new(&a[2])),
         Some("zextents") if a.len() == 4 => chunkrest_dump::zextents(Path::new(&a[3])),
         Some("vehload") if a.len() == 5 => {
             chunkrest_dump::vehload(Path::new(&a[3]), Path::new(&a[4]))

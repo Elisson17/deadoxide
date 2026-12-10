@@ -286,17 +286,21 @@ impl IsoGridSquare {
             if !(1..=6).contains(&dd_index) {
                 continue;
             }
-            let ObjectKind::IsoDoor(door) = &obj.kind else {
-                continue;
+            // IsoDoor.getGarageDoorIndex takes the IsoDoor's or the IsoThumpable's `open`; getGarageDoor then asks the same
+            // object's getNorth (any other object class gives index -1)
+            let (open, north) = match &obj.kind {
+                ObjectKind::IsoDoor(door) => (door.open, door.north),
+                ObjectKind::IsoThumpable(thump) => (thump.open, thump.north),
+                _ => continue,
             };
-            let index = if !door.open {
+            let index = if !open {
                 dd_index
             } else if dd_index >= 4 {
                 dd_index - 3
             } else {
                 -1
             };
-            if index != -1 && b_north == door.north {
+            if index != -1 && b_north == north {
                 return Ok(Some(n));
             }
         }

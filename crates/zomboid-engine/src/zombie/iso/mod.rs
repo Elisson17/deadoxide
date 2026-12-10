@@ -16,6 +16,7 @@ pub mod iso_chunk_load;
 pub mod iso_chunk_map;
 pub mod iso_directions;
 pub mod iso_grid_square;
+pub mod iso_grid_square_cutaway;
 pub mod iso_lot;
 pub mod iso_meta_cell;
 pub mod iso_meta_chunk;
