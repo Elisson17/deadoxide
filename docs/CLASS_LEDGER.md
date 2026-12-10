@@ -4,12 +4,12 @@ Source: decompiled `projectzomboid.jar` sha256 `e1a69eb743ede60b213a0fe7f8b83d4f
 A method counts as cited when a Rust doc comment names it. Citing is a pointer for reviewers, not proof of parity: evidence lives in docs/COMPATIBILITY.md.
 Method counts are distinct method names per top-level file (overloads and inner classes merged).
 
-**Total: 2848 of 3432 classes touched, 4609 of 46318 method names cited (10.0%), 965313 decompiled lines.**
+**Total: 2848 of 3432 classes touched, 4610 of 46318 method names cited (10.0%), 965313 decompiled lines.**
 
 | Package | Classes | Touched | Method names | Cited | Lines |
 |---|---:|---:|---:|---:|---:|
 | generation | 145 | 145 | 2113 | 0 (0.0%) | 193849 |
-| zombie.iso | 346 | 346 | 7277 | 893 (12.3%) | 144530 |
+| zombie.iso | 346 | 346 | 7277 | 894 (12.3%) | 144530 |
 | zombie.core | 450 | 450 | 5920 | 394 (6.7%) | 93574 |
 | zombie.characters | 200 | 200 | 5028 | 323 (6.4%) | 77144 |
 | zombie.network | 436 | 436 | 3229 | 848 (26.3%) | 60679 |
@@ -1610,7 +1610,7 @@ Method counts are distinct method names per top-level file (overloads and inner 
 | zombie.iso.IsoDirections | 17 / 19 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/iso_directions.rs |
 | zombie.iso.IsoFloorBloodSplat | 2 / 3 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs |
 | zombie.iso.IsoGridOcclusionData | 2 / 7 | crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs |
-| zombie.iso.IsoGridSquare | 92 / 581 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square_cutaway.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
+| zombie.iso.IsoGridSquare | 93 / 581 | crates/zomboid-engine/src/zombie/characters/iso_zombie_thump.rs, crates/zomboid-engine/src/zombie/iso/catalog.rs, crates/zomboid-engine/src/zombie/iso/chunk_save.rs, crates/zomboid-engine/src/zombie/iso/fbo_render_chunk/fbo_render_cutaways.rs, crates/zomboid-engine/src/zombie/iso/iso_cell.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square.rs, crates/zomboid-engine/src/zombie/iso/iso_grid_square_cutaway.rs, crates/zomboid-engine/src/zombie/iso/server_map.rs, crates/zomboid-engine/src/zombie/pathfind/path_map.rs, crates/zomboid-engine/src/zombie/pathfind/square_edges.rs, crates/zomboid-scene/src/cutaway_view.rs, crates/zomboid-scene/src/scene.rs, crates/zomboid-scene/src/sim.rs |
 | zombie.iso.IsoGridSquareCollisionData | 0 / 0 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoGridStack | 0 / 1 | crates/zomboid-engine/src/zombie/iso/catalog.rs |
 | zombie.iso.IsoHeatSource | 0 / 9 | crates/zomboid-engine/src/zombie/iso/catalog.rs |

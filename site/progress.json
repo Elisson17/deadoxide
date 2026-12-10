@@ -17,7 +17,7 @@
   "engine": {
     "classesTouched": 2848,
     "classes": 3432,
-    "methodsCited": 4609,
+    "methodsCited": 4610,
     "methods": 46318,
     "methodPercent": 9.95,
     "oracleCases": [
