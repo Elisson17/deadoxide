@@ -3386,7 +3386,13 @@ mod character_handoff_tests {
             "installed hair/clothing produced no desktop model visuals"
         );
         assert!(
-            player.texture.0.chunks_exact(4).any(|pixel| pixel[3] != 0),
+            player
+                .texture
+                .0
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0),
             "composited body texture is transparent"
         );
         let palette = player.palette()?;

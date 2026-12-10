@@ -475,11 +475,11 @@ mod tests {
         let first = previews.render_one(&avatar("MaleBody01"), &device, &queue)?;
         let fifth = previews.render_one(&avatar("MaleBody05"), &device, &queue)?;
         assert!(
-            first.chunks_exact(4).any(|p| p[3] != 0),
+            first.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "MaleBody01 preview is fully transparent"
         );
         assert!(
-            fifth.chunks_exact(4).any(|p| p[3] != 0),
+            fifth.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "MaleBody05 preview is fully transparent"
         );
         assert_ne!(
@@ -495,7 +495,7 @@ mod tests {
         };
         let body = previews.render_one(&female, &device, &queue)?;
         assert!(
-            body.chunks_exact(4).any(|p| p[3] != 0),
+            body.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "FemaleBody01 preview is fully transparent"
         );
         Ok(())
@@ -538,7 +538,7 @@ mod tests {
         };
         let with_hair = previews.render_one(&hair, &device, &queue)?;
         assert!(
-            with_hair.chunks_exact(4).any(|p| p[3] != 0),
+            with_hair.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             "hair preview is fully transparent"
         );
         assert_ne!(body, with_hair, "adding hair did not change preview pixels");
@@ -653,7 +653,7 @@ mod tests {
         assert!(
             layers
                 .iter()
-                .any(|layer| layer.rgba.chunks_exact(4).any(|p| p[3] != 0)),
+                .any(|layer| layer.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0)),
             "real initial outfit preview is fully transparent"
         );
         Ok(())

@@ -763,7 +763,7 @@ impl EquipmentVisual {
 }
 
 fn tint_texture(rgba: &mut [u8], tint: [u8; 3]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
         for channel in 0..3 {
             pixel[channel] =
                 ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
