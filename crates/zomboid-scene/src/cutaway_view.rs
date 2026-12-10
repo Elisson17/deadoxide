@@ -109,6 +109,59 @@ fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
     v
 }
 
+/// PLACEHOLDER for `IsoGridSquare.isCouldSee/isCanSee` (player 0): with the player inside a room, the squares of that room and
+/// the squares outside every room within `SEE_RADIUS` tiles, on the player's level; with the player outdoors, nothing. No line of sight: a room behind a wall or a closed
+/// door is never counted, an open door does not show the next room.
+struct ApproxVisible(std::collections::HashSet<Sq>);
+
+const SEE_RADIUS: i32 = 6;
+
+impl Visibility for ApproxVisible {
+    fn is_could_see(&self, _: usize, x: i32, y: i32, z: i32) -> bool {
+        self.0.contains(&(x, y, z))
+    }
+    fn is_can_see(&self, _: usize, x: i32, y: i32, z: i32) -> bool {
+        self.0.contains(&(x, y, z))
+    }
+}
+
+fn approx_visible(st: &ChunkStatics, handles: &HashMap<(i32, i32), usize>, player: Sq) -> ApproxVisible {
+    let mut set = std::collections::HashSet::new();
+    let (px, py, pz) = player;
+    let mut player_room = -1i64;
+    for dy in -SEE_RADIUS..=SEE_RADIUS {
+        for dx in -SEE_RADIUS..=SEE_RADIUS {
+            let (x, y) = (px + dx, py + dy);
+            if let Some(&i) = handles.get(&(x >> 3, y >> 3)) {
+                if let Some(q) = st.chunks[i].get_squares_for_level(pz).iter().flatten().find(|q| q.x == x && q.y == y) {
+                    if (x, y) == (px, py) {
+                        player_room = q.room_id;
+                    }
+                }
+            }
+        }
+    }
+    if player_room == -1 {
+        // outdoors: nothing is seen (the oracle's answer, frame nw_behind)
+        return ApproxVisible(set);
+    }
+    for dy in -SEE_RADIUS..=SEE_RADIUS {
+        for dx in -SEE_RADIUS..=SEE_RADIUS {
+            let (x, y) = (px + dx, py + dy);
+            let Some(&i) = handles.get(&(x >> 3, y >> 3)) else {
+                continue;
+            };
+            let Some(q) = st.chunks[i].get_squares_for_level(pz).iter().flatten().find(|q| q.x == x && q.y == y) else {
+                continue;
+            };
+            if q.room_id == -1 || q.room_id == player_room {
+                set.insert((x, y, pz));
+            }
+        }
+    }
+    ApproxVisible(set)
+}
+
 impl CutawayView {
     pub fn new() -> Self {
         Self::default()
@@ -136,9 +189,10 @@ impl CutawayView {
         let meta = &state.world.meta_grid;
         let sm = &state.world.sprites;
         let alias = &state.world.alias;
-        // PLACEHOLDER: no lighting, nothing is seen (what the oracle's headless server has)
-        let vis = NothingVisible;
         let (fx, fy, fz) = (fastfloor(player.x), fastfloor(player.y), fastfloor(player.z));
+        // PLACEHOLDER: isCouldSee/isCanSee come from the native lighting thread, which is not ported (the oracle's headless
+        // server answers false for everything, so no wall is ever cut for a player standing inside a room)
+        let vis = approx_visible(&p.st, &p.handles, (fx, fy, fz));
         let mut on_screen: Vec<usize> = p
             .handles
             .iter()
@@ -312,7 +366,6 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
                 if dx != 0 || dy != 0 {
                     let e = env!();
                     if let Some(a) = e.chunk_at(0, wx + dx, wy + dy) {
-                        drop(e);
                         p.st.chunks[a].adjacent_chunk_loaded_counter += 1;
                     }
                 }

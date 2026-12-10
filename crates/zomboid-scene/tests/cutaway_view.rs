@@ -54,3 +54,28 @@ fn nw_behind_flags_equal_the_oracle() {
     // the same frame again: nothing changes
     assert!(view.update(&scene, player, 1_000_100).is_empty());
 }
+
+/// The player inside the south-west room (the save's player, 8036.52 11561.73): with the placeholder visibility (the own room is
+/// seen) the room's south wall (the north wall of the squares at y 11564) and east wall (the west wall of the squares at x 8037)
+/// are cut, which the original game shows right after Continue (screenshots/cutaway_game_load.png). Not an oracle comparison:
+/// the oracle probe has no visibility, so only these facts are asserted.
+#[test]
+fn inside_the_sw_room_its_south_and_east_walls_are_cut() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    let mut view = CutawayView::new();
+    let player = CutawayPlayer { x: 8036.52, y: 11561.73, z: 0.0, forward: (0.0, -1.0) };
+    assert!(!view.update(&scene, player, 1_000_000).is_empty());
+    let flagged = &view.frame().flagged;
+    for x in 8034..=8039 {
+        assert_eq!(flagged.get(&(x, 11564, 0)).map(|f| f & 1), Some(1), "south wall at x {x}");
+    }
+    for y in 11559..=11563 {
+        assert_eq!(flagged.get(&(8037, y, 0)).map(|f| f & 2), Some(2), "east wall at y {y}");
+    }
+    assert!(!flagged.contains_key(&(8034, 11555, 0)), "the north-west room is not the player's");
+}
