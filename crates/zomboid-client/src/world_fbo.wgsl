@@ -18,6 +18,7 @@ struct Chunk {
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var parent_maps: texture_2d_array<f32>;
 @group(0) @binding(5) var world_samp: sampler;
+@group(0) @binding(6) var cut_masks: texture_2d_array<f32>; // wallcutaways.png, windowframe_cutaways(_2,_3).png
 @group(1) @binding(0) var<uniform> chunk: Chunk;
 
 fn chunk_start(origin: vec2<f32>, at: vec2<f32>, z: f32) -> f32 {
@@ -51,6 +52,7 @@ struct VOut {
     @location(6) @interpolate(flat) parent_layer: i32,
     @location(7) mask_px:vec2<f32>,
     @location(8) @interpolate(flat) parent_origin:vec2<i32>,
+    @location(9) @interpolate(flat) mask_layer:i32,
 };
 fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
     if (mode & 3u)==2u {return square+vec3<f32>(0.99,0.99,0.0);}
@@ -71,6 +73,13 @@ fn make_vertex(vi:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
     out.parent_layer=i32(parent_layer);
     out.parent_origin=vec2<i32>(parent_origin);
     out.mask_px=vec2<f32>(0.0);
+    out.mask_layer=0;
+    if (mode&128u)!=0u{
+        // setCutawayTexture(x, y, w, h): the quad is clipped to the cutaway rectangle on the CPU and its corners map 1:1
+        // onto the mask pixels from the origin in seam_trim.
+        out.mask_px=seam_trim+corner*rect.zw;
+        out.mask_layer=i32(mask_slot);
+    }
     if (mode&32u)!=0u{
         // TileSeamManager's four corners are TL/TR/BR/BL; our strip
         // vertices are TL/TR/BL/BR. Keep the original skew geometry.
@@ -137,7 +146,25 @@ fn mask_alpha(p:vec2<f32>)->f32{
     let d=textureLoad(parent_maps,wrap_px(xy+vec2<i32>(1,1),size),0,0).r;
     return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
 }
-fn fragment(i:VOut,c:vec4<f32>,light:f32)->Fragment{
+// CircleStencil.frag with discardValue = 1 (the window-frame outline pass is not drawn), and CutawayAttached.frag for the
+// attached sprites of a cut wall (mode bit 256): the wall's colour through the mask, where mask.r keeps the wall.
+fn cut_mask(i:VOut,c:vec4<f32>)->vec4<f32>{
+    let m=textureLoad(cut_masks,vec2<i32>(floor(i.mask_px)),i.mask_layer,0);
+    if (i.mode&256u)!=0u{
+        if m.g+m.b>0.0{return vec4<f32>(0.0);}
+        return vec4<f32>(c.rgb*m.r,c.a*m.a);
+    }
+    if m.r<=0.0{return vec4<f32>(0.0);}
+    var o=vec4<f32>(c.rgb*m.r,c.a*m.a);
+    o=vec4<f32>(o.rgb+vec3<f32>(0.75*m.b),o.a);
+    o.a=max(o.a,m.b*m.a);
+    o.a=max(o.a,m.g*m.a);
+    o=vec4<f32>(o.rgb-vec3<f32>(m.g),o.a);
+    return o;
+}
+fn fragment(i:VOut,c0:vec4<f32>,light:f32)->Fragment{
+    var c=c0;
+    if (i.mode&128u)!=0u{c=cut_mask(i,c0);}
     // The original opaqueWithDepth is selected by sprite.depthFlags & 4,
     // not by the owning object's opaque render layer.
     if c.a<=0.0 || i.alpha<=0.0 || ((i.mode&3u)==0u && (i.mode&4u)!=0u && c.a<=0.8){discard;}

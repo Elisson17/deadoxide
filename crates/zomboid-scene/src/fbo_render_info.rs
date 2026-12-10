@@ -29,6 +29,10 @@ pub struct StaticRenderInfo {
     /// Original renderJoinedRoofTile draws these neighbour instances
     /// before this main sprite, in E/S/belowE/belowS order.
     pub roof_joins: Vec<usize>,
+    /// Index of the owning object in its square's object list, and the sprite's place in the object's sequence
+    /// (0 = main sprite, then overlay, then attached): the wall cutaway replaces the draw of a cut wall object.
+    pub object: u32,
+    pub sprite_index: u8,
 }
 
 /// TileGeometryFile.Tileset.initSpriteProperties, indexed by actual sprite name.
@@ -215,7 +219,7 @@ impl Scene {
         let depth_flags=object.sprite.and_then(|s|state.world.sprites.sprite(s).name.as_deref())
             .map_or(0,|n|flags.get(n));
         Some(StaticRenderInfo{layer,alpha,depth_flags,parent_depth:None,parent_depth_first:false,
-            depth_z_offset:0.,seams:0,roof_joins:Vec::new()})
+            depth_z_offset:0.,seams:0,roof_joins:Vec::new(),object:index as u32,sprite_index:0})
     }
 
     /// Recover owner classification in the exact same square/object/sprite
@@ -421,7 +425,7 @@ impl Scene {
                         // from both depth bounds. Whole/NW wall shapers do not.
                         let depth_z_offset=if whole||owner_wall==(true,true){0.}else{object.render_y_offset/96.};
                         out.push(StaticRenderInfo{layer,alpha,depth_flags,parent_depth,parent_depth_first:whole,
-                            depth_z_offset,seams,roof_joins:Vec::new()});
+                            depth_z_offset,seams,roof_joins:Vec::new(),object:object_index as u32,sprite_index:sprite_index as u8});
                     }
                 }
                 if let Some(main)=roof_main{mains.push((object_index,main..out.len()));}
@@ -542,7 +546,7 @@ mod tests{
     #[test]
     fn roof_links_remap_after_global_instance_order_changes(){
         let sprite=StaticRenderInfo{layer:StaticRenderLayer::MinusFloor,alpha:1.,depth_flags:0,
-            parent_depth:None,parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:vec![]};
+            parent_depth:None,parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:vec![],object:0,sprite_index:0};
         let anchor=SquareInfo{sprites:vec![sprite.clone()],mains:vec![(0,0..1)],links:vec![(0,(8,0,1,2))]};
         let target=SquareInfo{sprites:vec![sprite.clone(),sprite.clone()],mains:vec![(2,0..2)],links:vec![]};
         for (prefix,show_target) in [(0,true),(4,true),(7,false)]{

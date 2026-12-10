@@ -2536,3 +2536,40 @@ After the split the full `oracle.sh` gave the same OK set and the same golden ha
 `exposed_table.rs` does NOT regenerate byte-identically from `tools/gen_lua_expose.py` (it was spliced from macOS, Linux and
 Windows measurements, and the macOS one no longer exists): extend it through `tools/lua_expose_classes.d/`. The supervised
 flow (Haiku maps, Sonnet ports, the oracle gates the review, slices by Java package) is described in `CLAUDE.md`, "Parallel work".
+
+## World rendering: the wall cutaway drawn by the client, slice 3 (2026-12-10, Windows 11)
+
+What the Rust client now draws: the walls that the original cuts down to a stub so the player shows. Per frame for player 0
+(`zomboid-scene::cutaway_view::CutawayView`, called from `Gfx::draw_player_sample` before the chunks are drawn) the engine's
+`FboRenderCutaways::run_frame` runs over a private copy of the scene's chunks around the player (radius 4 chunks, 2 on screen,
+`fbo_render_chunk` fixed true, client frame clock), the squares with a cutaway flag are collected, and each wall object of such a
+square is run through `do_cutaway_shader` (the dispatch of `FBORenderCell.renderMinusFloor_DoorOrWall`: WallSE / NW / W / N,
+circle-stencil gates) to get its passes (mask texture, rectangle, depth preset, `WallShaderTexRender`, attached rectangle). In
+`world_depth.rs` (both the resident-page path and the atlas path) the wall's quad is replaced by one quad per pass, clipped as
+`GenericSpriteRenderState.render` clips it (sprite rect ∩ cutaway rect ∩ the 128x256 depth tile, LeftOnly x <= 63, RightOnly x >=
+63), and `world_fbo.wgsl` (`cut_mask`) applies CircleStencil.frag (non-outline mode: discard where mask.r == 0, rgb *= m.r, a *= m.a,
++0.75 m.b, a = max(a, m.b m.a, m.g m.a), rgb -= m.g) or CutawayAttached.frag for the object's attached sprites (mode bit 256), reading
+`media/wallcutaways.png` / `windowframe_cutaways{,_2,_3}.png` uploaded once as a 4-layer texture. Depth keeps the wall's own preset
+logic; seams are not drawn for cut walls (the original does not for CircleStencil walls). Only chunks whose cut walls changed are
+rebuilt (resident-page mode rebuilds just those chunks' tiles from the already resident pages, no re-staging).
+`ZOMBOID_NO_CUTAWAY=1` keeps the walls whole (before-shot).
+
+- Measured: the squares flagged for player 0 at 8032.5 11551.5 z0 (frame `nw_behind`) equal, square for square and flag for flag, the
+  engine's oracle-proven `pz-dump cutaway` output (`cargo test -p zomboid-scene --test cutaway_view`, the expected list is copied from
+  that output). Everything about the drawing itself is measured only against Rust shots and one original-game reference
+  (`screenshots/cutaway/game_ref_original.png`, night, lighting not ported): see the shots in `screenshots/cutaway/` and the imgdiff in the
+  report of the slice; the pixel-level comparison of the cut itself with the original is UNKNOWN beyond that one frame.
+  Visual check of that frame (supervisor, by eye, not imgdiff): in both, the walls of the player's room that face the camera are
+  cut and the player shows; doors and windows of the cut walls stay drawn. Differences: the original also cuts the long east wall
+  (the port's all-false/one-room visibility does not), and the original's interior differs from the port's at the same position
+  (original: yellow wallpaper, blue-tiled kitchen, wood floor, grey sofas; port: pink walls, red-tile floor, steel fridge), with
+  the same chunk files (`map/1004/1445.bin` byte-identical in both saves of the profile). That is a client drawing issue outside
+  the cutaway (tile variants or object source), UNKNOWN cause, still to be diagnosed.
+- PLACEHOLDER: `isCouldSee/isCanSee` (native lighting thread, not ported). With the player inside a room the squares of that room
+  and the room-less squares within 6 tiles on the player's level count as seen, no line of sight; outdoors nothing is seen (the oracle's
+  answer). Consequences: doors and windows never get a mask rectangle of their own (bHasDoor/bHasWindow false), rooms behind an open
+  door do not cut, fences are cut only within 6 tiles indoors. The outline pass (`renderWindowFrameOutline`, window-frame alpha)
+  is not drawn. Vertex lighting colours of cut walls (`getVertLight`, `WallShaper.col`) are not ported. The forward vector is the
+  character's heading (`cos/sin` of the model angle). `IsoThumpable` windows are not considered when choosing the window-frame
+  mask. On-screen chunks are the 5x5 around the player, not the exact camera frustum. The view is rebuilt when the player changes
+  chunk or a chunk in the window changes revision (81 chunks x levels cloned: a stutter on chunk change, UNKNOWN cost).
