@@ -651,6 +651,24 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             }
             Ok(0)
         },
+        // Keyboard.isKeyDown(key) (org::lwjglx::input::keyboard::is_key_down): false for a key without a GLFW code,
+        // else the headless glfwGetKey's NullPointerException
+        ("org.lwjglx.input.Keyboard", "isKeyDown") => |_, _, cf, n| {
+            want_args(n, false, 1)?;
+            let key = int_arg(cf, 0)?;
+            let down = crate::org::lwjglx::input::keyboard::is_key_down(key).map_err(|_| npe())?;
+            ret(cf, Object::Boolean(down))
+        },
+        // GameKeyboard.setDoLuaKeyPressed(bool): the static `doLuaKeyPressed`
+        ("zombie.input.GameKeyboard", "setDoLuaKeyPressed") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let v = match cf.get(0) {
+                Object::Boolean(b) => b,
+                o => return Err(super::exposed_methods::type_error("boolean", &o)),
+            };
+            s.state.keyboard.borrow_mut().do_lua_key_pressed = v;
+            Ok(0)
+        },
         // Keyboard.getKeyName(code): `keyName[code]` (null until Keyboard.create)
         ("org.lwjglx.input.Keyboard", "getKeyName") => |s, _, cf, n| {
             want_args(n, false, 1)?;

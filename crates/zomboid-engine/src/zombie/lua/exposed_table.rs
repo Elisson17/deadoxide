@@ -18,8 +18,6 @@
 //! zombie.core.CreditsRole (164), zombie.core.CreditsName (165) and java.util.List (166, the interface Kahlua finds
 //! for List.of's lists) from a Windows luaexpose measurement (2026-11-26, JDK 27 like the probes), for
 //! CreditsScreen:doCreditsText; 167 is the class of CreditsRole's Path statics.
-//! HAND-SPLICED (2026-12-10): zombie.core.PerformanceSettings (java class 185) from the Windows luaexpose measurement
-//! (statics and method order as measured), for getPerformance() of the options screen (MainOptions).
 //! zombie.core.Colors (168, with its nested ColNfo 169 and ColorSet 170; its Color statics are class 88) from a
 //! Windows luaexpose measurement (2026-11-26, JDK 27), for env.lua's namedColorToTable.
 //! zombie.worldMap.UIWorldMap (171) and UIWorldMapV3 (172, the object getAPIv3 returns) from the same measurement.
@@ -33,6 +31,10 @@
 //! for MainScreen.continueLatestSave.
 //! zombie.characters.IsoPlayer (182, with java.lang.Short 183 and IsoPlayer[] 184 for its statics) from a Windows
 //! luaexpose measurement (2026-12-09), for the OnCreatePlayer handlers' players[0].
+//! HAND-SPLICED (2026-12-10): zombie.core.PerformanceSettings (java class 185) from the Windows luaexpose measurement
+//! (statics and method order as measured), for getPerformance() of the options screen (MainOptions).
+//! zombie.input.GameKeyboard (186) from the same measurement, for MainOptions:onKeyBindingBtnPress's
+//! GameKeyboard.setDoLuaKeyPressed.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 use super::exposer::{Exposed, Static as S};
@@ -40,7 +42,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 186] = [
+pub static JAVA_CLASSES: [JavaClass; 187] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -228,10 +230,11 @@ pub static JAVA_CLASSES: [JavaClass; 186] = [
     JavaClass { name: "java.lang.Short", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "[Lzombie.characters.IsoPlayer;", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.PerformanceSettings", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.input.GameKeyboard", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 157] = [
+pub static CLASSES: [Exposed; 158] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1329,6 +1332,13 @@ pub static CLASSES: [Exposed; 157] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getLockFPS", S::Method(1)), ("setLockFPS", S::Method(1)), ("manualFrameSkips", S::Object(124, "")), ("waterQuality", S::Object(124, "")), ("puddlesQuality", S::Object(124, "")), ("newRoofHiding", S::Bool(true)), ("lightingThread", S::Bool(true)), ("lightingFps", S::Object(124, "")), ("auto3DZombies", S::Bool(false)), ("instance", S::Object(185, "")), ("interpolateAnims", S::Bool(true)), ("animationSkip", S::Object(124, "")), ("modelLighting", S::Bool(true)), ("zombieAnimationSpeedFalloffCount", S::Object(124, "")), ("zombieBonusFullspeedFalloff", S::Object(124, "")), ("baseStaticAnimFramerate", S::Object(124, "")), ("useFbos", S::Bool(false)), ("numberZombiesBlended", S::Object(124, "")), ("fboRenderChunk", S::Bool(true)), ("fogQuality", S::Object(124, "")), ("viewConeOpacity", S::Object(124, "")), ("new", S::Method(1))],
         methods: &[("setLightingFPS", 1), ("isFramerateUncapped", 1), ("setFramerate", 1), ("setFramerateUncapped", 1), ("getUIRenderFPS", 1), ("setViewConeOpacity", 1), ("getWaterQuality", 1), ("getFramerate", 1), ("setFogQuality", 1), ("getNewRoofHiding", 1), ("getLightingFPS", 1), ("getViewConeOpacity", 1), ("setLightingQuality", 1), ("setWaterQuality", 1), ("setNewRoofHiding", 1), ("setPuddlesQuality", 1), ("getLightingQuality", 1), ("getPuddlesQuality", 1), ("getFogQuality", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
+    },
+    Exposed {
+        class: 186,
+        global: Some("GameKeyboard"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("update", S::Method(1)), ("poll", S::Method(1)), ("isKeyDown", S::Method(3)), ("isKeyPressed", S::Method(3)), ("isKeyDownRaw", S::Method(1)), ("eatKeyPress", S::Method(1)), ("whichKeyPressed", S::Method(1)), ("whichKeyWasDown", S::Method(1)), ("wasKeyDown", S::Method(3)), ("getEventQueuePolling", S::Method(1)), ("setDoLuaKeyPressed", S::Method(1)), ("getEventQueue", S::Method(1)), ("whichKeyDownIgnoreMouse", S::Method(1)), ("whichKeyDown", S::Method(2)), ("wasKeyDownRaw", S::Method(1)), ("noEventsWhileLoading", S::Bool(false)), ("doLuaKeyPressed", S::Bool(true)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1), ("notifyAll", 1)],
     },
 ];
 

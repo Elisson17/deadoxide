@@ -140,10 +140,79 @@ const KEY_FIELDS: &[(&str, i32)] = &[
     ("SLEEP", 223),
 ];
 
-/// org.lwjglx.input.KeyCodes.toGlfwKey, only the codes `initKeyNames` branches on (GLFW 320..=336, the keypad);
-/// every other key maps outside that range and needs a window (glfwGetKeyScancode), which a headless run has none of.
-const KEYPAD_GLFW: &[(i32, i32)] = &[
+/// org.lwjglx.input.KeyCodes.toGlfwKey's tableswitch (1 to 220; read from the class file with javap, the class is not
+/// in decompiled/): the LWJGL codes that map to a GLFW key, with it. Every other code is -1 (GLFW_KEY_UNKNOWN).
+const TO_GLFW: &[(i32, i32)] = &[
+    (1, 256),
+    (2, 49),
+    (3, 50),
+    (4, 51),
+    (5, 52),
+    (6, 53),
+    (7, 54),
+    (8, 55),
+    (9, 56),
+    (10, 57),
+    (11, 48),
+    (12, 45),
+    (13, 61),
+    (14, 259),
+    (15, 258),
+    (16, 81),
+    (17, 87),
+    (18, 69),
+    (19, 82),
+    (20, 84),
+    (21, 89),
+    (22, 85),
+    (23, 73),
+    (24, 79),
+    (25, 80),
+    (26, 91),
+    (27, 93),
+    (28, 257),
+    (29, 341),
+    (30, 65),
+    (31, 83),
+    (32, 68),
+    (33, 70),
+    (34, 71),
+    (35, 72),
+    (36, 74),
+    (37, 75),
+    (38, 76),
+    (39, 59),
+    (40, 39),
+    (41, 96),
+    (42, 340),
+    (43, 92),
+    (44, 90),
+    (45, 88),
+    (46, 67),
+    (47, 86),
+    (48, 66),
+    (49, 78),
+    (50, 77),
+    (51, 44),
+    (52, 46),
+    (53, 47),
+    (54, 344),
     (55, 332),
+    (56, 342),
+    (57, 32),
+    (58, 280),
+    (59, 290),
+    (60, 291),
+    (61, 292),
+    (62, 293),
+    (63, 294),
+    (64, 295),
+    (65, 296),
+    (66, 297),
+    (67, 298),
+    (68, 299),
+    (69, 282),
+    (70, 281),
     (71, 327),
     (72, 328),
     (73, 329),
@@ -157,10 +226,53 @@ const KEYPAD_GLFW: &[(i32, i32)] = &[
     (81, 323),
     (82, 320),
     (83, 330),
+    (87, 300),
+    (88, 301),
+    (100, 302),
+    (101, 303),
+    (102, 304),
+    (103, 305),
+    (104, 306),
+    (105, 307),
+    (113, 308),
     (141, 336),
+    (144, 161),
     (156, 335),
+    (157, 345),
     (181, 331),
+    (184, 346),
+    (197, 284),
+    (199, 268),
+    (200, 265),
+    (201, 266),
+    (203, 263),
+    (205, 262),
+    (207, 269),
+    (208, 264),
+    (209, 267),
+    (210, 260),
+    (211, 261),
+    (219, 343),
+    (220, 347),
 ];
+
+/// org.lwjglx.input.KeyCodes.toGlfwKey: the GLFW key of an LWJGL code, -1 when it has none.
+pub fn to_glfw_key(key: i32) -> i32 {
+    TO_GLFW
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(-1, |&(_, g)| g)
+}
+
+/// org.lwjglx.input.Keyboard.isKeyDown: `toGlfwKey(key)`, false for -1; otherwise `glfwGetKey(Display.getWindow(),
+/// glfwKey) == GLFW_PRESS`. A headless run has no window (`Display.getWindow()` is 0), and LWJGL's `check(window)`
+/// throws a NullPointerException: `Err` for every key that maps.
+pub fn is_key_down(key: i32) -> Result<bool, String> {
+    if to_glfw_key(key) == -1 {
+        return Ok(false);
+    }
+    Err("java.lang.NullPointerException".into())
+}
 
 /// Keyboard's `keyName` and `keyMap` statics.
 pub struct Keyboard {
@@ -189,7 +301,8 @@ impl Keyboard {
         self.key_map.clear();
         for &(field, key) in KEY_FIELDS {
             let mut name = field.to_string();
-            if let Some(&(_, glfw)) = KEYPAD_GLFW.iter().find(|(k, _)| *k == key) {
+            let glfw = to_glfw_key(key);
+            if (320..=336).contains(&glfw) {
                 name = if glfw <= 329 {
                     name.replace("NUMPAD", "KP_")
                 } else {
