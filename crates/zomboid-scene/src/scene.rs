@@ -1330,11 +1330,26 @@ pub struct StreamSnapshot {
     pub min_level: i32,
     pub missing: u64,
     pub rooms: Option<HashMap<(i32, i32, i32), i32>>,
+    /// The runtime rooms/buildings the worker made while loading chunks (IsoMetaGrid.getRoomByID creates them lazily). The
+    /// squares of the chunks carry indices into these tables, so the foreground grid must hold the same ones.
+    pub iso_tables: Option<IsoTables>,
     pub window: ChunkWindow,
     pub loaded_from_save: usize,
     /// Authoritative in-memory edits, including those to parked chunks.
     pub dirty_chunks: HashSet<(i32, i32)>,
     construction_flags:Vec<usize>,
+}
+
+/// The part of `IsoMetaGrid` that chunk loading grows: room/building defs and the runtime rooms and buildings.
+#[derive(Clone, Debug)]
+pub struct IsoTables {
+    room_defs: Vec<zomboid_engine::zombie::iso::room_def::RoomDef>,
+    building_defs: Vec<zomboid_engine::zombie::iso::building_def::BuildingDef>,
+    buildings: Vec<zomboid_engine::zombie::iso::iso_meta_grid::BuildingRef>,
+    iso_rooms: Vec<zomboid_engine::zombie::iso::iso_meta_grid::IsoRoom>,
+    iso_buildings: Vec<zomboid_engine::zombie::iso::iso_meta_grid::IsoBuilding>,
+    iso_room_by_id: HashMap<i64, usize>,
+    iso_building_by_id: HashMap<i64, usize>,
 }
 
 /// Keep a per-worker copy of last published objects. Unchanged chunks never
@@ -1344,6 +1359,7 @@ pub struct StreamSnapshot {
 pub struct StreamSnapshotCache {
     previous: HashMap<(i32, i32), IsoChunk>,
     previous_bounds: Option<(i32, i32, i32, i32)>,
+    previous_iso: Option<(usize, usize, usize)>,
 }
 
 impl Scene {
@@ -1583,6 +1599,14 @@ impl Scene {
             .collect();
         let bounds = state.bounds;
         let rooms_changed = cache.previous_bounds != Some(bounds);
+        let g = &state.world.meta_grid;
+        let iso_now = (g.iso_rooms.len(), g.iso_buildings.len(), g.building_defs.len());
+        let iso_tables = (cache.previous_iso != Some(iso_now)).then(|| IsoTables {
+            room_defs: g.room_defs.clone(), building_defs: g.building_defs.clone(), buildings: g.buildings.clone(),
+            iso_rooms: g.iso_rooms.clone(), iso_buildings: g.iso_buildings.clone(),
+            iso_room_by_id: g.iso_room_by_id.clone(), iso_building_by_id: g.iso_building_by_id.clone(),
+        });
+        cache.previous_iso = Some(iso_now);
         cache.previous_bounds = Some(bounds);
         let presentations = dirty.into_iter().filter_map(|key| self.presentations.get(&key)
             .map(|part| (key, part.clone()))).collect();
@@ -1600,6 +1624,7 @@ impl Scene {
             atlas, atlas_delta, presentations, matrix_updates,
             min_level: state.levels.0, missing: state.missing,
             rooms: rooms_changed.then(|| self.rooms.clone()),
+            iso_tables,
             window, loaded_from_save: state.loaded_from_save,
             dirty_chunks: state.stream.as_ref().map(|s| s.dirty.clone()).unwrap_or_default(),
             construction_flags:state.stream.as_ref().and_then(|s|s.save.as_ref()).and_then(|s|s.construction_zones.as_ref().ok())
@@ -1615,6 +1640,12 @@ impl Scene {
             let save=state.stream.as_mut().and_then(|s|s.save.as_mut()).ok_or_else(||anyhow!("worker zone changes without original save"))?;
             let zones=save.construction_zones.as_mut().map_err(|e|anyhow!(e.clone()))?.as_mut().ok_or_else(||anyhow!("worker zone changes without original map_zone"))?;
             zones.merge_offsets(&snapshot.construction_flags).map_err(|e|anyhow!(e))?;
+        }
+        if let Some(t) = snapshot.iso_tables.take() {
+            let g = &mut state.world.meta_grid;
+            g.room_defs = t.room_defs; g.building_defs = t.building_defs; g.buildings = t.buildings;
+            g.iso_rooms = t.iso_rooms; g.iso_buildings = t.iso_buildings;
+            g.iso_room_by_id = t.iso_room_by_id; g.iso_building_by_id = t.iso_building_by_id;
         }
         let mut sprite_map = HashMap::new();
         for (remote, name) in snapshot.sprite_names {
@@ -6358,6 +6389,37 @@ mod async_stream_parity_tests {
                 }
             }
         }
+    }
+
+    /// The streamed squares carry indices into the worker's runtime rooms/buildings (IsoMetaGrid.getRoomByID creates them while
+    /// chunks load); the foreground grid must hold the same tables, or anything that follows a square's room/building index
+    /// (the cutaway's `building_of`) indexes out of bounds. Found as a panic in the windowed client.
+    #[test]
+    #[ignore = "requires the player's installed Project Zomboid data"]
+    fn streamed_mirror_holds_the_workers_rooms_and_buildings() -> Result<()> {
+        let root=std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT")?);
+        let (x,y)=(8036.5,11561.5);
+        let mut worker=load_streaming(&root,None,x,y,1,false)?;
+        let mut main=load_streaming(&root,None,x,y,1,false)?;
+        let mut cache=StreamSnapshotCache::default();
+        main.accept_stream_snapshot(worker.stream_snapshot(&mut cache,StreamReport::default(),true)?)?;
+        let w=&worker.state.as_ref().unwrap().world.meta_grid;
+        let m=&main.state.as_ref().unwrap().world.meta_grid;
+        assert!(!w.iso_buildings.is_empty(),"the worker loaded a building");
+        assert_eq!(m.iso_buildings.len(),w.iso_buildings.len());
+        assert_eq!(m.iso_rooms.len(),w.iso_rooms.len());
+        let st=main.state.as_ref().unwrap();
+        let mut seen=0;
+        for chunk in &st.chunks{
+            for z in chunk.get_min_level()..=chunk.get_max_level(){
+                for sq in chunk.get_squares_for_level(z).iter().flatten(){
+                    if let Some(b)=sq.roof_hide_building{assert!(b<m.iso_buildings.len());seen+=1;}
+                    if let Some(r)=sq.room{assert!(r<m.iso_rooms.len());}
+                }
+            }
+        }
+        eprintln!("{seen} squares with roof_hide_building checked");
+        Ok(())
     }
 
     /// Independently assert original authored sprite collision after streaming;
