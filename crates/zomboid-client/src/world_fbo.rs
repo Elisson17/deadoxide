@@ -735,7 +735,7 @@ mod tests{
         FboInput{tile:Tile{rect:[marker,0.,8.,8.],uv:[0.,0.,0.25,0.25],layer:0.,
             square:[x as f32,y as f32,z as f32],mode:0},
             info:StaticRenderInfo{layer,alpha:1.,depth_flags:0,parent_depth:None,
-                parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:joins},
+                parent_depth_first:false,depth_z_offset:0.,seams:0,roof_joins:joins,object:0,sprite_index:0},
             page:None,parent:None,seams:Vec::new()}
     }
     #[test] fn partial_instance_writes_reconstruct_full_geometry(){

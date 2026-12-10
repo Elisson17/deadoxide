@@ -1,0 +1,56 @@
+//! The scene's per-frame wall cutaway against the oracle-proven answer of the engine's `cutaway` case: for the player in
+//! the street north-west of the save's house (frame `nw_behind` of tests/cutaway_walk.txt: 8032.5 11551.5 z0, facing
+//! south) the squares the original flags for player 0 are the ones below, as `pz-dump cutaway` prints them (`S` lines,
+//! the cutaway flag a square answers for the frame), byte-identical to the original game's FBORenderCutaways
+//! (`sh tools/oracle.sh cutaway`). The expected list is copied from that output, not computed here.
+//!
+//! Needs the game install and the save `2026-11-28_18-31-51` in `profile/Saves/Sandbox`; skipped without it.
+
+use std::path::{Path, PathBuf};
+
+use zomboid_scene::cutaway_view::{CutawayPlayer, CutawayView};
+use zomboid_scene::scene;
+
+/// (x, y, z, flag) of the `S` lines of frame `nw_behind`
+const NW_BEHIND: [(i32, i32, i32, i32); 48] = [
+    (8034, 11554, 0, 3), (8035, 11554, 0, 1), (8036, 11554, 0, 3), (8037, 11554, 0, 1), (8038, 11554, 0, 1),
+    (8039, 11554, 0, 1), (8034, 11555, 0, 2), (8036, 11555, 0, 2), (8034, 11556, 0, 2), (8036, 11556, 0, 2),
+    (8034, 11557, 0, 3), (8035, 11557, 0, 1), (8036, 11557, 0, 1), (8037, 11557, 0, 1), (8038, 11557, 0, 1),
+    (8039, 11557, 0, 1), (8034, 11558, 0, 2), (8034, 11559, 0, 3), (8035, 11559, 0, 1), (8036, 11559, 0, 1),
+    (8037, 11559, 0, 2), (8040, 11554, 0, 1), (8041, 11554, 0, 2), (8041, 11555, 0, 2), (8041, 11556, 0, 2),
+    (8040, 11557, 0, 1), (8041, 11557, 0, 2), (8041, 11558, 0, 2), (8041, 11559, 0, 2), (8034, 11560, 0, 2),
+    (8037, 11560, 0, 2), (8034, 11561, 0, 2), (8037, 11561, 0, 2), (8034, 11562, 0, 2), (8037, 11562, 0, 2),
+    (8034, 11563, 0, 2), (8037, 11563, 0, 2), (8034, 11564, 0, 1), (8035, 11564, 0, 1), (8036, 11564, 0, 1),
+    (8037, 11564, 0, 1), (8038, 11564, 0, 1), (8039, 11564, 0, 1), (8041, 11560, 0, 2), (8041, 11561, 0, 2),
+    (8041, 11562, 0, 2), (8041, 11563, 0, 2), (8040, 11564, 0, 1),
+];
+
+fn paths() -> (PathBuf, PathBuf) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    (
+        manifest.join("../../.."),
+        manifest.join("../../profile/Saves/Sandbox/2026-11-28_18-31-51"),
+    )
+}
+
+#[test]
+fn nw_behind_flags_equal_the_oracle() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    let mut view = CutawayView::new();
+    let player = CutawayPlayer { x: 8032.5, y: 11551.5, z: 0.0, forward: (0.0, 1.0) };
+    let changed = view.update(&scene, player, 1_000_000);
+    let got: Vec<(i32, i32, i32, i32)> = view.frame().flagged.iter().map(|(&(x, y, z), &f)| (x, y, z, f)).collect();
+    let mut want = NW_BEHIND.to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    // the walls of the cut squares were chosen
+    assert!(!view.frame().objects.is_empty());
+    assert!(!changed.is_empty());
+    // the same frame again: nothing changes
+    assert!(view.update(&scene, player, 1_000_100).is_empty());
+}

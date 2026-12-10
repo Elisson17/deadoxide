@@ -964,6 +964,13 @@ fn load_region_from_save_internal(
     Ok(scene)
 }
 
+impl SceneState {
+    /// The resident chunk at a world chunk position.
+    pub fn chunk_at(&self, wx: i32, wy: i32) -> Option<&IsoChunk> {
+        self.chunk_index.get(&(wx, wy)).map(|&i| &self.chunks[i])
+    }
+}
+
 /// The engine-side world a scene was built from, kept so that the scene can change (doors) and be rebuilt.
 pub struct SceneState {
     pub world: IsoWorld,
