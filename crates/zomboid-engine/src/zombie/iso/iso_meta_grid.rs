@@ -1,6 +1,6 @@
 //! zombie.iso.IsoMetaGrid: the world's meta data. So far: map folders, cell headers, rooms and buildings.
-use std::path::Path;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use super::building_def::BuildingDef;
@@ -902,7 +902,9 @@ impl IsoMetaGrid {
     pub fn get_associated_building_at(&self, x: i32, y: i32) -> Option<BuildingRef> {
         use super::iso_directions::IsoDirections as D;
         if let Some(c) = self.get_chunk_data_from_tile(x, y) {
-            if let Some(b) = c.get_associated_building_at(&self.room_defs, &self.building_defs, x, y) {
+            if let Some(b) =
+                c.get_associated_building_at(&self.room_defs, &self.building_defs, x, y)
+            {
                 return Some(b);
             }
         }
@@ -938,5 +940,4 @@ impl IsoMetaGrid {
         self.get_chunk_data_from_tile(x + dir.dx(), y + dir.dy())?
             .get_associated_building_at(&self.room_defs, &self.building_defs, x, y)
     }
-
 }

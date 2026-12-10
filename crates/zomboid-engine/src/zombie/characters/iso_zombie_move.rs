@@ -120,7 +120,12 @@ impl IsoZombie {
         // shouldIgnoreCollisionWithSquare: `getSitOnFurnitureObject() == null`, `hasPath()` false
         if let Some(t) = target {
             let g = Sq(rd.squares);
-            if let Some(o) = from_sq.test_collide_special_objects(&rd.world.sprites, &rd.world.alias, Some(t), &g) {
+            if let Some(o) = from_sq.test_collide_special_objects(
+                &rd.world.sprites,
+                &rd.world.alias,
+                Some(t),
+                &g,
+            ) {
                 // (`setCollidedWithDoor` and `setCollidedObject` are read for players only)
                 self.collide_with(
                     rd,
@@ -139,8 +144,13 @@ impl IsoZombie {
 
     /// IsoZombie.shouldSlideHeadAwayFromWalls
     fn should_slide_head_away_from_walls(&self) -> bool {
-        let idle_or_staggering = matches!(self.current_state, Some(ZombieState::Idle | ZombieState::StaggerBack));
-        if ((!self.on_floor && !self.sp.knocked_down) || self.sp.sit_against_wall) && !idle_or_staggering {
+        let idle_or_staggering = matches!(
+            self.current_state,
+            Some(ZombieState::Idle | ZombieState::StaggerBack)
+        );
+        if ((!self.on_floor && !self.sp.knocked_down) || self.sp.sit_against_wall)
+            && !idle_or_staggering
+        {
             return false;
         }
         // !isCrawling() || path2 == null && !isMoving(): then not climbing a fence or a window
@@ -556,8 +566,16 @@ impl IsoZombie {
         if pz_math::fastfloor(m.z) == 0
             && !in_building
             && !(if self.path.live_enabled {
-                rd.world.has_chunk_for_square(pz_math::fastfloor(self.sp.next_x),pz_math::fastfloor(self.sp.next_y))
-            }else{Self::is_in_loaded_area(pz_math::fastfloor(self.sp.next_x),pz_math::fastfloor(self.sp.next_y))})
+                rd.world.has_chunk_for_square(
+                    pz_math::fastfloor(self.sp.next_x),
+                    pz_math::fastfloor(self.sp.next_y),
+                )
+            } else {
+                Self::is_in_loaded_area(
+                    pz_math::fastfloor(self.sp.next_x),
+                    pz_math::fastfloor(self.sp.next_y),
+                )
+            })
             && path_or_walk
         {
             if self.sp.population_managed {
@@ -876,7 +894,9 @@ impl IsoZombie {
         // IsoGameCharacter.doDeferredMovement: attached path2 is moved by
         // PathFindBehavior2.update using the very same deferred magnitude.
         if self.path.live_enabled && self.path.live_path_attached {
-            if self.current_state==Some(ZombieState::WalkToward) {self.path.live_path_attached=false;}
+            if self.current_state == Some(ZombieState::WalkToward) {
+                self.path.live_path_attached = false;
+            }
             return;
         }
         // `getPath2() != null` never holds headless (no path is found); not climbing

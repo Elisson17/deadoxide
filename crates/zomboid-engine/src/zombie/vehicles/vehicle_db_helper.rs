@@ -9,5 +9,8 @@ pub fn is_player_alive(save_dir: &str, player_sql_id: i32) -> bool {
         return true;
     }
     player_sql_id != -1
-        && crate::zombie::savefile::player_db_helper::alive_in(&dir.join("vehicles.db"), player_sql_id)
+        && crate::zombie::savefile::player_db_helper::alive_in(
+            &dir.join("vehicles.db"),
+            player_sql_id,
+        )
 }

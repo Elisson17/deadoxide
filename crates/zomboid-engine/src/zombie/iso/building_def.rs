@@ -1,6 +1,6 @@
 use super::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
-use super::room_id;
 use super::room_def::RoomDef;
+use super::room_id;
 use crate::zombie::core::math::pz_math;
 
 /// zombie.iso.BuildingDef: the map-file side of a building. `rooms` and `emptyoutside` are handles into

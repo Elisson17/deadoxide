@@ -2,13 +2,13 @@
 //! GPU atlas packing so append-only uploads and full repacks share the cache.
 //! TileDepthTexture.java:137-149,238-288; TilesetDepthTexture.java:82-104,142-155;
 //! TileDepthModifier.java:18-42; TileDepthTextureAssignments.java:145-159.
+use crate::byte_cache::ByteCache;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc,mpsc},
+    sync::{mpsc, Arc},
 };
 use zomboid_content::atlas::{decode_png, Sprite};
-use crate::byte_cache::ByteCache;
 
 const TILE_W: usize = 128;
 const TILE_H: usize = 256;
@@ -26,7 +26,16 @@ pub enum DepthPreset {
 }
 
 impl DepthPreset {
-    pub const ALL:[Self;8]=[Self::Floor,Self::WDoorFrame,Self::NDoorFrame,Self::WWall,Self::NWall,Self::NWWall,Self::SEWall,Self::WholeTile];
+    pub const ALL: [Self; 8] = [
+        Self::Floor,
+        Self::WDoorFrame,
+        Self::NDoorFrame,
+        Self::WWall,
+        Self::NWall,
+        Self::NWWall,
+        Self::SEWall,
+        Self::WholeTile,
+    ];
     fn source(self) -> (&'static str, usize) {
         match self {
             Self::Floor => ("preset_depthmaps_01", 0),
@@ -82,114 +91,166 @@ pub struct DepthAtlas {
     assignments: HashMap<String, String>,
     sheets: HashMap<String, Option<Sheet>>,
     sheet_order: VecDeque<String>,
-    sheet_bytes:usize,
-    sheet_evictions:u64,
+    sheet_bytes: usize,
+    sheet_evictions: u64,
     tiles: ByteCache<(String, usize), Option<Arc<[u8]>>>,
     crops: ByteCache<(String, CropKey), Option<Arc<[u8]>>>,
 }
 
 /// Packing-independent request identity. A repack/growth changes atlas UVs,
 /// never the actual trimmed source pixels.
-#[derive(Clone,Debug,PartialEq,Eq,Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct DepthKey {
-    name:String,
-    crop:CropKey,
-    preset:DepthPreset,
+    name: String,
+    crop: CropKey,
+    preset: DepthPreset,
 }
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug)]
 pub struct DepthRequest {
-    key:DepthKey,
-    sprite:Sprite,
+    key: DepthKey,
+    sprite: Sprite,
 }
 impl DepthRequest {
-    pub fn new(name:&str,sprite:Sprite,preset:DepthPreset)->Self{
-        Self{key:DepthKey{name:name.to_owned(),crop:CropKey::new(&sprite,[0,0]),preset},sprite}
+    pub fn new(name: &str, sprite: Sprite, preset: DepthPreset) -> Self {
+        Self {
+            key: DepthKey {
+                name: name.to_owned(),
+                crop: CropKey::new(&sprite, [0, 0]),
+                preset,
+            },
+            sprite,
+        }
     }
 }
 
-type DepthPixels=Option<Arc<[u8]>>;
-type DepthResult=Result<DepthPixels,String>;
+type DepthPixels = Option<Arc<[u8]>>;
+type DepthResult = Result<DepthPixels, String>;
 
 /// One CPU worker owns all PNG decoding and crop caches. The render thread
 /// sees only prepared R8 rectangles (including genuine missing-map results).
 /// No unprepared texture may be confused with a known missing texture.
 pub struct DepthWorker {
-    send:mpsc::Sender<Vec<DepthRequest>>,
-    receive:mpsc::Receiver<(DepthKey,DepthResult)>,
-    pending:HashSet<DepthKey>,
-    ready:HashMap<DepthKey,DepthResult>,
-    cache_stats:Arc<std::sync::Mutex<[crate::byte_cache::CacheStats;3]>>,
+    send: mpsc::Sender<Vec<DepthRequest>>,
+    receive: mpsc::Receiver<(DepthKey, DepthResult)>,
+    pending: HashSet<DepthKey>,
+    ready: HashMap<DepthKey, DepthResult>,
+    cache_stats: Arc<std::sync::Mutex<[crate::byte_cache::CacheStats; 3]>>,
 }
 impl DepthWorker {
-    pub fn new(root:&Path)->Result<Self,String>{
-        let mut loader=DepthAtlas::new(root)?;
-        let (send,jobs)=mpsc::channel::<Vec<DepthRequest>>();
-        let (results,receive)=mpsc::channel();
-        let cache_stats=Arc::new(std::sync::Mutex::new(loader.cache_stats()));
-        let worker_stats=cache_stats.clone();
-        std::thread::Builder::new().name("tile-depth-decode".into()).spawn(move||{
-            while let Ok(mut batch)=jobs.recv(){
-                // Tiles of the same source sheet consecutively, avoiding
-                // eviction/re-decode within the small decoded sheet LRU.
-                batch.sort_by(|a,b|a.key.name.cmp(&b.key.name));
-                for r in batch{
-                    let result=loader.pixels_shared(&r.key.name,&r.sprite,[0,0])
-                        .and_then(|p|if p.is_some(){Ok(p)}else{loader.preset_shared(&r.sprite,r.key.preset)});
-                    if results.send((r.key,result)).is_err(){return;}
+    pub fn new(root: &Path) -> Result<Self, String> {
+        let mut loader = DepthAtlas::new(root)?;
+        let (send, jobs) = mpsc::channel::<Vec<DepthRequest>>();
+        let (results, receive) = mpsc::channel();
+        let cache_stats = Arc::new(std::sync::Mutex::new(loader.cache_stats()));
+        let worker_stats = cache_stats.clone();
+        std::thread::Builder::new()
+            .name("tile-depth-decode".into())
+            .spawn(move || {
+                while let Ok(mut batch) = jobs.recv() {
+                    // Tiles of the same source sheet consecutively, avoiding
+                    // eviction/re-decode within the small decoded sheet LRU.
+                    batch.sort_by(|a, b| a.key.name.cmp(&b.key.name));
+                    for r in batch {
+                        let result = loader
+                            .pixels_shared(&r.key.name, &r.sprite, [0, 0])
+                            .and_then(|p| {
+                                if p.is_some() {
+                                    Ok(p)
+                                } else {
+                                    loader.preset_shared(&r.sprite, r.key.preset)
+                                }
+                            });
+                        if results.send((r.key, result)).is_err() {
+                            return;
+                        }
+                    }
+                    if let Ok(mut stats) = worker_stats.lock() {
+                        *stats = loader.cache_stats();
+                    }
                 }
-                if let Ok(mut stats)=worker_stats.lock(){*stats=loader.cache_stats();}
-            }
-        }).map_err(|e|format!("depth worker spawn: {e}"))?;
-        Ok(Self{send,receive,pending:HashSet::new(),ready:HashMap::new(),cache_stats})
+            })
+            .map_err(|e| format!("depth worker spawn: {e}"))?;
+        Ok(Self {
+            send,
+            receive,
+            pending: HashSet::new(),
+            ready: HashMap::new(),
+            cache_stats,
+        })
     }
-    fn collect(&mut self,key:DepthKey,result:DepthResult){
+    fn collect(&mut self, key: DepthKey, result: DepthResult) {
         self.pending.remove(&key);
-        self.ready.insert(key,result);
+        self.ready.insert(key, result);
     }
-    pub fn poll(&mut self)->Result<(),String>{
-        loop{
-            match self.receive.try_recv(){
-                Ok((k,v))=>self.collect(k,v),
-                Err(mpsc::TryRecvError::Empty)=>return Ok(()),
-                Err(mpsc::TryRecvError::Disconnected)=>return Err("depth worker disconnected".into()),
+    pub fn poll(&mut self) -> Result<(), String> {
+        loop {
+            match self.receive.try_recv() {
+                Ok((k, v)) => self.collect(k, v),
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("depth worker disconnected".into())
+                }
             }
         }
     }
-    pub fn prepare(&mut self,requests:&[DepthRequest])->Result<bool,String>{
+    pub fn prepare(&mut self, requests: &[DepthRequest]) -> Result<bool, String> {
         self.poll()?;
         // Do not mark any unsent work pending if a cached decode error exists.
-        for r in requests{
-            if let Some(Err(e))=self.ready.get(&r.key){return Err(e.clone());}
-        }
-        let mut batch=Vec::new();
-        let mut ready=true;
-        for r in requests{
-            if !self.ready.contains_key(&r.key){
-                ready=false;
-                if self.pending.insert(r.key.clone()){batch.push(r.clone());}
+        for r in requests {
+            if let Some(Err(e)) = self.ready.get(&r.key) {
+                return Err(e.clone());
             }
         }
-        if !batch.is_empty(){self.send.send(batch).map_err(|_|"depth worker disconnected")?;}
+        let mut batch = Vec::new();
+        let mut ready = true;
+        for r in requests {
+            if !self.ready.contains_key(&r.key) {
+                ready = false;
+                if self.pending.insert(r.key.clone()) {
+                    batch.push(r.clone());
+                }
+            }
+        }
+        if !batch.is_empty() {
+            self.send
+                .send(batch)
+                .map_err(|_| "depth worker disconnected")?;
+        }
         Ok(ready)
     }
     /// Explicit initial/offline path only; no decode happens in the caller.
-    pub fn wait(&mut self,requests:&[DepthRequest])->Result<(),String>{
-        while !self.prepare(requests)?{
-            let (key,result)=self.receive.recv().map_err(|_|"depth worker disconnected")?;
-            self.collect(key,result);
+    pub fn wait(&mut self, requests: &[DepthRequest]) -> Result<(), String> {
+        while !self.prepare(requests)? {
+            let (key, result) = self
+                .receive
+                .recv()
+                .map_err(|_| "depth worker disconnected")?;
+            self.collect(key, result);
         }
         Ok(())
     }
-    pub(crate) fn cache_stats(&self)->[crate::byte_cache::CacheStats;3]{self.cache_stats.lock().map(|s|*s).unwrap_or_default()}
-    pub(crate) fn ready_bytes(&self)->usize{self.ready.values().filter_map(|r|r.as_ref().ok().and_then(|p|p.as_ref())).map(|p|p.len()).sum()}
+    pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
+        self.cache_stats.lock().map(|s| *s).unwrap_or_default()
+    }
+    pub(crate) fn ready_bytes(&self) -> usize {
+        self.ready
+            .values()
+            .filter_map(|r| r.as_ref().ok().and_then(|p| p.as_ref()))
+            .map(|p| p.len())
+            .sum()
+    }
     // Preserve all current-scene rectangles (repack may need them) and
     // outstanding results. Old, unreferenced rectangles are reloadable.
-    pub(crate) fn retain_resident(&mut self,requests:&[DepthRequest]){
-        let keys:HashSet<_>=requests.iter().map(|r|&r.key).collect();
-        self.ready.retain(|k,_|keys.contains(k)||self.pending.contains(k));
+    pub(crate) fn retain_resident(&mut self, requests: &[DepthRequest]) {
+        let keys: HashSet<_> = requests.iter().map(|r| &r.key).collect();
+        self.ready
+            .retain(|k, _| keys.contains(k) || self.pending.contains(k));
     }
-    pub fn get(&self,request:&DepthRequest)->Result<DepthPixels,String>{
-        self.ready.get(&request.key).ok_or("unprepared depth rectangle")?.clone()
+    pub fn get(&self, request: &DepthRequest) -> Result<DepthPixels, String> {
+        self.ready
+            .get(&request.key)
+            .ok_or("unprepared depth rectangle")?
+            .clone()
     }
 }
 
@@ -207,14 +268,25 @@ impl DepthAtlas {
             assignments,
             sheets: HashMap::new(),
             sheet_order: VecDeque::new(),
-            sheet_bytes:0,sheet_evictions:0,
-            tiles: ByteCache::new(64*1024*1024,16384),
-            crops: ByteCache::new(64*1024*1024,32768),
+            sheet_bytes: 0,
+            sheet_evictions: 0,
+            tiles: ByteCache::new(64 * 1024 * 1024, 16384),
+            crops: ByteCache::new(64 * 1024 * 1024, 32768),
         })
     }
 
-    pub(crate) fn cache_stats(&self)->[crate::byte_cache::CacheStats;3]{
-        [crate::byte_cache::CacheStats{bytes:self.sheet_bytes,budget:96*1024*1024,entries:self.sheets.len(),evictions:self.sheet_evictions,..Default::default()},self.tiles.stats(),self.crops.stats()]
+    pub(crate) fn cache_stats(&self) -> [crate::byte_cache::CacheStats; 3] {
+        [
+            crate::byte_cache::CacheStats {
+                bytes: self.sheet_bytes,
+                budget: 96 * 1024 * 1024,
+                entries: self.sheets.len(),
+                evictions: self.sheet_evictions,
+                ..Default::default()
+            },
+            self.tiles.stats(),
+            self.crops.stats(),
+        ]
     }
 
     /// Original sprite-specific map or assigned map, without a guessed fallback.
@@ -231,10 +303,17 @@ impl DepthAtlas {
         sprite: &Sprite,
         offset: [i32; 2],
     ) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.pixels_shared(name,sprite,offset)?.map(|p|p.to_vec()))
+        Ok(self
+            .pixels_shared(name, sprite, offset)?
+            .map(|p| p.to_vec()))
     }
 
-    fn pixels_shared(&mut self,name:&str,sprite:&Sprite,offset:[i32;2])->Result<DepthPixels,String>{
+    fn pixels_shared(
+        &mut self,
+        name: &str,
+        sprite: &Sprite,
+        offset: [i32; 2],
+    ) -> Result<DepthPixels, String> {
         let key = (name.to_owned(), CropKey::new(sprite, offset));
         if let Some(v) = self.crops.get(&key) {
             return Ok(v.clone());
@@ -244,8 +323,8 @@ impl DepthAtlas {
             .map(|t| crop(&t, key.1))
             .transpose()?
             .map(Arc::<[u8]>::from);
-        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
-        self.crops.insert(key, result.clone(),bytes);
+        let bytes = key.0.capacity() + result.as_ref().map_or(0, |v| v.len());
+        self.crops.insert(key, result.clone(), bytes);
         Ok(result)
     }
 
@@ -253,9 +332,13 @@ impl DepthAtlas {
     /// A parent's assigned map cannot be reconstructed from the crop of
     /// its color sprite: an attachment may extend outside that crop.
     /// No preset fallback here; IsoSprite tests nonempty depthTexture.
-    pub fn assigned_tile(&mut self,name:&str)->Result<Option<Arc<[u8]>>,String>{
-        if let Some(tile)=self.named_tile(name)?{return Ok(Some(tile));}
-        if let Some(other)=self.assignments.get(name).cloned(){return self.named_tile(&other);}
+    pub fn assigned_tile(&mut self, name: &str) -> Result<Option<Arc<[u8]>>, String> {
+        if let Some(tile) = self.named_tile(name)? {
+            return Ok(Some(tile));
+        }
+        if let Some(other) = self.assignments.get(name).cloned() {
+            return self.named_tile(&other);
+        }
         Ok(None)
     }
 
@@ -265,16 +348,20 @@ impl DepthAtlas {
         sprite: &Sprite,
         preset: DepthPreset,
     ) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.preset_shared(sprite,preset)?.map(|p|p.to_vec()))
+        Ok(self.preset_shared(sprite, preset)?.map(|p| p.to_vec()))
     }
 
     /// Original whole preset map for TileSeamModifier's independent UVs.
-    pub fn preset_tile(&mut self,preset:DepthPreset)->Result<Option<Arc<[u8]>>,String>{
-        let (sheet,index)=preset.source();
-        self.tile(sheet,index)
+    pub fn preset_tile(&mut self, preset: DepthPreset) -> Result<Option<Arc<[u8]>>, String> {
+        let (sheet, index) = preset.source();
+        self.tile(sheet, index)
     }
 
-    fn preset_shared(&mut self,sprite:&Sprite,preset:DepthPreset)->Result<DepthPixels,String>{
+    fn preset_shared(
+        &mut self,
+        sprite: &Sprite,
+        preset: DepthPreset,
+    ) -> Result<DepthPixels, String> {
         let (sheet, index) = preset.source();
         let key = (
             format!("__preset_{sheet}_{index}"),
@@ -288,8 +375,8 @@ impl DepthAtlas {
             .map(|t| crop(&t, key.1))
             .transpose()?
             .map(Arc::<[u8]>::from);
-        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
-        self.crops.insert(key, result.clone(),bytes);
+        let bytes = key.0.capacity() + result.as_ref().map_or(0, |v| v.len());
+        self.crops.insert(key, result.clone(), bytes);
         Ok(result)
     }
 
@@ -329,9 +416,17 @@ impl DepthAtlas {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             };
-            if let Some(s)=sheet.as_ref(){self.sheet_bytes+=s.pixels.capacity();}
-            else if self.sheets.len()>=4096 {
-                if let Some(key)=self.sheets.iter().find(|(_,v)|v.is_none()).map(|(k,_)|k.clone()){self.sheets.remove(&key);}
+            if let Some(s) = sheet.as_ref() {
+                self.sheet_bytes += s.pixels.capacity();
+            } else if self.sheets.len() >= 4096 {
+                if let Some(key) = self
+                    .sheets
+                    .iter()
+                    .find(|(_, v)| v.is_none())
+                    .map(|(k, _)| k.clone())
+                {
+                    self.sheets.remove(&key);
+                }
             }
             self.sheets.insert(name.to_owned(), sheet);
         }
@@ -340,7 +435,6 @@ impl DepthAtlas {
         if self.sheets.get(name).is_some_and(Option::is_some) {
             self.sheet_order.retain(|s| s != name);
             self.sheet_order.push_back(name.to_owned());
-
         }
         let result = self
             .sheets
@@ -348,12 +442,17 @@ impl DepthAtlas {
             .and_then(Option::as_ref)
             .and_then(|s| extract(s, name, index))
             .map(Arc::<[u8]>::from);
-        while self.sheet_order.len()>3||self.sheet_bytes>96*1024*1024{
-            let Some(old)=self.sheet_order.pop_front()else{break;};
-            if let Some(Some(sheet))=self.sheets.remove(&old){self.sheet_bytes-=sheet.pixels.capacity();self.sheet_evictions+=1;}
+        while self.sheet_order.len() > 3 || self.sheet_bytes > 96 * 1024 * 1024 {
+            let Some(old) = self.sheet_order.pop_front() else {
+                break;
+            };
+            if let Some(Some(sheet)) = self.sheets.remove(&old) {
+                self.sheet_bytes -= sheet.pixels.capacity();
+                self.sheet_evictions += 1;
+            }
         }
-        let bytes=key.0.capacity()+result.as_ref().map_or(0,|v|v.len());
-        self.tiles.insert(key, result.clone(),bytes);
+        let bytes = key.0.capacity() + result.as_ref().map_or(0, |v| v.len());
+        self.tiles.insert(key, result.clone(), bytes);
         Ok(result)
     }
 }
@@ -492,21 +591,41 @@ mod tests {
         assert!(!a.contains_key("foo_2"));
     }
     #[test]
-    fn worker_pending_is_not_missing_and_repacking_reuses_result(){
+    fn worker_pending_is_not_missing_and_repacking_reuses_result() {
         // Nonexistent directory produces genuine missing original and
         // preset sheets, without generating or touching any game asset.
-        let root=std::env::temp_dir().join(format!("deadoxide-depth-missing-{}",std::process::id()));
-        let mut worker=DepthWorker::new(&root).unwrap();
-        let sprite=Sprite{layer:0,ax:1,ay:2,w:2,h:3,off_x:0,off_y:0,orig_w:128,orig_h:256};
-        let request=DepthRequest::new("nonexistent_0",sprite,DepthPreset::Floor);
+        let root =
+            std::env::temp_dir().join(format!("deadoxide-depth-missing-{}", std::process::id()));
+        let mut worker = DepthWorker::new(&root).unwrap();
+        let sprite = Sprite {
+            layer: 0,
+            ax: 1,
+            ay: 2,
+            w: 2,
+            h: 3,
+            off_x: 0,
+            off_y: 0,
+            orig_w: 128,
+            orig_h: 256,
+        };
+        let request = DepthRequest::new("nonexistent_0", sprite, DepthPreset::Floor);
         assert!(worker.get(&request).is_err());
         assert!(!worker.prepare(std::slice::from_ref(&request)).unwrap());
         worker.wait(std::slice::from_ref(&request)).unwrap();
         assert!(worker.get(&request).unwrap().is_none());
-        let repack=DepthRequest::new("nonexistent_0",Sprite{layer:5,ax:100,ay:90,..sprite},DepthPreset::Floor);
+        let repack = DepthRequest::new(
+            "nonexistent_0",
+            Sprite {
+                layer: 5,
+                ax: 100,
+                ay: 90,
+                ..sprite
+            },
+            DepthPreset::Floor,
+        );
         assert!(worker.prepare(std::slice::from_ref(&repack)).unwrap());
         assert!(worker.get(&repack).unwrap().is_none());
-        let changed=DepthRequest::new("nonexistent_0",sprite,DepthPreset::WWall);
+        let changed = DepthRequest::new("nonexistent_0", sprite, DepthPreset::WWall);
         assert!(worker.get(&changed).is_err());
         assert!(!worker.prepare(std::slice::from_ref(&changed)).unwrap());
         worker.wait(&[changed]).unwrap();

@@ -64,87 +64,119 @@ pub struct PlayerStandIn {
 }
 
 /// Preserve the source order in the snapshot, plus O(1) membership.
-#[derive(Clone,Debug,Default)]
+#[derive(Clone, Debug, Default)]
 pub struct LoadedChunks {
-    ordered:Rc<[(i32,i32)]>,
-    membership:Rc<std::collections::HashSet<(i32,i32)>>,
+    ordered: Rc<[(i32, i32)]>,
+    membership: Rc<std::collections::HashSet<(i32, i32)>>,
 }
-impl FromIterator<(i32,i32)> for LoadedChunks {
-    fn from_iter<T:IntoIterator<Item=(i32,i32)>>(iter:T)->Self{
-        let ordered:Rc<[(i32,i32)]>=iter.into_iter().collect();
-        let membership=Rc::new(ordered.iter().copied().collect());
-        Self{ordered,membership}
+impl FromIterator<(i32, i32)> for LoadedChunks {
+    fn from_iter<T: IntoIterator<Item = (i32, i32)>>(iter: T) -> Self {
+        let ordered: Rc<[(i32, i32)]> = iter.into_iter().collect();
+        let membership = Rc::new(ordered.iter().copied().collect());
+        Self {
+            ordered,
+            membership,
+        }
     }
 }
-impl LoadedChunks{
-    pub fn iter(&self)->impl Iterator<Item=&(i32,i32)>{self.ordered.iter()}
-    pub fn contains(&self,p:&(i32,i32))->bool{self.membership.contains(p)}
+impl LoadedChunks {
+    pub fn iter(&self) -> impl Iterator<Item = &(i32, i32)> {
+        self.ordered.iter()
+    }
+    pub fn contains(&self, p: &(i32, i32)) -> bool {
+        self.membership.contains(p)
+    }
 }
 /// Tick snapshot for exact local crowd counts. For small crowds the linear
 /// scan is cheaper; large crowds are indexed once, with the original distance
 /// predicate still applied to every candidate (including the actor itself).
-#[derive(Clone,Debug,Default)]
-pub struct CrowdPositions{
-    positions:Rc<[(f32,f32)]>,
-    buckets:Option<Rc<std::collections::HashMap<(i32,i32),Vec<usize>>>>,
+#[derive(Clone, Debug, Default)]
+pub struct CrowdPositions {
+    positions: Rc<[(f32, f32)]>,
+    buckets: Option<Rc<std::collections::HashMap<(i32, i32), Vec<usize>>>>,
 }
-impl FromIterator<(f32,f32)> for CrowdPositions{
-    fn from_iter<T:IntoIterator<Item=(f32,f32)>>(iter:T)->Self{
-        let positions:Rc<[(f32,f32)]>=iter.into_iter().collect();
-        let buckets=(positions.len()>=64).then(||{
-            let mut b=std::collections::HashMap::<_,Vec<usize>>::new();
-            for (i,&(x,y)) in positions.iter().enumerate(){
-                if x.is_finite()&&y.is_finite(){b.entry((x.floor() as i32,y.floor() as i32)).or_default().push(i);}
+impl FromIterator<(f32, f32)> for CrowdPositions {
+    fn from_iter<T: IntoIterator<Item = (f32, f32)>>(iter: T) -> Self {
+        let positions: Rc<[(f32, f32)]> = iter.into_iter().collect();
+        let buckets = (positions.len() >= 64).then(|| {
+            let mut b = std::collections::HashMap::<_, Vec<usize>>::new();
+            for (i, &(x, y)) in positions.iter().enumerate() {
+                if x.is_finite() && y.is_finite() {
+                    b.entry((x.floor() as i32, y.floor() as i32))
+                        .or_default()
+                        .push(i);
+                }
             }
             Rc::new(b)
         });
-        Self{positions,buckets}
+        Self { positions, buckets }
     }
 }
-impl From<Vec<(f32,f32)>> for CrowdPositions{
-    fn from(value:Vec<(f32,f32)>)->Self{value.into_iter().collect()}
+impl From<Vec<(f32, f32)>> for CrowdPositions {
+    fn from(value: Vec<(f32, f32)>) -> Self {
+        value.into_iter().collect()
+    }
 }
-impl CrowdPositions{
-    pub fn count_near(&self,x:f32,y:f32)->i32{
-        let near=|(px,py):(f32,f32)|{
-            let (dx,dy)=(f64::from(px-x),f64::from(py-y));
-            ((dx*dx+dy*dy).sqrt() as f32)<1.5
+impl CrowdPositions {
+    pub fn count_near(&self, x: f32, y: f32) -> i32 {
+        let near = |(px, py): (f32, f32)| {
+            let (dx, dy) = (f64::from(px - x), f64::from(py - y));
+            ((dx * dx + dy * dy).sqrt() as f32) < 1.5
         };
-        if !x.is_finite()||!y.is_finite(){return 0;}
-        if let Some(b)=&self.buckets{
-            let (cx,cy)=(x.floor() as i32,y.floor() as i32);
-            let mut count=0;
-            for bx in cx.saturating_sub(2)..=cx.saturating_add(2){
-                for by in cy.saturating_sub(2)..=cy.saturating_add(2){
-                    if let Some(ids)=b.get(&(bx,by)){
-                        count+=ids.iter().filter(|&&i|near(self.positions[i])).count();
+        if !x.is_finite() || !y.is_finite() {
+            return 0;
+        }
+        if let Some(b) = &self.buckets {
+            let (cx, cy) = (x.floor() as i32, y.floor() as i32);
+            let mut count = 0;
+            for bx in cx.saturating_sub(2)..=cx.saturating_add(2) {
+                for by in cy.saturating_sub(2)..=cy.saturating_add(2) {
+                    if let Some(ids) = b.get(&(bx, by)) {
+                        count += ids.iter().filter(|&&i| near(self.positions[i])).count();
                     }
                 }
             }
             count as i32
-        }else{self.positions.iter().copied().filter(|&p|near(p)).count() as i32}
+        } else {
+            self.positions.iter().copied().filter(|&p| near(p)).count() as i32
+        }
     }
 }
 #[cfg(test)]
-mod snapshot_perf_tests{
+mod snapshot_perf_tests {
     use super::*;
     #[test]
-    fn chunk_membership_and_order_share_snapshots(){
-        let chunks:LoadedChunks=[(7,1),(-1,4),(2,3)].into_iter().collect();
-        let copy=chunks.clone();
-        assert!(Rc::ptr_eq(&chunks.ordered,&copy.ordered));
-        assert!(Rc::ptr_eq(&chunks.membership,&copy.membership));
-        assert_eq!(copy.iter().copied().collect::<Vec<_>>(),vec![(7,1),(-1,4),(2,3)]);
-        assert!(copy.contains(&(-1,4)));assert!(!copy.contains(&(0,4)));
+    fn chunk_membership_and_order_share_snapshots() {
+        let chunks: LoadedChunks = [(7, 1), (-1, 4), (2, 3)].into_iter().collect();
+        let copy = chunks.clone();
+        assert!(Rc::ptr_eq(&chunks.ordered, &copy.ordered));
+        assert!(Rc::ptr_eq(&chunks.membership, &copy.membership));
+        assert_eq!(
+            copy.iter().copied().collect::<Vec<_>>(),
+            vec![(7, 1), (-1, 4), (2, 3)]
+        );
+        assert!(copy.contains(&(-1, 4)));
+        assert!(!copy.contains(&(0, 4)));
     }
     #[test]
-    fn indexed_crowd_matches_exact_native_distance(){
-        let points:Vec<_>=(-12..12).flat_map(|x|(-12..12).map(move|y|(x as f32*0.31,y as f32*0.27))).chain([(0.,0.),(1.5,0.),(f32::NAN,0.)]).collect();
-        let crowd:CrowdPositions=points.iter().copied().collect();
-        let linear=CrowdPositions{positions:points.into(),buckets:None};
+    fn indexed_crowd_matches_exact_native_distance() {
+        let points: Vec<_> = (-12..12)
+            .flat_map(|x| (-12..12).map(move |y| (x as f32 * 0.31, y as f32 * 0.27)))
+            .chain([(0., 0.), (1.5, 0.), (f32::NAN, 0.)])
+            .collect();
+        let crowd: CrowdPositions = points.iter().copied().collect();
+        let linear = CrowdPositions {
+            positions: points.into(),
+            buckets: None,
+        };
         assert!(crowd.buckets.is_some());
-        assert!(Rc::ptr_eq(&crowd.positions,&crowd.clone().positions));
-        for x in -15..15{for y in -15..15{let (x,y)=(x as f32*0.19,y as f32*0.21);assert_eq!(crowd.count_near(x,y),linear.count_near(x,y));}}
+        assert!(Rc::ptr_eq(&crowd.positions, &crowd.clone().positions));
+        for x in -15..15 {
+            for y in -15..15 {
+                let (x, y) = (x as f32 * 0.19, y as f32 * 0.21);
+                assert_eq!(crowd.count_near(x, y), linear.count_near(x, y));
+            }
+        }
     }
 }
 
@@ -732,7 +764,9 @@ impl IsoZombie {
         if self.side_of_staircase(rd) {
             return false;
         }
-        if self.current_state==Some(ZombieState::TurnAlerted) && !self.is_facing_target(rd) {return false;}
+        if self.current_state == Some(ZombieState::TurnAlerted) && !self.is_facing_target(rd) {
+            return false;
+        }
         let len = self.sp.vector_to_target.get_length();
         if len > 3.5f32 {
             return false;
@@ -1260,7 +1294,10 @@ impl IsoZombie {
     /// visible model using the same tracks that supply deferred movement.
     /// The headless oracle deliberately continues to use tick_sp instead.
     pub fn tick_live_visual_sp(
-        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+        max_alpha: f32,
     ) -> Result<(), String> {
         self.tick_sp_impl(world, squares, Some(max_alpha), None)
     }
@@ -1269,13 +1306,18 @@ impl IsoZombie {
     /// The scene owns the sound manager and its independent Math.random
     /// stream; it is consulted only after the original memory/vector stage.
     pub fn tick_live_visual_sp_with_hearing(
-        &mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, max_alpha: f32,
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+        max_alpha: f32,
         mut hearing: impl FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
     ) -> Result<(), String> {
         self.tick_sp_impl(world, squares, Some(max_alpha), Some(&mut hearing))
     }
 
-    pub fn live_visual_pose(&self) -> Option<&crate::zombie::core::skinnedmodel::animation::pose::SkeletonPose> {
+    pub fn live_visual_pose(
+        &self,
+    ) -> Option<&crate::zombie::core::skinnedmodel::animation::pose::SkeletonPose> {
         self.sp.anim_player.as_ref()?.standard_pose()
     }
 
@@ -1283,15 +1325,23 @@ impl IsoZombie {
         Some(self.sp.anim_player.as_ref()?.get_rendered_angle())
     }
 
-    fn tick_sp_impl(&mut self, world: &mut ZombieWorld, squares: &dyn GetSquare, alpha: Option<f32>,
-        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    fn tick_sp_impl(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+        alpha: Option<f32>,
+        hearing: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+        >,
     ) -> Result<(), String> {
         let spw = world
             .sp
             .clone()
             .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
         let rd = SpRead::new(squares, &spw);
-        if self.path.live_enabled {self.path.live_ticks+=1;}
+        if self.path.live_enabled {
+            self.path.live_ticks += 1;
+        }
         self.preupdate_with_alpha(world, alpha.unwrap_or(0.0))?;
         self.update_sp(world, &rd, hearing)?;
         rd.check()?;
@@ -1300,25 +1350,46 @@ impl IsoZombie {
     }
 
     /// Split tick allows the caller to apply thump edits before postupdate.
-    pub fn tick_sp_update(&mut self, world:&mut ZombieWorld, squares:&dyn GetSquare)->Result<(),String>{
-        let spw=world.sp.clone().ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
-        let rd=SpRead::new(squares,&spw);
-        if self.path.live_enabled {self.path.live_ticks+=1;}
+    pub fn tick_sp_update(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
+        let spw = world
+            .sp
+            .clone()
+            .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd = SpRead::new(squares, &spw);
+        if self.path.live_enabled {
+            self.path.live_ticks += 1;
+        }
         self.preupdate(world)?;
-        self.update_sp(world,&rd,None)?;
+        self.update_sp(world, &rd, None)?;
         rd.check()
     }
-    pub fn tick_sp_postupdate(&mut self, world:&mut ZombieWorld, squares:&dyn GetSquare)->Result<(),String>{
-        let spw=world.sp.clone().ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
-        let rd=SpRead::new(squares,&spw);
-        self.postupdate_sp(world,&rd,false)?;
+    pub fn tick_sp_postupdate(
+        &mut self,
+        world: &mut ZombieWorld,
+        squares: &dyn GetSquare,
+    ) -> Result<(), String> {
+        let spw = world
+            .sp
+            .clone()
+            .ok_or("IsoZombie.tick_sp: the world has no single-player part")?;
+        let rd = SpRead::new(squares, &spw);
+        self.postupdate_sp(world, &rd, false)?;
         rd.check()
     }
 
     /// zombie.characters.IsoZombie.update -> updateInternal for the single-player zombie with a plain player target
     /// (no sounds, no corpses, no other zombies, no vehicles, no doors or windows in reach).
-    fn update_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead,
-        hearing: Option<&mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>>,
+    fn update_sp(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        hearing: Option<
+            &mut dyn FnMut(&mut IsoZombie, &mut ZombieWorld, &dyn GetSquare) -> Result<(), String>,
+        >,
     ) -> Result<(), String> {
         let mult = world.multiplier;
         let thirty = world.thirty_fps_multiplier();
@@ -1401,14 +1472,20 @@ impl IsoZombie {
         // IsoZombie.update: clear lastHeardSound outside the two supported
         // path states or ClimbThroughWindow.
         // The headless/no-hearing tick retains its original behavior.
-        if let Some(respond_to_sound)=hearing {
-            if !matches!(self.current_state,Some(ZombieState::PathFind|ZombieState::WalkToward|ZombieState::ClimbWindow)) {
-                self.sp.last_heard_sound=None;
+        if let Some(respond_to_sound) = hearing {
+            if !matches!(
+                self.current_state,
+                Some(ZombieState::PathFind | ZombieState::WalkToward | ZombieState::ClimbWindow)
+            ) {
+                self.sp.last_heard_sound = None;
             }
-            if self.time_since_seen_flesh>240.0 && self.time_since_respond_to_sound>5.0 {
-                respond_to_sound(self,world,rd.squares)?;
+            if self.time_since_seen_flesh > 240.0 && self.time_since_respond_to_sound > 5.0 {
+                respond_to_sound(self, world, rd.squares)?;
             }
-        } else if self.sp.world_sound_made && self.time_since_seen_flesh > 240.0 && self.time_since_respond_to_sound > 5.0 {
+        } else if self.sp.world_sound_made
+            && self.time_since_seen_flesh > 240.0
+            && self.time_since_respond_to_sound > 5.0
+        {
             return Err("IsoZombie.RespondToSound: a zombie that answers the world sound of a hit is not ported".into());
         }
         // RespondToSound may reset the timer. Increment it afterwards, not
@@ -1501,7 +1578,9 @@ impl IsoZombie {
         match self.current_state {
             None => Ok(()),
             Some(ZombieState::Idle) => self.idle_execute_sp(world, rd),
-            Some(ZombieState::PathFind) if self.path.live_enabled => self.path_find_execute_live(world,rd),
+            Some(ZombieState::PathFind) if self.path.live_enabled => {
+                self.path_find_execute_live(world, rd)
+            }
             Some(ZombieState::PathFind) => self.path_find_execute(),
             Some(ZombieState::Lunge) => self.lunge_execute(world, rd),
             Some(ZombieState::Attack) => self.attack_execute(world, rd),
@@ -1516,7 +1595,9 @@ impl IsoZombie {
             // ZombieFallDownState and ZombieGetUpState have no execute (the base State's is empty)
             Some(ZombieState::FallDown) | Some(ZombieState::GetUp) => Ok(()),
             Some(ZombieState::OnGround) => self.on_ground_execute(world, rd),
-            Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)=>self.hit_reaction_execute(world.multiplier),
+            Some(ZombieState::FloorHitReaction | ZombieState::HitReaction) => {
+                self.hit_reaction_execute(world.multiplier)
+            }
             // ZombieReanimateState and CrawlingZombieTurnState have no execute
             Some(ZombieState::Reanimate) | Some(ZombieState::CrawlingTurn) => Ok(()),
             Some(ZombieState::Thump) => self.thump_execute(world, rd),
@@ -1559,7 +1640,7 @@ impl IsoZombie {
             }
             ZombieState::OnGround => self.on_ground_enter(world),
             ZombieState::GetUp => self.get_up_enter(),
-            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_enter(),
+            ZombieState::FloorHitReaction | ZombieState::HitReaction => self.hit_reaction_enter(),
             ZombieState::CrawlingTurn => Ok(()),
             ZombieState::Thump => self.thump_enter(world),
             ZombieState::ClimbFence => self.climb_fence_enter(world, rd),
@@ -1593,7 +1674,10 @@ impl IsoZombie {
                 self.eat_body_exit();
                 Ok(())
             }
-            ZombieState::Idle | ZombieState::Lunge | ZombieState::FaceTarget | ZombieState::Sitting => Ok(()),
+            ZombieState::Idle
+            | ZombieState::Lunge
+            | ZombieState::FaceTarget
+            | ZombieState::Sitting => Ok(()),
             ZombieState::TurnAlerted => self.turn_alerted_exit(rd),
             ZombieState::Reanimate => self.sp_clear_variable("ReanimateAnim"),
             ZombieState::Thump => {
@@ -1617,7 +1701,9 @@ impl IsoZombie {
             }
             // ZombieOnGroundState.exit is empty
             ZombieState::OnGround => Ok(()),
-            ZombieState::FloorHitReaction | ZombieState::HitReaction=>self.hit_reaction_exit(world),
+            ZombieState::FloorHitReaction | ZombieState::HitReaction => {
+                self.hit_reaction_exit(world)
+            }
             ZombieState::GetUp => {
                 self.get_up_exit();
                 Ok(())
@@ -1671,7 +1757,12 @@ impl IsoZombie {
     /// IsoZombie.postupdate -> IsoGameCharacter.postUpdateInternal: on an animation update frame the animation
     /// player, the turning flags, the action context, the animator and the player's angles; then
     /// `canSeeTarget = isTargetVisible()`.
-    fn postupdate_sp(&mut self, world: &mut ZombieWorld, rd: &SpRead, visual: bool) -> Result<(), String> {
+    fn postupdate_sp(
+        &mut self,
+        world: &mut ZombieWorld,
+        rd: &SpRead,
+        visual: bool,
+    ) -> Result<(), String> {
         let mut anim = self
             .anim
             .take()
@@ -1697,7 +1788,10 @@ impl IsoZombie {
         self.anim = Some(anim);
         r?;
         // IsoZombie.postUpdateInternal: `canSeeTarget = isTargetVisible()`: `getCurrentSquare().isCouldSee(playerIndex)`;
-        if !self.path.live_enabled {self.sp.can_see_target = self.sp.target && self.sp.current.is_some() && rd.world.could_see;}
+        if !self.path.live_enabled {
+            self.sp.can_see_target =
+                self.sp.target && self.sp.current.is_some() && rd.world.could_see;
+        }
         // `targetSeenTime > 0 && !canSeeTarget`: reset
         if self.sp.target_seen_time > 0.0 && !self.sp.can_see_target {
             self.sp.target_seen_time = 0.0;
@@ -1787,11 +1881,24 @@ impl IsoZombie {
                 // IsoGameCharacter.onAnimPlayerCreated registers these Human
                 // bindings; player-specific weapon reparenting is not used.
                 p.set_counter_rotation_bone("Bip01");
-                p.set_twist_bones(&["Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head"]);
-                let clips = &world.anim_assets.as_ref().ok_or("missing zombie visual assets")?.clips;
-                let skin = clips.skinning_data().ok_or("missing zombie animation skinning data")?;
+                p.set_twist_bones(&[
+                    "Bip01_Pelvis",
+                    "Bip01_Spine",
+                    "Bip01_Spine1",
+                    "Bip01_Neck",
+                    "Bip01_Head",
+                ]);
+                let clips = &world
+                    .anim_assets
+                    .as_ref()
+                    .ok_or("missing zombie visual assets")?
+                    .clips;
+                let skin = clips
+                    .skinning_data()
+                    .ok_or("missing zombie animation skinning data")?;
                 let normalize = p.standard_pose_needs_first_frame(skin);
-                anim.animator.calculate_deferred_movement_with_normalization(p, normalize)?;
+                anim.animator
+                    .calculate_deferred_movement_with_normalization(p, normalize)?;
                 p.update_standard_pose_from_clips(clips, anim.animator.tracks(), true)?;
             } else {
                 anim.animator.calculate_deferred_movement(p)?;
@@ -1819,13 +1926,7 @@ impl IsoZombie {
     }
 
     /// IsoGameCharacter.pathToLocation(int, int, int): the behaviour's goal is the square, then `pathToAux`.
-    pub fn path_to_location(
-        &mut self,
-        x: i32,
-        y: i32,
-        z: i32,
-        rd: &SpRead,
-    ) -> Result<(), String> {
+    pub fn path_to_location(&mut self, x: i32, y: i32, z: i32, rd: &SpRead) -> Result<(), String> {
         let m = &self.character.moving;
         let chr = (m.x, m.y, m.z);
         self.path.path_to_location(chr, x, y, z);
@@ -2071,8 +2172,11 @@ impl AnimatorOwner for SpOwner<'_, '_> {
                     );
                 }
             }
-            if matches!(self.z.current_state,Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)){
-                self.z.hit_reaction_anim_event(event,self.rd)?;
+            if matches!(
+                self.z.current_state,
+                Some(ZombieState::FloorHitReaction | ZombieState::HitReaction)
+            ) {
+                self.z.hit_reaction_anim_event(event, self.rd)?;
             }
             if self.z.current_state == Some(ZombieState::CrawlingTurn) {
                 self.z.crawling_turn_anim_event(event)?;

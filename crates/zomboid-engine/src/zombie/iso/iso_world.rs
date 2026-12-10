@@ -153,16 +153,28 @@ impl TileDefinitions {
     fn allocated_payload_bytes(&self) -> usize {
         use std::mem::size_of;
         size_of::<Self>()
-            + self.property_value_map.iter().map(|(k, values)| {
-                size_of::<(String, Vec<String>)>() + k.capacity()
-                    + values.capacity() * size_of::<String>()
-                    + values.iter().map(String::capacity).sum::<usize>()
-            }).sum::<usize>()
-            + self.seen.iter().map(|(k, v)| {
-                size_of::<(String, String)>() + k.capacity() + v.capacity()
-            }).sum::<usize>()
+            + self
+                .property_value_map
+                .iter()
+                .map(|(k, values)| {
+                    size_of::<(String, Vec<String>)>()
+                        + k.capacity()
+                        + values.capacity() * size_of::<String>()
+                        + values.iter().map(String::capacity).sum::<usize>()
+                })
+                .sum::<usize>()
+            + self
+                .seen
+                .iter()
+                .map(|(k, v)| size_of::<(String, String)>() + k.capacity() + v.capacity())
+                .sum::<usize>()
             + self.tile_images.capacity() * size_of::<Option<String>>()
-            + self.tile_images.iter().flatten().map(String::capacity).sum::<usize>()
+            + self
+                .tile_images
+                .iter()
+                .flatten()
+                .map(String::capacity)
+                .sum::<usize>()
             + (self.glass_removed_window_sprite_map.len() + self.smashed_window_sprite_map.len())
                 * size_of::<(SpriteRef, SpriteRef)>()
     }
@@ -976,7 +988,8 @@ impl IsoWorld {
         if let Some(existing) = cache.tile_definitions.upgrade() {
             if existing.as_ref() == self.tile_definitions.as_ref() {
                 if !Arc::ptr_eq(&existing, &self.tile_definitions) {
-                    cache.stats.shared_tile_definitions_bytes += self.tile_definitions.allocated_payload_bytes();
+                    cache.stats.shared_tile_definitions_bytes +=
+                        self.tile_definitions.allocated_payload_bytes();
                     self.tile_definitions = existing;
                 }
             } else {
@@ -999,8 +1012,15 @@ impl IsoWorld {
         world_seed: Option<i64>,
         rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
     ) -> Result<Self, String> {
-        Self::init_with_worldgen_bounds(root, game_map, has_texture, alarm, world_seed,
-            (-250, -250, 250, 250), rand)
+        Self::init_with_worldgen_bounds(
+            root,
+            game_map,
+            has_texture,
+            alarm,
+            world_seed,
+            (-250, -250, 250, 250),
+            rand,
+        )
     }
 
     /// Load only the tile definitions (`IsoSpriteManager` + `TilePropertyAliasMap`) without building a meta grid.
@@ -1068,7 +1088,15 @@ impl IsoWorld {
         root: &std::path::Path,
         scripts: &crate::zombie::scripting::script_manager::ScriptManager,
         has_texture: &dyn Fn(&str) -> bool,
-    ) -> Result<(IsoSpriteManager, TilePropertyAliasMap, TileDefinitions, Vec<String>), String> {
+    ) -> Result<
+        (
+            IsoSpriteManager,
+            TilePropertyAliasMap,
+            TileDefinitions,
+            Vec<String>,
+        ),
+        String,
+    > {
         let media = root.join("media");
         let mut log = Vec::new();
         let mut files = Vec::new();
@@ -1211,8 +1239,7 @@ impl IsoWorld {
 mod shared_metadata_tests {
     use super::*;
     use crate::zombie::iso::{
-        iso_meta_grid::IsoMetaGrid, lot_header::LotHeader, map_files::MapFiles,
-        room_def::RoomDef,
+        iso_meta_grid::IsoMetaGrid, lot_header::LotHeader, map_files::MapFiles, room_def::RoomDef,
     };
     use std::path::Path;
 
@@ -1222,7 +1249,8 @@ mod shared_metadata_tests {
         let mut header = LotHeader::new(0, 0);
         header.tiles_used.push(tile.to_owned());
         header.set_zombie_intensity(1, intensity);
-        map.info_headers.insert("0_0.lotheader".into(), Arc::new(header));
+        map.info_headers
+            .insert("0_0.lotheader".into(), Arc::new(header));
         grid.map_files.push(map);
         grid.room_defs.push(RoomDef::new(0, "livingroom".into()));
         let mut definitions = TileDefinitions::default();
@@ -1262,15 +1290,41 @@ mod shared_metadata_tests {
         // Room state and mutable header-index operations remain independent.
         a.meta_grid.room_defs[0].lights_active = true;
         b.meta_grid.room_defs[0].lights_active = false;
-        assert_ne!(a.meta_grid.room_defs[0].lights_active, b.meta_grid.room_defs[0].lights_active);
-        let mut local = b.meta_grid.map_files[0].info_headers.remove(key).expect("header");
+        assert_ne!(
+            a.meta_grid.room_defs[0].lights_active,
+            b.meta_grid.room_defs[0].lights_active
+        );
+        let mut local = b.meta_grid.map_files[0]
+            .info_headers
+            .remove(key)
+            .expect("header");
         assert!(b.meta_grid.get_header(0, 0).is_none());
-        assert_eq!(a.meta_grid.get_header(0, 0).expect("other world header").get_zombie_intensity(1), 7);
+        assert_eq!(
+            a.meta_grid
+                .get_header(0, 0)
+                .expect("other world header")
+                .get_zombie_intensity(1),
+            7
+        );
         // Explicit pre-load mutation uses COW, so no shared asset is changed.
         Arc::make_mut(&mut local).set_zombie_intensity(1, 9);
-        b.meta_grid.map_files[0].info_headers.insert(key.into(), local);
-        assert_eq!(a.meta_grid.get_header(0, 0).expect("other header").get_zombie_intensity(1), 7);
-        assert_eq!(b.meta_grid.get_header(0, 0).expect("local header").get_zombie_intensity(1), 9);
+        b.meta_grid.map_files[0]
+            .info_headers
+            .insert(key.into(), local);
+        assert_eq!(
+            a.meta_grid
+                .get_header(0, 0)
+                .expect("other header")
+                .get_zombie_intensity(1),
+            7
+        );
+        assert_eq!(
+            b.meta_grid
+                .get_header(0, 0)
+                .expect("local header")
+                .get_zombie_intensity(1),
+            9
+        );
     }
 
     #[test]
@@ -1281,8 +1335,10 @@ mod shared_metadata_tests {
         a.share_metadata(&cache);
         b.share_metadata(&cache);
         assert!(!Arc::ptr_eq(&a.tile_definitions, &b.tile_definitions));
-        assert!(!Arc::ptr_eq(&a.meta_grid.map_files[0].info_headers["0_0.lotheader"],
-            &b.meta_grid.map_files[0].info_headers["0_0.lotheader"]));
+        assert!(!Arc::ptr_eq(
+            &a.meta_grid.map_files[0].info_headers["0_0.lotheader"],
+            &b.meta_grid.map_files[0].info_headers["0_0.lotheader"]
+        ));
         assert_eq!(cache.stats().header_mismatches, 1);
         assert_eq!(cache.stats().tile_definition_mismatches, 1);
         let header = Arc::downgrade(&a.meta_grid.map_files[0].info_headers["0_0.lotheader"]);

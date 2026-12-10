@@ -3,9 +3,7 @@
 //! eligibility filters).
 pub mod stories;
 
-pub use stories::{
-    RandomizedStoryKind, RandomizedStorySpec, StoryCategory, RANDOMIZED_STORIES,
-};
+pub use stories::{RandomizedStoryKind, RandomizedStorySpec, StoryCategory, RANDOMIZED_STORIES};
 
 /// Query parameters for filtering eligible randomized world stories.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

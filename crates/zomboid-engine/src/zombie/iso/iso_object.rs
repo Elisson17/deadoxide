@@ -1,8 +1,8 @@
 use super::chunk_save::ObjectSave;
-use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType;
 use super::sprite_details::iso_object_type::IsoObjectType;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 
 /// zombie.iso.objects.IsoDoor: the fields set when the map loader creates a door.
@@ -19,8 +19,15 @@ pub struct IsoDoor {
 
 impl Default for IsoDoor {
     fn default() -> Self {
-        Self { open: false, north: false, locked: false, locked_by_key: false,
-            key_id: -1, closed_sprite: None, open_sprite: None }
+        Self {
+            open: false,
+            north: false,
+            locked: false,
+            locked_by_key: false,
+            key_id: -1,
+            closed_sprite: None,
+            open_sprite: None,
+        }
     }
 }
 
@@ -73,8 +80,9 @@ pub struct IsoThumpable {
 
 impl IsoThumpable {
     /// IsoThumpable.isLockedToCharacter: container admission, not ToggleDoorActual.
-    pub fn is_locked_to_character(&self, keys:&[i32])->bool {
-        self.locked_by_code>0 || (self.locked_by_padlock && (self.key_id == -1 || !keys.contains(&self.key_id)))
+    pub fn is_locked_to_character(&self, keys: &[i32]) -> bool {
+        self.locked_by_code > 0
+            || (self.locked_by_padlock && (self.key_id == -1 || !keys.contains(&self.key_id)))
     }
 }
 
@@ -147,9 +155,20 @@ pub struct IsoWindow {
 
 impl Default for IsoWindow {
     fn default() -> Self {
-        Self { north:false, open:false, locked:false, perma_locked:false, smashed:false,
-            glass_removed:false, health:50, max_health:50, closed_sprite:None, open_sprite:None,
-            smashed_sprite:None, glass_removed_sprite:None }
+        Self {
+            north: false,
+            open: false,
+            locked: false,
+            perma_locked: false,
+            smashed: false,
+            glass_removed: false,
+            health: 50,
+            max_health: 50,
+            closed_sprite: None,
+            open_sprite: None,
+            smashed_sprite: None,
+            glass_removed_sprite: None,
+        }
     }
 }
 
@@ -157,31 +176,67 @@ impl Default for IsoWindow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoBarricade {
     pub direction: super::iso_directions::IsoDirections,
-    pub plank_health: [i32;4],
+    pub plank_health: [i32; 4],
     pub metal_health: i32,
     pub metal_bar_health: i32,
 }
 
 impl IsoBarricade {
-    pub fn num_planks(&self) -> usize { self.plank_health.iter().filter(|h|**h>0).count() }
-    pub fn is_wooden(&self)->bool { self.metal_health<=0 && self.metal_bar_health<=0 }
-    pub fn blocks_vision(&self)->bool { self.metal_health>0 || self.num_planks()>2 }
-    /// IsoBarricade.chooseSprite, including the original metal damage threshold.
-    pub fn sprite_name(&self)->Option<String> {
-        use super::iso_directions::IsoDirections as D;
-        let dir=self.direction;
-        if !dir.is_cardinal(){return None;}
-        if self.metal_health>0 {
-            let base=match dir{D::W=>24,D::N=>25,D::E=>28,D::S=>29,_=>unreachable!()};
-            Some(format!("constructedobjects_01_{}",base+if self.metal_health<=2500{2}else{0}))
-        } else if self.metal_bar_health>0 {
-            Some(format!("constructedobjects_01_{}",match dir{D::W=>55,D::N=>53,D::E=>52,D::S=>54,_=>unreachable!()}))
-        } else if self.num_planks()>0 {
-            let base=match dir{D::W=>8,D::N=>9,D::E=>0,D::S=>1,_=>unreachable!()};
-            Some(format!("carpentry_01_{}",base+(self.num_planks()-1)*2))
-        }else{None}
+    pub fn num_planks(&self) -> usize {
+        self.plank_health.iter().filter(|h| **h > 0).count()
     }
-
+    pub fn is_wooden(&self) -> bool {
+        self.metal_health <= 0 && self.metal_bar_health <= 0
+    }
+    pub fn blocks_vision(&self) -> bool {
+        self.metal_health > 0 || self.num_planks() > 2
+    }
+    /// IsoBarricade.chooseSprite, including the original metal damage threshold.
+    pub fn sprite_name(&self) -> Option<String> {
+        use super::iso_directions::IsoDirections as D;
+        let dir = self.direction;
+        if !dir.is_cardinal() {
+            return None;
+        }
+        if self.metal_health > 0 {
+            let base = match dir {
+                D::W => 24,
+                D::N => 25,
+                D::E => 28,
+                D::S => 29,
+                _ => unreachable!(),
+            };
+            Some(format!(
+                "constructedobjects_01_{}",
+                base + if self.metal_health <= 2500 { 2 } else { 0 }
+            ))
+        } else if self.metal_bar_health > 0 {
+            Some(format!(
+                "constructedobjects_01_{}",
+                match dir {
+                    D::W => 55,
+                    D::N => 53,
+                    D::E => 52,
+                    D::S => 54,
+                    _ => unreachable!(),
+                }
+            ))
+        } else if self.num_planks() > 0 {
+            let base = match dir {
+                D::W => 8,
+                D::N => 9,
+                D::E => 0,
+                D::S => 1,
+                _ => unreachable!(),
+            };
+            Some(format!(
+                "carpentry_01_{}",
+                base + (self.num_planks() - 1) * 2
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 /// zombie.iso.objects.IsoCurtain

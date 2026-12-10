@@ -4,10 +4,10 @@
 use std::{rc::Rc, time::Instant};
 
 use super::exposed_client::TextManagerObject;
-use super::exposed_game::{TextureObject, font_arg};
+use super::exposed_game::{font_arg, TextureObject};
 use super::exposed_methods::{npe, ret_bool, ret_int, singleton, this, type_error, want_args};
 use super::exposed_ui::on_resize;
-use super::exposer::{Fail, Imp, JavaStatics, Ret, class_named};
+use super::exposer::{class_named, Fail, Imp, JavaStatics, Ret};
 use super::lua_manager::LuaManager;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::{
@@ -17,7 +17,7 @@ use crate::se::krka::kahlua::vm::{
 };
 use crate::zombie::ui::{
     text_manager::FontRef,
-    ui_element::{self as ue, UIElementObject, ui_element},
+    ui_element::{self as ue, ui_element, UIElementObject},
 };
 
 mod services;
@@ -623,7 +623,7 @@ fn wall_clock_ms() -> i64 {
 
 /// Read-only UIManager access used by the original inventory drag and blink code.
 pub(super) fn static_method(name: &str) -> Option<Imp> {
-    use super::exposed_methods::{ArrayListObject, ret};
+    use super::exposed_methods::{ret, ArrayListObject};
     use std::cell::RefCell;
     Some(live_methods!(name, "zombie.ui.UIManager";
         "setShowPausedMessage" => |s, _, cf, n| {
@@ -687,7 +687,10 @@ pub(super) fn static_method(name: &str) -> Option<Imp> {
 pub fn is_mouse_over_inventory(s: &Rc<JavaStatics>, pointer: [f64; 2]) -> bool {
     let (tooltips, inventory) = {
         let state = s.state.ui_runtime.borrow();
-        (state.player_inventory_tooltip.clone(), state.player_inventory.clone())
+        (
+            state.player_inventory_tooltip.clone(),
+            state.player_inventory.clone(),
+        )
     };
     let over = |u: &Rc<dyn Userdata>| point_over(s, u, pointer[0], pointer[1]);
     let over_open = |u: &Rc<dyn Userdata>| {
@@ -1181,7 +1184,7 @@ pub fn mouse(manager: &mut LuaManager, event: MouseEvent) -> Result<bool, String
 mod tests {
     use super::*;
     use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-    use crate::se::krka::kahlua::luaj::compiler::lua_compiler::{CompileFiles, loadstring};
+    use crate::se::krka::kahlua::luaj::compiler::lua_compiler::{loadstring, CompileFiles};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -1353,17 +1356,15 @@ UIManager.AddUI(p)
                 [0.0, 0.0, 200.0, 100.0]
             )
         );
-        assert!(
-            mouse(
-                &mut lua,
-                MouseEvent::Down {
-                    x: 18.0,
-                    y: 29.0,
-                    button: 0
-                }
-            )
-            .expect("dispatch mouse")
-        );
+        assert!(mouse(
+            &mut lua,
+            MouseEvent::Down {
+                x: 18.0,
+                y: 29.0,
+                button: 0
+            }
+        )
+        .expect("dispatch mouse"));
         let Object::Table(child) =
             KahluaTableImpl::rawget(&lua.env, &Object::str("child")).expect("child table")
         else {
@@ -1429,28 +1430,24 @@ upper.javaObject:bringToTop(); lower.javaObject:bringToTop()
         };
         run_lua(&mut lua, roots);
         assert!(mouse(&mut lua, MouseEvent::Move { x: 130.0, y: 30.0 }).unwrap());
-        assert!(
-            mouse(
-                &mut lua,
-                MouseEvent::Down {
-                    x: 130.0,
-                    y: 30.0,
-                    button: 0
-                }
-            )
-            .unwrap()
-        );
-        assert!(
-            mouse(
-                &mut lua,
-                MouseEvent::Wheel {
-                    x: 130.0,
-                    y: 30.0,
-                    delta: 1.0
-                }
-            )
-            .unwrap()
-        );
+        assert!(mouse(
+            &mut lua,
+            MouseEvent::Down {
+                x: 130.0,
+                y: 30.0,
+                button: 0
+            }
+        )
+        .unwrap());
+        assert!(mouse(
+            &mut lua,
+            MouseEvent::Wheel {
+                x: 130.0,
+                y: 30.0,
+                delta: 1.0
+            }
+        )
+        .unwrap());
         run_lua(
             &mut lua,
             "assert(upper.inside == 1 and upper.move == 1 and upper.wheel == 1); assert(lower.inside == 0 and lower.outside == 0 and lower.move == 0 and lower.moveOutside == 0 and lower.wheel == 0)",

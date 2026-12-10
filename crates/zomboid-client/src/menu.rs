@@ -446,7 +446,12 @@ impl ApplicationHandler for Flow<'_, '_> {
                     Ok(Some(rgba)) => {
                         if let Ok(mut slot) = self.ui.lock() {
                             let serial = slot.as_ref().map_or(0, |f| f.serial + 1);
-                            *slot = Some(SessionUiFrame { serial, width: W, height: H, rgba });
+                            *slot = Some(SessionUiFrame {
+                                serial,
+                                width: W,
+                                height: H,
+                                rgba,
+                            });
                         }
                     }
                     Err(e) => eprintln!("ingame: {e}"),

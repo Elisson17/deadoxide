@@ -16,7 +16,7 @@ use zomboid_engine::zombie::core::skinnedmodel::{
 };
 #[path = "equipment_visual.rs"]
 pub mod equipment_visual;
-use equipment_visual::{EquipmentVisual,EquipmentBinding};
+use equipment_visual::{EquipmentBinding, EquipmentVisual};
 
 /// Original HumanVisual.getSkinTexture name (including optional body-hair suffix).
 /// ModelInstanceTextureCreator.java:170 resolves it to this exact path.
@@ -281,8 +281,15 @@ impl PreparedVertices {
         let skinned = w >= 0 || b >= 0;
         if skinned {
             for i in [w, b] {
-                let e = source.format.elements.get(i as usize).ok_or("incomplete skinning layout")?;
-                if e.byte_size < 16 || e.byte_offset < 0 || e.byte_offset > source.format.stride - 16 {
+                let e = source
+                    .format
+                    .elements
+                    .get(i as usize)
+                    .ok_or("incomplete skinning layout")?;
+                if e.byte_size < 16
+                    || e.byte_offset < 0
+                    || e.byte_offset > source.format.stride - 16
+                {
                     return Err("invalid skinning attribute layout".into());
                 }
             }
@@ -292,16 +299,24 @@ impl PreparedVertices {
         let mut positive_bones = std::collections::BTreeSet::new();
         let mut infinite_weight = false;
         for (i, base) in base.into_iter().enumerate() {
-            let mut vertex = GpuVertex { base, weights: [0.; 4], indices: [0; 4] };
+            let mut vertex = GpuVertex {
+                base,
+                weights: [0.; 4],
+                indices: [0; 4],
+            };
             if skinned {
-                vertex.weights = std::array::from_fn(|k| source.get_element_float(i as i32, w as usize, k as i32));
+                vertex.weights = std::array::from_fn(|k| {
+                    source.get_element_float(i as i32, w as usize, k as i32)
+                });
                 for (k, index) in vertex.indices.iter_mut().enumerate() {
                     let f = source.get_element_float(i as i32, b as usize, k as i32);
                     if !f.is_finite() || f < 0. || f.fract() != 0. || f >= u32::MAX as f32 {
                         return Err(format!("invalid bone index {f} at vertex {i}"));
                     }
                     *index = f as u32;
-                    let count = (*index as usize).checked_add(1).ok_or("bone index overflow")?;
+                    let count = (*index as usize)
+                        .checked_add(1)
+                        .ok_or("bone index overflow")?;
                     required_bones = Some(required_bones.unwrap_or(0).max(count));
                     if vertex.weights[k] > 0. {
                         infinite_weight |= !vertex.weights[k].is_finite();
@@ -315,7 +330,12 @@ impl PreparedVertices {
             }
             vertices.push(vertex);
         }
-        Ok(Self { vertices, required_bones, positive_bones: positive_bones.into_iter().collect(), infinite_weight })
+        Ok(Self {
+            vertices,
+            required_bones,
+            positive_bones: positive_bones.into_iter().collect(),
+            infinite_weight,
+        })
     }
 }
 
@@ -330,17 +350,24 @@ struct PaletteUpload {
 
 impl PaletteUpload {
     fn new(data: &PreparedVertices, rigid: bool, max_bytes: u64) -> Result<Self, String> {
-        let required_bones = if rigid { 1 } else {
+        let required_bones = if rigid {
+            1
+        } else {
             data.required_bones.ok_or("missing skinning attributes")?
         };
-        let bytes = (required_bones as u64).checked_mul(std::mem::size_of::<BoneRows>() as u64)
+        let bytes = (required_bones as u64)
+            .checked_mul(std::mem::size_of::<BoneRows>() as u64)
             .ok_or("character palette size overflow")?;
         if bytes == 0 || bytes > max_bytes {
             return Err("character palette exceeds device storage limits".into());
         }
         Ok(Self {
             required_bones,
-            positive_bones: if rigid { Vec::new() } else { data.positive_bones.clone() },
+            positive_bones: if rigid {
+                Vec::new()
+            } else {
+                data.positive_bones.clone()
+            },
             infinite_weight: !rigid && data.infinite_weight,
             rows: Vec::with_capacity(required_bones),
         })
@@ -348,13 +375,17 @@ impl PaletteUpload {
 
     fn pack(&mut self, palette: &[Matrix4f]) -> Result<&[BoneRows], String> {
         if palette.len() < self.required_bones {
-            return Err(format!("skinning bone index {} is out of range", self.required_bones - 1));
+            return Err(format!(
+                "skinning bone index {} is out of range",
+                self.required_bones - 1
+            ));
         }
         if self.infinite_weight {
             return Err("non-finite skinned vertex weight".into());
         }
         self.rows.clear();
-        self.rows.extend(palette[..self.required_bones].iter().map(BoneRows::from));
+        self.rows
+            .extend(palette[..self.required_bones].iter().map(BoneRows::from));
         if self.positive_bones.iter().any(|&i| !self.rows[i].finite()) {
             return Err("non-finite skinned vertex matrix".into());
         }
@@ -412,7 +443,7 @@ pub struct CharacterRenderer {
     shared: Rc<CharacterPipeline>,
     _texture: wgpu::Texture,
     depth: Option<DepthTarget>,
-    equipment: Vec<(CharacterRenderer,EquipmentBinding)>,
+    equipment: Vec<(CharacterRenderer, EquipmentBinding)>,
 }
 
 /// Identical shader, layout and sampler are shared by bodies and garments
@@ -432,33 +463,49 @@ struct CharacterPipeline {
     pipeline: wgpu::RenderPipeline,
 }
 impl CharacterPipeline {
-    fn mesh(&self, device:&wgpu::Device, vertices:Vec<GpuVertex>, indices:Vec<u32>)->Rc<GpuMesh>{
-        use std::hash::{Hash,Hasher};
-        let mut hash=std::collections::hash_map::DefaultHasher::new();
-        let vb:&[u8]=bytemuck::cast_slice(&vertices);
+    fn mesh(
+        &self,
+        device: &wgpu::Device,
+        vertices: Vec<GpuVertex>,
+        indices: Vec<u32>,
+    ) -> Rc<GpuMesh> {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        let vb: &[u8] = bytemuck::cast_slice(&vertices);
         vb.hash(&mut hash);
         indices.hash(&mut hash);
-        let mut registry=self.meshes.borrow_mut();
-        registry.retain(|_,entries| {
-            entries.retain(|entry|entry.strong_count()!=0);
+        let mut registry = self.meshes.borrow_mut();
+        registry.retain(|_, entries| {
+            entries.retain(|entry| entry.strong_count() != 0);
             !entries.is_empty()
         });
-        let entries=registry.entry(hash.finish()).or_default();
-        for entry in entries.iter().filter_map(std::rc::Weak::upgrade){
-            let old:&[u8]=bytemuck::cast_slice(&entry.vertex_key);
-            if old==vb && entry.index_key==indices {return entry;}
+        let entries = registry.entry(hash.finish()).or_default();
+        for entry in entries.iter().filter_map(std::rc::Weak::upgrade) {
+            let old: &[u8] = bytemuck::cast_slice(&entry.vertex_key);
+            if old == vb && entry.index_key == indices {
+                return entry;
+            }
         }
-        let vertex_buffer=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
-            label:Some("shared character immutable vertices"),contents:vb,usage:wgpu::BufferUsages::VERTEX,
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("shared character immutable vertices"),
+            contents: vb,
+            usage: wgpu::BufferUsages::VERTEX,
         });
-        let index_buffer=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
-            label:Some("shared character triangles"),contents:bytemuck::cast_slice(&indices),usage:wgpu::BufferUsages::INDEX,
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("shared character triangles"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
         });
-        let mesh=Rc::new(GpuMesh{vertices:vertex_buffer,indices:index_buffer,vertex_key:vertices,index_key:indices});
+        let mesh = Rc::new(GpuMesh {
+            vertices: vertex_buffer,
+            indices: index_buffer,
+            vertex_key: vertices,
+            index_key: indices,
+        });
         entries.push(Rc::downgrade(&mesh));
         mesh
     }
-    fn new(device:&wgpu::Device,format:wgpu::TextureFormat)->Self{
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Human skin sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -500,7 +547,9 @@ impl CharacterPipeline {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<BoneRows>() as u64),
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<BoneRows>() as u64
+                        ),
                     },
                     count: None,
                 },
@@ -552,30 +601,58 @@ impl CharacterPipeline {
             multiview_mask: None,
             cache: None,
         });
-        Self{bgl,sampler,pipeline,meshes:Default::default()}
+        Self {
+            bgl,
+            sampler,
+            pipeline,
+            meshes: Default::default(),
+        }
     }
 }
 
-#[derive(Default,Clone,Copy)]
-pub(crate) struct InstanceResources{
-    pub instances:usize,pub geometry_bytes:u64,pub dynamic_bytes:u64,pub texture_bytes:u64,pub depth_bytes:u64,
+#[derive(Default, Clone, Copy)]
+pub(crate) struct InstanceResources {
+    pub instances: usize,
+    pub geometry_bytes: u64,
+    pub dynamic_bytes: u64,
+    pub texture_bytes: u64,
+    pub depth_bytes: u64,
 }
-impl InstanceResources{
-    pub fn add(&mut self,other:Self){
-        self.instances+=other.instances;self.geometry_bytes+=other.geometry_bytes;self.dynamic_bytes+=other.dynamic_bytes;self.texture_bytes+=other.texture_bytes;self.depth_bytes+=other.depth_bytes;
+impl InstanceResources {
+    pub fn add(&mut self, other: Self) {
+        self.instances += other.instances;
+        self.geometry_bytes += other.geometry_bytes;
+        self.dynamic_bytes += other.dynamic_bytes;
+        self.texture_bytes += other.texture_bytes;
+        self.depth_bytes += other.depth_bytes;
     }
 }
 impl CharacterRenderer {
-    pub(crate) fn mesh_resources(&self)->(usize,u64){
-        let registry=self.shared.meshes.borrow();
-        registry.values().flatten().filter_map(std::rc::Weak::upgrade).fold((0,0),|(n,b),m|(n+1,b+m.vertices.size()+m.indices.size()))
+    pub(crate) fn mesh_resources(&self) -> (usize, u64) {
+        let registry = self.shared.meshes.borrow();
+        registry
+            .values()
+            .flatten()
+            .filter_map(std::rc::Weak::upgrade)
+            .fold((0, 0), |(n, b), m| {
+                (n + 1, b + m.vertices.size() + m.indices.size())
+            })
     }
-    pub(crate) fn instance_resources(&self)->InstanceResources{
-        let size=self._texture.size();
-        let mut out=InstanceResources{instances:1,geometry_bytes:self.mesh.vertices.size()+self.mesh.indices.size(),dynamic_bytes:self.palette_buffer.size()+self.uniform.size(),
-            texture_bytes:u64::from(size.width)*u64::from(size.height)*4,
-            depth_bytes:self.depth.as_ref().map_or(0,|d|u64::from(d.size.0)*u64::from(d.size.1)*4)};
-        for (renderer,_) in &self.equipment{out.add(renderer.instance_resources());}
+    pub(crate) fn instance_resources(&self) -> InstanceResources {
+        let size = self._texture.size();
+        let mut out = InstanceResources {
+            instances: 1,
+            geometry_bytes: self.mesh.vertices.size() + self.mesh.indices.size(),
+            dynamic_bytes: self.palette_buffer.size() + self.uniform.size(),
+            texture_bytes: u64::from(size.width) * u64::from(size.height) * 4,
+            depth_bytes: self
+                .depth
+                .as_ref()
+                .map_or(0, |d| u64::from(d.size.0) * u64::from(d.size.1) * 4),
+        };
+        for (renderer, _) in &self.equipment {
+            out.add(renderer.instance_resources());
+        }
         out
     }
 
@@ -590,11 +667,36 @@ impl CharacterRenderer {
         rgba: &[u8],
         texture_size: (u32, u32),
     ) -> Result<Self, String> {
-        Self::new_mesh(device,queue,Rc::new(CharacterPipeline::new(device,format)),&mesh.vertices,&mesh.elements,rgba,texture_size,false)
+        Self::new_mesh(
+            device,
+            queue,
+            Rc::new(CharacterPipeline::new(device, format)),
+            &mesh.vertices,
+            &mesh.elements,
+            rgba,
+            texture_size,
+            false,
+        )
     }
 
-    pub fn new_sharing(&self,device:&wgpu::Device,queue:&wgpu::Queue,mesh:&ImportedSkinnedMesh,rgba:&[u8],size:(u32,u32))->Result<Self,String>{
-        Self::new_mesh(device,queue,self.shared.clone(),&mesh.vertices,&mesh.elements,rgba,size,false)
+    pub fn new_sharing(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mesh: &ImportedSkinnedMesh,
+        rgba: &[u8],
+        size: (u32, u32),
+    ) -> Result<Self, String> {
+        Self::new_mesh(
+            device,
+            queue,
+            self.shared.clone(),
+            &mesh.vertices,
+            &mesh.elements,
+            rgba,
+            size,
+            false,
+        )
     }
 
     fn new_mesh(
@@ -604,9 +706,9 @@ impl CharacterRenderer {
         source: &VertexArray,
         elements: &[i32],
         rgba: &[u8],
-        texture_size: (u32,u32),
+        texture_size: (u32, u32),
         rigid: bool,
-    )->Result<Self,String>{
+    ) -> Result<Self, String> {
         let (w, h) = texture_size;
         let expected = u64::from(w)
             .checked_mul(u64::from(h))
@@ -623,14 +725,18 @@ impl CharacterRenderer {
         if elements.is_empty()
             || elements.len() % 3 != 0
             || elements.len() > u32::MAX as usize
-            || elements.iter()
-                .any(|&i| i < 0 || i as usize >= data.len())
+            || elements.iter().any(|&i| i < 0 || i as usize >= data.len())
         {
             return Err("invalid Human triangle indices".into());
         }
         let indices: Vec<u32> = elements.iter().map(|&i| i as u32).collect();
         let data = PreparedVertices::new(source, data)?;
-        let palette_upload = PaletteUpload::new(&data, rigid, u64::from(device.limits().max_storage_buffer_binding_size).min(device.limits().max_buffer_size))?;
+        let palette_upload = PaletteUpload::new(
+            &data,
+            rigid,
+            u64::from(device.limits().max_storage_buffer_binding_size)
+                .min(device.limits().max_buffer_size),
+        )?;
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("character bone palette"),
             size: palette_upload.required_bones as u64 * std::mem::size_of::<BoneRows>() as u64,
@@ -707,19 +813,34 @@ impl CharacterRenderer {
             shared,
             _texture: texture,
             depth: None,
-            equipment:Vec::new(),
+            equipment: Vec::new(),
         })
     }
 
     /// Atomically replace GPU equipment resources after a real loadout change.
     /// A failed upload leaves the previously successful resources intact.
-    pub fn set_equipment(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,_format:wgpu::TextureFormat,visuals:&[EquipmentVisual])->Result<(),String>{
-        let mut equipment=Vec::with_capacity(visuals.len());
-        for visual in visuals{
-            let mesh=Self::new_mesh(device,queue,self.shared.clone(),&visual.vertices,&visual.elements,&visual.rgba,visual.size,matches!(&visual.binding, EquipmentBinding::Rigid(_)))?;
-            equipment.push((mesh,visual.binding.clone()));
+    pub fn set_equipment(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _format: wgpu::TextureFormat,
+        visuals: &[EquipmentVisual],
+    ) -> Result<(), String> {
+        let mut equipment = Vec::with_capacity(visuals.len());
+        for visual in visuals {
+            let mesh = Self::new_mesh(
+                device,
+                queue,
+                self.shared.clone(),
+                &visual.vertices,
+                &visual.elements,
+                &visual.rgba,
+                visual.size,
+                matches!(&visual.binding, EquipmentBinding::Rigid(_)),
+            )?;
+            equipment.push((mesh, visual.binding.clone()));
         }
-        self.equipment=equipment;
+        self.equipment = equipment;
         Ok(())
     }
 
@@ -729,30 +850,39 @@ impl CharacterRenderer {
     /// palette and uniform buffers are shared by all draws of that instance.
     pub fn render_equipped(
         &mut self,
-        device:&wgpu::Device,
-        queue:&wgpu::Queue,
-        encoder:&mut wgpu::CommandEncoder,
-        target:&wgpu::TextureView,
-        palette:&[Matrix4f],
-        view:CharacterView,
-        shared_depth:Option<&wgpu::TextureView>,
-        pose:&SkeletonPose,
-        skinning:&SkinningData,
-    )->Result<(),String>{
-        self.render_inner(device,queue,encoder,target,palette,view,shared_depth,Some((pose,skinning)))
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        palette: &[Matrix4f],
+        view: CharacterView,
+        shared_depth: Option<&wgpu::TextureView>,
+        pose: &SkeletonPose,
+        skinning: &SkinningData,
+    ) -> Result<(), String> {
+        self.render_inner(
+            device,
+            queue,
+            encoder,
+            target,
+            palette,
+            view,
+            shared_depth,
+            Some((pose, skinning)),
+        )
     }
 
     fn render_inner(
         &mut self,
-        device:&wgpu::Device,
-        queue:&wgpu::Queue,
-        encoder:&mut wgpu::CommandEncoder,
-        target:&wgpu::TextureView,
-        palette:&[Matrix4f],
-        view:CharacterView,
-        shared_depth:Option<&wgpu::TextureView>,
-        equipment_pose:Option<(&SkeletonPose,&SkinningData)>,
-    )->Result<(),String>{
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        palette: &[Matrix4f],
+        view: CharacterView,
+        shared_depth: Option<&wgpu::TextureView>,
+        equipment_pose: Option<(&SkeletonPose, &SkinningData)>,
+    ) -> Result<(), String> {
         let u = uniforms(view)?;
         let (w, h) = view.viewport;
         if w > device.limits().max_texture_dimension_2d
@@ -763,21 +893,22 @@ impl CharacterRenderer {
         let rows = self.palette_upload.pack(palette)?;
         queue.write_buffer(&self.palette_buffer, 0, bytemuck::cast_slice(rows));
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
-        if let Some((pose,skin))=equipment_pose {
-            for (mesh,binding) in &mut self.equipment{
+        if let Some((pose, skin)) = equipment_pose {
+            for (mesh, binding) in &mut self.equipment {
                 let mut equipment_uniform = u;
                 let rows = match binding {
                     EquipmentBinding::Rigid(binding) => {
                         equipment_uniform.skin_mode[0] = 1;
-                        mesh.palette_upload.pack_rigid(&binding.matrix(pose,skin)?)?
+                        mesh.palette_upload
+                            .pack_rigid(&binding.matrix(pose, skin)?)?
                     }
                     EquipmentBinding::Skinned(target) => {
-                        let palette = pose.skin_transforms(skin,target)?;
+                        let palette = pose.skin_transforms(skin, target)?;
                         mesh.palette_upload.pack(&palette)?
                     }
                 };
-                queue.write_buffer(&mesh.palette_buffer,0,bytemuck::cast_slice(rows));
-                queue.write_buffer(&mesh.uniform,0,bytemuck::bytes_of(&equipment_uniform));
+                queue.write_buffer(&mesh.palette_buffer, 0, bytemuck::cast_slice(rows));
+                queue.write_buffer(&mesh.uniform, 0, bytemuck::bytes_of(&equipment_uniform));
             }
         }
         if shared_depth.is_none() && self.depth.as_ref().is_none_or(|d| d.size != view.viewport) {
@@ -824,13 +955,13 @@ impl CharacterRenderer {
         pass.set_vertex_buffer(0, self.mesh.vertices.slice(..));
         pass.set_index_buffer(self.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.mesh.index_key.len() as u32, 0, 0..1);
-        if equipment_pose.is_some(){
-            for (mesh,_) in &self.equipment{
+        if equipment_pose.is_some() {
+            for (mesh, _) in &self.equipment {
                 pass.set_pipeline(&mesh.shared.pipeline);
-                pass.set_bind_group(0,&mesh.bind,&[]);
-                pass.set_vertex_buffer(0,mesh.mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.mesh.indices.slice(..),wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.mesh.index_key.len() as u32,0,0..1);
+                pass.set_bind_group(0, &mesh.bind, &[]);
+                pass.set_vertex_buffer(0, mesh.mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.mesh.index_key.len() as u32, 0, 0..1);
             }
         }
         Ok(())
@@ -844,10 +975,13 @@ mod tests {
     // CPU evaluation of the packed shader contract, independently compared
     // with the engine's original software skinning over imported vertices.
     fn shader_reference(v: &GpuVertex, rows: &[BoneRows], rigid: bool) -> Vertex {
-        let linear = |m: &BoneRows, v: [f32; 3]| {
-            m.rows.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+        let linear =
+            |m: &BoneRows, v: [f32; 3]| m.rows.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+        let mut out = Vertex {
+            position: [0.; 3],
+            normal: [0.; 3],
+            uv: v.base.uv,
         };
-        let mut out = Vertex { position: [0.; 3], normal: [0.; 3], uv: v.base.uv };
         if rigid {
             let p = linear(&rows[0], v.base.position);
             let n = linear(&rows[0], v.base.normal);
@@ -873,108 +1007,201 @@ mod tests {
     }
 
     #[test]
-    fn prepared_skinning_matches_reference_bytes() -> Result<(),String>{
+    fn prepared_skinning_matches_reference_bytes() -> Result<(), String> {
         use zomboid_engine::zombie::core::skinnedmodel::model::{
-            software_skinning::skin_vertices,vertex_buffer_object::VertexFormat};
-        let mut fmt=VertexFormat::new(5);
-        for (i,(kind,bytes)) in [(VertexType::VertexArray,12),(VertexType::NormalArray,12),
-            (VertexType::TextureCoordArray,8),(VertexType::BlendIndexArray,16),
-            (VertexType::BlendWeightArray,16)].into_iter().enumerate(){
-            fmt.set_element(i,kind,bytes);
+            software_skinning::skin_vertices, vertex_buffer_object::VertexFormat,
+        };
+        let mut fmt = VertexFormat::new(5);
+        for (i, (kind, bytes)) in [
+            (VertexType::VertexArray, 12),
+            (VertexType::NormalArray, 12),
+            (VertexType::TextureCoordArray, 8),
+            (VertexType::BlendIndexArray, 16),
+            (VertexType::BlendWeightArray, 16),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fmt.set_element(i, kind, bytes);
         }
         fmt.calculate();
-        let mut source=VertexArray::new(&fmt,7)?;
+        let mut source = VertexArray::new(&fmt, 7)?;
         for i in 0..7 {
-            source.set_element3(i,0,i as f32*0.75,-3.,4.);
-            source.set_element3(i,1,0.5,-1.,2.);
-            source.set_element2(i,2,0.125*i as f32,0.75);
-            source.set_element4(i,3,0.,1.,2.,if i==1 {2.}else{3.});
+            source.set_element3(i, 0, i as f32 * 0.75, -3., 4.);
+            source.set_element3(i, 1, 0.5, -1., 2.);
+            source.set_element2(i, 2, 0.125 * i as f32, 0.75);
+            source.set_element4(i, 3, 0., 1., 2., if i == 1 { 2. } else { 3. });
             let weights = match i {
-                0 => [0.25,0.75,0.,-1.],
-                1 => [0.125,0.25,0.5,0.25],
-                2 => [0.,-1.,f32::NAN,f32::NEG_INFINITY],
-                _ => [0.375,0.625,0.,0.],
+                0 => [0.25, 0.75, 0., -1.],
+                1 => [0.125, 0.25, 0.5, 0.25],
+                2 => [0., -1., f32::NAN, f32::NEG_INFINITY],
+                _ => [0.375, 0.625, 0., 0.],
             };
-            source.set_element4(i,4,weights[0],weights[1],weights[2],weights[3]);
+            source.set_element4(i, 4, weights[0], weights[1], weights[2], weights[3]);
         }
-        let prepared=PreparedVertices::new(&source,vertex_data(&source)?)?;
+        let prepared = PreparedVertices::new(&source, vertex_data(&source)?)?;
         assert_eq!(std::mem::size_of::<GpuVertex>(), 64);
         assert_eq!(std::mem::size_of::<BoneRows>(), 48);
         assert_eq!(std::mem::size_of::<CharacterUniform>(), 80);
-        let mut upload=PaletteUpload::new(&prepared,false,4*48)?;
-        assert!(PaletteUpload::new(&prepared,false,3*48).is_err());
-        let m=Matrix4f{m00:0.,m01:-1.,m10:1.,m11:0.,m03:8.,..Matrix4f::new()};
-        let unused=Matrix4f{m00:f32::NAN,..Matrix4f::new()};
-        let palette=[Matrix4f::new(),m,Matrix4f::new(),unused];
-        let reference=vertex_data(&skin_vertices(&source,&palette)?)?;
-        let rows=upload.pack(&palette)?;
-        let output:Vec<_>=prepared.vertices.iter().map(|v|shader_reference(v,rows,false)).collect();
-        assert_eq!(bytemuck::cast_slice::<Vertex,u8>(&output),
-            bytemuck::cast_slice::<Vertex,u8>(&reference));
+        let mut upload = PaletteUpload::new(&prepared, false, 4 * 48)?;
+        assert!(PaletteUpload::new(&prepared, false, 3 * 48).is_err());
+        let m = Matrix4f {
+            m00: 0.,
+            m01: -1.,
+            m10: 1.,
+            m11: 0.,
+            m03: 8.,
+            ..Matrix4f::new()
+        };
+        let unused = Matrix4f {
+            m00: f32::NAN,
+            ..Matrix4f::new()
+        };
+        let palette = [Matrix4f::new(), m, Matrix4f::new(), unused];
+        let reference = vertex_data(&skin_vertices(&source, &palette)?)?;
+        let rows = upload.pack(&palette)?;
+        let output: Vec<_> = prepared
+            .vertices
+            .iter()
+            .map(|v| shader_reference(v, rows, false))
+            .collect();
+        assert_eq!(
+            bytemuck::cast_slice::<Vertex, u8>(&output),
+            bytemuck::cast_slice::<Vertex, u8>(&reference)
+        );
         // Zero and negative weights still require a valid original index.
         assert!(upload.pack(&palette[..3]).is_err());
-        let next=[m,Matrix4f::new(),m,unused];
-        let reference=vertex_data(&skin_vertices(&source,&next)?)?;
-        let rows=upload.pack(&next)?;
-        let output:Vec<_>=prepared.vertices.iter().map(|v|shader_reference(v,rows,false)).collect();
-        assert_eq!(bytemuck::cast_slice::<Vertex,u8>(&output),
-            bytemuck::cast_slice::<Vertex,u8>(&reference));
+        let next = [m, Matrix4f::new(), m, unused];
+        let reference = vertex_data(&skin_vertices(&source, &next)?)?;
+        let rows = upload.pack(&next)?;
+        let output: Vec<_> = prepared
+            .vertices
+            .iter()
+            .map(|v| shader_reference(v, rows, false))
+            .collect();
+        assert_eq!(
+            bytemuck::cast_slice::<Vertex, u8>(&output),
+            bytemuck::cast_slice::<Vertex, u8>(&reference)
+        );
         Ok(())
     }
 
     #[test]
-    #[ignore="requires a working headless wgpu adapter"]
-    fn gpu_mesh_sharing_keeps_mutable_instances_independent()->Result<(),String>{
+    #[ignore = "requires a working headless wgpu adapter"]
+    fn gpu_mesh_sharing_keeps_mutable_instances_independent() -> Result<(), String> {
         use zomboid_engine::zombie::core::skinnedmodel::model::vertex_buffer_object::VertexFormat;
-        let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter=pollster::block_on(instance.request_adapter(&Default::default())).map_err(|e|e.to_string())?;
-        let (device,queue)=pollster::block_on(adapter.request_device(&Default::default())).map_err(|e|e.to_string())?;
-        let pipeline=Rc::new(CharacterPipeline::new(&device,wgpu::TextureFormat::Rgba8Unorm));
-        let mut fmt=VertexFormat::new(3);
-        for (i,(kind,bytes)) in [(VertexType::VertexArray,12),(VertexType::NormalArray,12),
-            (VertexType::TextureCoordArray,8)].into_iter().enumerate(){fmt.set_element(i,kind,bytes);}
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .map_err(|e| e.to_string())?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+            .map_err(|e| e.to_string())?;
+        let pipeline = Rc::new(CharacterPipeline::new(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ));
+        let mut fmt = VertexFormat::new(3);
+        for (i, (kind, bytes)) in [
+            (VertexType::VertexArray, 12),
+            (VertexType::NormalArray, 12),
+            (VertexType::TextureCoordArray, 8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fmt.set_element(i, kind, bytes);
+        }
         fmt.calculate();
-        let mut vertices=VertexArray::new(&fmt,3)?;
-        let a=CharacterRenderer::new_mesh(&device,&queue,pipeline.clone(),&vertices,&[0,1,2],&[255;4],(1,1),true)?;
-        let b=CharacterRenderer::new_mesh(&device,&queue,pipeline.clone(),&vertices,&[0,1,2],&[0;4],(1,1),true)?;
-        assert!(Rc::ptr_eq(&a.mesh,&b.mesh));
-        assert_ne!(a.palette_buffer,b.palette_buffer);
-        assert_ne!(a.uniform,b.uniform);
-        assert_ne!(a._texture,b._texture);
-        assert_eq!(a.mesh_resources(),(1,a.instance_resources().geometry_bytes));
-        vertices.set_element3(0,0,1.,2.,3.);
-        let c=CharacterRenderer::new_mesh(&device,&queue,pipeline,&vertices,&[0,1,2],&[255;4],(1,1),true)?;
-        assert!(!Rc::ptr_eq(&a.mesh,&c.mesh));
-        assert_eq!(a.mesh_resources().0,2);
+        let mut vertices = VertexArray::new(&fmt, 3)?;
+        let a = CharacterRenderer::new_mesh(
+            &device,
+            &queue,
+            pipeline.clone(),
+            &vertices,
+            &[0, 1, 2],
+            &[255; 4],
+            (1, 1),
+            true,
+        )?;
+        let b = CharacterRenderer::new_mesh(
+            &device,
+            &queue,
+            pipeline.clone(),
+            &vertices,
+            &[0, 1, 2],
+            &[0; 4],
+            (1, 1),
+            true,
+        )?;
+        assert!(Rc::ptr_eq(&a.mesh, &b.mesh));
+        assert_ne!(a.palette_buffer, b.palette_buffer);
+        assert_ne!(a.uniform, b.uniform);
+        assert_ne!(a._texture, b._texture);
+        assert_eq!(
+            a.mesh_resources(),
+            (1, a.instance_resources().geometry_bytes)
+        );
+        vertices.set_element3(0, 0, 1., 2., 3.);
+        let c = CharacterRenderer::new_mesh(
+            &device,
+            &queue,
+            pipeline,
+            &vertices,
+            &[0, 1, 2],
+            &[255; 4],
+            (1, 1),
+            true,
+        )?;
+        assert!(!Rc::ptr_eq(&a.mesh, &c.mesh));
+        assert_eq!(a.mesh_resources().0, 2);
         drop(c);
-        assert_eq!(a.mesh_resources().0,1);
+        assert_eq!(a.mesh_resources().0, 1);
         Ok(())
     }
 
     #[test]
     fn rigid_equipment_uses_model_matrix_without_skinning_attributes() -> Result<(), String> {
         use zomboid_engine::zombie::core::skinnedmodel::model::vertex_buffer_object::VertexFormat;
-        let mut fmt=VertexFormat::new(3);
-        for (i,(kind,bytes)) in [(VertexType::VertexArray,12),(VertexType::NormalArray,12),
-            (VertexType::TextureCoordArray,8)].into_iter().enumerate(){
-            fmt.set_element(i,kind,bytes);
+        let mut fmt = VertexFormat::new(3);
+        for (i, (kind, bytes)) in [
+            (VertexType::VertexArray, 12),
+            (VertexType::NormalArray, 12),
+            (VertexType::TextureCoordArray, 8),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fmt.set_element(i, kind, bytes);
         }
         fmt.calculate();
-        let mut source=VertexArray::new(&fmt,1)?;
-        source.set_element3(0,0,2.,3.,4.);
-        source.set_element3(0,1,0.,2.,1.);
-        source.set_element2(0,2,0.125,0.75);
-        let data=PreparedVertices::new(&source,vertex_data(&source)?)?;
-        assert!(PaletteUpload::new(&data,false,48).is_err());
-        let mut upload=PaletteUpload::new(&data,true,48)?;
-        let matrix=Matrix4f{m00:0.,m01:-2.,m10:2.,m11:0.,m22:2.,
-            m03:8.,m13:-4.,m23:6.,..Matrix4f::new()};
-        let rows=upload.pack_rigid(&matrix)?;
-        let out=shader_reference(&data.vertices[0],rows,true);
-        assert_eq!(out.position,[2.,0.,14.]);
-        assert_eq!(out.normal,[-4.,0.,2.]);
-        assert_eq!(out.uv,[0.125,0.75]);
-        assert!(upload.pack_rigid(&Matrix4f{m03:f32::NAN,..matrix}).is_err());
+        let mut source = VertexArray::new(&fmt, 1)?;
+        source.set_element3(0, 0, 2., 3., 4.);
+        source.set_element3(0, 1, 0., 2., 1.);
+        source.set_element2(0, 2, 0.125, 0.75);
+        let data = PreparedVertices::new(&source, vertex_data(&source)?)?;
+        assert!(PaletteUpload::new(&data, false, 48).is_err());
+        let mut upload = PaletteUpload::new(&data, true, 48)?;
+        let matrix = Matrix4f {
+            m00: 0.,
+            m01: -2.,
+            m10: 2.,
+            m11: 0.,
+            m22: 2.,
+            m03: 8.,
+            m13: -4.,
+            m23: 6.,
+            ..Matrix4f::new()
+        };
+        let rows = upload.pack_rigid(&matrix)?;
+        let out = shader_reference(&data.vertices[0], rows, true);
+        assert_eq!(out.position, [2., 0., 14.]);
+        assert_eq!(out.normal, [-4., 0., 2.]);
+        assert_eq!(out.uv, [0.125, 0.75]);
+        assert!(upload
+            .pack_rigid(&Matrix4f {
+                m03: f32::NAN,
+                ..matrix
+            })
+            .is_err());
         Ok(())
     }
 

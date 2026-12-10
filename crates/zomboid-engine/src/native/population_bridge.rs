@@ -474,8 +474,11 @@ impl PopulationBridge {
 
     /// A failed or partially transmitted frame cannot be retried: the JNI
     /// side may already have mutated its population. Poison and reap instead.
-    pub fn take_request_timing(&mut self)->(Duration,u64){
-        (std::mem::take(&mut self.request_time),std::mem::take(&mut self.request_count))
+    pub fn take_request_timing(&mut self) -> (Duration, u64) {
+        (
+            std::mem::take(&mut self.request_time),
+            std::mem::take(&mut self.request_count),
+        )
     }
 
     fn request<T>(
@@ -489,7 +492,7 @@ impl PopulationBridge {
                 "population bridge is terminal after a previous IPC failure",
             ));
         }
-        let started=Instant::now();
+        let started = Instant::now();
         self.watchdog.arm(timeout)?;
         let result = operation(self);
         let result = if self.watchdog.disarm() {
@@ -501,8 +504,8 @@ impl PopulationBridge {
             self.failed = true;
             kill_and_reap(&mut lock(&self.child));
         }
-        self.request_time+=started.elapsed();
-        self.request_count+=1;
+        self.request_time += started.elapsed();
+        self.request_count += 1;
         result
     }
 

@@ -91,14 +91,14 @@ pub struct HitWeapon {
 impl HitWeapon {
     /// Item.InstanceItem (weapon branch) for the hit chain's fields. `Err` for what the port does not model.
     pub fn from_item(item: &Item) -> Result<HitWeapon, String> {
-        Self::from_item_mode(item,false)
+        Self::from_item_mode(item, false)
     }
     /// Restricted live firearm path; the melee oracle keeps rejecting ranged scripts.
-    pub fn from_live_pistol(item:&Item)->Result<Self,String>{
+    pub fn from_live_pistol(item: &Item) -> Result<Self, String> {
         super::player_firearm_hit::PistolShot::from_item(item)?;
-        Self::from_item_mode(item,true)
+        Self::from_item_mode(item, true)
     }
-    fn from_item_mode(item: &Item, allow_pistol:bool) -> Result<HitWeapon, String> {
+    fn from_item_mode(item: &Item, allow_pistol: bool) -> Result<HitWeapon, String> {
         let f = |name: &str| match item.get(name) {
             Some(Value::F32(v)) => Ok(*v),
             _ => Err(format!("Item field {name} is not a float")),
@@ -128,7 +128,7 @@ impl HitWeapon {
         let explosive =
             matches!(item.get("displayCategory"), Some(Value::Str(Some(s))) if s == "Explosives");
         let ranged = b("ranged")?;
-        if (ranged&&!allow_pistol) || explosive {
+        if (ranged && !allow_pistol) || explosive {
             return Err(format!(
                 "{}: a ranged or explosive weapon's hit (ballistics) is not ported",
                 item.full_name()
@@ -429,13 +429,16 @@ impl IsoZombie {
     /// Live wielder attributes, using the same native hit pipeline as hit_sp.
     /// Named hit reactions and clothing defence remain outside this entry point.
     pub fn hit_live_sp(
-        &mut self, world: &mut ZombieWorld,
+        &mut self,
+        world: &mut ZombieWorld,
         squares: &dyn crate::zombie::iso::iso_grid_square::GetSquare,
-        weapon: &HitWeapon, damage_split: f32, modifiers: HitModifiers,
-    )->Result<f32,String>{
-        let spw=world.sp.clone().ok_or("live hit: no single-player world")?;
-        let rd=SpRead::new(squares,&spw);
-        let damage=self.hit(world,&rd,weapon,damage_split,modifiers)?;
+        weapon: &HitWeapon,
+        damage_split: f32,
+        modifiers: HitModifiers,
+    ) -> Result<f32, String> {
+        let spw = world.sp.clone().ok_or("live hit: no single-player world")?;
+        let rd = SpRead::new(squares, &spw);
+        let damage = self.hit(world, &rd, weapon, damage_split, modifiers)?;
         rd.check()?;
         Ok(damage)
     }
@@ -465,8 +468,16 @@ impl IsoZombie {
         // OnWeaponHitCharacter, OnPlayerGetDamage, LuaHookManager.TriggerHook("WeaponHitCharacter"): no handler
         // changes anything (no random draw measured)
         // HandWeapon.getStaggerBackTimeMod: preserve Java multiplication order and the live wielder's perks.
-        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade") { 0.0 } else {
-            weapon.push_back_mod * if weapon.is_of_category("axe") && modifiers.wielder.weapon_level >= 6 { 2.0 } else { 1.0 } * modifiers.wielder.shoving_mod
+        self.sp.stagger_time_mod = if weapon.is_of_category("smallblade") {
+            0.0
+        } else {
+            weapon.push_back_mod
+                * if weapon.is_of_category("axe") && modifiers.wielder.weapon_level >= 6 {
+                    2.0
+                } else {
+                    1.0
+                }
+                * modifiers.wielder.shoving_mod
         };
         // Record the hit sound for the headless oracle; the live sound manager owns actual sound dispatch.
         self.sp.world_sound_made = true;
@@ -517,8 +528,12 @@ impl IsoZombie {
             f = 1.0;
         }
         self.sp.hit_force = f;
-        if !weapon.ranged && modifiers.wielder.strong {self.sp.hit_force*=1.4;}
-        if !weapon.ranged && modifiers.wielder.weak {self.sp.hit_force*=0.6;}
+        if !weapon.ranged && modifiers.wielder.strong {
+            self.sp.hit_force *= 1.4;
+        }
+        if !weapon.ranged && modifiers.wielder.weak {
+            self.sp.hit_force *= 0.6;
+        }
         let mut del = modifiers.wielder.endurance;
         del *= WIELDER_KNOCKBACK_ATTACK_MOD;
         if del < 0.5 {
@@ -533,7 +548,9 @@ impl IsoZombie {
             self.sp.hit_force *= 2.0f32;
         }
         // Floor shoves do not receive the standing behind-target damage bonus.
-        if !modifiers.ignore_damage && (modifiers.floor_stomp.is_none()||modifiers.floor_weapon_attack) {
+        if !modifiers.ignore_damage
+            && (modifiers.floor_stomp.is_none() || modifiers.floor_weapon_attack)
+        {
             let m = &self.character.moving;
             let mut o_pos = Vector2::new(m.x, m.y);
             o_pos.x -= p.x;
@@ -553,8 +570,8 @@ impl IsoZombie {
             + weapon_level as f32 * WEAPON_LEVEL_DAMAGE_MULTIPLIER_INCREMENT;
         // IsoGameCharacter.processHitDamage: armed prone attacks have a
         // distinct multiplier, in addition to the ordinary critical roll.
-        if modifiers.floor_weapon_attack&&!modifiers.ignore_damage&&!weapon.ranged{
-            damage*=f32::max(5.0,weapon.critical_damage_multiplier);
+        if modifiers.floor_weapon_attack && !modifiers.ignore_damage && !weapon.ranged {
+            damage *= f32::max(5.0, weapon.critical_damage_multiplier);
         }
         if p.critical_hit && !modifiers.ignore_damage {
             damage *= f32::max(2.0f32, weapon.critical_damage_multiplier);
@@ -607,30 +624,42 @@ impl IsoZombie {
             .as_mut()
             .ok_or("IsoZombie.hitConsequences: no animator")?;
         anim.action_context.report_event("wasHit");
-        let mut reaction_critical=rd.world.player.critical_hit;
+        let mut reaction_critical = rd.world.player.critical_hit;
         if !modifiers.remote {
-            if let Some(part)=modifiers.ranged_part {
-                use super::player_firearm_hit::{shot_direction,targeted_reaction};
-                if self.sp.anim_player.is_some()&&self.current_state.is_some(){
-                    let _=world.rand.next_float(0.0,100.0);
+            if let Some(part) = modifiers.ranged_part {
+                use super::player_firearm_hit::{shot_direction, targeted_reaction};
+                if self.sp.anim_player.is_some() && self.current_state.is_some() {
+                    let _ = world.rand.next_float(0.0, 100.0);
                 }
                 // Physics ragdolls are not implemented: use the original named animation branch.
-                self.sp.use_physic_hit_reaction=false;
-                let f=self.character.forward_direction;
-                let direction=shot_direction([modifiers.wielder.forward.0,modifiers.wielder.forward.1],[f.x,f.y],&mut world.rand);
-                reaction_critical=world.rand.next(100)<modifiers.ranged_critical_chance;
-                let mut toward=Vector2::new(self.character.moving.x-rd.world.player.x,self.character.moving.y-rd.world.player.y);
+                self.sp.use_physic_hit_reaction = false;
+                let f = self.character.forward_direction;
+                let direction = shot_direction(
+                    [modifiers.wielder.forward.0, modifiers.wielder.forward.1],
+                    [f.x, f.y],
+                    &mut world.rand,
+                );
+                reaction_critical = world.rand.next(100) < modifiers.ranged_critical_chance;
+                let mut toward = Vector2::new(
+                    self.character.moving.x - rd.world.player.x,
+                    self.character.moving.y - rd.world.player.y,
+                );
                 toward.normalize();
-                self.sp.hit_from_behind=toward.x*f.x+toward.y*f.y>0.5;
-                self.sp.stagger_back=false;
-                self.sp.hit_reaction=targeted_reaction(part,direction,self.sp.hit_from_behind,&mut world.rand)?.into();
-            }else{
+                self.sp.hit_from_behind = toward.x * f.x + toward.y * f.y > 0.5;
+                self.sp.stagger_back = false;
+                self.sp.hit_reaction =
+                    targeted_reaction(part, direction, self.sp.hit_from_behind, &mut world.rand)?
+                        .into();
+            } else {
                 self.process_hit(world, weapon, rd, modifiers.wielder.forward)?;
             }
-            if let Some(location)=modifiers.floor_stomp {
-                self.sp.stagger_back=false;
-                self.sp.hit_reaction="Floor".into();
-                self.sp.floor_hit_head=match location{FloorHit::Head(n)=>n,_=>0};
+            if let Some(location) = modifiers.floor_stomp {
+                self.sp.stagger_back = false;
+                self.sp.hit_reaction = "Floor".into();
+                self.sp.floor_hit_head = match location {
+                    FloorHit::Head(n) => n,
+                    _ => 0,
+                };
             }
         }
         // setTarget(wielder): `GameClient.client` is false
@@ -639,14 +668,20 @@ impl IsoZombie {
         self.sp.knocked_down = reaction_critical || self.on_floor;
         // checkClimbOverFenceHit / checkClimbThroughWindowHit: the zombie is in neither state
         // Standing shove is not a crawler-conversion attack.
-        if !modifiers.ignore_damage && self.should_become_crawler(world, rd,modifiers.floor_stomp) {
+        if !modifiers.ignore_damage && self.should_become_crawler(world, rd, modifiers.floor_stomp)
+        {
             self.sp.become_crawler = true;
         }
         Ok(())
     }
 
     /// IsoZombie.shouldBecomeCrawler(attacker): the player stand-in, neither shoving nor aiming at the floor.
-    fn should_become_crawler(&mut self, world: &mut ZombieWorld, _rd: &SpRead, floor:Option<FloorHit>) -> bool {
+    fn should_become_crawler(
+        &mut self,
+        world: &mut ZombieWorld,
+        _rd: &SpRead,
+        floor: Option<FloorHit>,
+    ) -> bool {
         if self.sp.become_crawler {
             return true;
         }
@@ -658,7 +693,11 @@ impl IsoZombie {
             return false;
         }
         // isCloseKilled() is false; `!player.isAimAtFloor() && player.isDoShove()` is false
-        world.rand.next_bool(match floor{Some(FloorHit::Legs)=>7,Some(_)=>15,None=>30})
+        world.rand.next_bool(match floor {
+            Some(FloorHit::Legs) => 7,
+            Some(_) => 15,
+            None => 30,
+        })
     }
 
     /// zombie.CombatManager.processHit(weapon, wielder, target) for a melee weapon: the draws of
@@ -668,7 +707,7 @@ impl IsoZombie {
         world: &mut ZombieWorld,
         weapon: &HitWeapon,
         rd: &SpRead,
-        player_fwd:(f32,f32),
+        player_fwd: (f32, f32),
     ) -> Result<(), String> {
         // HitReaction.fromString(wielder.getVariableString("ZombieHitReaction")): unset -> NONE
         // setUsePhysicHitReaction: `canRagdoll()` (the zombie has a state and its animation player), then
@@ -682,7 +721,7 @@ impl IsoZombie {
             self.sp.use_physic_hit_reaction = false;
         }
         // calculateShotDirection(wielder, target)
-        self.calculate_shot_direction(world,player_fwd);
+        self.calculate_shot_direction(world, player_fwd);
         // applyBlood with HitReaction.NONE: the default branch
         // (a blunt weapon and any weapon that is not unarmed draw the same random body part)
         // (`addBlood(part, false, !blunt, true)`: a blunt weapon splashes, any other bites)
@@ -720,7 +759,7 @@ impl IsoZombie {
 
     /// CombatManager.calculateShotDirection(wielder, target): the angle between the wielder's and the zombie's
     /// forward directions decides which draw is made.
-    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld,player_fwd:(f32,f32)) {
+    fn calculate_shot_direction(&mut self, world: &mut ZombieWorld, player_fwd: (f32, f32)) {
         let zombie_fwd = (
             f64::from(self.character.forward_direction.x),
             f64::from(self.character.forward_direction.y),
@@ -909,43 +948,56 @@ const BODY_PART_HEAD: i32 = 8;
 /// The flags and factors `IsoZombie.Hit` is called with (`bIgnoreDamage`, `modDelta`, `bRemote`).
 #[derive(Clone, Copy, Debug)]
 pub struct HitWielder {
-    pub shoving_mod:f32,
-    pub endurance:f32,
-    pub strong:bool,
-    pub weak:bool,
-    pub weapon_level:i32,
-    pub both_hands:bool,
-    pub forward:(f32,f32),
+    pub shoving_mod: f32,
+    pub endurance: f32,
+    pub strong: bool,
+    pub weak: bool,
+    pub weapon_level: i32,
+    pub both_hands: bool,
+    pub forward: (f32, f32),
 }
-impl Default for HitWielder{
-    fn default()->Self{Self{shoving_mod:WIELDER_SHOVING_MOD,endurance:WIELDER_ENDURANCE,
-        strong:false,weak:false,weapon_level:WIELDER_WEAPON_LEVEL,both_hands:false,forward:WIELDER_FORWARD}}
+impl Default for HitWielder {
+    fn default() -> Self {
+        Self {
+            shoving_mod: WIELDER_SHOVING_MOD,
+            endurance: WIELDER_ENDURANCE,
+            strong: false,
+            weak: false,
+            weapon_level: WIELDER_WEAPON_LEVEL,
+            both_hands: false,
+            forward: WIELDER_FORWARD,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug)]
-pub enum FloorHit {Head(i32),Body,Legs}
+pub enum FloorHit {
+    Head(i32),
+    Body,
+    Legs,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct HitModifiers {
-    pub floor_stomp:Option<FloorHit>,
-    pub floor_weapon_attack:bool,
-    pub ranged_part:Option<u8>,
-    pub ranged_critical_chance:i32,
+    pub floor_stomp: Option<FloorHit>,
+    pub floor_weapon_attack: bool,
+    pub ranged_part: Option<u8>,
+    pub ranged_critical_chance: i32,
     pub ignore_damage: bool,
     pub mod_delta: f32,
     pub remote: bool,
-    pub wielder:HitWielder,
+    pub wielder: HitWielder,
 }
 
 impl Default for HitModifiers {
     fn default() -> Self {
         HitModifiers {
-            floor_stomp:None,
-            floor_weapon_attack:false,
-            ranged_part:None,
-            ranged_critical_chance:0,
+            floor_stomp: None,
+            floor_weapon_attack: false,
+            ranged_part: None,
+            ranged_critical_chance: 0,
             ignore_damage: false,
             mod_delta: 1.0,
             remote: false,
-            wielder:HitWielder::default(),
+            wielder: HitWielder::default(),
         }
     }
 }

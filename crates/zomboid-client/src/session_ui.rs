@@ -101,7 +101,10 @@ impl SessionUiLayer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState { color: over, alpha: over }),
+                    blend: Some(wgpu::BlendState {
+                        color: over,
+                        alpha: over,
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -114,15 +117,30 @@ impl SessionUiLayer {
             multiview_mask: None,
             cache: None,
         });
-        SessionUiLayer { pipeline, bgl, sampler, uploaded: None }
+        SessionUiLayer {
+            pipeline,
+            bgl,
+            sampler,
+            uploaded: None,
+        }
     }
 
     /// Uploads the slot's frame when it is new, then draws the last one uploaded over `view`.
-    pub fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView, slot: &SessionUiSlot) {
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        slot: &SessionUiSlot,
+    ) {
         if let Ok(guard) = slot.lock() {
             if let Some(f) = guard.as_ref() {
                 let fresh = self.uploaded.as_ref().is_none_or(|u| u.serial != f.serial);
-                if fresh && f.rgba.len() == (f.width * f.height * 4) as usize && f.width > 0 && f.height > 0 {
+                if fresh
+                    && f.rgba.len() == (f.width * f.height * 4) as usize
+                    && f.width > 0
+                    && f.height > 0
+                {
                     self.upload(device, queue, f);
                 }
             }
@@ -130,7 +148,9 @@ impl SessionUiLayer {
         let Some(u) = &self.uploaded else {
             return;
         };
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("session ui") });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("session ui"),
+        });
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("session ui"),
@@ -138,7 +158,10 @@ impl SessionUiLayer {
                     view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
@@ -157,7 +180,11 @@ impl SessionUiLayer {
         if self.uploaded.as_ref().is_none_or(|u| u.size != size) {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("session ui"),
-                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -170,18 +197,37 @@ impl SessionUiLayer {
                 label: Some("session ui"),
                 layout: &self.bgl,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&tv) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&tv),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
                 ],
             });
-            self.uploaded = Some(Uploaded { tex, bind, size, serial: f.serial });
+            self.uploaded = Some(Uploaded {
+                tex,
+                bind,
+                size,
+                serial: f.serial,
+            });
         }
         if let Some(u) = self.uploaded.as_mut() {
             queue.write_texture(
                 u.tex.as_image_copy(),
                 &f.rgba,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 4), rows_per_image: Some(size.1) },
-                wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.0 * 4),
+                    rows_per_image: Some(size.1),
+                },
+                wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
             );
             u.serial = f.serial;
         }

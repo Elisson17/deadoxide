@@ -364,9 +364,15 @@ mod tests {
     fn game_time_save_load_prefix_roundtrip() {
         use crate::se::krka::kahlua::j2se::kahlua_table_impl::LuaValue;
         let mut table = KahluaTable::default();
-        table.rawset(LuaValue::String("seed".to_string()), LuaValue::String("Rosewood".to_string()));
+        table.rawset(
+            LuaValue::String("seed".to_string()),
+            LuaValue::String("Rosewood".to_string()),
+        );
         table.rawset(LuaValue::String("days".to_string()), LuaValue::Number(14.0));
-        table.rawset(LuaValue::String("heli".to_string()), LuaValue::Boolean(true));
+        table.rawset(
+            LuaValue::String("heli".to_string()),
+            LuaValue::Boolean(true),
+        );
         let orig = GameTime {
             time_of_day: 11.42,
             nights_survived: 3,
@@ -392,7 +398,15 @@ mod tests {
 
         // Parse back the exact prefix fields and re-save to assert byte-for-byte identity.
         let mut b = ByteBuffer::wrap(&bytes1);
-        assert_eq!([b.get().unwrap(), b.get().unwrap(), b.get().unwrap(), b.get().unwrap()], [71, 77, 84, 77]);
+        assert_eq!(
+            [
+                b.get().unwrap(),
+                b.get().unwrap(),
+                b.get().unwrap(),
+                b.get().unwrap()
+            ],
+            [71, 77, 84, 77]
+        );
         let wv = b.get_int().unwrap();
         assert_eq!(wv, 249);
         let mut loaded = GameTime::default();
@@ -404,9 +418,17 @@ mod tests {
         loaded.day = b.get_int().unwrap();
         loaded.month = b.get_int().unwrap();
         loaded.year = b.get_int().unwrap();
-        let _ = (b.get_float().unwrap(), b.get_float().unwrap(), b.get_int().unwrap());
+        let _ = (
+            b.get_float().unwrap(),
+            b.get_float().unwrap(),
+            b.get_int().unwrap(),
+        );
         assert_eq!(b.get().unwrap(), 1);
-        loaded.table.get_or_insert_with(KahluaTable::default).load_stream(&mut b, wv).unwrap();
+        loaded
+            .table
+            .get_or_insert_with(KahluaTable::default)
+            .load_stream(&mut b, wv)
+            .unwrap();
         let loaded_core = CorePoisonous {
             poisonous_berry: Some(read_string_stream(&mut b).unwrap()),
             poisonous_mushroom: Some(read_string_stream(&mut b).unwrap()),

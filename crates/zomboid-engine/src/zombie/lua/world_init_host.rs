@@ -1242,7 +1242,9 @@ pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32
         let mut loaded = false;
         if let Some(cell) = cell.as_mut() {
             for n in 0..num_players.max(0) as usize {
-                let Some(cm) = cell.chunk_map.get_mut(n) else { break };
+                let Some(cm) = cell.chunk_map.get_mut(n) else {
+                    break;
+                };
                 if !cm.ignore && cm.set_chunk_direct(&mut st, &mut h, c) {
                     loaded = true;
                 }
@@ -1254,7 +1256,10 @@ pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32
             reuse = true;
         }
     }
-    let (np, log) = (std::mem::take(&mut h.not_ported), std::mem::take(&mut h.log));
+    let (np, log) = (
+        std::mem::take(&mut h.not_ported),
+        std::mem::take(&mut h.log),
+    );
     drop(h);
     session.chunk_host_done(np, log);
     if reuse {

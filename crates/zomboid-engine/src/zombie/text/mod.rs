@@ -16,7 +16,9 @@ pub struct ReplaceSingle {
 
 impl ReplaceSingle {
     pub fn new(value: impl Into<String>) -> Self {
-        Self { value: value.into() }
+        Self {
+            value: value.into(),
+        }
     }
 }
 
@@ -57,7 +59,8 @@ pub struct ReplaceProvider {
 impl ReplaceProvider {
     /// zombie.text.templating.ReplaceProvider.addKey
     pub fn add_key(&mut self, key: impl Into<String>, value: impl Into<String>) {
-        self.keys.insert(key.into().to_ascii_lowercase(), value.into());
+        self.keys
+            .insert(key.into().to_ascii_lowercase(), value.into());
     }
 }
 

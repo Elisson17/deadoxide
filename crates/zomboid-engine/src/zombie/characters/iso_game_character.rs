@@ -126,29 +126,54 @@ impl Xp {
     /// expire a book multiplier, even when the award bypasses it.
     pub fn award_metal_construction(&mut self) -> Result<(), String> {
         const PERK: &str = "MetalWelding";
-        let thresholds = super::skills::perk_factory::INIT.iter().find(|p|p.perk==PERK)
-            .ok_or("missing MetalWelding perk")?.xp.map(|v|(v as f32*1.5) as i32);
-        let threshold=|level:i32|->f32{thresholds.iter().take(level.clamp(0,10) as usize).sum::<i32>() as f32};
-        let old=self.xp_map.get(PERK).copied().unwrap_or(0.0);
-        let mut levels=self.perk_list.iter().filter(|(p,_)|p==PERK);
-        let level=levels.next().map_or(0,|(_,v)|*v);
-        if levels.next().is_some()||!(0..=10).contains(&level)||!old.is_finite()||old<0.0
-            ||old>threshold(10)||old<threshold(level)||(level<10&&old>=threshold(level+1)){
+        let thresholds = super::skills::perk_factory::INIT
+            .iter()
+            .find(|p| p.perk == PERK)
+            .ok_or("missing MetalWelding perk")?
+            .xp
+            .map(|v| (v as f32 * 1.5) as i32);
+        let threshold = |level: i32| -> f32 {
+            thresholds
+                .iter()
+                .take(level.clamp(0, 10) as usize)
+                .sum::<i32>() as f32
+        };
+        let old = self.xp_map.get(PERK).copied().unwrap_or(0.0);
+        let mut levels = self.perk_list.iter().filter(|(p, _)| p == PERK);
+        let level = levels.next().map_or(0, |(_, v)| *v);
+        if levels.next().is_some()
+            || !(0..=10).contains(&level)
+            || !old.is_finite()
+            || old < 0.0
+            || old > threshold(10)
+            || old < threshold(level)
+            || (level < 10 && old >= threshold(level + 1))
+        {
             return Err("inconsistent native MetalWelding XP or level".into());
         }
-        if old>=threshold(10){return Ok(());}
-        let next=(old+6.0).min(threshold(10));
-        self.xp_map.insert(PERK.into(),next);
-        if let Some(m)=self.xp_map_multiplier.get(PERK){
-            if old<threshold(m.max_level)&&next>=threshold(m.max_level){
+        if old >= threshold(10) {
+            return Ok(());
+        }
+        let next = (old + 6.0).min(threshold(10));
+        self.xp_map.insert(PERK.into(), next);
+        if let Some(m) = self.xp_map_multiplier.get(PERK) {
+            if old < threshold(m.max_level) && next >= threshold(m.max_level) {
                 self.xp_map_multiplier.remove(PERK);
             }
         }
-        let mut next_level=level;
-        while next_level<10&&old<threshold(next_level+1)&&next>=threshold(next_level+1){next_level+=1;}
-        if next_level!=level{
-            if let Some((_,v))=self.perk_list.iter_mut().find(|(p,_)|p==PERK){*v=next_level;}
-            else{self.perk_list.push((PERK.into(),next_level));}
+        let mut next_level = level;
+        while next_level < 10
+            && old < threshold(next_level + 1)
+            && next >= threshold(next_level + 1)
+        {
+            next_level += 1;
+        }
+        if next_level != level {
+            if let Some((_, v)) = self.perk_list.iter_mut().find(|(p, _)| p == PERK) {
+                *v = next_level;
+            } else {
+                self.perk_list.push((PERK.into(), next_level));
+            }
         }
         Ok(())
     }
@@ -448,26 +473,32 @@ impl IsoGameCharacter {
     }
 }
 
-
 #[cfg(test)]
 mod welding_xp_tests {
     use super::*;
     #[test]
-    fn original_unboosted_metal_award_levels_and_expires_multiplier(){
-        let mut xp=Xp::default();
-        xp.xp_map.insert("MetalWelding".into(),70.0);
-        xp.xp_map.insert("Woodwork".into(),17.0);
-        xp.xp_map_multiplier.insert("MetalWelding".into(),XpMultiplier{multiplier:3.0,min_level:1,max_level:1});
+    fn original_unboosted_metal_award_levels_and_expires_multiplier() {
+        let mut xp = Xp::default();
+        xp.xp_map.insert("MetalWelding".into(), 70.0);
+        xp.xp_map.insert("Woodwork".into(), 17.0);
+        xp.xp_map_multiplier.insert(
+            "MetalWelding".into(),
+            XpMultiplier {
+                multiplier: 3.0,
+                min_level: 1,
+                max_level: 1,
+            },
+        );
         xp.award_metal_construction().unwrap();
-        assert_eq!(xp.xp_map["MetalWelding"],76.0);
-        assert_eq!(xp.perk_list,vec![("MetalWelding".into(),1)]);
-        assert_eq!(xp.xp_map["Woodwork"],17.0);
+        assert_eq!(xp.xp_map["MetalWelding"], 76.0);
+        assert_eq!(xp.perk_list, vec![("MetalWelding".into(), 1)]);
+        assert_eq!(xp.xp_map["Woodwork"], 17.0);
         assert!(!xp.xp_map_multiplier.contains_key("MetalWelding"));
         xp.award_metal_construction().unwrap();
-        assert_eq!(xp.xp_map["MetalWelding"],82.0);
-        xp.xp_map.insert("MetalWelding".into(),0.0);
-        let before=xp.clone();
+        assert_eq!(xp.xp_map["MetalWelding"], 82.0);
+        xp.xp_map.insert("MetalWelding".into(), 0.0);
+        let before = xp.clone();
         assert!(xp.award_metal_construction().is_err());
-        assert_eq!(xp,before);
+        assert_eq!(xp, before);
     }
 }

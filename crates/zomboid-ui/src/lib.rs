@@ -128,7 +128,17 @@ impl UiState {
     pub fn apply_occupation(&mut self, idx: usize) {
         let i = idx.min(9);
         self.selected_occupation = i;
-        let (prof, fit, strg, spr, carp, fa, tail, mech, aim): (&str, u8, u8, u8, u8, u8, u8, u8, u8) = match i {
+        let (prof, fit, strg, spr, carp, fa, tail, mech, aim): (
+            &str,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+        ) = match i {
             1 => ("Fire Officer", 6, 6, 2, 1, 1, 1, 1, 1),
             2 => ("Police Officer", 5, 5, 1, 1, 1, 1, 1, 4),
             3 => ("Park Ranger", 5, 5, 2, 2, 1, 1, 1, 1),
@@ -653,7 +663,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let mut state = UiState::default();
         state.show_title_screen = true;
         let dl = build_hud((1280, 720), &snap, &state);
-        for item in ["CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS", "QUIT", "42.21.0"] {
+        for item in [
+            "CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS",
+            "QUIT", "42.21.0",
+        ] {
             assert!(dl.texts.iter().any(|t| t == item), "missing {item}");
         }
     }
@@ -666,13 +679,22 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
 
         // Sidebar clicks toggle Crafting and World Map
         let (cx, cy) = hud::craft_button_rect().center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::ToggleCrafting);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0,
+            UiHitAction::ToggleCrafting
+        );
         assert!(state.show_crafting);
         let (mx, my) = hud::map_button_rect().center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, mx, my, false).0, UiHitAction::ToggleMap);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, mx, my, false).0,
+            UiHitAction::ToggleMap
+        );
         assert!(state.show_minimap);
 
-        state.craft_recipes.push(CraftRecipeSummary { name: "RipClothing".into(), detail: "Ready".into() });
+        state.craft_recipes.push(CraftRecipeSummary {
+            name: "RipClothing".into(),
+            detail: "Ready".into(),
+        });
         let dl_craft = build_hud(vp, &snap, &state);
         assert!(dl_craft.texts.iter().any(|t| t == "CRAFTING"));
         assert!(dl_craft.texts.iter().any(|t| t == "RipClothing"));
@@ -681,13 +703,19 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         state.show_main_menu = true;
         let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
         let (ox, oy) = menu.options.center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0, UiHitAction::MenuOptions);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0,
+            UiHitAction::MenuOptions
+        );
         assert!(state.show_options);
         let dl_opt = build_hud(vp, &snap, &state);
         assert!(dl_opt.texts.iter().any(|t| t == "AUDIO"));
         assert!(dl_opt.texts.iter().any(|t| t == "Master Volume"));
         let (bx, by) = hud::options_back_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, bx, by, false).0, UiHitAction::OptionsBack);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, bx, by, false).0,
+            UiHitAction::OptionsBack
+        );
         assert!(!state.show_options);
     }
 
@@ -700,14 +728,20 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
 
         // Title CONTINUE dismisses title screen
         let (tx, ty) = hud::title_continue_rect().center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, tx, ty, false).0, UiHitAction::TitleContinue);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, tx, ty, false).0,
+            UiHitAction::TitleContinue
+        );
         assert!(!state.show_title_screen);
 
         // Character Info tabs: Info (0), Health (1), Skills (2), Protection (3)
         state.show_health = true;
         for (idx, expected) in [(0, "CHARACTER INFO"), (2, "SKILLS"), (3, "PROTECTION")] {
             let (rx, ry) = hud::char_tab_rect(hud::PANEL_X, 256.0, idx).center();
-            assert_eq!(handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0, UiHitAction::SelectCharTab(idx));
+            assert_eq!(
+                handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0,
+                UiHitAction::SelectCharTab(idx)
+            );
             let dl = build_hud(vp, &snap, &state);
             assert!(dl.texts.iter().any(|t| t == expected), "missing {expected}");
         }
@@ -715,16 +749,31 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         // Crafting CRAFT (B) button hit-test
         state.show_crafting = true;
         let (cx, cy) = hud::craft_action_button_rect(&state).center();
-        assert_eq!(hit_test(vp, &snap, &state, cx, cy), UiHitAction::CraftSelected);
+        assert_eq!(
+            hit_test(vp, &snap, &state, cx, cy),
+            UiHitAction::CraftSelected
+        );
 
         // MainOptions DISPLAY (0) and KEY BINDINGS (2) tabs
         state.show_options = true;
         let (dx, dy) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 0).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, dx, dy, false).0, UiHitAction::SelectOptionsTab(0));
-        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "Resolution"));
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, dx, dy, false).0,
+            UiHitAction::SelectOptionsTab(0)
+        );
+        assert!(build_hud(vp, &snap, &state)
+            .texts
+            .iter()
+            .any(|t| t == "Resolution"));
         let (kx, ky) = hud::options_tab_rect(vp.0 as f32, vp.1 as f32, 2).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, kx, ky, false).0, UiHitAction::SelectOptionsTab(2));
-        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "B42 Crafting"));
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, kx, ky, false).0,
+            UiHitAction::SelectOptionsTab(2)
+        );
+        assert!(build_hud(vp, &snap, &state)
+            .texts
+            .iter()
+            .any(|t| t == "B42 Crafting"));
     }
 
     #[test]
@@ -736,13 +785,19 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         // Title -> LOAD -> LoadGameScreen -> PLAY
         state.show_title_screen = true;
         let (lx, ly) = hud::title_load_rect().center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, lx, ly, false).0, UiHitAction::TitleLoad);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, lx, ly, false).0,
+            UiHitAction::TitleLoad
+        );
         assert!(state.show_load_screen);
         let dl_load = build_hud(vp, &snap, &state);
         assert!(dl_load.texts.iter().any(|t| t == "LOAD GAME"));
         assert!(dl_load.texts.iter().any(|t| t == "PLAY"));
         let (px, py) = hud::load_play_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::LoadPlay);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, px, py, false).0,
+            UiHitAction::LoadPlay
+        );
         assert!(!state.show_load_screen);
 
         // Fullscreen ISWorldMap -> CLOSE (M)
@@ -750,7 +805,10 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let dl_map = build_hud(vp, &snap, &state);
         assert!(dl_map.texts.iter().any(|t| t.contains("WORLD MAP")));
         let (cx, cy) = hud::worldmap_close_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::CloseWorldMap);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0,
+            UiHitAction::CloseWorldMap
+        );
         assert!(!state.show_worldmap);
     }
 
@@ -763,19 +821,31 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
 
         // Title SOLO -> NewGameScreen -> NEXT -> CharacterCreationMain -> PLAY
         let (sx, sy) = hud::title_solo_rect().center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0, UiHitAction::TitleSolo);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0,
+            UiHitAction::TitleSolo
+        );
         assert!(state.show_newgame_screen);
-        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "PLAYSTYLE"));
+        assert!(build_hud(vp, &snap, &state)
+            .texts
+            .iter()
+            .any(|t| t == "PLAYSTYLE"));
 
         let (nx, ny) = hud::newgame_next_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::NewGameNext);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0,
+            UiHitAction::NewGameNext
+        );
         assert!(state.show_char_creation);
         let dl_cc = build_hud(vp, &snap, &state);
         assert!(dl_cc.texts.iter().any(|t| t == "OCCUPATIONS"));
         assert!(dl_cc.texts.iter().any(|t| t == "MAJOR SKILLS"));
 
         let (px, py) = hud::charcreate_play_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, px, py, false).0, UiHitAction::CharCreatePlay);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, px, py, false).0,
+            UiHitAction::CharCreatePlay
+        );
         assert!(!state.show_char_creation);
     }
 
@@ -788,25 +858,50 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
 
         // Pick CUSTOM SANDBOX (3) -> NEXT opens SandboxOptionsScreen
         let (sx, sy) = hud::newgame_playstyle_rect(vp.0 as f32, vp.1 as f32, 3).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0, UiHitAction::SelectPlaystyle(3));
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, sx, sy, false).0,
+            UiHitAction::SelectPlaystyle(3)
+        );
         let (nx, ny) = hud::newgame_next_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::NewGameNext);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0,
+            UiHitAction::NewGameNext
+        );
         assert!(state.show_sandbox_screen);
 
         // Switch sandbox category to World (1) -> NEXT opens CharacterCreationMain
         let (cx, cy) = hud::sandbox_category_rect(vp.0 as f32, vp.1 as f32, 1).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0, UiHitAction::SelectSandboxCategory(1));
-        assert!(build_hud(vp, &snap, &state).texts.iter().any(|t| t == "Basements (B42)"));
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0, UiHitAction::SandboxNext);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, cx, cy, false).0,
+            UiHitAction::SelectSandboxCategory(1)
+        );
+        assert!(build_hud(vp, &snap, &state)
+            .texts
+            .iter()
+            .any(|t| t == "Basements (B42)"));
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, nx, ny, false).0,
+            UiHitAction::SandboxNext
+        );
         assert!(state.show_char_creation);
 
         // Select Carpenter (5) -> Carpentry level becomes 5; click RANDOM -> changes occupation
         let (ox, oy) = hud::charcreate_occupation_rect(vp.0 as f32, vp.1 as f32, 5).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0, UiHitAction::SelectOccupation(5));
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0,
+            UiHitAction::SelectOccupation(5)
+        );
         assert_eq!(state.char_info.profession, "Carpenter");
-        assert!(state.char_info.skills.iter().any(|(k, v)| k == "Carpentry" && *v == 5));
+        assert!(state
+            .char_info
+            .skills
+            .iter()
+            .any(|(k, v)| k == "Carpentry" && *v == 5));
         let (rx, ry) = hud::charcreate_random_rect(vp.0 as f32, vp.1 as f32).center();
-        assert_eq!(handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0, UiHitAction::CharCreateRandom);
+        assert_eq!(
+            handle_click_with_action(vp, &snap, &mut state, rx, ry, false).0,
+            UiHitAction::CharCreateRandom
+        );
         assert_ne!(state.selected_occupation, 5);
     }
 }

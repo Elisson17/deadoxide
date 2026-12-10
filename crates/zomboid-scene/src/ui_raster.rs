@@ -250,11 +250,25 @@ mod layer_tests {
 
     /// An untextured quad (x0..x1, y0..y2) with the vertex colour ABGR.
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32, abgr: u32) -> TextureDraw {
-        TextureDraw { r#type: Type::GlDraw, x0, x1, y0, y2: y1, u1: 1.0, v2: 1.0, col0: abgr as i32, ..Default::default() }
+        TextureDraw {
+            r#type: Type::GlDraw,
+            x0,
+            x1,
+            y0,
+            y2: y1,
+            u1: 1.0,
+            v2: 1.0,
+            col0: abgr as i32,
+            ..Default::default()
+        }
     }
 
     fn state(draws: Vec<TextureDraw>) -> GenericSpriteRenderState {
-        GenericSpriteRenderState { num_sprites: draws.len(), sprite: draws, ..Default::default() }
+        GenericSpriteRenderState {
+            num_sprites: draws.len(),
+            sprite: draws,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -267,7 +281,12 @@ mod layer_tests {
             quad(5.0, 2.0, 14.0, 7.0, 0x40_ff_40_10),
             quad(12.0, 0.0, 16.0, 3.0, 0xff_00_00_ff),
         ];
-        ui.push(TextureDraw { r#type: Type::GlBlendFuncSeparate, a: 1, b: 771, ..Default::default() });
+        ui.push(TextureDraw {
+            r#type: Type::GlBlendFuncSeparate,
+            a: 1,
+            b: 771,
+            ..Default::default()
+        });
         ui.push(quad(0.0, 4.0, 4.0, 8.0, 0x60_10_80_30));
         // the independent reference: the same frame drawn after an opaque grey quad over the whole image
         let grey = 0xff_60_70_80u32;
@@ -279,10 +298,17 @@ mod layer_tests {
         for (i, (l, e)) in layer.chunks(4).zip(expected.chunks(4)).enumerate() {
             for c in 0..3 {
                 let got = f32::from(l[c]) + (1.0 - f32::from(l[3]) / 255.0) * f32::from(under[c]);
-                assert!((got - f32::from(e[c])).abs() <= 1.5, "pixel {i} channel {c}: {got} vs {}", e[c]);
+                assert!(
+                    (got - f32::from(e[c])).abs() <= 1.5,
+                    "pixel {i} channel {c}: {got} vs {}",
+                    e[c]
+                );
             }
         }
         // nothing drawn: fully transparent
-        assert_eq!(&layer[(7 * w + 10) * 4..(7 * w + 10) * 4 + 4], &[0, 0, 0, 0]);
+        assert_eq!(
+            &layer[(7 * w + 10) * 4..(7 * w + 10) * 4 + 4],
+            &[0, 0, 0, 0]
+        );
     }
 }

@@ -7,8 +7,8 @@ use std::rc::Rc;
 use super::exposed_client::static_args;
 use super::exposed_game::MapGroupsObject;
 use super::exposed_methods::{
-    bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text,
-    type_error, ud, want_args, with_this, ArrayListObject,
+    bool_arg, ret, ret_bool, ret_int, ret_str, string_arg_nn, translator_get_text, type_error, ud,
+    want_args, with_this, ArrayListObject,
 };
 use super::exposer::{class_named, Fail, Imp, JavaStatics};
 use crate::java;
@@ -115,7 +115,9 @@ pub fn save_info(saves: &str, game_mode: &str, save_dir: &str) -> Result<SaveInf
                 "java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds",
             )));
         };
-        let name = folder.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let name = folder
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         info.folder = Some((last_played(folder)?, name, mode.to_string()));
     }
     // an error leaves what was read so far (the original logs it)
@@ -160,7 +162,10 @@ impl Userdata for ActiveModsObject {
         class_named("zombie.modding.ActiveMods")
     }
     fn java_to_string(&self) -> String {
-        format!("zombie.modding.ActiveMods@{:x}", super::exposed_methods::hash(self))
+        format!(
+            "zombie.modding.ActiveMods@{:x}",
+            super::exposed_methods::hash(self)
+        )
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -175,7 +180,10 @@ impl Userdata for LoadingQueueStateObject {
         class_named("zombie.gameStates.LoadingQueueState")
     }
     fn java_to_string(&self) -> String {
-        format!("zombie.gameStates.LoadingQueueState@{:x}", super::exposed_methods::hash(self))
+        format!(
+            "zombie.gameStates.LoadingQueueState@{:x}",
+            super::exposed_methods::hash(self)
+        )
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -220,7 +228,11 @@ fn string_list(items: &[String]) -> Object {
 }
 
 fn saves_dir(s: &Rc<JavaStatics>) -> Result<String, Fail> {
-    Ok(format!("{}{}Saves", s.cache_dir()?, std::path::MAIN_SEPARATOR))
+    Ok(format!(
+        "{}{}Saves",
+        s.cache_dir()?,
+        std::path::MAIN_SEPARATOR
+    ))
 }
 
 /// The globals this module owns.
@@ -243,7 +255,10 @@ pub fn global(name: &str) -> Option<Imp> {
             let Some(client) = s.state.client.borrow().clone() else {
                 return ret(cf, Object::Nil);
             };
-            let t = client.textures.borrow_mut().get_shared_texture(&client.fs, Some(&path));
+            let t = client
+                .textures
+                .borrow_mut()
+                .get_shared_texture(&client.fs, Some(&path));
             match t {
                 Some(t) => ret(cf, super::exposed_game::texture_object(s, &t)),
                 None => ret(cf, Object::Nil),
@@ -262,10 +277,16 @@ pub fn global(name: &str) -> Option<Imp> {
                 dir = java::split_char(&dir, ';')
                     .first()
                     .map(|d| d.to_string())
-                    .ok_or_else(|| Fail::Java(Throwable::runtime("java.lang.ArrayIndexOutOfBoundsException")))?;
+                    .ok_or_else(|| {
+                        Fail::Java(Throwable::runtime(
+                            "java.lang.ArrayIndexOutOfBoundsException",
+                        ))
+                    })?;
             }
             let client = s.state.client.borrow().clone().ok_or_else(|| {
-                Fail::Lua(Throwable::runtime("not ported: getMapInfo without a client startup"))
+                Fail::Lua(Throwable::runtime(
+                    "not ported: getMapInfo without a client startup",
+                ))
             })?;
             if !client.fs.get_mod_ids().is_empty() {
                 return Err(Fail::Lua(Throwable::runtime(
@@ -282,13 +303,23 @@ pub fn global(name: &str) -> Option<Imp> {
                             &mut self,
                             fs: &crate::zombie::zomboid_file_system::ZomboidFileSystem,
                             name: &str,
-                        ) -> Option<crate::zombie::core::textures::texture::TextureRef> {
-                            self.0.textures.borrow_mut().get_shared_texture(fs, Some(name))
+                        ) -> Option<crate::zombie::core::textures::texture::TextureRef>
+                        {
+                            self.0
+                                .textures
+                                .borrow_mut()
+                                .get_shared_texture(fs, Some(name))
                         }
-                        fn is_failure(&mut self, _: &crate::zombie::core::textures::texture::TextureRef) -> bool {
+                        fn is_failure(
+                            &mut self,
+                            _: &crate::zombie::core::textures::texture::TextureRef,
+                        ) -> bool {
                             false
                         }
-                        fn white(&mut self) -> Option<crate::zombie::core::textures::texture::TextureRef> {
+                        fn white(
+                            &mut self,
+                        ) -> Option<crate::zombie::core::textures::texture::TextureRef>
+                        {
                             None
                         }
                     }
@@ -301,7 +332,10 @@ pub fn global(name: &str) -> Option<Imp> {
                     let Some(m) = read else {
                         return ret(cf, Object::Nil);
                     };
-                    s.state.map_details.borrow_mut().insert(dir.clone(), m.clone());
+                    s.state
+                        .map_details
+                        .borrow_mut()
+                        .insert(dir.clone(), m.clone());
                     m
                 }
             };
@@ -321,7 +355,10 @@ pub fn global(name: &str) -> Option<Imp> {
             put("thumb", tex(map.get_thumbnail()));
             put("title", Object::str(map.get_title()));
             put("worldmap", tex(map.get_worldmap()));
-            put("spawnSelectImagePyramid", opt(map.get_spawn_select_image_pyramid()));
+            put(
+                "spawnSelectImagePyramid",
+                opt(map.get_spawn_select_image_pyramid()),
+            );
             put("zoomX", Object::Number(f64::from(map.get_zoom_x())));
             put("zoomY", Object::Number(f64::from(map.get_zoom_y())));
             put("zoomS", Object::Number(f64::from(map.get_zoom_s())));
@@ -337,13 +374,17 @@ pub fn global(name: &str) -> Option<Imp> {
         "doChallenge" => |s, _, cf, n| {
             static_args(n, 1)?;
             let Object::Table(t) = cf.get(0) else {
-                return Err(Fail::Java(Throwable::runtime("java.lang.NullPointerException")));
+                return Err(Fail::Java(Throwable::runtime(
+                    "java.lang.NullPointerException",
+                )));
             };
             let get = |k: &str| KahluaTableImpl::rawget(&t, &Object::str(k)).map_err(Fail::Lua);
             let text = |o: Object| -> Result<String, Fail> {
                 match o {
                     Object::String(v) => Ok(crate::se::krka::kahlua::vm::object::rstr(&v)),
-                    Object::Nil => Err(Fail::Java(Throwable::runtime("java.lang.NullPointerException"))),
+                    Object::Nil => Err(Fail::Java(Throwable::runtime(
+                        "java.lang.NullPointerException",
+                    ))),
                     _ => Err(Fail::Lua(Throwable::runtime(
                         "not ported: doChallenge with a non-string field (Java toString)",
                     ))),
@@ -354,10 +395,16 @@ pub fn global(name: &str) -> Option<Imp> {
             let world = match get("world")? {
                 Object::String(v) => Some(crate::se::krka::kahlua::vm::object::rstr(&v)),
                 Object::Nil => None,
-                _ => return Err(Fail::Java(Throwable::runtime("java.lang.ClassCastException"))),
+                _ => {
+                    return Err(Fail::Java(Throwable::runtime(
+                        "java.lang.ClassCastException",
+                    )))
+                }
             };
             let client = s.state.client.borrow().clone().ok_or_else(|| {
-                Fail::Lua(Throwable::runtime("not ported: doChallenge without a client startup"))
+                Fail::Lua(Throwable::runtime(
+                    "not ported: doChallenge without a client startup",
+                ))
             })?;
             {
                 let mut g = s.state.game.borrow_mut();
@@ -368,7 +415,9 @@ pub fn global(name: &str) -> Option<Imp> {
                 g.challenge = true;
                 // setMap(null): Core.gameMap null, which the port's String cannot hold
                 g.game_map = world.ok_or_else(|| {
-                    Fail::Lua(Throwable::runtime("not ported: doChallenge without a world"))
+                    Fail::Lua(Throwable::runtime(
+                        "not ported: doChallenge without a world",
+                    ))
                 })?;
             }
             let r = client.rand_standard.borrow_mut().next(100000000);
@@ -397,7 +446,10 @@ pub fn global(name: &str) -> Option<Imp> {
                 put("difficulty", Object::str(v));
             }
             if let Some(m) = info.active_mods {
-                put("activeMods", ud(Rc::new(ActiveModsObject(RefCell::new(ModsRef::Own(m))))));
+                put(
+                    "activeMods",
+                    ud(Rc::new(ActiveModsObject(RefCell::new(ModsRef::Own(m))))),
+                );
             }
             put("playerAlive", Object::Boolean(info.player_alive));
             let players = s.platform.new_table();
@@ -433,7 +485,12 @@ pub fn global(name: &str) -> Option<Imp> {
             let sep = std::path::MAIN_SEPARATOR;
             let dir = {
                 let game = s.state.game.borrow();
-                format!("{}{sep}{}{sep}{}", saves_dir(s)?, game.game_mode, game.game_save_world)
+                format!(
+                    "{}{sep}{}{sep}{}",
+                    saves_dir(s)?,
+                    game.game_mode,
+                    game.game_save_world
+                )
             };
             ret_bool(cf, player_db_helper::is_player_alive(&dir, 1))
         },
@@ -460,13 +517,21 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.modding.ActiveMods", "getById") => |s, _, cf, n| {
             static_args(n, 1)?;
             let id = string_arg_nn(cf, 0)?;
-            let index = s.state.active_mods.borrow_mut().get_by_id(&id).map_err(mods_error)?;
+            let index = s
+                .state
+                .active_mods
+                .borrow_mut()
+                .get_by_id(&id)
+                .map_err(mods_error)?;
             ret(cf, listed(s, index))
         },
         ("zombie.modding.ActiveMods", "requiresResetLua") => |s, _, cf, n| {
             static_args(n, 1)?;
             let mods = mods_arg(s, cf, 0)?;
-            ret_bool(cf, s.state.active_mods.borrow().loaded().get_mods() != mods.get_mods())
+            ret_bool(
+                cf,
+                s.state.active_mods.borrow().loaded().get_mods() != mods.get_mods(),
+            )
         },
         // zombie.iso.IsoWorld.getWorldVersion
         ("zombie.iso.IsoWorld", "getWorldVersion") => |_, _, cf, n| {
@@ -498,7 +563,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     bool_arg(cf, 2)?,
                     n == 4 && bool_arg(cf, 3)?,
                 ),
-                _ => return Err(Fail::Lua(Throwable::runtime("no createGroups with these arguments"))),
+                _ => {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "no createGroups with these arguments",
+                    )))
+                }
             };
             // the mods' folders come from ChooseGameInfo, which this Lua state does not hold yet
             if !mods.get_mods().is_empty() {
@@ -512,7 +581,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ))
             })?;
             with_this!(cf, MapGroupsObject, g, {
-                g.0.borrow_mut().create_groups(&client.fs, &[], mods.get_map_order(), vanilla, challenges)
+                g.0.borrow_mut().create_groups(
+                    &client.fs,
+                    &[],
+                    mods.get_map_order(),
+                    vanilla,
+                    challenges,
+                )
             });
             Ok(0)
         },
@@ -536,7 +611,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.iso.IsoWorld", "setGameMode") => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            s.state.game.borrow_mut().set_game_mode(&string_arg_nn(cf, 1)?);
+            s.state
+                .game
+                .borrow_mut()
+                .set_game_mode(&string_arg_nn(cf, 1)?);
             Ok(0)
         },
         ("zombie.iso.IsoWorld", "getGameMode") => |s, _, cf, n| {
@@ -547,7 +625,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.iso.IsoWorld.setWorld: Core.gameSaveWorld, trimmed
         ("zombie.iso.IsoWorld", "setWorld") => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            s.state.game.borrow_mut().game_save_world = java::trim(&string_arg_nn(cf, 1)?).to_string();
+            s.state.game.borrow_mut().game_save_world =
+                java::trim(&string_arg_nn(cf, 1)?).to_string();
             Ok(0)
         },
         ("zombie.iso.IsoWorld", "getWorld") => |s, _, cf, n| {
@@ -583,10 +662,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.modding.ActiveMods", "copyFrom") => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let other = mods_arg(s, cf, 1)?;
-            with_this!(cf, ActiveModsObject, this, match &mut *this.0.borrow_mut() {
-                ModsRef::Listed(i) => s.state.active_mods.borrow_mut().get_mut(*i).copy_from(&other),
-                ModsRef::Own(a) => a.copy_from(&other),
-            });
+            with_this!(
+                cf,
+                ActiveModsObject,
+                this,
+                match &mut *this.0.borrow_mut() {
+                    ModsRef::Listed(i) => s
+                        .state
+                        .active_mods
+                        .borrow_mut()
+                        .get_mut(*i)
+                        .copy_from(&other),
+                    ModsRef::Own(a) => a.copy_from(&other),
+                }
+            );
             Ok(0)
         },
         // zombie.modding.ActiveMods.checkMissingMods: nothing for an empty `mods`; otherwise each mod that

@@ -472,7 +472,11 @@ impl AnimationTrack {
     }
 
     /// AnimationTrack.setBonePoseAdjustment: replace the adjustment for this bone.
-    pub fn set_bone_pose_adjustment(&mut self, bone: usize, adjustment: super::pose::BonePose) -> Result<(), String> {
+    pub fn set_bone_pose_adjustment(
+        &mut self,
+        bone: usize,
+        adjustment: super::pose::BonePose,
+    ) -> Result<(), String> {
         if bone >= super::animation_clip::BONE_INDEX_SLOTS {
             return Err("AnimationTrack.setBonePoseAdjustment: bone outside pose array".into());
         }
@@ -495,7 +499,10 @@ impl AnimationTrack {
         let mut pose = self.sample_bone_unadjusted(bone, interpolate)?;
         if let Some((_, adjustment)) = self.pose_adjustments.iter().find(|(i, _)| *i == bone) {
             let mut adjustment = *adjustment;
-            let matrix = crate::org::lwjgl::util::vector::matrix4f::Matrix4f::mul(&adjustment.matrix(), &pose.matrix());
+            let matrix = crate::org::lwjgl::util::vector::matrix4f::Matrix4f::mul(
+                &adjustment.matrix(),
+                &pose.matrix(),
+            );
             pose = super::animation_player::pose_adjustments::prs(&matrix);
         }
         Ok(pose)

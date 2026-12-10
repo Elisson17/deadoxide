@@ -7,7 +7,9 @@
 use std::path::Path;
 
 use zomboid_content::atlas::{decode_png, Sprite};
-use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{CutawayPass, CutawayTexture, WallShaderTexRender};
+use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
+    CutawayPass, CutawayTexture, WallShaderTexRender,
+};
 
 use super::CutMask;
 
@@ -93,9 +95,21 @@ pub(super) fn clip(
     let (fx0, fx1) = ((x0 - lx0) / lw, (x1 - lx0) / lw);
     let (fy0, fy1) = ((y0 - ly0) / lh, (y1 - ly0) / lh);
     let lerp = |a: f32, b: f32, f: f32| a + (b - a) * f;
-    let sub = |r: [f32; 4]| [lerp(r[0], r[2], fx0), lerp(r[1], r[3], fy0), lerp(r[0], r[2], fx1), lerp(r[1], r[3], fy1)];
+    let sub = |r: [f32; 4]| {
+        [
+            lerp(r[0], r[2], fx0),
+            lerp(r[1], r[3], fy0),
+            lerp(r[0], r[2], fx1),
+            lerp(r[1], r[3], fy1),
+        ]
+    };
     Some(Clipped {
-        rect: [rect[0] + fx0 * rect[2], rect[1] + fy0 * rect[3], (fx1 - fx0) * rect[2], (fy1 - fy0) * rect[3]],
+        rect: [
+            rect[0] + fx0 * rect[2],
+            rect[1] + fy0 * rect[3],
+            (fx1 - fx0) * rect[2],
+            (fy1 - fy0) * rect[3],
+        ],
         uv: sub(uv),
         parent_uv: parent_uv.map(sub),
         mask: CutMask {
@@ -132,23 +146,68 @@ mod tests {
     // y 100..226 (mask y 100..226).
     #[test]
     fn north_pass_clips_to_the_cutaway_rectangle() {
-        let s = Sprite { layer: 0, ax: 0, ay: 0, w: 80, h: 130, off_x: 30, off_y: 100, orig_w: 128, orig_h: 256 };
-        let c = clip(&s, [1000.0, 2000.0, 80.0, 130.0], [0.0, 0.0, 1.0, 1.0], None, &pass(700, 0, 66, 226, WallShaderTexRender::All), false)
-            .unwrap();
+        let s = Sprite {
+            layer: 0,
+            ax: 0,
+            ay: 0,
+            w: 80,
+            h: 130,
+            off_x: 30,
+            off_y: 100,
+            orig_w: 128,
+            orig_h: 256,
+        };
+        let c = clip(
+            &s,
+            [1000.0, 2000.0, 80.0, 130.0],
+            [0.0, 0.0, 1.0, 1.0],
+            None,
+            &pass(700, 0, 66, 226, WallShaderTexRender::All),
+            false,
+        )
+        .unwrap();
         assert_eq!(c.rect, [1030.0, 2000.0, 50.0, 126.0]);
         assert_eq!(c.mask.origin, [700.0, 100.0]);
-        assert!((c.uv[0] - 30.0 / 80.0).abs() < 1e-6 && (c.uv[2] - 1.0).abs() < 1e-6 && (c.uv[3] - 126.0 / 130.0).abs() < 1e-6);
+        assert!(
+            (c.uv[0] - 30.0 / 80.0).abs() < 1e-6
+                && (c.uv[2] - 1.0).abs() < 1e-6
+                && (c.uv[3] - 126.0 / 130.0).abs() < 1e-6
+        );
     }
 
     // The N pass of a corner wall draws the right half (x >= 63), the W pass the left half.
     #[test]
     fn corner_passes_split_at_63() {
-        let s = Sprite { layer: 0, ax: 0, ay: 0, w: 128, h: 226, off_x: 0, off_y: 0, orig_w: 128, orig_h: 256 };
-        let r = clip(&s, [0.0, 0.0, 128.0, 226.0], [0.0, 0.0, 1.0, 1.0], None, &pass(0, 0, 128, 226, WallShaderTexRender::RightOnly), true)
-            .unwrap();
+        let s = Sprite {
+            layer: 0,
+            ax: 0,
+            ay: 0,
+            w: 128,
+            h: 226,
+            off_x: 0,
+            off_y: 0,
+            orig_w: 128,
+            orig_h: 256,
+        };
+        let r = clip(
+            &s,
+            [0.0, 0.0, 128.0, 226.0],
+            [0.0, 0.0, 1.0, 1.0],
+            None,
+            &pass(0, 0, 128, 226, WallShaderTexRender::RightOnly),
+            true,
+        )
+        .unwrap();
         assert_eq!((r.rect[0], r.rect[2], r.mask.origin[0]), (63.0, 65.0, 63.0));
-        let l = clip(&s, [0.0, 0.0, 128.0, 226.0], [0.0, 0.0, 1.0, 1.0], None, &pass(0, 0, 128, 226, WallShaderTexRender::LeftOnly), true)
-            .unwrap();
+        let l = clip(
+            &s,
+            [0.0, 0.0, 128.0, 226.0],
+            [0.0, 0.0, 1.0, 1.0],
+            None,
+            &pass(0, 0, 128, 226, WallShaderTexRender::LeftOnly),
+            true,
+        )
+        .unwrap();
         assert_eq!((l.rect[0], l.rect[2]), (0.0, 63.0));
         assert!(r.mask.attached);
     }
@@ -156,7 +215,25 @@ mod tests {
     // A sprite entirely outside the cutaway rectangle draws nothing.
     #[test]
     fn disjoint_sprite_draws_nothing() {
-        let s = Sprite { layer: 0, ax: 0, ay: 0, w: 20, h: 40, off_x: 0, off_y: 0, orig_w: 128, orig_h: 256 };
-        assert!(clip(&s, [0.0, 0.0, 20.0, 40.0], [0.0; 4], None, &pass(700, 0, 66, 226, WallShaderTexRender::All), false).is_none());
+        let s = Sprite {
+            layer: 0,
+            ax: 0,
+            ay: 0,
+            w: 20,
+            h: 40,
+            off_x: 0,
+            off_y: 0,
+            orig_w: 128,
+            orig_h: 256,
+        };
+        assert!(clip(
+            &s,
+            [0.0, 0.0, 20.0, 40.0],
+            [0.0; 4],
+            None,
+            &pass(700, 0, 66, 226, WallShaderTexRender::All),
+            false
+        )
+        .is_none());
     }
 }

@@ -196,7 +196,13 @@ impl ChatBase {
     pub fn new(id: i32, kind: DefaultChatKind, mode: ChatMode) -> Self {
         let mut settings = ChatSettings::default();
         settings.range = kind.default_range();
-        Self { id, kind, mode, settings, messages: Vec::new() }
+        Self {
+            id,
+            kind,
+            mode,
+            settings,
+            messages: Vec::new(),
+        }
     }
 
     /// zombie.chat.ChatBase.getRange
