@@ -506,6 +506,156 @@ was already proven by the `ingame` oracle (every call redirected).
   and OnTick at `isDead`, `getPrimaryHandItem`, `isInventive`, `getIndex`, `getVehicle`: the IsoPlayer object's
   methods are NOT PORTED yet, so the HUD is still not made. Lua parity unchanged (22 kinds identical); engine tests
   pass except the three goldens already noted (msmain, msrender, tislogo; `sh tools/oracle.sh tislogo` identical).
+  Then (same day) the IsoPlayer Lua object (`lua/exposed_player.rs`, the loaded IsoPlayer plus `playerIndex` 0,
+  `health` 1.0 and `joypadBind` -1, their initialisers) answers getIndex/getPlayerNum, getJoypadBind, isDead,
+  isInventive, getPrimaryHandItem, getVehicle, getX/getY/getZ, isLocalPlayer, getCharacterActions (an empty
+  java.util.Stack, spliced at 185 from the same luaexpose measurement), getPerkLevel (the first perkList entry of the
+  perk) and getCurrentState (null: PLACEHOLDER, the session runs no IsoPlayer.update yet); the globals
+  getPlayerScreenLeft/Top/Width/Height (IsoCamera.getScreen*, numPlayers 1, Core 1280x720), getMouseX/getMouseY
+  (Mouse.getXA/getYA outside the live UI) and `Core.getGameMode`. Measured headless: OnLoad (XpUpdate) runs through;
+  OnCreatePlayer stops at `getCurrentSquare` (ISSearchManager) and `getInventory` (createInventoryInterface), OnTick at
+  `screenToIsoX`, OnGameStart at unexposed classes. Lua parity unchanged; the oracle-hash cases this run touched
+  (luagame, menudraw, menuinput, mods, sounds, choosegameinfo) equal their goldens when run with fresh scratch folders
+  (the usual ones were left undeletable by an interrupted test run, which makes those tests fail until they are freed).
+  Next round: IsoWorld.init's player block now runs on a Continue (`IsoPlayer.getInstance` answers the loaded
+  players[0]), so `setCurrentSquareFromPosition` sets `current` from IsoCell.getGridSquare over chunk map 0
+  (`IsoChunkMap::cell_grid_square`, getGridSquareDirect), falling to lower levels down to 0 as the original does;
+  getCurrentSquare/getSquare return that square's Lua object (one per square) and getInventory the player's
+  ItemContainer object. Measured headless: OnCreatePlayer now stops at `getCell` (ISSearchManager) and
+  `ItemContainer.getCapacityWeight` (ISInventoryPage.loadWeight). Engine tests pass except the three known goldens.
+  Then: IsoObject.getCell / IsoCell.getInstance answer the cell's Lua object (zombie.iso.IsoCell spliced at 186, with
+  IsoCell$PerPlayerRender[] at 187, from the same luaexpose measurement; set when CellLoader makes the cell), and the
+  player's ItemContainer.getCapacityWeight is IsoGameCharacter.getInventoryWeight (worn/hand items through
+  getEquippedWeight with ZomboidGlobals.EquippedOrWornEncumbranceMultiplier, the key ring fake-equipped through
+  InventoryContainer.getEquippedWeight, the rest getUnequippedWeight; Food/HandWeapon weights, ammo, fluid and hotbar
+  weights NOT PORTED). The weight VALUE is UNKNOWN against the original (no oracle yet: the save's inventory is six
+  worn clothes, Base.IDcard and Base.KeyRing). Measured headless: OnCreatePlayer now stops at `getTimestampMs`
+  (ISSearchManager.new:1314, ported only with a live viewport) and `ItemContainer.new` (ISInventoryPage
+  GetFloorContainer:1531). This last round was committed WITHOUT running the tests (the user paused the work).
+  Tested on Linux 2026-12-09 (a save the real game wrote there, `Saves/Apocalypse/2026-12-09_09-47-12` copied to
+  `Saves/Sandbox` for the test): engine tests and menu_session pass, Lua parity IDENTICAL. The run also found `mods`
+  failing on Linux: getRelativeFile's folder slash follows `isDirectory` of the LOWER-CASED path (missing for a
+  mixed-case folder on a case-sensitive disk); fixed, `mods` 1586, `choosegameinfo` 588, `fonts` identical.
+  Then: `getTimestampMs`/`getTimestamp` read the session's clock (System.currentTimeMillis of the port) outside the
+  live UI too (no oracle for the value). `getSearchMode` and zombie.iso.SearchMode (+ PlayerSearchMode,
+  SearchModeFloat; spliced at 188-190 from the luaexpose measurement) are ported: `sh tools/oracle.sh searchmode`
+  (SearchModeProbe: enable, fade in/out through update with GameTime.setMultiplier, override, the floats' setters,
+  equalise, reset) 882 lines identical on Linux. The PlayerSearchMode.getShader* methods (isPlayerExterior) are NOT
+  PORTED. Measured headless: OnCreatePlayer now stops at `IsoPlayer.isAiming` (ISSearchManager.updateVisionBonuses:1164)
+  and `ItemContainer.new`; OnGameStart and OnTick as before; the session still draws 40 sprites.
+  Then: IsoPlayer.isAiming (the throw timer `attackAnimThrowTimer`, set to System.currentTimeMillis at construction,
+  else IsoGameCharacter.isAiming; the hostile-animation flags and `isAiming` stay false since the session runs no
+  IsoPlayer.update) and isSneaking (`sneaking` from IsoGameCharacter.load). Both values UNKNOWN against the original (no
+  oracle; for a just-loaded player the code gives false and the saved flag). Measured headless: OnCreatePlayer now
+  stops at `IsoPlayer.getStats` (ISSearchManager.getPanicPenalty:1803) and `ItemContainer.new`.
+  Then: IsoGameCharacter.getStats answers the player's one Stats object (the loaded IsoGameCharacter.stats) with
+  get/set/add/remove/reset (CharacterStat.clamp), isAtMinimum/isAtMaximum/isAboveMinimum, getNicotineStress, the zombie
+  counts, endurance and tripping accessors; zombie.characters.Stats, CharacterStat and CharacterStat[] spliced at
+  191-193 from the luaexpose measurement (CharacterStat.PANIC and the rest: registry constants), with CharacterStat's
+  getId/getMinimumValue/getMaximumValue/getDefaultValue/clamp/isAtMinimum/isAtMaximum. Tested in menu_session on the
+  real save (one object, the save's temperature in 20..40, set clamps Panic to 100, reset gives 0); no oracle diff for
+  the saved values beyond Stats.load. Measured headless: OnCreatePlayer now stops at `IsoGridSquare.getLightLevel`
+  (forageSystem.getLightLevelPenalty:1889) and `ItemContainer.new`.
+  Then: `ItemContainer.new("floor", nil, nil)` (the inventory page's floor container: id -1, capacity 50, the type;
+  a fridge type, a square or a parent NOT PORTED), setExplored/isExplored/getType/getCapacity/getEffectiveCapacity/
+  getMaxWeight on it and on the player's inventory (getMaxWeight there is the character's maxWeight, the field's 8:
+  BodyDamage.Update's recomputation NOT PORTED; the Organized/Disorganized trait scaling NOT PORTED), and
+  triggerEvent with 1 to 4 parameters (triggerEventGarbage). Tested in menu_session on the real save. Measured headless:
+  OnCreatePlayer's inventory page now stops at `ItemContainer.getItems` (refreshBackpacks:1569: the items as Lua
+  objects, getCategory/isEquipped/hasTag).
+  Then: `ItemContainer.getItems` of the player's inventory (one ArrayList of the loaded items; a Lua-made container's
+  NOT PORTED), each item a Lua object of the class Item.InstanceItem makes for its ItemType (a KEY_RING type has no
+  branch there: NOT PORTED) with getFullType/getType/getID/getCategory (each class's own) /isItemType/hasTag(ItemTag),
+  IsoGameCharacter.isEquipped (worn or in a hand), InventoryContainer.getInventory (the bag's one inner container:
+  getCapacity `min(capacity, 50)`, getMaxWeight = getCapacity), and getEffectiveCapacity's Organized/Disorganized
+  scaling. zombie.scripting.objects.ItemType (194) and InventoryItem with its 15 item classes (195-210) spliced from
+  the luaexpose measurement (superclass chain not reproduced, as for every class there). Tested in menu_session on the
+  real save (5 worn clothes, an ID card, a key ring). Measured headless: the inventory page now stops at
+  `InventoryContainer.getTex` (refreshBackpacks:1574, the key ring's button: the item's texture, then getName).
+  Then: InventoryItem.getTex/getTexture (`Texture.trygetTexture("Item_" + icon)`, else Question_On.png; clothing's
+  tinted name and an IconsForTexture choice NOT PORTED), getName() (the saved name, else the script's translated
+  display name, with the Broken/Worn prefix through IGUI_ClothingNaming; fluid, remote, vehicle part, blood,
+  sharpness, empty drainable/weapon part and activated cases NOT PORTED) and getVisual/getClothingItem (null for an
+  item without a ClothingItem and in no hand). Tested in menu_session on the real save: the key ring's name is the
+  one the game saved ("Porta-chaves <character>", the game ran in Portuguese), its texture getTexture's Item_KeyRing.
+  Measured headless: the inventory page's whole on-character branch of refreshBackpacks now runs; it stops at
+  `IsoPlayer.getWornItems` (refreshContainer:2055).
+  Then: IsoGameCharacter.getWornItems (one WornItems object: size/isEmpty/get, WornItem.getItem the same item object
+  getItems lists, as the pane keys a table by them; zombie.characters.WornItems.WornItems/WornItem spliced from the
+  luaexpose measurement), getPrimaryHandItem/getSecondaryHandItem (`leftHandItem`/`rightHandItem` as item objects),
+  InventoryItem.isHidden/IsFood/getDisplayCategory/getUnequippedWeight, getName(IsoPlayer) and Clothing.getName
+  (Dirty/Bloody/Soaked/Wet/Broken/Worn from the loaded fields), ItemContainer.contains(item) (own list only),
+  setDrawDirty/isDrawDirty, getContainingItem and getItemsFromCategory (the player's inventory; a bag's NOT PORTED).
+  Tested in menu_session on the real save. Measured headless: refreshContainer now runs whole; the page stops in
+  updateItemCount at `getItemsFromCategory` of the key ring's inner container (countItemsRecursive:648): the items
+  inside a bag have no Lua objects yet.
+  Then: item objects carry a path (inventory index, then the index inside each bag), so a bag's inner container has
+  its own getItems list (one per container, kept per path), getItemsFromCategory, contains and getContainingItem; the
+  path walk is unit-tested on a bag inside a bag (the save's key ring is empty, so the real save does not exercise
+  nested items). Tested in menu_session: luautils.countItemsRecursive over the inventory gives its items plus the
+  ring's. Measured headless: the character's inventory page (ISInventoryPage, onCharacter) is now built whole; the
+  loot page stops in refreshBackpacks' floor branch at `ItemContainer.removeItemsFromProcessItems`
+  (refreshBackpacks:1638), which goes on to read the world squares around the player.
+  Then: ItemContainer.removeItemsFromProcessItems and clear (a Lua-made container; on an empty one the processItems
+  removal does nothing; a loaded container's NOT PORTED), IsoObject.getDir (the IsoDirections constant of the loaded
+  `dir`, the same object `IsoDirections.N` etc. are, so the page's `==` holds) and the global getCell (the
+  currentCell object). Tested in menu_session. Measured headless: the loot page stops at
+  `IsoCell.getGridSquare` (refreshBackpacks:1661). The loaded cell lives only in the world-load host, so the Lua
+  squares (one object per square, the player's current square among them), canReachTo and the square's object
+  lists are the next front.
+  Then (commit dbcb27a, made without re-running the checks after the last formatting edits; see "Where the HUD
+  port stopped" below): the world squares in Lua. The loaded cell and chunks moved into `WorldLoad::grid`
+  (`Rc<RefCell<WorldGrid>>`) and the chunk tables into `WorldLoad::chunk_tables` (`SharedTables`), both shared with
+  the Lua state (`State::world_grid`, `world_tables`, set where `iso_cell` is); `IngameHost::chunk_refs` returns a
+  `RefMut` (the `ingame` oracle case still reports 3331 identical lines after the change). Ported:
+  IsoCell.getGridSquare (one GridSquareObject per square, cached in `State::squares`, the player's current square
+  among them), IsoGridSquare.canReachTo (the existing `IsoGridSquare::can_reach_to`), getObjects (one list per
+  square, each object a `MapObjectObject` of its own class; the 22 IsoObject classes spliced from the luaexpose
+  measurement), getWorldObjects / getStaticMovingObjects (empty; a square with some NOT PORTED),
+  getVehicleContainer (nil; a loaded vehicle row in the chunks around NOT PORTED), IsoObject.getContainerCount
+  (the saved containers), ItemContainer.isLockedToCharacter (false), getOutermostContainer, getVehiclePart (nil),
+  getParent, isEmpty, isEmptyOrUnwanted (empty only), getItems of an empty Lua-made container. Measured headless:
+  refreshBackpacks runs whole on both pages (the save's 3x3 squares around the player, 10911,10037,0, hold no
+  container, floor item or corpse); OnCreatePlayer now stops at `UIManager.setPlayerInventory`
+  (createInventoryInterface:60). menu_session ("squares from Lua", "inventory pages from Lua") and the whole engine
+  suite passed before the last formatting edits; rustfmt, clippy, the tests and the `ingame` oracle were not re-run
+  after them.
+
+### Where the HUD port stopped (2026-12-09)
+
+Goal: 100% of the menus, HUD and UI. Method: run the headless measurement, port the blocker the real Lua hits,
+test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, record it here, commit.
+
+- Measure: `cargo test -q --release -p zomboid-scene --test ocp_scratch -- --ignored --nocapture` (untracked
+  scratch `crates/zomboid-scene/tests/ocp_scratch.rs`, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
+- dbcb27a checked 2026-12-09 (Windows 11): rustfmt on its new lines (one test line fixed; the 22 spliced
+  `exposed_table.rs` entries keep the generated table's one-line style, like its 187 older ones), clippy with no
+  warning on its lines, `cargo test -q --release -p zomboid-engine --no-fail-fast` (309 library tests pass;
+  `oracle_hashes` fails only the known msmain/msrender/tislogo hashes and the five cases whose `target/` scratch
+  folders are locked), `sh tools/oracle.sh ingame` 3331 lines identical. `continue_reads_a_save_the_game_wrote`
+  expected 5 worn clothes; the save has 6 (belt included): the original `IsoPlayer.load` lists the same 6 in the
+  `chunksave` oracle's PLY line, so the test was corrected to 6, and `menu_session` passes 4/4.
+- PORTED 2026-12-09: `UIManager.setPlayerInventory` and `setPlayerInventoryTooltip` on the menu path
+  (`exposed_ui`; player 0 only, as in Java; `UIManager.player_inventory_ui`/`player_loot_ui` and the tooltip pair;
+  the desktop's live Lua UI keeps answering from `ui_runtime`). `isMouseOverInventory` and `UIManager.init`'s reset
+  of the pair are NOT PORTED on this path. Tested in menu_session: after OnCreatePlayer the pair is the pages named
+  "inventory0" and "loot0", index 1 leaves it, `(0, nil, nil)` clears it. Measured headless (`ocp_scratch`,
+  `zomboid-scene`): OnCreatePlayer now stops at `IsoPlayer.isFemale` (createChildren:127, reached after
+  createInventoryInterface:60), the session draws 59 sprites.
+- Next blockers, in order:
+  1. `IsoPlayer.isFemale` (createChildren:127), then the rest of createInventoryInterface / createPlayerData.
+  2. OnCreatePlayer's `getLightLevel` handlers.
+  3. OnGameStart: the unexposed `INSTANCE` / `getAll` / `getInstance` / `instance` reads.
+  4. OnTick: `screenToIsoX`.
+- Known gaps left NOT PORTED on purpose (each errors when reached): items on the floor (getWorldObjects with items),
+  corpses (getStaticMovingObjects), containers of map objects (IsoObject.getContainerByIndex; containers of objects
+  made from the map without a save part), vehicles (BaseVehicle from VehiclesDB2 rows), AddItem / filled Lua-made
+  containers, InventoryItem.isUnwanted, the KEY_RING item class, Clothing textures and IconsForTexture.
+- Exposure: new Java classes come from `tools/gen_lua_expose.py` run with the class names appended to its CLASSES
+  line, then spliced into `exposed_table.rs` by global name (never regenerate the file wholesale). The splice helper
+  used so far was a session scratch script, not in the repo: it appends the new `Exposed` entries of the named
+  globals to the committed table and remaps every class index by class name (adding missing `JavaClass` lines,
+  keeping the `cfg!` UnixPath entry); restore `tools/gen_lua_expose.py` and the table after generating.
 - Flicker (the user's report on the `--menu` run): not reproduced in the standalone scene on the same save and position
   (`--capture-frames <dir> <first> <count>` writes the presented frames): at rest, frames 0-160 are byte-identical; while
   walking (`--hold-keys S`), consecutive frames differ only along sprite edges, the camera's subpixel steps (every

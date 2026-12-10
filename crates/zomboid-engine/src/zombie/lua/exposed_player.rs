@@ -1,0 +1,934 @@
+//! zombie.characters.IsoPlayer as a Lua value: the session's players[0] (`IsoCell.LoadPlayer`), with the methods the
+//! game's Lua calls on it written so far. Every other method is reported as not ported.
+use crate::zombie::iso::iso_directions::IsoDirections;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use super::exposed_methods::{hash, npe, ret, ret_bool, ret_int, this, want_args};
+use super::exposer::{class_named, Fail, Imp, JavaStatics};
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
+use crate::zombie::characters::iso_player::IsoPlayer;
+use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
+use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::inventory::item_picker_roll::{
+    has_tag, script_actual_weight, script_complex, script_item_type, script_str,
+};
+use crate::zombie::iso::iso_chunk_map::{ChunkStatics, IsoChunkMap};
+use crate::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
+use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
+use crate::zombie::scripting::item::Item;
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+use crate::zombie::scripting::script_manager::ScriptManager;
+
+/// One IsoPlayer: the loaded state plus the fields the load does not write (their initialisers or what the
+/// constructor sets).
+pub struct IsoPlayerObject {
+    pub player: RefCell<IsoPlayer>,
+    /// `playerIndex` (0 for `new IsoPlayer(cell)`: the field's default)
+    pub player_index: i32,
+    /// IsoGameCharacter.health (`1.0F`, not saved)
+    pub health: f32,
+    /// the CharacterInputComponent the constructor adds: `joypadBind` -1 until a joypad is bound (the port binds none)
+    pub joypad_bind: i32,
+    /// IsoGameCharacter.characterActions (`new Stack<>()`): no timed action runs in the session yet
+    pub character_actions: Rc<StackObject>,
+    /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
+    pub inventory: Rc<PlayerInventoryObject>,
+    /// IsoGameCharacter.stats as a Lua value (one object, as the field is one Stats)
+    pub stats: Rc<super::exposed_stats::PlayerStatsObject>,
+    /// IsoMovingObject.current, set by setCurrentSquareFromPosition: the square's Lua object (one per square, so the
+    /// Lua compares it by identity as the original does)
+    pub current: RefCell<Option<Rc<GridSquareObject>>>,
+    /// IsoPlayer.attackAnimThrowTimer (`System.currentTimeMillis()` when constructed; setAttackAnimThrowTimer is not
+    /// called in the session)
+    pub attack_anim_throw_timer: i64,
+    /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
+    /// until IsoPlayer.update and the animation states set them, which the session does not run
+    pub is_aiming: bool,
+    /// IsoGameCharacter.maxWeight: the field's 8 (BodyDamage.Update recomputes it every tick: NOT PORTED)
+    pub max_weight: i32,
+    /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
+    pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
+}
+
+/// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
+pub struct PlayerInventoryObject {
+    pub owner: Weak<IsoPlayerObject>,
+    /// `items` as Lua ArrayLists, made by the first getItems: the inventory's (path empty) and each bag's inner
+    /// container's (the bag's path, see exposed_inventory_item::LoadedItemObject)
+    pub lists:
+        RefCell<std::collections::HashMap<Vec<usize>, Rc<super::exposed_methods::ArrayListObject>>>,
+}
+
+impl Userdata for PlayerInventoryObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.inventory.ItemContainer")
+    }
+    /// ItemContainer.toString: `"ItemContainer:[type:" + getType() + ", parent:" + getParent() + "]"`; the parent's
+    /// own toString is NOT PORTED, so its default form is printed.
+    fn java_to_string(&self) -> String {
+        let (ty, parent) = match self.owner.upgrade() {
+            Some(p) => (
+                p.player.borrow().character.inventory.r#type.clone(),
+                format!("zombie.characters.IsoPlayer@{:x}", hash(&*p)),
+            ),
+            None => ("none".into(), "null".into()),
+        };
+        format!("ItemContainer:[type:{ty}, parent:{parent}]")
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// zombie.iso.IsoCell as a Lua value: the session's one cell (its state stays in the world load).
+pub struct IsoCellObject;
+
+impl Userdata for IsoCellObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.iso.IsoCell")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.iso.IsoCell@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A zombie.iso.IsoGridSquare of the session's cell as a Lua value: its world tile.
+pub struct GridSquareObject {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    /// `objects` as a Lua list (made by the first getObjects)
+    objects: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+}
+
+/// The `index`-th zombie.iso.IsoObject of a loaded square (its class: the object's own).
+pub struct MapObjectObject {
+    pub at: (i32, i32, i32),
+    pub index: usize,
+    class: &'static JavaClass,
+}
+
+impl Userdata for MapObjectObject {
+    fn class(&self) -> &'static JavaClass {
+        self.class
+    }
+    fn java_to_string(&self) -> String {
+        format!("{}@{:x}", self.class.name, hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Userdata for GridSquareObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.iso.IsoGridSquare")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.iso.IsoGridSquare@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// java.util.Stack as a Lua value (the methods the game's Lua calls on a character's actions).
+#[derive(Default)]
+pub struct StackObject(pub RefCell<Vec<Object>>);
+
+impl Userdata for StackObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("java.util.Stack")
+    }
+    fn java_to_string(&self) -> String {
+        // AbstractCollection.toString of an empty stack; elements are NOT PORTED
+        if self.0.borrow().is_empty() {
+            "[]".into()
+        } else {
+            format!("java.util.Stack@{:x}", hash(self))
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl IsoPlayerObject {
+    /// `now_ms`: System.currentTimeMillis() at construction.
+    pub fn new(player: IsoPlayer, now_ms: i64) -> Rc<IsoPlayerObject> {
+        Rc::new_cyclic(|me| IsoPlayerObject {
+            player: RefCell::new(player),
+            player_index: 0,
+            health: 1.0,
+            joypad_bind: -1,
+            character_actions: Rc::new(StackObject::default()),
+            inventory: Rc::new(PlayerInventoryObject {
+                owner: me.clone(),
+                lists: RefCell::new(std::collections::HashMap::new()),
+            }),
+            stats: Rc::new(super::exposed_stats::PlayerStatsObject { owner: me.clone() }),
+            current: RefCell::new(None),
+            attack_anim_throw_timer: now_ms,
+            is_aiming: false,
+            max_weight: 8,
+            worn: RefCell::new(None),
+        })
+    }
+
+    /// zombie.iso.IsoMovingObject.setCurrent with the square `setCurrentSquareFromPosition` found (None: null).
+    pub fn set_current(&self, square: Option<Rc<GridSquareObject>>) {
+        *self.current.borrow_mut() = square;
+    }
+}
+
+impl Userdata for IsoPlayerObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named("zombie.characters.IsoPlayer")
+    }
+    fn java_to_string(&self) -> String {
+        format!("zombie.characters.IsoPlayer@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn me(cf: &crate::se::krka::kahlua::vm::coroutine::FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
+    this::<IsoPlayerObject>(cf)
+}
+
+fn not_ported(what: &str) -> Fail {
+    Fail::Lua(Throwable::Java {
+        class: "java.lang.RuntimeException",
+        message: Some(format!("not ported: {what}")),
+    })
+}
+
+macro_rules! player {
+    ($cf:expr, $p:ident, $body:expr) => {{
+        let u = me($cf)?;
+        let $p = u
+            .as_any()
+            .downcast_ref::<IsoPlayerObject>()
+            .ok_or_else(npe)?;
+        $body
+    }};
+}
+
+/// IsoGameCharacter.hasTrait(CharacterTrait...): any of them (`CharacterTrait.registerBase(id)`: the "base"
+/// namespace).
+fn has_trait(p: &IsoPlayerObject, ids: &[&str]) -> bool {
+    let player = p.player.borrow();
+    ids.iter()
+        .any(|id| ResourceLocation::of(id).is_ok_and(|r| player.character.traits.get(&r)))
+}
+
+fn stack_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // Vector.isEmpty / size
+        "isEmpty" | "empty" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = this::<StackObject>(cf)?;
+            let s = u.as_any().downcast_ref::<StackObject>().ok_or_else(npe)?;
+            let empty = s.0.borrow().is_empty();
+            ret_bool(cf, empty)
+        },
+        "size" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = this::<StackObject>(cf)?;
+            let s = u.as_any().downcast_ref::<StackObject>().ok_or_else(npe)?;
+            let len = s.0.borrow().len() as i32;
+            ret_int(cf, len)
+        },
+        _ => return None,
+    })
+}
+
+pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == "java.util.Stack" {
+        return stack_method(name);
+    }
+    if class == "zombie.inventory.ItemContainer" {
+        return inventory_method(name);
+    }
+    if class == "zombie.iso.IsoCell" {
+        return cell_method(name);
+    }
+    if class == "zombie.iso.IsoGridSquare" {
+        return square_method(name);
+    }
+    if class == "zombie.iso.IsoObject" || class.starts_with("zombie.iso.objects.Iso") {
+        return map_object_method(name);
+    }
+    if class != "zombie.characters.IsoPlayer" {
+        return None;
+    }
+    Some(match name {
+        // IsoPlayer.getIndex / getPlayerNum: `playerIndex`
+        "getIndex" | "getPlayerNum" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_int(cf, p.player_index))
+        },
+        // CharacterInputComponentEntity.getJoypadBind: the input component's `joypadBind`
+        "getJoypadBind" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_int(cf, p.joypad_bind))
+        },
+        // IsoGameCharacter.isDead: `health <= 0 || bodyDamage != null && bodyDamage.getHealth() <= 0`
+        // (BodyDamage.getHealth: getOverallBodyHealth)
+        "isDead" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let dead = p.health <= 0.0
+                    || p.player.borrow().character.body_damage.overall_body_health <= 0.0;
+                ret_bool(cf, dead)
+            })
+        },
+        // IsoGameCharacter.isInventive: hasTrait(INVENTIVE, INVENTIVE_PROF)
+        "isInventive" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                ret_bool(cf, has_trait(p, &["Inventive", "Inventive_prof"]))
+            )
+        },
+        // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when
+        // the vehicle loads, NOT PORTED)
+        "getVehicle" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                if p.player.borrow().saved_vehicle.is_some() {
+                    return Err(not_ported(
+                        "zombie.characters.IsoGameCharacter.getVehicle (a saved seat)",
+                    ));
+                }
+                ret(cf, Object::Nil)
+            })
+        },
+        // IsoObject.getCell: `IsoWorld.instance.currentCell`
+        "getCell" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            me(cf)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
+        },
+        // IsoGameCharacter.getInventory: `inventory`
+        // IsoGameCharacter.getWornItems: `wornItems` (one object)
+        "getWornItems" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let w = p
+                    .worn
+                    .borrow_mut()
+                    .get_or_insert_with(|| {
+                        Rc::new(super::exposed_inventory_item::WornItemsObject {
+                            owner: p.inventory.owner.clone(),
+                        })
+                    })
+                    .clone();
+                ret(cf, Object::Userdata(w))
+            })
+        },
+        // IsoGameCharacter.getPrimaryHandItem: `leftHandItem`
+        "getPrimaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, hand_item(cf, p, true))
+        },
+        // IsoGameCharacter.getSecondaryHandItem: `rightHandItem`
+        "getSecondaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, hand_item(cf, p, false))
+        },
+        // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
+        "isEquipped" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let e = super::exposed_inventory_item::is_equipped(p, cf, 1)?;
+                ret_bool(cf, e)
+            })
+        },
+        "getInventory" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret(cf, Object::Userdata(p.inventory.clone())))
+        },
+        // IsoMovingObject.getCurrentSquare: `current`; getSquare: `current`, else `square`, which only the update
+        // writes (null in the session, which runs no IsoPlayer.update yet)
+        "getCurrentSquare" | "getSquare" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let sq = p.current.borrow().clone();
+                ret(cf, sq.map_or(Object::Nil, |s| Object::Userdata(s)))
+            })
+        },
+        // IsoMovingObject.getX / getY / getZ
+        "getX" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.x;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        "getY" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.y;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        // IsoObject.getDir: getForwardIsoDirection, the `dir` enum constant (`fromIndex` of the loaded int)
+        "getDir" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let d = IsoDirections::from_index(p.player.borrow().character.moving.dir);
+                ret(cf, s.field("zombie.iso.IsoDirections", d.name()))
+            })
+        },
+        "getZ" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.moving.z;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        // IsoGameCharacter.getCurrentState: the state machine's `currentState`, null until a changeState. PLACEHOLDER
+        // in time: the session runs no IsoPlayer.update, which in the original enters a state on the first update
+        "getCurrentState" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let _ = p;
+                ret(cf, Object::Nil)
+            })
+        },
+        // IsoPlayer.isLocalPlayer: one of players[0..numPlayers) (numPlayers 1) is this one; never on a server
+        // IsoPlayer.isAiming: true while the throw animation's timer runs (`attackAnimThrowTimer >
+        // currentTimeMillis`), else IsoGameCharacter.isAiming: an NPC's AI aiming (no AIComponent on a player),
+        // true while a hostile animation plays, false when the input component ignores aiming (its default: no),
+        // else the `isAiming` field. The multiplayer debug branch needs GameClient.client, false here.
+        "isAiming" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let timed_out = p.attack_anim_throw_timer <= s.platform.current_time_millis.get();
+                ret_bool(cf, !timed_out || p.is_aiming)
+            })
+        },
+        // IsoGameCharacter.getStats: `stats`
+        "getStats" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, super::exposed_stats::get_stats(cf, p))
+        },
+        // IsoGameCharacter.isSneaking: `sneaking` (read by IsoGameCharacter.load)
+        "isSneaking" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let sneaking = p.player.borrow().character.sneaking;
+                ret_bool(cf, sneaking)
+            })
+        },
+        "isLocalPlayer" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let me = me(cf)?;
+            let local = s.state.iso_players.borrow()[..1]
+                .iter()
+                .flatten()
+                .any(|o| matches!(o, Object::Userdata(u) if Rc::ptr_eq(u, &me)));
+            ret_bool(cf, local)
+        },
+        // IsoGameCharacter.getCharacterActions: `characterActions`
+        "getCharacterActions" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                ret(cf, Object::Userdata(p.character_actions.clone()))
+            )
+        },
+        // IsoGameCharacter.getPerkLevel: the level of `getPerkInfo(perk)` (the first perkList entry of that perk),
+        // 0 when none
+        "getPerkLevel" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let perk = match cf.get(1) {
+                Object::Userdata(u)
+                    if u.class().name == "zombie.characters.skills.PerkFactory$Perk" =>
+                {
+                    u.as_any()
+                        .downcast_ref::<super::exposer::JavaObject>()
+                        .map(|o| o.id)
+                        .ok_or_else(npe)?
+                }
+                Object::Nil => "",
+                o => return Err(super::exposed_methods::type_error("Perk", &o)),
+            };
+            player!(cf, p, {
+                let level = p
+                    .player
+                    .borrow()
+                    .character
+                    .xp
+                    .perk_list
+                    .iter()
+                    .find(|(id, _)| id == perk)
+                    .map_or(0, |(_, l)| *l);
+                ret_int(cf, level)
+            })
+        },
+        _ => return None,
+    })
+}
+
+/// InventoryItem.getUnequippedWeight: getActualWeight + getContentsWeight.
+pub(super) fn unequipped_weight(
+    scripts: &ScriptManager,
+    item: &InventoryItem,
+) -> Result<f32, String> {
+    Ok(actual_weight(scripts, item)? + contents_weight(scripts, item)?)
+}
+
+/// zombie.inventory.InventoryItem.getActualWeight for the item classes ported here (the base method,
+/// getActualWeightUnmodded): 0 when the display name equals the full type, else `actualWeight` (the save's custom
+/// weight, else the script's). Food and HandWeapon override it: NOT PORTED.
+fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    if matches!(item.kind, ItemKind::Food(_) | ItemKind::Weapon(_)) {
+        return Err(format!(
+            "the actual weight of {} ({:?})",
+            item.full_type, item.item_type
+        ));
+    }
+    // originalName is the script's display name (InventoryItemFactory.CreateItem); a saved custom name replaces it
+    let display = match &item.name {
+        Some(n) => n.clone(),
+        None => script_str(script, "displayName")
+            .map(str::to_string)
+            .unwrap_or_else(|| script.full_name()),
+    };
+    if display == item.full_type {
+        return Ok(0.0);
+    }
+    Ok(item
+        .custom_weight
+        .unwrap_or_else(|| script_actual_weight(script))
+        .max(0.0))
+}
+
+/// The Lua object of a hand item (`leftHandItem` for the primary hand), nil for an empty hand.
+fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::exposer::Ret {
+    let saved = {
+        let c = &p.player.borrow().character;
+        if primary {
+            c.left_hand
+        } else {
+            c.right_hand
+        }
+    };
+    let Some(saved) = saved else {
+        return ret(cf, Object::Nil);
+    };
+    let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
+    let o = super::exposed_inventory_item::saved_item_object(&owner, saved)?;
+    ret(cf, o)
+}
+
+/// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.
+pub(super) fn equipped_ids(p: &IsoPlayer) -> Vec<i32> {
+    let c = &p.character;
+    let saved_id = |i: usize| {
+        c.saved_items
+            .get(i)
+            .and_then(|o| o.as_ref())
+            .map(|it| it.id)
+    };
+    p.worn_items
+        .iter()
+        .map(|(_, i)| *i)
+        .chain(c.left_hand)
+        .chain(c.right_hand)
+        .filter_map(saved_id)
+        .collect()
+}
+
+pub(super) fn script_of<'a>(
+    scripts: &'a ScriptManager,
+    item: &InventoryItem,
+) -> Result<&'a Item, String> {
+    scripts
+        .items
+        .iter()
+        .find(|s| s.full_name() == item.full_type)
+        .ok_or_else(|| format!("the script of {}", item.full_type))
+}
+
+/// InventoryItem.getContentsWeight (and InventoryContainer's: the inner container's contents): ammo and fluid
+/// contents are NOT PORTED; an item without them weighs nothing inside.
+fn contents_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32, String> {
+    let script = script_of(scripts, item)?;
+    if script_complex(script, "ammotype").is_some() || script.contains_component("FluidContainer") {
+        return Err(format!("the contents weight of {}", item.full_type));
+    }
+    match &item.kind {
+        ItemKind::Container(c) => container_contents_weight(scripts, &c.container),
+        _ => Ok(0.0),
+    }
+}
+
+/// ItemContainer.getContentsWeight: the sum of the items' getUnequippedWeight, in order.
+fn container_contents_weight(scripts: &ScriptManager, c: &ItemContainer) -> Result<f32, String> {
+    let mut total = 0.0f32;
+    for item in &c.items {
+        total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
+    }
+    Ok(total)
+}
+
+/// IsoGameCharacter.getInventoryWeight over the player's own inventory (every item there has it as outermost
+/// container, whose parent is the player): a hotbar-attached item that is not equipped weighs getHotbarEquippedWeight
+/// (NOT PORTED), an item neither equipped (worn or in a hand) nor fake-equipped (a key ring) its getUnequippedWeight,
+/// the others their getEquippedWeight (InventoryContainer's: the actual weight times the multiplier plus the contents
+/// reduced by WeightReduction).
+fn inventory_weight(
+    scripts: &ScriptManager,
+    p: &IsoPlayer,
+    multiplier: f64,
+) -> Result<f32, String> {
+    let c = &p.character;
+    let equipped_ids = equipped_ids(p);
+    let mut total = 0.0f32;
+    for item in &c.inventory.items {
+        let equipped = equipped_ids.contains(&item.id);
+        let script = script_of(scripts, item)?;
+        let key_ring = script_item_type(script)? == ItemType::KeyRing
+            || has_tag(script, "KeyRing") && matches!(item.kind, ItemKind::Container(_));
+        if item.attached_slot > -1 && !equipped {
+            return Err(format!("the hotbar weight of {}", item.full_type));
+        } else if !equipped && !key_ring {
+            total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
+        } else if let ItemKind::Container(bag) = &item.kind {
+            let reduction = if bag.weight_reduction > 0 {
+                1.0f32 - bag.weight_reduction as f32 / 100.0f32
+            } else {
+                1.0f32
+            };
+            total += actual_weight(scripts, item)? * multiplier as f32
+                + contents_weight(scripts, item)? * reduction;
+        } else {
+            total += (actual_weight(scripts, item)? + contents_weight(scripts, item)?)
+                * multiplier as f32;
+        }
+    }
+    Ok(total)
+}
+
+fn inventory_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // ItemContainer.getCapacityWeight of a player's inventory: 0 for a ghost or unlimited carry (cheats, which
+        // PlayerCheats.isSet allows only with Core.debug or on a client or server: never in this non-debug single
+        // player session), else IsoGameCharacter.getInventoryWeight
+        "getCapacityWeight" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            // another container's (a survivor's) is NOT PORTED
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let inv = u
+                .as_any()
+                .downcast_ref::<PlayerInventoryObject>()
+                .ok_or_else(|| not_ported("zombie.inventory.ItemContainer.getCapacityWeight"))?;
+            let owner = inv.owner.upgrade().ok_or_else(npe)?;
+            let client = s.state.client.borrow().clone();
+            let shared = client
+                .as_ref()
+                .and_then(|c| c.shared.get())
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let multiplier = s
+                .state
+                .zomboid_globals
+                .borrow()
+                .field("equippedOrWornEncumbranceMultiplier");
+            let w = inventory_weight(&shared.scripts, &owner.player.borrow(), multiplier)
+                .map_err(|e| not_ported(&e))?;
+            super::exposed_methods::ret_float(cf, w)
+        },
+        _ => return None,
+    })
+}
+
+/// The Lua object of a new IsoCell.
+fn cell_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoCell.getGridSquare(double, double, double): `getGridSquare(fastfloor(x), fastfloor(y), fastfloor(z))`
+        // through the chunk maps (the int overload truncates instead: the same for the map's positive x and y)
+        "getGridSquare" => |s, _, cf, n| {
+            want_args(n, true, 3)?;
+            let mut at = [0; 3];
+            for (k, v) in at.iter_mut().enumerate() {
+                *v = match cf.get(k as i32 + 1) {
+                    Object::Number(d) => crate::zombie::core::math::pz_math::fastfloor_f64(d),
+                    o => return Err(super::exposed_methods::type_error("double", &o)),
+                };
+            }
+            let [x, y, z] = at;
+            let found = {
+                let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+                let g = grid.borrow();
+                let cell = g.cell.as_ref().ok_or_else(npe)?;
+                cell.chunk_map[0]
+                    .cell_grid_square(&g.chunks, x, y, z)
+                    .map_err(|e| Fail::Lua(Throwable::runtime(e)))?
+                    .is_some()
+            };
+            if !found {
+                return ret(cf, Object::Nil);
+            }
+            ret(cf, Object::Userdata(square_object(&s.state, x, y, z)))
+        },
+        _ => return None,
+    })
+}
+
+/// IsoCell.getGridSquare over the loaded cell's chunk map 0 (`cellGetSquare`, IsoGridSquare's GetSquare).
+struct CellSquares<'a>(&'a IsoChunkMap, &'a ChunkStatics);
+
+impl GetSquare for CellSquares<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.0.cell_grid_square(self.1, x, y, z).ok().flatten()
+    }
+}
+
+/// Runs `f` on the loaded squares and the sprites their objects use.
+fn with_world<R>(
+    s: &JavaStatics,
+    f: impl FnOnce(&CellSquares, &IsoSpriteManager) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    let grid = s.state.world_grid.borrow().clone().ok_or_else(npe)?;
+    let tables = s.state.world_tables.borrow().clone().ok_or_else(npe)?;
+    let g = grid.borrow();
+    let cell = g.cell.as_ref().ok_or_else(npe)?;
+    let t = tables.borrow();
+    let Some(Ok(t)) = t.as_ref() else {
+        return Err(Fail::Lua(Throwable::runtime(
+            "the chunk loads' tables are not loaded",
+        )));
+    };
+    f(&CellSquares(&cell.chunk_map[0], &g.chunks), &t.sprites)
+}
+
+/// The square object at argument `i`.
+fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
+    match cf.get(i) {
+        Object::Userdata(u) if u.as_any().is::<GridSquareObject>() => Ok(u),
+        Object::Nil => Err(npe()),
+        o => Err(super::exposed_methods::type_error(
+            "zombie.iso.IsoGridSquare",
+            &o,
+        )),
+    }
+}
+
+fn square_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGridSquare.canReachTo: same square, else adjacent on the level with no blocked window or door, wall or
+        // stair top between (IsoGridSquare::can_reach_to)
+        "canReachTo" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (a, b) = (square_arg(cf, 0)?, square_arg(cf, 1)?);
+            if Rc::ptr_eq(&a, &b) {
+                return ret_bool(cf, true);
+            }
+            let at = |u: &Rc<dyn Userdata>| {
+                let q = u
+                    .as_any()
+                    .downcast_ref::<GridSquareObject>()
+                    .ok_or_else(npe)?;
+                Ok::<_, Fail>((q.x, q.y, q.z))
+            };
+            let (a, b) = (at(&a)?, at(&b)?);
+            let r = with_world(s, |g, sm| {
+                let (Some(a), Some(b)) = (
+                    g.get_grid_square(a.0, a.1, a.2),
+                    g.get_grid_square(b.0, b.1, b.2),
+                ) else {
+                    // a square of an unloaded chunk: the original's object is still there; NOT PORTED
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: IsoGridSquare.canReachTo with a square no longer loaded",
+                    )));
+                };
+                Ok(a.can_reach_to(b, sm, g))
+            })?;
+            ret_bool(cf, r)
+        },
+        // IsoGridSquare.getWorldObjects / getStaticMovingObjects: `worldObjects` / `staticMovingObjects` (empty lists;
+        // a square holding items on the floor or corpses NOT PORTED)
+        // shortcut: a new empty list per call where Java returns the square's own list; one list per square once a
+        // caller keeps it
+        "getWorldObjects" => |s, _, cf, n| empty_list(s, cf, n, "getWorldObjects"),
+        "getStaticMovingObjects" => |s, _, cf, n| empty_list(s, cf, n, "getStaticMovingObjects"),
+        // IsoGridSquare.getObjects: `objects`, one list per square (each object's Lua value of its own class)
+        "getObjects" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let q = u
+                .as_any()
+                .downcast_ref::<GridSquareObject>()
+                .ok_or_else(npe)?;
+            if let Some(l) = q.objects.borrow().as_ref() {
+                return ret(cf, Object::Userdata(l.clone()));
+            }
+            let at = (q.x, q.y, q.z);
+            let classes = with_world(s, |g, _| {
+                let sq = g.get_grid_square(at.0, at.1, at.2).ok_or_else(npe)?;
+                Ok(sq
+                    .objects
+                    .iter()
+                    .map(|o| o.kind.class_name())
+                    .collect::<Vec<_>>())
+            })?;
+            let v = classes
+                .into_iter()
+                .enumerate()
+                .map(|(index, c)| {
+                    let fq = if c == "IsoObject" {
+                        "zombie.iso.IsoObject".to_string()
+                    } else {
+                        format!("zombie.iso.objects.{c}")
+                    };
+                    Object::Userdata(Rc::new(MapObjectObject {
+                        at,
+                        index,
+                        class: class_named(&fq),
+                    }))
+                })
+                .collect();
+            let l = Rc::new(super::exposed_methods::ArrayListObject(RefCell::new(v)));
+            *q.objects.borrow_mut() = Some(l.clone());
+            ret(cf, Object::Userdata(l))
+        },
+        // IsoGridSquare.getVehicleContainer: the first vehicle of the chunks within 4 tiles that intersects the
+        // square; no BaseVehicle is made from a loaded vehicle row, so a row in those chunks is NOT PORTED
+        "getVehicleContainer" => {
+            |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                let (x, y, _) = square_at(cf)?;
+                let (x, y) = (x as f32, y as f32);
+                let min_x = crate::zombie::core::math::pz_math::fastfloor((x - 4.0) / 8.0);
+                let min_y = crate::zombie::core::math::pz_math::fastfloor((y - 4.0) / 8.0);
+                let max_x = ((x + 4.0) / 8.0).ceil() as i32;
+                let max_y = ((y + 4.0) / 8.0).ceil() as i32;
+                let near =
+                    s.state.vehicle_chunks.borrow().iter().any(|&(wx, wy)| {
+                        (min_x..max_x).contains(&wx) && (min_y..max_y).contains(&wy)
+                    });
+                if near {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: IsoGridSquare.getVehicleContainer near a loaded vehicle",
+                    )));
+                }
+                ret(cf, Object::Nil)
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// getWorldObjects / getStaticMovingObjects of a square that has none: an empty list.
+fn empty_list(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, name: &str) -> Result<i32, Fail> {
+    want_args(n, true, 0)?;
+    let (x, y, z) = square_at(cf)?;
+    let any = with_world(s, |g, _| {
+        let q = g.get_grid_square(x, y, z).ok_or_else(npe)?;
+        Ok(q.save.as_ref().is_some_and(|sv| {
+            if name == "getWorldObjects" {
+                !sv.world_objects.is_empty()
+            } else {
+                !sv.static_moving_objects.is_empty()
+            }
+        }))
+    })?;
+    if any {
+        return Err(Fail::Lua(Throwable::runtime(format!(
+            "not ported: IsoGridSquare.{name} of a square that has some"
+        ))));
+    }
+    ret(
+        cf,
+        Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject::default())),
+    )
+}
+
+/// The receiver square's (x, y, z).
+fn square_at(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
+    let u = square_arg(cf, 0)?;
+    let q = u
+        .as_any()
+        .downcast_ref::<GridSquareObject>()
+        .ok_or_else(npe)?;
+    Ok((q.x, q.y, q.z))
+}
+
+/// zombie.iso.IsoObject (and its subclasses, as the superclass chain is not reproduced): the container reads.
+fn map_object_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoObject.getContainerCount: `container` (0 or 1) plus `secondaryContainers`
+        "getContainerCount" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let o = u
+                .as_any()
+                .downcast_ref::<MapObjectObject>()
+                .ok_or_else(npe)?;
+            let count = with_world(s, |g, _| {
+                let sq = g.get_grid_square(o.at.0, o.at.1, o.at.2).ok_or_else(npe)?;
+                let obj = sq.objects.get(o.index).ok_or_else(npe)?;
+                // an object made from the map without a save part: its containers (from the sprite's properties)
+                // are NOT PORTED
+                let sv = obj.save.as_ref().ok_or_else(|| {
+                    Fail::Lua(Throwable::runtime(
+                        "not ported: IsoObject.getContainerCount of an object not loaded from the save",
+                    ))
+                })?;
+                Ok(sv.containers.len() as i32)
+            })?;
+            ret_int(cf, count)
+        },
+        _ => return None,
+    })
+}
+
+/// The Lua object of the square at (x, y, z): the same one each time.
+pub fn square_object(
+    state: &super::exposed_methods::State,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Rc<GridSquareObject> {
+    state
+        .squares
+        .borrow_mut()
+        .entry((x, y, z))
+        .or_insert_with(|| {
+            Rc::new(GridSquareObject {
+                x,
+                y,
+                z,
+                objects: RefCell::new(None),
+            })
+        })
+        .clone()
+}
+
+pub fn cell_object() -> Object {
+    Object::Userdata(Rc::new(IsoCellObject))
+}
+
+/// The Lua object of players[0], made by `IsoCell.LoadPlayer`.
+pub fn object(p: &Rc<IsoPlayerObject>) -> Object {
+    Object::Userdata(p.clone())
+}

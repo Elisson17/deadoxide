@@ -263,6 +263,7 @@ fn main() {
         Some("wgsimplex") if a.len() == 3 => wgsimplex(),
         Some("wgbiomes") if a.len() == 4 => wgbiomes(Path::new(&a[2]), &a[3]),
         Some("wgutils") if a.len() == 3 => wgutils(),
+        Some("searchmode") if a.len() == 3 => search_mode(),
         Some("wgconfigs") if a.len() == 4 => wgconfigs(Path::new(&a[2]), &a[3]),
         Some("wgvoronoi") if a.len() == 4 => wgvoronoi(Path::new(&a[2]), &a[3]),
         Some("wgveins") if a.len() == 4 => wgveins(Path::new(&a[2]), &a[3]),
@@ -19567,7 +19568,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         players: [bool; 4],
         chunk_maps: usize,
         grid: HashMap<(usize, i32, i32), usize>,
-        refs: HashMap<usize, Vec<i32>>,
+        refs: std::cell::RefCell<HashMap<usize, Vec<i32>>>,
     }
     impl Host {
         fn emit(&mut self, line: &str) {
@@ -19695,8 +19696,8 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
         fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
             self.grid.get(&(map, x, y)).copied()
         }
-        fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32> {
-            self.refs.entry(chunk).or_default()
+        fn chunk_refs(&mut self, chunk: usize) -> std::cell::RefMut<'_, Vec<i32>> {
+            std::cell::RefMut::map(self.refs.borrow_mut(), |r| r.entry(chunk).or_default())
         }
     }
 
@@ -19867,7 +19868,7 @@ pub fn ingame(cases: &Path) -> Result<String, String> {
                     Some(&"-") | None => Vec::new(),
                     Some(list) => list.split(',').filter_map(|r| r.parse().ok()).collect(),
                 };
-                h.refs.entry(id).or_insert(refs);
+                h.refs.borrow_mut().entry(id).or_insert(refs);
                 h.grid
                     .insert((num(0)? as usize, num(1)? as i32, num(2)? as i32), id);
                 Ok(())
@@ -20386,5 +20387,108 @@ fn texturepacks(root: &Path, decode: &str, png_dir: &str) -> Result<String, Stri
         let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         texture_line(&mut sb, "F", r, &bytes);
     }
+    Ok(sb)
+}
+
+/// SearchModeProbe's script over zombie.iso.SearchMode (the port), printed the same way. The time delta is
+/// GameTime.getTimeDelta() with `multiplier` set and the rest of getMultiplier at its defaults (single player, no
+/// sleeping player, fpsMultiplier, multiplierBias, perObjectMultiplier and the slow-motion multiplier 1).
+pub fn search_mode() -> Result<String, String> {
+    use std::fmt::Write as _;
+    use zomboid_engine::zombie::iso::search_mode::{SearchMode, SearchModeFloat};
+    const MULTS: [f32; 4] = [1.0, 1.5, 0.25, 3.0];
+    fn f(v: f32) -> String {
+        format!("{:x}", v.to_bits())
+    }
+    fn fl(sb: &mut String, name: &str, x: &SearchModeFloat) {
+        let _ = write!(
+            sb,
+            " {name} {} {} {} {} {} {} {}",
+            f(x.exterior),
+            f(x.target_exterior),
+            f(x.interior),
+            f(x.target_interior),
+            f(x.min),
+            f(x.max),
+            f(x.stepsize)
+        );
+    }
+    fn dump(sb: &mut String, sm: &SearchMode, step: &str) {
+        let _ = writeln!(sb, "STEP {step} fade {}", f(sm.fade_time));
+        for (i, p) in sm.plr_modes.iter().enumerate() {
+            let _ = write!(
+                sb,
+                " P{i} {} {} {} {} {} {} {}",
+                p.r#override,
+                p.override_search_manager,
+                p.enabled,
+                p.is_shader_enabled(),
+                f(p.timer),
+                p.do_fade_in,
+                p.do_fade_out
+            );
+            fl(sb, "radius", &p.radius);
+            fl(sb, "gradientWidth", &p.gradient_width);
+            fl(sb, "blur", &p.blur);
+            fl(sb, "desat", &p.desat);
+            fl(sb, "darkness", &p.darkness);
+            sb.push('\n');
+        }
+    }
+    fn update(sb: &mut String, sm: &mut SearchMode, k: usize) {
+        // GameTime.getMultiplier: 1 * multiplier * fpsMultiplier * multiplierBias * perObjectMultiplier * slomo * 0.8F,
+        // then getTimeDeltaFromMultiplier: / 0.8F / multiplierBias / 60.0F
+        let m = 1.0f32 * MULTS[k % MULTS.len()] * 1.0 * 1.0 * 1.0 * 1.0 * 0.8;
+        let delta = m / 0.8 / 1.0 / 60.0;
+        let _ = writeln!(sb, "DELTA {}", f(delta));
+        sm.update(delta);
+    }
+    let mut sb = String::new();
+    let mut sm = SearchMode::new();
+    dump(&mut sb, &sm, "new");
+    sm.set_enabled(0, true);
+    sm.set_enabled(2, true);
+    dump(&mut sb, &sm, "enable 0 2");
+    for k in 0..90 {
+        update(&mut sb, &mut sm, k);
+        dump(&mut sb, &sm, &format!("fadein {k}"));
+    }
+    sm.fade_time = 0.5;
+    sm.set_enabled(0, false);
+    sm.set_enabled(2, true);
+    for k in 0..50 {
+        update(&mut sb, &mut sm, k);
+        dump(&mut sb, &sm, &format!("fadeout {k}"));
+    }
+    sm.plr_modes[1].r#override = true;
+    sm.plr_modes[1].override_search_manager = true;
+    sm.set_enabled(1, true);
+    update(&mut sb, &mut sm, 1);
+    dump(&mut sb, &sm, "override 1");
+    sm.set_enabled(3, true);
+    sm.set_enabled(3, false);
+    sm.set_enabled(3, true);
+    update(&mut sb, &mut sm, 2);
+    dump(&mut sb, &sm, "toggle 3");
+    {
+        let p = &mut sm.plr_modes[2];
+        p.radius.set(10.0, 3.5, -2.0, 7.25);
+        p.blur.set_all(0.3);
+        p.darkness.set_targets(0.9, 0.1);
+        p.desat.exterior = 0.123;
+        p.desat.target_interior = 0.456;
+    }
+    dump(&mut sb, &sm, "set 2");
+    for _ in 0..400 {
+        sm.plr_modes[2].radius.equalise();
+        sm.plr_modes[2].darkness.equalise();
+    }
+    dump(&mut sb, &sm, "equalise 2");
+    sm.plr_modes[2].radius.update(0.37);
+    sm.plr_modes[2].gradient_width.reset();
+    sm.plr_modes[2].blur.reset_all();
+    dump(&mut sb, &sm, "update reset 2");
+    let sm = SearchMode::new();
+    dump(&mut sb, &sm, "reset");
     Ok(sb)
 }

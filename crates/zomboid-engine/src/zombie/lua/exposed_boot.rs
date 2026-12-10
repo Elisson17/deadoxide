@@ -322,25 +322,47 @@ pub fn global(name: &str) -> Option<Imp> {
                 })?;
             ret(cf, p.unwrap_or(Object::Nil))
         },
+        // LuaManager.GlobalObject.getCell: `IsoWorld.instance.getCell()`, the currentCell
+        "getCell" => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
+        },
         // LuaManager.GlobalObject.getPlayer: `IsoPlayer.getInstance()`
         "getPlayer" => |s, _, cf, n| {
             static_args(n, 0)?;
             let p = s.state.iso_player_instance.borrow().clone();
             ret(cf, p.unwrap_or(Object::Nil))
         },
-        // LuaManager.GlobalObject.getCell: `IsoWorld.instance.getCell()`, the currentCell. Nothing on this branch makes
-        // an IsoCell (the world load is the host's), so it is null, as in the original's menu before a game loads.
-        "getCell" => |_, _, cf, n| {
-            static_args(n, 0)?;
-            ret(cf, Object::Nil)
-        },
         // LuaManager.GlobalObject.getPerformance: PerformanceSettings.instance
         "getPerformance" => |s, _, cf, n| {
             static_args(n, 0)?;
             ret(cf, super::exposed_game::performance_settings_instance(s))
         },
-        // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA, the cursor in UI pixels. With a live
-        // viewport (upstream's desktop ui_runtime) its pointer answers instead.
+        // LuaManager.GlobalObject.getPlayerScreenLeft/Top/Width/Height: IsoCamera.getScreenLeft... of the player, on
+        // Core's screen (numPlayers 1: the whole screen for player 0)
+        "getPlayerScreenLeft" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let p = int_arg(cf, 0)?;
+            ret_int(cf, if p != 1 && p != 3 { 0 } else { CORE_WIDTH / 2 })
+        },
+        "getPlayerScreenTop" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            let p = int_arg(cf, 0)?;
+            ret_int(cf, if p != 2 && p != 3 { 0 } else { CORE_HEIGHT / 2 })
+        },
+        "getPlayerScreenWidth" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            ret_int(cf, CORE_WIDTH)
+        },
+        "getPlayerScreenHeight" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            ret_int(cf, CORE_HEIGHT)
+        },
+        // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA (the live desktop UI keeps its own
+        // pointer)
         "getMouseX" => |s, t, cf, n| {
             if s.state.ui_runtime.borrow().viewport.is_some() {
                 if let Some(f) = super::ui_runtime::global_method("getMouseX") {
@@ -360,6 +382,32 @@ pub fn global(name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             let y = s.state.mouse.borrow().y;
             ret_int(cf, y)
+        },
+        // LuaManager.GlobalObject.getTimestampMs / getTimestamp: System.currentTimeMillis() (/ 1000L), the session's
+        // clock (the live desktop UI keeps its own)
+        "getTimestampMs" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getTimestampMs") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            ret(
+                cf,
+                Object::Number(s.platform.current_time_millis.get() as f64),
+            )
+        },
+        "getTimestamp" => |s, t, cf, n| {
+            if s.state.ui_runtime.borrow().viewport.is_some() {
+                if let Some(f) = super::ui_runtime::global_method("getTimestamp") {
+                    return f(s, t, cf, n);
+                }
+            }
+            static_args(n, 0)?;
+            ret(
+                cf,
+                Object::Number((s.platform.current_time_millis.get() / 1000) as f64),
+            )
         },
         // LuaManager.GlobalObject.getNumActivePlayers: `IsoPlayer.numPlayers`, 1 from its initialiser; the single
         // player paths the session runs (IsoWorld.init) only set it to 1 again
@@ -1206,6 +1254,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             }
             ret(cf, Object::Table(t))
+        },
+        // IsoCell.getInstance: the static `instance`, set by the constructor (the cell IsoWorld.init loads)
+        ("zombie.iso.IsoCell", "getInstance") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let cell = s.state.iso_cell.borrow().clone();
+            ret(cf, cell.unwrap_or(Object::Nil))
+        },
+        // Core.getGameMode: the static `gameMode`
+        ("zombie.core.Core", "getGameMode") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let mode = s.state.game.borrow().game_mode.clone();
+            ret_str(cf, Some(&mode))
         },
         // Core.isDedicated: `GameServer.server`, false in the client
         ("zombie.core.Core", "isDedicated") => |_, _, cf, n| {

@@ -331,6 +331,8 @@ live_or_ported!(
         "isModalVisible",
         "isShowPausedMessage",
         "setShowPausedMessage",
+        "setPlayerInventory",
+        "setPlayerInventoryTooltip",
     ]
 );
 
@@ -505,6 +507,30 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             static_args(n, 0)?;
             let b = ui_manager(s).borrow().show_paused_message;
             ret_bool(cf, b)
+        },
+        // zombie.ui.UIManager.setPlayerInventory: only player 0's pages are kept (`playerInventoryUI`, `playerLootUI`)
+        ("zombie.ui.UIManager", "setPlayerInventory") => |s, _, cf, n| {
+            static_args(n, 3)?;
+            let index = int_arg(cf, 0)?;
+            let (inventory, loot) = (element_arg(cf, 1)?, element_arg(cf, 2)?);
+            if index == 0 {
+                let mut m = ui_manager(s).borrow_mut();
+                m.player_inventory_ui = inventory;
+                m.player_loot_ui = loot;
+            }
+            Ok(0)
+        },
+        // zombie.ui.UIManager.setPlayerInventoryTooltip: player 0's (`playerInventoryTooltip`, `playerLootTooltip`)
+        ("zombie.ui.UIManager", "setPlayerInventoryTooltip") => |s, _, cf, n| {
+            static_args(n, 3)?;
+            let index = int_arg(cf, 0)?;
+            let (inventory, loot) = (element_arg(cf, 1)?, element_arg(cf, 2)?);
+            if index == 0 {
+                let mut m = ui_manager(s).borrow_mut();
+                m.player_inventory_tooltip = inventory;
+                m.player_loot_tooltip = loot;
+            }
+            Ok(0)
         },
         ("zombie.ui.UIManager", "clearArrays") => |s, _, _, n| {
             static_args(n, 0)?;

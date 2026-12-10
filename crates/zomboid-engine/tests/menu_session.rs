@@ -364,11 +364,18 @@ fn continue_reads_a_save_the_game_wrote() {
             })
         })
         .expect("player 1 name");
-    let p = w.player0.as_ref().expect("IsoPlayer.players[0]");
-    let m = &p.character.moving;
-    assert_eq!((m.x, m.y, m.z), (x as f32, y as f32, z as f32));
-    let desc = p.character.descriptor.as_ref().expect("descriptor");
-    assert_eq!(format!("{} {}", desc.forename, desc.surname), name);
+    {
+        let p = w
+            .player0
+            .as_ref()
+            .expect("IsoPlayer.players[0]")
+            .player
+            .borrow();
+        let m = &p.character.moving;
+        assert_eq!((m.x, m.y, m.z), (x as f32, y as f32, z as f32));
+        let desc = p.character.descriptor.as_ref().expect("descriptor");
+        assert_eq!(format!("{} {}", desc.forename, desc.surname), name);
+    }
 
     // CellLoader.LoadCellBinaryChunk made the cell around the player's chunk: chunkGridWidth from CalcChunkWidth on
     // the session's 1280x720 screen is 13 (13 * 1280/1920 * 1.5), every chunk of the 13x13 window around the player
@@ -381,10 +388,11 @@ fn continue_reads_a_save_the_game_wrote() {
         .loading
         .not_ported
         .contains("iso.IsoChunkMap.CalcChunkWidth"));
-    let cell = w.cell.as_ref().expect("IsoWorld.currentCell");
+    let g = w.grid.borrow();
+    let cell = g.cell.as_ref().expect("IsoWorld.currentCell");
     assert_eq!((cell.width, cell.height), (256, 256));
     let (wx, wy) = (w.world.world_x, w.world.world_y);
-    assert_eq!(w.chunks.chunk_grid_width, 13);
+    assert_eq!(g.chunks.chunk_grid_width, 13);
     let mut asked: Vec<(i32, i32)> = w.chunk_loads.iter().map(|&(x, y, _)| (x, y)).collect();
     asked.sort();
     let window: Vec<(i32, i32)> = (wx - 6..=wx + 6)
@@ -406,7 +414,7 @@ fn continue_reads_a_save_the_game_wrote() {
     let map0 = &cell.chunk_map[0];
     assert_eq!((map0.world_x, map0.world_y), (wx, wy));
     for (i, slot) in map0.chunks_swap_a.iter().enumerate() {
-        let c = &w.chunks.chunks[slot.expect("every slot filled")];
+        let c = &g.chunks.chunks[slot.expect("every slot filled")];
         assert_eq!(
             (c.wx - wx + 6, c.wy - wy + 6),
             ((i % 13) as i32, (i / 13) as i32)
@@ -423,7 +431,8 @@ fn continue_reads_a_save_the_game_wrote() {
         .loading
         .not_ported
         .contains("iso.IsoChunk.loadInWorldStreamerThread"));
-    let tables = match w.chunk_tables.as_ref().expect("chunk tables loaded") {
+    let tables_ref = w.chunk_tables.borrow();
+    let tables = match tables_ref.as_ref().expect("chunk tables loaded") {
         Ok(t) => t,
         Err(e) => panic!("chunk tables: {e}"),
     };
@@ -446,7 +455,7 @@ fn continue_reads_a_save_the_game_wrote() {
     let mut unread = Vec::new();
     let mut objects = 0;
     for slot in map0.chunks_swap_a.iter().flatten() {
-        let c = &w.chunks.chunks[*slot];
+        let c = &g.chunks.chunks[*slot];
         let file = real.join(format!("map/{}/{}.bin", c.wx, c.wy));
         let Ok(data) = std::fs::read(&file) else {
             continue;
@@ -544,6 +553,8 @@ fn continue_reads_a_save_the_game_wrote() {
         compared > 0 && objects > 0,
         "{compared} chunks, {objects} objects"
     );
+    drop(g);
+    drop(tables_ref);
 
     // no world start before the loading screen is clicked through
     assert!(s.world_start.is_none());
@@ -566,7 +577,13 @@ fn continue_reads_a_save_the_game_wrote() {
     // the IngameState: entered on the loaded world, with players[0] taken as the player read
     assert_eq!(s.states.current, Some(MenuState::Ingame));
     // IsoChunkMap.processAllLoadGridSquare polled every chunk IsoWorld.init had copied out of loadGridSquare
-    assert!(s.world_load.chunks.load_grid_square.is_empty());
+    assert!(s
+        .world_load
+        .grid
+        .borrow()
+        .chunks
+        .load_grid_square
+        .is_empty());
     assert!(!s
         .loading
         .not_ported
@@ -578,8 +595,150 @@ fn continue_reads_a_save_the_game_wrote() {
     // each render asked for player 0's world (the window client draws it) under the UI
     assert_eq!(s.ingame_frame.world_render, vec![0]);
     // the chunk maps of the loaded cell still hold the 13x13 window around the player
-    let cell = s.world_load.cell.as_ref().expect("cell");
-    let held = cell.chunk_map[0].chunks_swap_a.iter().flatten().count();
+    let held = {
+        let g = s.world_load.grid.borrow();
+        let cell = g.cell.as_ref().expect("cell");
+        cell.chunk_map[0].chunks_swap_a.iter().flatten().count()
+    };
     assert_eq!(held, 169);
+    // players[0]'s Stats as the HUD's Lua reads them: one object, the save's values inside each stat's range
+    // (CharacterStat: Panic 0..100, Temperature 20..40), set clamping to the range, reset back to the default
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local st = p:getStats() assert(st == p:getStats()) \
+         local t = st:get(CharacterStat.TEMPERATURE) assert(t >= 20 and t <= 40, t) \
+         assert(st:set(CharacterStat.PANIC, 150) and st:get(CharacterStat.PANIC) == 100) \
+         assert(st:isAtMaximum(CharacterStat.PANIC) and not st:set(CharacterStat.PANIC, 120)) \
+         st:reset(CharacterStat.PANIC) assert(st:get(CharacterStat.PANIC) == 0) \
+         assert(CharacterStat.PANIC:getId() == 'Panic' and CharacterStat.ENDURANCE:getDefaultValue() == 1)",
+    )
+    .expect("stats from Lua");
+    // the inventory page's floor container (ItemContainer: id -1, capacity 50, a "floor" type ignores traits), the
+    // player's inventory weighed by the character's maxWeight (8 before any BodyDamage update), and triggerEvent
+    // handing its parameters to the event's callbacks
+    s.run_lua(
+        "local f = ItemContainer.new('floor', nil, nil) assert(not f:isExplored()) f:setExplored(true) \
+         assert(f:isExplored() and f:getType() == 'floor') local p = getSpecificPlayer(0) \
+         assert(f:getEffectiveCapacity(p) == 50 and f:getMaxWeight() == 50) \
+         assert(p:getInventory():getMaxWeight() == 8) \
+         local got Events.OnRefreshInventoryWindowContainers.Add(function(a, b) got = tostring(a) .. b end) \
+         triggerEvent('OnRefreshInventoryWindowContainers', 'page', 'begin') assert(got == 'pagebegin', got)",
+    )
+    .expect("containers from Lua");
+    // the inventory page's loop over the save's items (6 worn clothes, belt included, as the original IsoPlayer.load
+    // gives them in the chunksave oracle's PLY line; an ID card; a key ring): getItems is one list,
+    // worn clothes are equipped Clothing, the key ring is an unequipped InventoryContainer tagged KeyRing whose one
+    // inner container holds at most 50 (an item's container)
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local inv = p:getInventory() local it = inv:getItems() \
+         assert(it == inv:getItems()) local worn, ring = 0, nil \
+         for i = 0, it:size() - 1 do local x = it:get(i) \
+           if x:getCategory() == 'Clothing' then assert(p:isEquipped(x)) worn = worn + 1 end \
+           if x:hasTag(ItemTag.KEY_RING) then ring = x end end \
+         assert(worn == 6, worn) assert(ring and ring:getCategory() == 'Container' and not p:isEquipped(ring)) \
+         assert(ring:isItemType(ItemType.CONTAINER) and not ring:isItemType(ItemType.FOOD)) \
+         local c = ring:getInventory() assert(c == ring:getInventory() and c:getCapacity() <= 50) \
+         assert(c:getMaxWeight() == c:getCapacity() and c:getEffectiveCapacity(nil) == c:getCapacity())",
+    )
+    .expect("items from Lua");
+    // the key ring's button: its name is the one the real game saved when it named the starting key ring after the
+    // character (written with the game in Portuguese: "Porta-chaves <name>", not the script's "Key Ring"), its
+    // texture the Item_KeyRing one getTexture finds (one object), and it has no visual
+    s.run_lua(
+        "local it = getSpecificPlayer(0):getInventory():getItems() local ring \
+         for i = 0, it:size() - 1 do if it:get(i):getFullType() == 'Base.KeyRing' then ring = it:get(i) end end \
+         assert(ring:getName():sub(1, 13) == 'Porta-chaves ', ring:getName()) \
+         assert(ring:getTex() ~= nil and ring:getTex() == getTexture('Item_KeyRing')) \
+         assert(ring:getVisual() == nil and ring:getClothingItem() == nil)",
+    )
+    .expect("key ring button from Lua");
+    // the inventory pane's refreshContainer: wornItems lists the 6 worn clothes as the same objects getItems holds (it
+    // keys a table by them), hand items are equipped, the inventory contains its own items and not the bag's, the
+    // bag's inner container belongs to the ring, getItemsFromCategory("Container") finds the ring, and drawDirty is
+    // false: the page's own refreshContainer cleared it while OnCreatePlayer built the page
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local inv = p:getInventory() local it = inv:getItems() local mine = {} \
+         for i = 0, it:size() - 1 do mine[it:get(i)] = true assert(not it:get(i):isHidden()) \
+           assert(type(it:get(i):getName(p)) == 'string') end \
+         local w = p:getWornItems() assert(w == p:getWornItems() and w:size() == 6) \
+         for i = 0, w:size() - 1 do local x = w:get(i):getItem() \
+           assert(mine[x] and x:getCategory() == 'Clothing' and p:isEquipped(x)) end \
+         for _, h in ipairs({p:getPrimaryHandItem(), p:getSecondaryHandItem()}) do assert(mine[h] and p:isEquipped(h)) end \
+         local rings = inv:getItemsFromCategory('Container') assert(rings:size() == 1) local ring = rings:get(0) \
+         assert(inv:contains(ring) and not ring:getInventory():contains(ring)) \
+         assert(ring:getInventory():getContainingItem() == ring and inv:getContainingItem() == nil) \
+         assert(not inv:isDrawDirty()) inv:setDrawDirty(true) assert(inv:isDrawDirty()) inv:setDrawDirty(false)",
+    )
+    .expect("inventory pane from Lua");
+    // the items inside the key ring: one list for its inner container, each item in it and not in the inventory, and
+    // the page's recursive count (luautils.countItemsRecursive) is the inventory's items plus the ring's
+    s.run_lua(
+        "local inv = getSpecificPlayer(0):getInventory() local ring = inv:getItemsFromCategory('Container'):get(0) \
+         local c = ring:getInventory() local inner = c:getItems() assert(inner == c:getItems()) \
+         for i = 0, inner:size() - 1 do local x = inner:get(i) \
+           assert(c:contains(x) and not inv:contains(x) and type(x:getFullType()) == 'string') end \
+         assert(c:getItemsFromCategory('Container'):size() == 0) \
+         local n = luautils.countItemsRecursive({inv}) \
+         assert(n == inv:getItems():size() + inner:size(), n)",
+    )
+    .expect("key ring contents from Lua");
+    // the loot page's first reads: the player's facing is one of the IsoDirections constants (the same objects, as
+    // the page compares them with ==), getCell is the player's cell, and a floor container clears to drawDirty
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local d = p:getDir() local found = false \
+         for _, k in ipairs({'N', 'NW', 'W', 'SW', 'S', 'SE', 'E', 'NE'}) do found = found or d == IsoDirections[k] end \
+         assert(found) assert(getCell() ~= nil and getCell() == p:getCell()) \
+         local c = ItemContainer.new('floor', nil, nil) c:setDrawDirty(false) c:removeItemsFromProcessItems() c:clear() \
+         assert(c:isDrawDirty())",
+    )
+    .expect("loot page reads from Lua");
+    // the squares around the player: one object per square (the player's current square among them), nil outside
+    // the loaded chunk map, canReachTo true for the same square and false two tiles away or on another level
+    s.run_lua(
+        "local p = getSpecificPlayer(0) local sq = p:getCurrentSquare() \
+         local x, y, z = p:getX(), p:getY(), p:getZ() local c = getCell() \
+         assert(sq ~= nil and c:getGridSquare(x, y, z) == sq and c:getGridSquare(x, y, z) == c:getGridSquare(x, y, z)) \
+         assert(c:getGridSquare(0, 0, 0) == nil) assert(sq:canReachTo(sq)) \
+         local far = c:getGridSquare(x + 2, y, z) assert(far ~= nil and not sq:canReachTo(far)) \
+         local up = c:getGridSquare(x + 1, y, z + 1) assert(up == nil or not sq:canReachTo(up)) \
+         assert(sq:getObjects() == sq:getObjects() and sq:getObjects():size() > 0) \
+         assert(sq:getWorldObjects():size() == 0 and sq:getStaticMovingObjects():size() == 0)",
+    )
+    .expect("squares from Lua");
+    // both inventory pages were built by OnCreatePlayer (before UIManager.setPlayerInventory): the
+    // character's lists the inventory and the key ring, the loot page only the floor (the save's 3x3 squares around
+    // the player hold no container, no item on the floor and no corpse)
+    s.run_lua(
+        "local d = getPlayerData(0) local inv, loot = d.playerInventory, d.lootInventory \
+         assert(#inv.backpacks == 2, #inv.backpacks) \
+         assert(inv.backpacks[1].inventory == getSpecificPlayer(0):getInventory()) \
+         assert(#loot.backpacks == 1, #loot.backpacks) local f = loot.backpacks[1].inventory \
+         assert(f:getType() == 'floor' and f:isEmpty() and f:getItems() == f:getItems()) \
+         assert(loot.inventoryPane.inventory == f and f:getParent() == nil and f:getOutermostContainer() == f)",
+    )
+    .expect("inventory pages from Lua");
+    // ISPlayerDataObject.createInventoryInterface handed player 0's two pages to UIManager.setPlayerInventory
+    // (setUIName "inventory0" and "loot0"); another player's index leaves them, nil clears them (ISPlayerData:24)
+    let page_names = |s: &MenuSession| {
+        let m = zomboid_engine::zombie::lua::exposed_ui::ui_manager(&s.lm.statics);
+        let m = m.borrow();
+        let name = |u: &Option<
+            std::rc::Rc<dyn zomboid_engine::se::krka::kahlua::vm::object::Userdata>,
+        >| {
+            u.as_ref().map(|u| {
+                zomboid_engine::zombie::ui::ui_element::ui_element(u)
+                    .map(|e| e.0.borrow().uiname.clone())
+                    .unwrap_or_default()
+            })
+        };
+        (name(&m.player_inventory_ui), name(&m.player_loot_ui))
+    };
+    let pages = (Some("inventory0".to_string()), Some("loot0".to_string()));
+    assert_eq!(page_names(&s), pages);
+    s.run_lua("UIManager.setPlayerInventory(1, nil, nil)")
+        .expect("setPlayerInventory(1)");
+    assert_eq!(page_names(&s), pages);
+    s.run_lua("UIManager.setPlayerInventory(0, nil, nil)")
+        .expect("setPlayerInventory(0)");
+    assert_eq!(page_names(&s), (None, None));
     let _ = std::fs::remove_dir_all(&cache);
 }

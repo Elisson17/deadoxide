@@ -50,6 +50,18 @@ pub struct State {
     /// IsoPlayer.players (the Lua object of each local player; None is null) and IsoPlayer.instance.
     pub iso_players: RefCell<[Option<Object>; 4]>,
     pub iso_player_instance: RefCell<Option<Object>>,
+    /// IsoWorld.instance.currentCell (= IsoCell.instance), the Lua object of the cell IsoWorld.init loaded.
+    pub iso_cell: RefCell<Option<Object>>,
+    /// The loaded cell's chunks and chunk maps (set with `iso_cell`), and the IsoGridSquare object of each square
+    /// handed to Lua (one per square, as Lua compares them by identity)
+    pub world_grid: RefCell<Option<Rc<RefCell<super::world_init_host::WorldGrid>>>>,
+    pub squares: RefCell<HashMap<(i32, i32, i32), Rc<super::exposed_player::GridSquareObject>>>,
+    /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
+    pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
+    /// The world load's tables (the sprites the squares' objects use), set with `world_grid`
+    pub world_tables: RefCell<Option<super::world_init_host::SharedTables>>,
+    /// SearchMode.instance (made by getInstance, null again after reset)
+    pub search_mode: RefCell<Option<Rc<super::exposed_search_mode::SearchModeObject>>>,
     /// SandboxOptions.instance, made when the exposer reads the field.
     pub sandbox_options: RefCell<Option<Rc<SandboxOptionsObject>>>,
     /// Core.getInstance()
@@ -615,6 +627,9 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_search_mode::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
@@ -889,6 +904,12 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_item_container::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_search_mode::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = static_sandbox_method(class, name) {
         return Some(f);
     }
@@ -1012,6 +1033,21 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_item_container::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_stats::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_search_mode::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_player::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {
         return Some(f);
     }

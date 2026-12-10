@@ -13,6 +13,9 @@ pub struct ItemContainer {
     pub items: Vec<InventoryItem>,
     pub has_been_looted: bool,
     pub capacity: i32,
+    /// `!drawDirty`: the field starts true (so this false) and setDrawDirty(false) is the only writer the port has;
+    /// the original's add/remove paths that set it again are not ported.
+    pub draw_clean: bool,
     /// The bytes `load` read (the type through the capacity), kept so that a writer can be compared with the save the
     /// game wrote. Empty for a container that was not loaded.
     pub raw: Vec<u8>,

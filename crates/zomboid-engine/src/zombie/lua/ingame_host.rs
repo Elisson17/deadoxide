@@ -185,7 +185,9 @@ impl IngameHost for MenuSession {
     fn int(&mut self, member: &str) -> i32 {
         match member {
             "characters.IsoPlayer.numPlayers" => self.num_players(),
-            "iso.IsoChunkMap.chunkGridWidth" => self.world_load.chunks.chunk_grid_width,
+            "iso.IsoChunkMap.chunkGridWidth" => {
+                self.world_load.grid.borrow().chunks.chunk_grid_width
+            }
             _ => {
                 self.not_ported(&format!("int {member}"));
                 0
@@ -276,22 +278,27 @@ impl IngameHost for MenuSession {
 
     fn chunk_maps(&mut self) -> usize {
         self.world_load
+            .grid
+            .borrow()
             .cell
             .as_ref()
             .map_or(0, |c| c.chunk_map.len())
     }
 
     fn get_chunk(&mut self, map: usize, x: i32, y: i32) -> Option<usize> {
-        let cell = self.world_load.cell.as_ref()?;
+        let g = self.world_load.grid.borrow();
+        let cell = g.cell.as_ref()?;
         cell.chunk_map
             .get(map)?
-            .get_chunk(&self.world_load.chunks, x, y)
+            .get_chunk(&g.chunks, x, y)
             .ok()
             .flatten()
     }
 
-    fn chunk_refs(&mut self, chunk: usize) -> &mut Vec<i32> {
-        &mut self.world_load.chunks.chunks[chunk].refs
+    fn chunk_refs(&mut self, chunk: usize) -> std::cell::RefMut<'_, Vec<i32>> {
+        std::cell::RefMut::map(self.world_load.grid.borrow_mut(), |g| {
+            &mut g.chunks.chunks[chunk].refs
+        })
     }
 }
 

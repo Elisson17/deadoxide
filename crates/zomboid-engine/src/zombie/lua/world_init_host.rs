@@ -60,6 +60,19 @@ pub struct WorldStart {
     pub z: f32,
 }
 
+/// `WorldLoad::chunk_tables`: loaded at the first chunk job, shared with the Lua state.
+pub type SharedTables = std::rc::Rc<std::cell::RefCell<Option<Result<Box<ChunkTables>, String>>>>;
+
+/// The world's squares as the load left them.
+#[derive(Default)]
+pub struct WorldGrid {
+    /// The statics of the chunk load (IsoChunkMap's, IsoChunk's, WorldStreamer.instance) and the chunks it made;
+    /// `chunkGridWidth` from GameLoadingState's `IsoChunkMap.CalcChunkWidth`
+    pub chunks: ChunkStatics,
+    /// IsoWorld.currentCell after `CellLoader.LoadCellBinaryChunk`
+    pub cell: Option<IsoCell>,
+}
+
 /// What the world load built, kept on the session.
 pub struct WorldLoad {
     /// zombie.core.Core.initialWidth / initialHeight (statics, 1280.0 / 720.0 until GameLoadingState.enter's
@@ -83,18 +96,15 @@ pub struct WorldLoad {
     pub player: Option<PlayerData>,
     /// IsoPlayer.players[0] as `IsoCell.LoadPlayer` loaded it (PlayerDB.loadLocalPlayer), or None. IsoWorldInit's own
     /// `players[0]` stays the oracle probe's view (its LoadPlayer is a redirected call that makes no player).
-    pub player0: Option<Box<IsoPlayer>>,
+    pub player0: Option<std::rc::Rc<super::exposed_player::IsoPlayerObject>>,
     /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
     pub chunk_map: HashMap<String, i32>,
     /// IsoChunkMap.SWorldX[0] / SWorldY[0] after `LoadPlayerForInfo`
     pub s_world: Option<(i32, i32)>,
     /// The exceptions the original logs and goes on (`ExceptionLogger.logException`)
     pub logged: Vec<String>,
-    /// The statics of the chunk load (IsoChunkMap's, IsoChunk's, WorldStreamer.instance) and the chunks it made;
-    /// `chunkGridWidth` from GameLoadingState's `IsoChunkMap.CalcChunkWidth`
-    pub chunks: ChunkStatics,
-    /// IsoWorld.currentCell after `CellLoader.LoadCellBinaryChunk`
-    pub cell: Option<IsoCell>,
+    /// The chunks and IsoWorld.currentCell, shared with the Lua state (its IsoGridSquare objects read them)
+    pub grid: std::rc::Rc<std::cell::RefCell<WorldGrid>>,
     /// Each `IsoChunk.LoadChunk` the World Streamer ran, in order: wx, wy, and whether the save has the chunk's
     /// `map/<wx>/<wy>.bin` (else the original makes it brand new from the map)
     pub chunk_loads: Vec<(i32, i32, bool)>,
@@ -102,7 +112,8 @@ pub struct WorldLoad {
     pub basement_placements: Vec<BasementPlacement>,
     /// What the chunk jobs read, loaded at the first job (None: not yet; Err: could not be loaded, the jobs then
     /// leave their chunks empty and report `iso.IsoChunk.LoadChunk` as not ported)
-    pub chunk_tables: Option<Result<Box<ChunkTables>, String>>,
+    /// (shared with the Lua state: its squares read the sprites)
+    pub chunk_tables: SharedTables,
     /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
     /// "Error loading chunk wx,wy: ... is not ported"; those chunks were made brand new from the map
     pub chunk_gaps: Vec<String>,
@@ -147,11 +158,10 @@ impl Default for WorldLoad {
             chunk_map: HashMap::new(),
             s_world: None,
             logged: Vec::new(),
-            chunks: Default::default(),
-            cell: None,
+            grid: Default::default(),
             chunk_loads: Vec::new(),
             basement_placements: Vec::new(),
-            chunk_tables: None,
+            chunk_tables: Default::default(),
             chunk_gaps: Vec::new(),
             vehicles_db: None,
             vehicles_loaded: Vec::new(),
@@ -567,21 +577,6 @@ impl Session<'_> {
                 return false;
             }
         };
-        // `IsoPlayer.getInstance() == null`: a new IsoPlayer becomes the instance and players[0] (for the Lua: an opaque
-        // IsoPlayer object, the port's player being `WorldLoad.player0`)
-        {
-            let state = &self.s.lm.statics.state;
-            if state.iso_player_instance.borrow().is_none() {
-                let o = crate::se::krka::kahlua::vm::object::Object::Userdata(std::rc::Rc::new(
-                    super::exposer::JavaObject {
-                        class: super::exposer::class_named("zombie.characters.IsoPlayer"),
-                        id: "IsoPlayer.players[0]",
-                    },
-                ));
-                *state.iso_player_instance.borrow_mut() = Some(o.clone());
-                state.iso_players.borrow_mut()[0] = Some(o);
-            }
-        }
         let Some(row) = row else {
             return false;
         };
@@ -605,7 +600,9 @@ impl Session<'_> {
             .as_ref()
             .and_then(|c| c.shared.get())
             .map(|s| &s.scripts);
-        let loaded = match (self.load.chunk_tables.as_ref(), scripts) {
+        let tables = self.load.chunk_tables.clone();
+        let tables = tables.borrow();
+        let loaded = match (tables.as_ref(), scripts) {
             (Some(Ok(t)), Some(scripts)) => {
                 let mut items = InventoryItemFactory::new(
                     &t.dictionary,
@@ -634,11 +631,21 @@ impl Session<'_> {
                         .not_ported("savefile.PlayerDB.loadPlayer (a dead player's health)");
                 }
                 let (x, y) = (player.character.moving.x, player.character.moving.y);
-                if let Some(cell) = self.load.cell.as_mut() {
+                if let Some(cell) = self.load.grid.borrow_mut().cell.as_mut() {
                     cell.chunk_map[0].world_x = fastfloor(x / 8.0);
                     cell.chunk_map[0].world_y = fastfloor(y / 8.0);
                 }
-                self.load.player0 = Some(Box::new(player));
+                // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
+                // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
+                let now = self.s.lm.statics.platform.current_time_millis.get();
+                let o = super::exposed_player::IsoPlayerObject::new(player, now);
+                let state = &self.s.lm.statics.state;
+                if state.iso_player_instance.borrow().is_none() {
+                    let lua = super::exposed_player::object(&o);
+                    *state.iso_player_instance.borrow_mut() = Some(lua.clone());
+                    state.iso_players.borrow_mut()[0] = Some(lua);
+                }
+                self.load.player0 = Some(o);
                 true
             }
             Err(e) => {
@@ -749,7 +756,7 @@ impl Session<'_> {
     /// ScriptManager, the save's `WorldDictionary.bin` and `recorded_media.bin`, and recorded_media.lua. A failure is
     /// logged once.
     fn ensure_chunk_tables(&mut self) {
-        if self.load.chunk_tables.is_some() {
+        if self.load.chunk_tables.borrow().is_some() {
             return;
         }
         let r = self.load_chunk_tables();
@@ -758,7 +765,7 @@ impl Session<'_> {
                 .logged
                 .push(format!("the chunk loads' tables: {e}"));
         }
-        self.load.chunk_tables = Some(r.map(Box::new));
+        *self.load.chunk_tables.borrow_mut() = Some(r.map(Box::new));
     }
 
     fn load_chunk_tables(&mut self) -> Result<ChunkTables, String> {
@@ -815,7 +822,7 @@ impl Session<'_> {
         let [wx, wy] = n[..] else {
             return Err(format!("LoadCellBinaryChunk: {label}"));
         };
-        let mut st = std::mem::take(&mut self.load.chunks);
+        let mut st = std::mem::take(&mut self.load.grid.borrow_mut().chunks);
         st.world_xa = self
             .load
             .chunk_map
@@ -844,18 +851,22 @@ impl Session<'_> {
             std::mem::take(&mut h.log),
         );
         self.load.meta_grid = grid;
-        self.load.chunks = st;
+        self.load.grid.borrow_mut().chunks = st;
         self.chunk_host_done(np, log);
-        self.load.cell = Some(r?);
+        self.load.grid.borrow_mut().cell = Some(r?);
+        // `new IsoCell(...)` sets IsoCell.instance; IsoWorld.init makes it currentCell
+        *self.s.lm.statics.state.iso_cell.borrow_mut() = Some(super::exposed_player::cell_object());
+        *self.s.lm.statics.state.world_grid.borrow_mut() = Some(self.load.grid.clone());
+        *self.s.lm.statics.state.world_tables.borrow_mut() = Some(self.load.chunk_tables.clone());
         Ok(true)
     }
 
     /// The World Streamer thread, run until it has no job (the main thread's `isBusy` loop then ends). Its chunk
     /// loads read `ChunkTables`, IsoWorld's meta grid and the session's `Rand` (RandStandard.INSTANCE).
     fn world_streamer_run(&mut self) -> Result<(), String> {
-        let mut st = std::mem::take(&mut self.load.chunks);
+        let mut st = std::mem::take(&mut self.load.grid.borrow_mut().chunks);
         if !st.streamer.is_busy() {
-            self.load.chunks = st;
+            self.load.grid.borrow_mut().chunks = st;
             return Ok(());
         }
         self.ensure_chunk_tables();
@@ -887,8 +898,10 @@ impl Session<'_> {
             .and_then(|c| c.shared.get())
             .map(|s| &s.scripts);
         let load = &mut *self.load;
+        let tables = load.chunk_tables.clone();
+        let mut tables = tables.borrow_mut();
         let data = match (
-            load.chunk_tables.as_mut(),
+            tables.as_mut(),
             meta_grid.as_mut(),
             rand.as_deref_mut(),
             scripts,
@@ -954,8 +967,15 @@ impl Session<'_> {
         drop(h);
         drop(rand);
         self.load.logged.extend(exceptions);
+        // the chunks whose vehicles the streamer loaded (no BaseVehicle is made from them: the squares' Lua says so)
+        *self.s.lm.statics.state.vehicle_chunks.borrow_mut() = self
+            .load
+            .vehicles_loaded
+            .iter()
+            .map(|v| (v.1, v.2))
+            .collect();
         self.load.meta_grid = meta_grid;
-        self.load.chunks = st;
+        self.load.grid.borrow_mut().chunks = st;
         self.chunk_host_done(np, log);
         r
     }
@@ -963,9 +983,9 @@ impl Session<'_> {
     /// IsoWorld.init: `IsoChunk.loadGridSquare.copyTo(loaded)`, then `currentCell.chunkMap[0].setChunkDirect(chunk,
     /// false)` for each.
     fn take_loaded_chunks(&mut self) {
-        let mut st = std::mem::take(&mut self.load.chunks);
+        let mut st = std::mem::take(&mut self.load.grid.borrow_mut().chunks);
         let loaded: Vec<usize> = st.load_grid_square.iter().copied().collect();
-        let mut cell = self.load.cell.take();
+        let mut cell = self.load.grid.borrow_mut().cell.take();
         let mut h = self.chunk_host();
         if let Some(cell) = cell.as_mut() {
             for c in loaded {
@@ -976,8 +996,8 @@ impl Session<'_> {
             std::mem::take(&mut h.not_ported),
             std::mem::take(&mut h.log),
         );
-        self.load.cell = cell;
-        self.load.chunks = st;
+        self.load.grid.borrow_mut().cell = cell;
+        self.load.grid.borrow_mut().chunks = st;
         self.chunk_host_done(np, log);
     }
 }
@@ -1010,8 +1030,44 @@ impl WorldInitHost for Session<'_> {
             }
             // currentCell.chunkMap[0].calculateZExtentsForChunkMap() (`IsoChunkMap::calculate_z_extents_for_chunk_map`)
             "iso.IsoChunkMap.calculateZExtentsForChunkMap" => {
-                if let Some(cell) = self.load.cell.as_mut() {
-                    cell.chunk_map[0].calculate_z_extents_for_chunk_map(&self.load.chunks)?;
+                let mut g = self.load.grid.borrow_mut();
+                let g = &mut *g;
+                if let Some(cell) = g.cell.as_mut() {
+                    cell.chunk_map[0].calculate_z_extents_for_chunk_map(&g.chunks)?;
+                    return Ok(());
+                }
+            }
+            // IsoMovingObject.setCurrentSquareFromPosition on IsoPlayer.instance: the cell's square at the player's
+            // position, else the first one below it down to level 0
+            "characters.IsoPlayer.setCurrentSquareFromPosition" => {
+                let g = self.load.grid.clone();
+                let g = g.borrow();
+                if let (Some(p), Some(cell)) = (self.load.player0.as_ref(), g.cell.as_ref()) {
+                    let (x, y, z) = {
+                        let m = &p.player.borrow().character.moving;
+                        (m.x, m.y, m.z)
+                    };
+                    let (xi, yi) = (fastfloor(x), fastfloor(y));
+                    let map = &cell.chunk_map[0];
+                    let at = |z: i32| -> Result<Option<(i32, i32, i32)>, String> {
+                        Ok(map
+                            .cell_grid_square(&g.chunks, xi, yi, z)?
+                            .map(|s| (s.x, s.y, s.z)))
+                    };
+                    let mut current = at(fastfloor(z))?;
+                    if current.is_none() {
+                        let mut n = fastfloor(z);
+                        while n >= 0 {
+                            current = at(n)?;
+                            if current.is_some() {
+                                break;
+                            }
+                            n -= 1;
+                        }
+                    }
+                    let state = &self.s.lm.statics.state;
+                    let square = |(x, y, z)| super::exposed_player::square_object(state, x, y, z);
+                    p.set_current(current.map(square));
                     return Ok(());
                 }
             }
@@ -1113,6 +1169,8 @@ impl WorldInitHost for Session<'_> {
             // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
             "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
+            // IsoPlayer.instance: set by IsoCell.LoadPlayer (PlayerDB.loadLocalPlayer)
+            "characters.IsoPlayer.getInstance" => return Ok(self.load.player0.is_some()),
             m => self.s.not_ported(m),
         }
         Ok(false)
@@ -1174,8 +1232,9 @@ pub(super) fn iso_world_init(s: &mut MenuSession) -> Result<(), String> {
 /// others to `doLoadGridsquare` (NOT PORTED). `bSettingChunk` is a lock of the original's threads, not modelled.
 pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32) {
     let mut load = std::mem::take(&mut s.world_load);
-    let mut st = std::mem::take(&mut load.chunks);
-    let mut cell = load.cell.take();
+    let grid = load.grid.clone();
+    let mut st = std::mem::take(&mut grid.borrow_mut().chunks);
+    let mut cell = grid.borrow_mut().cell.take();
     let mut session = Session { s, load: &mut load };
     let mut h = session.chunk_host();
     let mut reuse = false;
@@ -1201,7 +1260,7 @@ pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32
     if reuse {
         session.s.not_ported("iso.WorldReuserThread.addReuseChunk");
     }
-    load.cell = cell;
-    load.chunks = st;
+    grid.borrow_mut().cell = cell;
+    grid.borrow_mut().chunks = st;
     s.world_load = load;
 }
