@@ -587,6 +587,16 @@ impl MenuSession {
         })
     }
 
+    /// Enable the desktop's model draw list and the installed game's local preview assets.
+    pub fn enable_avatar_previews(&mut self) {
+        self.lm.statics.state.sprite_renderer.borrow_mut().avatar_previews = true;
+    }
+
+    /// Model previews interleaved with the sprites of the last menu frame.
+    pub fn menu_avatars(&self) -> Vec<crate::zombie::ui::ui_3d_model::MenuAvatar> {
+        self.lm.statics.state.sprite_renderer.borrow().menu_avatars.clone()
+    }
+
     /// The menu video (MainScreenState's VideoTexture), once renderVideo opened it.
     pub fn video(&self) -> Option<std::cell::Ref<'_, VideoTexture>> {
         self.main_screen_state

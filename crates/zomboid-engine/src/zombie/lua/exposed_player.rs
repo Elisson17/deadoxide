@@ -327,9 +327,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     .worn
                     .borrow_mut()
                     .get_or_insert_with(|| {
-                        Rc::new(super::exposed_inventory_item::WornItemsObject {
-                            owner: p.inventory.owner.clone(),
-                        })
+                        Rc::new(super::exposed_inventory_item::WornItemsObject::Player(
+                            p.inventory.owner.clone(),
+                        ))
                     })
                     .clone();
                 ret(cf, Object::Userdata(w))

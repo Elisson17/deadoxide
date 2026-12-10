@@ -21,8 +21,9 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
-use zomboid_scene::ui_raster::{rasterize, rasterize_layer, ImageCache};
+use zomboid_scene::ui_raster::{rasterize_layer, rasterize_with_overlays, ImageCache};
 
+use crate::menu_avatar::MenuAvatarSystem;
 use crate::session_ui::{SessionUiFrame, SessionUiSlot};
 
 /// Core's screen size with no options.ini (what the oracles ran at).
@@ -67,6 +68,8 @@ struct App {
     video_serial: u64,
     /// The session's draw list last rasterized as the world's UI layer
     last_ui: Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
+    avatar_previews: MenuAvatarSystem,
+    avatar_preview_error_reported: bool,
 }
 
 impl App {
@@ -130,11 +133,23 @@ impl App {
                 self.video_serial = v.serial;
             }
         }
-        let rgba = rasterize(
+        let preview_result = match self.live.as_ref() {
+            Some(live) => self.avatar_previews.render_with_device(&self.session, &live.device, &live.queue),
+            None => self.avatar_previews.render_headless(&self.session),
+        };
+        let overlays = preview_result.unwrap_or_else(|error| {
+            if !self.avatar_preview_error_reported {
+                eprintln!("menu avatar: {error}");
+                self.avatar_preview_error_reported = true;
+            }
+            Vec::new()
+        });
+        let rgba = rasterize_with_overlays(
             &self.session.sprites(),
             W as usize,
             H as usize,
             &mut self.cache,
+            &overlays,
         );
         for e in self.session.boot_errors.drain(..) {
             eprintln!("boot (not ported yet): {e}");
@@ -534,6 +549,7 @@ pub fn run(
         eprintln!("boot (not ported yet): {e}");
     }
     let mut session = session;
+    session.enable_avatar_previews();
     if loading {
         session.start_loading();
     }
@@ -549,6 +565,8 @@ pub fn run(
         last_tick_ms: -100,
         video_serial: 0,
         last_ui: Vec::new(),
+        avatar_previews: MenuAvatarSystem::new(root),
+        avatar_preview_error_reported: false,
     };
     if let Some(out) = shot {
         // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while

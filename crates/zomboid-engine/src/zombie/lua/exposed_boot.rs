@@ -140,7 +140,10 @@ fn add_to_static_list(s: &Rc<JavaStatics>, class: &str, field: &str, o: Object) 
 }
 
 /// zombie.characters.SurvivorDesc as a Lua value.
-pub struct SurvivorDescObject(pub RefCell<SurvivorDesc>);
+pub struct SurvivorDescObject(
+    pub RefCell<SurvivorDesc>,
+    pub Rc<super::exposed_inventory_item::WornItemsObject>,
+);
 
 impl Userdata for SurvivorDescObject {
     fn class(&self) -> &'static JavaClass {
@@ -680,7 +683,13 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             // the descriptor took its id before randomName can fail
             s.state.survivor_desc_id_count.set(id_count);
             let desc = desc.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
-            ret(cf, ud(Rc::new(SurvivorDescObject(RefCell::new(desc)))))
+            ret(
+                cf,
+                ud(Rc::new(SurvivorDescObject(
+                    RefCell::new(desc),
+                    Rc::new(super::exposed_inventory_item::WornItemsObject::EmptyDescriptor),
+                ))),
+            )
         },
         // IsoSurvivor(SurvivorDesc, IsoCell, int, int, int) with a null cell (zombie::characters::iso_survivor): the
         // descriptor's instance is this survivor, then OnCreateSurvivor (this) and OnCreateLivingCharacter (this,
@@ -937,6 +946,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let me = this::<SurvivorDescObject>(cf)?;
             ret(cf, super::exposed_creation::human_visual_object(s, &me))
         },
+        // SurvivorDesc.getWornItems: its final WornItems field; this main-menu descriptor begins with no outfit.
+        ("zombie.characters.SurvivorDesc", "getWornItems") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let me = this::<SurvivorDescObject>(cf)?;
+            let d = me
+                .as_any()
+                .downcast_ref::<SurvivorDescObject>()
+                .ok_or_else(npe)?;
+            ret(cf, ud(d.1.clone()))
+        },
         // getCommonHairColor: the static list HairCommonColors itself
         ("zombie.characters.SurvivorDesc", "getCommonHairColor") => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1058,6 +1077,23 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ))
             })?;
             with_desc(cf, |d| d.profession = l.to_string())?;
+            Ok(0)
+        },
+        // zombie.characters.IsoGameCharacter.setFemale: update the attached descriptor.
+        ("zombie.characters.IsoSurvivor", "setFemale") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let female = super::exposed_methods::bool_arg(cf, 1)?;
+            let survivor = this::<IsoSurvivorObject>(cf)?;
+            let survivor = survivor
+                .as_any()
+                .downcast_ref::<IsoSurvivorObject>()
+                .ok_or_else(npe)?;
+            let desc = survivor
+                .descriptor
+                .as_any()
+                .downcast_ref::<SurvivorDescObject>()
+                .ok_or_else(npe)?;
+            desc.0.borrow_mut().female = female;
             Ok(0)
         },
         // IsoGameCharacter.getDescriptor / getInventory

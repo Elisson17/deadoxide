@@ -131,7 +131,18 @@ pub fn rasterize(
     height: usize,
     cache: &mut ImageCache,
 ) -> Vec<u8> {
-    let (fb, _) = draw(state, width, height, cache);
+    rasterize_with_overlays(state, width, height, cache, &[])
+}
+
+/// The ordinary opaque menu frame with transparent model previews inserted into the sprite order.
+pub fn rasterize_with_overlays(
+    state: &GenericSpriteRenderState,
+    width: usize,
+    height: usize,
+    cache: &mut ImageCache,
+    overlays: &[UiRasterOverlay<'_>],
+) -> Vec<u8> {
+    let (fb, _) = draw(state, width, height, cache, overlays);
     let mut out = Vec::with_capacity(width * height * 4);
     for p in fb.chunks(3) {
         for v in p {
@@ -151,7 +162,7 @@ pub fn rasterize_layer(
     height: usize,
     cache: &mut ImageCache,
 ) -> Vec<u8> {
-    let (fb, under) = draw(state, width, height, cache);
+    let (fb, under) = draw(state, width, height, cache, &[]);
     let mut out = Vec::with_capacity(width * height * 4);
     for (p, t) in fb.chunks(3).zip(&under) {
         for v in p {
@@ -162,6 +173,14 @@ pub fn rasterize_layer(
     out
 }
 
+/// Premultiplied transparent preview images inserted into the UI sprite stream. `draw_index` is the
+/// position in `GenericSpriteRenderState.sprite`, so ordinary UI drawn later still covers the model.
+pub struct UiRasterOverlay<'a> {
+    pub draw_index: usize,
+    pub rect: [i32; 4],
+    pub rgba: &'a [u8],
+}
+
 /// The draws over an empty image: the colour they leave (premultiplied, over black) and, per pixel, the fraction of
 /// the image under them that still shows through (each draw scales it by its destination factor).
 fn draw(
@@ -169,11 +188,15 @@ fn draw(
     width: usize,
     height: usize,
     cache: &mut ImageCache,
+    overlays: &[UiRasterOverlay<'_>],
 ) -> (Vec<f32>, Vec<f32>) {
     let mut fb = vec![0f32; width * height * 3];
     let mut under = vec![1f32; width * height];
     let (mut src, mut dst, mut blend) = (770, 771, true);
-    for d in &state.sprite[..state.num_sprites] {
+    for (draw_index, d) in state.sprite[..state.num_sprites].iter().enumerate() {
+        for overlay in overlays.iter().filter(|o| o.draw_index == draw_index) {
+            composite_overlay(overlay, width, height, &mut fb, &mut under);
+        }
         match d.r#type {
             Type::GlBlendFuncSeparate => {
                 (src, dst) = (d.a, d.b);
@@ -240,7 +263,33 @@ fn draw(
             }
         }
     }
+    for overlay in overlays.iter().filter(|o| o.draw_index >= state.num_sprites) {
+        composite_overlay(overlay, width, height, &mut fb, &mut under);
+    }
     (fb, under)
+}
+
+fn composite_overlay(overlay: &UiRasterOverlay<'_>, width: usize, height: usize, fb: &mut [f32], under: &mut [f32]) {
+    let [x, y, w, h] = overlay.rect;
+    if w <= 0 || h <= 0 || overlay.rgba.len() != (w as usize).saturating_mul(h as usize).saturating_mul(4) {
+        return;
+    }
+    let x0 = x.max(0) as usize;
+    let y0 = y.max(0) as usize;
+    let x1 = (i64::from(x) + i64::from(w)).clamp(0, width as i64) as usize;
+    let y1 = (i64::from(y) + i64::from(h)).clamp(0, height as i64) as usize;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let src = (((py as i64 - i64::from(y)) as usize) * w as usize
+                + (px as i64 - i64::from(x)) as usize) * 4;
+            let dst = py * width + px;
+            let a = f32::from(overlay.rgba[src + 3]) / 255.0;
+            for ch in 0..3 {
+                fb[dst * 3 + ch] = (f32::from(overlay.rgba[src + ch]) / 255.0 + fb[dst * 3 + ch] * (1.0 - a)).min(1.0);
+            }
+            under[dst] *= 1.0 - a;
+        }
+    }
 }
 
 #[cfg(test)]

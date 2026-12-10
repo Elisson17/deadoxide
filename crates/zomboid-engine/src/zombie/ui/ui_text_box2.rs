@@ -2,7 +2,8 @@
 //! frame, SetText, update, Paginate and the field setters the Lua calls. Not ported: the frame (`UINineGrid`, a
 //! `hasFrame` box), the blink timer (`blinkFrame` reads GameTime's wall clock; nothing headless reads it), the
 //! highlight lines, `Core.currentTextEntryBox` (the box with keyboard focus; set by the constructor and `focus`),
-//! `Keyboard.enableRepeatEvents`, keyboard and mouse input, the clipboard and `render`.
+//! `Keyboard.enableRepeatEvents`, keyboard and mouse input, and the clipboard. `render` covers ordinary text and the
+//! clear button; focused text-entry cursor/selection rendering remains outside this slice.
 use std::cell::RefCell;
 
 use super::ui_element::{UIElement, UIElementObject};
@@ -10,6 +11,7 @@ use super::ui_font::UIFont;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Userdata};
 use crate::zombie::lua::exposer::class_named;
 use crate::zombie::ui::text_manager::TextManager;
+use crate::zombie::ui::ui_transition::UITransition;
 
 /// Java's String.length (UTF-16 units).
 fn len16(s: &str) -> i32 {
@@ -68,6 +70,8 @@ pub struct UITextBox2 {
     pub clear_button: bool,
     /// `clearButtonTransition != null`
     pub clear_button_transition: bool,
+    /// `clearButtonTransition`'s fade state (the bool above records whether it was allocated).
+    pub clear_button_fade: UITransition,
     pub wrap_lines: bool,
     pub placeholder_text: Option<String>,
     pub placeholder_text_color: [f32; 4],
@@ -110,6 +114,7 @@ impl Default for UITextBox2 {
             clear_button_size: 0,
             clear_button: false,
             clear_button_transition: false,
+            clear_button_fade: UITransition::default(),
             wrap_lines: true,
             placeholder_text: None,
             placeholder_text_color: [0.5, 0.5, 0.5, 1.0],
@@ -345,6 +350,7 @@ impl UITextBox2 {
         self.clear_button = b;
         if self.clear_button && !self.clear_button_transition {
             self.clear_button_transition = true;
+            self.clear_button_fade = UITransition::default();
         }
     }
 

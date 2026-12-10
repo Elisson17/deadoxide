@@ -1,7 +1,7 @@
 //! zombie.ui.UI3DModel: a UIElement that shows a character model (the main menu's avatar).
 use std::cell::RefCell;
 
-use super::ui_element::{UIElement, UIElementObject};
+use super::ui_element::{get_absolute_x, get_absolute_y, UIElement, UIElementObject};
 use crate::se::krka::kahlua::vm::object::{JavaClass, TableRef, Userdata};
 use crate::zombie::characters::hair_outfit_definitions::VisualFail;
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
@@ -21,6 +21,7 @@ pub struct AnimatedModel {
     pub angle: (f32, f32),
     pub isometric: bool,
     pub animate: bool,
+    appearance: Option<(bool, String)>,
 }
 
 impl Default for AnimatedModel {
@@ -31,6 +32,7 @@ impl Default for AnimatedModel {
             angle: (0.0, 0.0),
             isometric: true,
             animate: true,
+            appearance: None,
         }
     }
 }
@@ -43,8 +45,7 @@ impl AnimatedModel {
     /// PopTemplateManager's skins empty (no ModelManager.create) the copy throws IndexOutOfBounds at
     /// `getSkinTexture` and nothing past it runs; MethodCaller logs it and Lua goes on (measured on the original:
     /// `UI3DModel.setSurvivorDesc` called from Lua returns normally, called from Java it throws there). The own
-    /// visual and item visuals are not kept (the Lua reads neither). Past a copy that succeeds (the model instance,
-    /// `DoCharacterModelEquipped`, AdvancedAnimator): `NotPorted`.
+    /// visual is exposed to the desktop menu after a successful copy. Equipment and AdvancedAnimator are pending.
     pub fn set_survivor_desc(
         &mut self,
         desc: &mut SurvivorDesc,
@@ -52,12 +53,12 @@ impl AnimatedModel {
         refs: &VisualRefs,
     ) -> Result<(), VisualFail> {
         self.outfit_name = None;
+        self.appearance = None;
         let mut base_visual = LiveHumanVisual::default();
         base_visual.copy_from(&mut desc.human_visual, desc.female, rng, refs)?;
-        Err(VisualFail::NotPorted(
-            "not ported: AnimatedModel.setModelData past HumanVisual.copyFrom (model instance, AdvancedAnimator)"
-                .into(),
-        ))
+        let skin = base_visual.get_skin_texture(desc.female, rng, refs)?;
+        self.appearance = Some((desc.female, skin));
+        Ok(())
     }
 }
 
@@ -97,6 +98,45 @@ impl UI3DModel {
 pub struct UI3DModelObject {
     pub element: UIElementObject,
     pub model: RefCell<UI3DModel>,
+}
+
+/// An avatar queued between two menu sprites. Pixels are relative to the menu canvas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuAvatar {
+    pub rect: [i32; 4],
+    pub female: bool,
+    pub skin_texture: String,
+    pub angle: (f32, f32),
+    pub isometric: bool,
+    pub zoom: f32,
+    pub offset: (f32, f32),
+    pub direction: Option<&'static str>,
+    pub draw_index: usize,
+}
+
+impl UI3DModelObject {
+    /// zombie.ui.UI3DModel.render: snapshot the drawer's placement and the current model for the desktop host.
+    pub(crate) fn menu_avatar(&self, draw_index: usize) -> Option<MenuAvatar> {
+        let model = self.model.borrow();
+        let (female, skin) = model.animated_model.appearance.as_ref()?;
+        let rect = {
+            let x = get_absolute_x(&self.element);
+            let y = get_absolute_y(&self.element);
+            let element = self.element.0.borrow();
+            [x as i32, y as i32, element.width as i32, element.height as i32]
+        };
+        (rect[2] > 0 && rect[3] > 0).then(|| MenuAvatar {
+            rect,
+            female: *female,
+            skin_texture: skin.clone(),
+            angle: model.animated_model.angle,
+            isometric: model.animated_model.isometric,
+            zoom: model.zoom,
+            offset: (model.x_offset, model.y_offset),
+            direction: model.dir,
+            draw_index,
+        })
+    }
 }
 
 impl Userdata for UI3DModelObject {

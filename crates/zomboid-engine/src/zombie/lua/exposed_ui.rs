@@ -1388,6 +1388,13 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             let v = with_model(cf, |m| m.animated_model.state.clone())?;
             ret_str(cf, v.as_deref())
         },
+        // zombie.ui.UI3DModel.getDirection: the selected enum constant.
+        "getDirection" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let direction = with_model(cf, |m| m.dir)?;
+            let value = direction.map_or(Object::Nil, |name| s.field("zombie.iso.IsoDirections", name));
+            ret(cf, value)
+        },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
         "setDirection" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1470,12 +1477,20 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
+            // PopTemplateManager.init: the desktop has the five local base skins per body.
+            // The headless Lua probe deliberately leaves ModelManager uninitialized.
+            let mut female_skins = Vec::new();
+            let mut male_skins = Vec::new();
+            if s.state.sprite_renderer.borrow().avatar_previews {
+                female_skins.extend((1..=5).map(|i| format!("FemaleBody{i:02}")));
+                male_skins.extend((1..=5).map(|i| format!("MaleBody{i:02}")));
+            }
             let refs = VisualRefs {
                 hair_styles: shared.hair_styles.as_ref(),
                 beard_styles: shared.beard_styles.as_ref(),
                 hair_common_colors: &colors,
-                female_skins: &[],
-                male_skins: &[],
+                female_skins: &female_skins,
+                male_skins: &male_skins,
             };
             let r = with_model(cf, |m| {
                 m.animated_model.set_survivor_desc(
@@ -1902,15 +1917,22 @@ fn render_element(
             call_void(thread, &render, std::slice::from_ref(&t))?;
         }
     }
+    if let Some(model) = u.as_any().downcast_ref::<UI3DModelObject>() {
+        let mut sprites = s.state.sprite_renderer.borrow_mut();
+        if sprites.avatar_previews {
+            if let Some(avatar) = model.menu_avatar(sprites.populating.main.num_sprites) {
+                sprites.menu_avatars.push(avatar);
+            }
+        }
+    }
     Ok(())
 }
 
 /// zombie.ui.UITextBox2.render: a visible box its parent does not cut off (`maxDrawHeight`) shows its text
 /// (masked as '*'s), runs UIElement.render, Paginate, then draws its lines inside a stencil of its inset rectangle
 /// (clamped to the parents), the placeholder when empty, and clears the stencil. Not ported, an error when reached:
-/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), the
-/// clear button (its UITransition), and the highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus`
-/// (a static nothing in the menu reads) is not kept.
+/// keepCursorVisible and the cursor/selection drawing of a box doing text entry (focus is not ported, so none is), and
+/// highlight lines (nothing sets one: all 0, no draw). `consoleHasFocus` (a static nothing in the menu reads) is not kept.
 fn text_box2_render(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
@@ -1973,11 +1995,41 @@ fn text_box2_render(
         let m = e.0.borrow();
         (m.width, m.height)
     };
-    let right = width as i32 - x_inset;
-    {
+    let mut right = width as i32 - x_inset;
+    let clear_button = {
         let b = tb.boxed.borrow();
-        if b.clear_button && b.clear_button_texture && !b.lines.is_empty() {
-            return Err(not_ported("UITextBox2.render clear button"));
+        b.clear_button && b.clear_button_texture && !b.lines.is_empty()
+    };
+    if clear_button {
+        let size = tb.boxed.borrow().clear_button_size;
+        right -= 2 + size + 2;
+        let over_clear = super::ui_input::is_mouse_over(s, u)
+            && s.state.mouse.borrow().x >= (ue::get_absolute_x(e) as i32 + right);
+        let alpha = if over_clear { 1.0_f32 } else { 0.5_f32 };
+        let fraction = {
+            let clock = ui_manager(s).borrow().transition_clock;
+            let mut b = tb.boxed.borrow_mut();
+            b.clear_button_fade.set_fade_in(over_clear);
+            b.clear_button_fade.update(clock);
+            b.clear_button_fade.fraction()
+        };
+        if let Some(client) = s.state.client.borrow().clone() {
+            let texture = client
+                .textures
+                .borrow_mut()
+                .get_shared_texture(&client.fs, Some("media/ui/inventoryPanes/Button_Close.png"));
+            draw_texture_scaled_aspect(
+                s,
+                u,
+                texture,
+                [
+                    f64::from(width as i32 - x_inset - 2 - size),
+                    f64::from(y_inset + (line_height - size) / 2),
+                    f64::from(size),
+                    f64::from(size),
+                ],
+                [1.0, 1.0, 1.0, f64::from(alpha * fraction + 0.35 * (1.0 - fraction))],
+            )?;
         }
     }
     let ax = ue::get_absolute_x(e) as i32;

@@ -44,6 +44,11 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
+        // LuaManager.GlobalObject.isGamePaused: the front-end has no speed controls/game session yet.
+        "isGamePaused" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret(cf, Object::Boolean(false))
+        },
         _ => return None,
     })
 }
@@ -55,6 +60,11 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         (GAME_TIME, "getInstance") => |s, _, cf, n| {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
+        },
+        // zombie.GameTime.isGamePaused: front-end state before SpeedControls exists.
+        (GAME_TIME, "isGamePaused") => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret(cf, Object::Boolean(false))
         },
         // zombie.gameStates.MainScreenState.getInstance: `instance`, set at the end of MainScreenState.enter
         ("zombie.gameStates.MainScreenState", "getInstance") => |s, _, cf, n| {

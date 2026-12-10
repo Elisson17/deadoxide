@@ -742,3 +742,76 @@ fn continue_reads_a_save_the_game_wrote() {
     assert_eq!(page_names(&s), (None, None));
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+
+/// The real menu scripts must route the profession's NEXT to a visible preview and update its draw data.
+#[test]
+fn profession_next_queues_avatar_and_skin_picker_updates_it() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    if !root.join("media/lua").is_dir() {
+        eprintln!("skipped: no game install; set PZ_ROOT");
+        return;
+    }
+    let cache = std::env::temp_dir().join(format!("pz-character-menu-{}", std::process::id()));
+    std::fs::create_dir_all(&cache).expect("cache dir");
+    let mut session = MenuSession::boot(&root, &cache.to_string_lossy(), 0, false).expect("boot");
+    session.enable_avatar_previews();
+    session.states.states = vec![MenuState::MainScreen];
+    session.states.loop_to_state = 0;
+    for frame in 0..60 {
+        session.mouse(0, 0, [false; 8], frame * 100);
+        session.frame(true).expect("main-menu frame");
+    }
+
+    session
+        .run_lua("MainScreen.instance.charCreationProfession:setVisible(true)")
+        .expect("show the profession screen");
+    let mut now = 6000;
+    for pressed in [false, true, false, false] {
+        let mut buttons = [false; 8];
+        buttons[0] = pressed;
+        // NEXT, as measured in the 1280×720 MenuScreensProbe, after the profession screen is visible.
+        session.mouse(1228, 698, buttons, now);
+        session.frame(true).expect("profession NEXT input");
+        now += 1100;
+    }
+    let before = session.menu_avatars().pop().unwrap_or_else(|| {
+        let visible = session.run_lua(
+            "local m=MainScreen.instance
+             error('screens: ' .. tostring(m.charCreationProfession:isReallyVisible()) ..
+                   ' / ' .. tostring(m.charCreationMain:isReallyVisible()))",
+        );
+        let log = &session.lm.statics.loader.borrow().log;
+        panic!(
+            "no visible preview after NEXT: {visible:?}; boot={:?}; recent Lua log={:?}",
+            session.boot_errors,
+            &log[log.len().saturating_sub(15)..],
+        );
+    });
+
+    // Invoke the actual picker's callback with a different index, so this stays independent of the default skin.
+    session.run_lua(
+        "local screen = CharacterCreationMain.instance
+         local oldIndex = MainScreen.instance.desc:getHumanVisual():getSkinTextureIndex()
+         screen.colorPickerSkin.index = (oldIndex + 1) % 5 + 1
+         screen:onSkinColorPicked({r=1, g=1, b=1}, true)",
+    ).expect("skin picker callback");
+    session.mouse(0, 0, [false; 8], now);
+    session.frame(true).expect("preview after skin selection");
+    let after = session.menu_avatars().pop().expect("avatar stays visible");
+    assert_eq!(before.rect, after.rect);
+    assert_ne!(before.skin_texture, after.skin_texture);
+
+    session
+        .run_lua(
+            "local avatar = CharacterCreationMain.instance.avatarPanel
+             avatar:onTurnChar(avatar.turnRightButton, 0, 0)",
+        )
+        .expect("turn-right callback");
+    session.frame(true).expect("rotated preview");
+    let rotated = session.menu_avatars().pop().expect("avatar stays visible");
+    assert_ne!(after.direction, rotated.direction);
+}

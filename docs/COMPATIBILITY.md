@@ -2449,8 +2449,8 @@ Blocked, left for later:
 - NEXT on a mode other than Challenges, and a challenge with several spawn regions: MapSpawnSelect needs the world map
   (UIWorldMapV3, WorldMapRenderer ~3400 lines, ImagePyramid, the map data). So the rest of New Game (map, spawn, sandbox
   options) waits on that port.
-- The avatar screen (CharacterCreationMain, NEXT on the profession screen): `SurvivorDesc.getWornItems` (outfits),
-  `isGamePaused`, the clear button of `UITextBox2.render`, and the 3D avatar.
+- The avatar screen (CharacterCreationMain, NEXT on the profession screen) has a desktop body preview. See the
+  preview's measured scope and remaining outfit initialization below.
 - In-game panels and multiplayer screens are not part of this branch: they come in a later one.
 Measure map (`tools/measure_ui.sh`): items 10 (options) and 11 (key bindings) and 31 (mods) are checked by
 `menuscreens`, item 30 (load game) by `menuload`; 13 (new game) and 14 (character creation) are partial and unmapped.
@@ -2581,3 +2581,28 @@ rebuilt (resident-page mode rebuilds just those chunks' tiles from the already r
   character's heading (`cos/sin` of the model angle). `IsoThumpable` windows are not considered when choosing the window-frame
   mask. On-screen chunks are the 5x5 around the player, not the exact camera frustum. The view is rebuilt when the player changes
   chunk or a chunk in the window changes revision (81 chunks x levels cloned: a stutter on chunk change, UNKNOWN cost).
+
+## Character appearance preview (2026-12-10, Windows)
+
+The installed Lua still owns the profession and appearance screens. The desktop host consumes a `UI3DModel`
+draw at the original widget's position in the menu's sprite list. It renders the descriptor's body mesh and skin
+from the local installation in a fixed idle pose, then caches unchanged preview images. The direction buttons use
+the existing `IsoDirections` rotations. The desktop preview loads base skin names only when enabled. The headless
+Lua probe keeps its original uninitialized ModelManager conditions.
+
+Verified:
+- The real-Lua MenuSession test `profession_next_queues_avatar_and_skin_picker_updates_it` clicks NEXT from the
+  profession screen at 1280×720 and observes a queued model. It invokes the installed skin picker and turn-right
+  callbacks and checks that the next frames queue a different skin and direction.
+- The WGPU test `headless_menu_human_skin_changes_are_visible` renders both installed `MaleBody01` and
+  `MaleBody05` at 256×420. Each produces visible pixels and the two pixel buffers differ. The test also renders
+  visible pixels from the installed `FemaleBody01` mesh and texture at the same viewport size.
+- Existing `menuscreens` fixture: 45,225 lines byte-identical at 1280×720 with the new Rust code.
+- `menucharacter` diagnostic follows SOLO → Challenges → profession → appearance. On the final 1280×720 frame,
+  Java logged a null model in AnimatedModel.updateInternal and queued 31 draws; Rust queued 431. The diagnostic
+  remains opt-in and has no matching golden hash.
+
+Pending: dressing the descriptor through the item and clothing APIs. The installed
+`randomGenericOutfit` reaches the unexposed `ResourceLocation.of` before filling the worn items. The body preview
+has no outfit, hair or beard geometry, and reuses the world's isometric camera for now. The original appearance
+screen's pixels, non-isometric camera, and animation choices remain UNKNOWN. The spawn flow is outside this test.

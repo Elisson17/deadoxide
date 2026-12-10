@@ -3,6 +3,7 @@
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod light;
 mod menu;
+mod menu_avatar;
 mod session_ui;
 mod player_scene;
 mod player_collision_trace;

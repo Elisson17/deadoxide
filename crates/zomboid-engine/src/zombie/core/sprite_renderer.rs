@@ -364,6 +364,8 @@ pub struct SpriteRenderer {
     /// SpriteRenderer.glBlendfuncEnabled
     pub gl_blendfunc_enabled: bool,
     gl_state: GlState,
+    pub(crate) avatar_previews: bool,
+    pub(crate) menu_avatars: Vec<crate::zombie::ui::ui_3d_model::MenuAvatar>,
 }
 
 impl Default for SpriteRenderer {
@@ -372,6 +374,8 @@ impl Default for SpriteRenderer {
             populating: SpriteRenderState::default(),
             gl_blendfunc_enabled: true,
             gl_state: GlState::default(),
+            avatar_previews: false,
+            menu_avatars: Vec::new(),
         }
     }
 }
@@ -381,6 +385,7 @@ impl SpriteRenderer {
     /// (SpriteRenderState.clear: the UI list, then the main one), TransparentStyle as the default style,
     /// GLState.startFrame (every state dirty).
     pub fn pre_populating(&mut self) {
+        self.menu_avatars.clear();
         let p = &mut self.populating;
         p.state_ui.clear();
         p.main.clear();
