@@ -628,9 +628,13 @@ test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, recor
 
 - Measure: `cargo test -q --release -p zomboid-engine --test ocp_scratch -- --ignored --nocapture` (untracked
   scratch, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
-- To do first: re-run `rustfmt --edition 2021 --check` on the files dbcb27a touched (only the lines written; most of
-  these files were already unformatted upstream), `cargo clippy` on them, `cargo test -q --release -p zomboid-engine
-  --no-fail-fast` and `sh tools/oracle.sh ingame`, and fix what they report.
+- dbcb27a checked 2026-12-09 (Windows 11): rustfmt on its new lines (one test line fixed; the 22 spliced
+  `exposed_table.rs` entries keep the generated table's one-line style, like its 187 older ones), clippy with no
+  warning on its lines, `cargo test -q --release -p zomboid-engine --no-fail-fast` (309 library tests pass;
+  `oracle_hashes` fails only the known msmain/msrender/tislogo hashes and the five cases whose `target/` scratch
+  folders are locked), `sh tools/oracle.sh ingame` 3331 lines identical. `continue_reads_a_save_the_game_wrote`
+  expected 5 worn clothes; the save has 6 (belt included): the original `IsoPlayer.load` lists the same 6 in the
+  `chunksave` oracle's PLY line, so the test was corrected to 6, and `menu_session` passes 4/4.
 - Next blockers, in order:
   1. `UIManager.setPlayerInventory` (ISPlayerDataObject.createInventoryInterface:60), then the rest of
      createInventoryInterface / createPlayerData.

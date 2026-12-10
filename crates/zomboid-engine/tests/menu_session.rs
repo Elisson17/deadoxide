@@ -577,7 +577,13 @@ fn continue_reads_a_save_the_game_wrote() {
     // the IngameState: entered on the loaded world, with players[0] taken as the player read
     assert_eq!(s.states.current, Some(MenuState::Ingame));
     // IsoChunkMap.processAllLoadGridSquare polled every chunk IsoWorld.init had copied out of loadGridSquare
-    assert!(s.world_load.grid.borrow().chunks.load_grid_square.is_empty());
+    assert!(s
+        .world_load
+        .grid
+        .borrow()
+        .chunks
+        .load_grid_square
+        .is_empty());
     assert!(!s
         .loading
         .not_ported
@@ -618,7 +624,8 @@ fn continue_reads_a_save_the_game_wrote() {
          triggerEvent('OnRefreshInventoryWindowContainers', 'page', 'begin') assert(got == 'pagebegin', got)",
     )
     .expect("containers from Lua");
-    // the inventory page's loop over the save's items (5 worn clothes, an ID card, a key ring): getItems is one list,
+    // the inventory page's loop over the save's items (6 worn clothes, belt included, as the original IsoPlayer.load
+    // gives them in the chunksave oracle's PLY line; an ID card; a key ring): getItems is one list,
     // worn clothes are equipped Clothing, the key ring is an unequipped InventoryContainer tagged KeyRing whose one
     // inner container holds at most 50 (an item's container)
     s.run_lua(
@@ -627,7 +634,7 @@ fn continue_reads_a_save_the_game_wrote() {
          for i = 0, it:size() - 1 do local x = it:get(i) \
            if x:getCategory() == 'Clothing' then assert(p:isEquipped(x)) worn = worn + 1 end \
            if x:hasTag(ItemTag.KEY_RING) then ring = x end end \
-         assert(worn == 5, worn) assert(ring and ring:getCategory() == 'Container' and not p:isEquipped(ring)) \
+         assert(worn == 6, worn) assert(ring and ring:getCategory() == 'Container' and not p:isEquipped(ring)) \
          assert(ring:isItemType(ItemType.CONTAINER) and not ring:isItemType(ItemType.FOOD)) \
          local c = ring:getInventory() assert(c == ring:getInventory() and c:getCapacity() <= 50) \
          assert(c:getMaxWeight() == c:getCapacity() and c:getEffectiveCapacity(nil) == c:getCapacity())",
@@ -644,7 +651,7 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(ring:getVisual() == nil and ring:getClothingItem() == nil)",
     )
     .expect("key ring button from Lua");
-    // the inventory pane's refreshContainer: wornItems lists the 5 worn clothes as the same objects getItems holds (it
+    // the inventory pane's refreshContainer: wornItems lists the 6 worn clothes as the same objects getItems holds (it
     // keys a table by them), hand items are equipped, the inventory contains its own items and not the bag's, the
     // bag's inner container belongs to the ring, getItemsFromCategory("Container") finds the ring, and drawDirty is
     // false: the page's own refreshContainer cleared it while OnCreatePlayer built the page
@@ -652,7 +659,7 @@ fn continue_reads_a_save_the_game_wrote() {
         "local p = getSpecificPlayer(0) local inv = p:getInventory() local it = inv:getItems() local mine = {} \
          for i = 0, it:size() - 1 do mine[it:get(i)] = true assert(not it:get(i):isHidden()) \
            assert(type(it:get(i):getName(p)) == 'string') end \
-         local w = p:getWornItems() assert(w == p:getWornItems() and w:size() == 5) \
+         local w = p:getWornItems() assert(w == p:getWornItems() and w:size() == 6) \
          for i = 0, w:size() - 1 do local x = w:get(i):getItem() \
            assert(mine[x] and x:getCategory() == 'Clothing' and p:isEquipped(x)) end \
          for _, h in ipairs({p:getPrimaryHandItem(), p:getSecondaryHandItem()}) do assert(mine[h] and p:isEquipped(h)) end \
