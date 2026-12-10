@@ -1,7 +1,7 @@
 {
   "generated": "2026-12-07",
   "game": "Project Zomboid 42.21.0 (Steam build 25485521)",
-  "overall": 37.5,
+  "overall": 37.9,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
@@ -343,15 +343,15 @@
       "id": "ui",
       "name": "Menus, interface, settings",
       "weight": 5,
-      "score": 0.14278542967401875,
+      "score": 0.227528001756973,
       "measured": true,
-      "how": "Measured 2026-12-10 on windows at 064605b by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
+      "how": "Measured 2026-12-10 on windows at 4d5323c by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
       "facts": [
-        "Items proven: 12/32; original code covered: 18204/127492 lines",
-        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu screen: the Lua UI built, drawn and clicked; save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs",
-        "Not proven (no oracle yet, or a failing case): main menu state: startup, update, render; main menu background video (Bink); options screen; key bindings (keys.ini, rebinding); new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; crafting and building windows; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel); XUI skin and builder on the Lua side"
+        "Items proven: 17/32; original code covered: 29008/127492 lines",
+        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel)",
+        "Not proven (no oracle yet, or a failing case): main menu background video (Bink); new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; crafting and building windows; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
       ],
-      "percent": 14.3
+      "percent": 22.8
     },
     {
       "id": "audio",
