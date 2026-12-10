@@ -22,11 +22,13 @@ pub mod exposed_server_settings;
 #[rustfmt::skip] // generated, one entry per line
 pub mod exposed_table;
 pub mod client_boot;
+pub mod character_spawn;
 pub mod ingame_host;
 pub mod loading_host;
 pub mod world_init_host;
 pub mod exposed_ui;
 pub mod exposed_savefile;
+pub mod exposed_spawn_select;
 pub mod exposed_world;
 pub mod exposed_world_map;
 pub mod exposer;

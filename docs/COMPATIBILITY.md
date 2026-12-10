@@ -2446,9 +2446,9 @@ Menu screens, second pass (2026-12-10, branch `feat/ui-area`). `sh tools/oracle.
   drivers; UTC), the load screen (`getTextureFromSaveDir`, `getMapInfo` without active mods), DELETE then NO, CONFIG,
   BACK. PLAY (loading the game) is left out.
 Blocked, left for later:
-- NEXT on a mode other than Challenges, and a challenge with several spawn regions: MapSpawnSelect needs the world map
-  (UIWorldMapV3, WorldMapRenderer ~3400 lines, ImagePyramid, the map data). So the rest of New Game (map, spawn, sandbox
-  options) waits on that port.
+- The spawn region list is covered by the new-game flow below. The optional map preview still needs UIWorldMapV3,
+  WorldMapRenderer, ImagePyramid and the map data. Sandbox options and challenges with several regions are outside
+  the menuscreens fixture.
 - The avatar screen (CharacterCreationMain, NEXT on the profession screen) has a desktop body preview. See the
   preview's measured scope and remaining outfit initialization below.
 - In-game panels and multiplayer screens are not part of this branch: they come in a later one.
@@ -2628,3 +2628,17 @@ Verified:
 
 The start screen subset uses installed vanilla outfit assets. Full worn-item stacking and exclusivity, body
 stubble overlays, hat-specific hair variations and decal controls have not been verified end to end.
+
+### Spawn region and new-game avatar (2026-12-10, Windows)
+
+The installed MapSpawnSelect lists regions from the installed maps and their spawnpoints Lua files.
+The installed CharacterCreationProfession.initWorld callback selects a square from that region,
+using the chosen profession with the original unemployed fallback. The desktop client streams around
+that square and builds the local player with the selected descriptor, traits and resolved appearance.
+New save directories are made under the menu cache. The existing saved-player path still reads
+players.db when opening a saved character.
+
+UNKNOWN: Java parity for the full route, initial-room relocation, save/reload of a newly created
+character, and custom maps. The region list currently runs without the rendered map preview.
+Clothing uses the installed visual layers. Inventory items and profession or trait XP bonuses
+are outside this handoff.

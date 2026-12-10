@@ -40,6 +40,11 @@ impl Default for AnimatedModel {
 }
 
 impl AnimatedModel {
+    pub(crate) fn appearance(&self) -> Option<&AvatarAppearance> {
+        self.appearance.as_ref()
+    }
+
+
     /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.setSurvivorDesc: copy the live descriptor and
     /// worn visuals. Lazy source values are resolved in HumanVisual.copyFrom's order. With no populated skin
     /// registry that copy throws at getSkinTexture, as in the original headless menu probe.
@@ -135,12 +140,12 @@ pub struct UI3DModelObject {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct AvatarAppearance {
-    female: bool,
-    skin: String,
-    hair: Option<MenuAvatarFeature>,
-    beard: Option<MenuAvatarFeature>,
-    clothing: Vec<MenuAvatarClothing>,
+pub(crate) struct AvatarAppearance {
+    pub(crate) female: bool,
+    pub(crate) skin: String,
+    pub(crate) hair: Option<MenuAvatarFeature>,
+    pub(crate) beard: Option<MenuAvatarFeature>,
+    pub(crate) clothing: Vec<MenuAvatarClothing>,
 }
 
 /// Installed mesh and texture selected by a HumanVisual hair or beard style.

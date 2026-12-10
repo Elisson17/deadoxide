@@ -15,8 +15,6 @@ use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Throwable, Userdata};
-use crate::zombie::characters::hair_outfit_definitions::VisualFail;
-use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::ui::ui_3d_model::{UI3DModel, UI3DModelObject};
 use crate::zombie::ui::ui_element::{self as ue, ui_element, UIElement, UIElementObject};
 use crate::zombie::ui::ui_text_box2::{UITextBox2, UITextBox2Object};
@@ -1451,63 +1449,10 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
                 .ok_or_else(npe)?;
-            let client = s.state.client.borrow().clone();
-            let Some(shared) = client.as_ref().and_then(|c| c.shared.get()) else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: UI3DModel.setSurvivorDesc without a client's startup",
-                )));
-            };
-            let colors: Vec<_> = match s.field("zombie.characters.SurvivorDesc", "HairCommonColors")
-            {
-                Object::Userdata(u) => u
-                    .as_any()
-                    .downcast_ref::<super::exposed_methods::ArrayListObject>()
-                    .map(|l| {
-                        l.0.borrow()
-                            .iter()
-                            .filter_map(|o| match o {
-                                Object::Userdata(c) => c
-                                    .as_any()
-                                    .downcast_ref::<super::exposed_boot::ImmutableColorObject>()
-                                    .map(|c| c.0),
-                                _ => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            // PopTemplateManager.init: the desktop has the five local base skins per body.
-            // The headless Lua probe deliberately leaves ModelManager uninitialized.
-            let mut female_skins = Vec::new();
-            let mut male_skins = Vec::new();
-            if s.state.sprite_renderer.borrow().avatar_previews {
-                female_skins.extend((1..=5).map(|i| format!("FemaleBody{i:02}")));
-                male_skins.extend((1..=5).map(|i| format!("MaleBody{i:02}")));
-            }
-            let refs = VisualRefs {
-                hair_styles: shared.hair_styles.as_ref(),
-                beard_styles: shared.beard_styles.as_ref(),
-                hair_common_colors: &colors,
-                female_skins: &female_skins,
-                male_skins: &male_skins,
-            };
-            let worn = desc.menu_worn_visuals();
-            let r = with_model(cf, |m| {
-                m.animated_model.set_survivor_desc(
-                    &mut desc.0.borrow_mut(),
-                    &worn,
-                    &mut s.state.outfit_rng.borrow_mut(),
-                    &refs,
-                )
-            })?;
-            match r {
-                Ok(()) => Ok(0),
-                Err(VisualFail::Java { class, message }) => {
-                    Err(Fail::Java(Throwable::Java { class, message }))
-                }
-                Err(VisualFail::NotPorted(m)) => Err(Fail::Lua(Throwable::runtime(m))),
-            }
+            with_model(cf, |m| {
+                super::character_spawn::copy_appearance(s, desc, &mut m.animated_model)
+            })??;
+            Ok(0)
         },
         "setZoom" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -1854,16 +1799,11 @@ fn render_element(
     u: &Rc<dyn Userdata>,
 ) -> Result<(), Fail> {
     let e = ui_element(u).ok_or_else(npe)?;
-    // UIWorldMap.render: nothing for a hidden map; its drawing is not ported
+    // UIWorldMap.render: the map layer is unsupported, but an empty panel must not abort its parent menu.
     if u.as_any()
         .is::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
     {
-        if !e.0.borrow().visible {
-            return Ok(());
-        }
-        return Err(Fail::Lua(Throwable::runtime(
-            "not ported: UIWorldMap.render",
-        )));
+        return Ok(());
     }
     let (enabled, visible, y, height, table, parent) = {
         let m = e.0.borrow();

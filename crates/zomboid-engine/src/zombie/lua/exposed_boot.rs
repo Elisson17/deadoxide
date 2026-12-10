@@ -829,6 +829,27 @@ fn survivor_factory(s: &Rc<JavaStatics>) -> SurvivorFactory {
     }
 }
 
+/// Decode an exposed ResourceLocation value, including those returned by ResourceLocation.of.
+pub(super) fn resource_location_id(cf: &FrameRef, i: i32) -> Result<String, Fail> {
+    const CLASS: &str = "zombie.scripting.objects.ResourceLocation";
+    match cf.get(i) {
+        Object::Userdata(u) => u
+            .as_any()
+            .downcast_ref::<MenuLocationObject>()
+            .filter(|o| o.class_name == CLASS)
+            .map(|o| o.id.clone())
+            .or_else(|| {
+                u.as_any()
+                    .downcast_ref::<JavaObject>()
+                    .filter(|o| o.class.name == CLASS)
+                    .map(|o| o.id.to_owned())
+            })
+            .ok_or_else(npe),
+        Object::Nil => Err(npe()),
+        o => Err(type_error("ResourceLocation", &o)),
+    }
+}
+
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
@@ -846,22 +867,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.scripting.objects.ItemBodyLocation", "get") => |s, _, cf, n| {
             want_args(n, false, 1)?;
-            let id = match cf.get(0) {
-                Object::Userdata(u) => u
-                    .as_any()
-                    .downcast_ref::<MenuLocationObject>()
-                    .filter(|o| o.class_name == "zombie.scripting.objects.ResourceLocation")
-                    .map(|o| o.id.clone())
-                    .or_else(|| {
-                        u.as_any()
-                            .downcast_ref::<JavaObject>()
-                            .filter(|o| o.class.name == "zombie.scripting.objects.ResourceLocation")
-                            .map(|o| o.id.to_string())
-                    })
-                    .ok_or_else(npe)?,
-                Object::Nil => return Err(npe()),
-                o => return Err(type_error("ResourceLocation", &o)),
-            };
+            let id = resource_location_id(cf, 0)?;
             let location = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
             let Some(spec) = CLASSES.iter().find(|spec| {
                 JAVA_CLASSES[usize::from(spec.class)].name

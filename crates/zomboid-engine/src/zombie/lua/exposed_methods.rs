@@ -43,6 +43,7 @@ pub struct State {
     pub menu_outfit_rng: RefCell<crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng>,
     /// Which game is being played (Core.gameMode and the like).
     pub game: RefCell<super::exposed_savefile::CoreGame>,
+    pub(super) character_spawn: RefCell<super::character_spawn::CharacterSpawn>,
     /// zombie.modding.ActiveMods' statics, and the Lua value of each list.
     pub active_mods: RefCell<crate::zombie::modding::active_mods::ActiveModsState>,
     pub active_mods_objects: RefCell<HashMap<usize, Rc<super::exposed_savefile::ActiveModsObject>>>,
@@ -630,10 +631,16 @@ pub(super) use with_this;
 
 /// The written ones of LuaManager.GlobalObject's `@LuaMethod(global = true)` functions.
 pub fn global(name: &str) -> Option<Imp> {
+    if let Some(method) = super::character_spawn::global(name) {
+        return Some(method);
+    }
     if let Some(f) = super::exposed_search_mode::global(name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::global(name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_spawn_select::global(name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_server_settings::global(name) {
@@ -907,6 +914,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1036,6 +1046,9 @@ fn location_arg(cf: &FrameRef, i: i32) -> Object {
 }
 
 fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(method) = super::character_spawn::instance_method(class, name) {
+        return Some(method);
+    }
     if let Some(f) = super::exposed_inventory_item::instance_method(class, name) {
         return Some(f);
     }
@@ -1055,6 +1068,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_spawn_select::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_calendar::instance_method(class, name) {

@@ -28,6 +28,10 @@ pub struct CoreGame {
     pub game_mode: String,
     pub game_save_world: String,
     pub game_map: String,
+    /// Core.getSelectedMap, set by the stock MapSpawnSelect menu after a region click.
+    pub selected_map: Option<String>,
+    /// IsoWorld spawn region name, set by the stock MapSpawnSelect menu.
+    pub spawn_region: Option<String>,
     pub add_zombie_on_cell_load: bool,
     pub challenge: bool,
     pub last_stand: bool,
@@ -43,6 +47,8 @@ impl Default for CoreGame {
             game_save_world: String::new(),
             preset: Some("Apocalypse".into()),
             game_map: "DEFAULT".into(),
+            selected_map: None,
+            spawn_region: None,
             add_zombie_on_cell_load: true,
             challenge: false,
             last_stand: false,
@@ -326,7 +332,12 @@ pub fn global(name: &str) -> Option<Imp> {
             put("zoomY", Object::Number(f64::from(map.get_zoom_y())));
             put("zoomS", Object::Number(f64::from(map.get_zoom_s())));
             put("demoVideo", opt(map.get_demo_video()));
-            put("only_for_game_mode", opt(map.get_only_for_game_mode()));
+            put(
+                "only_for_game_mode",
+                map.get_only_for_game_mode().map_or(Object::Nil, |id| {
+                    super::exposed_spawn_select::game_mode_object(s, id)
+                }),
+            );
             ret(cf, Object::Table(t))
         },
         // zombie.Lua.LuaManager.GlobalObject.doChallenge(challenge): Core.setGameMode(challenge.gameMode) (and
