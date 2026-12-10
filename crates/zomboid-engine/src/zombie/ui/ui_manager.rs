@@ -31,6 +31,13 @@ pub struct UIManager {
     /// (exposed_ui's bringToTop, `lua::ui_input`) reads the ArrayList the exposer published as `UIManager.toTop`
     /// instead; the two are not unified yet.
     pub to_top: Vec<Rc<dyn Userdata>>,
+    /// `playerInventoryUI`, `playerLootUI` (setPlayerInventory; read by isMouseOverInventory, NOT PORTED on this
+    /// path). The desktop's live Lua UI keeps its own pair in `lua::ui_runtime`.
+    pub player_inventory_ui: Option<Rc<dyn Userdata>>,
+    pub player_loot_ui: Option<Rc<dyn Userdata>>,
+    /// `playerInventoryTooltip`, `playerLootTooltip` (setPlayerInventoryTooltip)
+    pub player_inventory_tooltip: Option<Rc<dyn Userdata>>,
+    pub player_loot_tooltip: Option<Rc<dyn Userdata>>,
 }
 
 impl Default for UIManager {
@@ -48,6 +55,10 @@ impl Default for UIManager {
             ui_render_interval_ms: 0,
             transition_clock: Default::default(),
             to_top: Vec::new(),
+            player_inventory_ui: None,
+            player_loot_ui: None,
+            player_inventory_tooltip: None,
+            player_loot_tooltip: None,
         }
     }
 }

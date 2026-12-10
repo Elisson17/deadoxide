@@ -704,7 +704,7 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(sq:getWorldObjects():size() == 0 and sq:getStaticMovingObjects():size() == 0)",
     )
     .expect("squares from Lua");
-    // both inventory pages were built by OnCreatePlayer (before UIManager.setPlayerInventory, not ported): the
+    // both inventory pages were built by OnCreatePlayer (before UIManager.setPlayerInventory): the
     // character's lists the inventory and the key ring, the loot page only the floor (the save's 3x3 squares around
     // the player hold no container, no item on the floor and no corpse)
     s.run_lua(
@@ -716,5 +716,29 @@ fn continue_reads_a_save_the_game_wrote() {
          assert(loot.inventoryPane.inventory == f and f:getParent() == nil and f:getOutermostContainer() == f)",
     )
     .expect("inventory pages from Lua");
+    // ISPlayerDataObject.createInventoryInterface handed player 0's two pages to UIManager.setPlayerInventory
+    // (setUIName "inventory0" and "loot0"); another player's index leaves them, nil clears them (ISPlayerData:24)
+    let page_names = |s: &MenuSession| {
+        let m = zomboid_engine::zombie::lua::exposed_ui::ui_manager(&s.lm.statics);
+        let m = m.borrow();
+        let name = |u: &Option<
+            std::rc::Rc<dyn zomboid_engine::se::krka::kahlua::vm::object::Userdata>,
+        >| {
+            u.as_ref().map(|u| {
+                zomboid_engine::zombie::ui::ui_element::ui_element(u)
+                    .map(|e| e.0.borrow().uiname.clone())
+                    .unwrap_or_default()
+            })
+        };
+        (name(&m.player_inventory_ui), name(&m.player_loot_ui))
+    };
+    let pages = (Some("inventory0".to_string()), Some("loot0".to_string()));
+    assert_eq!(page_names(&s), pages);
+    s.run_lua("UIManager.setPlayerInventory(1, nil, nil)")
+        .expect("setPlayerInventory(1)");
+    assert_eq!(page_names(&s), pages);
+    s.run_lua("UIManager.setPlayerInventory(0, nil, nil)")
+        .expect("setPlayerInventory(0)");
+    assert_eq!(page_names(&s), (None, None));
     let _ = std::fs::remove_dir_all(&cache);
 }

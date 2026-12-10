@@ -626,8 +626,8 @@ was already proven by the `ingame` oracle (every call redirected).
 Goal: 100% of the menus, HUD and UI. Method: run the headless measurement, port the blocker the real Lua hits,
 test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, record it here, commit.
 
-- Measure: `cargo test -q --release -p zomboid-engine --test ocp_scratch -- --ignored --nocapture` (untracked
-  scratch, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
+- Measure: `cargo test -q --release -p zomboid-scene --test ocp_scratch -- --ignored --nocapture` (untracked
+  scratch `crates/zomboid-scene/tests/ocp_scratch.rs`, never committed); the 3rd `OnCreatePlayer` line printed is the inventory pages' blocker.
 - dbcb27a checked 2026-12-09 (Windows 11): rustfmt on its new lines (one test line fixed; the 22 spliced
   `exposed_table.rs` entries keep the generated table's one-line style, like its 187 older ones), clippy with no
   warning on its lines, `cargo test -q --release -p zomboid-engine --no-fail-fast` (309 library tests pass;
@@ -635,9 +635,15 @@ test it on the real save in `crates/zomboid-engine/tests/menu_session.rs`, recor
   folders are locked), `sh tools/oracle.sh ingame` 3331 lines identical. `continue_reads_a_save_the_game_wrote`
   expected 5 worn clothes; the save has 6 (belt included): the original `IsoPlayer.load` lists the same 6 in the
   `chunksave` oracle's PLY line, so the test was corrected to 6, and `menu_session` passes 4/4.
+- PORTED 2026-12-09: `UIManager.setPlayerInventory` and `setPlayerInventoryTooltip` on the menu path
+  (`exposed_ui`; player 0 only, as in Java; `UIManager.player_inventory_ui`/`player_loot_ui` and the tooltip pair;
+  the desktop's live Lua UI keeps answering from `ui_runtime`). `isMouseOverInventory` and `UIManager.init`'s reset
+  of the pair are NOT PORTED on this path. Tested in menu_session: after OnCreatePlayer the pair is the pages named
+  "inventory0" and "loot0", index 1 leaves it, `(0, nil, nil)` clears it. Measured headless (`ocp_scratch`,
+  `zomboid-scene`): OnCreatePlayer now stops at `IsoPlayer.isFemale` (createChildren:127, reached after
+  createInventoryInterface:60), the session draws 59 sprites.
 - Next blockers, in order:
-  1. `UIManager.setPlayerInventory` (ISPlayerDataObject.createInventoryInterface:60), then the rest of
-     createInventoryInterface / createPlayerData.
+  1. `IsoPlayer.isFemale` (createChildren:127), then the rest of createInventoryInterface / createPlayerData.
   2. OnCreatePlayer's `getLightLevel` handlers.
   3. OnGameStart: the unexposed `INSTANCE` / `getAll` / `getInstance` / `instance` reads.
   4. OnTick: `screenToIsoX`.
