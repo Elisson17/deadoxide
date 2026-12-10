@@ -32,6 +32,8 @@ pub struct CoreGame {
     pub challenge: bool,
     pub last_stand: bool,
     pub challenge_id: Option<String>,
+    /// Core.preset (`"Apocalypse"`)
+    pub preset: Option<String>,
 }
 
 impl Default for CoreGame {
@@ -39,6 +41,7 @@ impl Default for CoreGame {
         CoreGame {
             game_mode: "Sandbox".into(),
             game_save_world: String::new(),
+            preset: Some("Apocalypse".into()),
             game_map: "DEFAULT".into(),
             add_zombie_on_cell_load: true,
             challenge: false,
@@ -402,6 +405,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let v = s.state.game.borrow().game_save_world.clone();
             ret_str(cf, Some(&v))
+        },
+        // zombie.iso.IsoWorld.setPreset / getPreset: Core.preset
+        ("zombie.iso.IsoWorld", "setPreset") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = match cf.get(1) {
+                Object::Nil => None,
+                _ => Some(string_arg_nn(cf, 1)?),
+            };
+            s.state.game.borrow_mut().preset = v;
+            Ok(0)
+        },
+        ("zombie.iso.IsoWorld", "getPreset") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = s.state.game.borrow().preset.clone();
+            ret_str(cf, v.as_deref())
         },
         ("zombie.iso.IsoWorld", "setMap") => |s, _, cf, n| {
             want_args(n, true, 1)?;

@@ -1072,9 +1072,87 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // zombie.SandboxOptions.copyValuesFrom(other): a null `other` is a NullPointerException; else every option
+        // takes `other`'s getValueAsObject through setValueFromObject, in order
+        ("zombie.SandboxOptions", "copyValuesFrom") => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let other: Vec<Object> = match cf.get(1) {
+                Object::Userdata(u) => match u.as_any().downcast_ref::<SandboxOptionsObject>() {
+                    Some(o) => {
+                        let o = o.0.borrow();
+                        (0..o.get_num_options())
+                            .map(|i| o.value_as_object(i))
+                            .collect()
+                    }
+                    None => {
+                        return Err(type_error(
+                            "zombie.SandboxOptions",
+                            &Object::Userdata(u.clone()),
+                        ))
+                    }
+                },
+                Object::Nil => return Err(npe()),
+                o => return Err(type_error("zombie.SandboxOptions", &o)),
+            };
+            with_this!(cf, SandboxOptionsObject, o, {
+                let mut o = o.0.borrow_mut();
+                for (i, v) in other.iter().enumerate() {
+                    o.set_value_from_object(i, v);
+                }
+            });
+            Ok(0)
+        },
+        // zombie.SandboxOptions.randomWaterShut(modifier): Rand.Next(0, 30 / 60 / 180 / 360 / 1800) for 2..6,
+        // Rand.Next(60, 180) for 7, Rand.Next(180, 360) for 8, Integer.MAX_VALUE for 9, -1 otherwise
+        ("zombie.SandboxOptions", "randomWaterShut") => |s, _, cf, n| random_shut(s, cf, n, 0, -1),
+        // zombie.SandboxOptions.randomElectricityShut(modifier): the same with 14 as the low bound of 2..6
+        ("zombie.SandboxOptions", "randomElectricityShut") => {
+            |s, _, cf, n| random_shut(s, cf, n, 14, -1)
+        }
+        // zombie.SandboxOptions.set(name, o): a null name or value is an IllegalArgumentException, an unknown name too
+        // ("unknown SandboxOption \"name\""); else the option's setValueFromObject
+        ("zombie.SandboxOptions", "set") => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let name = match cf.get(1) {
+                Object::String(s) => crate::se::krka::kahlua::vm::object::rstr(&s),
+                Object::Nil => {
+                    return Err(Fail::Java(Throwable::Java {
+                        class: "java.lang.IllegalArgumentException",
+                        message: None,
+                    }))
+                }
+                o => return Err(type_error("String", &o)),
+            };
+            let v = cf.get(2);
+            if v.is_nil() {
+                return Err(Fail::Java(Throwable::Java {
+                    class: "java.lang.IllegalArgumentException",
+                    message: None,
+                }));
+            }
+            with_this!(cf, SandboxOptionsObject, o, {
+                let mut o = o.0.borrow_mut();
+                match o.get_option_by_name(&name) {
+                    Some(i) => {
+                        o.set_value_from_object(i, &v);
+                        Ok(())
+                    }
+                    None => Err(Fail::Java(Throwable::Java {
+                        class: "java.lang.IllegalArgumentException",
+                        message: Some(format!("unknown SandboxOption \"{name}\"").into()),
+                    })),
+                }
+            })?;
+            Ok(0)
+        },
         ("zombie.SandboxOptions", "resetToDefault") => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            with_this!(cf, SandboxOptionsObject, o, o.0.borrow_mut().reset_to_default());
+            with_this!(
+                cf,
+                SandboxOptionsObject,
+                o,
+                o.0.borrow_mut().reset_to_default()
+            );
             Ok(0)
         },
         // zombie.SandboxOptions.toLua: every option writes its value to SandboxVars
@@ -1619,4 +1697,35 @@ fn java_equals(a: &Object, b: &Object) -> bool {
 /// `clazz.isInstance` for argument checks the methods above do not make themselves.
 pub fn instance_of(o: &Object, class: &str) -> bool {
     is_instance(o, class_named(class))
+}
+
+/// zombie.SandboxOptions.randomWaterShut / randomElectricityShut: `low` is the lower bound of modifiers 2..6.
+fn random_shut(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, low: i32, default: i32) -> Ret {
+    want_args(n, true, 1)?;
+    with_this!(cf, SandboxOptionsObject, _o, ());
+    let m = int_arg(cf, 1)?;
+    let range = match m {
+        2 => Some((low, 30)),
+        3 => Some((low, 60)),
+        4 => Some((low, 180)),
+        5 => Some((low, 360)),
+        6 => Some((low, 1800)),
+        7 => Some((60, 180)),
+        8 => Some((180, 360)),
+        _ => None,
+    };
+    let v = match (m, range) {
+        (_, Some((a, b))) => {
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.SandboxOptions.randomWaterShut without the client's RandStandard",
+                ))
+            })?;
+            let v = client.rand_standard.borrow_mut().next_range(a, b);
+            v
+        }
+        (9, None) => i32::MAX,
+        _ => default,
+    };
+    ret_int(cf, v)
 }
