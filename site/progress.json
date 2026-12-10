@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2847,
+    "classesTouched": 2848,
     "classes": 3432,
-    "methodsCited": 4527,
+    "methodsCited": 4609,
     "methods": 46318,
-    "methodPercent": 9.77,
+    "methodPercent": 9.95,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -51,6 +51,8 @@
       "clothingitems.windows",
       "collide.linux",
       "collide.windows",
+      "cutaway.windows",
+      "cutawaymask.windows",
       "doortoggle.linux",
       "doortoggle.windows",
       "entitysprites.linux",

@@ -130,7 +130,12 @@ const probes = walk(path.join(repo, "tests", "original_probe"), ".java").map((f)
   name: path.basename(f, ".java"),
   text: fs.readFileSync(f, "utf8"),
 }));
-const oracleSh = fs.existsSync(path.join(repo, "tools", "oracle.sh")) ? fs.readFileSync(path.join(repo, "tools", "oracle.sh"), "utf8") : "";
+// the cases live one per file in tools/oracle.d/ (the shared runners stay in tools/oracle.sh)
+const oracleDir = path.join(repo, "tools", "oracle.d");
+const oracleSh = [path.join(repo, "tools", "oracle.sh"), ...(fs.existsSync(oracleDir) ? fs.readdirSync(oracleDir).sort().map((f) => path.join(oracleDir, f)) : [])]
+  .filter((f) => fs.existsSync(f))
+  .map((f) => fs.readFileSync(f, "utf8"))
+  .join("\n");
 const casesOfProbe = (probe) => {
   const found = new Set();
   for (const l of oracleSh.split("\n")) {

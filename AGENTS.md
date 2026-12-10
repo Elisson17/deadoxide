@@ -29,7 +29,7 @@ Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILI
 
 | Crate | Owns |
 |---|---|
-| `zomboid-engine` | The direct port. `src/zombie/**` mirrors the Java packages (`zombie.iso.IsoWorld` → `zombie/iso/iso_world.rs`); `src/java.rs` holds JDK semantics (String.trim, parseInt, java.util.Random); `src/bin/pz-dump.rs` prints state for oracle diffs. New gameplay code goes here; the older crates below get rewired onto it. |
+| `zomboid-engine` | The direct port. `src/zombie/**` mirrors the Java packages (`zombie.iso.IsoWorld` → `zombie/iso/iso_world.rs`); `src/java.rs` holds JDK semantics (String.trim, parseInt, java.util.Random); `src/bin/pz-dump.rs` (main) routes to one module per oracle case in `src/bin/pz-dump/cases/` (shared helpers: `pz-dump/common.rs`) and prints state for oracle diffs. New gameplay code goes here; the older crates below get rewired onto it. |
 | `zomboid-content` | Real-file readers: `lot` (LOTH/LOTP), `pack` (PZPK), `atlas` (sprite atlas), `script` (script blocks), `tiledefs`, `zones` (objects.lua). Window-free. |
 | `zomboid-scene` | Window-free `scene.rs` (engine chunks → instances, collision, overlays) and `sim.rs` (deterministic world, collision, RNG); shared by desktop and browser. |
 | `zomboid-web` | wasm-bindgen entry points for `site/play/` (files mounted from the player's folder into `zomboid_engine::vfs`; WebGL2 drawing in `site/play/render.js`). Build + Node check: `sh tools/build_web.sh`. |
@@ -42,7 +42,7 @@ Status and every measured/UNKNOWN fact: [docs/COMPATIBILITY.md](docs/COMPATIBILI
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 sh tools/decompile.sh        # once per jar: Vineflower -> ./decompiled (checks the jar hash against reference.lock.json)
-sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux)
+sh tools/oracle.sh [case]    # Java original vs Rust port, byte-for-byte; refreshes tests/golden/engine/<case>.<os>.sha256 (windows/linux); one file per case in tools/oracle.d/
 node tools/class_ledger.mjs  # docs/CLASS_LEDGER.md: which Java classes/methods the Rust code cites
 cargo test -q --release
 sh tests/lua_require_parity.sh

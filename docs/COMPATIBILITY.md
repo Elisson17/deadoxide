@@ -2528,6 +2528,15 @@ with 66x226, the dead branches of `DoCutawayShaderSprite`, and its unguarded `In
 
 Also fixed on the way: `IsoGridSquare::get_garage_door` ignored an `IsoThumpable` garage door (`IsoDoor.getGarageDoorIndex` takes either class); the E section of the case found it.
 
+## Process note: parallel slices (2026-12-10)
+
+Oracle cases now live one per file (`tools/oracle.d/<NNNN>-<case>.sh`, `crates/zomboid-engine/src/bin/pz-dump/cases/<case>.rs`),
+so branches that add cases no longer edit the same lines; save-based probes extend `tests/original_probe/SaveProbeBase.java`.
+After the split the full `oracle.sh` gave the same OK set and the same golden hashes as before (feat/infra-split report).
+`exposed_table.rs` does NOT regenerate byte-identically from `tools/gen_lua_expose.py` (it was spliced from macOS, Linux and
+Windows measurements, and the macOS one no longer exists): extend it through `tools/lua_expose_classes.d/`. The supervised
+flow (Haiku maps, Sonnet ports, the oracle gates the review, slices by Java package) is described in `CLAUDE.md`, "Parallel work".
+
 ## World rendering: the wall cutaway drawn by the client, slice 3 (2026-12-10, Windows 11)
 
 What the Rust client now draws: the walls that the original cuts down to a stub so the player shows. Per frame for player 0
@@ -2548,10 +2557,16 @@ rebuilt (resident-page mode rebuilds just those chunks' tiles from the already r
 - Measured: the squares flagged for player 0 at 8032.5 11551.5 z0 (frame `nw_behind`) equal, square for square and flag for flag, the
   engine's oracle-proven `pz-dump cutaway` output (`cargo test -p zomboid-scene --test cutaway_view`, the expected list is copied from
   that output). Everything about the drawing itself is measured only against Rust shots and one original-game reference
-  (`screenshots/cutaway_game_load.png`, night, lighting not ported): see the shots in `screenshots/cutaway/` and the imgdiff in the
+  (`screenshots/cutaway/game_ref_original.png`, night, lighting not ported): see the shots in `screenshots/cutaway/` and the imgdiff in the
   report of the slice; the pixel-level comparison of the cut itself with the original is UNKNOWN beyond that one frame.
+  Visual check of that frame (supervisor, by eye, not imgdiff): in both, the walls of the player's room that face the camera are
+  cut and the player shows; doors and windows of the cut walls stay drawn. Differences: the original also cuts the long east wall
+  (the port's all-false/one-room visibility does not), and the original's interior differs from the port's at the same position
+  (original: yellow wallpaper, blue-tiled kitchen, wood floor, grey sofas; port: pink walls, red-tile floor, steel fridge), with
+  the same chunk files (`map/1004/1445.bin` byte-identical in both saves of the profile). That is a client drawing issue outside
+  the cutaway (tile variants or object source), UNKNOWN cause, still to be diagnosed.
 - PLACEHOLDER: `isCouldSee/isCanSee` (native lighting thread, not ported). With the player inside a room the squares of that room
-  and the room-less squares within 6 tiles on his level count as seen, no line of sight; outdoors nothing is seen (the oracle's
+  and the room-less squares within 6 tiles on the player's level count as seen, no line of sight; outdoors nothing is seen (the oracle's
   answer). Consequences: doors and windows never get a mask rectangle of their own (bHasDoor/bHasWindow false), rooms behind an open
   door do not cut, fences are cut only within 6 tiles indoors. The outline pass (`renderWindowFrameOutline`, window-frame alpha)
   is not drawn. Vertex lighting colours of cut walls (`getVertLight`, `WallShaper.col`) are not ported. The forward vector is the
