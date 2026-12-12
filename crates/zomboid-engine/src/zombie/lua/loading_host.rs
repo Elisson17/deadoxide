@@ -392,8 +392,10 @@ impl GameLoadingHost for MenuSession {
     fn exec_runtime_animation_scripts(&mut self) {
         self.not_ported("core.skinnedmodel.ModelManager.execRuntimeAnimationScripts");
     }
+    /// WorldStreamer.instance.isBusy: the client's prefetched World Streamer worker (`world_streamer_busy`) has not
+    /// made its first snapshot yet.
     fn world_streamer_busy(&self) -> bool {
-        false
+        self.world_streamer_busy
     }
 
     // input, sound, time, process

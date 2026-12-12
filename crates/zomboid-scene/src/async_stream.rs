@@ -487,6 +487,25 @@ impl AsyncWorldStreamer {
         }
     }
 
+    /// Whether the worker has a completion to hand out (nothing is taken: `poll` returns it later).
+    pub fn has_completion(&mut self) -> bool {
+        while self.pending.len() < COMPLETION_BACKLOG {
+            match self.receiver.try_recv() {
+                Ok(value) => self.pending.push_back(value),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    if self.pending.is_empty() {
+                        self.pending.push_back(Completion::Failed(
+                            "World Streamer disconnected".to_owned(),
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+        !self.pending.is_empty()
+    }
+
     /// IsoChunkMap.updateInternal: `count = 1 + ready * 3 / chunkGridWidth`.
     /// `WorldStreamer.threadLoop` prepares one job at a time independently;
     /// the main thread consumes a queue-sized budget of completed jobs per frame.

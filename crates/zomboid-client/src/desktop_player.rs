@@ -231,8 +231,11 @@ impl DesktopPlayer {
             &[ItemVisual],
         )>,
     ) -> Result<Self, String> {
+        crate::start_phase("DesktopPlayer: begin");
         let fs = ZomboidFileSystem::init(root)?;
+        crate::start_phase("DesktopPlayer: ZomboidFileSystem::init");
         let assets = PlayerLocomotionAssets::load(&fs)?;
+        crate::start_phase("DesktopPlayer: PlayerLocomotionAssets::load");
         let female = character.is_some_and(|c| c.descriptor.female);
         let (body_mesh, body_skin) = if female {
             let path = root.join("media/models_X/Skinned/FemaleBody.x");
@@ -436,7 +439,9 @@ impl DesktopPlayer {
             .current_square(spawn.x, spawn.y, spawn.z as f32)
             .ok_or("player spawn has no resident square")?;
         player.set_resolved_position(spawn.x, spawn.y, spawn.z as f32, Some(square));
+        crate::start_phase("DesktopPlayer: LocalPlayer + script setup");
         let mut controller = PlayerController::new(player, &assets)?;
+        crate::start_phase("DesktopPlayer: PlayerController::new");
         let collision = PlayerCollision::new(scene, &controller.player)?;
         // GameTime.getMultiplier is 1.6 at normal speed and 30 Hz; use the ported
         // calculation rather than multiplying the root displacement by frame time.

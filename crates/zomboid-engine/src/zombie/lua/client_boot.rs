@@ -88,6 +88,10 @@ pub struct MenuSession {
     pub loading: super::loading_host::Loading,
     /// What IsoWorld.init built (world_init_host)
     pub world_load: super::world_init_host::WorldLoad,
+    /// WorldStreamer.instance.isBusy as the client reports it: its World Streamer worker was started when the
+    /// loading screen got its player and has not made the world's first snapshot yet. GameLoadingState.update
+    /// stays in the loading screen (after the click) while it is set.
+    pub world_streamer_busy: bool,
     /// The loading screen was clicked through after a load that read a player: where the window client's world scene
     /// starts (the IngameState is made then, see ingame_host)
     pub world_start: Option<super::world_init_host::WorldStart>,
@@ -149,6 +153,7 @@ impl MenuSession {
             main_screen_state: Default::default(),
             loading: Default::default(),
             world_load: Default::default(),
+            world_streamer_busy: false,
             world_start: None,
             ingame: None,
             ingame_frame: Default::default(),
@@ -226,6 +231,25 @@ impl MenuSession {
     /// `forceChangeState(LoadingQueueState.new())`: from the menu's Lua, or forced by the host (`--loading`).
     pub fn start_loading(&mut self) {
         self.states.force_next_state(Some(MenuState::LoadingQueue));
+    }
+
+    /// Where the loaded save's world opens, once the loading screen has made the player (GameLoadingState.playerCreated
+    /// after IsoWorld.init) and before the click that ends it: what `world_start` will hold, so the client can start
+    /// its World Streamer worker on it while the loading screen is still up. None for a new game (its character is
+    /// only chosen) and once the click made `world_start`.
+    pub fn world_prefetch_start(&self) -> Option<super::world_init_host::WorldStart> {
+        use super::super::game_states::game_loading_state::GameLoadingHost;
+        if self.world_start.is_some() || !self.loading.game.player_created {
+            return None;
+        }
+        let p = self.world_load.player.as_ref()?;
+        Some(super::world_init_host::WorldStart {
+            save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            character: None,
+        })
     }
 
     /// The logo state ended (GameStateMachine.current is no longer the TISLogoState)

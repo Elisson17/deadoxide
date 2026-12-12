@@ -70,6 +70,8 @@ struct App {
     last_ui: Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
     avatar_previews: MenuAvatarSystem,
     avatar_preview_error_reported: bool,
+    /// `--auto-click`: press the left button as soon as the loading screen shows "click to start"
+    auto_click: bool,
 }
 
 impl App {
@@ -114,6 +116,12 @@ impl App {
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
             self.last_tick_ms = now;
+        }
+        if self.auto_click && self.session.loading.game.showed_click_to_skip {
+            if !self.buttons[0] {
+                eprintln!("[start-phase] auto-click on \"click to start\" at {now} ms");
+            }
+            self.buttons[0] = true;
         }
         self.session
             .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
@@ -445,6 +453,10 @@ struct Flow<'a, 'b> {
     tick_time: std::time::Duration,
     /// The session's UI frames for the world scene
     ui: SessionUiSlot,
+    /// The game folder, for the World Streamer worker started while the loading screen is up
+    root: std::path::PathBuf,
+    /// `prefetch_world` ran for this load
+    prefetched: bool,
 }
 
 impl ApplicationHandler for Flow<'_, '_> {
@@ -496,6 +508,16 @@ impl ApplicationHandler for Flow<'_, '_> {
             return;
         }
         self.menu.window_event(el, id, ev);
+        if !self.prefetched {
+            if let Some(start) = self.menu.session.world_prefetch_start() {
+                self.prefetched = true;
+                let loaded = self.menu.session.world_for_scene();
+                crate::prefetch_world(&self.root, &start, loaded);
+            }
+        }
+        if self.prefetched {
+            self.menu.session.world_streamer_busy = crate::prefetch_busy();
+        }
         let Some(start) = self.menu.session.world_start.clone() else {
             return;
         };
@@ -506,6 +528,7 @@ impl ApplicationHandler for Flow<'_, '_> {
         };
         let window = live.window.clone();
         drop(live);
+        crate::start_phase("click handled by the menu session (world_start set)");
         println!(
             "world start: {} at {} {} {}",
             start.save_dir.display(),
@@ -514,6 +537,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             start.z
         );
         let loaded = self.menu.session.world_for_scene();
+        crate::start_phase("world_for_scene (clone of the menu's scripts and meta grid)");
         match (self.build)(&start, window.clone(), loaded, self.ui.clone()) {
             Ok(mut w) => {
                 w.resumed(el);
@@ -558,7 +582,21 @@ pub fn run(
     }
     let mut session = session;
     session.enable_avatar_previews();
-    if loading {
+    // Dev flags for a hands-free run of the whole start (`--menu-save <Sandbox save folder name>` goes straight to the
+    // loading screen of that save in the cache dir, as Continue does; `--auto-click` clicks "click to start" the
+    // frame it shows): the timing of the loading screen, the click and the world scene's first frame.
+    let args: Vec<String> = std::env::args().collect();
+    let menu_save = args
+        .iter()
+        .position(|a| a == "--menu-save")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
+    if let Some(name) = &menu_save {
+        let mut game = session.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = name.clone();
+    }
+    if loading || menu_save.is_some() {
         session.start_loading();
     }
     session.main_screen_state.video_hold = video_frame;
@@ -575,6 +613,7 @@ pub fn run(
         last_ui: Vec::new(),
         avatar_previews: MenuAvatarSystem::new(root),
         avatar_preview_error_reported: false,
+        auto_click: args.iter().any(|a| a == "--auto-click"),
     };
     if let Some(out) = shot {
         // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while
@@ -629,6 +668,8 @@ pub fn run(
         ticks: 0,
         tick_time: Default::default(),
         ui: Default::default(),
+        root: root.to_path_buf(),
+        prefetched: false,
     };
     el.run_app(&mut flow)?;
     Ok(())
