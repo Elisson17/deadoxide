@@ -4,11 +4,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::characters::iso_player::player_db;
+use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
 use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
 use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
 use zomboid_engine::zombie::iso::map_meta::MapMeta;
 use zomboid_engine::zombie::iso::room_def::RoomDef;
+use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
@@ -150,6 +152,39 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
     std::fs::write(meta_dir.join("map_meta.bin"), bytes).map_err(|e| e.to_string())?;
     let _ = write!(out, "map_meta populated {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut time = GameTime {
+        multiplier: 1.25,
+        nights_survived: 2,
+        target_zombies: 743,
+        last_time_of_day: 8.5,
+        time_of_day: 9.75,
+        day: 12,
+        month: 6,
+        year: 1993,
+        helicopter_day1: 7,
+        helicopter_time1_start: 15,
+        helicopter_time1_end: 18,
+        ..GameTime::default()
+    };
+    time.table = None;
+    let core = CorePoisonous {
+        poisonous_berry: Some("Base.Berry".into()),
+        poisonous_mushroom: Some("Base.Mushroom".into()),
+    };
+    let mut climate = ClimateManager::default();
+    climate.simplex_offset_a = 123.0;
+    climate.simplex_offset_b = 8123.0;
+    climate.simplex_offset_c = -456.0;
+    climate.simplex_offset_d = -8765.0;
+    let bytes = time.save_single_player(&core, &climate)?;
+    let time_dir = scratch.join("rust-maptime");
+    std::fs::create_dir_all(&time_dir).map_err(|e| e.to_string())?;
+    std::fs::write(time_dir.join("map_t.bin"), &bytes).map_err(|e| e.to_string())?;
+    let _ = write!(out, "map_t new {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

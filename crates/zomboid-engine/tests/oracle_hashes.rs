@@ -1118,8 +1118,9 @@ fn map_ver_matches_original() {
 }
 
 /// `GameWindow.save(boolean)`, `WorldDictionary.init` with empty lists, `PlayerDB.SQLPlayerStore.add` and
-/// `ObjectIDManager.checkForSaveDataFile(true)` and `IsoMetaGrid.save(ByteBuffer)` over an empty/populated synthetic
-/// grid write the original file encodings. The player blob comes from the isolated save, so this does not cover
+/// `ObjectIDManager.checkForSaveDataFile(true)`, `IsoMetaGrid.save(ByteBuffer)` over an empty/populated synthetic
+/// grid, and `GameTime.save(DataOutputStream)` with an idle climate write the original file encodings.
+/// The player blob comes from the isolated save, so this does not cover
 /// `IsoPlayer.save`.
 #[test]
 fn new_game_save_writers_match_original() {

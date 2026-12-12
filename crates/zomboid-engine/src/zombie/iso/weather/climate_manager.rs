@@ -17,7 +17,7 @@ use super::weather_period::{PeriodCtx, WeatherPeriod};
 use crate::java::{math_max_f32, math_min_f32, JavaRandom};
 use crate::java_calendar::GregorianCalendar;
 use crate::java_fdlibm;
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::erosion::season::erosion_season::ErosionSeason;
@@ -106,6 +106,19 @@ impl Default for AirFront {
 }
 
 impl AirFront {
+    /// zombie.iso.weather.ClimateManager.AirFront.save(DataOutputStream): front fields and noise cache.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_float(self.days);
+        output.put_float(self.max_noise);
+        output.put_float(self.total_noise);
+        output.put_int(self.type_);
+        output.put_float(self.strength);
+        output.put_float(self.front_wind_angle_degrees);
+        output.put_int(self.noise_cache.len() as i32);
+        for &noise in &self.noise_cache {
+            output.put_float(noise);
+        }
+    }
     /// zombie.iso.weather.ClimateManager.AirFront.setFrontType: reset, then the type.
     pub fn set_front_type(&mut self, type_: i32) {
         self.reset();
@@ -785,6 +798,29 @@ impl Default for ClimateManager {
 }
 
 impl ClimateManager {
+    /// zombie.iso.weather.ClimateManager.save(DataOutputStream): climate, period, thunder and mod data in file order.
+    /// Server admin overrides are outside the single-player new-game save path.
+    pub fn save_single_player(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        output.put(1);
+        for offset in self.offsets() {
+            output.put_double(offset);
+        }
+        self.current_front.save(output);
+        output.put_float(self.snow_frac_now);
+        output.put_float(self.snow_strength);
+        output.put(i8::from(self.can_do_winter_sprites));
+        output.put(i8::from(self.day_do_fog));
+        output.put_float(self.day_fog_strength);
+        self.weather_period.save(output, false)?;
+        self.thunder_storm.save(output, false);
+        if let Some(table) = &self.mod_data_table {
+            output.put(1);
+            table.save_stream(output);
+        } else {
+            output.put(0);
+        }
+        Ok(())
+    }
     /// zombie.iso.weather.ClimateManager(): the colours, four simplex offsets drawn from Rand (A in [0, 8000),
     /// B in [8000, 16000), C in [-8000, 0), D in [-16000, -8000)), the season colours, the climate values and
     /// the rest. The original then triggers the Lua event OnClimateManagerInit with itself, whose handler (the

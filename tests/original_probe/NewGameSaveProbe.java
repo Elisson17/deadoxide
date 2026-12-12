@@ -1,4 +1,5 @@
 import java.io.DataOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
@@ -16,6 +17,8 @@ import zombie.iso.IsoMetaCell;
 import zombie.iso.LotHeader;
 import zombie.iso.RoomDef;
 import zombie.iso.BuildingDef;
+import zombie.GameTime;
+import zombie.iso.weather.ClimateManager;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -173,6 +176,36 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("map_meta populated " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void mapTime(File dir, java.io.PrintStream out) throws Exception {
+        GameTime time = GameTime.getInstance();
+        set(time, "zombie.GameTime", "multiplier", 1.25f);
+        set(time, "zombie.GameTime", "nightsSurvived", 2);
+        set(time, "zombie.GameTime", "targetZombies", 743);
+        set(time, "zombie.GameTime", "lastTimeOfDay", 8.5f);
+        set(time, "zombie.GameTime", "timeOfDay", 9.75f);
+        set(time, "zombie.GameTime", "day", 12);
+        set(time, "zombie.GameTime", "month", 6);
+        set(time, "zombie.GameTime", "year", 1993);
+        set(time, "zombie.GameTime", "table", null);
+        set(time, "zombie.GameTime", "helicopterDay1", 7);
+        set(time, "zombie.GameTime", "helicopterTime1Start", 15);
+        set(time, "zombie.GameTime", "helicopterTime1End", 18);
+        Core.getInstance().setPoisonousBerry("Base.Berry");
+        Core.getInstance().setPoisonousMushroom("Base.Mushroom");
+        ClimateManager climate = ClimateManager.getInstance();
+        set(climate, "zombie.iso.weather.ClimateManager", "simplexOffsetA", 123.0);
+        set(climate, "zombie.iso.weather.ClimateManager", "simplexOffsetB", 8123.0);
+        set(climate, "zombie.iso.weather.ClimateManager", "simplexOffsetC", -456.0);
+        set(climate, "zombie.iso.weather.ClimateManager", "simplexOffsetD", -8765.0);
+        set(climate, "zombie.iso.weather.ClimateManager", "modDataTable", null);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream output = new DataOutputStream(bytes)) { time.save(output); }
+        File file = new File(dir, "maptime/map_t.bin");
+        file.getParentFile().mkdirs();
+        Files.write(file.toPath(), bytes.toByteArray());
+        out.println("map_t new " + bytes.size() + " " + java.util.HexFormat.of().formatHex(bytes.toByteArray()));
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -188,5 +221,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         playerDb(dir, new File(args[2]), out);
         idManager(out);
         mapMeta(dir, out);
+        mapTime(dir, out);
     }
 }
