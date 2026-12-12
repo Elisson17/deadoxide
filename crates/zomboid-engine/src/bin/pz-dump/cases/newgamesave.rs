@@ -2,7 +2,13 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::characters::iso_player::player_db;
+use zomboid_engine::zombie::iso::building_def::BuildingDef;
+use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
+use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
+use zomboid_engine::zombie::iso::map_meta::MapMeta;
+use zomboid_engine::zombie::iso::room_def::RoomDef;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
@@ -90,6 +96,60 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     let id_dir = scratch.join("rust-id-manager");
     let bytes = write_new_game_ids(&id_dir)?;
     let _ = write!(out, "id_manager new {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut grid = IsoMetaGrid::default();
+    grid.create_step1(Path::new("."), &[], (0, 0, 1, 1))?;
+    let mut buffer = ByteBufferWriter::new();
+    grid.save_single_player(&MapMeta::default(), &mut buffer)?;
+    let bytes = buffer.bytes();
+    let meta_dir = scratch.join("rust-mapmeta-empty");
+    std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
+    std::fs::write(meta_dir.join("map_meta.bin"), bytes).map_err(|e| e.to_string())?;
+    let _ = write!(out, "map_meta empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut cell = IsoMetaCell::new(0, 0, Some(0));
+    let mut room = RoomDef::new(1, "kitchen".into());
+    room.meta_id = 0x123456789;
+    room.explored = true;
+    room.lights_active = true;
+    room.roof_fixed = true;
+    grid.room_defs.push(room);
+    cell.room_list.push(RoomRef(0));
+    let mut transient_room = RoomDef::new(2, "temporary".into());
+    transient_room.user_defined = true;
+    grid.room_defs.push(transient_room);
+    cell.room_list.push(RoomRef(1));
+    let building = BuildingDef {
+        meta_id: 0x23456789a,
+        alarmed: true,
+        key_id: 44123,
+        seen: true,
+        has_been_visited: true,
+        loot_respawn_hour: 18,
+        alarm_decay: 77,
+        ..Default::default()
+    };
+    grid.building_defs.push(building);
+    cell.buildings.push(BuildingRef(0));
+    grid.building_defs.push(BuildingDef {
+        user_defined: true,
+        ..Default::default()
+    });
+    cell.buildings.push(BuildingRef(1));
+    grid.set_cell(0, cell);
+    let mut buffer = ByteBufferWriter::new();
+    grid.save_single_player(&MapMeta::default(), &mut buffer)?;
+    let bytes = buffer.bytes();
+    let meta_dir = scratch.join("rust-mapmeta-populated");
+    std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
+    std::fs::write(meta_dir.join("map_meta.bin"), bytes).map_err(|e| e.to_string())?;
+    let _ = write!(out, "map_meta populated {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

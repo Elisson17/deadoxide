@@ -11,6 +11,11 @@ import zombie.core.Core;
 import zombie.world.WorldDictionary;
 import zombie.savefile.PlayerDB;
 import zombie.network.id.ObjectIDManager;
+import zombie.iso.IsoMetaGrid;
+import zombie.iso.IsoMetaCell;
+import zombie.iso.LotHeader;
+import zombie.iso.RoomDef;
+import zombie.iso.BuildingDef;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -122,6 +127,52 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("id_manager new " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void mapMeta(File dir, java.io.PrintStream out) throws Exception {
+        IsoMetaGrid grid = new IsoMetaGrid();
+        set(grid, "zombie.iso.IsoMetaGrid", "minX", 0);
+        set(grid, "zombie.iso.IsoMetaGrid", "minY", 0);
+        set(grid, "zombie.iso.IsoMetaGrid", "maxX", 1);
+        set(grid, "zombie.iso.IsoMetaGrid", "maxY", 1);
+        set(grid, "zombie.iso.IsoMetaGrid", "grid", new IsoMetaCell[2][2]);
+        ByteBuffer buffer = ByteBuffer.allocate(1024);
+        grid.save(buffer);
+        byte[] bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        File file = new File(dir, "mapmeta-empty/map_meta.bin");
+        file.getParentFile().mkdirs();
+        Files.write(file.toPath(), bytes);
+        out.println("map_meta empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        IsoMetaCell cell = new IsoMetaCell(0, 0);
+        cell.info = new LotHeader(0, 0);
+        RoomDef room = new RoomDef(1L, "kitchen");
+        room.metaId = 0x123456789L;
+        room.explored = true;
+        room.lightsActive = true;
+        room.doneSpawn = false;
+        room.setRoofFixed(true);
+        cell.roomList.add(room);
+        RoomDef transientRoom = new RoomDef(2L, "temporary");
+        transientRoom.userDefined = true;
+        cell.roomList.add(transientRoom);
+        BuildingDef building = new BuildingDef();
+        building.metaId = 0x23456789aL;
+        building.alarmed = true;
+        building.setKeyId(44123);
+        building.seen = true;
+        building.hasBeenVisited = true;
+        building.lootRespawnHour = 18;
+        building.alarmDecay = 77;
+        cell.buildings.add(building);
+        cell.buildings.add(new BuildingDef(true));
+        grid.setCell(0, 0, cell);
+        buffer.clear();
+        grid.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        file = new File(dir, "mapmeta-populated/map_meta.bin");
+        file.getParentFile().mkdirs();
+        Files.write(file.toPath(), bytes);
+        out.println("map_meta populated " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -136,5 +187,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         initEmpty(dir, out);
         playerDb(dir, new File(args[2]), out);
         idManager(out);
+        mapMeta(dir, out);
     }
 }
