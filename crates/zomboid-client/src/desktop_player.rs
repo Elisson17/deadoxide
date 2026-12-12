@@ -1,5 +1,5 @@
 //! Desktop integration of the controlled local human. Saved-player rows
-//! supply spawn coordinates, admitted inventory and stats; native export
+//! supply spawn coordinates, appearance, admitted inventory and stats; native export
 //! rewrites supported fields and preserves the original remaining record.
 use crate::zombie_outfit_visual::ZombieOutfitVisualLoader;
 use crate::{
@@ -58,6 +58,7 @@ use zomboid_engine::{
             world::Scripts,
         },
         iso::{iso_directions::IsoDirections, iso_grid_square::GetSquare},
+        lua::character_spawn::SelectedCharacter,
         scripting::objects::moodle_type::MoodleType,
         zomboid_file_system::ZomboidFileSystem,
     },
@@ -175,15 +176,71 @@ impl DesktopPlayer {
         Self::new_with_character(root, scene, spawn, world_clock, None)
     }
 
+    pub fn from_world(
+        root: &Path,
+        scene: &Scene,
+        spawn: Player,
+        clock: Option<&GameClock>,
+        selected: Option<&SelectedCharacter>,
+        saved: Option<(&zomboid_content::save::SavedPlayer, &Path)>,
+    ) -> Result<Self, String> {
+        let Some((row, path)) = saved else {
+            return Self::new_with_character(root, scene, spawn, clock, selected);
+        };
+        let db = if path.is_dir() {
+            path.join("players.db")
+        } else {
+            path.to_owned()
+        };
+        let scripts = &scene
+            .state
+            .as_ref()
+            .ok_or("missing engine world")?
+            .world
+            .scripts;
+        let loaded = zomboid_engine::zombie::characters::iso_player::player_db::load_saved_player(
+            root,
+            &db,
+            i32::try_from(row.id).map_err(|e| e.to_string())?,
+            scripts,
+        )?;
+        let (character, worn) = SelectedCharacter::from_saved_player(root, &loaded, scripts)?;
+        Self::with_appearance(
+            root,
+            scene,
+            spawn,
+            clock,
+            Some(&character),
+            Some((&loaded, &worn)),
+        )
+    }
+
     pub fn new_with_character(
         root: &Path,
         scene: &Scene,
         spawn: Player,
         world_clock: Option<&GameClock>,
-        character: Option<&zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
+        character: Option<&SelectedCharacter>,
     ) -> Result<Self, String> {
+        Self::with_appearance(root, scene, spawn, world_clock, character, None)
+    }
+
+    fn with_appearance(
+        root: &Path,
+        scene: &Scene,
+        spawn: Player,
+        world_clock: Option<&GameClock>,
+        character: Option<&SelectedCharacter>,
+        saved: Option<(
+            &zomboid_engine::zombie::characters::iso_player::IsoPlayer,
+            &[ItemVisual],
+        )>,
+    ) -> Result<Self, String> {
+        crate::start_phase("DesktopPlayer: begin");
         let fs = ZomboidFileSystem::init(root)?;
+        crate::start_phase("DesktopPlayer: ZomboidFileSystem::init");
         let assets = PlayerLocomotionAssets::load(&fs)?;
+        crate::start_phase("DesktopPlayer: PlayerLocomotionAssets::load");
         let female = character.is_some_and(|c| c.descriptor.female);
         let (body_mesh, body_skin) = if female {
             let path = root.join("media/models_X/Skinned/FemaleBody.x");
@@ -226,6 +283,7 @@ impl DesktopPlayer {
         let skin_name = character.map_or("MaleBody01", |c| c.skin_texture.as_str());
         let mut texture = load_body_texture(root, skin_name)?;
         let body_visuals = character
+            .filter(|_| saved.is_none())
             .map(|c| {
                 c.clothing
                     .iter()
@@ -294,6 +352,9 @@ impl DesktopPlayer {
             &mut 0,
             |r| BareHandsIdentity::create_plain(r, registry_id, None),
             |_, desc| {
+                if let Some((saved, _)) = saved {
+                    return Ok(saved.character.visual.clone());
+                }
                 let color = |value: Option<
                     zomboid_engine::zombie::core::immutable_color::ImmutableColor,
                 >| {
@@ -322,14 +383,28 @@ impl DesktopPlayer {
             },
             |_, _| Ok(()),
         )?;
-        if let Some(character) = character {
+        if let Some(character) = character.filter(|_| saved.is_none()) {
             let mut traits = CharacterTraits::default();
             for trait_id in &character.traits {
                 traits.add(trait_id.clone());
             }
             player.traits = traits;
         }
-        if let Some(character) = character {
+        // A save already contains the resulting stats and XP. Only a new
+        // character needs the initial perk setup.
+        if let Some((saved, _)) = saved {
+            player
+                .base
+                .set_forward_iso_direction(IsoDirections::from_index(saved.character.moving.dir))?;
+            player.sneaking = saved.character.sneaking;
+            player.traits = saved.character.traits.clone();
+            player.stats = saved.character.stats.clone();
+            player.body_damage = saved.character.body_damage.clone();
+            player.xp = saved.character.xp.clone();
+            player.fitness = saved.fitness.clone();
+            player.nutrition = saved.nutrition;
+        } else if let Some(character) = character {
+            // IsoGameCharacter.applyTraits: initial levels, XP and descriptor boosts
             player.initialize_starting_perks(&character.trait_xp)?;
         } else {
             player.initialize_neutral_perks()?;
@@ -337,7 +412,16 @@ impl DesktopPlayer {
         let mut appearance_visuals = Vec::new();
         if let Some(character) = character {
             let mut outfits = ZombieOutfitVisualLoader::new(root)?;
-            let outfit = outfits.load(female, skin_name, &body_visuals, render_skinning)?;
+            let outfit = if let Some((saved, worn)) = saved {
+                let mut human = saved.character.visual.clone();
+                human.skin_texture_name = Some(skin_name.to_owned());
+                outfits.load_with_human(female, &human, worn, render_skinning)?
+            } else {
+                outfits.load(female, skin_name, &body_visuals, render_skinning)?
+            };
+            for omitted in &outfit.omitted {
+                log::warn!("avatar clothing skipped: {omitted}");
+            }
             texture = (outfit.rgba, outfit.size.0, outfit.size.1);
             appearance_visuals.extend(outfit.equipment);
             let features = EquipmentAssetLoader::new(root, female)?;
@@ -359,7 +443,9 @@ impl DesktopPlayer {
             .current_square(spawn.x, spawn.y, spawn.z as f32)
             .ok_or("player spawn has no resident square")?;
         player.set_resolved_position(spawn.x, spawn.y, spawn.z as f32, Some(square));
+        crate::start_phase("DesktopPlayer: LocalPlayer + script setup");
         let mut controller = PlayerController::new(player, &assets)?;
+        crate::start_phase("DesktopPlayer: PlayerController::new");
         let collision = PlayerCollision::new(scene, &controller.player)?;
         // GameTime.getMultiplier is 1.6 at normal speed and 30 Hz; use the ported
         // calculation rather than multiplying the root displacement by frame time.
@@ -372,7 +458,8 @@ impl DesktopPlayer {
         }
         controller.finish_tick(time, rates.in_room, &mut rng)?;
         let inventory_ui = DesktopInventory::new(None, false)?;
-        if let Some(character) = character {
+        // A saved player's inventory comes from the save; only a new character gets the starting items.
+        if let Some(character) = character.filter(|_| saved.is_none()) {
             // media/lua/shared/Items/SpawnItems.OnNewGame (zomboid_engine::zombie::inventory::runtime::spawn_items).
             // PLACEHOLDER: the sandbox StarterKit, the Darkwallow Lake, Bunker and Ranch grants and a DogTag in the
             // starting inventory are not ported; the draws come from the sim `rng`, not the original's unseeded Rand.
@@ -465,7 +552,9 @@ impl DesktopPlayer {
             equipment_key: RefCell::new(None),
             equipment_uploaded: Cell::new(false),
             previous_run: false,
-            auto_drink: true,
+            auto_drink: saved
+                .and_then(|(player, _)| player.auto_drink)
+                .unwrap_or(true),
             context_key: ContextKey::default(),
             door_waiting: None,
             context_feedback: None,

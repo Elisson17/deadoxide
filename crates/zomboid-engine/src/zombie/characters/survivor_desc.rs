@@ -23,8 +23,7 @@ pub struct SurvivorDesc {
     pub voice_type: i32,
     /// `type` (the survivor factory's kind); only a descriptor made by `new` has one set.
     pub survivor_type: SurvivorType,
-    /// The eight stats `doStats` rolls. `load` does not run the `doStats` the original calls (its draws belong to the
-    /// global Rand, which a save reader does not have), so a loaded descriptor keeps the defaults here.
+    /// The eight stats rolled by `doStats` at construction and again during load.
     pub bravery: f32,
     pub aggressiveness: f32,
     pub compassion: f32,
@@ -74,17 +73,19 @@ impl SurvivorDesc {
         self.loyalty = if rand.next(2) == 0 { 10.0 } else { 0.0 };
     }
 
-    /// zombie.characters.SurvivorDesc.load. World versions before 208 (which draw a random voice) are refused.
+    /// zombie.characters.SurvivorDesc.load following new SurvivorDesc(true) in IsoGameCharacter.load.
     pub fn load(b: &mut ByteBuffer, world_version: i32) -> Result<Self, String> {
-        let mut d = SurvivorDesc {
-            id: b.get_int()?,
-            ..SurvivorDesc::default()
-        };
+        // PLACEHOLDER: the save stores no global Rand state. Pin the descriptor
+        // stream like SavePlayerProbe and keep both sets of six draws in order.
+        let mut rand = RandAbstract::new(crate::java::Random::new(1));
+        let mut d = Self::new(&mut 0, &mut rand);
+        d.id = b.get_int()?;
         d.forename = read_string(b)?;
         d.surname = read_string(b)?;
         d.torso = read_string(b)?;
         d.female = b.get_int()? == 1;
         d.profession = read_string(b)?;
+        d.do_stats(&mut rand);
         if b.get_int()? == 1 {
             let size = b.get_int()?;
             for _ in 0..size {
@@ -98,12 +99,15 @@ impl SurvivorDesc {
             let level = b.get_int()?;
             d.xp_boosts.push((perk, level));
         }
-        if world_version < 208 {
-            return Err("survivor descriptors of world versions before 208 are not ported".into());
+        if world_version >= 208 {
+            d.voice_prefix = read_string(b)?;
+            d.voice_pitch = b.get_float()?;
+            d.voice_type = b.get_int()?;
+        } else {
+            d.voice_prefix = if d.female { "VoiceFemale" } else { "VoiceMale" }.into();
+            d.voice_pitch = 0.0;
+            d.voice_type = rand.next(3);
         }
-        d.voice_prefix = read_string(b)?;
-        d.voice_pitch = b.get_float()?;
-        d.voice_type = b.get_int()?;
         Ok(d)
     }
 }

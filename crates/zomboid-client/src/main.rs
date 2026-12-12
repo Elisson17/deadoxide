@@ -55,6 +55,125 @@ use winit::{
 use zomboid_scene::async_stream::{AsyncWorldStreamer, Completion};
 use zomboid_scene::{scene, sim};
 
+/// Startup phase timer (`--start-phases`): prints the time since the previous phase mark of this process.
+pub(crate) fn start_phase(label: &str) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if !std::env::args().any(|a| a == "--start-phases") {
+        return;
+    }
+    let now = std::time::Instant::now();
+    if let Ok(mut last) = LAST.lock() {
+        let dt = last.map_or(0.0, |t| now.duration_since(t).as_secs_f64() * 1000.0);
+        eprintln!(
+            "[start-phase] {label}: +{dt:.0} ms ({:?})",
+            std::thread::current().id()
+        );
+        *last = Some(now);
+    }
+}
+
+/// `--stream-radius`'s default: the chunk window's radius around the player.
+const DEFAULT_STREAM_RADIUS: i32 = 4;
+
+/// The World Streamer worker the menu's loading screen started before the click (`prefetch_world`), with what
+/// `run_main_with_character` shares with it.
+struct PrefetchedStreamer {
+    root: std::path::PathBuf,
+    save_dir: std::path::PathBuf,
+    player: (f32, f32),
+    radius: i32,
+    streamer: AsyncWorldStreamer,
+    decoded_pages: zomboid_content::atlas::SharedDecodedPages,
+    world_metadata: zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata,
+    /// The worker's first snapshot is ready to be taken
+    ready: bool,
+}
+
+thread_local! {
+    static PREFETCH: std::cell::RefCell<Option<PrefetchedStreamer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// GameLoadingState's world load runs on its own thread in the original, so the world's chunks are being streamed
+/// by the time "click to start" shows. Here the menu session's load is on the main thread and the scene is built
+/// after the click, so the World Streamer worker (the slow, `Send` part: IsoWorld.init, WorldGen, atlas) is started
+/// as soon as the loading screen has the player, on the same arguments `run_main_with_character` gives it after the
+/// click (`take_prefetched_streamer` checks them). Nothing else of the scene crosses threads.
+fn prefetch_world(
+    root: &std::path::Path,
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    loaded: Option<menu::LoadedWorld>,
+) {
+    if std::env::args().any(|a| a == "--no-prefetch") {
+        return;
+    }
+    let player = (start.x, start.y);
+    let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024);
+    let world_metadata = zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default();
+    start_phase("prefetch: spawning World Streamer worker");
+    match AsyncWorldStreamer::spawn_with_menu(
+        root.to_path_buf(),
+        Some(start.save_dir.clone()),
+        player,
+        DEFAULT_STREAM_RADIUS,
+        false,
+        Some(decoded_pages.clone()),
+        Some(world_metadata.clone()),
+        loaded.map(|(_, grid)| grid),
+    ) {
+        Ok(streamer) => PREFETCH.with(|p| {
+            *p.borrow_mut() = Some(PrefetchedStreamer {
+                root: root.to_path_buf(),
+                save_dir: start.save_dir.clone(),
+                player,
+                radius: DEFAULT_STREAM_RADIUS,
+                streamer,
+                decoded_pages,
+                world_metadata,
+                ready: false,
+            });
+        }),
+        Err(e) => log::warn!("World Streamer prefetch: {e}"),
+    }
+}
+
+/// Whether `prefetch_world` started a worker whose first snapshot is not ready yet (WorldStreamer.isBusy).
+fn prefetch_busy() -> bool {
+    PREFETCH.with(|p| match p.borrow_mut().as_mut() {
+        Some(f) if !f.ready => {
+            f.ready = f.streamer.has_completion();
+            if f.ready {
+                start_phase("prefetch: first snapshot ready");
+            }
+            !f.ready
+        }
+        _ => false,
+    })
+}
+
+/// The prefetched worker when it was started for exactly this world, else None (a worker for another world stays
+/// parked and is dropped with the process).
+fn take_prefetched_streamer(
+    root: &std::path::Path,
+    save_dir: Option<&std::path::Path>,
+    player: (f32, f32),
+    radius: i32,
+) -> Option<PrefetchedStreamer> {
+    PREFETCH.with(|p| {
+        let mut p = p.borrow_mut();
+        let ok = p.as_ref().is_some_and(|f| {
+            f.root == root
+                && Some(f.save_dir.as_path()) == save_dir
+                && f.player == player
+                && f.radius == radius
+        });
+        if ok {
+            p.take()
+        } else {
+            None
+        }
+    })
+}
+
 /// The World Streamer's first response: one full snapshot (every chunk of the window and the whole atlas), made
 /// before any movement or mutation was sent to the worker.
 fn accept_initial_snapshot(
@@ -1857,6 +1976,7 @@ impl ApplicationHandler for App {
             }
             None => Arc::new(el.create_window(attrs).unwrap()),
         };
+        start_phase("App::resumed: entry");
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone()).unwrap();
         let (adapter, device, queue) =
@@ -1903,6 +2023,7 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
+        start_phase("resumed: gpu device + surface");
         let mut gfx = match Gfx::new(
             device,
             queue,
@@ -1919,6 +2040,7 @@ impl ApplicationHandler for App {
                 return;
             }
         };
+        start_phase("resumed: Gfx::new");
         if self.async_stream.is_some() {
             self.scene.enable_gpu_atlas_deltas();
         }
@@ -1938,6 +2060,7 @@ impl ApplicationHandler for App {
                 return;
             }
         };
+        start_phase("resumed: character renderer");
         let inventory_panel = if self.real_player.is_some() && self.diagnostic_inventory {
             match inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, &self.root)
             {
@@ -1989,6 +2112,7 @@ impl ApplicationHandler for App {
                 Err(e) => log::error!("inventory preload: {e}"),
             }
         }
+        start_phase("resumed: lua inventory preload");
         let mut zombie_renderers = match self
             .real_player
             .as_ref()
@@ -2020,6 +2144,7 @@ impl ApplicationHandler for App {
                 started.elapsed().as_secs_f64()
             );
         }
+        start_phase("resumed: zombie visuals preload");
         // Execute the real initial world/model render path before starting
         // the simulation clock. Pipeline creation alone does not warm lazy
         // driver compilation, render targets or FBO composition.
@@ -2085,6 +2210,7 @@ impl ApplicationHandler for App {
             "graphics: initial render pipelines and targets warmed in {:.2}s",
             warmup.elapsed().as_secs_f64()
         );
+        start_phase("resumed: render warmup");
         if let Some(path) = &self.gpu_profile_path {
             match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
                 Ok(Some(p)) => {
@@ -2163,6 +2289,7 @@ impl ApplicationHandler for App {
             modifiers: winit::keyboard::ModifiersState::empty(),
         });
         self.last = std::time::Instant::now();
+        start_phase("resumed: done (live)");
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
@@ -3932,6 +4059,7 @@ fn run_main_with_character(
         }
     }
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    start_phase("run_main_with_character: entry");
     if a.iter().any(|s| s == "--new-game-trace") && selected_character.is_none() {
         let cache = a
             .iter()
@@ -4103,6 +4231,11 @@ fn run_main_with_character(
             .map(|j| load_saved_player(&a[j + 1]))
             .transpose()?
     };
+    let saved_source = saved.as_ref().zip(
+        a.iter()
+            .position(|arg| arg == "--save")
+            .map(|j| std::path::Path::new(&a[j + 1])),
+    );
     let mut saved_time = None;
     let mut saved_day = None;
     if let Some(j) = a.iter().position(|s| s == "--save") {
@@ -4232,7 +4365,7 @@ fn run_main_with_character(
         .map(|s| s.parse())
         .transpose()
         .map_err(|e| anyhow::anyhow!("--stream-radius: {e}"))?
-        .unwrap_or(4);
+        .unwrap_or(DEFAULT_STREAM_RADIUS);
     let stream_player = a
         .iter()
         .position(|s| s == "--player")
@@ -4247,10 +4380,20 @@ fn run_main_with_character(
     // entire synchronous world initialization after the window appears.
     // Share a bounded raw-PNG page cache between initial scene, streamer and
     // GPU page decoder. The cache belongs only to this immutable asset session.
-    let decoded_pages =
-        streaming.then(|| zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024));
-    let world_metadata =
-        streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default);
+    let mut prefetched = streaming
+        .then(|| take_prefetched_streamer(&root, save_dir.as_deref(), stream_player, stream_radius))
+        .flatten()
+        .filter(|_| !persist_worldgen);
+    let (decoded_pages, world_metadata) = match &prefetched {
+        Some(f) => (
+            Some(f.decoded_pages.clone()),
+            Some(f.world_metadata.clone()),
+        ),
+        None => (
+            streaming.then(|| zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024)),
+            streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default),
+        ),
+    };
     let mut async_stream = if streaming
         && !persist_worldgen
         && !a.iter().any(|s| s == "--fbo-trace")
@@ -4277,8 +4420,12 @@ fn run_main_with_character(
                 || s == "--drink-trace"
                 || s == "--shot"
         }) {
-        Some(
-            AsyncWorldStreamer::spawn_with_menu(
+        Some(match prefetched.take() {
+            Some(f) => {
+                start_phase("using the World Streamer worker started in the loading screen");
+                f.streamer
+            }
+            None => AsyncWorldStreamer::spawn_with_menu(
                 root.clone(),
                 save_dir.clone(),
                 stream_player,
@@ -4289,12 +4436,13 @@ fn run_main_with_character(
                 menu_world.as_ref().map(|m| m.meta_grid.clone()),
             )
             .map_err(anyhow::Error::msg)?,
-        )
+        })
     } else {
         None
     };
     // the worker owns the world: this copy starts without chunks and takes them, with the atlas, from the worker's
     // first snapshot before anything reads it
+    start_phase("async streamer spawned");
     let initial_snapshot_accepted = streaming && async_stream.is_some();
     let mut scene = if let (true, Some(worker)) = (initial_snapshot_accepted, async_stream.as_mut())
     {
@@ -4308,6 +4456,7 @@ fn run_main_with_character(
             world_metadata.clone(),
             menu_world,
         )?;
+        start_phase("mirror scene loaded (main thread), waiting for worker snapshot");
         accept_initial_snapshot(worker, &mut mirror)?;
         mirror
     } else if streaming {
@@ -4343,6 +4492,7 @@ fn run_main_with_character(
             );
         }
     }
+    start_phase("scene loaded (initial snapshot)");
     println!(
         "cell {cell}: {} sprites, atlas {}x{}, unresolved {}, levels {}, loaded in {:.2}s",
         scene.instances.len(),
@@ -4486,9 +4636,15 @@ fn run_main_with_character(
         let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x, y, z) = pl
                 .ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
-            let mut player =
-                DesktopPlayer::new(&root, &scene, Player { x, y, z }, shot_clock.as_ref())
-                    .map_err(anyhow::Error::msg)?;
+            let mut player = DesktopPlayer::from_world(
+                &root,
+                &scene,
+                Player { x, y, z },
+                shot_clock.as_ref(),
+                selected_character.as_ref(),
+                saved_source,
+            )
+            .map_err(anyhow::Error::msg)?;
             let inv_demo = a.iter().any(|s| s == "--inventory-demo");
             let lua_inv = a.iter().any(|s| s == "--lua-inv");
             if inv_demo || lua_inv {
@@ -7103,19 +7259,24 @@ fn run_main_with_character(
         if saved.as_ref().is_some_and(|p| p.dead) {
             anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
         }
-        if selected_character.is_some() {
-            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
-        } else {
-            println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
-        }
-        let mut player = DesktopPlayer::new_with_character(
+        let mut player = DesktopPlayer::from_world(
             &root,
             &scene,
             world.player,
             world.clock.as_ref(),
             selected_character.as_ref(),
+            saved_source,
         )
         .map_err(anyhow::Error::msg)?;
+        if let Some(row) = &saved {
+            println!(
+                "player: restored descriptor, human visual and worn outfit for {}",
+                row.name
+            );
+        } else if selected_character.is_some() {
+            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
+        }
+        start_phase("DesktopPlayer::from_world");
         player
             .configure_inventory(save_dir.as_deref(), inventory_demo)
             .map_err(anyhow::Error::msg)?;
@@ -7151,6 +7312,7 @@ fn run_main_with_character(
                 Err(e) => log::warn!("player saved inventory restoration rejected: {e}"),
             }
         }
+        start_phase("configure_inventory + restore saved inventory");
         if water_demo {
             player
                 .seed_water_demo(&scene, world.clock.as_ref())
@@ -7179,6 +7341,7 @@ fn run_main_with_character(
         }
         // Loading the original zombie graph, translations and script facts
         // on the first impact stalls the entire simulation/render thread.
+        start_phase("player built, before combat init");
         let started = std::time::Instant::now();
         player
             .init_combat_world(&scene)
@@ -7204,6 +7367,7 @@ fn run_main_with_character(
             eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
         }
 
+        start_phase("combat init + live zombies + population");
         println!(
             "combat: native reaction assets preloaded in {:.2}s",
             started.elapsed().as_secs_f64()
@@ -7416,6 +7580,7 @@ fn run_main_with_character(
             .transpose()?,
         presented: 0,
     };
+    start_phase("run_main_with_character: App built");
     if let Some(sink) = sink {
         *sink = Some(app);
         return Ok(());

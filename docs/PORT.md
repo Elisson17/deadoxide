@@ -429,3 +429,24 @@ Original non-muted Crouch key edge, IsoPlayer.updateSneakKey, actual grid sneak 
 - **1:1 Pillar 9 — Fullscreen `ISWorldMap.lua` (160 Rosewood Buildings + 5 `vehicles.db`), `LoadGameScreen.lua` (Real Save Scan), & `PostDeathUI` (2026-12-08)**: Added fullscreen `ISWorldMap.lua` (`--ui-worldmap`, radius ±280 tiles showing **160 real Rosewood `IsoMetaGrid` buildings**, 5 saved `vehicles.db` markers, 8 live 3D zombies, legend, and `CENTER / SYMBOLS / LEGEND / CLOSE (M)`), 1:1 `LoadGameScreen.lua` (`--ui-load` and clickable `LOAD` on `Title Screen`, scanning real save folders on disk including `2026-11-07_22-34-13` with `male_base` preview and `BACK / DELETE / MORE... / PLAY`), and authentic `PostDeathUI` (`YOU DIED`, survival stats, `NEW CHARACTER / QUIT TO MENU / QUIT TO DESKTOP`; `zomboid-ui` **13/13 passed**, 0 warnings). Verified in `screenshots/port_2026-12-08_worldmap_fullscreen_1to1.png`, `port_2026-12-08_load_screen_1to1.png`, and `port_2026-12-08_worldmap_load_1to1.gif`.
 - **1:1 Pillar 10 — Complete New-Game Flow: `NewGameScreen.lua` (`PLAYSTYLE`) & `CharacterCreationMain.lua` (`CHOOSE OCCUPATION & TRAITS`) (2026-12-08)**: Added 1:1 `NewGameScreen.lua` (`--ui-newgame`, clickable `SOLO` on `Title Screen`, `APOCALYPSE / SURVIVOR / BUILDER / CUSTOM SANDBOX` presets over `Title.png` with `BACK / NEXT`) and 3-column `CharacterCreationMain.lua` (`--ui-charcreate`, 10 occupations + points balance, centered `male_base` silhouette + survivor identity/spawn, 10-square `MAJOR SKILLS` bars, `BACK / RANDOM / PLAY`), completing the entire end-to-end PZ B42 screen flow (`zomboid-ui` **14/14 passed**, 0 warnings). Verified in `screenshots/port_2026-12-08_newgame_1to1.png`, `port_2026-12-08_charcreate_1to1.png`, and `port_2026-12-08_newgame_charcreate_1to1.gif`.
 - **1:1 Pillar 11 — Interactive Playstyle/Occupation Selection, `SandboxOptionsScreen.lua` (269 Options), & `F5`/`SAVE` Toast (2026-12-09)**: Made `NewGameScreen.lua` playstyle rows (`SelectPlaystyle`) and `CharacterCreationMain.lua` occupation rows (`SelectOccupation`, `UiState::apply_occupation` live perk/points recalculation, `CharCreateRandom`) interactive; added 1:1 2-column `SandboxOptionsScreen.lua` (`--ui-sandbox`, opened via `CUSTOM SANDBOX → NEXT` with 8 clickable categories across the 269 ported `SandboxOptions` and `BACK / PRESETS / NEXT`); added `Game Saved` toast notification on `MenuSave` and `F5` quick-save (`zomboid-ui` **15/15 passed**, `zomboid-client` release build **0 warnings**).
+
+## Start-of-world timing (2026-12-12, Windows, release, `profile` copy of save 2026-11-28_18-31-51)
+
+Measured with `zomboid-client .. --menu --cachedir <copy of profile> --menu-save <save> --auto-click --start-phases`
+(the whole Continue-to-world start without hands; `--no-prefetch` turns the loading-screen worker off). All of it ran on the
+main thread; the original does this work on GameLoadingState's loader thread before "click to start" shows.
+
+| Phase after the click | before (ms) | after (ms) |
+|---|---|---|
+| menu session click + world_for_scene clone | ~250 | ~400 |
+| scene: streamer spawn + mirror + wait for first snapshot | ~6700 | ~1300 (worker was started in the loading screen) |
+| DesktopPlayer::new (animation clips 8300 -> 2100 with parallel .X parsing) | ~8700 | ~2200 |
+| combat init | ~1000-1400 | ~800 |
+| GPU device + Gfx::new | ~5400 | ~3200 |
+| Lua inventory preload | ~4000-4600 | ~2900-4000 |
+| total click -> first world frame | ~29000-34000 | ~11000 |
+
+UNKNOWN: numbers vary 20-30% with other builds running on the machine. Still serial on the main thread (Rc-based, not
+`Send`): DesktopPlayer, combat init, Lua inventory, Gfx::new. The World Streamer worker now starts when the loading screen
+has its player (`MenuSession::world_prefetch_start`) and `world_streamer_busy` keeps the loading screen up after the
+click until its first snapshot is ready (WorldStreamer.isBusy).

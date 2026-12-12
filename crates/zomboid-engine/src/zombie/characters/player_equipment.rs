@@ -397,7 +397,7 @@ impl PlayerEquipment {
         item: Option<ItemId>,
         force_drop_too_heavy: bool,
     ) -> Result<EquipmentChange, String> {
-        let loc = find_location(group, location)?;
+        find_location(group, location)?;
         let current = self.worn_item(location);
         if current == item {
             return Ok(EquipmentChange::default());
@@ -410,35 +410,7 @@ impl PlayerEquipment {
         }
         // Work on a trial copy to check unsupported ground drop first.
         let mut trial = self.clone();
-        let mut ordered = Vec::new();
-        for entry in &self.worn {
-            let old_loc = find_location(group, &entry.location)?;
-            if (!loc.multi_item.get() && &entry.location == location)
-                || loc.is_exclusive(&old_loc.id)
-                || item == Some(entry.item)
-            {
-                continue;
-            }
-            ordered.push(entry.clone());
-        }
-        if let Some(id) = item {
-            let index = group.index_of(&loc.id);
-            let mut insert_at = ordered.len();
-            for (i, entry) in ordered.iter().enumerate() {
-                if group.index_of(&find_location(group, &entry.location)?.id) > index {
-                    insert_at = i;
-                    break;
-                }
-            }
-            ordered.insert(
-                insert_at,
-                WornEntry {
-                    location: location.clone(),
-                    item: id,
-                },
-            );
-        }
-        trial.worn = ordered;
+        set_worn_entry(&mut trial.worn, group, location, item)?;
         if force_drop_too_heavy {
             if let Some(old) = current {
                 // ItemContainer.hasRoomFor(character, old): the root's
@@ -740,6 +712,44 @@ impl PlayerEquipment {
         }
         Ok(result)
     }
+}
+
+/// zombie.characters.WornItems.WornItems.setItem: remove the previous single-slot item,
+/// exclusive slots and a previous reference to this item, then insert in group order.
+pub(super) fn set_worn_entry(
+    worn: &mut Vec<WornEntry>,
+    group: &BodyLocationGroup,
+    location: &ResourceLocation,
+    item: Option<ItemId>,
+) -> Result<(), String> {
+    let loc = find_location(group, location)?;
+    let index = group.index_of(&loc.id);
+    let mut ordered = Vec::with_capacity(worn.len() + 1);
+    let mut insert_at = None;
+    for entry in worn.iter() {
+        let old_loc = find_location(group, &entry.location)?;
+        if (!loc.multi_item.get() && &entry.location == location)
+            || loc.is_exclusive(&old_loc.id)
+            || item == Some(entry.item)
+        {
+            continue;
+        }
+        if insert_at.is_none() && group.index_of(&old_loc.id) > index {
+            insert_at = Some(ordered.len());
+        }
+        ordered.push(entry.clone());
+    }
+    if let Some(id) = item {
+        ordered.insert(
+            insert_at.unwrap_or(ordered.len()),
+            WornEntry {
+                location: location.clone(),
+                item: id,
+            },
+        );
+    }
+    *worn = ordered;
+    Ok(())
 }
 
 fn find_location(

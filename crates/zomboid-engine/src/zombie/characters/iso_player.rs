@@ -29,7 +29,7 @@ pub struct IsoPlayer {
     pub zombie_kills: i32,
     /// (body location, index into `saved_items`) for each saved worn item whose index is in range. The original also
     /// drops locations its `BodyLocationGroup` does not know and lets `WornItems.setItem` replace conflicting items;
-    /// neither is modelled.
+    /// these rules are applied by `player_db::load_saved_player` after the group is available.
     pub worn_items: Vec<(ResourceLocation, usize)>,
     pub survivor_kills: i32,
     pub nutrition: Nutrition,
@@ -165,6 +165,33 @@ impl IsoPlayer {
             craft_history,
         })
     }
+    /// zombie.characters.IsoPlayer.load: resolve the saved worn slots with the running game's
+    /// BodyLocationGroup. An obsolete/unavailable inventory item clears the slot.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_worn_items(
+        &mut self,
+        group: &super::worn_items::body_locations::BodyLocationGroup,
+    ) -> Result<(), String> {
+        use super::player_equipment::set_worn_entry;
+        let mut worn = Vec::new();
+        for (location, index) in &self.worn_items {
+            let location_name = location.to_string();
+            if group
+                .locations
+                .borrow()
+                .iter()
+                .any(|l| l.id.java_to_string() == location_name)
+            {
+                let item = self.character.saved_items[*index].as_ref().map(|_| *index);
+                set_worn_entry(&mut worn, group, location, item)?;
+            }
+        }
+        self.worn_items = worn
+            .into_iter()
+            .map(|entry| (entry.location, entry.item))
+            .collect();
+        Ok(())
+    }
 }
 
 /// zombie.savefile.PlayerDB.PlayerData: one row of `localPlayers`.
@@ -183,16 +210,96 @@ pub struct PlayerData {
 /// zombie.savefile.PlayerDB.SQLPlayerStore, the reading part.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod player_db {
-    use super::PlayerData;
+    use super::{IsoPlayer, PlayerData};
+    use crate::zombie::scripting::script_manager::ScriptManager;
+    use std::path::Path;
+
+    /// zombie.savefile.PlayerDB.loadPlayer: load the selected row with this save's dictionary and
+    /// sandbox, resolving worn inventory references against the Human group initialized by Lua.
+    pub fn load_saved_player(
+        game: &Path,
+        db: &Path,
+        sql_id: i32,
+        scripts: &ScriptManager,
+    ) -> Result<IsoPlayer, String> {
+        use crate::java_nio::ByteBuffer;
+        use crate::zombie::characters::body_damage::body_part::BodySandbox;
+        use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
+        use crate::zombie::lua::lua_manager::{run_lua, LuaManager};
+        use crate::zombie::radio::media::recorded_media::RecordedMedia;
+        use crate::zombie::sandbox_options::SandboxOptions;
+        use crate::zombie::world::dictionary_data::DictionaryData;
+
+        let row = read_row(&open_read_only(db)?, sql_id)?;
+        let save = db.parent().ok_or("players.db has no parent directory")?;
+        let read =
+            |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        let dictionary =
+            DictionaryData::load_from_byte_buffer(&read(&save.join("WorldDictionary.bin"))?)?;
+        let mut sandbox = SandboxOptions::new();
+        let sandbox_path = save.join("map_sand.bin");
+        if sandbox_path.try_exists().map_err(|e| e.to_string())? {
+            sandbox.load(&read(&sandbox_path)?)?;
+        }
+        let opt = |name| sandbox.get_int(name).unwrap_or(0);
+        let body = BodySandbox {
+            transmission: opt("ZombieLore.Transmission"),
+            mortality: opt("ZombieLore.Mortality"),
+            injury_severity: opt("InjurySeverity"),
+        };
+        let media_file = save.join("recorded_media.bin");
+        let recorded_media = if media_file.try_exists().map_err(|e| e.to_string())? {
+            RecordedMedia::load(&read(&media_file)?)?
+        } else {
+            RecordedMedia::default()
+        };
+        let path = game.join("media/lua/shared/RecordedMedia/recorded_media.lua");
+        let media_lua =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let factory = InventoryItemFactory::new(&dictionary, scripts, recorded_media, &media_lua);
+        let mut player = IsoPlayer::load(
+            &mut ByteBuffer::wrap(&row.data),
+            row.world_version,
+            &factory,
+            &dictionary,
+            &body,
+        )?;
+        if row.is_dead {
+            player.character.body_damage.overall_body_health = 0.0;
+        }
+        let mut lua = LuaManager::init(game).map_err(|e| format!("{e:?}"))?;
+        let filename = lua
+            .loader
+            .borrow()
+            .get_absolute_path("media/lua/shared/NPCs/BodyLocations.lua")
+            .ok_or("missing BodyLocations.lua")?;
+        let prior_logs = lua.loader.borrow().log.len();
+        run_lua(
+            &lua.loader,
+            &lua.platform,
+            &lua.env,
+            &mut lua.thread,
+            &filename,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        if let Some(error) = lua.loader.borrow().log.get(prior_logs) {
+            return Err(error.clone());
+        }
+        let group = lua
+            .statics
+            .state
+            .body_locations
+            .borrow_mut()
+            .get_group("Human")
+            .map_err(|e| format!("{e:?}"))?;
+        player.resolve_worn_items(&group)?;
+        Ok(player)
+    }
 
     /// zombie.savefile.PlayerDB.SQLPlayerStore: the ids of `localPlayers` (`SELECT id FROM localPlayers`) and each row
     /// as `load(PlayerData)` reads it. Opened read-only.
     pub fn load_local_players(db: &std::path::Path) -> Result<Vec<PlayerData>, String> {
-        let conn = rusqlite::Connection::open_with_flags(
-            db,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|e| format!("{}: {e}", db.display()))?;
+        let conn = open_read_only(db)?;
         let ids: Vec<i32> = {
             let mut st = conn
                 .prepare("SELECT id FROM localPlayers")
@@ -202,27 +309,40 @@ pub mod player_db {
         };
         let mut out = Vec::new();
         for id in ids {
-            let mut st = conn
-                .prepare("SELECT data,worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?")
-                .map_err(|e| e.to_string())?;
-            let row = st
-                .query_row([id], |r| {
-                    Ok(PlayerData {
-                        sql_id: id,
-                        data: r.get(0)?,
-                        world_version: r.get(1)?,
-                        x: r.get::<_, f64>(2)? as f32,
-                        y: r.get::<_, f64>(3)? as f32,
-                        z: r.get::<_, f64>(4)? as f32,
-                        is_dead: r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
-                        name: r.get(6)?,
-                    })
-                })
-                .map_err(|e| e.to_string())?;
+            let row = read_row(&conn, id)?;
             out.push(row);
         }
         Ok(out)
     }
+
+    fn open_read_only(db: &Path) -> Result<rusqlite::Connection, String> {
+        rusqlite::Connection::open_with_flags(
+            db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("{}: {e}", db.display()))
+    }
+
+    /// zombie.savefile.PlayerDB.SQLPlayerStore.load: read just the row for the requested SQL ID.
+    fn read_row(conn: &rusqlite::Connection, id: i32) -> Result<PlayerData, String> {
+        let mut st = conn
+            .prepare("SELECT data,worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?")
+            .map_err(|e| e.to_string())?;
+        st.query_row([id], |r| {
+            Ok(PlayerData {
+                sql_id: id,
+                data: r.get(0)?,
+                world_version: r.get(1)?,
+                x: r.get::<_, f64>(2)? as f32,
+                y: r.get::<_, f64>(3)? as f32,
+                z: r.get::<_, f64>(4)? as f32,
+                is_dead: r.get::<_, Option<i64>>(5)?.unwrap_or(0) != 0,
+                name: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())
+    }
+
     /// zombie.savefile.PlayerDB.SQLPlayerStore.loadEverythingExceptBytes: the row `sqlId` of `localPlayers` without its
     /// data (`SELECT worldversion,x,y,z,isDead,name FROM localPlayers WHERE id=?`); None when there is no such row.
     /// Opened read-only.
