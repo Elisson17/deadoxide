@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 
 /// zombie.GameWindow.save(boolean): write and print each `map_ver.bin` fixture in the scratch save.
 fn newgamesave(scratch: &Path, source: &Path) -> Result<String, String> {
@@ -48,6 +49,27 @@ fn newgamesave(scratch: &Path, source: &Path) -> Result<String, String> {
         }
         out.push('\n');
     }
+    let init_dir = scratch.join("rust-init-empty");
+    let _ = init_new_game_empty(&init_dir)?;
+    let bytes = std::fs::read(init_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?;
+    let _ = write!(out, "dictionary init-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let readable =
+        std::fs::read(init_dir.join("WorldDictionaryReadable.lua")).map_err(|e| e.to_string())?;
+    let _ = write!(out, "dictionary readable-empty {} ", readable.len());
+    for byte in readable {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "dictionary transient-empty {} {}",
+        init_dir.join("WorldDictionary.tmp").exists(),
+        init_dir.join("WorldDictionaryLog.lua").exists()
+    );
     Ok(out)
 }
 

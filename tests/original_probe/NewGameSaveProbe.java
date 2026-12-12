@@ -6,6 +6,9 @@ import java.nio.ByteBuffer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import zombie.GameWindow;
+import zombie.ZomboidFileSystem;
+import zombie.core.Core;
+import zombie.world.WorldDictionary;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -51,6 +54,28 @@ public class NewGameSaveProbe extends SaveProbeBase {
             + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void initEmpty(File dir, java.io.PrintStream out) throws Exception {
+        File cache = new File(dir, "init-cache");
+        cache.mkdirs();
+        ZomboidFileSystem.instance.setCacheDir(cache.getAbsolutePath());
+        ZomboidFileSystem.instance.init();
+        zombie.core.random.RandStandard.INSTANCE.init();
+        Core.gameMode = "Sandbox";
+        Core.gameSaveWorld = "dictionary-init";
+        File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        save.mkdirs();
+        WorldDictionary.setIsNewGame(true);
+        WorldDictionary.init();
+        byte[] bytes = Files.readAllBytes(new File(save, "WorldDictionary.bin").toPath());
+        out.println("dictionary init-empty " + bytes.length + " "
+            + java.util.HexFormat.of().formatHex(bytes));
+        byte[] readable = Files.readAllBytes(new File(save, "WorldDictionaryReadable.lua").toPath());
+        out.println("dictionary readable-empty " + readable.length + " "
+            + java.util.HexFormat.of().formatHex(readable));
+        out.println("dictionary transient-empty " + new File(save, "WorldDictionary.tmp").exists() + " "
+            + new File(save, "WorldDictionaryLog.lua").exists());
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -62,5 +87,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         System.setOut(System.err);
         dictionary(dir, "empty", null, out);
         dictionary(dir, "loaded", new File(args[1]), out);
+        initEmpty(dir, out);
     }
 }
