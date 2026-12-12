@@ -178,6 +178,14 @@ pub(super) fn instance_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.core.skinnedmodel.population.PopTemplateManager.init: textures of living human players.
+pub(super) fn human_skins() -> (Vec<String>, Vec<String>) {
+    (
+        (1..=5).map(|i| format!("FemaleBody{i:02}")).collect(),
+        (1..=5).map(|i| format!("MaleBody{i:02}")).collect(),
+    )
+}
+
 /// The same resolved installed appearance is used by the menu drawer and by the new player.
 pub(super) fn copy_appearance(
     s: &Rc<JavaStatics>,
@@ -212,12 +220,11 @@ pub(super) fn copy_appearance(
         _ => Vec::new(),
     };
     // PopTemplateManager's skin lists exist for desktop previews; the Java headless oracle leaves them empty.
-    let mut female_skins = Vec::new();
-    let mut male_skins = Vec::new();
-    if s.state.sprite_renderer.borrow().avatar_previews {
-        female_skins.extend((1..=5).map(|i| format!("FemaleBody{i:02}")));
-        male_skins.extend((1..=5).map(|i| format!("MaleBody{i:02}")));
-    }
+    let (female_skins, male_skins) = if s.state.sprite_renderer.borrow().avatar_previews {
+        human_skins()
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let refs = VisualRefs {
         hair_styles: shared.hair_styles.as_ref(),
         beard_styles: shared.beard_styles.as_ref(),

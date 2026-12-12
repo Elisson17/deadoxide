@@ -173,6 +173,35 @@ pub struct LiveHumanVisual {
     pub body_visuals: Vec<String>,
 }
 
+impl From<&HumanVisual> for LiveHumanVisual {
+    /// zombie.core.skinnedmodel.visual.HumanVisual.load: expose the loaded byte colours as ImmutableColor values.
+    fn from(v: &HumanVisual) -> Self {
+        let color = |[r, g, b]: [i32; 3]| {
+            ImmutableColor::new_rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
+        };
+        Self {
+            skin_color: Some(v.skin_color.map_or(ImmutableColor::WHITE, color)),
+            skin_texture: v.skin_texture,
+            skin_texture_name: v.skin_texture_name.clone(),
+            zombie_rot_stage: v.zombie_rot_stage,
+            hair_color: v.hair_color.map(color),
+            beard_color: v.beard_color.map(color),
+            natural_hair_color: v.natural_hair_color.map(color),
+            natural_beard_color: v.natural_beard_color.map(color),
+            hair_model: v.hair_model.clone(),
+            non_attached_hair: v.non_attached_hair.clone(),
+            beard_model: v.beard_model.clone(),
+            body_hair: v.body_hair,
+            outfit: None,
+            body_visuals: v
+                .body_visuals
+                .iter()
+                .map(|item| item.full_type.clone())
+                .collect(),
+        }
+    }
+}
+
 impl Default for LiveHumanVisual {
     /// zombie.core.skinnedmodel.visual.HumanVisual(IHumanVisual): the field initialisers.
     fn default() -> Self {
