@@ -14,6 +14,7 @@
 //! the per-square colour of the library is ported. The `cutaway` oracle itself keeps `NothingVisible` (the headless
 //! server has no lighting).
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
@@ -27,8 +28,9 @@ use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
 use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
+use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight};
 use zomboid_engine::zombie::iso::lighting_jni::{
-    feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
+    feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
 };
 use zomboid_engine::zombie::iso::lighting_native::{LightingState, LightingVisibility, LEVEL_OFFSET};
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
@@ -109,9 +111,46 @@ impl CutawayFrame {
     }
 }
 
+/// What `LightingJNI.JNILighting.updateFBORenderChunk` caches per square from `getSquareLighting` (the ints of
+/// `lighting_colour::assemble`): the seen/canSee/couldSee bits, `lightInfo`, the dark multipliers, the light level and the
+/// eight vertex colours (`lightverts`, ABGR ints, alpha 255).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SquareLight {
+    pub vis: u8,
+    /// `lightInfo` r, g, b (`byte / 255`)
+    pub light_info: [f32; 3],
+    pub dark_multi: f32,
+    pub target_dark_multi: f32,
+    pub light_level: i32,
+    /// `cacheVertLight[0..8]`: 0..3 the floor level corners, 4..7 the corners one level up
+    pub verts: [u32; 8],
+}
+
+/// The square lights of the window by world position (x, y, level); a square the library does not know is absent.
+pub type LightMap = HashMap<(i32, i32, i32), SquareLight>;
+
+/// `JNILighting.updateFBORenderChunk`'s reading of the 43 ints (`kk` order: flags, colour, dark, target, level, 8 corners).
+fn square_light(o: &[i32; 43]) -> SquareLight {
+    let c = o[1];
+    SquareLight {
+        vis: (o[0] & 7) as u8,
+        light_info: [
+            (c & 0xFF) as f32 / 255.0,
+            (c >> 8 & 0xFF) as f32 / 255.0,
+            (c >> 16 & 0xFF) as f32 / 255.0,
+        ],
+        dark_multi: o[2] as f32 / 100000.0,
+        target_dark_multi: o[3] as f32 / 100000.0,
+        light_level: o[4],
+        verts: std::array::from_fn(|i| o[5 + i] as u32),
+    }
+}
+
 struct Prepared {
     /// the library's answer for the player's square and look (`VisKey`), made by the first frame that needs it
     lighting: Option<(LightingState, VisKey)>,
+    /// the sky colour (`GameTime.getSkyLightLevel`) the colour inputs of `lighting` were fed with
+    lighting_sky: Option<i32>,
     center: (i32, i32),
     stamps: Vec<((i32, i32), u64)>,
     st: ChunkStatics,
@@ -130,6 +169,13 @@ pub struct CutawayView {
     lerp: VisionLerp,
     /// Use the `cutaway` oracle's `NothingVisible` instead of the ported visibility (to compare with that oracle).
     nothing_visible: bool,
+    /// `GameTime.getSkyLightLevel()`: when set, the colour half of the library runs too (`light_map`)
+    sky_light: Option<i32>,
+    light_map: Option<Arc<LightMap>>,
+    /// the previous `light_map`, kept to find the chunks whose lights changed
+    light_map_prev: Option<Arc<LightMap>>,
+    /// chunks (wx, wy) whose square lights changed since the last `take_light_changed`
+    light_changed: Vec<(i32, i32)>,
 }
 
 fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
@@ -254,6 +300,7 @@ fn build_lighting(
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
     center: (i32, i32),
     args: &PlayerSetArgs,
+    sky: Option<i32>,
 ) -> LightingState {
     let width = 2 * WINDOW_RADIUS + 1;
     let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
@@ -267,7 +314,12 @@ fn build_lighting(
     }
     let grid = SquareGrid(all.iter().map(|q| ((q.x, q.y, q.z), *q)).collect());
     for q in &all {
-        ls.set_square(feed_square(sm, alias, &grid, q, 0));
+        let mut v = feed_square(sm, alias, &grid, q, 0);
+        if let Some(sky) = sky {
+            // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
+            v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
+        }
+        ls.set_square(v);
     }
     ls.player = args.player;
     ls.update(true);
@@ -288,6 +340,29 @@ impl CutawayView {
     /// thread), so the view can be compared with that oracle's output.
     pub fn set_nothing_visible(&mut self, on: bool) {
         self.nothing_visible = on;
+    }
+
+    /// `GameTime.getSkyLightLevel()` of the climate (`render_settings::sky_light_level`). `Some` turns the colour half of the
+    /// lighting on for the following frames; `None` leaves the squares unlit (the old behaviour).
+    pub fn set_sky_light(&mut self, sky: Option<i32>) {
+        if self.sky_light != sky {
+            self.sky_light = sky;
+            if sky.is_none() {
+                self.light_map = None;
+                self.light_map_prev = None;
+            }
+        }
+    }
+
+    /// The square lights of the last `update`, or `None` while the colour half is off.
+    pub fn light_map(&self) -> Option<Arc<LightMap>> {
+        self.light_map.clone()
+    }
+
+    /// The chunks (wx, wy) whose square lights changed since the last call (the original invalidates the level of the chunk:
+    /// `JNILighting.updateFBORenderChunk` -> `FBORenderLevels.invalidateLevel`).
+    pub fn take_light_changed(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.light_changed)
     }
 
     /// The frame computed by the last `update`.
@@ -329,12 +404,45 @@ impl CutawayView {
         // isCouldSee/isCanSee: the visibility half of the native lighting, recomputed when the player's square or look moves
         let args = player_args(self.vision.as_ref(), &mut self.lerp, &p.st, &p.handles, &player);
         let key = vis_key(&player, &args);
-        if p.lighting.as_ref().is_none_or(|l| l.1 != key) {
-            p.lighting = Some((build_lighting(&p.st, sm, alias, center, &args), key));
+        if p.lighting.as_ref().is_none_or(|l| l.1 != key) || p.lighting_sky != self.sky_light {
+            p.lighting = Some((
+                build_lighting(&p.st, sm, alias, center, &args, self.sky_light),
+                key,
+            ));
+            p.lighting_sky = self.sky_light;
+            self.light_map = None;
         }
         let Some((lstate, _)) = p.lighting.as_ref() else {
             return Vec::new();
         };
+        if let (Some(sky), None) = (self.sky_light, &self.light_map) {
+            // the colour half of the library: PLACEHOLDER, no global lights (lamps, room lights, torches are not fed)
+            let lights: [GlobalLight; 0] = [];
+            let map: LightMap = colour_pass(lstate, &lights, sky)
+                .into_iter()
+                .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
+                .collect();
+            let mut changed: Vec<(i32, i32)> = Vec::new();
+            let old = self.light_map_prev.as_deref();
+            for (k, v) in &map {
+                if old.is_none_or(|o| o.get(k) != Some(v)) {
+                    changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
+                }
+            }
+            if let Some(o) = old {
+                for k in o.keys().filter(|k| !map.contains_key(k)) {
+                    changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
+                }
+            }
+            changed.sort_unstable();
+            changed.dedup();
+            self.light_changed.extend(changed);
+            self.light_changed.sort_unstable();
+            self.light_changed.dedup();
+            let map = Arc::new(map);
+            self.light_map_prev = Some(Arc::clone(&map));
+            self.light_map = Some(map);
+        }
         let lighting_vis = LightingVisibility {
             state: lstate,
             player_x: fx,
@@ -500,6 +608,7 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
     }
     let mut p = Prepared {
         lighting: None,
+        lighting_sky: None,
         center,
         stamps,
         st,
