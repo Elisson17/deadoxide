@@ -1112,7 +1112,8 @@ fn map_ver_matches_original() {
     check("mapver", &[&save, crafted.to_str().expect("utf-8 path")]);
 }
 
-/// `GameWindow.save(boolean)` and `DictionaryData.saveToByteBuffer` write the original file encodings.
+/// `GameWindow.save(boolean)`, `WorldDictionary.init` with empty lists and `PlayerDB.SQLPlayerStore.add` write the
+/// original file encodings; the player blob comes from the isolated save, so this does not cover `IsoPlayer.save`.
 #[test]
 fn new_game_save_writers_match_original() {
     let Some(save) = profile_save() else {
@@ -1122,7 +1123,11 @@ fn new_game_save_writers_match_original() {
     let scratch = oracle_scratch("newgamesave");
     check(
         "newgamesave",
-        &[&scratch, &format!("{save}/WorldDictionary.bin")],
+        &[
+            &scratch,
+            &format!("{save}/WorldDictionary.bin"),
+            &format!("{save}/players.db"),
+        ],
     );
 }
 

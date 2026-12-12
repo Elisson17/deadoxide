@@ -315,6 +315,59 @@ pub mod player_db {
         Ok(out)
     }
 
+    /// zombie.savefile.PlayerDBHelper.create and PlayerDB.SQLPlayerStore.add: create the local-player tables and
+    /// insert one already serialized player row. IsoPlayer.save, which produces `row.data`, is still NOT PORTED.
+    pub fn write_local_player(db: &Path, row: &PlayerData) -> Result<(), String> {
+        use std::io::{Seek as _, Write as _};
+
+        let fresh = !db.try_exists().map_err(|e| e.to_string())?;
+        if let Some(parent) = db.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut conn = rusqlite::Connection::open(db).map_err(|e| e.to_string())?;
+        if fresh {
+            conn.execute_batch(
+                "CREATE TABLE localPlayers (id   INTEGER PRIMARY KEY NOT NULL,name STRING,wx    INTEGER,wy    INTEGER,x    FLOAT,y    FLOAT,z    FLOAT,worldversion    INTEGER,data BLOB,isDead BOOLEAN);\
+                 CREATE TABLE networkPlayers (id   INTEGER PRIMARY KEY NOT NULL,world TEXT,username TEXT,playerIndex   INTEGER,name STRING,steamid STRING,x    FLOAT,y    FLOAT,z    FLOAT,worldversion    INTEGER,data BLOB,isDead BOOLEAN,splitUsername STRING);\
+                 CREATE INDEX inpusername ON networkPlayers (username);",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        conn.execute_batch("PRAGMA JOURNAL_MODE=TRUNCATE;")
+            .map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let wx = (row.x.floor() as i32) / 8;
+        let wy = (row.y.floor() as i32) / 8;
+        tx.execute(
+            "INSERT INTO localPlayers(wx,wy,x,y,z,worldversion,data,isDead,name,id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            rusqlite::params![
+                wx,
+                wy,
+                f64::from(row.x),
+                f64::from(row.y),
+                f64::from(row.z),
+                row.world_version,
+                &row.data,
+                row.is_dead,
+                row.name,
+                row.sql_id,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        // org.sqlite's SQLite 3.48.0 writes its library version at header offset 96. The bundled SQLite used by
+        // rusqlite is 3.46.0; this field is the only byte difference for the same SQL statements and player row.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(db)
+            .map_err(|e| e.to_string())?;
+        file.seek(std::io::SeekFrom::Start(96))
+            .map_err(|e| e.to_string())?;
+        file.write_all(&3_048_000u32.to_be_bytes())
+            .map_err(|e| e.to_string())
+    }
+
     fn open_read_only(db: &Path) -> Result<rusqlite::Connection, String> {
         rusqlite::Connection::open_with_flags(
             db,

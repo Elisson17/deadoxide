@@ -2,12 +2,13 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use zomboid_engine::zombie::characters::iso_player::player_db;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 
 /// zombie.GameWindow.save(boolean): write and print each `map_ver.bin` fixture in the scratch save.
-fn newgamesave(scratch: &Path, source: &Path) -> Result<String, String> {
+fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String, String> {
     let cases = [
         ("rosewood", Some("Muldraugh, KY")),
         (
@@ -70,12 +71,29 @@ fn newgamesave(scratch: &Path, source: &Path) -> Result<String, String> {
         init_dir.join("WorldDictionary.tmp").exists(),
         init_dir.join("WorldDictionaryLog.lua").exists()
     );
+    let player_db_file = scratch.join("rust-playerdb/players.db");
+    if player_db_file.try_exists().map_err(|e| e.to_string())? {
+        std::fs::remove_file(&player_db_file).map_err(|e| e.to_string())?;
+    }
+    let player = player_db::load_local_players(source_db)?
+        .into_iter()
+        .find(|row| row.sql_id == 1)
+        .ok_or("source player missing")?;
+    player_db::write_local_player(&player_db_file, &player)?;
+    let bytes = std::fs::read(player_db_file).map_err(|e| e.to_string())?;
+    let _ = write!(out, "playerdb file {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
     Ok(out)
 }
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("newgamesave") if a.len() == 5 => newgamesave(Path::new(&a[3]), Path::new(&a[4])),
+        Some("newgamesave") if a.len() == 6 => {
+            newgamesave(Path::new(&a[3]), Path::new(&a[4]), Path::new(&a[5]))
+        }
         _ => return None,
     })
 }
