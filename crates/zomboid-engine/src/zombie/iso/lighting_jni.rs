@@ -138,6 +138,8 @@ pub fn feed_square<G: GetSquare>(
         room_id: if sq.room.is_some() || sq.room_id != -1 { sq.room_id } else { -1 },
         objects,
         flags: 0,
+        target: 0.0,
+        colour: ColourInputs::default(),
     }
 }
 
@@ -341,4 +343,140 @@ pub struct PlayerSetArgs {
     pub player: VisPlayer,
     pub ghost: bool,
     pub short_sighted: bool,
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// LightingJNI.updateChunk, colour inputs
+// ---------------------------------------------------------------------------------------------------------------
+
+use super::lighting_native::ColourInputs;
+use super::sprite_details::iso_flag_type::IsoFlagType;
+
+/// zombie.iso.IsoGridSquare.getOpenAir: exterior, and nothing (or an open-air square) above.
+fn open_air<G: GetSquare>(g: &G, sq: &IsoGridSquare) -> bool {
+    if !sq.has(IsoFlagType::exterior) {
+        return false;
+    }
+    match g.get_grid_square(sq.x, sq.y, sq.z + 1) {
+        Some(u) => open_air(g, u),
+        None => sq.z >= 0,
+    }
+}
+
+/// zombie.iso.objects.IsoBarricade.getLightTransmission
+fn barricade_light_transmission(b: &IsoBarricade) -> f32 {
+    if b.metal_health > 0 {
+        0.0
+    } else if b.metal_bar_health > 0 {
+        1.0
+    } else {
+        1.0 - b.num_planks() as f32 * 0.15
+    }
+}
+
+/// zombie.iso.LightingJNI.updateChunk, the part after the vision inputs: `squareSet`'s colour arguments (the eight
+/// vision-unblocked bits, canGoUp/Down, openAir, lightLevel) and `squareSetLightTransmission`. `sky_light` is
+/// `GameTime.getSkyLightLevel()`, written to `lightLevel` of an open-air square.
+/// PLACEHOLDER: door curtains are not modelled in the engine, so a closed door always counts as `HasCurtains() == null`.
+pub fn feed_colour_inputs<G: GetSquare>(
+    sm: &IsoSpriteManager,
+    alias: &TilePropertyAliasMap,
+    g: &G,
+    sq: &IsoGridSquare,
+    sky_light: i32,
+) -> ColourInputs {
+    let open = open_air(g, sq);
+    // DIRECTIONS[i] (ordinal order N NW W SW S SE E NE) -> the byte at +0x1c (squareSet 0x180015b50)
+    const PERM: [u8; 8] = [1, 4, 0, 7, 3, 6, 2, 5];
+    let mut vision_unblocked = 0u8;
+    for (i, d) in super::iso_directions::VALUES.iter().enumerate() {
+        let r = sq.test_vision_adjacent(sm, alias, g, d.dx(), d.dy(), 0, true, false, false);
+        if r != super::iso_grid_square::TestResults::Blocked {
+            vision_unblocked |= 1 << PERM[i];
+        }
+    }
+    let up = sq.test_vision_adjacent(sm, alias, g, 0, 0, 1, true, false, false);
+    let down = sq.test_vision_adjacent(sm, alias, g, 0, 0, -1, true, false, false);
+    let mut intensity = [f32::MAX; 4]; // W N E S
+    let mut tint = [[0.0f32; 3]; 4];
+    let min = |a: &mut f32, b: f32| *a = a.min(b);
+    for o in sq.objects.iter().filter(|o| o.special) {
+        match &o.kind {
+            ObjectKind::IsoCurtain(c) => {
+                let prop = |name: &str| o.sprite.and_then(|s| sm.sprite(s).properties.get(alias, name));
+                let chan = |name: &str| {
+                    prop(name).map_or(0.0, |v| crate::java::parse_int(v).unwrap_or(0).clamp(0, 255) as f32 / 255.0)
+                };
+                let (r, gg, b) = (chan("LightFilterR"), chan("LightFilterG"), chan("LightFilterB"));
+                let mut inten = 0.33f32;
+                if let Some(v) = prop("LightFilterIntensity") {
+                    inten = crate::java::parse_int(v).unwrap_or(0).max(0) as f32 / 100.0;
+                }
+                if let Some(v) = prop("LightFilterMix") {
+                    inten = crate::java::parse_int(v).unwrap_or(0).max(0) as f32 / 100.0;
+                }
+                let ty = o.get_type(sm);
+                let side = if ty == T::curtainW {
+                    Some(0)
+                } else if ty == T::curtainN {
+                    Some(1)
+                } else if ty == T::curtainE {
+                    Some(2)
+                } else if ty == T::curtainS {
+                    Some(3)
+                } else {
+                    None
+                };
+                if let Some(i) = side {
+                    if !c.open {
+                        min(&mut intensity[i], inten);
+                        tint[i] = [r, gg, b];
+                    }
+                }
+            }
+            ObjectKind::IsoDoor(d) => {
+                if !d.open {
+                    min(&mut intensity[if d.north { 1 } else { 0 }], 0.15);
+                }
+            }
+            ObjectKind::IsoThumpable(t) => {
+                barricade_intensity(g, sq, t.north, &mut intensity);
+            }
+            ObjectKind::IsoWindow(w) => barricade_intensity(g, sq, w.north, &mut intensity),
+            _ => {}
+        }
+    }
+    let mut transmission = [[0.0f32; 5]; 4];
+    for i in 0..4 {
+        let inten = if intensity[i] == f32::MAX { 0.0 } else { intensity[i] };
+        transmission[i] = [tint[i][0], tint[i][1], tint[i][2], inten, 0.0];
+    }
+    ColourInputs {
+        vision_unblocked,
+        can_go_up: up != super::iso_grid_square::TestResults::Blocked,
+        can_go_down: down != super::iso_grid_square::TestResults::Blocked,
+        open_air: open,
+        light_level: if open { sky_light } else { 0 },
+        transmission,
+    }
+}
+
+/// the barricade branch of the thumpable and window cases of `updateChunk`: same-square barricade limits W/N, the one
+/// on the opposite square limits E/S.
+fn barricade_intensity<G: GetSquare>(g: &G, sq: &IsoGridSquare, north: bool, intensity: &mut [f32; 4]) {
+    let same = barricade_on_square(Some(sq), if north { IsoDirections::N } else { IsoDirections::W });
+    let opposite = if north {
+        g.get_grid_square(sq.x, sq.y - 1, sq.z)
+    } else {
+        g.get_grid_square(sq.x - 1, sq.y, sq.z)
+    };
+    let opp = barricade_on_square(opposite, if north { IsoDirections::S } else { IsoDirections::E });
+    if let Some(b) = same {
+        let i = if north { 1 } else { 0 };
+        intensity[i] = intensity[i].min(barricade_light_transmission(b));
+    }
+    if let Some(b) = opp {
+        let i = if north { 3 } else { 2 };
+        intensity[i] = intensity[i].min(barricade_light_transmission(b));
+    }
 }

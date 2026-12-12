@@ -24,6 +24,7 @@ pub mod iso_meta_grid;
 pub mod iso_moving_object;
 pub mod iso_object;
 pub mod iso_world;
+pub mod lighting_colour;
 pub mod lighting_jni;
 pub mod lighting_native;
 pub mod lot_header;

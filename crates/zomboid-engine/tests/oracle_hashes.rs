@@ -161,6 +161,11 @@ fn playerneeds_matches_original() {
 }
 
 #[test]
+fn lightingcolor_matches_original() {
+    check("lightingcolor", &[]);
+}
+
+#[test]
 fn playerstart_matches_original() {
     check("playerstart", &[]);
 }

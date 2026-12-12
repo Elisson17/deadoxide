@@ -182,9 +182,6 @@ public class LightingColorProbe {
                         LightingJNI.DoLightingUpdateNew(nanos += 33_000_000L, frame == 0);
                         Thread.sleep(2);
                     }
-                    int px0 = (int) Math.floor(pos.x()), py0 = (int) Math.floor(pos.y());
-                    if (LightingJNI.getSquareLighting(0, px0, py0, (int) Math.floor(pos.z()) + 32, arr))
-                        out.println("T\t" + frame + "\t" + Arrays.toString(Arrays.copyOf(arr, 14)));
                 }
                 int px = (int) Math.floor(pos.x()), py = (int) Math.floor(pos.y());
                 for (int z = 0; z <= 1; z++) for (int y = py - radius; y <= py + radius; y++) for (int x = px - radius; x <= px + radius; x++) {

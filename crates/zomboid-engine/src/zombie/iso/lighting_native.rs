@@ -46,7 +46,7 @@ pub struct VisObject {
 }
 
 /// A square of the DLL's copy (`squareSet`): what the vision path reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct VisSquare {
     pub x: i32,
     pub y: i32,
@@ -63,6 +63,25 @@ pub struct VisSquare {
     pub objects: Vec<VisObject>,
     /// the published flag byte: bit 0 seen, bit 1 canSee, bit 2 couldSee
     pub flags: u8,
+    /// `fVar24` of 0x1800041a0 (array +0x38 of the level bank): 1.0 when the square is seen (or in view), 0.0 when not.
+    /// Left as it was when the vision pass returns early (see-all, no player square).
+    pub target: f32,
+    /// colour half inputs (`squareSet` / `squareSetLightTransmission`), see `lighting_colour`
+    pub colour: ColourInputs,
+}
+
+/// What `LightingJNI.updateChunk` hands the library besides the vision inputs: byte +0x1c (the eight
+/// `testVisionAdjacent != Blocked` bits, permuted: bit 0 W, 1 N, 2 E, 3 S, 4 NW, 5 NE, 6 SE, 7 SW), byte +0x1d bits
+/// 0 canGoUp, 1 canGoDown, 2 openAir, the fed `lightLevel` (+0x18) and the four light-transmission records
+/// (W, N, E, S: r, g, b, intensity, 0 at +0xa8, +0xbc, +0xd0, +0xe4).
+#[derive(Clone, Debug, Default)]
+pub struct ColourInputs {
+    pub vision_unblocked: u8,
+    pub can_go_up: bool,
+    pub can_go_down: bool,
+    pub open_air: bool,
+    pub light_level: i32,
+    pub transmission: [[f32; 5]; 4],
 }
 
 impl VisSquare {
@@ -539,8 +558,11 @@ impl LightingState {
         if could_see && room_id != -1 {
             self.visible_rooms.insert(room_id);
         }
+        // 0x180004551: `fVar24` is 1.0 unless the square is neither seen before nor seen now (`bVar16 == 0`)
+        let target = if seen { 1.0 } else { 0.0 };
         if let Some(s) = self.squares.get_mut(&key) {
             s.flags = u8::from(seen) | (u8::from(can_see) << 1) | (u8::from(could_see) << 2);
+            s.target = target;
         }
     }
 
