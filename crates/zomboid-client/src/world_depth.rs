@@ -181,6 +181,10 @@ pub struct WorldDepth {
     cut_refresh: bool,
     cut_frame: CutawayFrame,
     cut_dirty: HashSet<ChunkKey>,
+    /// the per-square light of the chunks' sprites (lighting.rs); `None` draws every sprite unlit
+    light: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
+    /// `DesaturationVal` of the screen shader, `Some` when the screen pass of `screen.frag` is applied to the chunk composite
+    screen_desaturation: Option<f32>,
     static_flags: StaticRenderFlags,
     render_info_cache: StaticRenderInfoCache,
     chunk_usage: HashMap<(i32, i32), ChunkUsage>,
@@ -596,6 +600,8 @@ impl WorldDepth {
             cut_refresh: false,
             cut_frame: CutawayFrame::default(),
             cut_dirty: HashSet::new(),
+            light: None,
+            screen_desaturation: None,
             static_flags: StaticRenderFlags::load(root)?,
             render_info_cache: StaticRenderInfoCache::default(),
             chunk_usage: HashMap::new(),
@@ -723,6 +729,10 @@ impl WorldDepth {
             Err(e) => log::warn!("wall cutaway disabled: {e}"),
         }
     }
+    /// The chunk FBO path (the only one that takes per-vertex light colours) is on.
+    pub fn lighting_supported(&self) -> bool {
+        self.fbo_enabled
+    }
     pub fn cutaway_enabled(&self) -> bool {
         self.cut_enabled && self.fbo_enabled
     }
@@ -732,6 +742,24 @@ impl WorldDepth {
             return;
         }
         self.cut_frame = view.frame().clone();
+        self.cut_dirty.extend(changed.iter().copied());
+    }
+    /// Take the square lights `view` just computed (`CutawayView::light_map`); the chunks in `changed` are rebuilt by
+    /// `refresh_cutaway` (the original invalidates the chunk level when a vertex light changes). `screen_desaturation` is the
+    /// `DesaturationVal` of the screen shader, `None` for no screen pass.
+    pub fn apply_lighting(
+        &mut self,
+        map: Option<std::sync::Arc<zomboid_scene::cutaway_view::LightMap>>,
+        changed: &[(i32, i32)],
+        screen_desaturation: Option<f32>,
+    ) {
+        let was_lit = self.light.is_some();
+        self.light = map;
+        self.screen_desaturation = screen_desaturation;
+        if was_lit != self.light.is_some() {
+            self.cut_dirty
+                .extend(self.chunk_usage.keys().copied());
+        }
         self.cut_dirty.extend(changed.iter().copied());
     }
     /// Rebuild the chunk tiles of walls that were cut or restored. Page mode rebuilds only those chunks; the atlas mode
@@ -1177,6 +1205,7 @@ impl WorldDepth {
             .collect();
         dirty.extend(roof_dirty);
         let remap = &self.page_remap;
+        let light = self.light.clone();
         let mut dependencies = HashSet::new();
         for chunk in &chunks {
             if dirty.contains(&chunk.key) {
@@ -1278,6 +1307,13 @@ impl WorldDepth {
                     square: [m.0 as f32, m.1 as f32, m.2 as f32],
                     mode,
                 };
+                let col = crate::lighting::tile_colours(
+                    light.as_deref(),
+                    (m.0, m.1, m.2),
+                    *kind,
+                    info.layer,
+                    info.sprite_index,
+                );
                 if let Some((cut, attached)) = cut_object(&self.cut_frame, &info, m) {
                     // DoCutawayShader draws this wall through the mask instead of the whole sprite (no seam fix)
                     for pass in &cut.passes {
@@ -1309,6 +1345,7 @@ impl WorldDepth {
                             parent,
                             seams: Vec::new(),
                             cut: Some(c.mask),
+                            col,
                         });
                     }
                     continue;
@@ -1320,6 +1357,7 @@ impl WorldDepth {
                     parent,
                     seams,
                     cut: None,
+                    col,
                 });
             }
         }
@@ -1611,6 +1649,7 @@ impl WorldDepth {
             fbo.set_high_res(self.fbo_high_res);
             // sprite rectangles of the cut walls only, found by atlas position
             let cut_frame = &self.cut_frame;
+            let light = self.light.clone();
             let cut_sprites: HashMap<(u32, u32, u32), Sprite> = if cut_frame.objects.is_empty() {
                 HashMap::new()
             } else {
@@ -1640,6 +1679,13 @@ impl WorldDepth {
                         square: [m.0 as f32, m.1 as f32, m.2 as f32],
                         mode,
                     };
+                    let col = crate::lighting::tile_colours(
+                        light.as_deref(),
+                        (m.0, m.1, m.2),
+                        *kind,
+                        info.layer,
+                        info.sprite_index,
+                    );
                     if let Some((cut, attached)) = cut_object(cut_frame, &info, *m) {
                         let Some(sprite) = cut_sprites.get(&key(v)) else {
                             return Vec::new();
@@ -1665,6 +1711,7 @@ impl WorldDepth {
                                     parent: None,
                                     seams: Vec::new(),
                                     cut: Some(c.mask),
+                                    col,
                                 })
                             })
                             .collect();
@@ -1676,6 +1723,7 @@ impl WorldDepth {
                         parent: None,
                         seams: Vec::new(),
                         cut: None,
+                        col,
                     }]
                 });
             fbo.sync(
@@ -1840,7 +1888,11 @@ impl WorldDepth {
             ],
             light: cam.light_vec4(),
             origin: [(center[0] / 8.).floor(), (center[1] / 8.).floor()],
-            pad: [if cam.zoom >= 4.0 { 1.0 } else { 0.0 }, 0.0],
+            // pad.y: 0 = no screen pass, 1 + DesaturationVal = the screen pass of screen.frag in the chunk composite
+            pad: [
+                if cam.zoom >= 4.0 { 1.0 } else { 0.0 },
+                self.screen_desaturation.map_or(0.0, |d| 1.0 + d),
+            ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let viewport = Bounds::viewport(cam, size);

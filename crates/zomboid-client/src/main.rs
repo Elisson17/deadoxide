@@ -9,6 +9,7 @@ mod desktop_zombie_paths;
 mod desktop_zombies;
 mod inventory_panel;
 mod light;
+mod lighting;
 mod lua_inventory;
 mod lua_ui_renderer;
 mod menu;
@@ -375,6 +376,9 @@ struct Gfx {
     /// `ClimateManager.getDayLightStrength()` of the live climate; the player inputs of the visibility pass of the lighting
     /// library (`LightingJNI.updatePlayer`) are fed from the character only once it is known
     day_light_strength: Option<f32>,
+    /// the ported light (lighting.rs): `--no-light` leaves `lit` false and every sprite unlit
+    lit: bool,
+    light: Option<lighting::ClimateLight>,
 }
 
 struct GpuInstanceBand {
@@ -834,6 +838,8 @@ impl Gfx {
             cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
             cutaway_clock: std::time::Instant::now(),
             day_light_strength: None,
+            lit: !std::env::args().any(|a| a == "--no-light"),
+            light: None,
         };
         gfx.set_instances(scene);
         if let Some(e) = gfx.depth_error.take() {
@@ -965,11 +971,15 @@ impl Gfx {
         let center = [p.x, p.y];
         // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
         // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
+        let lit = self.lit && self.light.is_some();
         if self
             .world_depth
             .as_ref()
-            .is_some_and(|d| d.cutaway_enabled())
+            .is_some_and(|d| d.cutaway_enabled() || (lit && d.lighting_supported()))
         {
+            // GameTime.getSkyLightLevel for the colour half of the lighting library; none turns it off
+            self.cutaway
+                .set_sky_light(self.light.filter(|_| self.lit).map(|l| l.sky));
             let a = sample.map_or_else(|| player.angle(), |s| s.angle);
             let time_ms = 1_000_000 + self.cutaway_clock.elapsed().as_millis() as i64;
             // LightingJNI.updatePlayer reads the live character: stats, moodles, traits, the climate's day light, the look
@@ -996,6 +1006,11 @@ impl Gfx {
             );
             if let Some(d) = self.world_depth.as_mut() {
                 d.apply_cutaway(&self.cutaway, &changed);
+                d.apply_lighting(
+                    self.cutaway.light_map(),
+                    &self.cutaway.take_light_changed(),
+                    self.light.filter(|_| lit).map(|l| l.desaturation),
+                );
                 d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
@@ -1206,6 +1221,18 @@ fn screenshot(
         fbo,
     )
     .map_err(anyhow::Error::msg)?;
+    if let Some(c) = climate {
+        // SandboxOptions.nightDarkness of the save (the default 3 without one)
+        let night_darkness = save_dir
+            .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
+            .and_then(|bytes| {
+                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+                sb.load(&bytes).ok()?;
+                sb.get_int("NightDarkness")
+            })
+            .unwrap_or(3);
+        gfx.light = Some(lighting::climate_light(c, night_darkness));
+    }
     let extent = wgpu::Extent3d {
         width: size.0,
         height: size.1,
@@ -3854,7 +3881,12 @@ impl ApplicationHandler for App {
                             let _ =
                                 desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
                             l.gfx.day_light_strength = Some(cl.sight().daylight);
-                            if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
+                            // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
+                            l.gfx.light = Some(lighting::climate_light(cl, 3));
+                            // the ported light replaces the global colour proxy below
+                            if l.gfx.lit {
+                                self.cam.light_rgb = [1.0; 3];
+                            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
                                 self.cam.light_rgb = [
                                     (rgb[0] * 1.9).clamp(0.18, 1.0),
                                     (rgb[1] * 1.9).clamp(0.20, 1.0),
@@ -4846,7 +4878,10 @@ fn run_main_with_character(
                     Ok(mut cl) => {
                         let _ = desktop_climate::tick_desktop_climate(&mut cl, clk, &mut rng);
                         if explicit_tod.is_some() || a.iter().any(|s| s == "--climate-light") {
-                            if let Some(rgb) = desktop_climate::exterior_light_proxy(&cl, true) {
+                            // the ported light (lighting.rs) replaces this global colour proxy unless `--no-light`
+                            if !a.iter().any(|s| s == "--no-light") {
+                                cam.light_rgb = [1.0; 3];
+                            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(&cl, true) {
                                 // `exterior_light_proxy` multiplies `exterior * global_light_intensity` (~0.52 at noon);
                                 // scale to match the original PZ screen shader's ~1.0 midday exposure while keeping
                                 // authentic dawn/dusk tints and deep-blue night visibility.

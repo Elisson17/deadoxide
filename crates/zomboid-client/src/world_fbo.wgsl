@@ -53,6 +53,8 @@ struct VOut {
     @location(7) mask_px:vec2<f32>,
     @location(8) @interpolate(flat) parent_origin:vec2<i32>,
     @location(9) @interpolate(flat) mask_layer:i32,
+    // chunkShader.vert `col`: the light colour of the quad corner, interpolated across the quad
+    @location(10) col:vec3<f32>,
 };
 fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
     if (mode & 3u)==2u {return square+vec3<f32>(0.99,0.99,0.0);}
@@ -61,9 +63,11 @@ fn anchor(square:vec3<f32>,mode:u32)->vec3<f32>{
 }
 fn make_vertex(vi:u32,rect:vec4<f32>,uv:vec4<f32>,layer:f32,mode:u32,alpha:f32,
     parent_uv:vec4<f32>,parent_layer:u32,parent_origin:vec2<u32>,
-    seam_x:vec4<f32>,seam_y:vec4<f32>,seam_trim:vec2<f32>,mask_slot:u32)->VOut{
+    seam_x:vec4<f32>,seam_y:vec4<f32>,seam_trim:vec2<f32>,mask_slot:u32,cols:vec4<u32>)->VOut{
     let corner=vec2<f32>(f32(vi&1u),f32((vi>>1u)&1u));
     var out:VOut;
+    // our strip is TL, TR, BL, BR; the four colours are TextureDraw col0..col3 = TL, TR, BR, BL
+    out.col=unpack4x8unorm(cols[select(vi,5u-vi,vi>=2u)]).rgb;
     out.pos=vec4<f32>(rect.xy+corner*rect.zw,0.5,1.0);
     out.uv=mix(uv.xy,uv.zw,corner);
     out.layer=i32(layer+0.5);
@@ -99,8 +103,8 @@ fn vs_local(@builtin(vertex_index) vi:u32,@location(0) rect:vec4<f32>,
     @location(4) mode:u32,@location(5) alpha:f32,@location(6) parent_uv:vec4<f32>,
     @location(7) parent_layer:u32,@location(8) parent_origin:vec2<u32>,
     @location(9) seam_x:vec4<f32>,@location(10) seam_y:vec4<f32>,
-    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32)->VOut{
-    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot);
+    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32,@location(14) cols:vec4<u32>)->VOut{
+    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot,cols);
     let local=(out.pos.xy-chunk.rect.xy)/chunk.rect.zw;
     out.pos=vec4<f32>(local*vec2<f32>(2.0,-2.0)+vec2<f32>(-1.0,1.0),0.5,1.0);
     let p=anchor(square,mode);
@@ -114,8 +118,8 @@ fn vs_world(@builtin(vertex_index) vi:u32,@location(0) rect:vec4<f32>,
     @location(4) mode:u32,@location(5) alpha:f32,@location(6) parent_uv:vec4<f32>,
     @location(7) parent_layer:u32,@location(8) parent_origin:vec2<u32>,
     @location(9) seam_x:vec4<f32>,@location(10) seam_y:vec4<f32>,
-    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32)->VOut{
-    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot);
+    @location(11) seam_trim:vec2<f32>,@location(12) mask_slot:u32,@location(13) depth_delta:f32,@location(14) cols:vec4<u32>)->VOut{
+    var out=make_vertex(vi,rect,uv,layer,mode,alpha,parent_uv,parent_layer,parent_origin,seam_x,seam_y,seam_trim,mask_slot,cols);
     out.pos=vec4<f32>((out.pos.xy-cam.center)*cam.scale*vec2<f32>(1.0,-1.0),0.5,1.0);
     let p=anchor(square,mode);
     out.bounds=vec2<f32>(square_depth(p+vec3<f32>(1.0)),square_depth(p));
@@ -190,7 +194,8 @@ fn fragment(i:VOut,c0:vec4<f32>,light:f32)->Fragment{
     if (i.mode&8u)==0u{
         premult=vec3<f32>((vec3<u32>(round(c.rgb*255.0))*u32(round(c.a*255.0)))/255u)/255.0;
     }
-    out.color=vec4<f32>(premult*light*i.alpha,alpha);
+    // chunkShader.frag: gl_FragColor = texture * col
+    out.color=vec4<f32>(premult*i.col*light*i.alpha,alpha);
     out.depth=clamp(depth,0.0,1.0);
     return out;
 }

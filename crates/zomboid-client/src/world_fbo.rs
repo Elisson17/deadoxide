@@ -30,6 +30,8 @@ struct FboTile {
     seam_trim: [f32; 2],
     mask_slot: u32,
     depth_delta: f32,
+    /// the four quad colours (ABGR, top-left, top-right, bottom-right, bottom-left): the light of the square (lighting.rs)
+    col: [u32; 4],
     parent_generation: u32,
     draw_square: [i32; 3],
 }
@@ -58,6 +60,7 @@ pub(super) struct FboInput {
     pub parent: Option<ParentDepth>,
     pub seams: Vec<SeamDraw>,
     pub cut: Option<CutMask>,
+    pub col: [u32; 4],
 }
 impl FboTile {
     fn new(tile: Tile, alpha: f32, parent: ParentDepth, depth_delta: f32) -> Self {
@@ -72,6 +75,7 @@ impl FboTile {
             seam_trim: [0.; 2],
             mask_slot: 0,
             depth_delta,
+            col: [0xFFFF_FFFF; 4],
             parent_generation: parent.generation,
             draw_square: tile.square.map(|v| v as i32),
         }
@@ -165,6 +169,7 @@ fn source_batches(
                  parent,
                  seams,
                  cut,
+                 col,
              }| {
                 if info.depth_flags & 4 != 0 {
                     tile.mode |= 4;
@@ -185,6 +190,7 @@ fn source_batches(
                     ),
                     page,
                 };
+                item.tile.col = col;
                 if let Some(c) = cut {
                     item.tile.tile.mode |= if c.attached { 128 | 256 } else { 128 };
                     item.tile.seam_trim = c.origin;
@@ -580,7 +586,7 @@ pub(super) struct FboCache {
 }
 
 fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRS: [wgpu::VertexAttribute; 14] = wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32,3=>Float32x3,4=>Uint32,5=>Float32,6=>Float32x4,7=>Uint32,8=>Uint32x2,9=>Float32x4,10=>Float32x4,11=>Float32x2,12=>Uint32,13=>Float32];
+    const ATTRS: [wgpu::VertexAttribute; 15] = wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32,3=>Float32x3,4=>Uint32,5=>Float32,6=>Float32x4,7=>Uint32,8=>Uint32x2,9=>Float32x4,10=>Float32x4,11=>Float32x2,12=>Uint32,13=>Float32,14=>Uint32x4];
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<FboTile>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -1482,6 +1488,7 @@ mod tests {
             parent: None,
             seams: Vec::new(),
             cut: None,
+            col: [0xFFFF_FFFF; 4],
         }
     }
     #[test]
