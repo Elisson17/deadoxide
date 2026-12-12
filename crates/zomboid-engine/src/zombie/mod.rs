@@ -3,6 +3,7 @@ pub mod audio;
 pub mod basements;
 pub mod characters;
 pub mod chat;
+pub mod chunk_map_filenames;
 pub mod combat;
 pub mod commands;
 pub mod config;

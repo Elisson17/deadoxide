@@ -29,6 +29,14 @@ pub struct Loading {
     pub(super) start_loader: bool,
     /// The members the load reached that the port does not have.
     pub not_ported: BTreeSet<String>,
+    /// SoundManager.instance's music state (setMusicState)
+    pub sound: crate::zombie::audio::sound_manager::SoundManager,
+    /// WorldMapImages.s_filenameToImages
+    pub world_map_images: crate::zombie::world_map::world_map_images::WorldMapImagesCache,
+    /// WorldMapVisited.instance
+    pub world_map_visited: Option<crate::zombie::world_map::world_map_visited::WorldMapVisited>,
+    /// ChunkMapFilenames.instance
+    pub chunk_map_filenames: crate::zombie::chunk_map_filenames::ChunkMapFilenames,
 }
 
 impl MenuSession {
@@ -52,6 +60,14 @@ impl MenuSession {
             SAVE_WORLD.into()
         } else {
             name
+        }
+    }
+
+    /// SoundManager.setMusicState; its `DebugType.General.warn` for an unknown name goes to the log. The FMOD global
+    /// parameter that would play the state is a PLACEHOLDER (see audio::sound_manager).
+    fn music_state(&mut self, state: &str) {
+        if let Some(warning) = self.loading.sound.set_music_state(state) {
+            eprintln!("{warning}");
         }
     }
 
@@ -115,8 +131,8 @@ impl LoadingQueueHost for MenuSession {
     fn key_down_raw(&self, key: i32) -> bool {
         self.key_raw(key)
     }
-    fn set_music_state(&mut self, _state: &str) {
-        self.not_ported("SoundManager.setMusicState");
+    fn set_music_state(&mut self, state: &str) {
+        self.music_state(state);
     }
     fn warn(&mut self, message: &str) {
         eprintln!("{message}");
@@ -311,17 +327,21 @@ impl GameLoadingHost for MenuSession {
 
     // world and assets
     fn world_map_images_reset(&mut self) -> Result<(), String> {
-        self.stub("worldMap.WorldMapImages.Reset")
+        self.loading.world_map_images.reset();
+        Ok(())
     }
     fn world_map_visited_reset(&mut self) -> Result<(), String> {
-        self.stub("worldMap.WorldMapVisited.Reset")
+        crate::zombie::world_map::world_map_visited::WorldMapVisited::reset(
+            &mut self.loading.world_map_visited,
+        );
+        Ok(())
     }
     fn release_all_video_textures(&mut self) -> Result<(), String> {
         self.main_screen_state.video_tex = None;
         Ok(())
     }
     fn chunk_map_filenames_clear(&mut self) {
-        self.not_ported("ChunkMapFilenames.clear");
+        self.loading.chunk_map_filenames.clear();
     }
     fn load_dir_base(&mut self, dir: &str) -> Result<(), String> {
         self.lm
@@ -388,8 +408,8 @@ impl GameLoadingHost for MenuSession {
     fn sound_purge(&mut self) {
         self.not_ported("SoundManager.purge");
     }
-    fn set_music_state(&mut self, _state: &str) {
-        self.not_ported("SoundManager.setMusicState");
+    fn set_music_state(&mut self, state: &str) {
+        self.music_state(state);
     }
     fn stop_music(&mut self, _name: &str) {
         self.not_ported("SoundManager.StopMusic");

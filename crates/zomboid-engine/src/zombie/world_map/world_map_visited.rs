@@ -61,6 +61,19 @@ fn be_int(buf: &[u8], at: usize) -> i32 {
 }
 
 impl WorldMapVisited {
+    /// zombie.worldMap.WorldMapVisited.destroy: the texture is released (PLACEHOLDER: none here), `visited = null`.
+    fn destroy(&mut self) {
+        self.visited = Vec::new();
+    }
+
+    /// zombie.worldMap.WorldMapVisited.Reset: `instance` (the static) is destroyed and set to null if it is set.
+    pub fn reset(instance: &mut Option<WorldMapVisited>) {
+        if let Some(visited) = instance {
+            visited.destroy();
+            *instance = None;
+        }
+    }
+
     /// `getWidthInCells`
     fn width_in_cells(&self) -> i32 {
         self.grid
@@ -407,5 +420,26 @@ impl<'a> Stream<'a> {
         let s = &self.data[self.pos..self.pos + n];
         self.pos += n;
         Some(s)
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+
+    // WorldMapVisited.Reset (decompiled/zombie/worldMap/WorldMapVisited.java): instance != null -> destroy, instance = null
+    #[test]
+    fn reset_drops_the_instance() {
+        let grid = GridBounds {
+            min_x: 0,
+            min_y: 0,
+            max_x: 1,
+            max_y: 1,
+        };
+        let mut inst = Some(WorldMapVisited::new(grid));
+        WorldMapVisited::reset(&mut inst);
+        assert!(inst.is_none());
+        WorldMapVisited::reset(&mut inst);
+        assert!(inst.is_none());
     }
 }

@@ -217,6 +217,17 @@ by a stand-in, so what is compared is the fields and the order of the calls, not
 LoadingQueueUI, `ActiveMods.renderUI`; `redirectState` answers which state to make (its GameLoadingState is below).
 `MenuSession` does not run this state: nothing in the port makes it yet.
 
+## Loading-host stubs ported: setMusicState, WorldMapImages.Reset, WorldMapVisited.Reset, ChunkMapFilenames.clear (2026-12-12)
+
+The client's GameLoadingState/LoadingQueueState host (`zombie/lua/loading_host.rs`) no longer prints "not ported" for these four:
+`SoundManager.setMusicState` (`audio/sound_manager.rs`: the `ParameterMusicState` state and its labels 0..4; an unknown name
+gives the Java `General.warn` text), `WorldMapImages.Reset` (`world_map/world_map_images.rs`: the `s_filenameToImages` cache is cleared),
+`WorldMapVisited.Reset` (`WorldMapVisited::reset`: destroy and drop the instance) and `ChunkMapFilenames.clear` (`chunk_map_filenames.rs`:
+dirFile, cacheDir and wxFolders emptied). PLACEHOLDER: the FMOD "MusicState" global parameter is only kept, nothing plays; WorldMapImages
+holds no pyramid textures; ChunkMapFilenames' constructor listing, getFilename and getDir are still not ported (iso_chunk_load builds the paths).
+Proof: unit tests with expected values read from the Java (switch cases and State labels, the Reset/clear bodies) and the `gameloading`
+and `loadingqueue` oracle cases, whose host calls are unchanged.
+
 ## GameLoadingState and its loading thread's control flow (2026-12-07, Linux)
 
 `zombie::game_states::game_loading_state` ports enter, update, redirectState, exit, SendDone, Done, render, doQuickTips,
