@@ -140,3 +140,205 @@ pub fn feed_square<G: GetSquare>(
         flags: 0,
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// LightingJNI.updatePlayer: what the player hands the library each frame
+// ---------------------------------------------------------------------------------------------------------------
+
+use super::lighting_native::VisPlayer;
+use super::vector2::Vector2;
+use crate::zombie::characters::moodles::moodles::Moodles;
+use crate::zombie::characters::stats::{CharacterStat, Stats};
+use crate::zombie::characters::traits::character_traits::CharacterTraits;
+use crate::zombie::core::math::pz_math;
+use crate::zombie::scripting::objects::moodle_type::MoodleType;
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
+
+/// The two static floats of `LightingJNI` that smooth the vision cone (`visionConeLerp`, `lumaInvertedLerp`); both
+/// start at 0 in the game and move a fraction of the way to the target on every `calculateVisionCone` call.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VisionLerp {
+    pub vision_cone_lerp: f32,
+    pub luma_inverted_lerp: f32,
+}
+
+/// What `calculateVisionCone` and `updatePlayer` read from a vehicle the player sits in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VehicleFacts {
+    /// `vehicle.isDriver(player)`
+    pub is_driver: bool,
+    /// `vehicle.getCurrentSpeedKmHour() < -1.0F`
+    pub reversing: bool,
+    /// `getHeadlightsOn() && getHeadlightCanEmmitLight()`
+    pub headlights_light: bool,
+    /// `player.isAiming() || player.isLookingWhileInVehicle()`
+    pub aiming_or_looking: bool,
+}
+
+/// The character state `LightingJNI.updatePlayer` reads (the original calls the live `IsoPlayer`).
+pub struct PlayerVisionFacts<'a> {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// `getLookAngleRadians()`: the animation angle plus twist plus head look, or the forward direction's angle
+    pub look_angle: f32,
+    pub stats: &'a Stats,
+    pub moodles: &'a Moodles,
+    pub traits: &'a CharacterTraits,
+    /// `ClimateManager.getDayLightStrength()` (1 for an always-day cheat)
+    pub day_light_strength: f32,
+    /// `getWornItemsVisionMultiplier()` (`1 / wornItemsVisionModifier`)
+    pub worn_vision_multiplier: f32,
+    /// `getWornItemsHearingMultiplier()`
+    pub worn_hearing_multiplier: f32,
+    pub vehicle: Option<VehicleFacts>,
+    /// `getSquare().isInARoom()`
+    pub in_a_room: bool,
+    /// `testSquare.getLightInfo(playerIndex)` of the player's square and of the one in front (`getAdjacentSquare(dir)`);
+    /// `None` without that square
+    pub light_here: Option<[f32; 3]>,
+    pub light_ahead: Option<[f32; 3]>,
+    /// `player.reanimatedCorpse != null`
+    pub reanimated: bool,
+    /// `player.isGhostMode()`
+    pub ghost: bool,
+}
+
+fn has_trait(t: &CharacterTraits, id: &str) -> bool {
+    ResourceLocation::of(id).is_ok_and(|r| t.get(&r))
+}
+
+/// zombie.iso.LightingJNI.degreesToCone
+pub fn degrees_to_cone(degrees: f32) -> f32 {
+    (degrees - 180.0) / 180.0
+}
+
+/// zombie.iso.LightingJNI.getLumaInverted: `1 - max(luma(here), luma(ahead))`, a missing square counting as 0.
+fn get_luma_inverted(f: &PlayerVisionFacts) -> f32 {
+    let luma = |c: Option<[f32; 3]>| c.map_or(0.0, |c| c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114);
+    1.0 - pz_math::max(luma(f.light_here), luma(f.light_ahead))
+}
+
+/// zombie.iso.LightingJNI.calculateVisionCone: the cone in `degreesToCone` units, smoothed in `lerp`.
+pub fn calculate_vision_cone(f: &PlayerVisionFacts, lerp: &mut VisionLerp) -> f32 {
+    let day_light_strength = f.day_light_strength;
+    let day_light_strength_inverted = 1.0 - day_light_strength;
+    let fatigue_max = f.stats.is_at_maximum(CharacterStat::Fatigue);
+    let drunk = f.moodles.get_moodle_level(MoodleType::Drunk) >= 2;
+    let panic = f.moodles.get_moodle_level(MoodleType::Panic) == 4;
+    let mut cone;
+    match f.vehicle {
+        None => {
+            cone = 144.0f32;
+            cone -= 72.0 * f.stats.get(CharacterStat::Fatigue);
+            if cone > 144.0 {
+                cone = 144.0;
+            }
+            if fatigue_max {
+                cone -= 36.0;
+            }
+            if drunk {
+                cone -= 0.36 * f.stats.get(CharacterStat::Intoxication);
+            }
+            if panic {
+                cone -= 36.0;
+            }
+            let luma_inverted = get_luma_inverted(f);
+            if !pz_math::equal(lerp.luma_inverted_lerp, luma_inverted, 0.1) {
+                lerp.luma_inverted_lerp = pz_math::lerp(lerp.luma_inverted_lerp, luma_inverted, 0.1);
+            }
+            if f.in_a_room {
+                cone -= 126.0 * lerp.luma_inverted_lerp;
+            } else {
+                cone -= 126.0 * pz_math::min(day_light_strength_inverted, lerp.luma_inverted_lerp);
+            }
+            cone = pz_math::clamp(cone, 18.0, 180.0);
+            if has_trait(f.traits, "EagleEyed") {
+                cone += 36.0 * day_light_strength;
+            }
+            if has_trait(f.traits, "NightVision") {
+                cone += 36.0 * day_light_strength_inverted;
+            }
+        }
+        Some(v) => {
+            cone = 324.0f32;
+            cone -= 540.0 * day_light_strength_inverted;
+            if fatigue_max {
+                cone -= 36.0;
+            }
+            if drunk {
+                cone -= 0.36 * f.stats.get(CharacterStat::Intoxication);
+            }
+            if panic {
+                cone -= 36.0;
+            }
+            if has_trait(f.traits, "NightVision") {
+                cone += 36.0 * day_light_strength_inverted;
+            }
+            if v.headlights_light && cone < 36.0 {
+                cone = 36.0;
+            }
+        }
+    }
+    cone *= f.worn_vision_multiplier;
+    cone = pz_math::clamp(cone, 18.0, 360.0);
+    if !pz_math::equal(lerp.vision_cone_lerp, cone, 0.033) {
+        lerp.vision_cone_lerp = pz_math::lerp(lerp.vision_cone_lerp, cone, 0.033);
+    }
+    degrees_to_cone(lerp.vision_cone_lerp)
+}
+
+/// zombie.characters.IsoGameCharacter.getEffectiveFatigue
+pub fn get_effective_fatigue(stats: &Stats) -> f32 {
+    (stats.get(CharacterStat::Fatigue) - 0.6).max(0.0) * 2.5
+}
+
+/// zombie.characters.IsoGameCharacter.getDetectionRange
+pub fn get_detection_range(stats: &Stats, traits: &CharacterTraits, worn_hearing_multiplier: f32) -> f32 {
+    let mut range = if has_trait(traits, "Deaf") { 2.0f32 } else { 3.5 };
+    range += if has_trait(traits, "KeenHearing") { 3.0 } else { 0.0 };
+    range -= if has_trait(traits, "HardOfHearing") { 1.0 } else { 0.0 };
+    let adjustable = range.max(2.0) - 2.0;
+    range = 2.0 + adjustable * worn_hearing_multiplier;
+    range -= stats.get(CharacterStat::Fatigue);
+    range - stats.get(CharacterStat::Intoxication) * 0.01
+}
+
+/// zombie.iso.LightingJNI.updatePlayer: the arguments of `playerSet`. The `see all` flag is the constant `false` of the
+/// call; `ghost` and `shortSighted` are stored by the library (+0x27, +0x28) and are returned for the caller to print.
+pub fn update_player(f: &PlayerVisionFacts, lerp: &mut VisionLerp) -> PlayerSetArgs {
+    let mut look = Vector2::default();
+    look.set_length_and_direction(f.look_angle, 1.0);
+    if let Some(v) = f.vehicle {
+        if !v.aiming_or_looking && v.is_driver && v.reversing {
+            look.rotate(std::f32::consts::PI);
+        }
+    }
+    let cone = calculate_vision_cone(f, lerp);
+    let fatigue = get_effective_fatigue(f.stats);
+    let perception = get_detection_range(f.stats, f.traits, f.worn_hearing_multiplier);
+    PlayerSetArgs {
+        player: VisPlayer {
+            x: f.x,
+            y: f.y,
+            z: f.z + 32.0,
+            look_x: look.x,
+            look_y: look.y,
+            see_all: false,
+            reanimated: f.reanimated,
+            fatigue,
+            perception_distance: perception,
+            cone,
+        },
+        ghost: f.ghost,
+        short_sighted: has_trait(f.traits, "ShortSighted"),
+    }
+}
+
+/// The twelve arguments of `LightingJNI.playerSet`.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerSetArgs {
+    pub player: VisPlayer,
+    pub ghost: bool,
+    pub short_sighted: bool,
+}

@@ -19,6 +19,14 @@ import zombie.iso.IsoChunkMap;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoWorld;
 import zombie.iso.LightingJNI;
+import zombie.iso.IsoDirections;
+import zombie.iso.Vector2;
+import zombie.iso.weather.ClimateManager;
+import zombie.core.textures.ColorInfo;
+import zombie.characters.CharacterStat;
+import zombie.scripting.objects.CharacterTrait;
+import zombie.scripting.objects.MoodleType;
+import java.util.Map;
 import zombie.network.GameServer;
 import zombie.ui.SpeedControls;
 import zombie.ui.UIManager;
@@ -32,14 +40,19 @@ import zombie.ui.UIManager;
 // Inputs the Java side computes from the live game and the probe fixes: look vector = the forward vector normalised,
 // vision cone = degreesToCone(144) (a rested player in daylight), perception distance 3.5, render settings (1,1,1,
 // ambient 0.8, night 0, view distance 42), sky light level 0, nothing seen yet.
-//   LightingVisProbe <scratch> <save dir> <worldXa> <worldYa> <chunkGridWidth> <minX> <minY> <maxX> <maxY> <walk file>
+// Second half (tests/lighting_vis_players.txt): the player inputs of the library come from the ORIGINAL
+// LightingJNI.updatePlayer over a live IsoPlayer whose stats, moodle levels, traits, the day light of the climate and
+// the cached light of its square and of the square in front the probe sets; `S` lines print what updatePlayer hands
+// to playerSet (re-derived from the same public methods, the cone from the lerp field), `P`/`Q` lines the result.
+//   LightingVisProbe <scratch> <save dir> <worldXa> <worldYa> <chunkGridWidth> <minX> <minY> <maxX> <maxY> <walk file> <players file>
 public class LightingVisProbe {
     static int b(boolean v) { return v ? 1 : 0; }
 
     public static void main(String[] a) throws Throwable {
         File save = new File(a[1]);
         int xa = Integer.parseInt(a[2]), ya = Integer.parseInt(a[3]), width = Integer.parseInt(a[4]);
-        List<CutawayProbe.Pos> walk = CutawayProbe.readWalk(a[a.length - 1]);
+        List<CutawayProbe.Pos> walk = CutawayProbe.readWalk(a[a.length - 2]);
+        List<String> scenarios = Files.readAllLines(new File(a[a.length - 1]).toPath());
         String[] cl = Arrays.copyOfRange(a, 1, 9);
         List<int[]> jobs = new ArrayList<>();
         for (String line : CellLoadProbe.run(cl).split("\n")) {
@@ -165,6 +178,77 @@ public class LightingVisProbe {
                     if (!ok) continue;
                     out.println("Q\t" + x + "\t" + y + "\t" + z + "\t" + (arr[0] & 7) + "\t" + b(LightingJNI.getSeen(0, x, y, z + 32)) + b(LightingJNI.getCanSee(0, x, y, z + 32)) + b(LightingJNI.getCouldSee(0, x, y, z + 32)));
                     if (System.getenv("LIGHTVIS_FULL") != null) out.println("A\t" + Arrays.toString(arr));
+                }
+            }
+            // second half: LightingJNI.updatePlayer over live character state
+            CharacterTrait[] allTraits = {CharacterTrait.DEAF, CharacterTrait.EAGLE_EYED, CharacterTrait.HARD_OF_HEARING,
+                CharacterTrait.KEEN_HEARING, CharacterTrait.NIGHT_VISION, CharacterTrait.SHORT_SIGHTED};
+            String[] traitIds = {"Deaf", "EagleEyed", "HardOfHearing", "KeenHearing", "NightVision", "ShortSighted"};
+            int sradius = 6;
+            for (String line : scenarios) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] w = line.split("\\s+");
+                CutawayProbe.Pos pos = null;
+                for (CutawayProbe.Pos q : walk) if (q.name().equals(w[1])) pos = q;
+                float fatigue = Float.parseFloat(w[2]), intox = Float.parseFloat(w[3]);
+                int drunk = Integer.parseInt(w[4]), panic = Integer.parseInt(w[5]);
+                float day = Float.parseFloat(w[7]);
+                String[] lh = w[8].split(","), la = w[9].split(",");
+                p.setX(pos.x());
+                p.setY(pos.y());
+                p.setZ(pos.z());
+                p.getForwardDirection().set(pos.fx(), pos.fy());
+                p.setForwardIsoDirection(IsoDirections.fromAngle(pos.fx(), pos.fy()));
+                IsoGridSquare sq = cell.getGridSquare((int) Math.floor(pos.x()), (int) Math.floor(pos.y()), (int) Math.floor(pos.z()));
+                p.setCurrent(sq);
+                p.square = sq; // IsoGameCharacter.isInARoom reads the `square` field, which the game sets with `current`
+                p.getStats().set(CharacterStat.FATIGUE, fatigue);
+                p.getStats().set(CharacterStat.INTOXICATION, intox);
+                Map<?, ?> moodles = (Map<?, ?>) CutawayProbe.g(p.getMoodles(), "moodles");
+                CutawayProbe.s(moodles.get(MoodleType.DRUNK), "moodleLevel", drunk);
+                CutawayProbe.s(moodles.get(MoodleType.PANIC), "moodleLevel", panic);
+                java.util.Set<String> want = new java.util.HashSet<>(Arrays.asList(w[6].split(",")));
+                for (int i = 0; i < allTraits.length; i++) p.getCharacterTraits().set(allTraits[i], want.contains(traitIds[i]));
+                ClimateManager.getInstance().setDayLightStrength(day);
+                IsoGridSquare ahead = sq == null ? null : sq.getAdjacentSquare(p.getDir());
+                if (sq != null) ((ColorInfo[]) CutawayProbe.g(sq, "lightInfo"))[0] = new ColorInfo(Float.parseFloat(lh[0]), Float.parseFloat(lh[1]), Float.parseFloat(lh[2]), 1.0F);
+                if (ahead != null) ((ColorInfo[]) CutawayProbe.g(ahead, "lightInfo"))[0] = new ColorInfo(Float.parseFloat(la[0]), Float.parseFloat(la[1]), Float.parseFloat(la[2]), 1.0F);
+                for (int i = 0; i < 120; i++) LightingJNI.calculateVisionCone(p);
+                for (int pass = 0; pass < 3; pass++) {
+                    LightingJNI.stateBeginUpdate(0, cm.getWorldXMin(), cm.getWorldYMin(), width, width);
+                    try {
+                        LightingJNI.updatePlayer(0);
+                        LightingJNI.stateEndFrame(1.0F, 1.0F, 1.0F, 0.8F, 0.0F, 42.0F, 42.0F, pass == 0, pass == 0 ? 100.0F : 0.0F, 0);
+                        if (pass == 0) {
+                            for (IsoChunk c : placed) {
+                                if (!c.loaded) continue;
+                                Arrays.fill(c.lightCheck, true);
+                                for (int z = c.getMinLevel(); z <= c.getMaxLevel(); z++) Arrays.fill(c.getLevelData(z).lightCheck, true);
+                                LightingJNI.updateChunk(0, c);
+                                c.lightCheck[0] = false;
+                                c.lightingNeverDone[0] = !LightingJNI.chunkLightingDone(c.wx, c.wy);
+                            }
+                        }
+                    } finally {
+                        LightingJNI.stateEndUpdate();
+                    }
+                    for (int tries = 0; tries < 60; tries++) {
+                        LightingJNI.DoLightingUpdateNew(nanos += 33_000_000L, pass == 0);
+                        Thread.sleep(2);
+                    }
+                }
+                Vector2 look = p.getLookVector(new Vector2());
+                float cone = ((float) CutawayProbe.gs(LightingJNI.class, "visionConeLerp") - 180.0F) / 180.0F;
+                out.println("S\t" + w[0] + "\t" + pos.name() + "\t" + p.getX() + "\t" + p.getY() + "\t" + (p.getZ() + 32.0F) + "\t" + look.x + "\t" + look.y
+                    + "\t" + p.reanimatedCorpse + "\t" + p.isGhostMode() + "\t" + p.hasTrait(CharacterTrait.SHORT_SIGHTED) + "\t" + p.getEffectiveFatigue()
+                    + "\t" + p.getDetectionRange() + "\t" + cone + "\t" + p.getDir().ordinal() + "\t" + (sq != null) + "\t" + (ahead != null) + "\t" + p.isInARoom());
+                int[] arr = new int[64];
+                int px = (int) Math.floor(pos.x()), py = (int) Math.floor(pos.y());
+                for (int z = 0; z <= 1; z++) for (int y = py - sradius; y <= py + sradius; y++) for (int x = px - sradius; x <= px + sradius; x++) {
+                    if (cell.getGridSquare(x, y, z) == null) continue;
+                    if (!LightingJNI.getSquareLighting(0, x, y, z + 32, arr)) continue;
+                    out.println("Q\t" + x + "\t" + y + "\t" + z + "\t" + (arr[0] & 7));
                 }
             }
         }, true);
