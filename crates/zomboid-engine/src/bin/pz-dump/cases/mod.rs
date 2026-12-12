@@ -96,6 +96,7 @@ cases! {
     player_move,
     player_needs,
     player_sneak,
+    player_start,
     player_window,
     player_window_injury,
     player_window_lock,
