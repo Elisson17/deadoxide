@@ -456,10 +456,11 @@ impl AnimationClips {
             let mut files = Vec::new();
             walk(&root, &mut files)?;
             files.sort();
-            for f in files {
-                let text = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-                let text = String::from_utf8_lossy(&text).into_owned();
-                for a in read_x_animations(&text).map_err(|e| format!("{}: {e}", f.display()))? {
+            // The files are read and parsed on worker threads (plain data out), then merged in path order, so which
+            // file wins a duplicate name is the same as with the sequential loop.
+            let parsed = read_x_files_parallel(&files)?;
+            for (f, animations) in files.into_iter().zip(parsed) {
+                for a in animations {
                     let clip = clip_of(&a);
                     if clips.clips.contains_key(&clip.name) {
                         duplicates.push(clip.name.clone());
@@ -471,6 +472,45 @@ impl AnimationClips {
         }
         Ok((clips, duplicates))
     }
+}
+
+/// `read_x_animations` of every file, in the order of `files`; the files are read and parsed on up to
+/// `available_parallelism` scoped threads (the first error in file order is returned, as the sequential loop would).
+fn read_x_files_parallel(files: &[PathBuf]) -> Result<Vec<Vec<XAnimation>>, String> {
+    let read_one = |f: &PathBuf| -> Result<Vec<XAnimation>, String> {
+        let text = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        read_x_animations(&text).map_err(|e| format!("{}: {e}", f.display()))
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(files.len().max(1));
+    if threads <= 1 {
+        return files.iter().map(read_one).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    type Slot = std::sync::Mutex<Option<Result<Vec<XAnimation>, String>>>;
+    let results: Vec<Slot> = files.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(f) = files.get(i) else { break };
+                let r = read_one(f);
+                if let Ok(mut slot) = results[i].lock() {
+                    *slot = Some(r);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|m| {
+            m.into_inner()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "animation file worker stopped".to_string())?
+        })
+        .collect()
 }
 
 fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<(), String> {
