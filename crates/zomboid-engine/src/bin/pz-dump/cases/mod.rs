@@ -104,6 +104,7 @@ cases! {
     sandbox,
     saveinfo,
     savemeta,
+    saveplayer,
     scriptparser,
     searchmode,
     sounds,
