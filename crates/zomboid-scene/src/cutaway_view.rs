@@ -6,8 +6,10 @@
 //!
 //! The scene's chunks are copied (`IsoChunk` is `Clone`) into a private `ChunkStatics` window around the player, so the
 //! cutaway flags that the engine writes into squares never touch the scene the renderer reads.
-//! PLACEHOLDER: the square visibility (`isCouldSee`, `isCanSee`) comes from the unported native lighting; it is all false,
-//! as in the oracle, so a door or window never gets its own mask rectangle and the player's room is the only cutaway room.
+//! The square visibility (`isCouldSee`, `isCanSee`) is the visibility half of the native lighting, ported from
+//! `Lighting64.dll` (`lighting_native`, proven by the `lightingvis` oracle case). PLACEHOLDER: the player inputs of
+//! that pass (perception distance, fatigue, vision cone) are the oracle's constants. The `cutaway` oracle itself keeps
+//! `NothingVisible` (the headless server has no lighting).
 use std::collections::{BTreeMap, HashMap};
 
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
@@ -18,7 +20,9 @@ use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_levels::{x_to_scre
 use zomboid_engine::zombie::iso::iso_cell::IsoCell;
 use zomboid_engine::zombie::iso::iso_chunk_map::ChunkStatics;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
-use zomboid_engine::zombie::iso::iso_grid_square::IsoGridSquare;
+use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
+use zomboid_engine::zombie::iso::lighting_jni::feed_square;
+use zomboid_engine::zombie::iso::lighting_native::{LightingState, LightingVisibility, LEVEL_OFFSET};
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     circle_stencil_corner, circle_stencil_edge, do_cutaway_shader, is_cutaway_n, is_cutaway_nw,
     is_cutaway_w, runs_cutaway_shader, CircleStencilCornerInput, CircleStencilEdgeInput,
@@ -85,6 +89,8 @@ impl CutawayFrame {
 }
 
 struct Prepared {
+    /// the library's answer for the player's square and look (`VisKey`), made by the first frame that needs it
+    lighting: Option<(LightingState, VisKey)>,
     center: (i32, i32),
     stamps: Vec<((i32, i32), u64)>,
     st: ChunkStatics,
@@ -110,71 +116,57 @@ fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
     v
 }
 
-/// PLACEHOLDER for `IsoGridSquare.isCouldSee/isCanSee` (player 0): with the player inside a room, the squares of that room and
-/// the squares outside every room within `SEE_RADIUS` tiles, on the player's level; with the player outdoors, nothing. No line of sight: a room behind a wall or a closed
-/// door is never counted, an open door does not show the next room.
-struct ApproxVisible(std::collections::HashSet<Sq>);
+/// The squares of a window by position, for the feed of the lighting library.
+struct SquareGrid<'a>(HashMap<(i32, i32, i32), &'a IsoGridSquare>);
 
-const SEE_RADIUS: i32 = 6;
-
-impl Visibility for ApproxVisible {
-    fn is_could_see(&self, _: usize, x: i32, y: i32, z: i32) -> bool {
-        self.0.contains(&(x, y, z))
-    }
-    fn is_can_see(&self, _: usize, x: i32, y: i32, z: i32) -> bool {
-        self.0.contains(&(x, y, z))
+impl GetSquare for SquareGrid<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        self.0.get(&(x, y, z)).copied()
     }
 }
 
-fn approx_visible(
+/// Key of the vision pass: what the library's result depends on besides the chunks (`Prepared` is rebuilt when those change).
+type VisKey = (i32, i32, i32, u32, u32);
+
+/// `LightingJNI.updateChunk` for every chunk of the window, `updatePlayer`, then the update pass of the library
+/// (`lighting_native`, proven by the `lightingvis` oracle case). PLACEHOLDER inputs the original reads from the live
+/// player: perception distance 3.5, fatigue 0 and the 144 degree vision cone are the oracle's values (the real ones come
+/// from `getDetectionRange`, `getEffectiveFatigue` and the traits); the fed seen bits are the saved ones.
+fn build_lighting(
     st: &ChunkStatics,
-    handles: &HashMap<(i32, i32), usize>,
-    player: Sq,
-) -> ApproxVisible {
-    let mut set = std::collections::HashSet::new();
-    let (px, py, pz) = player;
-    let mut player_room = -1i64;
-    for dy in -SEE_RADIUS..=SEE_RADIUS {
-        for dx in -SEE_RADIUS..=SEE_RADIUS {
-            let (x, y) = (px + dx, py + dy);
-            if let Some(&i) = handles.get(&(x >> 3, y >> 3)) {
-                if let Some(q) = st.chunks[i]
-                    .get_squares_for_level(pz)
-                    .iter()
-                    .flatten()
-                    .find(|q| q.x == x && q.y == y)
-                {
-                    if (x, y) == (px, py) {
-                        player_room = q.room_id;
-                    }
-                }
+    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    center: (i32, i32),
+    player: &CutawayPlayer,
+) -> LightingState {
+    let width = 2 * WINDOW_RADIUS + 1;
+    let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
+    let mut all = Vec::new();
+    for c in &st.chunks {
+        for z in c.get_min_level()..=c.get_max_level() {
+            for q in c.get_squares_for_level(z).iter().flatten() {
+                all.push(&**q);
             }
         }
     }
-    if player_room == -1 {
-        // outdoors: nothing is seen (the oracle's answer, frame nw_behind)
-        return ApproxVisible(set);
+    let grid = SquareGrid(all.iter().map(|q| ((q.x, q.y, q.z), *q)).collect());
+    for q in &all {
+        ls.set_square(feed_square(sm, alias, &grid, q, 0));
     }
-    for dy in -SEE_RADIUS..=SEE_RADIUS {
-        for dx in -SEE_RADIUS..=SEE_RADIUS {
-            let (x, y) = (px + dx, py + dy);
-            let Some(&i) = handles.get(&(x >> 3, y >> 3)) else {
-                continue;
-            };
-            let Some(q) = st.chunks[i]
-                .get_squares_for_level(pz)
-                .iter()
-                .flatten()
-                .find(|q| q.x == x && q.y == y)
-            else {
-                continue;
-            };
-            if q.room_id == -1 || q.room_id == player_room {
-                set.insert((x, y, pz));
-            }
-        }
-    }
-    ApproxVisible(set)
+    let (fx, fy) = player.forward;
+    let len = ((fx * fx + fy * fy) as f64).sqrt() as f32;
+    let (lx, ly) = if len == 0.0 { (0.0, 0.0) } else { (fx / len, fy / len) };
+    let p = &mut ls.player;
+    p.x = player.x;
+    p.y = player.y;
+    p.z = player.z + LEVEL_OFFSET as f32;
+    p.look_x = lx;
+    p.look_y = ly;
+    p.fatigue = 0.0;
+    p.perception_distance = 3.5;
+    p.cone = (144.0f32 - 180.0) / 180.0;
+    ls.update(true);
+    ls
 }
 
 impl CutawayView {
@@ -218,9 +210,20 @@ impl CutawayView {
             fastfloor(player.y),
             fastfloor(player.z),
         );
-        // PLACEHOLDER: isCouldSee/isCanSee come from the native lighting thread, which is not ported (the oracle's headless
-        // server answers false for everything, so no wall is ever cut for a player standing inside a room)
-        let vis = approx_visible(&p.st, &p.handles, (fx, fy, fz));
+        // isCouldSee/isCanSee: the visibility half of the native lighting, recomputed when the player's square or look moves
+        let key: VisKey = (fx, fy, fz, player.forward.0.to_bits(), player.forward.1.to_bits());
+        if p.lighting.as_ref().is_none_or(|l| l.1 != key) {
+            p.lighting = Some((build_lighting(&p.st, sm, alias, center, &player), key));
+        }
+        let Some((lstate, _)) = p.lighting.as_ref() else {
+            return Vec::new();
+        };
+        let vis = LightingVisibility {
+            state: lstate,
+            player_x: fx,
+            player_y: fy,
+            forward_direction: IsoDirections::from_angle_xy(player.forward.0, player.forward.1).ordinal(),
+        };
         let mut on_screen: Vec<usize> = p
             .handles
             .iter()
@@ -374,6 +377,7 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
         *p = -1;
     }
     let mut p = Prepared {
+        lighting: None,
         center,
         stamps,
         st,

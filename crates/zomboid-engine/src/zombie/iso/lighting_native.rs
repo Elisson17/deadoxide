@@ -578,3 +578,51 @@ impl LightingState {
         }
     }
 }
+
+/// zombie.iso.LightingJNI.ForcedVis: per forward direction (ordinal of `IsoDirections`), the offsets (dx, dy) from the
+/// player's square that count as `canSee` when they are `couldSee` (the squares right in front of the player).
+pub const FORCED_VIS: [[i32; 20]; 8] = [
+    [-1, 0, -1, -1, 0, -1, 1, -1, 1, 0, -2, -2, -1, -2, 0, -2, 1, -2, 2, -2],
+    [-1, 1, -1, 0, -1, -1, 0, -1, 1, -1, -2, 0, -2, -1, -2, -2, -1, -2, 0, -2],
+    [0, 1, -1, 1, -1, 0, -1, -1, 0, -1, -2, 2, -2, 1, -2, 0, -2, -1, -2, -2],
+    [1, 1, 0, 1, -1, 1, -1, 0, -1, -1, 0, 2, -1, 2, -2, 2, -2, 1, -2, 0],
+    [1, 0, 1, 1, 0, 1, -1, 1, -1, 0, 2, 2, 1, 2, 0, 2, -1, 2, -2, 2],
+    [-1, 1, 0, 1, 1, 1, 1, 0, 1, -1, 2, 0, 2, 1, 2, 2, 1, 2, 0, 2],
+    [0, 1, 1, 1, 1, 0, 1, -1, 0, -1, 2, -2, 2, -1, 2, 0, 2, 1, 2, 2],
+    [-1, -1, 0, -1, 1, -1, 1, 0, 1, 1, 0, -2, 1, -2, 2, -2, 2, -1, 2, 0],
+];
+
+/// `IsoGridSquare.isCouldSee` / `isCanSee` of player 0 over a [`LightingState`] (zombie.iso.LightingJNI.JNILighting:
+/// `couldSee` is bit 4 of the published byte; `canSee` is bit 2, plus the forced squares right in front of the player).
+pub struct LightingVisibility<'a> {
+    pub state: &'a LightingState,
+    /// floor of the player's position
+    pub player_x: i32,
+    pub player_y: i32,
+    /// ordinal of `player.getForwardIsoDirection()`
+    pub forward_direction: usize,
+}
+
+impl crate::zombie::iso::fbo_render_chunk::fbo_render_cutaways::Visibility for LightingVisibility<'_> {
+    fn is_could_see(&self, _player: usize, x: i32, y: i32, z: i32) -> bool {
+        self.state.vis_flags(x, y, z + LEVEL_OFFSET).is_some_and(|f| f & 4 != 0)
+    }
+    fn is_can_see(&self, _player: usize, x: i32, y: i32, z: i32) -> bool {
+        let Some(f) = self.state.vis_flags(x, y, z + LEVEL_OFFSET) else {
+            return false;
+        };
+        if f & 2 != 0 {
+            return true;
+        }
+        if f & 4 == 0 {
+            return false;
+        }
+        let (dx, dy) = (x - self.player_x, y - self.player_y);
+        if dx.abs() > 2 || dy.abs() > 2 {
+            return false;
+        }
+        FORCED_VIS[self.forward_direction & 7]
+            .chunks_exact(2)
+            .any(|p| p[0] == dx && p[1] == dy)
+    }
+}
