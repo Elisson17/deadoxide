@@ -268,6 +268,10 @@ impl<'a> Scripts<'a> {
 }
 
 /// The items and containers of a scenario and everything outside them that their operations read.
+/// The native function of a script's `OnCreate`: the new item and `Rand`.
+pub type OnCreate<'f> =
+    dyn FnMut(&mut LiveItem, &mut RandAbstract<Random>) -> Result<(), String> + 'f;
+
 pub struct World<'a> {
     pub scripts: &'a Scripts<'a>,
     /// `Rand` (`RandStandard.INSTANCE`): a seeded `java.util.Random` here.
@@ -329,20 +333,31 @@ impl<'a> World<'a> {
     /// random id; a drainable starts full). `Ok(None)` is the original's null (no such script). A script that
     /// `InstanceItem` would give a class, component, `OnCreate` or ammo type this port does not model is an `Err`.
     pub fn create_item(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
-        self.create_item_inner(item_type, false)
+        self.create_item_inner(item_type, false, None)
+    }
+
+    /// `create_item` for a script with an `OnCreate`: `on_create` is the function the original's `initialiseItem` calls
+    /// (a native `ItemCodeOnCreate` one), run on the item with the world's `Rand` before the factory draws the item id.
+    pub fn create_item_with_on_create(
+        &mut self,
+        item_type: &str,
+        on_create: &mut OnCreate<'_>,
+    ) -> Result<Option<ItemId>, String> {
+        self.create_item_inner(item_type, false, Some(on_create))
     }
 
     /// Used by `InventoryItem.loadItem`: in original Java, deserializing a saved item
     /// constructs the item instance without invoking `OnCreate` Lua callbacks (those only
     /// run in `InventoryItemFactory.CreateItem`).
     pub fn create_item_for_load(&mut self, item_type: &str) -> Result<Option<ItemId>, String> {
-        self.create_item_inner(item_type, true)
+        self.create_item_inner(item_type, true, None)
     }
 
     fn create_item_inner(
         &mut self,
         item_type: &str,
         allow_on_create: bool,
+        on_create: Option<&mut OnCreate<'_>>,
     ) -> Result<Option<ItemId>, String> {
         let mut empty_fluid = false;
         let si = if let Some(si) = self.scripts.find_item(item_type) {
@@ -398,7 +413,7 @@ impl<'a> World<'a> {
         } else {
             None
         };
-        if !allow_on_create && script_str(script, "luaCreate").is_some() {
+        if !allow_on_create && on_create.is_none() && script_str(script, "luaCreate").is_some() {
             return Err(unported(format!("OnCreate ({})", script.full_name())));
         }
         if let Some(accept) = script_str(script, "acceptItemFunction")
@@ -531,6 +546,10 @@ impl<'a> World<'a> {
         // probe runs on the server's main thread): `setInitialised(true)`; the script's `OnCreate` is a Lua call, refused above
         item.registry_id = self.scripts.registry_id(&item.full_type);
         item.is_initialised = true;
+        // `initialiseItem`: the script's OnCreate
+        if let Some(on_create) = on_create {
+            on_create(&mut item, &mut self.rand)?;
+        }
         if empty_fluid {
             if let Some(fluid) = &mut item.fluid {
                 fluid.empty();

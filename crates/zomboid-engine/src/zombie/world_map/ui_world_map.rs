@@ -7,6 +7,7 @@ use std::rc::{Rc, Weak};
 use crate::se::krka::kahlua::vm::object::{JavaClass, TableRef, Userdata};
 use crate::zombie::lua::exposer::class_named;
 use crate::zombie::ui::ui_element::{UIElement, UIElementObject};
+use crate::zombie::util::string_utils;
 
 /// zombie.worldMap.WorldMapRenderer.WorldMapBooleanOption (a BooleanConfigOption): name, default and value.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,9 +120,61 @@ pub struct UIWorldMap {
     pub renderer: WorldMapRenderer,
     pub map_editor: bool,
     pub do_stencil: bool,
+    /// zombie.worldMap.WorldMap.data: the absolute file name of each WorldMapData added, in order (the data itself is
+    /// not parsed: PLACEHOLDER, the renderer is not ported).
+    pub data: Vec<String>,
+    /// zombie.worldMap.WorldMap.lastDataInDirectory
+    pub last_data_in_directory: Vec<String>,
+    /// zombie.worldMap.WorldMap.images: the absolute path of each WorldMapImages added, in order.
+    pub images: Vec<String>,
 }
 
 impl UIWorldMap {
+    /// zombie.worldMap.WorldMap.addData: a blank name does nothing; `WorldMapData.getOrCreateData(abs)` is null when
+    /// the file does not exist (`exists`); a data already in the list is not added twice.
+    pub fn add_data(&mut self, abs: &str, exists: bool) {
+        if string_utils::is_null_or_whitespace(Some(abs))
+            || !exists
+            || self.data.iter().any(|d| d == abs)
+        {
+            return;
+        }
+        self.data.push(abs.to_owned());
+    }
+
+    /// zombie.worldMap.WorldMap.clearData
+    pub fn clear_data(&mut self) {
+        self.data.clear();
+        self.last_data_in_directory.clear();
+    }
+
+    /// zombie.worldMap.WorldMap.endDirectoryData: the last data added closes its directory.
+    pub fn end_directory_data(&mut self) {
+        if let Some(last) = self.data.last() {
+            if !self.last_data_in_directory.contains(last) {
+                let last = last.clone();
+                self.last_data_in_directory.push(last);
+            }
+        }
+    }
+
+    /// zombie.worldMap.WorldMap.addImagePyramid and the two zip lookups of addImages:
+    /// `WorldMapImages.getOrCreateWithFileName(abs)` is null when the file does not exist.
+    pub fn add_images_file(&mut self, abs: &str, exists: bool) {
+        if string_utils::is_null_or_whitespace(Some(abs))
+            || !exists
+            || self.images.iter().any(|i| i == abs)
+        {
+            return;
+        }
+        self.images.push(abs.to_owned());
+    }
+
+    /// zombie.worldMap.WorldMap.clearImages
+    pub fn clear_images(&mut self) {
+        self.images.clear();
+    }
+
     /// zombie.worldMap.UIWorldMap(KahluaTable): `super(table)` and the field initialisers (`doStencil = true`).
     pub fn new(table: Option<TableRef>) -> (UIElement, UIWorldMap) {
         (
@@ -130,6 +183,9 @@ impl UIWorldMap {
                 renderer: WorldMapRenderer::default(),
                 map_editor: false,
                 do_stencil: true,
+                data: Vec::new(),
+                last_data_in_directory: Vec::new(),
+                images: Vec::new(),
             },
         )
     }

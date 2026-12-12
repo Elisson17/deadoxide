@@ -2490,6 +2490,46 @@ impl InventoryUi {
     pub fn set_select_all_key(&self, pressed: bool) {
         self.state.borrow_mut().select_all_key = pressed;
     }
+    /// ISInventoryPane.selectIndex and ISInventoryPage.ensureVisible on the rendered Lua rows.
+    pub fn navigate_row(
+        &self,
+        manager: &mut LuaManager,
+        loot: bool,
+        current: i32,
+        delta: i32,
+    ) -> R<i32> {
+        let pages = self
+            .pages()
+            .ok_or_else(|| unsupported("navigation before boot"))?;
+        let page = &pages[usize::from(loot)];
+        let t = &mut manager.thread;
+        let pane = t.tableget(page, &Object::str("inventoryPane"))?;
+        let Object::Table(items) = t.tableget(&pane, &Object::str("items"))? else {
+            return Ok(0);
+        };
+        let count = Table::len(&items)?;
+        if count == 0 {
+            return Ok(0);
+        }
+        let row = if current == 0 && delta < 0 {
+            count
+        } else {
+            (current + delta - 1).rem_euclid(count) + 1
+        };
+        t.table_set(
+            &pane,
+            &Object::str("selected"),
+            &Object::Table(manager.platform.new_table()),
+        )?;
+        invoke(t, &pane, "selectIndex", &[number(row)])?;
+        invoke(t, page, "ensureVisible", &[number(row)])?;
+        let selected = t.tableget(&pane, &Object::str("selected"))?;
+        if t.tableget(&selected, &number(row))?.is_nil() {
+            return Err(unsupported("row selection failed"));
+        }
+        Ok(row)
+    }
+
     /// Explicit bridge for the host's transfer key. Read the real pane's
     /// selected group(s) with ISInventoryPane.getActualItems, not a Rust row
     /// index. Caller still validates capacity, reach and applies runtime move.

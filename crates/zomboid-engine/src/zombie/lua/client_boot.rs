@@ -658,6 +658,53 @@ impl GameStates<MenuState> for MenuSession {
                     self.run_preview_shim()?;
                 }
                 self.main_screen_enter()?;
+                // PLACEHOLDER (WorldMapRenderer is not ported): the original draws the region's world map
+                // (worldmap.xml data, or spawnSelectImagePyramid.zip) in `mapPanel`. The panel layout is the
+                // original's (`hasSomethingToDisplay` counts the data files and pyramids `fillList` adds); this
+                // paints the map folder's thumb.png, else its worldmap.png, over the panel rectangle.
+                self.run_lua(r#"
+                    if MapSpawnSelect and not MapSpawnSelect.rsThumbnail then
+                        MapSpawnSelect.rsThumbnail = true
+                        local size = MapSpawnSelect.recalculateMapSize
+                        local function refresh(screen)
+                            local row = screen.listbox.items[screen.listbox.selected] or screen.listbox.items[1]
+                            local name = row and row.item.region and row.item.region.name
+                            if screen.rsRegion ~= name then
+                                screen.rsRegion = name
+                                screen.rsImage.texture = name and (getTexture("media/maps/"..name.."/thumb.png")
+                                    or getTexture("media/maps/"..name.."/worldmap.png")) or nil
+                            end
+                        end
+                        function MapSpawnSelect:recalculateMapSize()
+                            size(self)
+                            local panel = self.mapPanel
+                            if not panel:hasSomethingToDisplay() or not self.listbox.items[1] then
+                                if self.rsImage then self.rsImage:setVisible(false) end
+                                return
+                            end
+                            if not self.rsImage then
+                                local image = ISImage:new(0,0,1,1,nil)
+                                image:initialise()
+                                image.autoScale = true
+                                image.noAspect = true
+                                image.prerender = function(widget)
+                                    refresh(self)
+                                    ISImage.prerender(widget)
+                                end
+                                self.rsImage = image
+                                self:addChild(image)
+                            end
+                            local side = math.min(panel.width, panel.height)
+                            self.rsImage:setX(panel.x+(panel.width-side)/2)
+                            self.rsImage:setY(panel.y+(panel.height-side)/2)
+                            self.rsImage:setWidth(side)
+                            self.rsImage:setHeight(side)
+                            self.rsImage:setVisible(true)
+                            refresh(self)
+                        end
+                    end
+                "#)?;
+
                 if self.preview {
                     self.collect_preview_errors();
                 }

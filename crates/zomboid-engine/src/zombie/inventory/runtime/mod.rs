@@ -18,6 +18,7 @@ pub mod key;
 pub mod map_item;
 pub mod moveable;
 pub mod save;
+pub mod spawn_items;
 pub mod update;
 pub mod visual;
 pub mod world;
