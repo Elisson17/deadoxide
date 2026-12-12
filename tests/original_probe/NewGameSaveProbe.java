@@ -10,6 +10,7 @@ import zombie.ZomboidFileSystem;
 import zombie.core.Core;
 import zombie.world.WorldDictionary;
 import zombie.savefile.PlayerDB;
+import zombie.network.id.ObjectIDManager;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -111,6 +112,16 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("playerdb file " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void idManager(java.io.PrintStream out) throws Exception {
+        Core.gameSaveWorld = "id-manager";
+        File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        save.mkdirs();
+        ObjectIDManager.getInstance().clear();
+        ObjectIDManager.getInstance().checkForSaveDataFile(true);
+        byte[] bytes = Files.readAllBytes(new File(save, "id_manager_data.bin").toPath());
+        out.println("id_manager new " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -124,5 +135,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         dictionary(dir, "loaded", new File(args[1]), out);
         initEmpty(dir, out);
         playerDb(dir, new File(args[2]), out);
+        idManager(out);
     }
 }

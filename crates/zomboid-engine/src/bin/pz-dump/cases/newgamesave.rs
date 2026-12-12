@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::characters::iso_player::player_db;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
+use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 
@@ -82,6 +83,13 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     player_db::write_local_player(&player_db_file, &player)?;
     let bytes = std::fs::read(player_db_file).map_err(|e| e.to_string())?;
     let _ = write!(out, "playerdb file {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let id_dir = scratch.join("rust-id-manager");
+    let bytes = write_new_game_ids(&id_dir)?;
+    let _ = write!(out, "id_manager new {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
