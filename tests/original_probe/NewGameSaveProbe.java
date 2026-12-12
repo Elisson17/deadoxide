@@ -6,6 +6,11 @@ import java.nio.ByteBuffer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import zombie.GameWindow;
+import zombie.ZomboidFileSystem;
+import zombie.core.Core;
+import zombie.world.WorldDictionary;
+import zombie.savefile.PlayerDB;
+import zombie.network.id.ObjectIDManager;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -51,6 +56,72 @@ public class NewGameSaveProbe extends SaveProbeBase {
             + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void initEmpty(File dir, java.io.PrintStream out) throws Exception {
+        File cache = new File(dir, "init-cache");
+        cache.mkdirs();
+        ZomboidFileSystem.instance.setCacheDir(cache.getAbsolutePath());
+        ZomboidFileSystem.instance.init();
+        zombie.core.random.RandStandard.INSTANCE.init();
+        Core.gameMode = "Sandbox";
+        Core.gameSaveWorld = "dictionary-init";
+        File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        save.mkdirs();
+        WorldDictionary.setIsNewGame(true);
+        WorldDictionary.init();
+        byte[] bytes = Files.readAllBytes(new File(save, "WorldDictionary.bin").toPath());
+        out.println("dictionary init-empty " + bytes.length + " "
+            + java.util.HexFormat.of().formatHex(bytes));
+        byte[] readable = Files.readAllBytes(new File(save, "WorldDictionaryReadable.lua").toPath());
+        out.println("dictionary readable-empty " + readable.length + " "
+            + java.util.HexFormat.of().formatHex(readable));
+        out.println("dictionary transient-empty " + new File(save, "WorldDictionary.tmp").exists() + " "
+            + new File(save, "WorldDictionaryLog.lua").exists());
+    }
+
+    static void playerDb(File dir, File source, java.io.PrintStream out) throws Exception {
+        game = NewGameSaveProbe.class.getClassLoader();
+        Core.gameSaveWorld = "playerdb";
+        File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        save.mkdirs();
+        Class<?> rowClass = Class.forName("zombie.savefile.PlayerDB$PlayerData");
+        Constructor<?> ctor = rowClass.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object row = ctor.newInstance();
+        org.sqlite.SQLiteConfig config = new org.sqlite.SQLiteConfig();
+        config.setReadOnly(true);
+        try (var db = config.createConnection("jdbc:sqlite:" + source.getAbsolutePath());
+             var query = db.prepareStatement("SELECT x,y,z,worldversion,data,isDead,name FROM localPlayers WHERE id=1");
+             var result = query.executeQuery()) {
+            if (!result.next()) throw new IllegalStateException("source player missing");
+            set(row, rowClass.getName(), "sqlId", 1);
+            set(row, rowClass.getName(), "x", result.getFloat(1));
+            set(row, rowClass.getName(), "y", result.getFloat(2));
+            set(row, rowClass.getName(), "z", result.getFloat(3));
+            set(row, rowClass.getName(), "worldVersion", result.getInt(4));
+            set(row, rowClass.getName(), "byteBuffer", ByteBuffer.wrap(result.getBytes(5)));
+            set(row, rowClass.getName(), "isDead", result.getBoolean(6));
+            set(row, rowClass.getName(), "name", result.getString(7));
+        }
+        PlayerDB.setAllow(true);
+        Object playerDb = PlayerDB.getInstance();
+        Object store = get(playerDb, "zombie.savefile.PlayerDB", "store");
+        Method saveRow = store.getClass().getDeclaredMethod("save", rowClass);
+        saveRow.setAccessible(true);
+        saveRow.invoke(store, row);
+        byte[] bytes = Files.readAllBytes(new File(save, "players.db").toPath());
+        out.println("playerdb file " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
+    static void idManager(java.io.PrintStream out) throws Exception {
+        Core.gameSaveWorld = "id-manager";
+        File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        save.mkdirs();
+        ObjectIDManager.getInstance().clear();
+        ObjectIDManager.getInstance().checkForSaveDataFile(true);
+        byte[] bytes = Files.readAllBytes(new File(save, "id_manager_data.bin").toPath());
+        out.println("id_manager new " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -62,5 +133,8 @@ public class NewGameSaveProbe extends SaveProbeBase {
         System.setOut(System.err);
         dictionary(dir, "empty", null, out);
         dictionary(dir, "loaded", new File(args[1]), out);
+        initEmpty(dir, out);
+        playerDb(dir, new File(args[2]), out);
+        idManager(out);
     }
 }
