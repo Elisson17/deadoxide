@@ -37,6 +37,17 @@ pub fn run_menu(
          assert(MapSpawnSelect.instance:isReallyVisible(), 'spawn screen should be visible')",
     )?;
     session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
+    session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
+    // MapSpawnSelect.recalculateMapSize: the original lays the map panel out only when it has data or
+    // image pyramids to display (MapUtils.initDirectoryMapData / addImagePyramid in fillList).
+    lua(
+        &mut session,
+        "spawn map panel",
+        "local s = MapSpawnSelect.instance
+         assert(s.mapPanel:hasSomethingToDisplay(), 'map panel has no data or pyramid')
+         assert(s.mapPanel.width > 0 and s.rsImage and s.rsImage.texture,
+             'missing region image '..tostring(s.rsRegion)..' width='..tostring(s.mapPanel.width))",
+    )?;
     lua(
         &mut session,
         "Rosewood",

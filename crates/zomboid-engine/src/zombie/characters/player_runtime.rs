@@ -829,21 +829,48 @@ impl LocalPlayer {
                 "neutral perk initialization requires an uninitialized neutral character".into(),
             );
         }
-        for name in ["Fitness", "Strength"] {
+        self.initialize_starting_perks(&[])
+    }
+
+    /// zombie.characters.IsoGameCharacter.applyTraits: initial levels, XP and descriptor boosts.
+    /// LevelPerk events and nutrition are not dispatched here.
+    pub fn initialize_starting_perks(&mut self, traits: &[(String, i32)]) -> Result<(), String> {
+        let desc = self
+            .base
+            .descriptor
+            .as_mut()
+            .ok_or("missing fresh descriptor")?;
+        if !self.xp.perk_list.is_empty() || !self.xp.xp_map.is_empty() {
+            return Err("already initialized perks".into());
+        }
+        let mut levels = vec![("Fitness".to_string(), 5i32), ("Strength".to_string(), 5)];
+        for (name, value) in traits.iter().chain(&desc.xp_boosts) {
+            if let Some((_, level)) = levels.iter_mut().find(|(key, _)| key == name) {
+                *level += value;
+            } else {
+                levels.push((name.clone(), *value));
+            }
+        }
+        let mut boosts = Vec::new();
+        for (name, level) in levels {
+            let level = level.clamp(0, 10);
             let perk = super::skills::perk_factory::INIT
                 .iter()
                 .find(|p| p.perk == name)
-                .ok_or("missing original physical perk")?;
+                .ok_or_else(|| format!("unknown starting perk {name}"))?;
             let xp = perk
                 .xp
                 .iter()
-                .take(5)
+                .take(level as usize)
                 .map(|v| (*v as f32 * 1.5) as i32)
                 .sum::<i32>();
-            self.xp.perk_list.push((name.into(), 5));
-            self.xp.xp_map.insert(name.into(), xp as f32);
-            desc.xp_boosts.push((name.into(), 3));
+            if level > 0 {
+                self.xp.perk_list.push((name.clone(), level));
+            }
+            self.xp.xp_map.insert(name.clone(), xp as f32);
+            boosts.push((name, level.min(3)));
         }
+        desc.xp_boosts = boosts;
         self.update_carry_strength();
         Ok(())
     }

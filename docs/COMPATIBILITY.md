@@ -2479,7 +2479,7 @@ Menu screens, second pass (2026-12-10, branch `feat/ui-area`). `sh tools/oracle.
   drivers; UTC), the load screen (`getTextureFromSaveDir`, `getMapInfo` without active mods), DELETE then NO, CONFIG,
   BACK. PLAY (loading the game) is left out.
 Blocked, left for later:
-- The spawn region list is covered by the new-game flow below. The optional map preview still needs UIWorldMapV3,
+- The spawn region list is covered by the new-game flow below. The interactive map still needs UIWorldMapV3,
   WorldMapRenderer, ImagePyramid and the map data. Sandbox options and challenges with several regions are outside
   the menuscreens fixture.
 - The avatar screen (CharacterCreationMain, NEXT on the profession screen) has a desktop body preview. See the
@@ -2675,9 +2675,48 @@ New save directories are made under the menu cache. The existing saved-player pa
 players.db when opening a saved character.
 
 UNKNOWN: Java parity for the full route, initial-room relocation, save/reload of a newly created
-character, and custom maps. The region list currently runs without the rendered map preview.
-Clothing uses the installed visual layers. Inventory items and profession or trait XP bonuses
-are outside this handoff.
+character, and custom maps. The spawn screen lays out its map panel like the original (see below).
+Clothing uses the installed visual layers.
+
+### New player UI and initial state (2026-12-12, Windows)
+
+The desktop client enables the existing live HUD for a newly selected character. I toggles the Lua inventory,
+Escape closes it, Up/Down select rendered rows and Left/Right switch between the player and loot pages.
+H toggles health and M toggles the minimap. The new-game trace uses a separate cache. It does not export a save.
+UNKNOWN: live HUD pixel parity and controller input (no oracle).
+
+Spawn screen map. The original `MapSpawnSelect` never loads a `thumb.png`: it fills `mapPanel` (a UIWorldMapV3) with
+`MapUtils.initDirectoryMapData` (worldmap-forest.xml, worldmap.xml, `endDirectoryData`, `addImages`: pyramid.zip and
+forest.pyramid.zip) or `addImagePyramid(info.spawnSelectImagePyramid)` (Muldraugh), and `hasSomethingToDisplay()`
+(`getDataCount() + getImagesCount() > 0`) decides the layout. Ported (`world_map/ui_world_map.rs`,
+`lua/exposed_world_map.rs`, from `WorldMap.addData/addImages/addImagePyramid/clearData/clearImages/endDirectoryData`):
+the lists of data files and pyramids with the original's existence checks and de-duplication, so the real Lua lays the
+panel out for Muldraugh and the other regions. Trace result: `--new-game-trace` passes the spawn screen check
+(`hasSomethingToDisplay`, width > 0, an image) and ends at a controllable player at Rosewood.
+PLACEHOLDER (clearly labelled in `client_boot.rs`): the map itself is not drawn (WorldMapRenderer, data parsing and
+ImagePyramid are not ported); an `ISImage` over the panel shows the folder's thumb.png, else worldmap.png. Not measured
+against a screenshot of the real screen: UNKNOWN.
+
+XP of a new character. Measured: `sh tools/oracle.sh playerstart` (PlayerStartProbe in the original headless server:
+`SurvivorDesc.setProfessionSkills` then `IsoGameCharacter.applyTraits`) prints for Unemployed, Carpenter with Handy,
+Weak and Cook, and Doctor with Fit and Strong every perk's level, XP and descriptor boost; the Rust port
+(`LocalPlayer::initialize_starting_perks`) is byte-identical (18 lines). `LevelPerk` events, nutrition
+(`applyWeightFromTraits`) and the granted recipes are not dispatched: UNKNOWN.
+
+Starting items. Measured: the same case runs the original Lua `SpawnItems.OnNewGame` through the OnNewGame event
+(single-player, ordinary map, fixed `Rand` and `RandLua` seeds) for 800 characters (Doctor with Speed Demon and Cook
+on open ground, Park Ranger with Hiker and Hunter inside a building whose key id the probe pins) and compares each
+inventory: type, name, item id, `lockedBy`, key id and the key ring contents, plus the next draw of both generators.
+Ported literally into `inventory/runtime/spawn_items.rs`: the ID card or passport (`ZombRand(100) < 1`), the Speed
+Demon ticket, badge and pager, `nameAfterDescriptor`, the special key ring (`GenerateSpecialKeyRing` with both tables),
+`createKeyRing` (name, 40% chance of a `Base.Key1` with the building's key) and `ItemCodeOnCreate.onCreateIDCard*`
+(run inside the factory before the item id is drawn). Last run: 4196 identical lines, including passports, tickets
+and special key rings. Items whose OnCreate is another function still return `not ported`.
+`sh tools/oracle.sh playerinventory` (66 lines) covers the inventory operations. The desktop client calls
+`on_new_game` with the sim `rng` (the original's `Rand` is not seeded the same way, so the sequence is UNKNOWN).
+PLACEHOLDER/UNKNOWN: `SandboxVars.StarterKit`, the Darkwallow Lake, Bunker and Ranch grants, a DogTag already in the
+inventory, the multiplayer `SpawnItems` option, known-trait order of the menu versus `getKnownTraits`, inventory
+copies of outfit layers.
 
 Controllable new-game player (2026-12-10, Windows, not an oracle): `zomboid-client .. --new-game-trace --cachedir <dir>`
 drives the installed menus headless (Solo, first preset, Rosewood, Unemployed + Slow Reader, a female character, Play,

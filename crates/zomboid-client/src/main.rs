@@ -2559,6 +2559,21 @@ impl ApplicationHandler for App {
                             }
                             if p.inventory_ui.open {
                                 if !self.diagnostic_inventory {
+                                    let navigation = match k {
+                                        KeyCode::ArrowUp => Some((None, -1)),
+                                        KeyCode::ArrowDown => Some((None, 1)),
+                                        KeyCode::ArrowLeft => Some((Some(false), 0)),
+                                        KeyCode::ArrowRight => Some((Some(true), 0)),
+                                        _ => None,
+                                    };
+                                    if let (Some((side, delta)), Some(ui)) =
+                                        (navigation, &mut l.lua_inventory)
+                                    {
+                                        if let Err(error) = ui.navigate(side, delta) {
+                                            log::error!("inventory navigation: {error}");
+                                        }
+                                        return;
+                                    }
                                     if k == KeyCode::Escape {
                                         p.inventory_ui.open = false;
                                         if let Some(ui) = &mut l.lua_inventory {
@@ -4733,7 +4748,8 @@ fn run_main_with_character(
             None
         };
         let hud = hud_bridge::HudOptions {
-            enabled: a.iter().any(|s| s == "--hud"),
+            enabled: a.iter().any(|s| s == "--hud")
+                || (selected_character.is_some() && !a.iter().any(|s| s == "--no-hud")),
             show_inventory: a.iter().any(|s| s == "--ui-inv"),
             show_health: a.iter().any(|s| s == "--ui-health"),
             show_main_menu: a.iter().any(|s| s == "--ui-menu"),
@@ -5902,6 +5918,33 @@ fn run_main_with_character(
         )
         .map_err(anyhow::Error::msg)?;
         if let Some(c) = &selected_character {
+            p.refresh_inventory(&scene, world.clock.as_ref())
+                .map_err(anyhow::Error::msg)?;
+            let snap = p
+                .inventory_snapshot(&scene, world.clock.as_ref())
+                .map_err(anyhow::Error::msg)?;
+            let mut ui = lua_inventory::LuaInventory::new(&root, (1280, 720), snap)
+                .map_err(anyhow::Error::msg)?;
+            ui.set_inventory_visible(true).map_err(anyhow::Error::msg)?;
+            let draws = ui.draw_commands((1280, 720)).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(!draws.is_empty(), "empty inventory");
+            let first = ui.navigate(Some(false), 1).map_err(anyhow::Error::msg)?;
+            let second = ui.navigate(None, 1).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!((first, second) == (1, 2), "inventory rows {first} {second}");
+            let loot = ui.navigate(Some(true), 0).map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(
+                ui.navigate(Some(false), 0).map_err(anyhow::Error::msg)? == 2,
+                "inventory lost selection"
+            );
+            println!("PLAYER navigation {first} {second} loot={loot} return=2");
+            println!(
+                "PLAYER perks={:?} inventory={:?} draws={}",
+                p.controller.player.xp.perk_list,
+                p.inventory_ui.lines(&p.controller.player),
+                draws.len()
+            );
+            ui.set_inventory_visible(false)
+                .map_err(anyhow::Error::msg)?;
             println!(
                 "PLAYER character {} {} female={} traits={} square={:.1} {:.1} {}",
                 c.descriptor.forename,
@@ -7440,7 +7483,8 @@ fn run_main_with_character(
         })
         .transpose()?;
     let hud_opts = hud_bridge::HudOptions {
-        enabled: a.iter().any(|s| s == "--hud"),
+        enabled: a.iter().any(|s| s == "--hud")
+            || (selected_character.is_some() && !a.iter().any(|s| s == "--no-hud")),
         show_inventory: a.iter().any(|s| s == "--ui-inv"),
         show_health: a.iter().any(|s| s == "--ui-health"),
         show_main_menu: a.iter().any(|s| s == "--ui-menu"),

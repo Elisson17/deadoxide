@@ -106,6 +106,8 @@ impl SelectedCharacter {
         let mut selected = Self {
             descriptor,
             traits: character.traits.known_traits.clone(),
+            // a saved character's XP is in its save (no applyTraits)
+            trait_xp: Vec::new(),
             skin_texture: appearance.skin.clone(),
             hair: appearance.hair.clone(),
             beard: appearance.beard.clone(),

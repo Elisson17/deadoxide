@@ -23,6 +23,7 @@ use crate::zombie::ui::ui_3d_model::{AnimatedModel, MenuAvatarClothing, MenuAvat
 pub struct SelectedCharacter {
     pub descriptor: SurvivorDesc,
     pub traits: Vec<ResourceLocation>,
+    pub trait_xp: Vec<(String, i32)>,
     pub skin_texture: String,
     pub hair: Option<MenuAvatarFeature>,
     pub beard: Option<MenuAvatarFeature>,
@@ -298,7 +299,32 @@ pub(super) fn init_world(session: &mut MenuSession) -> Result<(), String> {
             })
             .collect::<Result<Vec<_>, String>>()
     })?;
+    let client = session
+        .lm
+        .statics
+        .state
+        .client
+        .borrow()
+        .clone()
+        .ok_or("missing menu client")?;
+    let defs = &client
+        .shared
+        .get()
+        .ok_or("missing trait definitions")?
+        .traits;
+    let mut trait_xp = Vec::new();
+    for id in &traits {
+        if let Some(i) = defs.get(id) {
+            trait_xp.extend(
+                defs.definitions[i]
+                    .xp_boosts
+                    .iter()
+                    .map(|&(name, n)| (name.to_owned(), n)),
+            );
+        }
+    }
     pending.selected = Some(SelectedCharacter {
+        trait_xp,
         descriptor: descriptor.0.borrow().clone(),
         traits,
         skin_texture: appearance.skin.clone(),

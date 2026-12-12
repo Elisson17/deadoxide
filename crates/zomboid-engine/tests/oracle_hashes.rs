@@ -161,6 +161,11 @@ fn playerneeds_matches_original() {
 }
 
 #[test]
+fn playerstart_matches_original() {
+    check("playerstart", &[]);
+}
+
+#[test]
 fn playerinventory_matches_original() {
     check("playerinventory", &[]);
 }
