@@ -622,7 +622,9 @@ impl crate::zombie::iso::fbo_render_chunk::fbo_render_cutaways::Visibility for L
             return false;
         }
         FORCED_VIS[self.forward_direction & 7]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .any(|p| p[0] == dx && p[1] == dy)
     }
 }
