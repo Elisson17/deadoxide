@@ -128,6 +128,8 @@ pub struct CutawayView {
     vision: Option<CutawayVision>,
     /// `LightingJNI.visionConeLerp` / `lumaInvertedLerp`
     lerp: VisionLerp,
+    /// Use the `cutaway` oracle's `NothingVisible` instead of the ported visibility (to compare with that oracle).
+    nothing_visible: bool,
 }
 
 fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
@@ -282,6 +284,12 @@ impl CutawayView {
         self.vision = vision;
     }
 
+    /// Answer every isCouldSee/isCanSee with false, as the headless `cutaway` oracle does (its probe has no lighting
+    /// thread), so the view can be compared with that oracle's output.
+    pub fn set_nothing_visible(&mut self, on: bool) {
+        self.nothing_visible = on;
+    }
+
     /// The frame computed by the last `update`.
     pub fn frame(&self) -> &CutawayFrame {
         &self.last
@@ -327,11 +335,16 @@ impl CutawayView {
         let Some((lstate, _)) = p.lighting.as_ref() else {
             return Vec::new();
         };
-        let vis = LightingVisibility {
+        let lighting_vis = LightingVisibility {
             state: lstate,
             player_x: fx,
             player_y: fy,
             forward_direction: IsoDirections::from_angle_xy(player.forward.0, player.forward.1).ordinal(),
+        };
+        let vis: &dyn Visibility = if self.nothing_visible {
+            &NothingVisible
+        } else {
+            &lighting_vis
         };
         let mut on_screen: Vec<usize> = p
             .handles
@@ -363,7 +376,7 @@ impl CutawayView {
                     alias,
                     frame: $frame,
                     players: $players,
-                    vis: &vis,
+                    vis,
                     current_time_millis: time_ms,
                     fbo_render_chunk: true,
                     tile_scale: TILE_SCALE,
@@ -436,7 +449,7 @@ impl CutawayView {
             let Some(square) = e.sq(x, y, z) else {
                 continue;
             };
-            wall_cutaways(&e, square, fz, &vis, &mut next);
+            wall_cutaways(&e, square, fz, vis, &mut next);
         }
         let changed = next.changed_chunks(&self.last);
         self.last = next;

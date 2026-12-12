@@ -80,6 +80,8 @@ fn nw_behind_flags_equal_the_oracle() {
     }
     let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
     let mut view = CutawayView::new();
+    // the expected list is the headless `cutaway` oracle's, which sees nothing (no lighting thread)
+    view.set_nothing_visible(true);
     let player = CutawayPlayer {
         x: 8032.5,
         y: 11551.5,
