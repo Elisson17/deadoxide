@@ -2,7 +2,10 @@
 //! registry ids, object-name ids, sprite-name ids) plus the string and script registers.
 use std::collections::{BTreeMap, HashMap};
 
-use crate::java_nio::{read_string, BitHeaderRead, ByteBlock, ByteBuffer, HeaderSize};
+use crate::java_nio::{
+    read_string, write_string, BitHeaderRead, BitHeaderWrite, ByteBlock, ByteBuffer,
+    ByteBufferWriter, HeaderSize,
+};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 
 /// zombie.world.DictionaryInfo (ItemInfo and EntityInfo share it).
@@ -137,9 +140,227 @@ impl DictionaryInfo {
             mod_overrides,
         })
     }
+
+    /// zombie.world.DictionaryInfo.save: registry id, module index, name, then the flag byte and optional mod ids.
+    fn save(
+        &self,
+        w: &mut ByteBufferWriter,
+        mod_ids: &[String],
+        modules: &[String],
+    ) -> Result<(), String> {
+        fn index(w: &mut ByteBufferWriter, names: &[String], value: &str) {
+            let i = names
+                .iter()
+                .position(|s| s == value)
+                .map_or(-1, |i| i as i16);
+            if names.len() > 127 {
+                w.put_short(i);
+            } else {
+                w.put(i as i8);
+            }
+        }
+        w.put_short(self.registry_id);
+        index(w, modules, &self.module_name);
+        write_string(w, Some(&self.name));
+        let mut flags = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+        if self.is_modded {
+            flags.add_flags(1);
+            index(w, mod_ids, &self.mod_id);
+        }
+        if self.exists_as_vanilla {
+            flags.add_flags(2);
+        }
+        if self.obsolete {
+            flags.add_flags(4);
+        }
+        if self.removed {
+            flags.add_flags(8);
+        }
+        if let Some(overrides) = &self.mod_overrides {
+            flags.add_flags(16);
+            if overrides.len() == 1 {
+                index(w, mod_ids, &overrides[0]);
+            } else {
+                flags.add_flags(32);
+                w.put(overrides.len() as i8);
+                for name in overrides {
+                    index(w, mod_ids, name);
+                }
+            }
+        }
+        flags.write(w)
+    }
 }
 
 impl DictionaryData {
+    /// zombie.world.DictionaryData.reset and the StringDictionary/ScriptsDictionary resets: blank new-world tables.
+    pub fn new_empty() -> Self {
+        DictionaryData {
+            version: 1,
+            next_info_id: 0,
+            next_object_name_id: 0,
+            next_sprite_name_id: 0,
+            mod_ids: Vec::new(),
+            modules: Vec::new(),
+            items: BTreeMap::new(),
+            item_types: HashMap::new(),
+            entities: BTreeMap::new(),
+            entity_types: HashMap::new(),
+            object_names: BTreeMap::new(),
+            object_ids: HashMap::new(),
+            sprite_names: BTreeMap::new(),
+            sprite_ids: HashMap::new(),
+            string_registers: STRING_REGISTERS
+                .iter()
+                .map(|&name| Register {
+                    name,
+                    next_id: 0,
+                    by_id: BTreeMap::new(),
+                })
+                .collect(),
+            script_registers: SCRIPT_REGISTERS
+                .iter()
+                .map(|&name| Register {
+                    name,
+                    next_id: 0,
+                    by_id: BTreeMap::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// zombie.world.DictionaryData.saveToByteBuffer: serialize the dictionary and both register families.
+    pub fn save_to_byte_buffer(&self) -> Result<Vec<u8>, String> {
+        fn ordered<K: Copy + Ord + Into<i32>, T>(map: &BTreeMap<K, T>) -> Vec<&T> {
+            let entries: Vec<_> = map.iter().collect();
+            let ids: Vec<i32> = entries.iter().map(|(k, _)| (**k).into()).collect();
+            crate::java::int_hash_map_order(&ids)
+                .into_iter()
+                .map(|i| entries[i].1)
+                .collect()
+        }
+        fn ordered_names<T>(map: &BTreeMap<i16, T>, name: impl Fn(&T) -> &str) -> Vec<&T> {
+            let entries: Vec<_> = map.values().collect();
+            let names: Vec<_> = entries.iter().map(|i| name(i)).collect();
+            crate::java::hash_map_order(&names)
+                .into_iter()
+                .map(|i| entries[i])
+                .collect()
+        }
+        fn end_block(w: &mut ByteBufferWriter, start: usize) -> Result<(), String> {
+            let end = w.position();
+            w.set_position(start - 4)?;
+            w.put_int((end - start) as i32);
+            w.set_position(end)
+        }
+        let items = ordered(&self.items);
+        let entities = ordered(&self.entities);
+        let mut mod_ids = Vec::<String>::new();
+        let mut modules = Vec::<String>::new();
+        for info in items.iter().chain(entities.iter()) {
+            if !mod_ids.contains(&info.mod_id) {
+                mod_ids.push(info.mod_id.clone());
+            }
+            if let Some(overrides) = &info.mod_overrides {
+                for name in overrides {
+                    if !mod_ids.contains(name) {
+                        mod_ids.push(name.clone());
+                    }
+                }
+            }
+        }
+        for info in items.iter().chain(entities.iter()) {
+            if !modules.contains(&info.module_name) {
+                modules.push(info.module_name.clone());
+            }
+        }
+        let mut w = ByteBufferWriter::new();
+        w.put_int(1);
+        w.put_short(self.next_info_id);
+        w.put(self.next_object_name_id);
+        w.put_int(self.next_sprite_name_id);
+        w.put_int(mod_ids.len() as i32);
+        for name in &mod_ids {
+            write_string(&mut w, Some(name));
+        }
+        w.put_int(modules.len() as i32);
+        for name in &modules {
+            write_string(&mut w, Some(name));
+        }
+        w.put_int(items.len() as i32);
+        for info in items {
+            info.save(&mut w, &mod_ids, &modules)?;
+        }
+        w.put_int(entities.len() as i32);
+        for info in entities {
+            info.save(&mut w, &mod_ids, &modules)?;
+        }
+        w.put_int(self.object_names.len() as i32);
+        let object_ids: Vec<i8> = self.object_names.keys().copied().collect();
+        for i in crate::java::int_hash_map_order(
+            &object_ids.iter().map(|&x| i32::from(x)).collect::<Vec<_>>(),
+        ) {
+            let id = object_ids[i];
+            w.put(id);
+            write_string(&mut w, self.object_names.get(&id).map(String::as_str));
+        }
+        let sprite_ids: Vec<i32> = self.sprite_names.keys().copied().collect();
+        w.put_int(sprite_ids.len() as i32);
+        for i in crate::java::int_hash_map_order(&sprite_ids) {
+            let id = sprite_ids[i];
+            w.put_int(id);
+            write_string(&mut w, self.sprite_names.get(&id).map(String::as_str));
+        }
+        w.put_int(self.string_registers.len() as i32);
+        for r in &self.string_registers {
+            write_string(&mut w, Some(r.name));
+            w.put_int(0);
+            let start = w.position();
+            w.put_short(r.next_id);
+            w.put_int(r.by_id.len() as i32);
+            for info in ordered_names(&r.by_id, |i| &i.string) {
+                let mut header = BitHeaderWrite::alloc_write(HeaderSize::Byte, &mut w);
+                w.put_short(info.registry_id);
+                if let Some(base) = info.string.strip_prefix("Base.").filter(|s| !s.is_empty()) {
+                    header.add_flags(1);
+                    write_string(&mut w, Some(base));
+                } else {
+                    write_string(&mut w, Some(&info.string));
+                }
+                if info.is_loaded {
+                    header.add_flags(2);
+                }
+                header.write(&mut w)?;
+            }
+            end_block(&mut w, start)?;
+        }
+        w.put_int(self.script_registers.len() as i32);
+        for r in &self.script_registers {
+            write_string(&mut w, Some(r.name));
+            w.put_int(0);
+            let start = w.position();
+            w.put_short(r.next_id);
+            w.put_int(r.by_id.len() as i32);
+            for info in ordered_names(&r.by_id, |i| &i.name) {
+                let mut header = BitHeaderWrite::alloc_write(HeaderSize::Byte, &mut w);
+                w.put_short(info.registry_id);
+                w.put_long(info.version);
+                if let Some(base) = info.name.strip_prefix("Base.").filter(|s| !s.is_empty()) {
+                    header.add_flags(1);
+                    write_string(&mut w, Some(base));
+                } else {
+                    write_string(&mut w, Some(&info.name));
+                }
+                if info.is_loaded {
+                    header.add_flags(2);
+                }
+                header.write(&mut w)?;
+            }
+            end_block(&mut w, start)?;
+        }
+        Ok(w.bytes().to_vec())
+    }
+
     /// zombie.world.DictionaryData.loadFromByteBuffer (with StringDictionary and ScriptsDictionary.loadFromByteBuffer):
     /// HashMap `put` semantics, so a repeated id or name keeps the last entry; an unknown register is skipped.
     pub fn load_from_byte_buffer(data: &[u8]) -> Result<Self, String> {

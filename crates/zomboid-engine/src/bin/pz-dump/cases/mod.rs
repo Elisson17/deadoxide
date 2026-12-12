@@ -78,6 +78,7 @@ cases! {
     msrender,
     msstartup,
     msstate,
+    newgamesave,
     options,
     outfitrandom,
     outfits,

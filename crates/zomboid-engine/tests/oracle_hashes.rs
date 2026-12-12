@@ -1112,6 +1112,20 @@ fn map_ver_matches_original() {
     check("mapver", &[&save, crafted.to_str().expect("utf-8 path")]);
 }
 
+/// `GameWindow.save(boolean)` and `DictionaryData.saveToByteBuffer` write the original file encodings.
+#[test]
+fn new_game_save_writers_match_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED newgamesave: the isolated profile's save is not present");
+        return;
+    };
+    let scratch = oracle_scratch("newgamesave");
+    check(
+        "newgamesave",
+        &[&scratch, &format!("{save}/WorldDictionary.bin")],
+    );
+}
+
 /// The radio of a world (`ZomboidRadio.Init`/`Load`/`Save`/`update`, the script manager, channels, scripts, broadcasts,
 /// `RadioData.xml`, `RadioTranslationData`, `computerize`/`scrambleString`) over the commands of tests/radio_cases.txt,
 /// the crafted files of tests/radio_crafted and the player's own RADIO_SAVE.txt.
