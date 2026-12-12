@@ -17,6 +17,7 @@ pub mod language_file;
 pub mod languages;
 pub mod logger;
 pub mod math;
+pub mod opengl;
 pub mod performance_settings;
 pub mod properties;
 pub mod raknet;
