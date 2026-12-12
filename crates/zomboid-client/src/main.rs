@@ -4088,6 +4088,11 @@ fn run_main_with_character(
             .map(|j| load_saved_player(&a[j + 1]))
             .transpose()?
     };
+    let saved_source = saved.as_ref().zip(
+        a.iter()
+            .position(|arg| arg == "--save")
+            .map(|j| std::path::Path::new(&a[j + 1])),
+    );
     let mut saved_time = None;
     let mut saved_day = None;
     if let Some(j) = a.iter().position(|s| s == "--save") {
@@ -4471,9 +4476,15 @@ fn run_main_with_character(
         let mut real_player = if a.iter().any(|s| s == "--real-player") {
             let (x, y, z) = pl
                 .ok_or_else(|| anyhow::anyhow!("--real-player shot requires --player or --save"))?;
-            let mut player =
-                DesktopPlayer::new(&root, &scene, Player { x, y, z }, shot_clock.as_ref())
-                    .map_err(anyhow::Error::msg)?;
+            let mut player = DesktopPlayer::from_world(
+                &root,
+                &scene,
+                Player { x, y, z },
+                shot_clock.as_ref(),
+                selected_character.as_ref(),
+                saved_source,
+            )
+            .map_err(anyhow::Error::msg)?;
             let inv_demo = a.iter().any(|s| s == "--inventory-demo");
             let lua_inv = a.iter().any(|s| s == "--lua-inv");
             if inv_demo || lua_inv {
@@ -7060,19 +7071,23 @@ fn run_main_with_character(
         if saved.as_ref().is_some_and(|p| p.dead) {
             anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
         }
-        if selected_character.is_some() {
-            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
-        } else {
-            println!("player: experimental original Human locomotion (C crouch, left Ctrl/right mouse aim); controlled male body, no outfit or full save restoration");
-        }
-        let mut player = DesktopPlayer::new_with_character(
+        let mut player = DesktopPlayer::from_world(
             &root,
             &scene,
             world.player,
             world.clock.as_ref(),
             selected_character.as_ref(),
+            saved_source,
         )
         .map_err(anyhow::Error::msg)?;
+        if let Some(row) = &saved {
+            println!(
+                "player: restored descriptor, human visual and worn outfit for {}",
+                row.name
+            );
+        } else if selected_character.is_some() {
+            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
+        }
         player
             .configure_inventory(save_dir.as_deref(), inventory_demo)
             .map_err(anyhow::Error::msg)?;

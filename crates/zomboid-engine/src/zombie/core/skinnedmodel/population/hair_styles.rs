@@ -121,6 +121,34 @@ impl HairStyles {
             .ok()
     }
 
+    /// zombie.core.skinnedmodel.population.HairStyles.getAlternateForHat and HairStyle.getAlternate.
+    pub fn alternate_for_hat(
+        &self,
+        female: bool,
+        name: Option<&str>,
+        category: &str,
+    ) -> Option<&HairStyle> {
+        if category.eq_ignore_ascii_case("nohair") || category.eq_ignore_ascii_case("nohairnobeard")
+        {
+            return None;
+        }
+        let styles = if female {
+            &self.female_styles
+        } else {
+            &self.male_styles
+        };
+        let style = find_style(styles, name)?;
+        let alternate = style.alternate.iter().find(|a| {
+            a.category
+                .as_deref()
+                .is_some_and(|c| equals_ignore_case(category, c))
+        });
+        match alternate {
+            Some(a) => find_style(styles, a.style.as_deref()),
+            None => Some(style),
+        }
+    }
+
     /// zombie.core.skinnedmodel.population.HairStyles.FindMaleStyle
     pub fn find_male_style(&self, name: Option<&str>) -> Option<&HairStyle> {
         find_style(&self.male_styles, name)

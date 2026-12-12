@@ -156,7 +156,7 @@ pub struct MenuAvatarFeature {
 }
 
 impl MenuAvatarFeature {
-    fn from_style(
+    pub(crate) fn from_style(
         model: Option<&str>,
         texture: Option<&str>,
         color: Option<ImmutableColor>,
