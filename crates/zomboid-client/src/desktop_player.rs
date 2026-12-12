@@ -35,6 +35,7 @@ use zomboid_engine::{
             player_window::{WindowAuxAction, WindowMutation},
             stats::CharacterStat,
             survivor_desc::SurvivorDesc,
+            survivor_factory::SurvivorFactory,
             traits::character_traits::CharacterTraits,
         },
         core::{
@@ -49,9 +50,13 @@ use zomboid_engine::{
                 },
                 visual::{human_visual::HumanVisual, item_visual::ItemVisual},
             },
+            translator::Translator,
         },
         game_time::GameTime,
-        inventory::runtime::world::Scripts,
+        inventory::runtime::{
+            spawn_items::{on_new_game, SpawnCharacter, SpawnHost},
+            world::Scripts,
+        },
         iso::{iso_directions::IsoDirections, iso_grid_square::GetSquare},
         scripting::objects::moodle_type::MoodleType,
         zomboid_file_system::ZomboidFileSystem,
@@ -324,15 +329,10 @@ impl DesktopPlayer {
             }
             player.traits = traits;
         }
-        // Original IsoWorld calls applyTraits after constructing the player.
-        // Keep selected trait membership; profession and XP application are not
-        // implemented by this desktop runtime, so don't overwrite the selected descriptor.
-        if character
-            .is_none_or(|c| c.descriptor.profession.is_empty() && c.descriptor.xp_boosts.is_empty())
-        {
-            player.initialize_neutral_perks()?;
+        if let Some(character) = character {
+            player.initialize_starting_perks(&character.trait_xp)?;
         } else {
-            log::warn!("selected profession/XP boosts retained on descriptor; desktop progression initialization is not ported");
+            player.initialize_neutral_perks()?;
         }
         let mut appearance_visuals = Vec::new();
         if let Some(character) = character {
@@ -371,9 +371,68 @@ impl DesktopPlayer {
             return Err("unexpected deferred motion before first animation update".into());
         }
         controller.finish_tick(time, rates.in_room, &mut rng)?;
+        let inventory_ui = DesktopInventory::new(None, false)?;
+        if let Some(character) = character {
+            // media/lua/shared/Items/SpawnItems.OnNewGame (zomboid_engine::zombie::inventory::runtime::spawn_items).
+            // PLACEHOLDER: the sandbox StarterKit, the Darkwallow Lake, Bunker and Ranch grants and a DogTag in the
+            // starting inventory are not ported; the draws come from the sim `rng`, not the original's unseeded Rand.
+            let scripts = inventory_ui.scripts(scene)?;
+            let state = scene.state.as_ref().ok_or("missing engine world")?;
+            let meta = &state.world.meta_grid;
+            let building_key = meta
+                .get_room_at(spawn.x.floor() as i32, spawn.y.floor() as i32, spawn.z)
+                .and_then(|r| meta.room(r).building)
+                .map(|b| meta.building(b).key_id);
+            let mut translator = Translator::new(root);
+            translator.languages.init(root);
+            translator
+                .load_files()
+                .map_err(|e| format!("starting items translation: {e:?}"))?;
+            let names =
+                std::fs::read_to_string(root.join("media/lua/shared/NPCs/MainCreationMethods.lua"))
+                    .map_err(|e| e.to_string())?;
+            let survivors = SurvivorFactory::from_main_creation_methods(&names, &mut |k| {
+                translator.get_text(k, &[])
+            })?;
+            let profession = character
+                .descriptor
+                .profession
+                .rsplit(':')
+                .next()
+                .map(str::to_ascii_lowercase);
+            let known_traits = character
+                .traits
+                .iter()
+                .map(|t| t.path.clone())
+                .collect::<Vec<_>>();
+            let who = SpawnCharacter {
+                forename: &character.descriptor.forename,
+                surname: &character.descriptor.surname,
+                profession: profession.as_deref().filter(|p| !p.is_empty()),
+                traits: &known_traits,
+                building_key,
+            };
+            let mut lua_rand = RandAbstract::new(Random::new(i64::from(rng.next(i32::MAX))));
+            let player = &mut controller.player;
+            let root_container = player.inventory.root;
+            player.inventory.with_world_rng(
+                &scripts,
+                assets.inventory_sandbox(),
+                &Self::inventory_clock(world_clock),
+                assets.equipped_encumbrance_multiplier(),
+                &mut rng,
+                |w| {
+                    let mut host = SpawnHost {
+                        survivors: &survivors,
+                        translator: &mut translator,
+                    };
+                    on_new_game(w, root_container, &who, &mut host, &mut lua_rand)
+                },
+            )?;
+        }
         Ok(Self {
             controller,
-            inventory_ui: DesktopInventory::new(None, false)?,
+            inventory_ui,
             saved_inventory_origin: None,
             saved_inventory_db: None,
             saved_hand_protection: None,
@@ -3347,6 +3406,7 @@ mod character_handoff_tests {
                 ..Default::default()
             },
             traits: vec![trait_id.clone()],
+            trait_xp: vec![],
             skin_texture: "FemaleBody05".into(),
             hair: None,
             beard: None,

@@ -33,6 +33,8 @@ pub enum WorldMenuSelection {
 }
 
 pub struct LuaInventory {
+    loot_focus: bool,
+    rows: [i32; 2],
     manager: LuaManager,
     ui: InventoryUi,
     viewport: (u32, u32),
@@ -116,6 +118,8 @@ impl LuaInventory {
                 .map_err(lua_error)?;
         }
         Ok(Self {
+            loot_focus: false,
+            rows: [0; 2],
             manager,
             ui,
             viewport,
@@ -467,6 +471,24 @@ impl LuaInventory {
         }
         Ok(None)
     }
+    /// ISInventoryPage.ensureVisible: navigate the active page and keep the row on screen.
+    pub fn navigate(&mut self, loot: Option<bool>, delta: i32) -> Result<i32, String> {
+        if let Some(side) = loot {
+            self.loot_focus = side;
+        }
+        let row = &mut self.rows[usize::from(self.loot_focus)];
+        *row = self
+            .ui
+            .navigate_row(
+                &mut self.manager,
+                self.loot_focus,
+                *row,
+                if delta == 0 && *row == 0 { 1 } else { delta },
+            )
+            .map_err(lua_error)?;
+        Ok(*row)
+    }
+
     pub fn set_inventory_visible(&mut self, visible: bool) -> Result<(), String> {
         self.ui
             .set_inventory_pages_visible(&mut self.manager, visible)
