@@ -7,7 +7,7 @@
 use super::climate_manager::{clamp01, lerp, ClimateEnv};
 use crate::java::JavaRandom;
 use crate::java_fdlibm;
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_time::{AnimTimer, GameTime};
 
@@ -123,6 +123,31 @@ impl Default for ThunderStorm {
 }
 
 impl ThunderStorm {
+    /// zombie.iso.weather.ThunderStorm.save(DataOutputStream): each cloud's running flag and active track.
+    pub fn save(&self, output: &mut ByteBufferWriter, client_only: bool) {
+        if client_only {
+            output.put(0);
+            return;
+        }
+        output.put(self.clouds.len() as i8);
+        for cloud in &self.clouds {
+            output.put(i8::from(cloud.is_running));
+            if cloud.is_running {
+                output.put_int(cloud.start_x);
+                output.put_int(cloud.start_y);
+                output.put_int(cloud.end_x);
+                output.put_int(cloud.end_y);
+                output.put_float(cloud.radius);
+                output.put_float(cloud.angle);
+                output.put_float(cloud.strength);
+                output.put_float(cloud.thunder_ratio);
+                output.put_double(cloud.start_time);
+                output.put_double(cloud.end_time);
+                output.put_double(cloud.duration);
+                output.put_float(cloud.percentage_offset);
+            }
+        }
+    }
     /// zombie.iso.weather.ThunderStorm.getFreeCloud: the first cloud that is not running.
     fn get_free_cloud(&self) -> Option<usize> {
         self.clouds.iter().position(|c| !c.is_running)

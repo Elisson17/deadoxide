@@ -286,6 +286,18 @@ impl GameTime {
         w.put_int(self.helicopter_time1_start);
         w.put_int(self.helicopter_time1_end);
     }
+
+    /// zombie.GameTime.save(DataOutputStream): clock prefix followed by ClimateManager.save.
+    pub fn save_single_player(
+        &self,
+        core: &CorePoisonous,
+        climate: &ClimateManager,
+    ) -> Result<Vec<u8>, String> {
+        let mut output = ByteBufferWriter::new();
+        self.save_prefix(&mut output, core, MetaSide::SinglePlayer);
+        climate.save_single_player(&mut output)?;
+        Ok(output.bytes().to_vec())
+    }
 }
 
 /// zombie.GameTime.AnimTimer: a countdown in thirtieths of a second of multiplied game time.
