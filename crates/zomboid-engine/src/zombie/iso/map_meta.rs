@@ -2,7 +2,7 @@
 //! the world lists stored after them (safehouses, non-PvP zones, factions, designation zones, stashes, unique
 //! randomized-building stories).
 use super::iso_meta_grid::IsoMetaGrid;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::faction::Faction;
 use crate::zombie::core::stash::stash_system::StashSystem;
 use crate::zombie::iso::areas::designation_zone::DesignationZone;
@@ -40,6 +40,85 @@ pub struct MapMeta {
 }
 
 impl IsoMetaGrid {
+    /// zombie.iso.IsoMetaGrid.save(ByteBuffer)/savePart: write the room and building state in
+    /// column-major cell order, followed by the single-player world lists. The global lists
+    /// are explicit because the original obtains them from static singletons.
+    pub fn save_single_player(
+        &self,
+        meta: &MapMeta,
+        output: &mut ByteBufferWriter,
+    ) -> Result<(), String> {
+        if !meta.safehouses.is_empty()
+            || !meta.non_pvp_zones.is_empty()
+            || !meta.factions.is_empty()
+            || !meta.designation_zones.is_empty()
+            || meta.stash_system.as_ref().is_some_and(|s| {
+                !s.possible_stashes.is_empty()
+                    || !s.buildings_to_do.is_empty()
+                    || !s.already_read_map.is_empty()
+            })
+        {
+            return Err("map_meta world-list writers are not ported".into());
+        }
+        output.put_bytes(b"META");
+        output.put_int(249);
+        output.put_int(self.min_x);
+        output.put_int(self.min_y);
+        output.put_int(self.max_x);
+        output.put_int(self.max_y);
+        for x in self.min_x..=self.max_x {
+            for y in self.min_y..=self.max_y {
+                let cell = self
+                    .get_cell_data(x, y)
+                    .filter(|c| c.info_priority.is_some());
+                let rooms: Vec<_> = cell
+                    .into_iter()
+                    .flat_map(|c| &c.room_list)
+                    .map(|&r| self.room(r))
+                    .filter(|r| !r.user_defined)
+                    .collect();
+                output.put_int(rooms.len() as i32);
+                for room in rooms {
+                    output.put_long(room.meta_id);
+                    let flags = i16::from(room.explored)
+                        | (i16::from(room.lights_active) << 1)
+                        | (i16::from(room.done_spawn) << 2)
+                        | (i16::from(room.roof_fixed) << 3);
+                    output.put_short(flags);
+                }
+                let buildings: Vec<_> = cell
+                    .into_iter()
+                    .flat_map(|c| &c.buildings)
+                    .map(|&b| self.building(b))
+                    .filter(|b| !b.user_defined)
+                    .collect();
+                output.put_int(buildings.len() as i32);
+                for building in buildings {
+                    output.put_long(building.meta_id);
+                    output.put(i8::from(building.alarmed));
+                    output.put_int(building.key_id);
+                    output.put(i8::from(building.seen));
+                    output.put(i8::from(building.has_been_visited));
+                    output.put_int(building.loot_respawn_hour);
+                    output.put_int(building.alarm_decay);
+                }
+            }
+        }
+        for _ in 0..4 {
+            output.put_int(0);
+        }
+        if meta.stash_system.is_some() {
+            for _ in 0..3 {
+                output.put_int(0);
+            }
+        }
+        output.put_int(meta.unique_rds_spawned.len() as i32);
+        for name in &meta.unique_rds_spawned {
+            write_string(output, Some(name));
+        }
+        Ok(())
+    }
+
     /// Read only original building key identities for the scene. Do not
     /// partially apply corrupt metadata or invent missing building keys.
     pub fn load_building_keys(&mut self, b: &mut ByteBuffer) -> Result<usize, String> {

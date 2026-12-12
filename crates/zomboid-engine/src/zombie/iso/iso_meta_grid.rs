@@ -226,7 +226,7 @@ impl IsoMetaGrid {
             .then(|| (gx * self.height + gy) as usize)
     }
     /// zombie.iso.IsoMetaGrid.setCell (by grid index).
-    pub(crate) fn set_cell(&mut self, idx: usize, cell: IsoMetaCell) {
+    pub fn set_cell(&mut self, idx: usize, cell: IsoMetaCell) {
         self.grid[idx] = Some(Box::new(cell));
     }
     /// Takes the cell at cell coordinates out of the grid, so that it can be changed while the grid is read.
