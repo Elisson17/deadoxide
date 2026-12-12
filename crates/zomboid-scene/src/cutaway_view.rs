@@ -7,9 +7,12 @@
 //! The scene's chunks are copied (`IsoChunk` is `Clone`) into a private `ChunkStatics` window around the player, so the
 //! cutaway flags that the engine writes into squares never touch the scene the renderer reads.
 //! The square visibility (`isCouldSee`, `isCanSee`) is the visibility half of the native lighting, ported from
-//! `Lighting64.dll` (`lighting_native`, proven by the `lightingvis` oracle case). PLACEHOLDER: the player inputs of
-//! that pass (perception distance, fatigue, vision cone) are the oracle's constants. The `cutaway` oracle itself keeps
-//! `NothingVisible` (the headless server has no lighting).
+//! `Lighting64.dll` (`lighting_native`, proven by the `lightingvis` oracle case). Its player inputs (perception distance,
+//! effective fatigue, vision cone, look vector) are `LightingJNI.updatePlayer` over the character state the caller hands in
+//! with `CutawayView::set_vision` (proven by the same case); without it the oracle's constants stand in (PLACEHOLDER). The
+//! light of the player's square and of the one in front, which the cone reads, is PLACEHOLDER too (the day light) until
+//! the per-square colour of the library is ported. The `cutaway` oracle itself keeps `NothingVisible` (the headless
+//! server has no lighting).
 use std::collections::{BTreeMap, HashMap};
 
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
@@ -21,7 +24,12 @@ use zomboid_engine::zombie::iso::iso_cell::IsoCell;
 use zomboid_engine::zombie::iso::iso_chunk_map::ChunkStatics;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
-use zomboid_engine::zombie::iso::lighting_jni::feed_square;
+use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
+use zomboid_engine::zombie::characters::stats::Stats;
+use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
+use zomboid_engine::zombie::iso::lighting_jni::{
+    feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
+};
 use zomboid_engine::zombie::iso::lighting_native::{LightingState, LightingVisibility, LEVEL_OFFSET};
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     circle_stencil_corner, circle_stencil_edge, do_cutaway_shader, is_cutaway_n, is_cutaway_nw,
@@ -49,6 +57,19 @@ pub struct CutawayPlayer {
     pub y: f32,
     pub z: f32,
     pub forward: (f32, f32),
+}
+
+/// The character state `LightingJNI.updatePlayer` reads (the player's stats, moodles and traits, the climate's day light and
+/// the look angle `getLookAngleRadians`), handed in by the caller each frame.
+#[derive(Clone, Debug)]
+pub struct CutawayVision {
+    pub stats: Stats,
+    pub moodles: Moodles,
+    pub traits: CharacterTraits,
+    /// `ClimateManager.getDayLightStrength()`
+    pub day_light_strength: f32,
+    /// `IsoGameCharacter.getLookAngleRadians()`
+    pub look_angle: f32,
 }
 
 /// The passes of one cut wall object (`DoCutawayShader` called for it).
@@ -104,6 +125,9 @@ struct Prepared {
 pub struct CutawayView {
     prepared: Option<Prepared>,
     last: CutawayFrame,
+    vision: Option<CutawayVision>,
+    /// `LightingJNI.visionConeLerp` / `lumaInvertedLerp`
+    lerp: VisionLerp,
 }
 
 fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
@@ -126,18 +150,108 @@ impl GetSquare for SquareGrid<'_> {
 }
 
 /// Key of the vision pass: what the library's result depends on besides the chunks (`Prepared` is rebuilt when those change).
-type VisKey = (i32, i32, i32, u32, u32);
+type VisKey = (i32, i32, i32, [u32; 6]);
 
-/// `LightingJNI.updateChunk` for every chunk of the window, `updatePlayer`, then the update pass of the library
-/// (`lighting_native`, proven by the `lightingvis` oracle case). PLACEHOLDER inputs the original reads from the live
-/// player: perception distance 3.5, fatigue 0 and the 144 degree vision cone are the oracle's values (the real ones come
-/// from `getDetectionRange`, `getEffectiveFatigue` and the traits); the fed seen bits are the saved ones.
+/// The square at a world position among the window's chunks.
+fn square_at<'a>(
+    st: &'a ChunkStatics,
+    handles: &HashMap<(i32, i32), usize>,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<&'a IsoGridSquare> {
+    let i = *handles.get(&(x.div_euclid(8), y.div_euclid(8)))?;
+    let c = &st.chunks[i];
+    (-32..=31)
+        .contains(&z)
+        .then(|| c.get_grid_square(x - c.wx * 8, y - c.wy * 8, z))
+        .flatten()
+}
+
+/// `LightingJNI.updatePlayer`: the arguments of `playerSet`, from the character state of the caller (`vision`, or the oracle's
+/// constants without it: perception distance 3.5, fatigue 0, the 144 degree cone, the normalised forward vector).
+/// PLACEHOLDER: `getLightInfo` of the player's square and of the one in front is the day light (the per-square colour of
+/// the library is not ported yet); worn items' vision and hearing modifiers are 1 (not modelled); the vehicle branch is
+/// not asked (no vehicles); the look angle is the caller's.
+fn player_args(
+    vision: Option<&CutawayVision>,
+    lerp: &mut VisionLerp,
+    st: &ChunkStatics,
+    handles: &HashMap<(i32, i32), usize>,
+    player: &CutawayPlayer,
+) -> PlayerSetArgs {
+    let Some(v) = vision else {
+        let (fx, fy) = player.forward;
+        let len = ((fx * fx + fy * fy) as f64).sqrt() as f32;
+        let (lx, ly) = if len == 0.0 { (0.0, 0.0) } else { (fx / len, fy / len) };
+        return PlayerSetArgs {
+            player: zomboid_engine::zombie::iso::lighting_native::VisPlayer {
+                x: player.x,
+                y: player.y,
+                z: player.z + LEVEL_OFFSET as f32,
+                look_x: lx,
+                look_y: ly,
+                see_all: false,
+                reanimated: false,
+                fatigue: 0.0,
+                perception_distance: 3.5,
+                cone: (144.0f32 - 180.0) / 180.0,
+            },
+            ghost: false,
+            short_sighted: false,
+        };
+    };
+    let (px, py, pz) = (fastfloor(player.x), fastfloor(player.y), fastfloor(player.z));
+    let here = square_at(st, handles, px, py, pz);
+    let dir = IsoDirections::from_angle_xy(player.forward.0, player.forward.1);
+    let ahead = here.and_then(|_| square_at(st, handles, px + dir.dx(), py + dir.dy(), pz));
+    let day = [v.day_light_strength; 3];
+    let facts = PlayerVisionFacts {
+        x: player.x,
+        y: player.y,
+        z: player.z,
+        look_angle: v.look_angle,
+        stats: &v.stats,
+        moodles: &v.moodles,
+        traits: &v.traits,
+        day_light_strength: v.day_light_strength,
+        worn_vision_multiplier: 1.0,
+        worn_hearing_multiplier: 1.0,
+        vehicle: None,
+        in_a_room: here.is_some_and(|s| s.room.is_some()),
+        light_here: here.map(|_| day),
+        light_ahead: ahead.map(|_| day),
+        reanimated: false,
+        ghost: false,
+    };
+    update_player(&facts, lerp)
+}
+
+fn vis_key(player: &CutawayPlayer, a: &PlayerSetArgs) -> VisKey {
+    let p = &a.player;
+    (
+        fastfloor(player.x),
+        fastfloor(player.y),
+        fastfloor(player.z),
+        [
+            p.look_x.to_bits(),
+            p.look_y.to_bits(),
+            p.fatigue.to_bits(),
+            p.perception_distance.to_bits(),
+            p.cone.to_bits(),
+            u32::from(a.short_sighted),
+        ],
+    )
+}
+
+/// `LightingJNI.updateChunk` for every chunk of the window, `updatePlayer` (`args`), then the update pass of the library
+/// (`lighting_native`, proven by the `lightingvis` oracle case); the fed seen bits are the saved ones.
 fn build_lighting(
     st: &ChunkStatics,
     sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
     center: (i32, i32),
-    player: &CutawayPlayer,
+    args: &PlayerSetArgs,
 ) -> LightingState {
     let width = 2 * WINDOW_RADIUS + 1;
     let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
@@ -153,18 +267,7 @@ fn build_lighting(
     for q in &all {
         ls.set_square(feed_square(sm, alias, &grid, q, 0));
     }
-    let (fx, fy) = player.forward;
-    let len = ((fx * fx + fy * fy) as f64).sqrt() as f32;
-    let (lx, ly) = if len == 0.0 { (0.0, 0.0) } else { (fx / len, fy / len) };
-    let p = &mut ls.player;
-    p.x = player.x;
-    p.y = player.y;
-    p.z = player.z + LEVEL_OFFSET as f32;
-    p.look_x = lx;
-    p.look_y = ly;
-    p.fatigue = 0.0;
-    p.perception_distance = 3.5;
-    p.cone = (144.0f32 - 180.0) / 180.0;
+    ls.player = args.player;
     ls.update(true);
     ls
 }
@@ -172,6 +275,11 @@ fn build_lighting(
 impl CutawayView {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The character state `LightingJNI.updatePlayer` reads, for the following frames (`None`: the oracle's constants).
+    pub fn set_vision(&mut self, vision: Option<CutawayVision>) {
+        self.vision = vision;
     }
 
     /// The frame computed by the last `update`.
@@ -211,9 +319,10 @@ impl CutawayView {
             fastfloor(player.z),
         );
         // isCouldSee/isCanSee: the visibility half of the native lighting, recomputed when the player's square or look moves
-        let key: VisKey = (fx, fy, fz, player.forward.0.to_bits(), player.forward.1.to_bits());
+        let args = player_args(self.vision.as_ref(), &mut self.lerp, &p.st, &p.handles, &player);
+        let key = vis_key(&player, &args);
         if p.lighting.as_ref().is_none_or(|l| l.1 != key) {
-            p.lighting = Some((build_lighting(&p.st, sm, alias, center, &player), key));
+            p.lighting = Some((build_lighting(&p.st, sm, alias, center, &args), key));
         }
         let Some((lstate, _)) = p.lighting.as_ref() else {
             return Vec::new();

@@ -253,6 +253,9 @@ struct Gfx {
     /// the wall cutaway of player 0 (zomboid-scene cutaway_view.rs) and the client's frame clock for it
     cutaway: zomboid_scene::cutaway_view::CutawayView,
     cutaway_clock: std::time::Instant,
+    /// `ClimateManager.getDayLightStrength()` of the live climate; the player inputs of the visibility pass of the lighting
+    /// library (`LightingJNI.updatePlayer`) are fed from the character only once it is known
+    day_light_strength: Option<f32>,
 }
 
 struct GpuInstanceBand {
@@ -711,6 +714,7 @@ impl Gfx {
             clear: scene.clear.map(|c| c as f64),
             cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
             cutaway_clock: std::time::Instant::now(),
+            day_light_strength: None,
         };
         gfx.set_instances(scene);
         if let Some(e) = gfx.depth_error.take() {
@@ -849,6 +853,18 @@ impl Gfx {
         {
             let a = sample.map_or_else(|| player.angle(), |s| s.angle);
             let time_ms = 1_000_000 + self.cutaway_clock.elapsed().as_millis() as i64;
+            // LightingJNI.updatePlayer reads the live character: stats, moodles, traits, the climate's day light, the look
+            // angle (the model's heading stands in for getLookAngleRadians: PLACEHOLDER, no twist or head look)
+            let c = &player.controller.player;
+            self.cutaway.set_vision(self.day_light_strength.map(|day_light_strength| {
+                zomboid_scene::cutaway_view::CutawayVision {
+                    stats: c.stats.clone(),
+                    moodles: c.moodles.clone(),
+                    traits: c.traits.clone(),
+                    day_light_strength,
+                    look_angle: a,
+                }
+            }));
             let changed = self.cutaway.update(
                 scene,
                 zomboid_scene::cutaway_view::CutawayPlayer {
@@ -3695,6 +3711,7 @@ impl ApplicationHandler for App {
                         {
                             let _ =
                                 desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
+                            l.gfx.day_light_strength = Some(cl.sight().daylight);
                             if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
                                 self.cam.light_rgb = [
                                     (rgb[0] * 1.9).clamp(0.18, 1.0),
