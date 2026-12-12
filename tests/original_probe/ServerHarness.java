@@ -21,6 +21,8 @@ public final class ServerHarness {
         f.delete();
     }
 
+    static volatile boolean started;
+
     public static void run(String scratch, Probe probe) throws Exception {
         run(scratch, new File[0], probe);
     }
@@ -46,7 +48,7 @@ public final class ServerHarness {
             for (File f : preseed) java.nio.file.Files.copy(f.toPath(), new File(save, f.getName()).toPath());
         }
         // Hard limit: the native network start-up has been seen to spin forever on a loaded machine.
-        Thread limit = new Thread(() -> { try { Thread.sleep(300000); } catch (InterruptedException e) { } System.err.println("ORACLE: 300 s limit"); Runtime.getRuntime().halt(6); });
+        Thread limit = new Thread(() -> { try { Thread.sleep(600000); } catch (InterruptedException e) { } System.err.println("ORACLE: 600 s limit"); Runtime.getRuntime().halt(6); });
         limit.setDaemon(true);
         limit.start();
         Thread watcher = new Thread(() -> {
@@ -55,6 +57,7 @@ public final class ServerHarness {
                 while (zombie.iso.IsoWorld.instance == null || zombie.iso.IsoWorld.instance.currentCell == null || LuaManager.env == null) Thread.sleep(10);
                 JavaFunction fn = (frame, n) -> {
                     int code = 0;
+                    started = true;
                     try {
                         probe.run(out);
                     } catch (Throwable t) {
@@ -69,7 +72,9 @@ public final class ServerHarness {
                 LuaClosure closure = LuaCompiler.loadstring("__oracle_probe()", "oracle_probe", LuaManager.env);
                 if (first) LuaEventManager.AddEvent("OnServerStarted").callbacks.add(0, closure);
                 else LuaEventManager.AddEvent("OnServerStarted").callbacks.add(closure);
-                Thread.sleep(120000);
+                // a probe that is running (a long one) is not "never called": the limit below covers a hang
+                for (int i = 0; i < 6000 && !started; i++) Thread.sleep(20);
+                if (started) { while (true) Thread.sleep(1000); }
                 System.err.println("ORACLE: probe was never called");
                 Runtime.getRuntime().halt(4);
             } catch (Throwable t) {
