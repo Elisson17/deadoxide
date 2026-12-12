@@ -53,6 +53,7 @@ cases! {
     isoregion,
     items,
     javachars,
+    lightingcolor,
     lightingvis,
     loadingqueue,
     loot,
