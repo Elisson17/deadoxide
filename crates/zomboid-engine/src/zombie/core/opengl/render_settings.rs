@@ -57,13 +57,7 @@ pub struct PlayerRenderSettings {
 
 /// zombie.GameTime.Lerp
 fn lerp(start: f32, end: f32, delta: f32) -> f32 {
-    let mut delta = delta;
-    if delta < 0.0 {
-        delta = 0.0;
-    }
-    if delta >= 1.0 {
-        delta = 1.0;
-    }
+    let delta = delta.clamp(0.0, 1.0);
     let amount = end - start;
     let result = amount * delta;
     start + result
@@ -72,13 +66,15 @@ fn lerp(start: f32, end: f32, delta: f32) -> f32 {
 /// zombie.core.opengl.RenderSettings.PlayerRenderSettings.updateRenderSettings, the branch of the shipped game (the weather
 /// shader and the offscreen buffer exist: `SceneShaderStore.weatherShader != null`).
 pub fn update_render_settings(i: &RenderSettingsInput) -> PlayerRenderSettings {
-    let mut s = PlayerRenderSettings::default();
-    s.desaturation = i.desaturation;
-    s.view_distance = i.view_distance;
-    s.apply_night_vision_goggles = i.night_vision_goggles;
-    s.fog_mod = 1.0 - i.fog_intensity * 0.5;
-    s.night = i.night_strength;
-    s.darkness = 1.0 - i.day_light_strength;
+    let mut s = PlayerRenderSettings {
+        desaturation: i.desaturation,
+        view_distance: i.view_distance,
+        apply_night_vision_goggles: i.night_vision_goggles,
+        fog_mod: 1.0 - i.fog_intensity * 0.5,
+        night: i.night_strength,
+        darkness: 1.0 - i.day_light_strength,
+        ..PlayerRenderSettings::default()
+    };
     // `this.isExterior = true;` follows the computed value in the original, so the exterior colour always applies
     let blend = i.global_light_exterior;
     s.blend_intensity = blend[3];
