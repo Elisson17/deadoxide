@@ -3,9 +3,10 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
+use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 
 /// zombie.GameWindow.save(boolean): write and print each `map_ver.bin` fixture in the scratch save.
-fn newgamesave(scratch: &Path) -> Result<String, String> {
+fn newgamesave(scratch: &Path, source: &Path) -> Result<String, String> {
     let cases = [
         ("rosewood", Some("Muldraugh, KY")),
         (
@@ -28,12 +29,31 @@ fn newgamesave(scratch: &Path) -> Result<String, String> {
         }
         out.push('\n');
     }
+    for (label, dictionary) in [
+        ("empty", DictionaryData::new_empty()),
+        (
+            "loaded",
+            DictionaryData::load_from_byte_buffer(
+                &std::fs::read(source).map_err(|e| e.to_string())?,
+            )?,
+        ),
+    ] {
+        let dir = scratch.join(format!("rust-dictionary-{label}"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let bytes = dictionary.save_to_byte_buffer()?;
+        std::fs::write(dir.join("WorldDictionary.bin"), &bytes).map_err(|e| e.to_string())?;
+        let _ = write!(out, "dictionary {label} {} ", bytes.len());
+        for byte in bytes {
+            let _ = write!(out, "{byte:02x}");
+        }
+        out.push('\n');
+    }
     Ok(out)
 }
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("newgamesave") if a.len() == 4 => newgamesave(Path::new(&a[3])),
+        Some("newgamesave") if a.len() == 5 => newgamesave(Path::new(&a[3]), Path::new(&a[4])),
         _ => return None,
     })
 }
