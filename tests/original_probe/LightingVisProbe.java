@@ -116,7 +116,10 @@ public class LightingVisProbe {
 
             // the native library through the original class
             LightingJNI.init();
-            out.println("H\t" + b(LightingJNI.init) + "\t" + placed.size() + "\t" + wx0 + "\t" + wy0);
+            int seenFed = 0, total = 0;
+            for (IsoChunk c : placed) for (int z = c.getMinLevel(); z <= c.getMaxLevel(); z++) for (IsoGridSquare sq : c.getSquaresForLevel(z))
+                if (sq != null) { total++; if (sq.isSeen(0)) seenFed++; }
+            out.println("H\t" + placed.size() + "\t" + wx0 + "\t" + wy0 + "\t" + seenFed + "\t" + total);
             int radius = Integer.parseInt(System.getenv().getOrDefault("LIGHTVIS_RADIUS", "12"));
             long nanos = 1_000_000_000L;
             for (CutawayProbe.Pos pos : walk) {
@@ -146,14 +149,12 @@ public class LightingVisProbe {
                     } finally {
                         LightingJNI.stateEndUpdate();
                     }
-                    int ctr = LightingJNI.stateUpdateCounter(0);
                     int tries = 0;
                     while (tries < 200) {
                         LightingJNI.DoLightingUpdateNew(nanos += 33_000_000L, pass == 0);
                         Thread.sleep(2);
                         tries++;
                     }
-                    out.println("U\t" + pos.name() + "\t" + pass + "\t" + ctr + "\t" + LightingJNI.stateUpdateCounter(0));
                 }
                 out.println("P\t" + pos.name() + "\t" + pos.x() + "\t" + pos.y() + "\t" + pos.z() + "\t" + pos.fx() + "\t" + pos.fy());
                 int[] arr = new int[64];
@@ -162,8 +163,7 @@ public class LightingVisProbe {
                     if (cell.getGridSquare(x, y, z) == null) continue;
                     boolean ok = LightingJNI.getSquareLighting(0, x, y, z + 32, arr);
                     if (!ok) continue;
-                    out.println("Q\t" + x + "\t" + y + "\t" + z + "\t" + (arr[0] & 7) + "\t" + b(LightingJNI.getSeen(0, x, y, z + 32)) + b(LightingJNI.getCanSee(0, x, y, z + 32)) + b(LightingJNI.getCouldSee(0, x, y, z + 32))
-                        + "\t" + b(LightingJNI.getSquareDirty(0, x, y, z + 32)));
+                    out.println("Q\t" + x + "\t" + y + "\t" + z + "\t" + (arr[0] & 7) + "\t" + b(LightingJNI.getSeen(0, x, y, z + 32)) + b(LightingJNI.getCanSee(0, x, y, z + 32)) + b(LightingJNI.getCouldSee(0, x, y, z + 32)));
                     if (System.getenv("LIGHTVIS_FULL") != null) out.println("A\t" + Arrays.toString(arr));
                 }
             }
