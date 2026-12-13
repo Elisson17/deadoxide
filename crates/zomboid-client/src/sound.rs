@@ -46,7 +46,9 @@ trait Backend {
     /// Create, set parameters/3D/volume, start; 0 when the event does not exist.
     fn start(&mut self, ev: &StartedEvent) -> u64;
     fn is_playing(&mut self, inst: u64) -> bool;
-    fn restart(&mut self, inst: u64) -> bool;
+    /// FMODSoundEmitter.restart, with the emitter's current 3D position and parameters (its tick sets them on every
+    /// instance it holds).
+    fn restart(&mut self, inst: u64, ev: &StartedEvent) -> bool;
     fn stop(&mut self, inst: u64);
     fn update(&mut self);
 }
@@ -280,6 +282,13 @@ pub fn init(root: &Path, cache_dir: &Path, args: &[String]) {
 }
 
 /// Runs `f` on the sound system when `init` ran.
+/// Releases the sound system (FMOD Studio's `release`, which also finalizes the WAV writer's header) before the
+/// process exits; later calls of `with` find none.
+pub fn shutdown() {
+    let s = SOUND.with(|s| s.borrow_mut().take());
+    drop(s);
+}
+
 pub fn with<R>(f: impl FnOnce(&mut Sound) -> R) -> Option<R> {
     SOUND.with(|s| s.borrow_mut().as_mut().map(f))
 }
@@ -367,7 +376,15 @@ impl footstep::FootstepEmitter for SlotEmitter<'_> {
                 .is_some_and(|b| b.is_playing(inst))
     }
     fn restart(&mut self, inst: u64) -> bool {
-        self.sound.backend.as_mut().is_some_and(|b| b.restart(inst))
+        let ev = &self.ev;
+        self.sound.line(&format!(
+            "RESTART {} event:/{} pos={:?} params={:?}",
+            ev.sound, ev.event, ev.pos, ev.params
+        ));
+        self.sound
+            .backend
+            .as_mut()
+            .is_some_and(|b| b.restart(inst, ev))
     }
     fn stop_sound_local(&mut self, inst: u64) {
         if let Some(b) = &mut self.sound.backend {
@@ -568,8 +585,17 @@ mod fmod_backend {
                 Ok(_) => true,
             }
         }
-        fn restart(&mut self, inst: u64) -> bool {
-            self.instances.get(&inst).is_some_and(|i| i.start().is_ok())
+        fn restart(&mut self, inst: u64, ev: &StartedEvent) -> bool {
+            let Some(i) = self.instances.get(&inst) else {
+                return false;
+            };
+            if let Some((x, y, z)) = ev.pos {
+                let _ = i.set_3d_attributes(attributes(x, y, z * 3.0));
+            }
+            for (name, v) in &ev.params {
+                let _ = i.set_parameter_by_name(name, *v, false);
+            }
+            i.start().is_ok()
         }
         fn stop(&mut self, inst: u64) {
             if let Some(i) = self.instances.remove(&inst) {

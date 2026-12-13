@@ -990,7 +990,8 @@ NOT ported / UNKNOWN: audio playback itself (`FMOD_System_Init` output, event in
 ## Sound: menu music and the player's footsteps through the game's own FMOD Studio (2026-12-13)
 Playback is not reimplemented: the desktop client (`crates/zomboid-client/src/sound.rs`, cargo feature `fmod`, Windows)
 drives the game's own `fmod.dll`/`fmodstudio.dll` (FMOD 2.03.09) and banks (`media/sound/banks/Desktop`) through the
-`libfmod` crate (safe API: no `unsafe` in this repository). Its import libraries are made at build time from a list of API
+`libfmod` crate, the NPC-Studio fork at rev 0060e9aa51 generated for FMOD 2.03.09 (safe API: no `unsafe` in this
+repository). Its import libraries are made at build time from a list of API
 names (`crates/zomboid-client/fmod_exports.txt`, `lib.exe /def`) and both DLLs are delay-loaded, so nothing of the game is
 linked or committed and a machine without them starts. The logic that decides what plays is ported from the Java:
 - `zombie/audio/footstep.rs`: ParameterFootstepMaterial / ParameterFootstepMaterial2 (`getMaterial`), the movement type
@@ -1014,19 +1015,31 @@ linked or committed and a machine without them starts. The logic that decides wh
   FootstepMaterial, FootstepMaterial2, CharacterMovementSpeed and ShoeType of the square it steps on; the listener follows
   the player with SoundListener.tick's orientation. `--mute` plays nothing; `--sound-log <file>` logs every VCA volume,
   global parameter change and started event; `--sound-wav <file>` sets FMOD's WAV writer output.
-Measured (`screenshots/sound/`, the client with `--sound-log`, save copy, `--hold-keys`): on the menu (`--menu --shot`, `menu_nofmod.log`) the nine music globals are set (MusicState 0 =
-MainMenu, MusicLibrary 0 = Official for musicLibrary=1) and `Music/Main` starts once at the session's
-first frame; walking out of the house from (8031.5, 11561.5) the steps alternate Grass (3) and Gravel (4) as the path
-crosses the yard, the kitchen gives Concrete (2) (its floor tiles have no FootstepMaterial); with FMOD unavailable the
-client logs `FMOD not available (...)` and runs silent, the log still written.
-BLOCKED / UNKNOWN: audible playback. The published `libfmod` 2.222.6 is FMOD 2.02.22 and the game's 2.03.09 refuses it
-(`FMOD_Studio_System_Create` -> FMOD_ERR_HEADER_MISMATCH, code 20, measured), so the `fmod` feature currently runs silent;
-a 2.03.09 binding is needed (see the slice's hand-over: the NPC-Studio fork of libfmod at rev 0060e9aa51 is generated for
-2.03.09 and was not fetched without approval; fmod-oxide 0.2.2 matches but needs `unsafe` calls). No WAV of FMOD's own
-mix exists yet. What the native `fmodintegration64` shim does around Studio initialize and `EventInstance3D` (orientation)
-is UNKNOWN. PLACEHOLDER: snow (gridSquareIsSnow) and puddles are not computed in the client (false / 0), the shoe type
-is Shoes for any worn shoes, the in-game music parameters (intensity, threat, zombies, wake state) are 0, the in-game
-music state comes from the session (or "InGame" without the menu). Side finding, not changed here: the player controller
+Measured (`screenshots/sound/`, not committed; the client built with `--features fmod`, a save copy, `--hold-keys S`
+from (8031.5, 11561.5)):
+- Menu (`--menu --shot --frames 600 --sound-wav menu_fmod.wav --sound-log menu_fmod.log`): the nine music globals
+  (MusicState 0 = MainMenu, MusicLibrary 0 = Official for musicLibrary=1), `Music/Main` started once at the session's
+  first frame (4.8 s); FMOD's WAV writer (48 kHz stereo 16 bit) is silent until then and carries the music after it
+  (peaks 984 at 5 s up to 14642 at 14 s), the file finalized by Studio release at exit (16.7 s).
+- Walk (`walk_yard_fmod.wav/.log`): 240 footsteps, 6 START + 234 RESTART (with the original's two slots, a playing
+  instance is restarted with the step's position and parameters), FootstepMaterial Grass (3) and Gravel (4) as the path
+  crosses the yard, CharacterMovementSpeed 0 (the saved player is crouched: SneakWalk), ShoeType 0; the kitchen without
+  `--player` gives Concrete (2). Run with a scratch `--cachedir` whose options.ini has musicVolume=0
+  (`walk_yard_fmod_nomusic.*`): `vca:/Settings_Music` 0, the WAV is silent before the first and after the last footstep
+  and holds sound right after the steps (peaks 659-3308); the first steps after the load are silent (the event's sample
+  data is still loading: FMOD loads it asynchronously; whether the original loses them too is UNKNOWN).
+- Without FMOD (DLLs missing, no `fmod` feature, or the output device failing: `FMOD_Studio_System_Initialize` code 51
+  measured with a locked WAV file) the client logs `sound: FMOD not available (...)` once and runs silent, the log still
+  written; `--mute` plays nothing. The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
+  FMOD_ERR_HEADER_MISMATCH (code 20), hence the fork.
+- Exit: FMOD Studio is released explicitly before `main` returns (`sound::shutdown`); released from the thread-local's
+  destructor (inside ExitProcess, under the loader lock) the process hung and could not be killed (measured).
+UNKNOWN: an A/B against the original game's own audio output (not recorded: it needs the original game launched);
+what the native `fmodintegration64` shim does around Studio initialize and `EventInstance3D` (orientation). The
+`--hold-keys` walks are not reproducible step for step (frame timing, and a focused window also takes the real
+keyboard: one run went north sprinting). PLACEHOLDER: snow (gridSquareIsSnow) and puddles are not computed in the
+client (false / 0), the shoe type is Shoes for any worn shoes, the in-game music parameters (intensity, threat, zombies,
+wake state) are 0, the in-game music state comes from the session (or "InGame" without the menu). Side finding, not changed here: the player controller
 (`player_controller.rs` footstep) uses IsoGameCharacter.DoFootstepSound's volume table, but IsoPlayer overrides
 `DoFootstepSound(String)` (walk 0.5, run 0.75, sprint 1.0, sneak 0.25, strafe 0.5): it only feeds the world noise radius.
 

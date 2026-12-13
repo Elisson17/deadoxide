@@ -24,7 +24,7 @@ zomboid-audio = { path = "../zomboid-audio" }
 
 # FMOD Studio over the game's own DLLs (see src/sound.rs and build.rs); off by default
 [target.'cfg(windows)'.dependencies]
-libfmod = { version = "2.222.6", optional = true }
+libfmod = { git = "https://github.com/NPC-Studio/libfmod", rev = "0060e9aa51", optional = true }
 
 [build-dependencies]
 cc = { version = "1", optional = true }

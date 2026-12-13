@@ -4087,7 +4087,11 @@ impl ApplicationHandler for App {
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
-    run_main(std::env::args().collect(), None, None)
+    let r = run_main(std::env::args().collect(), None, None);
+    // FMOD Studio is released here, not by the thread-local's destructor: that one runs inside ExitProcess under
+    // the loader lock, where Studio::release waits for FMOD's own threads and the process hangs (measured).
+    sound::shutdown();
+    r
 }
 
 /// The client's command line `a`. With `sink`, the world scene's handler is put there instead of run in an event loop
