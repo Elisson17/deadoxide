@@ -30,7 +30,7 @@ const average = (ids) => ids.reduce((sum, id) => sum + scores.get(id), 0) / (4 *
 const dated = "2026-11-25";
 const currentSource = "c9dfcb08b15acce39cbc3bbef27a525f47791945";
 const historic = previous.numbers;
-const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235)";
+const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b)";
 const historical = `Reference measurement from ${dated}; not rechecked in this audit`;
 const assertMeasured = (key) => {
   if (!Number.isFinite(historic[key])) throw new Error(`missing historic ${key}`);
@@ -67,29 +67,31 @@ const areas = [
     facts: [`${historical}: Lua files ${historic.luaOk}/${historic.luaAll} executed without error under partial bindings`,
       `Historical selected-client log matches ${historic.logKindsMatched}/${historic.goldenLogLines}`,
       "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"] },
-  { id: "render", name: "World rendering", weight: 20, score: 0.47,
-    how: "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets. Old frame comparisons are historical and NOT the formula for this score.",
+  { id: "render", name: "World rendering", weight: 20, score: 0.55,
+    how: "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client. Old frame comparisons are historical and NOT the formula for this score.",
     facts: ["Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
+      "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
       `${historical}: legacy frame differences ${historic.frameDiff1} and ${historic.frameDiff2} /255; not rerun on the current renderer`,
-      "Dynamic lighting, rooftops/cutaways, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
+      "Torches, vehicle lights, generators, fire, temporary lights, lighting of characters, rooftops, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
   { id: "sim", name: "Gameplay and zombies", weight: 25, score: 0.26,
     how: "Author estimate across gameplay scope, informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
     facts: ["Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection", "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
       "The Java original accepted 22 v249 firearm/magazine frames; this does not prove the full combat RNG or save lifecycle",
       "Missing original zombie population, vehicles, animal AI, crafting, farming, broad health systems, world ballistics, multiplayer and much more"] },
-  { id: "saves", name: "Saves", weight: 5, score: 0.35,
+  { id: "saves", name: "Saves", weight: 5, score: 0.38,
     how: "Author estimate updated for native v249 transactional world/player writes and independent Java fixture acceptance for admitted classes. Unsupported/opaque records are preserved, not fully interpreted.",
     facts: ["Selected native world chunks, doors, barricades, keys, bags, eyewear and player equipment persist transactionally with restart/Java acceptance checks",
       "Six weapon and five magazine families have v249 original-Java frame roundtrip fixtures",
+      "New-game save writers ported piecewise and compared byte for byte (newgamesave: map_ver, WorldDictionary, players.db row, ObjectIDManager, map_meta, map_t, the player blob components and clothing); a new game is not yet written by the client nor continuable",
       "Not complete: general zombie persistence, all inventory/equipment classes, arbitrary player state, world population and complete saved-game compatibility"] },
   { id: "ui", name: "Menus, interface, settings", weight: 5, score: uiScore, measured: true,
     how: `Measured ${ui.date} on ${ui.platform} at ${ui.commit} by \`${ui.command}\`: the original game's interface is a fixed list of ${ui.items.length} items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.`,
     facts: [`Items proven: ${uiProven.length}/${ui.items.length}; original code covered: ${uiLines(uiProven)}/${uiLines(ui.items)} lines`,
       `Proven: ${uiProven.map((f) => f.name).join("; ")}`,
       `Not proven (no oracle yet, or a failing case): ${ui.items.filter((f) => !f.proven).map((f) => f.name).join("; ")}`] },
-  { id: "audio", name: "Audio", weight: 5, score: 0.03,
-    how: "Author estimate credit only for source-derived gameplay sound/noise events and sound-bank parsing. There is no completed audible FMOD playback.",
-    facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Music, audible effects, spatial playback and live FMOD emitter/listener are not integrated"] },
+  { id: "audio", name: "Audio", weight: 5, score: 0.12,
+    how: "Author estimate (raised 2026-12-13): the client loads the game's own FMOD 2.03.09 and plays the main menu music and the player's footsteps with the floor material parameter (footstep oracle), recorded through FMOD's WAV writer. Everything else audible is missing.",
+    facts: ["Original sound data parsing, player footstep/world noise and bounded zombie hearing integration", "Menu music and footsteps play through FMOD (WAV recordings); a user run did not hear the music (under investigation)", "Zombie, ambient, weapon and UI sounds, general spatial emitters and the full mixer are not integrated"] },
   { id: "net", name: "Multiplayer and networking", weight: 5, score: 0,
     how: "No integrated, equivalent multiplayer client/server session; isolated network data does not count as gameplay.",
     facts: ["Network data and code fragments exist, but no native multiplayer runtime has been validated"] },
@@ -119,7 +121,7 @@ const engine = {
   oracleCases, source: "docs/CLASS_LEDGER.md (historical citation ledger, not method parity)",
 };
 const out = {
-  generated: "2026-12-07",
+  generated: "2026-12-13",
   game: "Project Zomboid 42.21.0 (Steam build 25485521)",
   overall,
   note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
