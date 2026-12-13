@@ -57,25 +57,45 @@ struct Live {
     tex: wgpu::Texture,
     bgl: wgpu::BindGroupLayout,
     samp: wgpu::Sampler,
+    /// The UI renderer that draws each menu frame into `tex`
+    ui: crate::ui_gpu::UiGpu,
+}
+
+/// `--gpu` with `--shot`: the frame drawn by the GPU UI renderer on a device of its own and read back, to compare
+/// with the CPU reference (zomboid_scene::ui_raster), which a shot uses otherwise.
+struct HeadlessUi {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    ui: crate::ui_gpu::UiGpu,
+    tex: wgpu::Texture,
+    size: (u32, u32),
+    _instance: wgpu::Instance,
+}
+
+impl HeadlessUi {
+    fn new(size: (u32, u32)) -> anyhow::Result<HeadlessUi> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
+        let tex = crate::ui_gpu::target(&device, size);
+        Ok(HeadlessUi {
+            device,
+            queue,
+            ui,
+            tex,
+            size,
+            _instance: instance,
+        })
+    }
 }
 
 impl Live {
     /// The menu frame's texture at a new Core size (after Core.setScreenSize).
     fn resize_frame(&mut self, (w, h): (u32, u32)) {
-        self.tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("menu"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        self.tex = crate::ui_gpu::target(&self.device, (w, h));
         let view = self.tex.create_view(&Default::default());
         self.bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -108,8 +128,8 @@ struct App {
     frame_times: FrameTimes,
     /// The last menu frame: its size, its draws and its pixels
     last_menu: Option<LastMenuFrame>,
-    /// Whether `frame` made new pixels (else the window's texture already holds them)
-    frame_changed: bool,
+    /// `--gpu` shots: the GPU UI renderer without a window
+    gpu_shot: Option<HeadlessUi>,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
     /// The menu video frame last copied into the cache
@@ -250,18 +270,51 @@ impl App {
                 .last_menu
                 .as_ref()
                 .is_some_and(|(size, last, _)| *size == self.size && last.as_slice() == draws);
-        self.frame_changed = !same;
         let rgba = match (&self.last_menu, same) {
             (Some((_, _, rgba)), true) => rgba.clone(),
             _ => {
-                let rgba: std::sync::Arc<[u8]> = rasterize_with_overlays(
-                    &sprites,
-                    self.size.0 as usize,
-                    self.size.1 as usize,
-                    &mut self.cache,
-                    &overlays,
-                )
-                .into();
+                // the window: the GPU draws the frame into its texture (the pixels stay there); a shot: the CPU
+                // reference, or the GPU on a device of its own (`--gpu`, read back at the end)
+                let rgba: std::sync::Arc<[u8]> = if let Some(l) = self.live.as_mut() {
+                    let view = l.tex.create_view(&Default::default());
+                    l.ui.render(
+                        &l.device,
+                        &l.queue,
+                        &view,
+                        self.size,
+                        &sprites,
+                        &mut self.cache,
+                        &overlays,
+                    );
+                    std::sync::Arc::from([])
+                } else if let Some(g) = self.gpu_shot.as_mut() {
+                    if g.size != self.size {
+                        g.tex = crate::ui_gpu::target(&g.device, self.size);
+                        g.size = self.size;
+                    }
+                    let view = g.tex.create_view(&Default::default());
+                    g.ui.render(
+                        &g.device,
+                        &g.queue,
+                        &view,
+                        self.size,
+                        &sprites,
+                        &mut self.cache,
+                        &overlays,
+                    );
+                    // the frame time counts the GPU's work
+                    let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+                    std::sync::Arc::from([])
+                } else {
+                    rasterize_with_overlays(
+                        &sprites,
+                        self.size.0 as usize,
+                        self.size.1 as usize,
+                        &mut self.cache,
+                        &overlays,
+                    )
+                    .into()
+                };
                 self.last_menu = Some((self.size, draws.to_vec(), rgba.clone()));
                 rgba
             }
@@ -398,20 +451,8 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("menu"),
-            size: wgpu::Extent3d {
-                width: fw,
-                height: fh,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let tex = crate::ui_gpu::target(&device, (fw, fh));
+        let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
         let view = tex.create_view(&Default::default());
         let samp = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
@@ -503,6 +544,7 @@ impl ApplicationHandler for App {
             tex,
             bgl,
             samp,
+            ui,
         });
     }
 
@@ -553,8 +595,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let rgba = match self.frame() {
-                    Ok(p) => p,
+                match self.frame() {
+                    Ok(_) => {}
                     Err(e) => {
                         eprintln!("frame: {e}");
                         el.exit();
@@ -566,22 +608,6 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let Some(l) = &mut self.live else { return };
-                if self.frame_changed {
-                    l.queue.write_texture(
-                        l.tex.as_image_copy(),
-                        &rgba,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(self.size.0 * 4),
-                            rows_per_image: Some(self.size.1),
-                        },
-                        wgpu::Extent3d {
-                            width: self.size.0,
-                            height: self.size.1,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                }
                 use wgpu::CurrentSurfaceTexture as T;
                 match l.surface.get_current_texture() {
                     T::Success(f) | T::Suboptimal(f) => {
@@ -947,7 +973,7 @@ pub fn run(
             start: std::time::Instant::now(),
             frame_times: FrameTimes::default(),
             last_menu: None,
-            frame_changed: true,
+            gpu_shot: None,
             last_tick_ms: -100,
             video_serial: 0,
             last_ui: Vec::new(),
@@ -976,6 +1002,9 @@ pub fn run(
             },
             modes: Vec::new(),
         })?;
+        if args.iter().any(|a| a == "--gpu") {
+            app.gpu_shot = Some(HeadlessUi::new(app.size)?);
+        }
         // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while
         // the logos show (TISLogoState.update's Mouse.isLeftDown), released in the next state's first frame.
         if !logo {
@@ -1040,11 +1069,28 @@ pub fn run(
                 rgba = app.frame()?;
             }
         }
-        let file = std::io::BufWriter::new(std::fs::File::create(out)?);
-        let mut enc = png::Encoder::new(file, app.size.0, app.size.1);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header()?.write_image_data(&rgba)?;
+        let write_png = |out: &str, rgba: &[u8]| -> anyhow::Result<()> {
+            let file = std::io::BufWriter::new(std::fs::File::create(out)?);
+            let mut enc = png::Encoder::new(file, app.size.0, app.size.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()?.write_image_data(rgba)?;
+            Ok(())
+        };
+        if let Some(g) = &app.gpu_shot {
+            rgba = crate::ui_gpu::read_back(&g.device, &g.queue, &g.tex, g.size)?.into();
+            // the same frame's draw list through the CPU reference, next to it (`<out>.cpu.png`; the avatar
+            // previews are left out of it)
+            let cpu = rasterize_with_overlays(
+                &app.session.sprites(),
+                app.size.0 as usize,
+                app.size.1 as usize,
+                &mut app.cache,
+                &[],
+            );
+            write_png(&format!("{out}.cpu.png"), &cpu)?;
+        }
+        write_png(out, &rgba)?;
         return Ok(());
     }
     // the window loads the world scene under the loading screen (`--no-preload`: after the click, as before)

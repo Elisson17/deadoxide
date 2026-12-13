@@ -1,0 +1,792 @@
+//! The menu's UI sprites drawn on the GPU (wgpu), as the original draws them through GL: one frame of the ported
+//! sprite renderer (zomboid.core.SpriteRenderer's GenericSpriteRenderState, the TextureDraws UIManager.render queued)
+//! replayed in order into an RGBA8 target with an 8-bit stencil buffer. Each glDraw is a quad with its texture
+//! sampled bilinear (GL_LINEAR, clamped, over the power-of-two TextureID with transparent padding), times the
+//! vertex colour, blended with the last glBlendFuncSeparate factors when GL_BLEND is on; the stencil entries
+//! (GL_STENCIL_TEST, glStencilFunc/Op/Mask, glClear's stencil bit), glColorMask and GL_ALPHA_TEST with glAlphaFunc
+//! become the pipeline's stencil state, write mask and a fragment discard, in GL's per-fragment order (alpha test,
+//! stencil). The CPU rasterizer (zomboid_scene::ui_raster) models the same stream and stays the reference: the
+//! shots compare the two (docs/COMPATIBILITY.md). PLACEHOLDER as in the reference: only axis-aligned quads, the
+//! blend factors ZERO / ONE / SRC_ALPHA / ONE_MINUS_SRC_ALPHA (others as SRC_ALPHA / ONE_MINUS_SRC_ALPHA), no depth.
+use std::collections::HashMap;
+
+use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
+use zomboid_engine::zombie::core::textures::texture_draw::Type;
+use zomboid_scene::ui_raster::{ImageCache, UiRasterOverlay};
+
+const SHADER: &str = r#"
+struct V {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) col: vec4<f32>,
+    @location(2) @interpolate(flat) afunc: u32,
+    @location(3) @interpolate(flat) aref: f32,
+};
+
+@vertex
+fn vs(@location(0) p: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) col: vec4<f32>,
+      @location(3) afunc: u32, @location(4) aref: f32) -> V {
+    var o: V;
+    o.pos = vec4<f32>(p, 0.0, 1.0);
+    o.uv = uv;
+    o.col = col;
+    o.afunc = afunc;
+    o.aref = aref;
+    return o;
+}
+
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+
+// glAlphaFunc: GL_NEVER + afunc (0 never .. 7 always), `alpha func ref`
+fn alpha_pass(f: u32, a: f32, r: f32) -> bool {
+    switch f {
+        case 0u: { return false; }
+        case 1u: { return a < r; }
+        case 2u: { return a == r; }
+        case 3u: { return a <= r; }
+        case 4u: { return a > r; }
+        case 5u: { return a != r; }
+        case 6u: { return a >= r; }
+        default: { return true; }
+    }
+}
+
+@fragment
+fn fs(v: V) -> @location(0) vec4<f32> {
+    let c = v.col * textureSample(tex, samp, v.uv);
+    if (!alpha_pass(v.afunc, c.a, v.aref)) {
+        discard;
+    }
+    return c;
+}
+"#;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex {
+    pos: [f32; 2],
+    uv: [f32; 2],
+    col: [u8; 4],
+    afunc: u32,
+    aref: f32,
+}
+
+/// The pipeline state a draw needs (what GL keeps as current state).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    /// GL_BLEND on: the colour factors
+    blend: Option<(wgpu::BlendFactor, wgpu::BlendFactor)>,
+    /// glColorMask's red, green, blue (alpha is never written: the frame stays opaque)
+    write: u32,
+    /// GL_STENCIL_TEST on: compare, sfail op, zpass op, read mask; and the stencil write mask (applies to the ops)
+    stencil: Option<(
+        wgpu::CompareFunction,
+        wgpu::StencilOperation,
+        wgpu::StencilOperation,
+        u8,
+    )>,
+    write_mask: u8,
+}
+
+/// One draw call of the frame: its vertices, pipeline, texture and stencil reference.
+struct Call {
+    first: u32,
+    key: Key,
+    tex: TexRef,
+    reference: u32,
+}
+
+#[derive(Clone)]
+enum TexRef {
+    White,
+    Path(String),
+    Overlay(usize),
+}
+
+struct GpuTex {
+    bind: wgpu::BindGroup,
+    version: u64,
+    size: (usize, usize),
+    _tex: wgpu::Texture,
+}
+
+/// The renderer's GPU objects: pipelines by state, textures by TextureID path, the stencil buffer.
+pub struct UiGpu {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    bgl: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    pipelines: HashMap<Key, wgpu::RenderPipeline>,
+    textures: HashMap<String, GpuTex>,
+    white: GpuTex,
+    stencil: Option<((u32, u32), wgpu::TextureView)>,
+}
+
+fn factor(f: i32, is_src: bool) -> wgpu::BlendFactor {
+    use wgpu::BlendFactor as B;
+    match f {
+        0 => B::Zero,
+        1 => B::One,
+        770 => B::SrcAlpha,
+        771 => B::OneMinusSrcAlpha,
+        _ if is_src => B::SrcAlpha,
+        _ => B::OneMinusSrcAlpha,
+    }
+}
+
+fn compare(f: i32) -> wgpu::CompareFunction {
+    use wgpu::CompareFunction as C;
+    match f {
+        512 => C::Never,
+        513 => C::Less,
+        514 => C::Equal,
+        515 => C::LessEqual,
+        516 => C::Greater,
+        517 => C::NotEqual,
+        518 => C::GreaterEqual,
+        _ => C::Always,
+    }
+}
+
+fn stencil_op(op: i32) -> wgpu::StencilOperation {
+    use wgpu::StencilOperation as S;
+    match op {
+        0 => S::Zero,
+        7681 => S::Replace,
+        7682 => S::IncrementClamp,
+        7683 => S::DecrementClamp,
+        5386 => S::Invert,
+        34055 => S::IncrementWrap,
+        34056 => S::DecrementWrap,
+        _ => S::Keep,
+    }
+}
+
+/// The GL state the stream sets (GL 1.x initial values).
+struct GlState {
+    blend: bool,
+    src: i32,
+    dst: i32,
+    stencil_test: bool,
+    alpha_test: bool,
+    func: [i32; 3],
+    op: [i32; 3],
+    write_mask: u8,
+    color_mask: [bool; 3],
+    alpha_func: (i32, f32),
+}
+
+impl GlState {
+    fn key(&self) -> Key {
+        let mut write = 0;
+        for (i, w) in [
+            wgpu::ColorWrites::RED,
+            wgpu::ColorWrites::GREEN,
+            wgpu::ColorWrites::BLUE,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if self.color_mask[i] {
+                write |= w.bits();
+            }
+        }
+        Key {
+            blend: self
+                .blend
+                .then(|| (factor(self.src, true), factor(self.dst, false))),
+            write,
+            stencil: self.stencil_test.then(|| {
+                (
+                    compare(self.func[0]),
+                    stencil_op(self.op[0]),
+                    stencil_op(self.op[2]),
+                    self.func[2] as u8,
+                )
+            }),
+            write_mask: self.write_mask,
+        }
+    }
+}
+
+impl UiGpu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> UiGpu {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ui"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ui"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ui"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        // GL_LINEAR, GL_CLAMP_TO_EDGE
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ui"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let white = Self::make_texture(device, queue, &bgl, &sampler, &[255; 4], 1, 1, 1, 1, 0);
+        UiGpu {
+            shader,
+            layout,
+            bgl,
+            sampler,
+            pipelines: HashMap::new(),
+            textures: HashMap::new(),
+            white,
+            stencil: None,
+        }
+    }
+
+    /// A `whw x hhw` texture holding the `w x h` image in its top-left corner (the rest zero: wgpu clears new
+    /// textures), as a TextureID holds a non-power-of-two file.
+    #[allow(clippy::too_many_arguments)]
+    fn make_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        rgba: &[u8],
+        w: usize,
+        h: usize,
+        whw: usize,
+        hhw: usize,
+        version: u64,
+    ) -> GpuTex {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ui texture"),
+            size: wgpu::Extent3d {
+                width: whw.max(1) as u32,
+                height: hhw.max(1) as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        Self::write(queue, &tex, rgba, w, h);
+        let view = tex.create_view(&Default::default());
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ui texture"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        GpuTex {
+            bind,
+            version,
+            size: (w, h),
+            _tex: tex,
+        }
+    }
+
+    fn write(queue: &wgpu::Queue, tex: &wgpu::Texture, rgba: &[u8], w: usize, h: usize) {
+        if w == 0 || h == 0 {
+            return;
+        }
+        queue.write_texture(
+            tex.as_image_copy(),
+            &rgba[..w * h * 4],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w as u32 * 4),
+                rows_per_image: Some(h as u32),
+            },
+            wgpu::Extent3d {
+                width: w as u32,
+                height: h as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// The texture of a TextureID path, uploaded again when the cache's pixels changed (video and animated frames).
+    fn texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cache: &mut ImageCache,
+        path: &str,
+    ) -> bool {
+        let Some(im) = cache.image(path) else {
+            return false;
+        };
+        match self.textures.get(path) {
+            Some(t) if t.version == im.version => {}
+            Some(t) if t.size == (im.w, im.h) && im.whw == im.w && im.hhw == im.h => {
+                Self::write(queue, &t._tex, im.rgba, im.w, im.h);
+                if let Some(t) = self.textures.get_mut(path) {
+                    t.version = im.version;
+                }
+            }
+            _ => {
+                let t = Self::make_texture(
+                    device,
+                    queue,
+                    &self.bgl,
+                    &self.sampler,
+                    im.rgba,
+                    im.w,
+                    im.h,
+                    im.whw,
+                    im.hhw,
+                    im.version,
+                );
+                self.textures.insert(path.to_string(), t);
+            }
+        }
+        true
+    }
+
+    fn pipeline(&mut self, device: &wgpu::Device, key: Key) {
+        if self.pipelines.contains_key(&key) {
+            return;
+        }
+        let face = |(c, fail, pass, _): (
+            wgpu::CompareFunction,
+            wgpu::StencilOperation,
+            wgpu::StencilOperation,
+            u8,
+        )| wgpu::StencilFaceState {
+            compare: c,
+            fail_op: fail,
+            depth_fail_op: pass,
+            pass_op: pass,
+        };
+        let (face, read_mask, write_mask) = match key.stencil {
+            Some(s) => (face(s), u32::from(s.3), u32::from(key.write_mask)),
+            // GL_STENCIL_TEST off: every fragment passes and the stencil buffer is left as it is
+            None => (wgpu::StencilFaceState::IGNORE, 0xff, 0),
+        };
+        let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4, 3 => Uint32, 4 => Float32];
+        let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ui"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attrs,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: key.blend.map(|(src, dst)| wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: src,
+                            dst_factor: dst,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::from_bits_truncate(key.write),
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Stencil8,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState {
+                    front: face,
+                    back: face,
+                    read_mask,
+                    write_mask,
+                },
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.pipelines.insert(key, p);
+    }
+
+    /// The frame's sprites (with the avatar previews inserted at their places in the stream) into `target`, a
+    /// `size` RGBA8 texture with RENDER_ATTACHMENT; the frame starts black, the stencil buffer 0
+    /// (Core.StartFrameUI's glClear).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        state: &GenericSpriteRenderState,
+        cache: &mut ImageCache,
+        overlays: &[UiRasterOverlay<'_>],
+    ) {
+        let (fw, fh) = (size.0.max(1) as f32, size.1.max(1) as f32);
+        let ndc = |x: f32, y: f32| [x / fw * 2.0 - 1.0, 1.0 - y / fh * 2.0];
+        let mut verts: Vec<Vertex> = Vec::new();
+        let mut calls: Vec<Call> = Vec::new();
+        let quad = |verts: &mut Vec<Vertex>,
+                    [x0, y0, x1, y1]: [f32; 4],
+                    [u0, v0, u1, v1]: [f32; 4],
+                    col: [u8; 4],
+                    alpha: (i32, f32)| {
+            let first = verts.len() as u32;
+            let afunc = (alpha.0 - 512).clamp(0, 7) as u32;
+            let v = |x: f32, y: f32, u: f32, w: f32| Vertex {
+                pos: ndc(x, y),
+                uv: [u, w],
+                col,
+                afunc,
+                aref: alpha.1,
+            };
+            verts.extend_from_slice(&[
+                v(x0, y0, u0, v0),
+                v(x1, y0, u1, v0),
+                v(x0, y1, u0, v1),
+                v(x1, y0, u1, v0),
+                v(x1, y1, u1, v1),
+                v(x0, y1, u0, v1),
+            ]);
+            first
+        };
+        let mut gl = GlState {
+            blend: true,
+            src: 770,
+            dst: 771,
+            stencil_test: false,
+            alpha_test: false,
+            func: [519, 0, 255],
+            op: [7680, 7680, 7680],
+            write_mask: 255,
+            color_mask: [true; 3],
+            alpha_func: (519, 0.0),
+        };
+        // a preview image: premultiplied, over what is there (ui_raster's composite_overlay), no GL state
+        let overlay_key = Key {
+            blend: Some((wgpu::BlendFactor::One, wgpu::BlendFactor::OneMinusSrcAlpha)),
+            write: wgpu::ColorWrites::COLOR.bits(),
+            stencil: None,
+            write_mask: 0,
+        };
+        let add_overlay = |verts: &mut Vec<Vertex>, calls: &mut Vec<Call>, i: usize| {
+            let [x, y, w, h] = overlays[i].rect;
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            let (x0, y0) = (x as f32, y as f32);
+            let first = quad(
+                verts,
+                [x0, y0, x0 + w as f32, y0 + h as f32],
+                [0.0, 0.0, 1.0, 1.0],
+                [255; 4],
+                (519, 0.0),
+            );
+            calls.push(Call {
+                first,
+                key: overlay_key,
+                tex: TexRef::Overlay(i),
+                reference: 0,
+            });
+        };
+        let sprites = &state.sprite[..state.num_sprites];
+        for (draw_index, d) in sprites.iter().enumerate() {
+            for i in (0..overlays.len()).filter(|&i| overlays[i].draw_index == draw_index) {
+                add_overlay(&mut verts, &mut calls, i);
+            }
+            match d.r#type {
+                Type::GlBlendFuncSeparate => (gl.src, gl.dst) = (d.a, d.b),
+                Type::GlEnable | Type::GlDisable => {
+                    let on = d.r#type == Type::GlEnable;
+                    match d.a {
+                        3042 => gl.blend = on,
+                        2960 => gl.stencil_test = on,
+                        3008 => gl.alpha_test = on,
+                        _ => {}
+                    }
+                }
+                Type::GlStencilFunc => gl.func = [d.a, d.b, d.c],
+                Type::GlStencilOp => gl.op = [d.a, d.b, d.c],
+                Type::GlStencilMask => gl.write_mask = d.a as u8,
+                Type::GlColorMask => gl.color_mask = [d.a != 0, d.b != 0, d.c != 0],
+                Type::GlAlphaFunc => gl.alpha_func = (d.a, d.f1),
+                Type::GlClear => {
+                    // GL_STENCIL_BUFFER_BIT: 0 through the write mask, as a full-frame quad that only writes the
+                    // stencil (glClear ignores the stencil test and the colour mask)
+                    if d.a & 1024 != 0 {
+                        let first =
+                            quad(&mut verts, [0.0, 0.0, fw, fh], [0.0; 4], [0; 4], (519, 0.0));
+                        calls.push(Call {
+                            first,
+                            key: Key {
+                                blend: None,
+                                write: 0,
+                                stencil: Some((
+                                    wgpu::CompareFunction::Always,
+                                    wgpu::StencilOperation::Zero,
+                                    wgpu::StencilOperation::Zero,
+                                    0xff,
+                                )),
+                                write_mask: gl.write_mask,
+                            },
+                            tex: TexRef::White,
+                            reference: 0,
+                        });
+                    }
+                }
+                Type::GlDraw => {
+                    let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
+                    if qw <= 0.0 || qh <= 0.0 {
+                        continue;
+                    }
+                    let tex = match d.tex.as_ref().map(|t| t.borrow().data_path.clone()) {
+                        Some(p) => {
+                            if !self.texture(device, queue, cache, &p) {
+                                continue;
+                            }
+                            TexRef::Path(p)
+                        }
+                        None => TexRef::White,
+                    };
+                    let alpha = if gl.alpha_test {
+                        gl.alpha_func
+                    } else {
+                        (519, 0.0)
+                    };
+                    let first = quad(
+                        &mut verts,
+                        [d.x0, d.y0, d.x1, d.y2],
+                        [d.u0, d.v0, d.u1, d.v2],
+                        (d.col0 as u32).to_le_bytes(),
+                        alpha,
+                    );
+                    calls.push(Call {
+                        first,
+                        key: gl.key(),
+                        tex,
+                        reference: gl.func[1].clamp(0, 255) as u32,
+                    });
+                }
+            }
+        }
+        for i in (0..overlays.len()).filter(|&i| overlays[i].draw_index >= sprites.len()) {
+            add_overlay(&mut verts, &mut calls, i);
+        }
+        // the overlays' pixels, as textures of their own size
+        let overlay_tex: Vec<Option<GpuTex>> = overlays
+            .iter()
+            .map(|o| {
+                let [_, _, w, h] = o.rect;
+                let (w, h) = (w.max(0) as usize, h.max(0) as usize);
+                (w > 0 && h > 0 && o.rgba.len() == w * h * 4).then(|| {
+                    Self::make_texture(
+                        device,
+                        queue,
+                        &self.bgl,
+                        &self.sampler,
+                        o.rgba,
+                        w,
+                        h,
+                        w,
+                        h,
+                        0,
+                    )
+                })
+            })
+            .collect();
+        for c in &calls {
+            self.pipeline(device, c.key);
+        }
+        if self.stencil.as_ref().map(|s| s.0) != Some(size) {
+            let t = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ui stencil"),
+                size: wgpu::Extent3d {
+                    width: size.0.max(1),
+                    height: size.1.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Stencil8,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.stencil = Some((size, t.create_view(&Default::default())));
+        }
+        let vbuf = (!verts.is_empty()).then(|| {
+            wgpu::util::DeviceExt::create_buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("ui vertices"),
+                    contents: bytemuck::cast_slice(&verts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            )
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let Some((_, stencil)) = self.stencil.as_ref() else {
+                return;
+            };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: stencil,
+                    depth_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(vbuf) = &vbuf {
+                pass.set_vertex_buffer(0, vbuf.slice(..));
+                for c in &calls {
+                    let bind = match &c.tex {
+                        TexRef::White => &self.white.bind,
+                        TexRef::Path(p) => match self.textures.get(p) {
+                            Some(t) => &t.bind,
+                            None => continue,
+                        },
+                        TexRef::Overlay(i) => match &overlay_tex[*i] {
+                            Some(t) => &t.bind,
+                            None => continue,
+                        },
+                    };
+                    let Some(p) = self.pipelines.get(&c.key) else {
+                        continue;
+                    };
+                    pass.set_pipeline(p);
+                    pass.set_bind_group(0, bind, &[]);
+                    pass.set_stencil_reference(c.reference);
+                    pass.draw(c.first..c.first + 6, 0..1);
+                }
+            }
+        }
+        queue.submit([enc.finish()]);
+    }
+}
+
+/// A `size` RGBA8 texture the UI is drawn into and that can be sampled and read back.
+pub fn target(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("ui frame"),
+        size: wgpu::Extent3d {
+            width: size.0.max(1),
+            height: size.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+/// The pixels of a `target` texture (tightly packed RGBA8 rows).
+pub fn read_back(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+    size: (u32, u32),
+) -> anyhow::Result<Vec<u8>> {
+    let (w, h) = (size.0.max(1), size.1.max(1));
+    let stride = (w * 4).div_ceil(256) * 256;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("ui readback"),
+        size: u64::from(stride) * u64::from(h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([enc.finish()]);
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| anyhow::anyhow!("ui readback: {e}"))?;
+    rx.recv()??;
+    let data = slice
+        .get_mapped_range()
+        .map_err(|e| anyhow::anyhow!("ui readback map: {e}"))?;
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in data.chunks_exact(stride as usize) {
+        rgba.extend_from_slice(&row[..(w * 4) as usize]);
+    }
+    drop(data);
+    buffer.unmap();
+    Ok(rgba)
+}

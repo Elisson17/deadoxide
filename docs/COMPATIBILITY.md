@@ -213,19 +213,27 @@ Four problems seen in the window client's main menu, each fixed the original's w
   method: Display.setVSyncEnabled, VoiceManager, ObjectTooltip.checkFont, the IsoWater/IsoPuddles shaders, the
   offscreen buffer, the options' change listeners (OptionGamepadBindingPresetChanged...), Core.CheckDelayResetLua
   (options that need a Lua reset take effect at the next launch), reading/writing binding-set XML files.
-- **Menu slow at the monitor's size (2560x1440).** The window client rasterizes the menu on the CPU
-  (`zomboid_scene::ui_raster`); with the frame now at Core's size (4x the pixels of 1280x720) it ran on one thread every
-  window frame. Now: the frame is cut into bands of rows drawn on their own threads (each pixel runs the same entries
-  in the same order, so the bytes are the same: test `row_bands_give_the_bytes_one_pass_gives`, 1 vs 2/7/16/61 bands,
-  stencil, alpha test, texture, overlay; both outputs), the f32-to-RGBA8 step runs in each band, and a frame whose draw
-  list, size and texture pixels (video frame, animated texture) did not change keeps the last pixels and skips the
-  texture upload. Measured (`ZRS_FRAME_TIMES=1`, headless shot of the main menu, 130 frames, profile copy, 16 threads;
-  "raster" = the mean per frame): 1280x720 45 ms before, 11 ms with bands, 7 ms with the skip; 2560x1440 181-212 ms
-  before, 30 ms with bands, 16-18 ms with the skip (session logic 1-4 ms). A white 1920x1023 rectangle on black in
-  a capture of the user's window (`screenshots/menu/usuario_lento.png` in the main checkout) does not show in a
-  headless 2560x1440 frame (`menu_2560x1440_headless.png`); the window was closed before it could be checked: UNKNOWN
-  (a capture artefact or another window is the likely cause; the user has a second 1920-wide monitor). Drawing the UI
-  layer on the GPU instead: NOT done.
+- **Menu slow at the monitor's size (2560x1440); now drawn on the GPU.** The window client rasterized the menu on
+  the CPU (`zomboid_scene::ui_raster`) on one thread every window frame: 181-212 ms a frame at 2560x1440 (45 ms at
+  1280x720). The user's decision: the menu is drawn by the graphics card. `zomboid-client/src/ui_gpu.rs` replays the
+  frame's sprite stream with wgpu into the window's frame texture: each glDraw a quad sampled bilinear (clamped, over
+  the power-of-two TextureID with transparent padding), times the vertex colour, the glBlendFuncSeparate factors when
+  GL_BLEND is on, an 8-bit stencil buffer for GL_STENCIL_TEST / glStencilFunc / glStencilOp / glStencilMask (glClear's
+  stencil bit as a stencil-only quad through the write mask), glColorMask as the write mask, GL_ALPHA_TEST as a
+  fragment discard, the avatar previews inserted at their place; textures upload again when their pixels change (the
+  video, the animated loading man). The CPU rasterizer stays the reference (now drawn in bands of rows on all cores,
+  same bytes: test `row_bands_give_the_bytes_one_pass_gives`) and is what a `--shot` writes; `--shot ... --gpu` draws
+  with the GPU renderer on a device of its own and also writes the same frame's draw list through the CPU
+  (`<out>.cpu.png`). Measured, same frame GPU vs CPU (`screenshots/menu/gpu_*.png` and `*_cpu_reference.png`):
+  main menu 2560x1440 98.06 % of the pixels identical, the rest within 2/255; 1280x720 98.18 %, within 2; OPTIONS
+  (stencil-clipped list) 98.48 %, within 2; Terms of Service (separate runs) 99.96 %, within 1. The 1-2 steps are the
+  GPU's filtering and 8-bit blending against the reference's float math (the original draws through GL into an 8-bit
+  frame too). Frame times (`ZRS_FRAME_TIMES=1`, headless, mean of 60 frames; "raster" waits for the GPU): 2560x1440
+  logic 0.7 ms + drawing 0.1-0.2 ms on the GPU (before: 181-212 ms; the CPU in bands: 30 ms, 16-18 ms with the
+  unchanged-frame skip); 1280x720 0.7 + 0.15 ms. A frame whose draw list, size and texture pixels did not change is
+  not drawn again. NOT run: the live window (the same renderer into the window's texture; the user tests it). The
+  in-game UI layer over the world (`rasterize_layer`, 1280x720, only when the draw list changes) is still the CPU
+  rasterizer. A white rectangle in a capture of the user's window was a capture artefact (the user saw none).
 - **Terms of Service on every launch.** `ISTermsOfServiceUI.OnGameStateEnter` leaves at once when
   `getCore():getTermsOfServiceVersion() == 1`, and ACCEPT writes it with `saveOptions()`. The port never loaded
   options.ini at boot, so the check always failed. With `init_display`: a copy of `profile/` (`termsOfServiceVersion=1`)

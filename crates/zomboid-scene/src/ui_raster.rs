@@ -23,6 +23,19 @@ struct Image {
     h: usize,
     whw: usize,
     hhw: usize,
+    /// Changes whenever the pixels change (`set_rgba`), so a GPU copy knows when to upload again
+    version: u64,
+}
+
+/// A cached image as the GPU UI renderer uploads it: `w x h` RGBA rows inside a `whw x hhw` TextureID (the rest
+/// transparent padding).
+pub struct ImageView<'a> {
+    pub rgba: &'a [u8],
+    pub w: usize,
+    pub h: usize,
+    pub whw: usize,
+    pub hhw: usize,
+    pub version: u64,
 }
 
 /// The decoded texture files, by TextureID path (a missing file draws as transparent); a pack page
@@ -31,6 +44,7 @@ struct Image {
 pub struct ImageCache {
     images: HashMap<String, Option<Image>>,
     root: std::path::PathBuf,
+    versions: u64,
 }
 
 impl ImageCache {
@@ -39,15 +53,21 @@ impl ImageCache {
         ImageCache {
             images: HashMap::new(),
             root: root.to_path_buf(),
+            versions: 0,
         }
     }
 
     /// Sets the pixels of a TextureID filled by glTexImage2D (VideoTexture.RenderFrame): `w x h` RGBA, its UVs 0..1
     /// over the whole image (RenderFrame asks for GL_NEAREST, but the real menu shows the video bilinear).
     pub fn set_rgba(&mut self, path: &str, rgba: &[u8], w: usize, h: usize) {
+        self.versions += 1;
+        let version = self.versions;
         let im = self.images.entry(path.to_string()).or_insert(None);
         match im {
-            Some(i) if i.w == w && i.h == h => i.rgba.copy_from_slice(&rgba[..w * h * 4]),
+            Some(i) if i.w == w && i.h == h => {
+                i.rgba.copy_from_slice(&rgba[..w * h * 4]);
+                i.version = version;
+            }
             _ => {
                 *im = Some(Image {
                     rgba: rgba[..w * h * 4].to_vec(),
@@ -55,9 +75,22 @@ impl ImageCache {
                     h,
                     whw: w,
                     hhw: h,
+                    version,
                 })
             }
         }
+    }
+
+    /// The image of a TextureID path (loaded on first use; None for a missing file).
+    pub fn image(&mut self, path: &str) -> Option<ImageView<'_>> {
+        self.get(path).map(|i| ImageView {
+            rgba: &i.rgba,
+            w: i.w,
+            h: i.h,
+            whw: i.whw,
+            hhw: i.hhw,
+            version: i.version,
+        })
     }
 
     /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
@@ -97,6 +130,7 @@ impl ImageCache {
                     h,
                     whw: w.max(1).next_power_of_two(),
                     hhw: h.max(1).next_power_of_two(),
+                    version: 0,
                 })
             })
             .as_ref()
