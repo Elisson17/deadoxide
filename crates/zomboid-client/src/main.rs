@@ -757,6 +757,41 @@ fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
     (zoom * 1.1f32.powf(delta)).clamp(1.0 / 2.0, 4.0)
 }
 
+/// Inverse of zombie.core.skinnedmodel.animation.AnimationPlayer.getRenderedAngle (`angle + PI/2`): the raw
+/// `AnimationPlayer.getAngle`, which `IsoGameCharacter.getLookAngleRadians` returns (plus twist, none here) and whose
+/// `(cos, sin)` is the look vector handed to `LightingJNI.updatePlayer`.
+fn look_angle_from_rendered(rendered: f32) -> f32 {
+    rendered - (std::f64::consts::PI / 2.0) as f32
+}
+
+#[cfg(test)]
+mod look_angle_tests {
+    use super::look_angle_from_rendered;
+    use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
+
+    /// The client hands the cone the look vector of a character whose forward direction is (fx, fy): the rendered
+    /// angle is `atan2(fy, fx) + PI/2` (AnimationPlayer.getRenderedAngle). A 90 degree slip would turn N into E.
+    #[test]
+    fn cone_points_where_the_character_faces() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        // IsoDirections: N = (0,-1), E = (1,0), S = (0,1), W = (-1,0), SE = (1,1) in world tile axes
+        let cases = [
+            ((0.0, -1.0), IsoDirections::N),
+            ((1.0, 0.0), IsoDirections::E),
+            ((0.0, 1.0), IsoDirections::S),
+            ((-1.0, 0.0), IsoDirections::W),
+            ((h, h), IsoDirections::SE),
+        ];
+        for ((fx, fy), dir) in cases {
+            let rendered = f32::atan2(fy, fx) + std::f32::consts::FRAC_PI_2;
+            let a = look_angle_from_rendered(rendered);
+            let (lx, ly) = (a.cos(), a.sin());
+            assert!((lx - fx).abs() < 1e-5 && (ly - fy).abs() < 1e-5, "look ({lx},{ly}) != forward ({fx},{fy})");
+            assert_eq!(IsoDirections::from_angle_xy(lx, ly), dir);
+        }
+    }
+}
+
 #[cfg(test)]
 mod player_camera_tests {
     use super::Camera;
@@ -1505,7 +1540,9 @@ impl Gfx {
             // the power inputs of LightingJNI.checkLights: room lights and lamps reach the colour half
             self.cutaway
                 .set_light_power(self.light.filter(|_| self.lit).map(|l| l.power));
-            let a = sample.map_or_else(|| player.angle(), |s| s.angle);
+            // player.angle() / the sample hold AnimationPlayer.getRenderedAngle (angle + PI/2); the look angle of
+            // IsoGameCharacter.getLookAngleRadians is the raw AnimationPlayer.getAngle (world axes, atan2(y, x))
+            let a = look_angle_from_rendered(sample.map_or_else(|| player.angle(), |s| s.angle));
             let time_ms = 1_000_000 + self.cutaway_clock.elapsed().as_millis() as i64;
             // LightingJNI.updatePlayer reads the live character: stats, moodles, traits, the climate's day light, the look
             // angle (the model's heading stands in for getLookAngleRadians: PLACEHOLDER, no twist or head look)
@@ -5549,6 +5586,25 @@ fn run_main_with_character(
                 }),
             audio_trace: a.iter().any(|s| s == "--hud-audio-trace"),
         };
+        // `--face <fx> <fy> [ticks]`: turn the real player toward that world-axis direction and idle (N = 0 -1, E = 1 0)
+        // so the view cone can be checked per facing; the default is 40 idle ticks for the turn to finish
+        if let Some(j) = a.iter().position(|s| s == "--face") {
+            let num = |k: usize| a.get(j + k).and_then(|s| s.parse::<f32>().ok());
+            if let (Some(fx), Some(fy), Some(p)) = (num(1), num(2), real_player.as_mut()) {
+                let ticks = num(3).map_or(40, |t| t as u32);
+                p.controller
+                    .player
+                    .base
+                    .set_forward_direction(fx, fy)
+                    .map_err(anyhow::Error::msg)?;
+                for _ in 0..ticks {
+                    if let Some(c) = &mut shot_clock {
+                        c.advance(false);
+                    }
+                    let _ = p.tick(&scene, [false; 4], false, false, shot_clock.as_ref(), |_, _| {});
+                }
+            }
+        }
         if let Some(j) = a.iter().position(|s| s == "--hud-sprint-ticks") {
             let ticks: u32 = a.get(j + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
             if let Some(p) = real_player.as_mut() {
