@@ -134,11 +134,11 @@ impl VisionShadowRenderer {
                 module: &shader,
                 entry_point: Some("vs_poly"),
                 compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: 12,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &attrs,
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
