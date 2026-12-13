@@ -143,20 +143,43 @@ impl IsoPlayer {
     /// zombie.characters.IsoPlayer.save: append the player fields to IsoGameCharacter.save, with an empty starting
     /// inventory. Nonempty starting inventories require the live inventory arena's item writer.
     pub fn save(&self, dictionary: &DictionaryData) -> Result<Vec<u8>, String> {
-        if self.worn_items.len() > 127 {
+        self.save_with(dictionary, None)
+    }
+
+    /// `save` with the inventory of a live arena (`player_inventory_blob`): its container, hand indexes and the worn
+    /// slots it carries replace the loaded view's.
+    pub fn save_with(
+        &self,
+        dictionary: &DictionaryData,
+        live: Option<&crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob>,
+    ) -> Result<Vec<u8>, String> {
+        let worn_count = live.map_or(self.worn_items.len(), |b| b.worn.len());
+        if worn_count > 127 {
             return Err("too many worn items".into());
         }
         let mut output = ByteBufferWriter::new();
-        self.character.save_player(&mut output)?;
+        self.character.save_player_with(&mut output, live)?;
         output.put_double(self.hours_survived);
         output.put_int(self.zombie_kills);
-        output.put(self.worn_items.len() as i8);
-        for (location, index) in &self.worn_items {
-            write_string(&mut output, Some(&location.to_string()));
-            output.put_short(*index as i16);
+        output.put(worn_count as i8);
+        match live {
+            Some(blob) => {
+                for (location, index) in &blob.worn {
+                    write_string(&mut output, Some(location));
+                    output.put_short(*index);
+                }
+                output.put_short(blob.primary);
+                output.put_short(blob.secondary);
+            }
+            None => {
+                for (location, index) in &self.worn_items {
+                    write_string(&mut output, Some(&location.to_string()));
+                    output.put_short(*index as i16);
+                }
+                output.put_short(self.character.left_hand.map_or(-1, |i| i as i16));
+                output.put_short(self.character.right_hand.map_or(-1, |i| i as i16));
+            }
         }
-        output.put_short(self.character.left_hand.map_or(-1, |i| i as i16));
-        output.put_short(self.character.right_hand.map_or(-1, |i| i as i16));
         output.put_int(self.survivor_kills);
         self.nutrition.save(&mut output);
         output.put(i8::from(self.all_chat_muted));

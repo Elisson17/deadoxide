@@ -2918,3 +2918,20 @@ the port keeps the time as it is. (4) The pixels on screen are bilinear over the
 loading screen: UNKNOWN (no pixel comparison made). (5) The loading screen still freezes 1 to 4 s on some main-thread preload stages of the window client (DesktopPlayer,
 Lua inventory, mirror scene, combat); not touched here, the man stops while they run.
 
+
+New character's clothing and starting items in the save (2026-12-13, Windows): `IsoGameCharacter.Dressup` is ported on the live item arena
+(`inventory/runtime/dress_up.rs`: `WornItems.setFromItemVisuals` = `CreateItem` + `ItemVisual.copyFrom` + `synchWithVisual`, then
+`addItemsToItemContainer` = condition minus 3 per hole + `AddItem`), and `IsoPlayer.save` can write a live inventory (`player_inventory_blob`,
+`IsoPlayer::save_with`): `ItemContainer.save` bytes, each worn item's saved index, both hands' saved and container indexes.
+`RUSTC_WRAPPER="" sh tools/oracle.sh newgamedress` printed `OK   newgamedress: 200 lines identical` (2026-12-13): the ORIGINAL (`NewGameDressProbe`, a booted
+server) dresses 40 descriptors (the menu's default outfit: belt, T-shirt, trousers, socks, trainers; a cap every 4th, reading glasses every 5th; both
+genders; unemployed and doctor) through `IsoGameCharacter.Dressup`, runs `OnNewGame` (SpawnItems.lua), and saves the container; the port dresses the same
+visuals (the probe writes them to its scratch folder) and runs `SpawnItems.OnNewGame` on the same seeded generator: container bytes, worn indexes, hand
+indexes and the next draws equal. Not covered by that case: the rest of the `IsoPlayer.save` blob around the inventory for the real menu character
+(UNKNOWN), starting items beyond SpawnItems.OnNewGame (StarterKit bag, map-specific grants: PLACEHOLDER), a bag or non-Clothing worn item (`Err`).
+Client: the new character's outfit lives in its own arena (`DesktopPlayer.new_outfit`) because the live equipment cannot wear general clothing yet
+(PLACEHOLDER; it would draw twice with the avatar). `new_game_save::write_player` joins the outfit's groups and the live inventory's (types must be
+disjoint, else `Err`; the worn slots of the live equipment together with outfit slots are an `Err` too) and now also runs right after the player is made,
+so the file holds the starting items from the start. `zomboid-client .. --new-game-trace`: `NEW GAME ... clothing=5`, then after Continue
+`CONTINUE ... clothing=5 worn=5` (before this change `clothing=0 worn=0`). Not done: the rest of `WorldDictionary.init` (sprite and context-menu script registers, readable and log
+files; 115,385 of the original's 121,521 bytes) remains UNKNOWN/NOT PORTED.

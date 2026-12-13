@@ -18,6 +18,8 @@ use zomboid_engine::zombie::world::world_dictionary::init_new_game_scripts;
 use zomboid_scene::scene::MenuWorld;
 
 use crate::desktop_player::DesktopPlayer;
+use zomboid_engine::zombie::inventory::runtime::dress_up::player_inventory_blob;
+use zomboid_engine::zombie::inventory::runtime::Scripts;
 
 /// zombie.GameWindow.save / zombie.world.WorldDictionary.init / zombie.savefile.PlayerDB.savePlayer:
 /// write the first persistent state after the menu hands off its loaded world and selected player.
@@ -111,8 +113,8 @@ pub fn write_initial(
 }
 
 /// zombie.savefile.PlayerDB.savePlayer / SQLPlayerStore.update: save the local player's current
-/// position and ported character state on a controlled exit. Inventory and world-state changes
-/// remain PLACEHOLDER.
+/// position, ported character state and inventory (the outfit and the live items) on a controlled exit. World-state
+/// changes remain PLACEHOLDER.
 pub fn write_player(
     root: &Path,
     save_dir: &Path,
@@ -139,10 +141,28 @@ pub fn write_player(
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;
+    // The inventory: the outfit Dressup made, then the live starting items and whatever was done with them.
+    // Item registry ids come from the scripts' new-world numbering, which must be the one the dictionary holds.
+    let runtime_scripts = Scripts::new_with_clothing(scripts, root)?;
+    for (full_type, id) in &dictionary.item_types {
+        if runtime_scripts.registry_id(full_type) != *id {
+            return Err(format!("item registry id of {full_type} differs from the saved dictionary"));
+        }
+    }
+    let mut outfit = live.new_outfit.clone();
+    let mut inventory = live.controller.player.inventory.clone();
+    let blob = player_inventory_blob(
+        &runtime_scripts,
+        live.inventory_sandbox(),
+        &DesktopPlayer::inventory_clock(None),
+        live.equipped_multiplier(),
+        outfit.as_mut().map(|o| (&mut o.inventory, &o.worn[..])),
+        &mut inventory,
+    )?;
     row.x = position.x;
     row.y = position.y;
     row.z = position.z;
-    row.data = player.save(&dictionary)?;
+    row.data = player.save_with(&dictionary, Some(&blob))?;
     player_db::update_local_player(&db, &row)?;
     let mut meta = ByteBufferWriter::new();
     meta_grid.save_single_player(&MapMeta::default(), &mut meta)?;
