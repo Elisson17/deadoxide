@@ -1169,6 +1169,12 @@ fn new_game_save_writers_match_original() {
     );
 }
 
+/// zombie.world.DictionaryData.parseInfoLoadList over the installed vanilla scripts.
+#[test]
+fn new_game_script_item_dictionary_matches_original() {
+    check("dictionaryscripts", &[&oracle_scratch("dictionaryscripts")]);
+}
+
 /// The radio of a world (`ZomboidRadio.Init`/`Load`/`Save`/`update`, the script manager, channels, scripts, broadcasts,
 /// `RadioData.xml`, `RadioTranslationData`, `computerize`/`scrambleString`) over the commands of tests/radio_cases.txt,
 /// the crafted files of tests/radio_crafted and the player's own RADIO_SAVE.txt.

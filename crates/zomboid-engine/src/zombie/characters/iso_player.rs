@@ -2,13 +2,22 @@
 //! zombie.savefile.PlayerDB's local-player reading.
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::body_damage::body_damage::BodyDamage;
 use super::body_damage::body_part::BodySandbox;
 use super::body_damage::fitness::Fitness;
 use super::body_damage::nutrition::Nutrition;
 use super::iso_game_character::IsoGameCharacter;
+use super::iso_game_character::Xp;
+use super::player_cheats::PlayerCheats;
 use super::player_craft_history::PlayerCraftHistory;
+use super::stats::Stats;
+use super::survivor_desc::SurvivorDesc;
+use super::traits::character_traits::CharacterTraits;
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
+use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use crate::zombie::inventory::inventory_item::ItemFactory;
+use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::iso::iso_moving_object::IsoMovingObject;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
@@ -54,6 +63,83 @@ pub struct IsoPlayer {
 }
 
 impl IsoPlayer {
+    /// zombie.characters.IsoPlayer.IsoPlayer(IsoCell): construct the saved fields of a new local player before
+    /// the game's spawn and outfit callbacks populate its descriptor, visual, inventory and position.
+    pub fn new_local(
+        x: f32,
+        y: f32,
+        z: f32,
+        descriptor: SurvivorDesc,
+        visual: HumanVisual,
+    ) -> Self {
+        IsoPlayer {
+            character: IsoGameCharacter {
+                moving: IsoMovingObject {
+                    dir: 2,
+                    ..IsoMovingObject::at(x, y, z)
+                },
+                descriptor: Some(descriptor),
+                visual,
+                inventory: ItemContainer {
+                    r#type: "none".into(),
+                    explored: true,
+                    capacity: 50,
+                    ..ItemContainer::default()
+                },
+                saved_items: Vec::new(),
+                asleep: false,
+                force_wake_up_time: -1.0,
+                stats: Stats::default(),
+                body_damage: BodyDamage::new(true),
+                traits: CharacterTraits::default(),
+                xp: Xp::default(),
+                left_hand: None,
+                right_hand: None,
+                depress_effect: 0.0,
+                depress_first_take_time: -1.0,
+                beta_effect: 0.0,
+                beta_delta: 0.0,
+                pain_effect: 0.0,
+                pain_delta: 0.0,
+                sleeping_tablet_effect: 0.0,
+                sleeping_tablet_delta: 1.0,
+                read_books: Vec::new(),
+                reduce_infection_power: 0.0,
+                known_recipes: Vec::new(),
+                last_hour_sleeped: 0,
+                time_since_last_smoke: 0.0,
+                beard_grow_timing: -1.0,
+                hair_grow_timing: -1.0,
+                cheat_flags: vec![false; 13],
+                sneaking: false,
+                death_drag_down: false,
+                read_literature: BTreeMap::new(),
+                read_print_media: BTreeSet::new(),
+                last_animal_pet: 0,
+                cheats: PlayerCheats::default(),
+            },
+            hours_survived: 0.0,
+            zombie_kills: 0,
+            worn_items: Vec::new(),
+            survivor_kills: 0,
+            nutrition: Nutrition::new(),
+            all_chat_muted: false,
+            tag_prefix: String::new(),
+            tag_color: [1.0; 3],
+            display_name: String::new(),
+            show_tag: true,
+            faction_pvp: false,
+            auto_drink: Some(true),
+            extra_info_flags: 0,
+            saved_vehicle: None,
+            mechanics_item: BTreeMap::new(),
+            fitness: Fitness::default(),
+            already_read_book: Vec::new(),
+            known_media_lines: BTreeSet::new(),
+            craft_history: PlayerCraftHistory::default(),
+        }
+    }
+
     /// zombie.characters.IsoPlayer.save: append the player fields to IsoGameCharacter.save, with an empty starting
     /// inventory. Nonempty starting inventories require the live inventory arena's item writer.
     pub fn save(&self, dictionary: &DictionaryData) -> Result<Vec<u8>, String> {
@@ -431,6 +517,33 @@ pub mod player_db {
             .map_err(|e| e.to_string())?;
         file.write_all(&3_048_000u32.to_be_bytes())
             .map_err(|e| e.to_string())
+    }
+
+    /// zombie.savefile.PlayerDB.SQLPlayerStore.update: replace a local player's saved row and commit it.
+    pub fn update_local_player(db: &Path, row: &PlayerData) -> Result<(), String> {
+        let mut conn = rusqlite::Connection::open(db).map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let count = tx
+            .execute(
+                "UPDATE localPlayers SET wx = ?, wy = ?, x = ?, y = ?, z = ?, worldversion = ?, data = ?, isDead = ?, name = ? WHERE id=?",
+                rusqlite::params![
+                    (row.x / 8.0).floor() as i32,
+                    (row.y / 8.0).floor() as i32,
+                    row.x,
+                    row.y,
+                    row.z,
+                    row.world_version,
+                    &row.data,
+                    row.is_dead,
+                    row.name,
+                    row.sql_id,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if count != 1 {
+            return Err(format!("local player {} is missing", row.sql_id));
+        }
+        tx.commit().map_err(|e| e.to_string())
     }
 
     fn open_read_only(db: &Path) -> Result<rusqlite::Connection, String> {

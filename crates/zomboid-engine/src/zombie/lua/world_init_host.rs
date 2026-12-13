@@ -58,6 +58,8 @@ pub type LoadedVehicle = (i32, i32, i32, i32, i32);
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldStart {
     pub save_dir: std::path::PathBuf,
+    pub game_map: String,
+    pub game_time: GameTime,
     pub x: f32,
     pub y: f32,
     pub z: f32,

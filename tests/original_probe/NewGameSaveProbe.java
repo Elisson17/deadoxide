@@ -61,6 +61,53 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("dictionary " + label + " " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
+    static void dictionaryItems(java.io.PrintStream out) throws Exception {
+        game = NewGameSaveProbe.class.getClassLoader();
+        zombie.core.random.RandStandard.INSTANCE.init();
+        Class<?> dc = Class.forName("zombie.world.DictionaryData");
+        Constructor<?> ctor = dc.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object data = ctor.newInstance();
+        Method reset = dc.getDeclaredMethod("reset");
+        reset.setAccessible(true);
+        reset.invoke(data);
+        for (String c : new String[]{"zombie.world.StringDictionary", "zombie.world.ScriptsDictionary"}) {
+            Method m = Class.forName(c).getDeclaredMethod("reset");
+            m.setAccessible(true);
+            m.invoke(null);
+        }
+        Class<?> infoClass = Class.forName("zombie.world.ItemInfo");
+        Constructor<?> infoCtor = infoClass.getDeclaredConstructor();
+        infoCtor.setAccessible(true);
+        java.util.Map<String,Object> list = new java.util.HashMap<>();
+        for (String[] entry : new String[][]{
+            {"Base.Bag", "pz-vanilla", "false"},
+            {"Base.Apple", "pz-vanilla", "false"},
+            {"Other.Shoes", "custom-mod", "false"},
+            {"Base.Obsolete", "pz-vanilla", "true"},
+            {"Base.Bag2", "pz-vanilla", "false"},
+        }) {
+            Object info = infoCtor.newInstance();
+            set(info, "zombie.world.DictionaryInfo", "fullType", entry[0]);
+            set(info, "zombie.world.DictionaryInfo", "moduleName", entry[0].split("\\.")[0]);
+            set(info, "zombie.world.DictionaryInfo", "name", entry[0].split("\\.")[1]);
+            set(info, "zombie.world.DictionaryInfo", "modId", entry[1]);
+            set(info, "zombie.world.DictionaryInfo", "isModded", !entry[1].equals("pz-vanilla"));
+            set(info, "zombie.world.DictionaryInfo", "existsAsVanilla", entry[1].equals("pz-vanilla"));
+            set(info, "zombie.world.DictionaryInfo", "obsolete", Boolean.parseBoolean(entry[2]));
+            list.put(entry[0], info);
+        }
+        Method parse = dc.getDeclaredMethod("parseInfoLoadList", java.util.Map.class);
+        parse.setAccessible(true);
+        parse.invoke(data, list);
+        ByteBuffer bb = ByteBuffer.allocate(8192);
+        Method save = dc.getDeclaredMethod("saveToByteBuffer", ByteBuffer.class);
+        save.setAccessible(true);
+        save.invoke(data, bb);
+        byte[] bytes = java.util.Arrays.copyOf(bb.array(), bb.position());
+        out.println("dictionary items " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
     static void one(File dir, String label, String gameMap) throws Exception {
         File file = new File(dir, label + "/map_ver.bin");
         file.getParentFile().mkdirs();
@@ -418,6 +465,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
         bytes = java.util.Arrays.copyOf(playerBuffer.array(), playerBuffer.position());
         Files.write(new File(dir, "new-player.blob").toPath(), bytes);
         out.println("player blob-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        out.println("player new-constructor " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
         newPlayer.getInventory().AddItem(plain);
         ComboItem same = new ComboItem("Base", "Plain", "Plain", "");
         same.id = 4243;
@@ -443,6 +491,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
         System.setOut(System.err);
         dictionary(dir, "empty", null, out);
         dictionary(dir, "loaded", new File(args[1]), out);
+        dictionaryItems(out);
         initEmpty(dir, out);
         playerDb(dir, new File(args[2]), out);
         idManager(out);

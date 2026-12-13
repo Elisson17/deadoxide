@@ -36,6 +36,7 @@ cases! {
     collide,
     cutaway,
     cutawaymask,
+    dictionaryscripts,
     entitysprites,
     erosion,
     erosionini,

@@ -252,6 +252,8 @@ impl MenuSession {
         let p = self.world_load.player.as_ref()?;
         Some(super::world_init_host::WorldStart {
             save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
+            game_map: self.lm.statics.state.game.borrow().game_map.clone(),
+            game_time: self.game_time(),
             x: p.x,
             y: p.y,
             z: p.z,
@@ -856,6 +858,8 @@ impl GameStates<MenuState> for MenuSession {
                         );
                         self.world_start = Some(super::world_init_host::WorldStart {
                             save_dir,
+                            game_map: self.lm.statics.state.game.borrow().game_map.clone(),
+                            game_time: self.game_time(),
                             x: p.x,
                             y: p.y,
                             z: p.z,
@@ -865,12 +869,16 @@ impl GameStates<MenuState> for MenuSession {
                         use super::super::game_states::game_loading_state::GameLoadingHost;
                         let save_dir =
                             std::path::PathBuf::from(GameLoadingHost::current_save_dir(self));
+                        let game_map = self.lm.statics.state.game.borrow().game_map.clone();
+                        let game_time = self.game_time();
                         let mut pending = self.lm.statics.state.character_spawn.borrow_mut();
                         if let ([Some(x), Some(y), Some(z)], Some(character)) =
                             (pending.position, pending.selected.take())
                         {
                             self.world_start = Some(super::world_init_host::WorldStart {
                                 save_dir,
+                                game_map,
+                                game_time,
                                 x: x as f32 + 0.5,
                                 y: y as f32 + 0.5,
                                 z: z as f32,
