@@ -287,6 +287,13 @@ pub trait GameLoadingHost: Frame {
     // the loading thread; an Err is what the Java call throws
     /// `assetLock<lock>.wait()`: returns after `update` has had a chance to clear the state's flag
     fn wait_asset_lock(&mut self, state: &mut GameLoadingState, lock: i32);
+    /// Whether the GameLoadingThread, run on the caller's thread, gives the frame back at `assetLock2.wait()` instead of
+    /// looping on `wait_asset_lock` (the window client: its asset loading, `file_system_has_work`, goes on between
+    /// loading-screen frames while the thread waits, and `resume_loader` continues it once `update` cleared the flag).
+    /// Scheduling only: the thread's steps and their order are the same.
+    fn loader_parks_at_asset_lock2(&self) -> bool {
+        false
+    }
     /// ZomboidFileSystem.getGameModeCacheDir()
     fn game_mode_cache_dir(&self) -> String;
     /// BaseVehicle.LoadAllVehicleTextures()
@@ -378,6 +385,8 @@ pub struct GameLoadingState {
     pub converting_file_max: i32,
     pub wait_for_asset_loading_to_finish1: bool,
     pub wait_for_asset_loading_to_finish2: bool,
+    /// The GameLoadingThread is waiting at `assetLock2` with the frame given back (`loader_parks_at_asset_lock2`)
+    pub loader_parked: bool,
     pub time: f32,
     pub force_done: bool,
     /// the multiplayer port warning
@@ -430,6 +439,7 @@ impl Default for GameLoadingState {
             converting_file_max: -1,
             wait_for_asset_loading_to_finish1: false,
             wait_for_asset_loading_to_finish2: false,
+            loader_parked: false,
             time: 0.0,
             force_done: false,
             text: None,
@@ -1007,11 +1017,30 @@ impl GameLoadingState {
 
     /// zombie.gameStates.GameLoadingState.run: the GameLoadingThread's anonymous Runnable, made in enter (`GameLoadingState$1`)
     pub fn run_loader(&mut self, h: &mut impl GameLoadingHost) {
-        if let Err(e) = self.run_loader_inner(h) {
+        let r = self.run_loader_inner(h);
+        self.loader_finally(h, r);
+    }
+
+    /// zombie.gameStates.GameLoadingState.run: the GameLoadingThread going on after `assetLock2.wait()` returned, when
+    /// it was parked there (`loader_parked`) and `update` has cleared the flag; else nothing.
+    pub fn resume_loader(&mut self, h: &mut impl GameLoadingHost) {
+        if !self.loader_parked || self.wait_for_asset_loading_to_finish2 {
+            return;
+        }
+        self.loader_parked = false;
+        let r = self.run_loader_after_asset_lock2(h);
+        self.loader_finally(h, r);
+    }
+
+    /// run's catch and finally (unless the thread is only parked at `assetLock2`)
+    fn loader_finally(&mut self, h: &mut impl GameLoadingHost, r: Result<(), String>) {
+        if let Err(e) = r {
             self.unexpected_error = true;
             h.log_exception(&e);
         }
-        h.set_ui_suspend(false);
+        if !self.loader_parked {
+            h.set_ui_suspend(false);
+        }
     }
 
     /// zombie.gameStates.GameLoadingState.runInner: that Runnable's
@@ -1080,9 +1109,18 @@ impl GameLoadingState {
         }
         h.debug_general("bWaitForAssetLoadingToFinish2 start");
         self.wait_for_asset_loading_to_finish2 = true;
+        if h.loader_parks_at_asset_lock2() {
+            self.loader_parked = true;
+            return Ok(());
+        }
         while self.wait_for_asset_loading_to_finish2 {
             h.wait_asset_lock(self, 2);
         }
+        self.run_loader_after_asset_lock2(h)
+    }
+
+    /// zombie.gameStates.GameLoadingState.runInner: from `assetLock2.wait()` returning to SendDone
+    fn run_loader_after_asset_lock2(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
         h.debug_general("bWaitForAssetLoadingToFinish2 end");
         if h.fbo_render_chunk() {
             h.debug_general("FBORenderChunkManager.gameLoaded() start");

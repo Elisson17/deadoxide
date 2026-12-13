@@ -92,6 +92,11 @@ pub struct MenuSession {
     /// loading screen got its player and has not made the world's first snapshot yet. GameLoadingState.update
     /// stays in the loading screen (after the click) while it is set.
     pub world_streamer_busy: bool,
+    /// GameWindow.fileSystem.hasWork as the window client reports it: it loads the world scene's assets (scene, player
+    /// animations, renderer, Lua UI) between loading-screen frames, as the original's asset threads do while the
+    /// GameLoadingThread waits at `assetLock2`. While set, that thread is parked there (GameLoadingState.loader_parked)
+    /// and "click to start" does not show. False everywhere else (shots, oracles): the thread runs straight through.
+    pub client_assets_loading: bool,
     /// The loading screen was clicked through after a load that read a player: where the window client's world scene
     /// starts (the IngameState is made then, see ingame_host)
     pub world_start: Option<super::world_init_host::WorldStart>,
@@ -154,6 +159,7 @@ impl MenuSession {
             loading: Default::default(),
             world_load: Default::default(),
             world_streamer_busy: false,
+            client_assets_loading: false,
             world_start: None,
             ingame: None,
             ingame_frame: Default::default(),
@@ -233,13 +239,14 @@ impl MenuSession {
         self.states.force_next_state(Some(MenuState::LoadingQueue));
     }
 
-    /// Where the loaded save's world opens, once the loading screen has made the player (GameLoadingState.playerCreated
-    /// after IsoWorld.init) and before the click that ends it: what `world_start` will hold, so the client can start
-    /// its World Streamer worker on it while the loading screen is still up. None for a new game (its character is
-    /// only chosen) and once the click made `world_start`.
+    /// Where the loaded save's world opens, once the loading screen's IsoWorld.init read the player (the
+    /// GameLoadingThread is then at `assetLock2` or done) and before the click that ends it: what `world_start` will
+    /// hold, so the client can load the world scene on it while the loading screen is still up. None for a new game
+    /// (its character is only chosen) and once the click made `world_start`.
     pub fn world_prefetch_start(&self) -> Option<super::world_init_host::WorldStart> {
         use super::super::game_states::game_loading_state::GameLoadingHost;
-        if self.world_start.is_some() || !self.loading.game.player_created {
+        let game = &self.loading.game;
+        if self.world_start.is_some() || !(game.player_created || game.loader_parked) {
             return None;
         }
         let p = self.world_load.player.as_ref()?;
@@ -250,6 +257,14 @@ impl MenuSession {
             z: p.z,
             character: None,
         })
+    }
+
+    /// GameStateMachine.current is the LoadingQueueState or the GameLoadingState (the host's frame timing)
+    pub fn loading_screen_up(&self) -> bool {
+        matches!(
+            self.states.current,
+            Some(MenuState::LoadingQueue | MenuState::GameLoading)
+        )
     }
 
     /// The logo state ended (GameStateMachine.current is no longer the TISLogoState)
@@ -829,6 +844,8 @@ impl GameStates<MenuState> for MenuSession {
             MenuState::GameLoading => {
                 let mut state = std::mem::take(&mut self.loading.game);
                 let action = state.update(self);
+                // the GameLoadingThread goes on once update has released assetLock2
+                state.resume_loader(self);
                 self.loading.game = state;
                 if action == StateAction::Continue {
                     if let Some(p) = &self.world_load.player {

@@ -175,6 +175,486 @@ fn take_prefetched_streamer(
     })
 }
 
+/// The world scene being made under the menu's loading screen while the GameLoadingThread waits at `assetLock2`
+/// (`MenuSession::client_assets_loading`): in the original that thread and the asset threads have loaded the world
+/// when "click to start" shows, so the click only changes state. Here the App (`run_main_with_character`) and the
+/// GPU parts `resumed` makes (`LiveParts`) are made one stage per loading-screen frame, the world renderer's
+/// scene-free part (`Gfx::new_unbound`) on its own thread, on the menu's own device. Scheduling only: the same calls
+/// with the same arguments as after the click.
+struct PreparingWorld {
+    start: (std::path::PathBuf, f32, f32, f32),
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    gfx_job: Option<std::thread::JoinHandle<Result<Gfx, String>>>,
+    /// the player's `.X` animations parsed ahead (AnimationClips preparse_x_files)
+    x_preparse: Option<std::thread::JoinHandle<()>>,
+    /// the renderer from `gfx_job`, while the scene's source pages decode (`page_requests`)
+    gfx: Option<Gfx>,
+    page_requests: Option<Vec<gpu_pages::PageRequest>>,
+    app: Option<App>,
+    parts: Option<LiveParts>,
+    /// made: `take_prepared_world` hands the App over
+    ready: bool,
+}
+
+thread_local! {
+    static PREPARING: std::cell::RefCell<Option<PreparingWorld>> = const { std::cell::RefCell::new(None) };
+}
+
+fn start_key(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+) -> (std::path::PathBuf, f32, f32, f32) {
+    (start.save_dir.clone(), start.x, start.y, start.z)
+}
+
+/// One stage of the world scene for `start` under the loading screen (PreparingWorld); true once it is made.
+/// `make_app` builds the App as the click would (`run_main_with_character`).
+fn prepare_world_step(
+    root: &std::path::Path,
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    gpu: &menu::MenuGpu<'_>,
+    make_app: impl FnOnce() -> anyhow::Result<App>,
+) -> anyhow::Result<bool> {
+    let key = start_key(start);
+    let fresh = PREPARING.with(|p| p.borrow().as_ref().is_none_or(|w| w.start != key));
+    if fresh {
+        // the world renderer's scene-free part, on the pages cache the prefetched World Streamer shares with the
+        // scene (`Gfx::new` gets it from `scene.shared_decoded_pages()`); without that worker it is made on this
+        // thread after the scene, as `resumed` does
+        let pages = PREFETCH.with(|p| p.borrow().as_ref().map(|f| f.decoded_pages.clone()));
+        let fbo = !std::env::args().any(|s| s == "--direct-depth");
+        let gfx_job = match pages {
+            Some(pages) if !std::env::args().any(|s| s == "--legacy-player") => {
+                let (device, queue, format) = (gpu.device.clone(), gpu.queue.clone(), gpu.format);
+                let root = root.to_path_buf();
+                start_phase("prepare: world renderer thread spawned");
+                Some(
+                    std::thread::Builder::new()
+                        .name("world-renderer-init".into())
+                        .spawn(move || {
+                            let gfx = Gfx::new_unbound(
+                                device,
+                                queue,
+                                format,
+                                None,
+                                true,
+                                &root,
+                                fbo,
+                                Some(pages),
+                            );
+                            start_phase("prepare: world renderer made (its thread)");
+                            gfx
+                        })?,
+                )
+            }
+            _ => None,
+        };
+        let fs_root = root.to_path_buf();
+        let x_preparse = std::thread::Builder::new()
+            .name("x-preparse-start".into())
+            .spawn(move || {
+                use zomboid_engine::zombie::core::skinnedmodel::animation::animation_clips;
+                let fs =
+                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root);
+                if let Ok(job) = fs.and_then(|fs| animation_clips::preparse_x_files(&fs, "Human")) {
+                    let _ = job.join();
+                }
+                start_phase("prepare: player animations parsed (their thread)");
+            })
+            .ok();
+        PREPARING.with(|p| {
+            *p.borrow_mut() = Some(PreparingWorld {
+                start: key,
+                instance: gpu.instance.clone(),
+                adapter: gpu.adapter.clone(),
+                device: gpu.device.clone(),
+                queue: gpu.queue.clone(),
+                format: gpu.format,
+                size: gpu.size,
+                gfx_job,
+                x_preparse,
+                gfx: None,
+                page_requests: None,
+                app: None,
+                parts: None,
+                ready: false,
+            });
+        });
+        return Ok(false);
+    }
+    PREPARING.with(|p| -> anyhow::Result<bool> {
+        let mut p = p.borrow_mut();
+        let Some(w) = p.as_mut() else {
+            return Ok(false);
+        };
+        if w.ready {
+            return Ok(true);
+        }
+        // the scene takes its chunks from the worker's first snapshot (WorldStreamer.isBusy)
+        if prefetch_busy() {
+            return Ok(false);
+        }
+        let Some(app) = w.app.as_mut() else {
+            let r = make_app();
+            match r {
+                Ok(app) => w.app = Some(app),
+                Err(e) => {
+                    *p = None;
+                    return Err(e);
+                }
+            }
+            return Ok(false);
+        };
+        let failed = |p: &mut Option<PreparingWorld>, e: String| {
+            *p = None;
+            Err(anyhow::anyhow!(e))
+        };
+        // the native player, a stage per frame, once its animations are parsed
+        if app.pending_player.is_some() {
+            if w.x_preparse.as_ref().is_some_and(|j| !j.is_finished()) {
+                return Ok(false);
+            }
+            w.x_preparse = None;
+            if let Err(e) = app.player_step() {
+                return failed(&mut p, e.to_string());
+            }
+            return Ok(false);
+        }
+        match w.parts.as_mut() {
+            None => {
+                let page_mode = app.real_player.is_some() && app.fbo;
+                // the renderer's thread, then the scene's source pages decoded on its page worker, polled once a
+                // frame (what `bind_scene`'s sync would wait for)
+                if let Some(job) = w.gfx_job.take() {
+                    if !job.is_finished() {
+                        w.gfx_job = Some(job);
+                        return Ok(false);
+                    }
+                    if page_mode {
+                        let made = job
+                            .join()
+                            .map_err(|_| "world renderer thread panicked".to_string())
+                            .and_then(|g| g);
+                        match made.and_then(|g| {
+                            let requests = match &g.world_depth {
+                                Some(d) => d.scene_page_requests(&app.scene)?,
+                                None => None,
+                            };
+                            Ok((g, requests))
+                        }) {
+                            Ok((g, requests)) => {
+                                w.gfx = Some(g);
+                                w.page_requests = requests;
+                            }
+                            Err(e) => {
+                                return failed(
+                                    &mut p,
+                                    format!("world renderer initialization: {e}"),
+                                )
+                            }
+                        }
+                        start_phase("prepare: world renderer taken from its thread");
+                        return Ok(false);
+                    }
+                }
+                if let (Some(g), Some(requests)) = (w.gfx.as_mut(), w.page_requests.as_ref()) {
+                    let ready = match g.world_depth.as_mut() {
+                        Some(d) => d.poll_page_requests(&g.device, &g.queue, requests),
+                        None => Ok(true),
+                    };
+                    match ready {
+                        Ok(true) => {
+                            w.page_requests = None;
+                            start_phase("prepare: scene source pages decoded");
+                        }
+                        Ok(false) => return Ok(false),
+                        Err(e) => return failed(&mut p, format!("world renderer pages: {e}")),
+                    }
+                    return Ok(false);
+                }
+                let gfx = match w.gfx.take() {
+                    Some(mut g) => g.bind_scene(&app.scene).map(|()| g),
+                    None => Gfx::new(
+                        w.device.clone(),
+                        w.queue.clone(),
+                        w.format,
+                        &app.scene,
+                        app.real_player.is_some(),
+                        &app.root,
+                        app.fbo,
+                    ),
+                };
+                start_phase("prepare: world renderer bound to the scene");
+                match gfx.and_then(|g| app.live_parts(g, w.format, w.size)) {
+                    Ok(parts) => w.parts = Some(parts),
+                    Err(e) => return failed(&mut p, format!("world renderer initialization: {e}")),
+                }
+                Ok(false)
+            }
+            Some(parts) if !parts.done() => {
+                if let Err(e) = app.live_parts_step(parts) {
+                    return failed(&mut p, e);
+                }
+                Ok(false)
+            }
+            Some(_) => {
+                let (Some(mut app), Some(parts)) = (w.app.take(), w.parts.take()) else {
+                    return Ok(false);
+                };
+                app.prepared_gpu = Some(PreparedGpu {
+                    instance: w.instance.clone(),
+                    adapter: w.adapter.clone(),
+                    parts,
+                });
+                w.app = Some(app);
+                w.ready = true;
+                start_phase("prepare: world scene made before the click");
+                Ok(true)
+            }
+        }
+    })
+}
+
+/// The world scene `prepare_world_step` made for exactly this start, else None.
+fn take_prepared_world(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+) -> Option<App> {
+    PREPARING.with(|p| {
+        let mut p = p.borrow_mut();
+        let ok = p
+            .as_ref()
+            .is_some_and(|w| w.ready && w.start == start_key(start));
+        if ok {
+            p.take().and_then(|w| w.app)
+        } else {
+            None
+        }
+    })
+}
+
+/// Whether `prepare_world_step` has made the world scene (the click then needs no copy of the menu's world).
+pub(crate) fn world_prepared() -> bool {
+    PREPARING.with(|p| p.borrow().as_ref().is_some_and(|w| w.ready))
+}
+
+/// What `run_main_with_character` makes the native player from: it is made after the App (`App::player_step`, two
+/// stages), so that under the menu's loading screen each stage is a frame of its own (`prepare_world_step`).
+struct PendingPlayer {
+    a: Vec<String>,
+    root: std::path::PathBuf,
+    saved: Option<zomboid_content::save::SavedPlayer>,
+    saved_path: Option<std::path::PathBuf>,
+    selected_character: Option<zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
+    save_dir: Option<std::path::PathBuf>,
+    native_export: Option<std::path::PathBuf>,
+    inventory_demo: bool,
+    water_demo: bool,
+    equipment_demo: bool,
+    cutting_demo: bool,
+    firearm_demo: bool,
+    food_demo: bool,
+    diagnostic_zombies: bool,
+    no_zombies: bool,
+    /// made by the first stage
+    player: Option<DesktopPlayer>,
+}
+
+impl App {
+    /// One stage of the native player (`pending_player`): the DesktopPlayer with its inventory, then its combat
+    /// world, live zombies and population. Nothing once it is made.
+    fn player_step(&mut self) -> anyhow::Result<()> {
+        let Some(mut pending) = self.pending_player.take() else {
+            return Ok(());
+        };
+        let scene = &mut self.scene;
+        let world = &mut self.world;
+        if pending.player.is_none() {
+            let PendingPlayer {
+                a,
+                root,
+                saved,
+                saved_path,
+                selected_character,
+                save_dir,
+                native_export,
+                inventory_demo,
+                water_demo,
+                equipment_demo,
+                cutting_demo,
+                firearm_demo,
+                ..
+            } = &pending;
+            let saved_source = saved.as_ref().zip(saved_path.as_deref());
+            let save_dir = save_dir.as_deref().map(std::path::Path::to_path_buf);
+            let (inventory_demo, water_demo, equipment_demo, cutting_demo, firearm_demo) = (
+                *inventory_demo,
+                *water_demo,
+                *equipment_demo,
+                *cutting_demo,
+                *firearm_demo,
+            );
+            if saved.as_ref().is_some_and(|p| p.dead) {
+                anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
+            }
+            let mut player = DesktopPlayer::from_world(
+                root,
+                scene,
+                world.player,
+                world.clock.as_ref(),
+                selected_character.as_ref(),
+                saved_source,
+            )
+            .map_err(anyhow::Error::msg)?;
+            if let Some(row) = &saved {
+                println!(
+                    "player: restored descriptor, human visual and worn outfit for {}",
+                    row.name
+                );
+            } else if selected_character.is_some() {
+                println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
+            }
+            start_phase("DesktopPlayer::from_world");
+            player
+                .configure_inventory(save_dir.as_deref(), inventory_demo)
+                .map_err(anyhow::Error::msg)?;
+            player
+                .inventory_ui
+                .set_readonly_fallback(native_export.is_none());
+            if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
+                let db = a
+                    .iter()
+                    .position(|s| s == "--save")
+                    .map(|j| std::path::PathBuf::from(&a[j + 1]))
+                    .filter(|p| p.is_file())
+                    .unwrap_or_else(|| dir.join("players.db"));
+                let restore_res =
+                    i32::try_from(saved.id)
+                        .map_err(|e| e.to_string())
+                        .and_then(|id| {
+                            if native_export.is_some() {
+                                player.restore_saved_keys(
+                                    scene,
+                                    dir,
+                                    &db,
+                                    id,
+                                    world.clock.as_ref(),
+                                )
+                            } else {
+                                player.restore_saved_full_inventory_readonly(
+                                    scene,
+                                    dir,
+                                    &db,
+                                    id,
+                                    world.clock.as_ref(),
+                                )
+                            }
+                        });
+                match restore_res {
+                    Ok(n) => {
+                        println!(
+                            "player: restored {n} supported saved inventory items (session only)"
+                        )
+                    }
+                    Err(e) => log::warn!("player saved inventory restoration rejected: {e}"),
+                }
+            }
+            start_phase("configure_inventory + restore saved inventory");
+            if water_demo {
+                player
+                    .seed_water_demo(scene, world.clock.as_ref())
+                    .map_err(anyhow::Error::msg)?;
+            }
+            if a.iter().any(|s| s == "--no-auto-drink") {
+                player.set_auto_drink(false);
+            }
+            if a.iter().any(|s| s == "--window-demo") {
+                anyhow::ensure!(save_dir.is_none(), "window demo requires a fresh world");
+                player
+                    .seed_window_demo(scene, world.clock.as_ref())
+                    .map_err(anyhow::Error::msg)?;
+            }
+            if let Some(name) = player
+                .configure_combat_demo(scene, world.clock.as_ref(), equipment_demo, cutting_demo)
+                .map_err(anyhow::Error::msg)?
+            {
+                println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
+            }
+            if firearm_demo {
+                player
+                    .seed_firearm_demo(scene, world.clock.as_ref())
+                    .map_err(anyhow::Error::msg)?;
+                println!("firearm demo: unloaded original Pistol, magazine and three loose rounds. R reload, X rack, RMB/Ctrl aim + LMB fire. Same-level direct body-collider hits; no full ballistic physics.");
+            }
+            // Loading the original zombie graph, translations and script facts
+            // on the first impact stalls the entire simulation/render thread.
+            pending.player = Some(player);
+            self.pending_player = Some(pending);
+            return Ok(());
+        }
+        let PendingPlayer {
+            a,
+            save_dir,
+            food_demo,
+            diagnostic_zombies,
+            no_zombies,
+            player,
+            ..
+        } = &mut pending;
+        let (food_demo, diagnostic_zombies, no_zombies) =
+            (*food_demo, *diagnostic_zombies, *no_zombies);
+        let Some(mut player) = player.take() else {
+            return Ok(());
+        };
+        start_phase("player built, before combat init");
+        let started = std::time::Instant::now();
+        player
+            .init_combat_world(scene)
+            .map_err(anyhow::Error::msg)?;
+        if save_dir.is_none() && world.clock.is_none() {
+            world.clock = Some(player.fresh_world_clock().map_err(anyhow::Error::msg)?);
+        }
+        player
+            .init_live_zombies(
+                scene,
+                &mut world.zombies,
+                world.clock.as_ref(),
+                save_dir.as_deref(),
+            )
+            .map_err(anyhow::Error::msg)?;
+        if diagnostic_zombies {
+            println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
+        } else if !no_zombies && save_dir.is_none() {
+            player
+                .start_population(scene, &mut world.zombies, world.clock.as_ref())
+                .map_err(anyhow::Error::msg)?;
+        } else if !no_zombies {
+            eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
+        }
+
+        start_phase("combat init + live zombies + population");
+        println!(
+            "combat: native reaction assets preloaded in {:.2}s",
+            started.elapsed().as_secs_f64()
+        );
+        if food_demo {
+            player
+                .seed_food_demo(scene, world.clock.as_ref())
+                .map_err(anyhow::Error::msg)?;
+        }
+        if a.iter().any(|s| s == "--diagnostic-inventory") {
+            println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
+        } else {
+            println!("inventory: I opens original Lua inventory (experimental); short right click adjacent door/window opens context menu");
+        }
+        self.real_player = Some(player);
+        Ok(())
+    }
+}
+
 /// The World Streamer's first response: one full snapshot (every chunk of the window and the whole atlas), made
 /// before any movement or mutation was sent to the worker.
 fn accept_initial_snapshot(
@@ -667,12 +1147,40 @@ impl Gfx {
         fbo: bool,
     ) -> Result<Self, String> {
         let a = &scene.atlas;
+        let atlas = (!(layered && fbo)).then_some((a.width, a.height, a.layers, a.rgba.as_slice()));
+        let mut gfx = Self::new_unbound(
+            device,
+            queue,
+            format,
+            atlas,
+            layered,
+            root,
+            fbo,
+            scene.shared_decoded_pages(),
+        )?;
+        gfx.bind_scene(scene)?;
+        Ok(gfx)
+    }
+
+    /// What `new` makes before it reads the scene: everything when the world is drawn from the original pack pages
+    /// (`atlas` None: `layered && fbo`), which needs no scene, so it can be made on another thread while the
+    /// loading screen is up (`prepare_world_step`). `bind_scene` then gives it the scene.
+    #[allow(clippy::too_many_arguments)]
+    fn new_unbound(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        atlas: Option<(u32, u32, u32, &[u8])>,
+        layered: bool,
+        root: &std::path::Path,
+        fbo: bool,
+        shared_pages: Option<zomboid_content::atlas::SharedDecodedPages>,
+    ) -> Result<Self, String> {
         let page_mode = layered && fbo;
         let marker_rgba = [255u8, 40, 40, 255, 40, 200, 60, 255];
-        let (width, height, layers, rgba) = if page_mode {
-            (2, 1, 1, marker_rgba.as_slice())
-        } else {
-            (a.width, a.height, a.layers, a.rgba.as_slice())
+        let (width, height, layers, rgba) = match atlas {
+            Some(a) if !page_mode => a,
+            _ => (2, 1, 1, marker_rgba.as_slice()),
         };
         let tex = device.create_texture_with_data(
             &queue,
@@ -807,7 +1315,7 @@ impl Gfx {
         let world_depth = if layered {
             let mut depth = world_depth::WorldDepth::new(&device, format, root)?;
             depth.set_fbo_cache_enabled(fbo);
-            depth.set_gpu_pages_enabled(root, page_mode, scene.shared_decoded_pages())?;
+            depth.set_gpu_pages_enabled(root, page_mode, shared_pages)?;
             // ZOMBOID_NO_CUTAWAY=1 keeps the walls whole (the before-shot of the wall cutaway)
             if std::env::var_os("ZOMBOID_NO_CUTAWAY").is_none() {
                 depth.load_cutaway_masks(&device, &queue, root);
@@ -816,7 +1324,7 @@ impl Gfx {
         } else {
             None
         };
-        let mut gfx = Self {
+        Ok(Self {
             gpu_profiler: None,
             format,
             device,
@@ -831,21 +1339,27 @@ impl Gfx {
             layered,
             world_depth,
             depth_error: None,
-            min_level: scene.min_level,
+            min_level: 0,
             atlas_tex: tex,
             player_buf,
-            clear: scene.clear.map(|c| c as f64),
+            clear: [0.0; 3],
             cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
             cutaway_clock: std::time::Instant::now(),
             day_light_strength: None,
             lit: !std::env::args().any(|a| a == "--no-light"),
             light: None,
-        };
-        gfx.set_instances(scene);
-        if let Some(e) = gfx.depth_error.take() {
-            return Err(e);
+        })
+    }
+
+    /// The scene part of `new`: its levels, clear colour and instances.
+    fn bind_scene(&mut self, scene: &Scene) -> Result<(), String> {
+        self.min_level = scene.min_level;
+        self.clear = scene.clear.map(|c| c as f64);
+        self.set_instances(scene);
+        match self.depth_error.take() {
+            Some(e) => Err(e),
+            None => Ok(()),
         }
-        Ok(gfx)
     }
 
     fn draw(&self, view: &wgpu::TextureView, size: (u32, u32), cam: Camera, markers: &[Instance]) {
@@ -988,15 +1502,16 @@ impl Gfx {
             // LightingJNI.updatePlayer reads the live character: stats, moodles, traits, the climate's day light, the look
             // angle (the model's heading stands in for getLookAngleRadians: PLACEHOLDER, no twist or head look)
             let c = &player.controller.player;
-            self.cutaway.set_vision(self.day_light_strength.map(|day_light_strength| {
-                zomboid_scene::cutaway_view::CutawayVision {
-                    stats: c.stats.clone(),
-                    moodles: c.moodles.clone(),
-                    traits: c.traits.clone(),
-                    day_light_strength,
-                    look_angle: a,
-                }
-            }));
+            self.cutaway
+                .set_vision(self.day_light_strength.map(|day_light_strength| {
+                    zomboid_scene::cutaway_view::CutawayVision {
+                        stats: c.stats.clone(),
+                        moodles: c.moodles.clone(),
+                        traits: c.traits.clone(),
+                        day_light_strength,
+                        look_angle: a,
+                    }
+                }));
             let changed = self.cutaway.update(
                 scene,
                 zomboid_scene::cutaway_view::CutawayPlayer {
@@ -1887,6 +2402,10 @@ struct App {
     capture: Option<(std::path::PathBuf, u64, u64)>,
     /// Frames presented so far
     presented: u64,
+    /// The GPU parts made before the click under the menu's loading screen (`prepare_world_step`)
+    prepared_gpu: Option<PreparedGpu>,
+    /// The native player still to make (`player_step`), before `real_player` is read
+    pending_player: Option<PendingPlayer>,
 }
 
 /// One presented surface texture into `out` as RGBA8 PNG (`bgra`: the surface's channel order). A diagnostic of
@@ -2007,6 +2526,244 @@ mod presentation_tests {
     }
 }
 
+/// The surface format `resumed` picks: non-sRGB, so atlas bytes pass through unchanged (matches the CPU reference).
+fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
+    caps.formats
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb())
+        .unwrap_or(caps.formats[0])
+}
+
+/// What `resumed` makes on the device before it needs the window's surface: the world renderer and the character,
+/// Lua UI and zombie renderers, the Lua inventory preloaded and the first frame's pipelines warmed. `resumed` makes it
+/// all at once; under the menu's loading screen `prepare_world_step` makes it one stage per frame, before the click.
+struct LiveParts {
+    format: wgpu::TextureFormat,
+    /// the window's size in pixels (the Lua UI's screen and the warmup target)
+    size: (u32, u32),
+    gfx: Gfx,
+    character_renderer: Option<CharacterRenderer>,
+    zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
+    inventory_panel: Option<inventory_panel::InventoryPanel>,
+    lua_inventory: Option<lua_inventory::LuaInventory>,
+    lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    /// the next `live_parts_step` stage
+    next: u8,
+}
+
+impl LiveParts {
+    fn done(&self) -> bool {
+        self.next >= 3
+    }
+}
+
+/// The menu's GPU (instance, adapter, device) and the LiveParts made on it before the click, for `resumed`.
+struct PreparedGpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    parts: LiveParts,
+}
+
+impl App {
+    /// The first part of `resumed` after the world renderer: its scene options and the character and UI renderers.
+    fn live_parts(
+        &mut self,
+        mut gfx: Gfx,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> Result<LiveParts, String> {
+        if self.async_stream.is_some() {
+            self.scene.enable_gpu_atlas_deltas();
+        }
+        if let Some(depth) = &mut gfx.world_depth {
+            depth.set_render_bundle_cache_enabled(self.depth_bundles);
+        }
+        let character_renderer = self
+            .real_player
+            .as_ref()
+            .map(|p| p.renderer(&gfx.device, &gfx.queue, format))
+            .transpose()
+            .map_err(|e| format!("Human renderer initialization: {e}"))?;
+        start_phase("resumed: character renderer");
+        let inventory_panel = if self.real_player.is_some() && self.diagnostic_inventory {
+            match inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, &self.root)
+            {
+                Ok(panel) => Some(panel),
+                Err(e) => {
+                    log::error!("inventory panel: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let lua_ui_renderer = if self.real_player.is_some() && !self.diagnostic_inventory {
+            match lua_ui_renderer::LuaUiRenderer::new(&gfx.device, &gfx.queue, format, &self.root) {
+                Ok(renderer) => Some(renderer),
+                Err(e) => {
+                    log::error!("original Lua UI renderer: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(LiveParts {
+            format,
+            size,
+            gfx,
+            character_renderer,
+            zombie_renderers: None,
+            inventory_panel,
+            lua_inventory: None,
+            lua_ui_renderer,
+            next: 0,
+        })
+    }
+
+    /// One more stage of `parts`: the Lua inventory preload, the zombie visuals, the render warmup.
+    fn live_parts_step(&mut self, parts: &mut LiveParts) -> Result<(), String> {
+        let stage = parts.next;
+        parts.next += 1;
+        let (width, height) = parts.size;
+        match stage {
+            0 => {
+                // The original UI VM and its first visible resources are initialized
+                // during startup, not in the keyboard callback for opening inventory.
+                let gfx = &parts.gfx;
+                if let (Some(p), Some(renderer)) =
+                    (&mut self.real_player, &mut parts.lua_ui_renderer)
+                {
+                    let start = std::time::Instant::now();
+                    let result = (|| -> Result<lua_inventory::LuaInventory, String> {
+                        p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
+                        let snapshot =
+                            p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
+                        let mut ui = lua_inventory::LuaInventory::new(
+                            &self.root,
+                            (width, height),
+                            snapshot,
+                        )?;
+                        let commands = ui.draw_commands((width, height))?;
+                        renderer.prewarm(&gfx.device, &gfx.queue, &commands)?;
+                        Ok(ui)
+                    })();
+                    match result {
+                        Ok(ui) => {
+                            parts.lua_inventory = Some(ui);
+                            println!(
+                                "inventory: original Lua UI preloaded in {:.2}s",
+                                start.elapsed().as_secs_f64()
+                            );
+                        }
+                        Err(e) => log::error!("inventory preload: {e}"),
+                    }
+                }
+                start_phase("resumed: lua inventory preload");
+            }
+            1 => {
+                let mut zombie_renderers = self
+                    .real_player
+                    .as_ref()
+                    .filter(|p| p.population_enabled() || p.live_zombie_actors().next().is_some())
+                    .map(|p| p.zombie_renderers(&self.root))
+                    .transpose()
+                    .map_err(|e| format!("native zombie renderer: {e}"))?;
+                if let (Some(z), Some(p), Some(renderer)) = (
+                    &mut zombie_renderers,
+                    &self.real_player,
+                    &parts.character_renderer,
+                ) {
+                    let started = std::time::Instant::now();
+                    z.prepare(
+                        &parts.gfx.device,
+                        &parts.gfx.queue,
+                        parts.format,
+                        p,
+                        renderer,
+                        true,
+                    )
+                    .map_err(|e| format!("native zombie visual preload: {e}"))?;
+                    println!(
+                        "zombie visuals: {} original outfits preloaded in {:.2}s",
+                        z.uploaded,
+                        started.elapsed().as_secs_f64()
+                    );
+                }
+                parts.zombie_renderers = zombie_renderers;
+                start_phase("resumed: zombie visuals preload");
+            }
+            _ => {
+                // Execute the real initial world/model render path before starting
+                // the simulation clock. Pipeline creation alone does not warm lazy
+                // driver compilation, render targets or FBO composition.
+                let warmup = std::time::Instant::now();
+                let gfx = &mut parts.gfx;
+                let target = gfx.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("startup render warmup"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: parts.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+                let view = target.create_view(&Default::default());
+                let mut markers: Vec<_> = self
+                    .world
+                    .zombies
+                    .iter()
+                    .filter(|z| !z.combat_dead && !z.native_owned)
+                    .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
+                    .collect();
+                if self.real_player.is_none() {
+                    markers.push(self.scene.marker(
+                        "__player",
+                        self.world.player.x,
+                        self.world.player.y,
+                        self.world.player.z,
+                    ));
+                }
+                for _ in 0..2 {
+                    if let (Some(p), Some(renderer)) =
+                        (&self.real_player, &mut parts.character_renderer)
+                    {
+                        gfx.draw_player_sample(
+                            &view,
+                            (width, height),
+                            self.cam,
+                            &self.scene,
+                            &markers,
+                            p,
+                            renderer,
+                            None,
+                            parts.zombie_renderers.as_mut(),
+                        )
+                        .map_err(|e| format!("startup render warmup: {e}"))?;
+                    } else {
+                        gfx.draw(&view, (width, height), self.cam, &markers);
+                    }
+                    gfx.device
+                        .poll(wgpu::PollType::wait_indefinitely())
+                        .map_err(|e| format!("startup GPU warmup: {e}"))?;
+                }
+                println!(
+                    "graphics: initial render pipelines and targets warmed in {:.2}s",
+                    warmup.elapsed().as_secs_f64()
+                );
+                start_phase("resumed: render warmup");
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
@@ -2023,18 +2780,34 @@ impl ApplicationHandler for App {
             None => Arc::new(el.create_window(attrs).unwrap()),
         };
         start_phase("App::resumed: entry");
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        while self.pending_player.is_some() {
+            if let Err(e) = self.player_step() {
+                log::error!("native player: {e}");
+                el.exit();
+                return;
+            }
+        }
+        let prepared = self.prepared_gpu.take();
+        let instance = match &prepared {
+            Some(p) => p.instance.clone(),
+            None => wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+        };
         let surface = instance.create_surface(window.clone()).unwrap();
-        let (adapter, device, queue) =
-            init_device(&instance, Some(&surface), self.gpu_profile_path.is_some()).expect("gpu");
+        let (adapter, device, queue) = match &prepared {
+            Some(p) => (
+                p.adapter.clone(),
+                p.parts.gfx.device.clone(),
+                p.parts.gfx.queue.clone(),
+            ),
+            None => init_device(&instance, Some(&surface), self.gpu_profile_path.is_some())
+                .expect("gpu"),
+        };
         let caps = surface.get_capabilities(&adapter);
         // non-sRGB so atlas bytes pass through unchanged (matches the CPU reference)
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let format = match &prepared {
+            Some(p) => p.parts.format,
+            None => surface_format(&caps),
+        };
         let sz = window.inner_size();
         let present_mode = match select_present_mode(&caps.present_modes, self.no_vsync) {
             Ok(mode) => mode,
@@ -2070,193 +2843,54 @@ impl ApplicationHandler for App {
         };
         surface.configure(&device, &config);
         start_phase("resumed: gpu device + surface");
-        let mut gfx = match Gfx::new(
-            device,
-            queue,
-            format,
-            &self.scene,
-            self.real_player.is_some(),
-            &self.root,
-            self.fbo,
-        ) {
-            Ok(g) => g,
-            Err(e) => {
-                log::error!("world renderer initialization: {e}");
-                el.exit();
-                return;
-            }
-        };
-        start_phase("resumed: Gfx::new");
-        if self.async_stream.is_some() {
-            self.scene.enable_gpu_atlas_deltas();
-        }
-        if let Some(depth) = &mut gfx.world_depth {
-            depth.set_render_bundle_cache_enabled(self.depth_bundles);
-        }
-        let mut character_renderer = match self
-            .real_player
-            .as_ref()
-            .map(|p| p.renderer(&gfx.device, &gfx.queue, format))
-            .transpose()
-        {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                log::error!("Human renderer initialization: {e}");
-                el.exit();
-                return;
-            }
-        };
-        start_phase("resumed: character renderer");
-        let inventory_panel = if self.real_player.is_some() && self.diagnostic_inventory {
-            match inventory_panel::InventoryPanel::new(&gfx.device, &gfx.queue, format, &self.root)
-            {
-                Ok(panel) => Some(panel),
-                Err(e) => {
-                    log::error!("inventory panel: {e}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let mut lua_ui_renderer = if self.real_player.is_some() && !self.diagnostic_inventory {
-            match lua_ui_renderer::LuaUiRenderer::new(&gfx.device, &gfx.queue, format, &self.root) {
-                Ok(renderer) => Some(renderer),
-                Err(e) => {
-                    log::error!("original Lua UI renderer: {e}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        // The original UI VM and its first visible resources are initialized
-        // during startup, not in the keyboard callback for opening inventory.
-        let mut lua_inventory = None;
-        if let (Some(p), Some(renderer)) = (&mut self.real_player, &mut lua_ui_renderer) {
-            let start = std::time::Instant::now();
-            let result = (|| -> Result<lua_inventory::LuaInventory, String> {
-                p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
-                let snapshot = p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
-                let mut ui = lua_inventory::LuaInventory::new(
-                    &self.root,
-                    (config.width, config.height),
-                    snapshot,
-                )?;
-                let commands = ui.draw_commands((config.width, config.height))?;
-                renderer.prewarm(&gfx.device, &gfx.queue, &commands)?;
-                Ok(ui)
-            })();
-            match result {
-                Ok(ui) => {
-                    lua_inventory = Some(ui);
-                    println!(
-                        "inventory: original Lua UI preloaded in {:.2}s",
-                        start.elapsed().as_secs_f64()
-                    );
-                }
-                Err(e) => log::error!("inventory preload: {e}"),
-            }
-        }
-        start_phase("resumed: lua inventory preload");
-        let mut zombie_renderers = match self
-            .real_player
-            .as_ref()
-            .filter(|p| p.population_enabled() || p.live_zombie_actors().next().is_some())
-            .map(|p| p.zombie_renderers(&self.root))
-            .transpose()
-        {
-            Ok(r) => r,
-            Err(e) => {
-                log::error!("native zombie renderer: {e}");
-                el.exit();
-                return;
-            }
-        };
-        if let (Some(z), Some(p), Some(renderer)) = (
-            &mut zombie_renderers,
-            &self.real_player,
-            &character_renderer,
-        ) {
-            let started = std::time::Instant::now();
-            if let Err(e) = z.prepare(&gfx.device, &gfx.queue, format, p, renderer, true) {
-                log::error!("native zombie visual preload: {e}");
-                el.exit();
-                return;
-            }
-            println!(
-                "zombie visuals: {} original outfits preloaded in {:.2}s",
-                z.uploaded,
-                started.elapsed().as_secs_f64()
-            );
-        }
-        start_phase("resumed: zombie visuals preload");
-        // Execute the real initial world/model render path before starting
-        // the simulation clock. Pipeline creation alone does not warm lazy
-        // driver compilation, render targets or FBO composition.
-        let warmup = std::time::Instant::now();
-        let target = gfx.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("startup render warmup"),
-            size: wgpu::Extent3d {
-                width: config.width,
-                height: config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = target.create_view(&Default::default());
-        let size = (config.width, config.height);
-        let mut markers: Vec<_> = self
-            .world
-            .zombies
-            .iter()
-            .filter(|z| !z.combat_dead && !z.native_owned)
-            .map(|z| self.scene.marker("__zombie", z.x, z.y, z.z))
-            .collect();
-        if self.real_player.is_none() {
-            markers.push(self.scene.marker(
-                "__player",
-                self.world.player.x,
-                self.world.player.y,
-                self.world.player.z,
-            ));
-        }
-        for _ in 0..2 {
-            if let (Some(p), Some(renderer)) = (&self.real_player, &mut character_renderer) {
-                if let Err(e) = gfx.draw_player_sample(
-                    &view,
-                    size,
-                    self.cam,
+        let mut parts = match prepared {
+            // made stage by stage under the loading screen (prepare_world_step)
+            Some(p) => p.parts,
+            None => {
+                let gfx = match Gfx::new(
+                    device,
+                    queue,
+                    format,
                     &self.scene,
-                    &markers,
-                    p,
-                    renderer,
-                    None,
-                    zombie_renderers.as_mut(),
+                    self.real_player.is_some(),
+                    &self.root,
+                    self.fbo,
                 ) {
-                    log::error!("startup render warmup: {e}");
-                    el.exit();
-                    return;
+                    Ok(g) => g,
+                    Err(e) => {
+                        log::error!("world renderer initialization: {e}");
+                        el.exit();
+                        return;
+                    }
+                };
+                start_phase("resumed: Gfx::new");
+                match self.live_parts(gfx, format, (config.width, config.height)) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        log::error!("{e}");
+                        el.exit();
+                        return;
+                    }
                 }
-            } else {
-                gfx.draw(&view, size, self.cam, &markers);
             }
-            if let Err(e) = gfx.device.poll(wgpu::PollType::wait_indefinitely()) {
-                log::error!("startup GPU warmup: {e}");
+        };
+        while !parts.done() {
+            if let Err(e) = self.live_parts_step(&mut parts) {
+                log::error!("{e}");
                 el.exit();
                 return;
             }
         }
-        println!(
-            "graphics: initial render pipelines and targets warmed in {:.2}s",
-            warmup.elapsed().as_secs_f64()
-        );
-        start_phase("resumed: render warmup");
+        let LiveParts {
+            gfx,
+            character_renderer,
+            zombie_renderers,
+            inventory_panel,
+            lua_inventory,
+            lua_ui_renderer,
+            ..
+        } = parts;
+        let mut gfx = gfx;
         if let Some(path) = &self.gpu_profile_path {
             match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
                 Ok(Some(p)) => {
@@ -4020,6 +4654,10 @@ impl ApplicationHandler for App {
                             }
                         }
                         self.presented += 1;
+                        if self.presented == 1 {
+                            start_phase("first world frame presented");
+                            menu::report_click_to_first_frame();
+                        }
                         let present_start = std::time::Instant::now();
                         l.gfx.queue.present(f);
                         profile.present = frame_profile::ms(present_start);
@@ -4173,6 +4811,7 @@ fn run_main_with_character(
         // read, in the menu's window
         let exe = a.first().cloned().unwrap_or_default();
         let world_root = root.clone();
+        let root_for_prepare = root.clone();
         // the scene's diagnostics given to `--menu` go on to the world scene
         let mut forward = Vec::new();
         for (flag, n) in [("--capture-frames", 3), ("--hold-keys", 1)] {
@@ -4180,16 +4819,14 @@ fn run_main_with_character(
                 forward.extend(a.iter().skip(i).take(n + 1).cloned());
             }
         }
-        let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
-                              window: std::sync::Arc<Window>,
-                              loaded: Option<menu::LoadedWorld>,
-                              ui: session_ui::SessionUiSlot|
-              -> anyhow::Result<Box<dyn ApplicationHandler>> {
+        let world_app = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+                              loaded: Option<menu::LoadedWorld>|
+              -> anyhow::Result<App> {
             let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld {
                 scripts: Some(scripts),
                 meta_grid,
             });
-            let args = vec![
+            let mut args = vec![
                 exe.clone(),
                 world_root.to_string_lossy().into_owned(),
                 "--save".into(),
@@ -4200,11 +4837,34 @@ fn run_main_with_character(
                 "--player-z".into(),
                 start.z.to_string(),
             ];
-            let mut args = args;
             args.extend(forward.iter().cloned());
             let mut slot = None;
             run_main_with_character(args, Some(&mut slot), menu_world, start.character.clone())?;
-            let mut app = slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))?;
+            slot.ok_or_else(|| anyhow::anyhow!("the world scene was not made"))
+        };
+        let world_app = std::rc::Rc::new(world_app);
+        let prepare_app = world_app.clone();
+        let mut prepare =
+            move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+                  session: &zomboid_engine::zombie::lua::client_boot::MenuSession,
+                  gpu: &menu::MenuGpu<'_>|
+                  -> anyhow::Result<bool> {
+                prepare_world_step(&root_for_prepare, start, gpu, || {
+                    prepare_app(start, session.world_for_scene())
+                })
+            };
+        let mut build = move |start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+                              window: std::sync::Arc<Window>,
+                              loaded: Option<menu::LoadedWorld>,
+                              ui: session_ui::SessionUiSlot|
+              -> anyhow::Result<Box<dyn ApplicationHandler>> {
+            let mut app = match take_prepared_world(start) {
+                Some(app) => {
+                    start_phase("world scene made before the click taken over");
+                    app
+                }
+                None => world_app(start, loaded)?,
+            };
             app.adopt_window = Some(window);
             app.session_ui = Some(ui);
             Ok(Box::new(app))
@@ -4220,6 +4880,7 @@ fn run_main_with_character(
             arg("--video-frame").and_then(|n| n.parse().ok()),
             a.iter().any(|s| s == "--logo"),
             a.iter().any(|s| s == "--loading"),
+            &mut prepare,
             &mut build,
         )?;
         return Ok(());
@@ -7317,137 +7978,27 @@ fn run_main_with_character(
         !inventory_demo || (save_dir.is_none() && !a.iter().any(|s| s == "--legacy-player")),
         "inventory demo requires a fresh world and real player"
     );
-    let real_player = if a.iter().any(|s| s == "--legacy-player") {
-        None
-    } else {
-        if saved.as_ref().is_some_and(|p| p.dead) {
-            anyhow::bail!("saved player is dead; full death/restoration is not ported (use --legacy-player to inspect the map)");
-        }
-        let mut player = DesktopPlayer::from_world(
-            &root,
-            &scene,
-            world.player,
-            world.clock.as_ref(),
-            selected_character.as_ref(),
-            saved_source,
-        )
-        .map_err(anyhow::Error::msg)?;
-        if let Some(row) = &saved {
-            println!(
-                "player: restored descriptor, human visual and worn outfit for {}",
-                row.name
-            );
-        } else if selected_character.is_some() {
-            println!("player: new-game character descriptor and installed outfit applied; experimental original Human locomotion");
-        }
-        start_phase("DesktopPlayer::from_world");
-        player
-            .configure_inventory(save_dir.as_deref(), inventory_demo)
-            .map_err(anyhow::Error::msg)?;
-        player
-            .inventory_ui
-            .set_readonly_fallback(native_export.is_none());
-        if let (Some(saved), Some(dir)) = (saved.as_ref(), save_dir.as_deref()) {
-            let db = a
-                .iter()
-                .position(|s| s == "--save")
-                .map(|j| std::path::PathBuf::from(&a[j + 1]))
-                .filter(|p| p.is_file())
-                .unwrap_or_else(|| dir.join("players.db"));
-            let restore_res = i32::try_from(saved.id)
-                .map_err(|e| e.to_string())
-                .and_then(|id| {
-                    if native_export.is_some() {
-                        player.restore_saved_keys(&scene, dir, &db, id, world.clock.as_ref())
-                    } else {
-                        player.restore_saved_full_inventory_readonly(
-                            &scene,
-                            dir,
-                            &db,
-                            id,
-                            world.clock.as_ref(),
-                        )
-                    }
-                });
-            match restore_res {
-                Ok(n) => {
-                    println!("player: restored {n} supported saved inventory items (session only)")
-                }
-                Err(e) => log::warn!("player saved inventory restoration rejected: {e}"),
-            }
-        }
-        start_phase("configure_inventory + restore saved inventory");
-        if water_demo {
-            player
-                .seed_water_demo(&scene, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
-        }
-        if a.iter().any(|s| s == "--no-auto-drink") {
-            player.set_auto_drink(false);
-        }
-        if a.iter().any(|s| s == "--window-demo") {
-            anyhow::ensure!(save_dir.is_none(), "window demo requires a fresh world");
-            player
-                .seed_window_demo(&scene, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
-        }
-        if let Some(name) = player
-            .configure_combat_demo(&scene, world.clock.as_ref(), equipment_demo, cutting_demo)
-            .map_err(anyhow::Error::msg)?
-        {
-            println!("combat demo: {name} equipped; hold RMB or Ctrl and click LMB. Shift+WASD runs when not aiming.");
-        }
-        if firearm_demo {
-            player
-                .seed_firearm_demo(&scene, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
-            println!("firearm demo: unloaded original Pistol, magazine and three loose rounds. R reload, X rack, RMB/Ctrl aim + LMB fire. Same-level direct body-collider hits; no full ballistic physics.");
-        }
-        // Loading the original zombie graph, translations and script facts
-        // on the first impact stalls the entire simulation/render thread.
-        start_phase("player built, before combat init");
-        let started = std::time::Instant::now();
-        player
-            .init_combat_world(&scene)
-            .map_err(anyhow::Error::msg)?;
-        if save_dir.is_none() && world.clock.is_none() {
-            world.clock = Some(player.fresh_world_clock().map_err(anyhow::Error::msg)?);
-        }
-        player
-            .init_live_zombies(
-                &scene,
-                &mut world.zombies,
-                world.clock.as_ref(),
-                save_dir.as_deref(),
-            )
-            .map_err(anyhow::Error::msg)?;
-        if diagnostic_zombies {
-            println!("zombies: {} native actors from SYNTHETIC diagnostic positions; not the original PZ distribution",world.zombies.iter().filter(|z|z.native_owned).count());
-        } else if !no_zombies && save_dir.is_none() {
-            player
-                .start_population(&mut scene, &mut world.zombies, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
-        } else if !no_zombies {
-            eprintln!("zombies: native population save loading is not integrated; no fresh population was substituted for the saved world.");
-        }
-
-        start_phase("combat init + live zombies + population");
-        println!(
-            "combat: native reaction assets preloaded in {:.2}s",
-            started.elapsed().as_secs_f64()
-        );
-        if food_demo {
-            player
-                .seed_food_demo(&scene, world.clock.as_ref())
-                .map_err(anyhow::Error::msg)?;
-        }
-        if a.iter().any(|s| s == "--diagnostic-inventory") {
-            println!("inventory: I opens diagnostic inventory; arrows select, Tab cycles storage, Enter transfers");
-        } else {
-            println!("inventory: I opens original Lua inventory (experimental); short right click adjacent door/window opens context menu");
-        }
-        Some(player)
-    };
+    let pending_player = (!a.iter().any(|s| s == "--legacy-player")).then(|| PendingPlayer {
+        a: a.clone(),
+        root: root.clone(),
+        saved: saved.clone(),
+        saved_path: a
+            .iter()
+            .position(|arg| arg == "--save")
+            .map(|j| std::path::PathBuf::from(&a[j + 1])),
+        selected_character: selected_character.clone(),
+        save_dir: save_dir.clone(),
+        native_export: native_export.clone(),
+        inventory_demo,
+        water_demo,
+        equipment_demo,
+        cutting_demo,
+        firearm_demo,
+        food_demo,
+        diagnostic_zombies,
+        no_zombies,
+        player: None,
+    });
     let profile_frames = a
         .iter()
         .position(|s| s == "--profile-frames")
@@ -7530,7 +8081,7 @@ fn run_main_with_character(
         })
         .transpose()?;
     anyhow::ensure!(
-        gpu_profile_path.is_none() || (profiler.is_some() && real_player.is_some()),
+        gpu_profile_path.is_none() || (profiler.is_some() && pending_player.is_some()),
         "--gpu-profile-output requires --profile and the native player"
     );
     let resource_profiler = a
@@ -7585,7 +8136,8 @@ fn run_main_with_character(
         live: None,
         cam,
         world,
-        real_player,
+        real_player: None,
+        pending_player,
         player_failed: false,
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
         lua,
@@ -7643,6 +8195,7 @@ fn run_main_with_character(
             })
             .transpose()?,
         presented: 0,
+        prepared_gpu: None,
     };
     start_phase("run_main_with_character: App built");
     if let Some(sink) = sink {

@@ -190,8 +190,9 @@ impl GameLoadingHost for MenuSession {
     fn do_loading_text(&mut self, text: &str) {
         eprintln!("{text}");
     }
+    /// GameWindow.fileSystem.hasWork: the window client's world assets still loading (`client_assets_loading`)
     fn file_system_has_work(&self) -> bool {
-        false
+        self.client_assets_loading
     }
     fn joypad_a_pressed(&self) -> bool {
         false
@@ -620,6 +621,10 @@ impl GameLoadingHost for MenuSession {
     // the loading thread, on the game's thread: its waits are one `update`
     fn wait_asset_lock(&mut self, state: &mut GameLoadingState, _lock: i32) {
         state.update(self);
+    }
+    /// The window client loads its assets between frames: the thread gives the frame back at assetLock2
+    fn loader_parks_at_asset_lock2(&self) -> bool {
+        self.client_assets_loading
     }
     fn game_mode_cache_dir(&self) -> String {
         let sep = std::path::MAIN_SEPARATOR;

@@ -757,8 +757,7 @@ impl WorldDepth {
         self.light = map;
         self.screen_desaturation = screen_desaturation;
         if was_lit != self.light.is_some() {
-            self.cut_dirty
-                .extend(self.chunk_usage.keys().copied());
+            self.cut_dirty.extend(self.chunk_usage.keys().copied());
         }
         self.cut_dirty.extend(changed.iter().copied());
     }
@@ -1435,6 +1434,31 @@ impl WorldDepth {
     }
     /// Align depth texels with the color atlas. Reuse existing rectangles and
     /// GPU bands across streaming changes; repacks re-upload relocated sprites.
+    /// The source-page requests `sync` waits for on this scene (None: the world is not drawn from pack pages).
+    pub fn scene_page_requests(&self, scene: &Scene) -> Result<Option<Vec<PageRequest>>, String> {
+        match self.gpu_pages.as_ref() {
+            Some(pages) => Ok(Some(Self::page_requests(
+                pages,
+                &Self::scene_sprite_depths(scene)?,
+            )?)),
+            None => Ok(None),
+        }
+    }
+
+    /// One poll of `sync`'s wait for `requests` (`scene_page_requests`): true once `sync` will not wait for them. For
+    /// a caller that keeps its window drawing while the pages decode (the menu's loading screen).
+    pub fn poll_page_requests(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        requests: &[PageRequest],
+    ) -> Result<bool, String> {
+        match self.gpu_pages.as_mut() {
+            Some(pages) => pages.prepare(device, queue, requests),
+            None => Ok(true),
+        }
+    }
+
     pub fn sync(
         &mut self,
         device: &wgpu::Device,
