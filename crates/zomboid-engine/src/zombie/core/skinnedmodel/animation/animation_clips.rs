@@ -458,7 +458,7 @@ impl AnimationClips {
             files.sort();
             // The files are read and parsed on worker threads (plain data out), then merged in path order, so which
             // file wins a duplicate name is the same as with the sequential loop.
-            let parsed = read_x_files_parallel(&files)?;
+            let parsed = read_x_files_preparsed(&files)?;
             for (f, animations) in files.into_iter().zip(parsed) {
                 for a in animations {
                     let clip = clip_of(&a);
@@ -472,6 +472,69 @@ impl AnimationClips {
         }
         Ok((clips, duplicates))
     }
+}
+
+/// Files `preparse_x_files` has read and parsed ahead of `load`, by path (each is taken out by the first load that
+/// reads it). Scheduling only: a parse here is the same `read_x_animations` of the same bytes.
+static PREPARSED: std::sync::Mutex<Option<HashMap<PathBuf, Vec<XAnimation>>>> =
+    std::sync::Mutex::new(None);
+
+/// Read and parse, on a thread of its own, the `.X` files `load(fs, mesh)` will read, so that load takes them parsed
+/// (a window client starts this while its loading screen is up). The returned handle ends when they are parsed.
+pub fn preparse_x_files(
+    fs: &ZomboidFileSystem,
+    mesh: &str,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    let script =
+        std::fs::read_to_string(fs.get_media_file("scripts/generated/animations_meshes.txt"))
+            .map_err(|e| format!("animations_meshes.txt: {e}"))?;
+    let mut files = Vec::new();
+    for dir in animation_directories(&script, mesh)? {
+        let root = fs.get_media_file(&format!("anims_X/{dir}"));
+        let mut more = Vec::new();
+        walk(&root, &mut more)?;
+        files.extend(more);
+    }
+    std::thread::Builder::new()
+        .name("x-preparse".into())
+        .spawn(move || {
+            // a file that fails is parsed again (and its error returned) by load
+            if let Ok(parsed) = read_x_files_parallel(&files) {
+                if let Ok(mut cache) = PREPARSED.lock() {
+                    cache
+                        .get_or_insert_with(HashMap::new)
+                        .extend(files.into_iter().zip(parsed));
+                }
+            }
+        })
+        .map_err(|e| format!("x-preparse thread: {e}"))
+}
+
+/// `read_x_files_parallel`, taking the files `preparse_x_files` already parsed.
+fn read_x_files_preparsed(files: &[PathBuf]) -> Result<Vec<Vec<XAnimation>>, String> {
+    let mut taken: Vec<Option<Vec<XAnimation>>> = match PREPARSED.lock() {
+        Ok(mut cache) => match cache.as_mut() {
+            Some(cache) => files.iter().map(|f| cache.remove(f)).collect(),
+            None => vec![None; files.len()],
+        },
+        Err(_) => vec![None; files.len()],
+    };
+    let missing: Vec<PathBuf> = files
+        .iter()
+        .zip(&taken)
+        .filter(|(_, t)| t.is_none())
+        .map(|(f, _)| f.clone())
+        .collect();
+    let mut parsed = read_x_files_parallel(&missing)?.into_iter();
+    taken
+        .iter_mut()
+        .map(|t| match t.take() {
+            Some(a) => Ok(a),
+            None => parsed
+                .next()
+                .ok_or_else(|| "animation file parse missing".to_string()),
+        })
+        .collect()
 }
 
 /// `read_x_animations` of every file, in the order of `files`; the files are read and parsed on up to

@@ -21,6 +21,7 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
+
 use zomboid_scene::ui_raster::{rasterize_layer, rasterize_with_overlays, ImageCache};
 
 use crate::menu_avatar::MenuAvatarSystem;
@@ -45,6 +46,8 @@ struct Live {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
@@ -305,6 +308,8 @@ impl ApplicationHandler for App {
             window,
             surface,
             config,
+            instance,
+            adapter,
             device,
             queue,
             pipeline,
@@ -424,6 +429,27 @@ impl ApplicationHandler for App {
     }
 }
 
+/// The menu window's GPU, which the world scene's renderer is made on before the click (the menu's surface format
+/// is the one the scene's surface takes: the same non-sRGB rule on the same adapter and window).
+pub struct MenuGpu<'a> {
+    pub instance: &'a wgpu::Instance,
+    pub adapter: &'a wgpu::Adapter,
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub format: wgpu::TextureFormat,
+    /// the window's size in pixels
+    pub size: (u32, u32),
+}
+
+/// One stage of making the world scene for the start under the loading screen, before "click to start"; true once
+/// it is made (main.rs prepare_world_step).
+pub type WorldPreparer<'a> = dyn FnMut(
+        &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+        &MenuSession,
+        &MenuGpu<'_>,
+    ) -> anyhow::Result<bool>
+    + 'a;
+
 /// What the menu session's load made of the world (`MenuSession::world_for_scene`): ScriptManager.instance and
 /// IsoWorld.metaGrid.
 pub type LoadedWorld = (
@@ -440,11 +466,29 @@ pub type WorldBuilder<'a> = dyn FnMut(
     ) -> anyhow::Result<Box<dyn ApplicationHandler>>
     + 'a;
 
+thread_local! {
+    /// When the loading screen's click made `world_start` (`--start-phases`)
+    static CLICK_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// `--start-phases`: the time from the click that ended the loading screen to the world scene's first presented frame.
+pub fn report_click_to_first_frame() {
+    if let Some(t) = CLICK_AT.with(std::cell::Cell::take) {
+        if std::env::args().any(|a| a == "--start-phases") {
+            eprintln!(
+                "[start-phase] click -> first world frame: {:.0} ms",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+}
+
 /// The window's two phases in one event loop: the menu until its loading screen is clicked through, then the world
 /// scene the builder makes, in the same window, with the menu session ticked under it.
 struct Flow<'a, 'b> {
     menu: App,
     world: Option<Box<dyn ApplicationHandler>>,
+    prepare: &'a mut WorldPreparer<'b>,
     build: &'a mut WorldBuilder<'b>,
     /// The session's IngameState errors already printed
     printed: usize,
@@ -457,6 +501,11 @@ struct Flow<'a, 'b> {
     root: std::path::PathBuf,
     /// `prefetch_world` ran for this load
     prefetched: bool,
+    /// `--start-phases`: the start of the last menu redraw and the longest time between two of them since the loading
+    /// screen began (what a player sees as a frozen loading screen)
+    last_redraw: Option<std::time::Instant>,
+    longest_frame: std::time::Duration,
+    loading_frames: u32,
 }
 
 impl ApplicationHandler for Flow<'_, '_> {
@@ -507,6 +556,15 @@ impl ApplicationHandler for Flow<'_, '_> {
             w.window_event(el, id, ev);
             return;
         }
+        let redraw = matches!(ev, WindowEvent::RedrawRequested);
+        if redraw && self.menu.session.loading_screen_up() {
+            let now = std::time::Instant::now();
+            if let Some(last) = self.last_redraw {
+                self.longest_frame = self.longest_frame.max(now - last);
+            }
+            self.last_redraw = Some(now);
+            self.loading_frames += 1;
+        }
         self.menu.window_event(el, id, ev);
         if !self.prefetched {
             if let Some(start) = self.menu.session.world_prefetch_start() {
@@ -518,6 +576,46 @@ impl ApplicationHandler for Flow<'_, '_> {
         if self.prefetched {
             self.menu.session.world_streamer_busy = crate::prefetch_busy();
         }
+        // GameLoadingState's loader thread waits at assetLock2 while the asset loading goes on: here that is the world
+        // scene, one stage per loading-screen frame, so "click to start" shows only once it is made
+        if redraw
+            && self.menu.session.client_assets_loading
+            && self.menu.session.loading.game.loader_parked
+        {
+            match (self.menu.session.world_prefetch_start(), &self.menu.live) {
+                (Some(start), Some(live)) => {
+                    let gpu = MenuGpu {
+                        instance: &live.instance,
+                        adapter: &live.adapter,
+                        device: &live.device,
+                        queue: &live.queue,
+                        format: live.config.format,
+                        size: (live.config.width, live.config.height),
+                    };
+                    let t = std::time::Instant::now();
+                    let step = (self.prepare)(&start, &self.menu.session, &gpu);
+                    if std::env::args().any(|a| a == "--start-phases")
+                        && t.elapsed().as_millis() > 50
+                    {
+                        eprintln!(
+                            "[start-phase] (a world stage took {:.0} ms of a loading-screen frame)",
+                            t.elapsed().as_secs_f64() * 1000.0
+                        );
+                    }
+                    match step {
+                        Ok(true) => self.menu.session.client_assets_loading = false,
+                        Ok(false) => {}
+                        Err(e) => {
+                            // the click makes it as before
+                            eprintln!("world scene before the click: {e}");
+                            self.menu.session.client_assets_loading = false;
+                        }
+                    }
+                }
+                // a new game: its character is only chosen, the scene is made after the click
+                _ => self.menu.session.client_assets_loading = false,
+            }
+        }
         let Some(start) = self.menu.session.world_start.clone() else {
             return;
         };
@@ -528,7 +626,15 @@ impl ApplicationHandler for Flow<'_, '_> {
         };
         let window = live.window.clone();
         drop(live);
+        CLICK_AT.with(|c| c.set(Some(std::time::Instant::now())));
         crate::start_phase("click handled by the menu session (world_start set)");
+        if std::env::args().any(|a| a == "--start-phases") {
+            eprintln!(
+                "[start-phase] loading screen: {} frames, longest {:.0} ms between two",
+                self.loading_frames,
+                self.longest_frame.as_secs_f64() * 1000.0
+            );
+        }
         println!(
             "world start: {} at {} {} {}",
             start.save_dir.display(),
@@ -536,8 +642,13 @@ impl ApplicationHandler for Flow<'_, '_> {
             start.y,
             start.z
         );
-        let loaded = self.menu.session.world_for_scene();
-        crate::start_phase("world_for_scene (clone of the menu's scripts and meta grid)");
+        let loaded = if crate::world_prepared() {
+            None
+        } else {
+            let loaded = self.menu.session.world_for_scene();
+            crate::start_phase("world_for_scene (clone of the menu's scripts and meta grid)");
+            loaded
+        };
         match (self.build)(&start, window.clone(), loaded, self.ui.clone()) {
             Ok(mut w) => {
                 w.resumed(el);
@@ -568,6 +679,7 @@ pub fn run(
     video_frame: Option<usize>,
     logo: bool,
     loading: bool,
+    prepare: &mut WorldPreparer<'_>,
     build: &mut WorldBuilder<'_>,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
@@ -658,11 +770,14 @@ pub fn run(
         enc.write_header()?.write_image_data(&rgba)?;
         return Ok(());
     }
+    // the window loads the world scene under the loading screen (`--no-preload`: after the click, as before)
+    app.session.client_assets_loading = !args.iter().any(|a| a == "--no-preload");
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     let mut flow = Flow {
         menu: app,
         world: None,
+        prepare,
         build,
         printed: 0,
         ticks: 0,
@@ -670,6 +785,9 @@ pub fn run(
         ui: Default::default(),
         root: root.to_path_buf(),
         prefetched: false,
+        last_redraw: None,
+        longest_frame: Default::default(),
+        loading_frames: 0,
     };
     el.run_app(&mut flow)?;
     Ok(())

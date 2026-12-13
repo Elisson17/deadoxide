@@ -450,3 +450,33 @@ UNKNOWN: numbers vary 20-30% with other builds running on the machine. Still ser
 `Send`): DesktopPlayer, combat init, Lua inventory, Gfx::new. The World Streamer worker now starts when the loading screen
 has its player (`MenuSession::world_prefetch_start`) and `world_streamer_busy` keeps the loading screen up after the
 click until its first snapshot is ready (WorldStreamer.isBusy).
+
+### The world loaded before "click to start" (2026-12-12, feat/load-before-click)
+
+In the original the GameLoadingThread waits at `assetLock2` until `update` sees `!ModelManager.isLoadingAnimations() &&
+!GameWindow.fileSystem.hasWork()`, and only then runs its tail to `SendDone`: "click to start" shows when the world is in.
+The port now does the same with the window client's world scene as the asset work: `MenuSession::client_assets_loading`
+is `GameWindow.fileSystem.hasWork`, the loader parks at `assetLock2` while it is set (`GameLoadingState::loader_parked`,
+`resume_loader` after `update` clears the flag), and `menu.rs`'s Flow makes the scene one stage per loading-screen frame
+(`prepare_world_step` in main.rs): the App (`run_main_with_character`), the native player in two stages
+(`App::player_step`), the world renderer's scene-free part on its own thread on the menu's device (`Gfx::new_unbound`),
+the scene's source pages polled (`WorldDepth::poll_page_requests`), then `LiveParts` (renderers, Lua inventory, zombie
+visuals, warmup). The player's `.X` animations are parsed ahead on a thread (`animation_clips::preparse_x_files`).
+After the click `resumed` only makes the surface. `--no-preload` keeps the old after-click path; a new game still makes
+its scene after the click (its character is chosen in the loading screen's Lua).
+
+Same command, same machine (3 runs each; a busy machine, so +-30%):
+
+| | before (ms) | after (ms) |
+|---|---|---|
+| click -> first world frame | 20800 | 100-160 |
+| longest loading-screen frame (time between two redraws, before the click) | 3500 (and the 20.8 s after the click) | 3600-4300 |
+| stage: scene (mirror + snapshot), one frame | (after the click) | 1600-2700 |
+| stage: DesktopPlayer (saved player, file system, clips), one frame | (after the click) | 3200-3800 |
+| stage: combat init + live zombies, one frame | (after the click) | 1000-1300 |
+| stage: Lua inventory preload, one frame | (after the click) | 3300-4100 |
+| world renderer (thread) / source pages (polled, no frame blocked) | 5000 on the main thread | 700 / 3600-4300 |
+
+Still blocking a frame (not `Send`, not split yet): the mirror scene load, the DesktopPlayer (load_saved_player +
+SelectedCharacter ~1000, ZomboidFileSystem::init ~400, PlayerLocomotionAssets ~1900 with the clips pre-parsed, LocalPlayer
+~300), combat init and the Lua inventory VM. The goal of no frame above ~100 ms is NOT met: those four stages are 1-4 s each.
