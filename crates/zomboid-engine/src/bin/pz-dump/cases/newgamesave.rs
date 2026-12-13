@@ -18,7 +18,9 @@ use zomboid_engine::zombie::characters::traits::character_traits::CharacterTrait
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
-use zomboid_engine::zombie::inventory::inventory_item::{ItemFactory, ItemTemplate};
+use zomboid_engine::zombie::inventory::inventory_item::{
+    InventoryItem, ItemFactory, ItemTemplate, ItemType,
+};
 use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
 use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
@@ -36,8 +38,13 @@ use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String, String> {
     struct NoItems;
     impl ItemFactory for NoItems {
-        fn create_item(&self, _: i16) -> Option<ItemTemplate> {
-            None
+        fn create_item(&self, registry_id: i16) -> Option<ItemTemplate> {
+            (registry_id == -1).then(|| ItemTemplate {
+                full_type: "Base.Plain".into(),
+                item_type: ItemType::Normal,
+                condition_max: 10,
+                base_hunger: 0.0,
+            })
         }
         fn is_obsolete(&self, _: &str) -> bool {
             false
@@ -438,6 +445,28 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
         let _ = write!(out, "{byte:02x}");
     }
     out.push('\n');
+    let mut plain = InventoryItem::new(
+        -1,
+        -1,
+        ItemTemplate {
+            full_type: "Base.Plain".into(),
+            item_type: ItemType::Normal,
+            condition_max: 10,
+            base_hunger: 0.0,
+        },
+    );
+    plain.id = 4242;
+    plain.uses = 3;
+    plain.condition = 7;
+    plain.favorite = true;
+    let mut buffer = ByteBufferWriter::new();
+    plain.save_plain_with_size(&mut buffer)?;
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player item-plain {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
     let source_player =
         std::fs::read(scratch.join("new-player.blob")).map_err(|e| e.to_string())?;
     let dictionary = DictionaryData::new_empty();
@@ -455,6 +484,26 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     )?;
     let bytes = player.save(&dictionary)?;
     let _ = write!(out, "player blob-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let source_player =
+        std::fs::read(scratch.join("new-player-plain.blob")).map_err(|e| e.to_string())?;
+    let mut read = ByteBuffer::wrap(&source_player);
+    let player = IsoPlayer::load(
+        &mut read,
+        249,
+        &NoItems,
+        &dictionary,
+        &BodySandbox {
+            transmission: 0,
+            mortality: 0,
+            injury_severity: 0,
+        },
+    )?;
+    let bytes = player.save(&dictionary)?;
+    let _ = write!(out, "player blob-plain {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

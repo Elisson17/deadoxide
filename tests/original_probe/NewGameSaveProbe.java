@@ -26,6 +26,7 @@ import zombie.characters.CharacterStat;
 import zombie.characters.traits.CharacterTraits;
 import zombie.scripting.objects.CharacterTrait;
 import zombie.characters.IsoPlayer;
+import zombie.inventory.types.ComboItem;
 import zombie.iso.IsoCell;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
@@ -379,6 +380,16 @@ public class NewGameSaveProbe extends SaveProbeBase {
         bodyPlayer.getCheats().save(buffer, false);
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         out.println("player cheats-two " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+
+        ComboItem plain = new ComboItem("Base", "Plain", "Plain", "");
+        plain.id = 4242;
+        plain.setUses(3);
+        plain.setCondition(7, false);
+        plain.setFavorite(true);
+        buffer = ByteBuffer.allocate(65536);
+        plain.saveWithSize(buffer, false);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player item-plain " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
         IsoPlayer newPlayer = new IsoPlayer(new IsoCell(1, 1));
         newPlayer.setDescriptor(desc);
         ByteBuffer playerBuffer = ByteBuffer.allocate(65536);
@@ -386,6 +397,18 @@ public class NewGameSaveProbe extends SaveProbeBase {
         bytes = java.util.Arrays.copyOf(playerBuffer.array(), playerBuffer.position());
         Files.write(new File(dir, "new-player.blob").toPath(), bytes);
         out.println("player blob-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        newPlayer.getInventory().AddItem(plain);
+        ComboItem same = new ComboItem("Base", "Plain", "Plain", "");
+        same.id = 4243;
+        same.setUses(3);
+        same.setCondition(7, false);
+        same.setFavorite(true);
+        newPlayer.getInventory().AddItem(same);
+        playerBuffer.clear();
+        newPlayer.save(playerBuffer, false);
+        bytes = java.util.Arrays.copyOf(playerBuffer.array(), playerBuffer.position());
+        Files.write(new File(dir, "new-player-plain.blob").toPath(), bytes);
+        out.println("player blob-plain " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
     public static void main(String[] args) throws Exception {

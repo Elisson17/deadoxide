@@ -9,7 +9,8 @@ use super::types::literature::LiteratureSave;
 use super::types::moveable::MoveableSave;
 use super::types::{InventoryContainerSave, KeySave, MapItemSave, RadioSave};
 use crate::java_nio::{
-    read_string, unpack_byte_to_float_unit, BitHeaderRead, ByteBuffer, HeaderSize,
+    pack_float_unit_to_byte, read_string, unpack_byte_to_float_unit, write_string, BitHeaderRead,
+    BitHeaderWrite, ByteBuffer, ByteBufferWriter, HeaderSize,
 };
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::{KahluaTable, LuaValue};
 use crate::zombie::core::math::pz_math;
@@ -256,6 +257,176 @@ pub struct InventoryItem {
 }
 
 impl InventoryItem {
+    /// zombie.inventory.InventoryItem.save(ByteBuffer, boolean): write the base fields of a plain item in Java flag
+    /// order. Subclass bodies and entity components require their separate original writers.
+    pub fn save_plain(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
+        if self.item_type != ItemType::Normal || self.kind != ItemKind::Plain {
+            return Err(not_ported("InventoryItem.save subclass"));
+        }
+        if self.components.is_some() || self.texture.is_some() {
+            return Err(not_ported(
+                "InventoryItem.save entity components or texture",
+            ));
+        }
+        output.put_short(self.registry_id);
+        output.put(-1);
+        output.put_int(id_value);
+        let mut header = BitHeaderWrite::alloc_write(HeaderSize::Byte, output);
+        if self.uses != 1 {
+            header.add_flags(1);
+            output.put_int(self.uses);
+        }
+        if self.condition != self.condition_max {
+            header.add_flags(4);
+            output.put(self.condition as i8);
+        }
+        if let Some(visual) = &self.visual {
+            header.add_flags(8);
+            visual.save(output)?;
+        }
+        if self.custom_color && self.col != [1.0; 4] {
+            header.add_flags(16);
+            for color in self.col {
+                output.put(pack_float_unit_to_byte(color));
+            }
+        }
+        if self.item_capacity != -1.0 {
+            header.add_flags(32);
+            output.put_float(self.item_capacity);
+        }
+        let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Integer, output);
+        if let Some(table) = self.table.as_ref().filter(|t| !t.entries.is_empty()) {
+            bits.add_flags(1);
+            table.save(output);
+        }
+        if self.activated {
+            bits.add_flags(2);
+        }
+        if self.have_been_repaired != 0 {
+            bits.add_flags(4);
+            output.put_short(self.have_been_repaired as i16);
+        }
+        if let Some(name) = &self.name {
+            bits.add_flags(8);
+            write_string(output, Some(name));
+        }
+        if let Some(data) = &self.byte_data {
+            bits.add_flags(16);
+            output.put_int(data.len() as i32);
+            output.put_bytes(data);
+        }
+        if !self.extra_items.is_empty() {
+            bits.add_flags(32);
+            output.put_int(self.extra_items.len() as i32);
+            for id in &self.extra_items {
+                output.put_short(*id);
+            }
+        }
+        if self.custom_name {
+            bits.add_flags(64);
+        }
+        if let Some(weight) = self.custom_weight {
+            bits.add_flags(128);
+            output.put_float(weight);
+        }
+        if self.key_id != -1 {
+            bits.add_flags(256);
+            output.put_int(self.key_id);
+        }
+        if self.remote_control_id != -1 || self.remote_range != 0 {
+            bits.add_flags(1024);
+            output.put_int(self.remote_control_id);
+            output.put_int(self.remote_range);
+        }
+        if [self.color_red, self.color_green, self.color_blue] != [1.0; 3] {
+            bits.add_flags(2048);
+            for color in [self.color_red, self.color_green, self.color_blue] {
+                output.put(pack_float_unit_to_byte(color));
+            }
+        }
+        if let Some(worker) = &self.worker {
+            bits.add_flags(4096);
+            write_string(output, Some(worker));
+        }
+        if self.wet_cooldown != -1.0 {
+            bits.add_flags(8192);
+            output.put_float(self.wet_cooldown);
+        }
+        if self.favorite {
+            bits.add_flags(16384);
+        }
+        if let Some(stash_map) = &self.stash_map {
+            bits.add_flags(32768);
+            write_string(output, Some(stash_map));
+        }
+        if self.zombie_infected {
+            bits.add_flags(65536);
+        }
+        if self.current_ammo_count != 0 {
+            bits.add_flags(131072);
+            output.put_int(self.current_ammo_count);
+        }
+        if self.attached_slot != -1 {
+            bits.add_flags(262144);
+            output.put_int(self.attached_slot);
+        }
+        if let Some(attached) = &self.attached_slot_type {
+            bits.add_flags(524288);
+            write_string(output, Some(attached));
+        }
+        if let Some(model) = &self.attached_to_model {
+            bits.add_flags(1048576);
+            write_string(output, Some(model));
+        }
+        if self.max_capacity != -1 {
+            bits.add_flags(2097152);
+            output.put_int(self.max_capacity);
+        }
+        if self.recorded_media_index >= 0 {
+            bits.add_flags(4194304);
+            output.put_short(self.recorded_media_index);
+        }
+        if self.world_scale != 1.0 {
+            bits.add_flags(16777216);
+            output.put_float(self.world_scale);
+        }
+        if self.is_initialised {
+            bits.add_flags(33554432);
+        }
+        if self.model_index > -1 {
+            bits.add_flags(536870912);
+            output.put_int(self.model_index);
+        }
+        if self.world_x_rotation != 0.0
+            || self.world_y_rotation != 0.0
+            || self.world_z_rotation != -1.0
+        {
+            bits.add_flags(1073741824);
+            output.put_float(self.world_x_rotation);
+            output.put_float(self.world_y_rotation);
+            output.put_float(self.world_z_rotation);
+        }
+        if !bits.equals(0) {
+            header.add_flags(64);
+            bits.write(output)?;
+        } else {
+            output.set_position(bits.start_position())?;
+        }
+        header.write(output)
+    }
+
+    /// zombie.inventory.InventoryItem.saveWithSize(ByteBuffer, boolean): prefix the item with its saved byte length.
+    pub fn save_plain_with_size(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        let length_at = output.position();
+        output.put_int(0);
+        let body_at = output.position();
+        self.save_plain(output, self.id)?;
+        let end = output.position();
+        output.set_position(length_at)?;
+        output.put_int((end - body_at) as i32);
+        output.set_position(end)
+    }
+
     /// The item `InventoryItemFactory.CreateItem(short)` returns, as far as `load` depends on it: the field
     /// initialisers of InventoryItem (`worldXRotation`/`worldYRotation` 0, `modelIndex` -1).
     pub fn new(registry_id: i16, save_type: i8, t: ItemTemplate) -> Self {

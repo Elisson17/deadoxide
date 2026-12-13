@@ -386,7 +386,7 @@ impl IsoGameCharacterBase {
 
 impl IsoGameCharacter {
     /// zombie.characters.IsoGameCharacter.save: write the non-zombie player body in Java field order. The loaded
-    /// inventory view currently supports an empty starting container only; other items need the live arena writer.
+    /// inventory view supports plain starting items; subclass item writers remain unported.
     pub fn save_player(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
         if self.cheat_flags.len() != 13 {
             return Err("IsoGameCharacter.save requires 13 current-version cheat flags".into());
@@ -399,7 +399,7 @@ impl IsoGameCharacter {
             output.put(0);
         }
         self.visual.save(output)?;
-        self.inventory.save_empty(output)?;
+        self.inventory.save_plain_items(output)?;
         output.put(i8::from(self.asleep));
         output.put_float(self.force_wake_up_time);
         self.stats.save(output);
