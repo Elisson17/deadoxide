@@ -214,7 +214,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("map_t new " + bytes.size() + " " + java.util.HexFormat.of().formatHex(bytes.toByteArray()));
     }
 
-    static void playerFields(java.io.PrintStream out) throws Exception {
+    static void playerFields(File dir, java.io.PrintStream out) throws Exception {
         Stats stats = new Stats();
         stats.set(CharacterStat.HUNGER, 0.375f);
         stats.set(CharacterStat.PANIC, 43.25f);
@@ -344,6 +344,48 @@ public class NewGameSaveProbe extends SaveProbeBase {
         human.save(buffer);
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         out.println("player humanvisual " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        zombie.inventory.ItemContainer empty = new zombie.inventory.ItemContainer();
+        buffer.clear();
+        empty.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player inventory-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        empty.type = "inventory";
+        empty.explored = true;
+        empty.setHasBeenLooted(true);
+        empty.setCapacity(17);
+        buffer.clear();
+        empty.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player inventory-flags " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        buffer.clear();
+        bodyPlayer.getPlayerCraftHistory().save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player craft-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        bodyPlayer.getPlayerCraftHistory().addCraftHistoryCraftedEvent("R\u00e9cipe \ud83c\udf72");
+        buffer.clear();
+        bodyPlayer.getPlayerCraftHistory().save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player craft-one " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        buffer.clear();
+        bodyPlayer.getCheats().save(buffer, false);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player cheats-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        @SuppressWarnings("unchecked")
+        java.util.EnumSet<zombie.characters.CheatType> cheatSet =
+            (java.util.EnumSet<zombie.characters.CheatType>)get(bodyPlayer.getCheats(), "zombie.characters.PlayerCheats", "cheats");
+        cheatSet.add(zombie.characters.CheatType.BRUSH_TOOL);
+        cheatSet.add(zombie.characters.CheatType.UNLIMITED_CARRY);
+        buffer.clear();
+        bodyPlayer.getCheats().save(buffer, false);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player cheats-two " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        IsoPlayer newPlayer = new IsoPlayer(new IsoCell(1, 1));
+        newPlayer.setDescriptor(desc);
+        ByteBuffer playerBuffer = ByteBuffer.allocate(65536);
+        newPlayer.save(playerBuffer, false);
+        bytes = java.util.Arrays.copyOf(playerBuffer.array(), playerBuffer.position());
+        Files.write(new File(dir, "new-player.blob").toPath(), bytes);
+        out.println("player blob-empty " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
     public static void main(String[] args) throws Exception {
@@ -362,6 +404,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         idManager(out);
         mapMeta(dir, out);
         mapTime(dir, out);
-        playerFields(out);
+        playerFields(dir, out);
     }
 }

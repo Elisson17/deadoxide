@@ -2,17 +2,24 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
-use zomboid_engine::java_nio::ByteBufferWriter;
+use zomboid_engine::java_nio::{ByteBuffer, ByteBufferWriter};
 use zomboid_engine::zombie::characters::body_damage::body_damage::BodyDamage;
+use zomboid_engine::zombie::characters::body_damage::body_part::BodySandbox;
 use zomboid_engine::zombie::characters::body_damage::{fitness::Fitness, nutrition::Nutrition};
 use zomboid_engine::zombie::characters::iso_game_character::{Xp, XpMultiplier};
-use zomboid_engine::zombie::characters::iso_player::player_db;
+use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer};
+use zomboid_engine::zombie::characters::player_cheats::PlayerCheats;
+use zomboid_engine::zombie::characters::player_craft_history::{
+    CraftHistoryEntry, PlayerCraftHistory,
+};
 use zomboid_engine::zombie::characters::stats::{CharacterStat, Stats};
 use zomboid_engine::zombie::characters::survivor_desc::SurvivorDesc;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
+use zomboid_engine::zombie::inventory::inventory_item::{ItemFactory, ItemTemplate};
+use zomboid_engine::zombie::inventory::item_container::ItemContainer;
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
 use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
 use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
@@ -27,6 +34,18 @@ use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 
 /// zombie.GameWindow.save(boolean): write and print each `map_ver.bin` fixture in the scratch save.
 fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String, String> {
+    struct NoItems;
+    impl ItemFactory for NoItems {
+        fn create_item(&self, _: i16) -> Option<ItemTemplate> {
+            None
+        }
+        fn is_obsolete(&self, _: &str) -> bool {
+            false
+        }
+        fn media_data_from_index(&self, _: i16) -> Option<String> {
+            None
+        }
+    }
     let cases = [
         ("rosewood", Some("Muldraugh, KY")),
         (
@@ -347,6 +366,95 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     human.save(&mut buffer)?;
     let bytes = buffer.bytes();
     let _ = write!(out, "player humanvisual {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut inventory = ItemContainer {
+        r#type: "none".into(),
+        capacity: 50,
+        ..ItemContainer::default()
+    };
+    let mut buffer = ByteBufferWriter::new();
+    inventory.save_empty(&mut buffer)?;
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player inventory-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    inventory.r#type = "inventory".into();
+    inventory.explored = true;
+    inventory.has_been_looted = true;
+    inventory.capacity = 17;
+    let mut buffer = ByteBufferWriter::new();
+    inventory.save_empty(&mut buffer)?;
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player inventory-flags {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut history = PlayerCraftHistory::default();
+    let mut buffer = ByteBufferWriter::new();
+    history.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player craft-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    history.craft_history.insert(
+        "R\u{e9}cipe \u{1f372}".into(),
+        CraftHistoryEntry {
+            craft_count: 1,
+            last_craft_time: 0.0,
+        },
+    );
+    let mut buffer = ByteBufferWriter::new();
+    history.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player craft-one {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut cheats = PlayerCheats::default();
+    let mut buffer = ByteBufferWriter::new();
+    cheats.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player cheats-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    cheats.cheats.insert(14);
+    cheats.cheats.insert(5);
+    let mut buffer = ByteBufferWriter::new();
+    cheats.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player cheats-two {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let source_player =
+        std::fs::read(scratch.join("new-player.blob")).map_err(|e| e.to_string())?;
+    let dictionary = DictionaryData::new_empty();
+    let mut read = ByteBuffer::wrap(&source_player);
+    let player = IsoPlayer::load(
+        &mut read,
+        249,
+        &NoItems,
+        &dictionary,
+        &BodySandbox {
+            transmission: 0,
+            mortality: 0,
+            injury_severity: 0,
+        },
+    )?;
+    let bytes = player.save(&dictionary)?;
+    let _ = write!(out, "player blob-empty {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
