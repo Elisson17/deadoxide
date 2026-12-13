@@ -22,6 +22,60 @@ pub struct ItemContainer {
 }
 
 impl ItemContainer {
+    /// zombie.inventory.ItemContainer.save(ByteBuffer, IsoGameCharacter): write the container and the
+    /// CompressIdenticalItems.save groups for plain inventory items in first-seen type order.
+    pub fn save_plain_items(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        write_string(output, Some(&self.r#type));
+        output.put(i8::from(self.explored));
+        let count_at = output.position();
+        output.put_short(0);
+        let mut types: Vec<&str> = Vec::new();
+        for item in &self.items {
+            if !types.contains(&item.full_type.as_str()) {
+                types.push(&item.full_type);
+            }
+        }
+        let mut count = 0_i16;
+        for item_type in types {
+            let same_type: Vec<_> = self
+                .items
+                .iter()
+                .filter(|item| item.full_type == item_type)
+                .collect();
+            let mut index = 0;
+            while index < same_type.len() {
+                let first = same_type[index];
+                let mut compare = ByteBufferWriter::new();
+                first.save_plain(&mut compare, 0)?;
+                let mut identical = 1;
+                while index + identical < same_type.len() {
+                    let mut next = ByteBufferWriter::new();
+                    same_type[index + identical].save_plain(&mut next, 0)?;
+                    if compare.bytes() != next.bytes()
+                        || first.byte_data != same_type[index + identical].byte_data
+                    {
+                        break;
+                    }
+                    identical += 1;
+                }
+                output.put_int(identical as i32);
+                first.save_plain_with_size(output)?;
+                for item in &same_type[index + 1..index + identical] {
+                    output.put_int(item.id);
+                }
+                index += identical;
+                count = count.checked_add(1).ok_or("too many item groups")?;
+            }
+        }
+        let end = output.position();
+        output.set_position(count_at)?;
+        output.put_short(count);
+        output.set_position(end)?;
+        output.put(i8::from(self.has_been_looted));
+        output.put_int(self.capacity);
+        Ok(())
+    }
+
     /// zombie.inventory.ItemContainer.save: write a container before starting items exist. The nonempty path uses
     /// CompressIdenticalItems.save and requires the live inventory arena, which is not represented by this loaded view.
     pub fn save_empty(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
