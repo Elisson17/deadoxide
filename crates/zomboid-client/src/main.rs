@@ -980,6 +980,9 @@ impl Gfx {
             // GameTime.getSkyLightLevel for the colour half of the lighting library; none turns it off
             self.cutaway
                 .set_sky_light(self.light.filter(|_| self.lit).map(|l| l.sky));
+            // the power inputs of LightingJNI.checkLights: room lights and lamps reach the colour half
+            self.cutaway
+                .set_light_power(self.light.filter(|_| self.lit).map(|l| l.power));
             let a = sample.map_or_else(|| player.angle(), |s| s.angle);
             let time_ms = 1_000_000 + self.cutaway_clock.elapsed().as_millis() as i64;
             // LightingJNI.updatePlayer reads the live character: stats, moodles, traits, the climate's day light, the look
@@ -1222,16 +1225,14 @@ fn screenshot(
     )
     .map_err(anyhow::Error::msg)?;
     if let Some(c) = climate {
-        // SandboxOptions.nightDarkness of the save (the default 3 without one)
-        let night_darkness = save_dir
-            .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
-            .and_then(|bytes| {
-                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-                sb.load(&bytes).ok()?;
-                sb.get_int("NightDarkness")
-            })
-            .unwrap_or(3);
-        gfx.light = Some(lighting::climate_light(c, night_darkness));
+        // the save's sandbox: NightDarkness (default 3), TimeSinceApo and ElecShutModifier for the power grid
+        let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+        if let Some(bytes) = save_dir.and_then(|d| std::fs::read(d.join("map_sand.bin")).ok()) {
+            let _ = sb.load(&bytes);
+        }
+        let night_darkness = sb.get_int("NightDarkness").unwrap_or(3);
+        let grid = clock.is_none_or(|c| lighting::power_grid_exists(c, &sb));
+        gfx.light = Some(lighting::climate_light(c, night_darkness, grid));
     }
     let extent = wgpu::Extent3d {
         width: size.0,
@@ -1495,6 +1496,8 @@ struct Live {
     session_ui_layer: Option<session_ui::SessionUiLayer>,
     live_hud: Option<hud_bridge::LiveHud>,
     live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    /// `IsoWorld.isHydroPowerOn()` of the loaded world
+    power_grid: bool,
     climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
         zomboid_engine::java::Random,
     >,
@@ -2284,6 +2287,14 @@ impl ApplicationHandler for App {
             zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
                 zomboid_engine::java::Random::new(12345),
             );
+        // IsoWorld.isHydroPowerOn: decided once, when the world loads
+        let power_grid = {
+            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+            if let Some(bytes) = self.save_dir.as_deref().and_then(|d| std::fs::read(d.join("map_sand.bin")).ok()) {
+                let _ = sb.load(&bytes);
+            }
+            self.world.clock.as_ref().is_none_or(|c| lighting::power_grid_exists(c, &sb))
+        };
         let live_climate =
             if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
                 let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
@@ -2324,6 +2335,7 @@ impl ApplicationHandler for App {
             session_ui_layer,
             live_hud,
             live_climate,
+            power_grid,
             climate_rng,
             cursor: [0.0; 2],
             world_aim_button: false,
@@ -3882,7 +3894,7 @@ impl ApplicationHandler for App {
                                 desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
                             l.gfx.day_light_strength = Some(cl.sight().daylight);
                             // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
-                            l.gfx.light = Some(lighting::climate_light(cl, 3));
+                            l.gfx.light = Some(lighting::climate_light(cl, 3, l.power_grid));
                             // the ported light replaces the global colour proxy below
                             if l.gfx.lit {
                                 self.cam.light_rgb = [1.0; 3];

@@ -21,7 +21,10 @@
 use zomboid_engine::zombie::core::opengl::render_settings::{
     sky_light_level, update_render_settings, RenderSettingsInput,
 };
+use zomboid_engine::zombie::iso::lighting_lights::LightPower;
 use zomboid_engine::zombie::iso::weather::climate_live::LiveClimate;
+use zomboid_engine::zombie::sandbox_options::SandboxOptions;
+use zomboid_scene::sim::GameClock;
 use zomboid_engine::zombie::iso::weather::climate_manager::{
     COLOR_GLOBAL_LIGHT, FLOAT_AMBIENT, FLOAT_DAYLIGHT_STRENGTH, FLOAT_DESATURATION, FLOAT_FOG_INTENSITY,
     FLOAT_NIGHT_STRENGTH, FLOAT_VIEW_DISTANCE,
@@ -36,12 +39,30 @@ pub struct ClimateLight {
     pub sky: i32,
     /// `DesaturationVal` of `screen.frag`
     pub desaturation: f32,
+    /// what `LightingJNI.checkLights` reads to switch room lights and lamps on
+    pub power: LightPower,
+}
+
+/// `IsoWorld.isHydroPowerOn()` (`SandboxOptions.doesPowerGridExist()` at the load of the world): the world age in days since
+/// the beginning (`GameTime.getWorldAgeDaysSinceBegin`: the hours since the start plus 30 days per month of TimeSinceApo
+/// above 1) is not past ElecShutModifier. A sandbox without those options counts as the defaults (TimeSinceApo 1, 14 days).
+pub fn power_grid_exists(clock: &GameClock, sandbox: &SandboxOptions) -> bool {
+    let mut hours = clock.nights_survived as f32 * 24.0;
+    if clock.time >= 7.0 {
+        hours += clock.time - 7.0;
+    } else {
+        hours += clock.time + 17.0;
+    }
+    let since_apo = sandbox.get_int("TimeSinceApo").unwrap_or(1);
+    let elec_shut = sandbox.get_int("ElecShutModifier").unwrap_or(14);
+    let days = f64::from(hours) / 24.0 + f64::from((since_apo - 1) * 30);
+    days <= f64::from(elec_shut)
 }
 
 /// `RenderSettings.update` for player 0 over the live climate, then `GameTime.getSkyLightLevel`. `night_darkness` is
 /// `SandboxOptions.nightDarkness` (default 3). PLACEHOLDER: the night-vision trait and goggles, last stand, lightning and
 /// flares are not read.
-pub fn climate_light(climate: &LiveClimate, night_darkness: i32) -> ClimateLight {
+pub fn climate_light(climate: &LiveClimate, night_darkness: i32, power_grid: bool) -> ClimateLight {
     let m = &climate.manager;
     let f = |id| m.get_climate_float(id).get_final_value();
     let settings = update_render_settings(&RenderSettingsInput {
@@ -61,6 +82,8 @@ pub fn climate_light(climate: &LiveClimate, night_darkness: i32) -> ClimateLight
     ClimateLight {
         sky: sky_light_level(&settings),
         desaturation: settings.desaturation,
+        // GameTime.getNight() is ClimateManager.getNightStrength()
+        power: LightPower { hydro: power_grid, night: f(FLOAT_NIGHT_STRENGTH) },
     }
 }
 
