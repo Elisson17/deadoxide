@@ -1,7 +1,7 @@
 //! zombie.characters.PlayerCraftHistory: how often and when a player crafted each recipe, as a save stores it.
 use std::collections::BTreeMap;
 
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 
 /// zombie.characters.PlayerCraftHistory.CraftHistoryEntry
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +17,20 @@ pub struct PlayerCraftHistory {
 }
 
 impl PlayerCraftHistory {
+    /// zombie.characters.PlayerCraftHistory.save: count, Java UTF-16 key, craft count and last time for each entry.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_int(self.craft_history.len() as i32);
+        for (key, entry) in &self.craft_history {
+            let units: Vec<u16> = key.encode_utf16().collect();
+            output.put_int(units.len() as i32);
+            for unit in units {
+                output.put_short(unit as i16);
+            }
+            output.put_int(entry.craft_count);
+            output.put_double(entry.last_craft_time);
+        }
+    }
+
     /// zombie.characters.PlayerCraftHistory.load: each key as a char count and Java chars (UTF-16 units).
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         let mut h = PlayerCraftHistory::default();

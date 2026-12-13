@@ -385,6 +385,74 @@ impl IsoGameCharacterBase {
 }
 
 impl IsoGameCharacter {
+    /// zombie.characters.IsoGameCharacter.save: write the non-zombie player body in Java field order. The loaded
+    /// inventory view currently supports an empty starting container only; other items need the live arena writer.
+    pub fn save_player(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        if self.cheat_flags.len() != 13 {
+            return Err("IsoGameCharacter.save requires 13 current-version cheat flags".into());
+        }
+        self.moving.save_player(output);
+        if let Some(desc) = &self.descriptor {
+            output.put(1);
+            desc.save(output);
+        } else {
+            output.put(0);
+        }
+        self.visual.save(output)?;
+        self.inventory.save_empty(output)?;
+        output.put(i8::from(self.asleep));
+        output.put_float(self.force_wake_up_time);
+        self.stats.save(output);
+        self.body_damage.save(output);
+        self.xp.save(&self.traits, output);
+        output.put_int(self.left_hand.map_or(-1, |i| i as i32));
+        output.put_int(self.right_hand.map_or(-1, |i| i as i32));
+        output.put(0);
+        for value in [
+            self.depress_effect,
+            self.depress_first_take_time,
+            self.beta_effect,
+            self.beta_delta,
+            self.pain_effect,
+            self.pain_delta,
+            self.sleeping_tablet_effect,
+            self.sleeping_tablet_delta,
+        ] {
+            output.put_float(value);
+        }
+        output.put_int(self.read_books.len() as i32);
+        for (full_type, pages) in &self.read_books {
+            write_string(output, Some(full_type));
+            output.put_int(*pages);
+        }
+        output.put_float(self.reduce_infection_power);
+        output.put_int(self.known_recipes.len() as i32);
+        for recipe in &self.known_recipes {
+            write_string(output, Some(recipe));
+        }
+        output.put_int(self.last_hour_sleeped);
+        output.put_float(self.time_since_last_smoke);
+        output.put_float(self.beard_grow_timing);
+        output.put_float(self.hair_grow_timing);
+        for &flag in &self.cheat_flags {
+            output.put(i8::from(flag));
+        }
+        output.put(i8::from(self.sneaking));
+        output.put(i8::from(self.death_drag_down));
+        output.put_int(self.read_literature.len() as i32);
+        for (title, day) in &self.read_literature {
+            write_string(output, Some(title));
+            output.put_int(*day);
+        }
+        output.put_int(self.read_print_media.len() as i32);
+        for media_id in &self.read_print_media {
+            write_string(output, Some(media_id));
+        }
+        output.put_long(self.last_animal_pet);
+        self.cheats.save(output);
+        Ok(())
+    }
+
     /// zombie.characters.IsoGameCharacter.load (not a zombie, not a debug save). A burning character (`SetOnFire`) is
     /// not ported.
     pub fn load(

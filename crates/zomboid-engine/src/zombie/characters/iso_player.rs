@@ -7,7 +7,7 @@ use super::body_damage::fitness::Fitness;
 use super::body_damage::nutrition::Nutrition;
 use super::iso_game_character::IsoGameCharacter;
 use super::player_craft_history::PlayerCraftHistory;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::ItemFactory;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 use crate::zombie::world::dictionary_data::DictionaryData;
@@ -41,6 +41,8 @@ pub struct IsoPlayer {
     pub faction_pvp: bool,
     /// `None` before world version 239 (the field initialiser stays).
     pub auto_drink: Option<bool>,
+    /// `getExtraInfoFlags()`; the loaded byte is retained for a current-version save.
+    pub extra_info_flags: i8,
     pub saved_vehicle: Option<SavedVehicle>,
     /// `mechanicsItem` (a HashMap in the original; ordered here).
     pub mechanics_item: BTreeMap<i64, i64>,
@@ -52,6 +54,68 @@ pub struct IsoPlayer {
 }
 
 impl IsoPlayer {
+    /// zombie.characters.IsoPlayer.save: append the player fields to IsoGameCharacter.save, with an empty starting
+    /// inventory. Nonempty starting inventories require the live inventory arena's item writer.
+    pub fn save(&self, dictionary: &DictionaryData) -> Result<Vec<u8>, String> {
+        if self.worn_items.len() > 127 {
+            return Err("too many worn items".into());
+        }
+        let mut output = ByteBufferWriter::new();
+        self.character.save_player(&mut output)?;
+        output.put_double(self.hours_survived);
+        output.put_int(self.zombie_kills);
+        output.put(self.worn_items.len() as i8);
+        for (location, index) in &self.worn_items {
+            write_string(&mut output, Some(&location.to_string()));
+            output.put_short(*index as i16);
+        }
+        output.put_short(self.character.left_hand.map_or(-1, |i| i as i16));
+        output.put_short(self.character.right_hand.map_or(-1, |i| i as i16));
+        output.put_int(self.survivor_kills);
+        self.nutrition.save(&mut output);
+        output.put(i8::from(self.all_chat_muted));
+        write_string(&mut output, Some(&self.tag_prefix));
+        for color in self.tag_color {
+            output.put_float(color);
+        }
+        write_string(&mut output, Some(&self.display_name));
+        output.put(i8::from(self.show_tag));
+        output.put(i8::from(self.faction_pvp));
+        output.put(i8::from(self.auto_drink.unwrap_or(false)));
+        output.put(self.extra_info_flags);
+        if let Some(v) = self.saved_vehicle {
+            output.put(1);
+            output.put_float(v.x);
+            output.put_float(v.y);
+            output.put(v.seat);
+            output.put(i8::from(v.running));
+        } else {
+            output.put(0);
+        }
+        output.put_int(self.mechanics_item.len() as i32);
+        for (id, time) in &self.mechanics_item {
+            output.put_long(*id);
+            output.put_long(*time);
+        }
+        self.fitness.save(&mut output);
+        output.put_short(self.already_read_book.len() as i16);
+        for full_type in &self.already_read_book {
+            output.put_short(*dictionary.item_types.get(full_type).unwrap_or(&-1));
+        }
+        output.put_short(self.known_media_lines.len() as i16);
+        for guid in &self.known_media_lines {
+            write_string(&mut output, Some(guid));
+        }
+        output.put(
+            self.character
+                .descriptor
+                .as_ref()
+                .map_or(0, |d| d.voice_type as i8),
+        );
+        self.craft_history.save(&mut output);
+        Ok(output.bytes().to_vec())
+    }
+
     /// zombie.characters.IsoPlayer.load: the serialise flag and object class id, IsoGameCharacter.load, then the
     /// player's fields. The random speech colour (three `Rand` draws) and the sprite/visual refresh are not modelled.
     pub fn load(
@@ -101,7 +165,7 @@ impl IsoPlayer {
         } else {
             None
         };
-        let _ = b.get()?;
+        let extra_info_flags = b.get()?;
         let saved_vehicle = if b.get()? != 0 {
             let v = SavedVehicle {
                 x: b.get_float()?,
@@ -157,6 +221,7 @@ impl IsoPlayer {
             show_tag,
             faction_pvp,
             auto_drink,
+            extra_info_flags,
             saved_vehicle,
             mechanics_item,
             fitness,
