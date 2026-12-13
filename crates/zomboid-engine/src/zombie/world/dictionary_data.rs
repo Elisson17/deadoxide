@@ -229,6 +229,97 @@ impl DictionaryData {
         }
     }
 
+    /// zombie.world.DictionaryData.parseInfoLoadList: assign ids to the non-obsolete entries in
+    /// the Java HashMap iteration order of WorldDictionary's item load list. `entries` are in
+    /// first insertion order from WorldDictionary.onLoadItem; a later script replaces its values
+    /// without moving its key.
+    pub fn register_item_load_list(
+        &mut self,
+        entries: &[(&str, &str, bool)],
+    ) -> Result<(), String> {
+        let keys: Vec<&str> = entries.iter().map(|entry| entry.0).collect();
+        for index in crate::java::hash_map_order(&keys) {
+            let (full_type, mod_id, obsolete) = entries[index];
+            if obsolete || self.item_types.contains_key(full_type) {
+                continue;
+            }
+            if self.next_info_id == i16::MAX {
+                return Err("Max item ID value reached for WorldDictionary!".into());
+            }
+            let (module_name, name) = full_type
+                .split_once('.')
+                .ok_or_else(|| format!("invalid script item {full_type}"))?;
+            let registry_id = self.next_info_id;
+            self.next_info_id += 1;
+            let info = DictionaryInfo {
+                registry_id,
+                module_name: module_name.to_string(),
+                name: name.to_string(),
+                full_type: full_type.to_string(),
+                mod_id: mod_id.to_string(),
+                is_modded: mod_id != "pz-vanilla",
+                exists_as_vanilla: mod_id == "pz-vanilla",
+                obsolete: false,
+                removed: false,
+                mod_overrides: None,
+            };
+            self.item_types.insert(full_type.to_string(), registry_id);
+            self.items.insert(registry_id, info);
+        }
+        Ok(())
+    }
+
+    /// zombie.world.DictionaryData.parseInfoLoadList: assign ids to the entity load list after
+    /// item registration, using the entity HashMap's iteration order and the shared nextInfoId.
+    pub fn register_entity_load_list(&mut self, names: &[String]) -> Result<(), String> {
+        let keys: Vec<&str> = names.iter().map(String::as_str).collect();
+        for index in crate::java::hash_map_order(&keys) {
+            let full_type = &names[index];
+            if self.entity_types.contains_key(full_type) {
+                continue;
+            }
+            if self.next_info_id == i16::MAX {
+                return Err("Max item ID value reached for WorldDictionary!".into());
+            }
+            let (module_name, name) = full_type
+                .split_once('.')
+                .ok_or_else(|| format!("invalid entity script {full_type}"))?;
+            let registry_id = self.next_info_id;
+            self.next_info_id += 1;
+            self.entities.insert(
+                registry_id,
+                DictionaryInfo {
+                    registry_id,
+                    module_name: module_name.to_string(),
+                    name: name.to_string(),
+                    full_type: full_type.clone(),
+                    mod_id: "pz-vanilla".to_string(),
+                    is_modded: false,
+                    exists_as_vanilla: true,
+                    obsolete: false,
+                    removed: false,
+                    mod_overrides: None,
+                },
+            );
+            self.entity_types.insert(full_type.clone(), registry_id);
+        }
+        Ok(())
+    }
+
+    /// zombie.world.DictionaryData.parseObjectNameLoadList: assign signed-byte ids to the
+    /// first occurrence of each erosion object name, stopping at the original's limit of 127.
+    pub fn register_object_name_load_list(&mut self, names: &[String]) {
+        for name in names {
+            if self.object_ids.contains_key(name) || self.next_object_name_id == 127 {
+                continue;
+            }
+            let id = self.next_object_name_id;
+            self.next_object_name_id += 1;
+            self.object_names.insert(id, name.clone());
+            self.object_ids.insert(name.clone(), id);
+        }
+    }
+
     /// zombie.world.DictionaryData.saveToByteBuffer: serialize the dictionary and both register families.
     pub fn save_to_byte_buffer(&self) -> Result<Vec<u8>, String> {
         fn ordered<K: Copy + Ord + Into<i32>, T>(map: &BTreeMap<K, T>) -> Vec<&T> {

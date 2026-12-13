@@ -1,0 +1,150 @@
+//! The save writes performed when a menu-created world first enters play.
+
+use std::path::Path;
+use zomboid_engine::java_nio::ByteBufferWriter;
+use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
+use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
+use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
+use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
+use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
+use zomboid_engine::zombie::iso::map_meta::MapMeta;
+use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
+use zomboid_engine::zombie::iso::world_version::write_map_ver;
+use zomboid_engine::zombie::lua::character_spawn::SelectedCharacter;
+use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
+use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
+use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+use zomboid_engine::zombie::world::world_dictionary::init_new_game_scripts;
+use zomboid_scene::scene::MenuWorld;
+
+use crate::desktop_player::DesktopPlayer;
+
+/// zombie.GameWindow.save / zombie.world.WorldDictionary.init / zombie.savefile.PlayerDB.savePlayer:
+/// write the first persistent state after the menu hands off its loaded world and selected player.
+/// The live clothing inventory, script registers and later world mutations are PLACEHOLDER.
+pub fn write_initial(
+    save_dir: &Path,
+    world: &MenuWorld,
+    selected: &SelectedCharacter,
+    position: (f32, f32, f32),
+    game_map: &str,
+    game_time: &GameTime,
+) -> Result<(), String> {
+    if save_dir.join("players.db").is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
+    let scripts = world.scripts.as_ref().ok_or("new game has no scripts")?;
+    let dictionary = init_new_game_scripts(save_dir, scripts)?;
+    std::fs::write(save_dir.join("map_ver.bin"), write_map_ver(Some(game_map)))
+        .map_err(|e| e.to_string())?;
+    let mut meta = ByteBufferWriter::new();
+    world
+        .meta_grid
+        .save_single_player(&MapMeta::default(), &mut meta)?;
+    std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())?;
+    let climate = ClimateManager::default();
+    std::fs::write(
+        save_dir.join("map_t.bin"),
+        game_time.save_single_player(&CorePoisonous::default(), &climate)?,
+    )
+    .map_err(|e| e.to_string())?;
+    write_new_game_ids(save_dir)?;
+
+    let desc = selected.descriptor.clone();
+    let color = |value: Option<zomboid_engine::zombie::core::immutable_color::ImmutableColor>| {
+        value.map(|c| [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0) as i32))
+    };
+    let live = &desc.human_visual;
+    let visual = HumanVisual {
+        skin_color: color(live.skin_color),
+        skin_texture: live.skin_texture,
+        skin_texture_name: live
+            .skin_texture_name
+            .clone()
+            .or(Some(selected.skin_texture.clone())),
+        zombie_rot_stage: live.zombie_rot_stage,
+        hair_color: color(live.hair_color),
+        beard_color: color(live.beard_color),
+        natural_hair_color: color(live.natural_hair_color),
+        natural_beard_color: color(live.natural_beard_color),
+        hair_model: live.hair_model.clone(),
+        beard_model: live.beard_model.clone(),
+        body_hair: live.body_hair,
+        non_attached_hair: live.non_attached_hair.clone(),
+        body_visuals: selected
+            .clothing
+            .iter()
+            .map(|item| ItemVisual {
+                full_type: item.asset.clone(),
+                clothing_item_name: item.asset.clone(),
+                tint: Some(item.tint.map(i32::from)),
+                texture_choice: item.texture_choice.map_or(-1, |v| v as i32),
+                base_texture: item.base_texture.map_or(-1, |v| v as i32),
+                ..ItemVisual::default()
+            })
+            .collect(),
+        ..HumanVisual::default()
+    };
+    let mut player = IsoPlayer::new_local(position.0, position.1, position.2, desc, visual);
+    for trait_id in &selected.traits {
+        player.character.traits.add(trait_id.clone());
+    }
+    let data = player.save(&dictionary)?;
+    player_db::write_local_player(
+        &save_dir.join("players.db"),
+        &PlayerData {
+            sql_id: 1,
+            name: Some(format!(
+                "{} {}",
+                selected.descriptor.forename, selected.descriptor.surname
+            )),
+            x: position.0,
+            y: position.1,
+            z: position.2,
+            world_version: 249,
+            is_dead: false,
+            data,
+        },
+    )?;
+    Ok(())
+}
+
+/// zombie.savefile.PlayerDB.savePlayer / SQLPlayerStore.update: save the local player's current
+/// position and ported character state on a controlled exit. Inventory and world-state changes
+/// remain PLACEHOLDER.
+pub fn write_player(
+    root: &Path,
+    save_dir: &Path,
+    scripts: &ScriptManager,
+    meta_grid: &IsoMetaGrid,
+    live: &DesktopPlayer,
+) -> Result<(), String> {
+    let position = live.position();
+    let db = save_dir.join("players.db");
+    let mut row = player_db::load_local_players(&db)?
+        .into_iter()
+        .find(|row| row.sql_id == 1)
+        .ok_or("new-game local player missing")?;
+    let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
+    player.character.moving.x = position.x;
+    player.character.moving.y = position.y;
+    player.character.moving.z = position.z;
+    player.character.stats = live.controller.player.stats.clone();
+    player.character.body_damage = live.controller.player.body_damage.clone();
+    player.character.traits = live.controller.player.traits.clone();
+    player.character.xp = live.controller.player.xp.clone();
+    player.nutrition = live.controller.player.nutrition;
+    player.fitness = live.controller.player.fitness.clone();
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
+    )?;
+    row.x = position.x;
+    row.y = position.y;
+    row.z = position.z;
+    row.data = player.save(&dictionary)?;
+    player_db::update_local_player(&db, &row)?;
+    let mut meta = ByteBufferWriter::new();
+    meta_grid.save_single_player(&MapMeta::default(), &mut meta)?;
+    std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())
+}

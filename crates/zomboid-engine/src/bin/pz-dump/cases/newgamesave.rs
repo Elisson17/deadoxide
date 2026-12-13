@@ -95,6 +95,20 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
         }
         out.push('\n');
     }
+    let mut item_dictionary = DictionaryData::new_empty();
+    item_dictionary.register_item_load_list(&[
+        ("Base.Bag", "pz-vanilla", false),
+        ("Base.Apple", "pz-vanilla", false),
+        ("Other.Shoes", "custom-mod", false),
+        ("Base.Obsolete", "pz-vanilla", true),
+        ("Base.Bag2", "pz-vanilla", false),
+    ])?;
+    let bytes = item_dictionary.save_to_byte_buffer()?;
+    let _ = write!(out, "dictionary items {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
     let init_dir = scratch.join("rust-init-empty");
     let _ = init_new_game_empty(&init_dir)?;
     let bytes = std::fs::read(init_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?;
@@ -533,6 +547,23 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     )?;
     let bytes = player.save(&dictionary)?;
     let _ = write!(out, "player blob-empty {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let constructed = IsoPlayer::new_local(
+        player.character.moving.x,
+        player.character.moving.y,
+        player.character.moving.z,
+        player
+            .character
+            .descriptor
+            .clone()
+            .ok_or("missing descriptor")?,
+        player.character.visual.clone(),
+    );
+    let bytes = constructed.save(&dictionary)?;
+    let _ = write!(out, "player new-constructor {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
