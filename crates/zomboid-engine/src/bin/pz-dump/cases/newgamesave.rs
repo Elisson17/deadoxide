@@ -19,9 +19,10 @@ use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisua
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::inventory::inventory_item::{
-    InventoryItem, ItemFactory, ItemTemplate, ItemType,
+    InventoryItem, ItemFactory, ItemKind, ItemTemplate, ItemType,
 };
 use zomboid_engine::zombie::inventory::item_container::ItemContainer;
+use zomboid_engine::zombie::inventory::types::clothing::{ClothingPatch, ClothingSave};
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
 use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
 use zomboid_engine::zombie::iso::iso_meta_grid::{BuildingRef, IsoMetaGrid, RoomRef};
@@ -460,9 +461,57 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     plain.condition = 7;
     plain.favorite = true;
     let mut buffer = ByteBufferWriter::new();
-    plain.save_plain_with_size(&mut buffer)?;
+    plain.save_item_with_size(&mut buffer)?;
     let bytes = buffer.bytes();
     let _ = write!(out, "player item-plain {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut shirt = InventoryItem::new(
+        -1,
+        -1,
+        ItemTemplate {
+            full_type: "Base.Shirt".into(),
+            item_type: ItemType::Clothing,
+            condition_max: 10,
+            base_hunger: 0.0,
+        },
+    );
+    shirt.id = 4244;
+    shirt.visual = Some(ItemVisual {
+        full_type: "Base.Shirt".into(),
+        clothing_item_name: "Shirt".into(),
+        base_texture: 2,
+        ..ItemVisual::default()
+    });
+    let mut clothing = ClothingSave {
+        sprite_name: Some("ShirtSprite".into()),
+        dirtyness: Some(12.5),
+        blood_level: Some(3.25),
+        wetness: 27.5,
+        last_wetness_update: Some(2.5),
+        ..ClothingSave::default()
+    };
+    clothing.patches = Some(
+        std::iter::once((
+            2,
+            ClothingPatch {
+                tailor_lvl: 10,
+                fabric_type: 1,
+                scratch_defense: 5,
+                bite_defense: 0,
+                has_hole: true,
+                condition_gain: 0,
+            },
+        ))
+        .collect(),
+    );
+    shirt.kind = ItemKind::Clothing(clothing, None);
+    let mut buffer = ByteBufferWriter::new();
+    shirt.save_item_with_size(&mut buffer)?;
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player item-clothing {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

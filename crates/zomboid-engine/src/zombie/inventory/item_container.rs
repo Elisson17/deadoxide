@@ -46,11 +46,11 @@ impl ItemContainer {
             while index < same_type.len() {
                 let first = same_type[index];
                 let mut compare = ByteBufferWriter::new();
-                first.save_plain(&mut compare, 0)?;
+                first.save_item(&mut compare, 0)?;
                 let mut identical = 1;
                 while index + identical < same_type.len() {
                     let mut next = ByteBufferWriter::new();
-                    same_type[index + identical].save_plain(&mut next, 0)?;
+                    same_type[index + identical].save_item(&mut next, 0)?;
                     if compare.bytes() != next.bytes()
                         || first.byte_data != same_type[index + identical].byte_data
                     {
@@ -59,7 +59,7 @@ impl ItemContainer {
                     identical += 1;
                 }
                 output.put_int(identical as i32);
-                first.save_plain_with_size(output)?;
+                first.save_item_with_size(output)?;
                 for item in &same_type[index + 1..index + identical] {
                     output.put_int(item.id);
                 }

@@ -27,6 +27,7 @@ import zombie.characters.traits.CharacterTraits;
 import zombie.scripting.objects.CharacterTrait;
 import zombie.characters.IsoPlayer;
 import zombie.inventory.types.ComboItem;
+import zombie.inventory.types.Clothing;
 import zombie.iso.IsoCell;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
@@ -390,6 +391,26 @@ public class NewGameSaveProbe extends SaveProbeBase {
         plain.saveWithSize(buffer, false);
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         out.println("player item-plain " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        Clothing shirt = new Clothing("Base", "Shirt", "Shirt", "", null, "ShirtSprite");
+        shirt.id = 4244;
+        shirt.setDirtiness(12.5f);
+        shirt.setBloodLevel(3.25f);
+        shirt.setWetness(27.5f);
+        var itemVisual = new zombie.core.skinnedmodel.visual.ItemVisual();
+        itemVisual.setItemType("Base.Shirt");
+        itemVisual.setClothingItemName("Shirt");
+        itemVisual.setBaseTexture(2);
+        var visualField = zombie.inventory.InventoryItem.class.getDeclaredField("visual");
+        visualField.setAccessible(true);
+        visualField.set(shirt, itemVisual);
+        var updateField = Clothing.class.getDeclaredField("lastWetnessUpdate");
+        updateField.setAccessible(true);
+        updateField.setFloat(shirt, 2.5f);
+        shirt.addPatchForSync(2, 10, 1, true);
+        buffer.clear();
+        shirt.saveWithSize(buffer, false);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player item-clothing " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
         IsoPlayer newPlayer = new IsoPlayer(new IsoCell(1, 1));
         newPlayer.setDescriptor(desc);
         ByteBuffer playerBuffer = ByteBuffer.allocate(65536);

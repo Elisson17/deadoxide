@@ -257,11 +257,13 @@ pub struct InventoryItem {
 }
 
 impl InventoryItem {
-    /// zombie.inventory.InventoryItem.save(ByteBuffer, boolean): write the base fields of a plain item in Java flag
-    /// order. Subclass bodies and entity components require their separate original writers.
-    pub fn save_plain(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
-        if self.item_type != ItemType::Normal || self.kind != ItemKind::Plain {
-            return Err(not_ported("InventoryItem.save subclass"));
+    /// zombie.inventory.InventoryItem.save(ByteBuffer, boolean): write the base fields in Java flag order, then the
+    /// supported subclass's own save body. Other subclass bodies remain unported.
+    pub fn save_item(&self, output: &mut ByteBufferWriter, id_value: i32) -> Result<(), String> {
+        match (&self.item_type, &self.kind) {
+            (ItemType::Normal | ItemType::Drainable | ItemType::WeaponPart, ItemKind::Plain)
+            | (ItemType::Clothing, ItemKind::Clothing(_, None)) => {}
+            _ => return Err(not_ported("InventoryItem.save subclass")),
         }
         if self.components.is_some() || self.texture.is_some() {
             return Err(not_ported(
@@ -412,15 +414,19 @@ impl InventoryItem {
         } else {
             output.set_position(bits.start_position())?;
         }
-        header.write(output)
+        header.write(output)?;
+        if let ItemKind::Clothing(clothing, None) = &self.kind {
+            clothing.save(output)?;
+        }
+        Ok(())
     }
 
     /// zombie.inventory.InventoryItem.saveWithSize(ByteBuffer, boolean): prefix the item with its saved byte length.
-    pub fn save_plain_with_size(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+    pub fn save_item_with_size(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
         let length_at = output.position();
         output.put_int(0);
         let body_at = output.position();
-        self.save_plain(output, self.id)?;
+        self.save_item(output, self.id)?;
         let end = output.position();
         output.set_position(length_at)?;
         output.put_int((end - body_at) as i32);
