@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::java_nio::ByteBufferWriter;
+use zomboid_engine::zombie::characters::body_damage::{fitness::Fitness, nutrition::Nutrition};
 use zomboid_engine::zombie::characters::iso_player::player_db;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
@@ -185,6 +186,37 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     std::fs::create_dir_all(&time_dir).map_err(|e| e.to_string())?;
     std::fs::write(time_dir.join("map_t.bin"), &bytes).map_err(|e| e.to_string())?;
     let _ = write!(out, "map_t new {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let nutrition = Nutrition {
+        calories: 1234.5,
+        proteins: -12.25,
+        lipids: 44.5,
+        carbohydrates: 9.75,
+        weight: 72.25,
+        ..Nutrition::new()
+    };
+    let mut buffer = ByteBufferWriter::new();
+    nutrition.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player nutrition {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut fitness = Fitness::default();
+    fitness.stiffness_inc_map.insert("arms".into(), 1.5);
+    fitness.stiffness_inc_map.insert("legs".into(), 2.25);
+    fitness.stiffness_timer_map.insert("arms".into(), 11);
+    fitness.regularity_map.insert("pushups".into(), 0.375);
+    fitness.bodypart_to_inc_stiffness = vec!["arms".into(), "legs".into()];
+    fitness.exe_timer.insert("pushups".into(), 123456789);
+    let mut buffer = ByteBufferWriter::new();
+    fitness.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player fitness {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

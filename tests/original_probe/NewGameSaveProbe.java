@@ -19,6 +19,8 @@ import zombie.iso.RoomDef;
 import zombie.iso.BuildingDef;
 import zombie.GameTime;
 import zombie.iso.weather.ClimateManager;
+import zombie.characters.BodyDamage.Nutrition;
+import zombie.characters.BodyDamage.Fitness;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -206,6 +208,41 @@ public class NewGameSaveProbe extends SaveProbeBase {
         out.println("map_t new " + bytes.size() + " " + java.util.HexFormat.of().formatHex(bytes.toByteArray()));
     }
 
+    static void playerFields(java.io.PrintStream out) throws Exception {
+        Nutrition nutrition = new Nutrition(null);
+        nutrition.setCalories(1234.5f);
+        nutrition.setProteins(-12.25f);
+        nutrition.setLipids(44.5f);
+        nutrition.setCarbohydrates(9.75f);
+        nutrition.setWeight(72.25);
+        ByteBuffer buffer = ByteBuffer.allocate(1024);
+        nutrition.save(buffer);
+        byte[] bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player nutrition " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        Fitness fitness = new Fitness(null);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Float> inc = (java.util.Map<String, Float>)get(fitness, "zombie.characters.BodyDamage.Fitness", "stiffnessIncMap");
+        inc.put("arms", 1.5f);
+        inc.put("legs", 2.25f);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Integer> timer = (java.util.Map<String, Integer>)get(fitness, "zombie.characters.BodyDamage.Fitness", "stiffnessTimerMap");
+        timer.put("arms", 11);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Float> regularity = (java.util.Map<String, Float>)get(fitness, "zombie.characters.BodyDamage.Fitness", "regularityMap");
+        regularity.put("pushups", 0.375f);
+        @SuppressWarnings("unchecked")
+        java.util.List<String> body = (java.util.List<String>)get(fitness, "zombie.characters.BodyDamage.Fitness", "bodypartToIncStiffness");
+        body.add("arms");
+        body.add("legs");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Long> exe = (java.util.Map<String, Long>)get(fitness, "zombie.characters.BodyDamage.Fitness", "exeTimer");
+        exe.put("pushups", 123456789L);
+        buffer.clear();
+        fitness.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player fitness " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+    }
+
     public static void main(String[] args) throws Exception {
         File dir = new File(args[0]);
         one(dir, "rosewood", "Muldraugh, KY");
@@ -222,5 +259,6 @@ public class NewGameSaveProbe extends SaveProbeBase {
         idManager(out);
         mapMeta(dir, out);
         mapTime(dir, out);
+        playerFields(out);
     }
 }
