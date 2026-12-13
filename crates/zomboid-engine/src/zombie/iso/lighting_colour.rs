@@ -572,13 +572,13 @@ fn assemble(n: &Node) -> [i32; 43] {
     }
     o[13] = n.la.len().min(5) as i32;
     for (k, e) in n.la.iter().take(5).enumerate() {
+        // the fifth light's colour is int 43: the 43 ints kept here (what the probe prints) stop before it
         let b = 14 + 6 * k;
-        o[b] = e.id;
-        o[b + 1] = e.x;
-        o[b + 2] = e.y;
-        o[b + 3] = e.z;
-        o[b + 4] = e.radius as i32;
-        o[b + 5] = e.colour as i32;
+        for (j, v) in [e.id, e.x, e.y, e.z, e.radius as i32, e.colour as i32].into_iter().enumerate() {
+            if let Some(slot) = o.get_mut(b + j) {
+                *slot = v;
+            }
+        }
     }
     o
 }
