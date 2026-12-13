@@ -264,6 +264,12 @@ fn texturepacks_match_original() {
     );
 }
 
+#[test]
+fn animatedtexture_match_original() {
+    // the second argument is the probe's scratch cache dir, unused by pz-dump
+    check("animatedtexture", &["-"]);
+}
+
 /// Not an oracle case: the port's LotHeader reader consumes every byte of every Muldraugh lot header (the original's
 /// decoded values for the same files are the `lotheaders` case).
 #[test]

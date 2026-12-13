@@ -21,6 +21,7 @@ cases! {
     actioncontext,
     adjusted_pose,
     animalzones,
+    animatedtexture,
     animsets,
     basements,
     bink,

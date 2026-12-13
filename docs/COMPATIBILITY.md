@@ -283,8 +283,8 @@ menu_session` (queue, loading, the thread over the stubs, "click to skip" after 
 game.
 
 - Stubs, each printed once as `not ported: <member>`: everything that loads or saves the world (IsoWorld, physics,
-  chat, global objects, GameWindow.save), the sounds, the walking figure (AnimatedTextures). Nothing of the world is
-  loaded. The click does not make the IngameState: the session stays on the loading screen. (Corrected 2026-12-08:
+  chat, global objects, GameWindow.save), the sounds. (The walking figure is ported since 2026-12-13, see "The loading
+  screen's walking man".) Nothing of the world is loaded. The click does not make the IngameState: the session stays on the loading screen. (Corrected 2026-12-08:
   after a load that read a player, i.e. Continue on a save, the click now hands over to the client's world scene,
   see "From the loading screen to the world scene".)
 - The menu's "Continue" gets here (2026-12-07; section below). "Tutorial" still does not (`createWorld`,
@@ -2443,7 +2443,8 @@ New this run:
   loads decoded as `FileTask_LoadPackImage` decodes it (`new ImageData(stream, true)`: pixels and the PNGDecoder mask), and
   every `media/ui/**/*.png` (1,567 images in all): 67,459 lines identical. `texturepacks-all` decodes every page of every
   pack: 68,062 lines identical. Ported for it: the mask (`ImageData.from_png_mask`) and the animated-PNG case (the three
-  APNGs of `media/ui/Progress` leave `data` null in the original, so `getData()` is a zeroed buffer; frames NOT PORTED).
+  APNGs of `media/ui/Progress` leave `data` null in the original, so `getData()` is a zeroed buffer; their frames: see "The loading
+  screen's walking man").
 - `tilenames`: 26,063 distinct tile names in the 4,065 Muldraugh headers, looked up in `IsoSpriteManager.namedMap` as
   `IsoCell.PlaceLot` does: 25,927 found, 136 missing in the original too; 26,064 lines identical.
 - `pz-dump lotbytes .. "Muldraugh, KY"`: the port's LotHeader reader consumes 31,749,022 of 31,749,022 bytes, all 4,065
@@ -2852,3 +2853,33 @@ Now: `CutawayView` keeps one `LightingState` per window and only re-runs the pas
 - PROVEN: oracle `lightingmemory` (`tools/oracle.d/1740-lightingmemory.sh`, `tests/vision_memory_walk.txt`, nine poses with turn-aways, DLL state carried over, flags + darkMulti + target + 8 corner colours): `OK lightingmemory: 1844 lines identical`; `lightingvis` 17706, `lightingcolor` 3962, `cutaway` 2752, `cutawaymask` 195580 still identical.
 - Unit-tested only (independent values, NOT oracle-proven): the polygon geometry, the persistence of the flags (`lighting_native` tests), the depth/projection helpers. UNKNOWN: the shadow's pixels against the original.
 - PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the view's 9x9 chunks (original: the chunk map), the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
+
+## The loading screen's walking man (feat/loading-anim, 2026-12-13, Windows)
+
+What the original does (read from `decompiled/`; the original game was NOT launched): `GameLoadingState.renderProgressIndicator` asks
+`AnimatedTextures.getTexture("media/ui/Progress/MaleWalk2.png")` (`MaleSprint06.png` when `SandboxOptions.lore.speed` is 1, `MaleDoor.png` while converting a
+world), draws it 196 px wide above the text at alpha 0.66, fading out in 200 ms after the click. The file is an APNG: `ImageData(InputStream, boolean)` decodes
+every frame with `PNGDecoder.decodeFrame` into a full 256x256 composited frame (the composite so far copied, the frame's rectangle decoded over it, an OVER blend
+with float math when `blendOp` is 1, then the dispose op: none copies the frame into the composite, background clears its rectangle, previous leaves it).
+`AnimatedTexture.render` draws frame `frameNumber` and then picks the next one from `System.currentTimeMillis()`.
+
+Ported: `zombie/core/textures/animated_texture.rs` (AnimatedTexture, AnimatedTextureID, AnimatedTextureIDFrame, AnimatedTextures), the APNG frames in
+`image_data.rs` (`ImageData.frames`, `ApngFrame`), the host in `zombie/lua/loading_host.rs` (`animated_texture`, `render_animated_texture` through
+`SpriteRenderer.renderi`, `zombie_speed` from the session's `SandboxOptions` `ZombieLore.Speed`, default 2 before the instance exists), and the window client's
+`menu.rs` (`upload_animated`: the frames' pixels into the rasterizer's `ImageCache` after each session frame, as the TextureIDs' `glTexImage2D` does).
+The wall clock is a value the caller passes (`now_ms`), the session's clock in the client.
+
+PROVEN: oracle `animatedtexture` (`tools/oracle.d/1750-animatedtexture.sh`, `AnimatedTextureProbe` + `AnimatedTextureAgent`). The original `ImageData` decode and the
+original `AnimatedTexture.render` over a fixed sequence of 45 render times (gaps 0 to 2500 ms, frame wrap-around) for `MaleWalk2.png`, `MaleSprint06.png`, `MaleDoor.png`
+and three synthetic APNGs (5x3 RGBA, four frames with every dispose op and both blend ops; delay 3/100, delay 0 and a zero denominator): width, height, frame count,
+each frame's fcTL fields and the CRC32 of its whole RGBA buffer, then the texture each render draws and `frameNumber` after it. NOT covered by the oracle: the GL
+upload (`TextureID`, needs the render thread: the probe's `AnimatedTextureAgent` replaces the GL draw of `Texture.render` by a log line and `System.currentTimeMillis`
+inside `AnimatedTexture` by the probe's clock, the probe builds the frames' `Texture` objects without GL), the asset loader's threads, the pixels the window shows.
+
+PLACEHOLDER / UNKNOWN: (1) the original loads the APNG on a file-system thread, so `isReady()` is false for the first frames of the loading screen and the man appears a
+moment later; the port decodes the file at the first call (frames ready at once). UNKNOWN how long the original waits. (2) The error texture the original draws when
+the asset is not ready or a frame is missing is not drawn. (3) A zero `duration` (numerator times frames times 1000/denominator under 1) loops for ever in the original;
+the port keeps the time as it is. (4) The pixels on screen are bilinear over the frame's own 256x256 texture through `ui_raster`; compared with the game's screenshot of the
+loading screen: UNKNOWN (no pixel comparison made). (5) The loading screen still freezes 1 to 4 s on some main-thread preload stages of the window client (DesktopPlayer,
+Lua inventory, mirror scene, combat); not touched here, the man stops while they run.
+
