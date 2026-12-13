@@ -987,6 +987,62 @@ Measured, and different from what a first reading of the files gives:
 
 NOT ported / UNKNOWN: audio playback itself (`FMOD_System_Init` output, event instances, DSP graph, the 3D engine), Vorbis decoding (setup headers inside the library), the bank GUID hashes (`HASH`), the events' numeric head fields, the buses' and effects' contents, the parameter id hash, `radio.bank` as a loaded bank (only its FSB5 and container are compared).
 
+## Sound: menu music and the player's footsteps through the game's own FMOD Studio (2026-12-13)
+Playback is not reimplemented: the desktop client (`crates/zomboid-client/src/sound.rs`, cargo feature `fmod`, Windows)
+drives the game's own `fmod.dll`/`fmodstudio.dll` (FMOD 2.03.09) and banks (`media/sound/banks/Desktop`) through the
+`libfmod` crate, the NPC-Studio fork at rev 0060e9aa51 generated for FMOD 2.03.09 (safe API: no `unsafe` in this
+repository). Its import libraries are made at build time from a list of API
+names (`crates/zomboid-client/fmod_exports.txt`, `lib.exe /def`) and both DLLs are delay-loaded, so nothing of the game is
+linked or committed and a machine without them starts. The logic that decides what plays is ported from the Java:
+- `zombie/audio/footstep.rs`: ParameterFootstepMaterial / ParameterFootstepMaterial2 (`getMaterial`), the movement type
+  and speed of `IsoPlayer.DoFootstepSound(String)`, ParameterShoeType.getShoeType, the two footstep slots of
+  `CharacterSoundEmitter.playFootsteps`. `sh tools/oracle.sh footstep` -> `OK   footstep: 586 lines identical`
+  (FootstepProbe on the booted server: all 560 sprites with FootstepMaterial, a stairs tile type or the trash/leaves
+  tilesets, each alone on a square, then 25 crafted squares: last material object wins, stairs -> Metal by property and
+  Wood by fallback, an object without sprite, broken glass as a special object, trash before leaves, puddles -1, 0.1,
+  0.10001, 0.5, 0.50001, 1 (the square's puddle cache primed), the Upstairs test with one listener and a second player at
+  z below/level/above, two listeners, a null player slot). Golden `tests/golden/engine/footstep.windows.sha256`, test
+  `oracle_hashes.rs::footstep_matches_original`. The playFootsteps slot swap has a unit test (expected values by hand).
+- `zombie/audio/sound_manager.rs`: the bank list and `FMOD_System_Init(1024, 0, 131840)` arguments of FMODManager.init;
+  the settings VCA volumes GameWindow.init sets from options.ini (`vca:/Settings_Sfx` = soundVolume/10,
+  `Settings_Music` = musicVolume/10, `Settings_Ambience` = 1.0 as setAmbientVolume forces, `Settings_VehicleEngines`);
+  the global music parameters updateMusic feeds (MusicState from setMusicState, MusicLibrary and MusicActionStyle from
+  the options, MusicToggleMute from allowMusic). 42.21 has no master volume option (Core has sound, music, ambient,
+  vehicleEngine). GameSound scripts: `MusicCombined` -> clip event `Music/Main`, `HumanFootstepsCombined` -> clip event
+  `Character/Foley/Footsteps`, both volume 1 (the `sounds` oracle already compares the registry).
+- The client: the menu session's SoundManager (MusicState) drives the music each frame; each footstep event of the live
+  player starts `HumanFootstepsCombined` at the player's position (FMOD gets z * 3, as FMODSoundEmitter) with
+  FootstepMaterial, FootstepMaterial2, CharacterMovementSpeed and ShoeType of the square it steps on; the listener follows
+  the player with SoundListener.tick's orientation. `--mute` plays nothing; `--sound-log <file>` logs every VCA volume,
+  global parameter change and started event; `--sound-wav <file>` sets FMOD's WAV writer output.
+Measured (`screenshots/sound/`, not committed; the client built with `--features fmod`, a save copy, `--hold-keys S`
+from (8031.5, 11561.5)):
+- Menu (`--menu --shot --frames 600 --sound-wav menu_fmod.wav --sound-log menu_fmod.log`): the nine music globals
+  (MusicState 0 = MainMenu, MusicLibrary 0 = Official for musicLibrary=1), `Music/Main` started once at the session's
+  first frame (4.8 s); FMOD's WAV writer (48 kHz stereo 16 bit) is silent until then and carries the music after it
+  (peaks 984 at 5 s up to 14642 at 14 s), the file finalized by Studio release at exit (16.7 s).
+- Walk (`walk_yard_fmod.wav/.log`): 240 footsteps, 6 START + 234 RESTART (with the original's two slots, a playing
+  instance is restarted with the step's position and parameters), FootstepMaterial Grass (3) and Gravel (4) as the path
+  crosses the yard, CharacterMovementSpeed 0 (the saved player is crouched: SneakWalk), ShoeType 0; the kitchen without
+  `--player` gives Concrete (2). Run with a scratch `--cachedir` whose options.ini has musicVolume=0
+  (`walk_yard_fmod_nomusic.*`): `vca:/Settings_Music` 0, the WAV is silent before the first and after the last footstep
+  and holds sound right after the steps (peaks 659-3308); the first steps after the load are silent (the event's sample
+  data is still loading: FMOD loads it asynchronously; whether the original loses them too is UNKNOWN).
+- Without FMOD (DLLs missing, no `fmod` feature, or the output device failing: `FMOD_Studio_System_Initialize` code 51
+  measured with a locked WAV file) the client logs `sound: FMOD not available (...)` once and runs silent, the log still
+  written; `--mute` plays nothing. The published `libfmod` 2.222.6 (FMOD 2.02.22) fails against the game's DLLs with
+  FMOD_ERR_HEADER_MISMATCH (code 20), hence the fork.
+- Exit: FMOD Studio is released explicitly before `main` returns (`sound::shutdown`); released from the thread-local's
+  destructor (inside ExitProcess, under the loader lock) the process hung and could not be killed (measured).
+UNKNOWN: an A/B against the original game's own audio output (not recorded: it needs the original game launched);
+what the native `fmodintegration64` shim does around Studio initialize and `EventInstance3D` (orientation). The
+`--hold-keys` walks are not reproducible step for step (frame timing, and a focused window also takes the real
+keyboard: one run went north sprinting). PLACEHOLDER: snow (gridSquareIsSnow) and puddles are not computed in the
+client (false / 0), the shoe type is Shoes for any worn shoes, the in-game music parameters (intensity, threat, zombies,
+wake state) are 0, the in-game music state comes from the session (or "InGame" without the menu). Side finding, not changed here: the player controller
+(`player_controller.rs` footstep) uses IsoGameCharacter.DoFootstepSound's volume table, but IsoPlayer overrides
+`DoFootstepSound(String)` (walk 0.5, run 0.75, sprint 1.0, sneak 0.25, strafe 0.5): it only feeds the world noise radius.
+
 ## Player body and needs by direct port (2026-11-17)
 `sh tools/oracle.sh body` -> `OK   body: 738 lines identical` (golden hash `tests/golden/engine/body.<os>.sha256`, test `oracle_hashes.rs::body_matches_original`; `BodyProbe` in the booted dedicated server against `pz-dump body`). The ORIGINAL runs on a headless `IsoPlayer` (no client, no animation, no inventory contents): `Nutrition.update`, `IsoGameCharacter.calculateStats`, `Moodles.Update` and `BodyDamage.Update` are ticked N times per scenario (`tests/body_cases.txt`, spec `seed:ticks:run:every:show[:options]`), and the probe prints every stat, the nutrition state, the moodle levels (with the thermoregulation chevrons), the trait list, the draw count of `RandStandard`, the thermoregulator and its 17 nodes, every body part (pain and 40 fields) and the body state, floats as the hex of their raw bits. Scenario options set the world (`mpd`, `mult`, `tod`, `nights`, `sb.<SandboxOption>`, the climate floats `temp wind daylight night rain humidity`), the player (`stat.<Id>`, nutrition, traits, perks, `moving running sprint sneak asleep sit bed delay sleep`, `zombies`, the square: `room`, `sqfield`) and inject any Java field of a part, the body, the character, the thermoregulator or a node by name (`bp.<i>.<field>`, `bd.`, `ch.`, `th.`, `node.<i>.`; no setter runs, so no random draw is spent).
 

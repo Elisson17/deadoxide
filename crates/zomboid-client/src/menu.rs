@@ -95,6 +95,12 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        // SoundManager.Update (once per GameWindow frame): the music with the session's music state
+        let sm = self.session.loading.sound;
+        crate::sound::with(|s| {
+            s.menu_driven = true;
+            s.update_music(&sm);
+        });
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
@@ -135,6 +141,12 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        // SoundManager.Update (once per GameWindow frame): the music with the session's music state
+        let sm = self.session.loading.sound;
+        crate::sound::with(|s| {
+            s.menu_driven = true;
+            s.update_music(&sm);
+        });
         // VideoTexture.RenderFrame's glTexImage2D: the menu video's new frame into its TextureID
         if let Some(v) = self.session.video() {
             if v.serial != self.video_serial && !v.rgba.is_empty() {

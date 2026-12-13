@@ -166,6 +166,11 @@ fn lightingcolor_matches_original() {
 }
 
 #[test]
+fn footstep_matches_original() {
+    check("footstep", &[]);
+}
+
+#[test]
 fn playerstart_matches_original() {
     check("playerstart", &[]);
 }

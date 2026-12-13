@@ -42,6 +42,7 @@ cases! {
     fdlibm,
     fmod,
     fonts,
+    footstep,
     gameloading,
     gamestates,
     gametime,

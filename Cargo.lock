@@ -3187,6 +3187,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libfmod"
+version = "1.0.0"
+source = "git+https://github.com/NPC-Studio/libfmod?rev=0060e9aa51#0060e9aa51ba203fb9d672d2d131e6cbac056081"
+dependencies = [
+ "bitflags 1.3.2",
+]
+
+[[package]]
 name = "libfuzzer-sys"
 version = "0.4.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7776,8 +7784,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "cc",
  "chrono",
  "env_logger",
+ "libfmod",
  "log",
  "png 0.17.16",
  "pollster 1.0.1",
