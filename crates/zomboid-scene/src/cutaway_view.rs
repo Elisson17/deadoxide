@@ -28,7 +28,8 @@ use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
 use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
 use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
-use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight};
+use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
+use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightPower};
 use zomboid_engine::zombie::iso::lighting_jni::{
     feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
 };
@@ -171,6 +172,8 @@ pub struct CutawayView {
     nothing_visible: bool,
     /// `GameTime.getSkyLightLevel()`: when set, the colour half of the library runs too (`light_map`)
     sky_light: Option<i32>,
+    /// the power inputs of `LightingJNI.checkLights`; `None` feeds no room lights or lamps
+    light_power: Option<LightPower>,
     light_map: Option<Arc<LightMap>>,
     /// the previous `light_map`, kept to find the chunks whose lights changed
     light_map_prev: Option<Arc<LightMap>>,
@@ -354,6 +357,15 @@ impl CutawayView {
         }
     }
 
+    /// The power inputs of `LightingJNI.checkLights` (`IsoWorld.isHydroPowerOn`, `GameTime.getNight`). `Some` feeds the room
+    /// lights and placed lamps of the loaded rooms and objects to the colour half; `None` feeds none.
+    pub fn set_light_power(&mut self, power: Option<LightPower>) {
+        if self.light_power != power {
+            self.light_power = power;
+            self.light_map = None;
+        }
+    }
+
     /// The square lights of the last `update`, or `None` while the colour half is off.
     pub fn light_map(&self) -> Option<Arc<LightMap>> {
         self.light_map.clone()
@@ -416,9 +428,35 @@ impl CutawayView {
             return Vec::new();
         };
         if let (Some(sky), None) = (self.sky_light, &self.light_map) {
-            // the colour half of the library: PLACEHOLDER, no global lights (lamps, room lights, torches are not fed)
-            let lights: [GlobalLight; 0] = [];
-            let map: LightMap = colour_pass(lstate, &lights, sky)
+            // the lights `checkLights` hands to the library: room lights and placed lamps of the window (none without power)
+            let feed = match self.light_power {
+                Some(power) => {
+                    let width = 2 * WINDOW_RADIUS + 1;
+                    let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
+                    let chunks: Vec<&_> = p.st.chunks.iter().collect();
+                    let squares = SquareGrid(
+                        chunks
+                            .iter()
+                            .flat_map(|c| {
+                                (c.get_min_level()..=c.get_max_level())
+                                    .flat_map(move |z| c.get_squares_for_level(z).iter().flatten())
+                            })
+                            .map(|q| ((q.x, q.y, q.z), &**q))
+                            .collect(),
+                    );
+                    check_lights(
+                        &state.world.meta_grid,
+                        sm,
+                        alias,
+                        &chunks,
+                        (x0, y0, x0 + width * 8, y0 + width * 8),
+                        &squares,
+                        power,
+                    )
+                }
+                None => Default::default(),
+            };
+            let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, sky)
                 .into_iter()
                 .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
                 .collect();

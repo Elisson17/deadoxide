@@ -13,7 +13,7 @@ use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
-use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight};
+use zomboid_engine::zombie::iso::lighting_colour::{colour_pass, GlobalLight, RoomLight};
 use zomboid_engine::zombie::iso::lighting_jni::{
     feed_colour_inputs, feed_square, update_player, PlayerVisionFacts, VisionLerp,
 };
@@ -122,6 +122,7 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
             .ok_or_else(|| format!("no walk position {}", w[1]))?;
         let sky: i32 = w[9].parse().map_err(|e| format!("{line}: {e}"))?;
         let mut lights = Vec::new();
+        let mut room_lights = Vec::new();
         for (i, p) in parts.iter().enumerate().skip(1) {
             let l: Vec<&str> = p.split_whitespace().collect();
             if l.first() == Some(&"L") {
@@ -137,6 +138,18 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
                     g: fl(6)?,
                     b: fl(7)?,
                     active: true,
+                });
+            }
+            if l.first() == Some(&"R") {
+                let int = |k: usize| l[k].parse::<i32>().map_err(|e| format!("{line}: {e}"));
+                room_lights.push(RoomLight {
+                    id: 1000 + i as i32,
+                    x: int(1)?,
+                    y: int(2)?,
+                    z: int(3)? + LEVEL_OFFSET,
+                    width: int(4)?,
+                    height: int(5)?,
+                    active: l[6] == "1",
                 });
             }
         }
@@ -176,7 +189,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
             st.update(pass == 0);
             // the lights are registered by stateEndUpdate of frame 1: pass 0 runs without them
             let active: &[GlobalLight] = if pass == 0 { &[] } else { &lights };
-            let r = colour_pass(&st, active, sky);
+            let rooms: &[RoomLight] = if pass == 0 { &[] } else { &room_lights };
+            let r = colour_pass(&st, active, rooms, sky);
             if pass == 1 {
                 published = Some(r);
             }

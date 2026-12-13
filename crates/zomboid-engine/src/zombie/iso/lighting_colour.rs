@@ -11,14 +11,19 @@
 //! DLL's dirty tracking (`0x18000e9f0`, `0x18000d290`) and the bank swap of `0x18000ea50` are not modelled: a pass here
 //! yields the bank the DLL publishes one pass later.
 //!
-//! NOT PORTED (UNKNOWN, see docs/COMPATIBILITY.md): the torch pass `0x180007c40` (player flashlights), room lights
-//! `0x180001cf0`, temporary lights `addTempLight`, and the partial-dirty paths.
+//! Room lights (`0x180001cf0`, called from `0x18000eda0` before the point lights) put one entry of radius 7 and the constant
+//! colour 0x01D1D8E5 at distance 0 on every square of their rectangle (the entry's position is the square's own), so each
+//! square of the room seeds the flood.
+//!
+//! NOT PORTED (UNKNOWN, see docs/COMPATIBILITY.md): the torch pass `0x180007c40` (player flashlights), temporary lights
+//! `addTempLight`, the per-square room-light mask `0x180002140` (written to a byte array nothing in the colour or vision
+//! passes reads), and the partial-dirty paths.
 use std::collections::{HashMap, VecDeque};
 
 use super::lighting_native::{Key, LightingState};
 
 /// `Lighting64.dll` global light (0x34 bytes, `addLight` 0x180012c00): id, position (z = level + 32), radius, colour.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlobalLight {
     pub id: i32,
     pub x: i32,
@@ -31,6 +36,26 @@ pub struct GlobalLight {
     /// `+0x30 + player`: the light is active for the player
     pub active: bool,
 }
+
+/// `Lighting64.dll` room light (0x38 bytes, `addRoomLight` 0x180012df0): id, the rectangle (x, y, level + 32, width, height)
+/// and the active flag. The building and room ids the call also takes are only kept for `getVisibleRooms`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomLight {
+    pub id: i32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub width: i32,
+    pub height: i32,
+    /// `+0x2c`, copied to the player's flag (`+0x31 + player`) by `stateBeginUpdate`
+    pub active: bool,
+}
+
+/// The colour of a room light's entries (`0x180001cf0`: the constant 0x01D1D8E5 stored at +0x18 of the entry): the three
+/// bytes r, g, b and the flag byte 1.
+const ROOM_LIGHT_COLOUR: u32 = 0x01D1_D8E5;
+/// The radius byte of a room light's entries.
+const ROOM_LIGHT_RADIUS: u8 = 7;
 
 /// One entry of a square's light list (28 bytes: id, x, y, z, radius byte, colour, distance); the list holds 5.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -547,13 +572,13 @@ fn assemble(n: &Node) -> [i32; 43] {
     }
     o[13] = n.la.len().min(5) as i32;
     for (k, e) in n.la.iter().take(5).enumerate() {
+        // the fifth light's colour is int 43: the 43 ints kept here (what the probe prints) stop before it
         let b = 14 + 6 * k;
-        o[b] = e.id;
-        o[b + 1] = e.x;
-        o[b + 2] = e.y;
-        o[b + 3] = e.z;
-        o[b + 4] = e.radius as i32;
-        o[b + 5] = e.colour as i32;
+        for (j, v) in [e.id, e.x, e.y, e.z, e.radius as i32, e.colour as i32].into_iter().enumerate() {
+            if let Some(slot) = o.get_mut(b + j) {
+                *slot = v;
+            }
+        }
     }
     o
 }
@@ -563,6 +588,7 @@ fn assemble(n: &Node) -> [i32; 43] {
 pub fn colour_pass(
     st: &LightingState,
     lights: &[GlobalLight],
+    room_lights: &[RoomLight],
     sky: i32,
 ) -> HashMap<Key, [i32; 43]> {
     // the squares in stage order: chunk rows, chunk columns, level ascending, x-major inside a chunk
@@ -632,6 +658,31 @@ pub fn colour_pass(
         }
         nodes[i].open = open;
     }
+    // 0x18000eda0 first runs 0x180001cf0 over the room lights, then 0x18000c010 over the point lights
+    for l in room_lights.iter().filter(|l| l.active) {
+        // 0x180001cf0: the rectangle widened by 7 must touch the window
+        let (xmax, ymax) = (st.xmin + st.width, st.ymin + st.width);
+        if !(l.x - 7 < xmax && st.xmin < l.width + l.x + 7 && l.y - 7 < ymax && st.ymin < l.height + l.y + 7) {
+            continue;
+        }
+        for y in l.y.max(st.ymin)..(l.y + l.height).min(ymax) {
+            for x in l.x.max(st.xmin)..(l.x + l.width).min(xmax) {
+                let Some(&i) = idx.get(&(x, y, l.z)) else {
+                    continue;
+                };
+                let e = Entry {
+                    id: l.id,
+                    x,
+                    y,
+                    z: l.z,
+                    radius: ROOM_LIGHT_RADIUS,
+                    colour: ROOM_LIGHT_COLOUR,
+                    dist: 0.0,
+                };
+                insert(&mut nodes[i].la, e);
+            }
+        }
+    }
     // point lights go into the list of their own square (0x18000c010)
     for l in lights.iter().filter(|l| l.active) {
         let Some(&i) = idx.get(&(l.x, l.y, l.z)) else {
@@ -657,14 +708,15 @@ pub fn colour_pass(
     desc.sort_by_key(|&i| {
         let k = nodes[i].key;
         let (cy, cx, z, lx, ly) = order_key(&k);
-        (cy, cx, -z, lx, ly)
+        // the chunk's square array is indexed y + x * 8 and the scan runs the index u as (u >> 3) + (u & 7) * 8: y outer
+        (cy, cx, -z, ly, lx)
     });
     let mut cols: Vec<Vec<usize>> = Vec::new();
     {
         let mut by_col: Vec<usize> = (0..nodes.len()).collect();
         by_col.sort_by_key(|&i| {
             let (cy, cx, z, lx, ly) = order_key(&nodes[i].key);
-            (cy, cx, lx, ly, -z)
+            (cy, cx, ly, lx, -z)
         });
         let mut last = None;
         for i in by_col {

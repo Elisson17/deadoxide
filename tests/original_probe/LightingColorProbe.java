@@ -158,6 +158,10 @@ public class LightingColorProbe {
                         LightingJNI.addLight(lightId + i, Integer.parseInt(l[1]), Integer.parseInt(l[2]), Integer.parseInt(l[3]) + 32, Integer.parseInt(l[4]),
                             Float.parseFloat(l[5]), Float.parseFloat(l[6]), Float.parseFloat(l[7]), -1, true);
                     }
+                    if (l[0].equals("R")) {
+                        LightingJNI.addRoomLight(lightId + i, 7L, 100L + i, Integer.parseInt(l[1]), Integer.parseInt(l[2]), Integer.parseInt(l[3]) + 32,
+                            Integer.parseInt(l[4]), Integer.parseInt(l[5]), l[6].equals("1"));
+                    }
                 }
                 out.println("S\t" + w[0] + "\t" + pos.name() + "\t" + line.substring(line.indexOf(w[2])));
                 for (int frame = 0; frame < frames; frame++) {
@@ -192,6 +196,7 @@ public class LightingColorProbe {
                 for (int i = 1; i < parts.length; i++) {
                     String[] l = parts[i].trim().split("\\s+");
                     if (l[0].equals("L")) LightingJNI.removeLight(lightId + i);
+                    if (l[0].equals("R")) LightingJNI.removeRoomLight(lightId + i);
                 }
             }
         }, true);
