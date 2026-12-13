@@ -124,6 +124,14 @@ struct App {
 }
 
 impl App {
+    /// The pixels of the animated textures the frame just made (GameLoadingState's walking man: AnimatedTexture's frame
+    /// Textures) into the rasterizer's cache, as the TextureIDs' glTexImage2D does.
+    fn upload_animated(&mut self) {
+        for u in self.session.take_animated_uploads() {
+            self.cache.set_rgba(&u.path, &u.rgba, u.width, u.height);
+        }
+    }
+
     /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
     /// input (the world window's events go to the scene). Its sprites become the UI layer over the world, rasterized
     /// only when the draw list changed (None: the same as the last one).
@@ -141,6 +149,7 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
         crate::sound::with(|s| {
@@ -187,6 +196,7 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
         crate::sound::with(|s| {

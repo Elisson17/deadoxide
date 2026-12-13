@@ -36,6 +36,26 @@ pub struct Loading {
     pub world_map_visited: Option<crate::zombie::world_map::world_map_visited::WorldMapVisited>,
     /// ChunkMapFilenames.instance
     pub chunk_map_filenames: crate::zombie::chunk_map_filenames::ChunkMapFilenames,
+    /// AnimatedTextures.textures: the walking man of `renderProgressIndicator`
+    pub animated: crate::zombie::core::textures::animated_texture::AnimatedTextures,
+}
+
+/// AnimatedTextures.getTexture(relativePath) on the session: `ZomboidFileSystem.getString` names the file, which is
+/// decoded (ImageData with its APNG frames) the first time it is asked for. None without a client's startup.
+fn animated_texture_of<'a>(
+    lm: &super::lua_manager::LuaManager,
+    loading: &'a mut Loading,
+    relative: &str,
+) -> Option<&'a mut crate::zombie::core::textures::animated_texture::AnimatedTexture> {
+    let c = lm.statics.state.client.borrow().clone()?;
+    let path =
+        c.fs.get_string(relative)
+            .map_or_else(|| relative.to_string(), str::to_string);
+    let root = c.textures.borrow().root().to_path_buf();
+    Some(loading.animated.get_texture(&path, |p| {
+        let bytes = std::fs::read(root.join(p)).ok()?;
+        crate::zombie::core::textures::image_data::ImageData::from_png(&bytes).ok()
+    }))
 }
 
 impl MenuSession {
@@ -97,6 +117,18 @@ impl MenuSession {
 
     fn key_raw(&self, key: i32) -> bool {
         usize::try_from(key).is_ok_and(|k| self.lm.statics.state.keyboard.borrow().is_key_down(k))
+    }
+
+    /// The pixels of the animated frames' Textures made since the last call (`data_path`, `widthHw x heightHw` RGBA),
+    /// for the window client to hand to its rasterizer: the port's stand-in for the TextureIDs' glTexImage2D.
+    pub fn take_animated_uploads(
+        &mut self,
+    ) -> Vec<crate::zombie::core::textures::animated_texture::FrameUpload> {
+        self.loading
+            .animated
+            .iter_mut()
+            .flat_map(|t| t.take_uploads())
+            .collect()
     }
 
     fn black_screen(&self) {
@@ -582,13 +614,43 @@ impl GameLoadingHost for MenuSession {
             .get_shared_texture(&c.fs, Some(path));
         self.with_sr(|sr| sr.renderi(t.as_ref(), x, y, w, h, 1.0, 1.0, 1.0, alpha));
     }
-    fn animated_texture(&mut self, _path: &str) -> Option<(i32, i32)> {
-        self.not_ported("core.textures.AnimatedTextures.getTexture");
-        None
+    /// AnimatedTextures.getTexture(path), then `isReady()` and `(getWidth(), getHeight())`. The original's asset
+    /// loads on a file-system thread, so it is not ready for the first frames; here the file is decoded at once
+    /// (PLACEHOLDER for those frames).
+    fn animated_texture(&mut self, path: &str) -> Option<(i32, i32)> {
+        let t = animated_texture_of(&self.lm, &mut self.loading, path)?;
+        t.is_ready().then(|| (t.get_width(), t.get_height()))
     }
-    fn render_animated_texture(&mut self, _path: &str, _rect: [i32; 4], _alpha: f32) {}
+    /// AnimatedTexture.render(x, y, w, h, 1, 1, 1, alpha) with System.currentTimeMillis() the session's clock; the
+    /// draw is SpriteRenderer.renderi of the frame's Texture.
+    fn render_animated_texture(&mut self, path: &str, [x, y, w, h]: [i32; 4], alpha: f32) {
+        let now = self.lm.platform.current_time_millis.get();
+        let mut sr = self.lm.statics.state.sprite_renderer.borrow_mut();
+        let Some(texture) = animated_texture_of(&self.lm, &mut self.loading, path) else {
+            return;
+        };
+        texture.render(
+            now,
+            [x, y, w, h],
+            [1.0, 1.0, 1.0, alpha],
+            &mut |t, [x, y, w, h], [r, g, b, a]| sr.renderi(Some(t), x, y, w, h, r, g, b, a),
+        );
+    }
+    /// SandboxOptions.instance.lore.speed.getValue(): the session's SandboxOptions (the load fills it from the save);
+    /// its default (2, Fast Shamblers) before any Lua or load made the instance.
     fn zombie_speed(&self) -> i32 {
-        2
+        let sandbox = self.lm.statics.state.sandbox_options.borrow();
+        match sandbox.as_ref() {
+            Some(o) => o.0.borrow().get_int("ZombieLore.Speed").unwrap_or(2),
+            None => crate::zombie::sandbox_options_table::OPTIONS
+                .iter()
+                .find(|d| d.name == "ZombieLore.Speed")
+                .and_then(|d| match d.kind {
+                    crate::zombie::sandbox_options::Kind::Enum { default, .. } => Some(default),
+                    _ => None,
+                })
+                .unwrap_or(2),
+        }
     }
     fn rand_next(&mut self, n: i32) -> i32 {
         let client = self.lm.statics.state.client.borrow();

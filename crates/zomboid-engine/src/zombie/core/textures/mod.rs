@@ -1,4 +1,5 @@
 //! Package `zombie.core.textures`.
+pub mod animated_texture;
 pub mod color_info;
 pub mod image_data;
 pub mod nine_patch_texture;

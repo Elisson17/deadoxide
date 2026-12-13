@@ -4,7 +4,7 @@
 
 ## Resultado e interpretação
 
-**Índice global conservador de implementação executável: 61 / 200 = 30,5% (aproximadamente 30%).** Revisão parcial de 2026-12-07 (abaixo): só o domínio 50 mudou. A auditoria de 2026-12-03 dava 60,5 / 200 = 30,25%. A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
+**Índice global conservador de implementação executável: 64,5 / 200 = 32,25% (aproximadamente 32%).** Revisão parcial de 2026-12-13 (abaixo): mudaram os domínios 15 (2,5), 18 (1), 19 (1,5) e 50 (1,5), com a iluminação, o som, o jogo novo e o carregamento integrados nesta data. A revisão parcial de 2026-12-07 dava 61 / 200 = 30,5% (só o domínio 50 mudou). A auditoria de 2026-12-03 dava 60,5 / 200 = 30,25%. A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
 
 Escala: **0** = nenhum fluxo jogável integrado; **0,5** = infraestrutura/dado/oráculo verificado mas essencialmente isolado, ou integração vestigial; **1** = fluxo jogável pequeno, incompleto; **2** = subfluxo controlado de ponta a ponta com regressões; **3** = fluxo principal já jogável e confrontado com original, ainda não completo; **4** = paridade funcional daquela área amplamente verificada, sem lacunas importantes. Meios pontos registram casos intermediários. Se há código de dados sem gameplay, o escore fica no máximo 0,5. Não foi atribuída nota 4 a nenhuma área.
 
@@ -26,11 +26,11 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 12 | Profundidade GPU, páginas e FBO de chunks | 2,5 | `world_fbo.rs`, `gpu_pages.rs`, `world_depth.rs`; traces GPU reais; cutaways/água/iluminação diferem |
 | 13 | Importação de modelos e animações originais | 1,5 | `native/assimp/` e animações originais; oráculos de arquivos e uso do Human; não equivale à composição geral na cena |
 | 14 | Renderização de personagens e roupas visuais | 2 | `character_renderer.rs`, `equipment_visual.rs`, `desktop_zombies.rs`; composição real de máscaras, texturas e malhas de roupas com teste GPU de oito outfits; cabelo/barba e todos os tecidos/efeitos faltam |
-| 15 | Iluminação dinâmica, sombras, telhados e cutaways | 0,5 | `client/light.rs` e visibilidade parcial; componentes originais de lighting e cutaway ainda ausentes |
+| 15 | Iluminação dinâmica, sombras, telhados e cutaways | 2,5 | Revisão de 2026-12-13: corte de paredes (`cutaway`, `cutawaymask`), visibilidade e cor por quadrado de `Lighting64.dll` (`lightingvis`, `lightingcolor` com céu, postes e luzes de cômodo), memória do que já foi visto com o byte salvo (`lightingmemory`), sombra do cone `VisibilityPolygon2` e shader de luz por vértice no cliente; lanterna, faróis, gerador, fogo, luzes temporárias e escurecimento de personagens ainda faltam; a sombra do cone não tem oráculo de pixels |
 | 16 | UI de gameplay, inventário, menus e HUD | 1,5 | `client/lua_inventory.rs`, `lua/ui_runtime.rs`; painéis e menus limitados do Lua original, ações cronometradas/tooltip; HUD, crafting, telas gerais e adaptação completa da API ausentes |
 | 17 | Entrada, opções e controle | 1,5 | Keyboard/mouse, WASD, aim/context e janela; remapeamento, gamepad e bloqueios completos faltam |
-| 18 | Música, FMOD, som espacial e ruído do mundo | 0,5 | `zombie/audio/`, scripts FMOD e eventos de ruído no mundo conectados a audição zumbi em escopo limitado; áudio audível, emitter espacial e música ainda não estão integrados |
-| 19 | Criação, identidade, profissão e personagem | 1 | `survivor_factory.rs`, `iso_player.rs`; instância controlada; criador completo e profissões não integrados |
+| 18 | Música, FMOD, som espacial e ruído do mundo | 1 | Revisão de 2026-12-13: FMOD 2.03.09 do próprio jogo carregado pelo cliente (fork NPC-Studio do libfmod): música do menu e passos com material do piso (`footstep`) gravados pelo writer WAV do FMOD; o usuário não ouviu a música numa execução normal (em investigação); emitters espaciais gerais, sons de zumbis, ambiente e mixagem completos ainda faltam |
+| 19 | Criação, identidade, profissão e personagem | 1,5 | Revisão de 2026-12-13: criação de personagem pelo Lua original até o mundo, `SpawnItems.OnNewGame`, XP de profissão/traits e lista de mapas (`playerstart`); gravação do jogo novo portada por partes (`newgamesave`: map_ver, WorldDictionary, players.db, map_meta, map_t, componentes do personagem, roupas), mas o jogo novo ainda não é continuável |
 | 20 | Ciclo de player, componentes e estados | 2 | `player_runtime.rs`, `player_controller.rs` e `desktop_player.rs`; pre/update/post, estados de mira, movimentação, combate e ferimento reais em sessões limitadas; ECS, callbacks e ciclo geral ainda parciais |
 | 21 | Movimento, animação, sneak, mira e queda | 3 | WASD, Shift/Alt, aim/strafe, root motion, colisão, queda e ataques animados usando Human e AnimSets originais; testes de controle e mapa; grande parte dos estados/ramificações do jogo continua pendente |
 | 22 | Contexto, portas, janelas e travessias | 2,5 | `player_window.rs`, contexto de portas, locks, chaves, barricadas, travessias e aproximação real com cancelamento/validação; cobertura parcial, não todos os móveis, veículos ou estados especiais |
@@ -61,19 +61,19 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 47 | Persistência de player, equipamentos e inventário | 2 | `client/saved_player_keys.rs`, runtime item/save: player v249, mãos, acessórios, chaves, bolsas e frames de seis armas/cinco magazines aceitos pelo Java original; roupas arbitrárias, estados e entidades não admitidos preservados opacos |
 | 48 | Multiplayer, rede, chat, servidor e administração | 0 | `zombie/network/` é essencialmente suporte/serialização isolado; nenhum multiplayer operacional equivalente |
 | 49 | Configuração, sandbox, traduções e modding | 0,5 | partes de Translator, Config e Lua; extensibilidade/mods live não compatíveis em geral |
-| 50 | Ciclo da aplicação, menus gerais e mapa UI | 1 | `zomboid-client --menu`: logos, termos e menu principal com o Lua original e mouse; "Continuar" chega à tela de carregamento (`tests/menu_session.rs`, oráculos `tislogo`, `gamestates`, `ms*`, `loadingqueue`, `gameloading`, `saveinfo`, `worldinit`); o load lê `map_ver.bin`, `map_worldgen.bin`, `map_sand.bin`, `map_t.bin`, `map_basements.bin`, `map_meta.bin`, `map_zone.bin`, `metagrid/`, `map_animals.bin` e o jogador de um save real e monta a meta grid (log igual ao do jogo real nessa etapa, medido em 2026-12-08), mas não carrega células, não há comparação de pixels, Tutorial, saves com mods, multiplayer e mapa UI faltam |
+| 50 | Ciclo da aplicação, menus gerais e mapa UI | 1,5 | Revisão de 2026-12-13: `zomboid-client --menu`: logos, termos e menu principal com o Lua original; "Continuar" monta o mundo durante a tela de carregamento e o clique chega ao mundo em ~0,1 s (`gameloading`, `loadingqueue`); jogo novo jogável; tela de opções quebrada (desenho e aplicar), termos repetidos a cada abertura, resolução e animação do carregamento em correção |
 
 ## Agregação, sem extrapolar os números
 
 | Família | Áreas | Pontos | Índice interno |
 |---|---:|---:|---:|
 | Mundo, mapas e ambiente | 1–10 | 14,5 / 40 | 36,25% |
-| Renderização, UI e áudio | 11–18 | 12,5 / 32 | 39,06% |
-| Personagem e sobrevivência | 19–28 | 13,5 / 40 | 33,75% |
+| Renderização, UI e áudio | 11–18 | 15 / 32 | 46,88% |
+| Personagem e sobrevivência | 19–28 | 14 / 40 | 35% |
 | Itens, crafting e construção | 29–35 | 6,5 / 28 | 23,21% |
 | Agentes e atividades do mundo | 36–43 | 4,5 / 32 | 14,06% |
-| Lua, persistência, rede e plataforma | 44–50 | 9,5 / 28 | 33,93% |
-| **Total de 50 domínios** | **1–50** | **61 / 200** | **30,5%** |
+| Lua, persistência, rede e plataforma | 44–50 | 10 / 28 | 35,71% |
+| **Total de 50 domínios** | **1–50** | **64,5 / 200** | **32,25%** |
 
 São pesos iguais **por domínio funcional**; é impossível inferir a proporção de linhas de código, horas faltantes ou valor percebido pelo jogador desse índice. Um resultado 30,5% **não** autoriza dizer que 30% das interações do jogo são idênticas ao original. Se o requisito for contar **somente** funções inteiras que não tenham lacuna significativa de paridade, nenhum dos 50 domínios atualmente atinge a nota 4, portanto a porcentagem de sistemas *certificados integralmente completos* é zero. O projeto possui muitas partes reais funcionando, mas ainda é um port incompleto.
 
