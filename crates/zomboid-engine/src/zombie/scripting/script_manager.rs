@@ -70,6 +70,9 @@ pub struct ScriptManager {
     /// parsed (`InitLoadPP` -> `WorldDictionary.onLoadItem` fills its load list in this order): files in load order,
     /// definition order within a file.
     pub item_parse_order: Vec<String>,
+    /// zombie.scripting.entity.GameEntityScript.InitLoadPP: full entity names in the order the
+    /// entity bucket first discovered them while parsing files, before its per-name Load.
+    pub entity_parse_order: Vec<String>,
     /// Model scripts that loaded, per module (same order as `module_list`), in the order of the script names.
     pub models: Vec<Vec<ModelScript>>,
     /// zombie.core.Translator, which `Item.OnScriptsLoaded` asks for display names.
@@ -360,6 +363,9 @@ impl ScriptManager {
                     names.push(name.clone());
                     if tag == "item" {
                         self.item_parse_order
+                            .push(format!("{}.{name}", module.name));
+                    } else if tag == "entity" {
+                        self.entity_parse_order
                             .push(format!("{}.{name}", module.name));
                     }
                 }

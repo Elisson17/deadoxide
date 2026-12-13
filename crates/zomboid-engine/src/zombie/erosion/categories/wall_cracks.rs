@@ -44,6 +44,9 @@ fn without_fence(env: &Env, wall: Option<ObjectRef>) -> Result<Option<ObjectRef>
 }
 
 impl ErosionCategory for WallCracks {
+    fn object_names(&self) -> Vec<&str> {
+        self.objs.iter().map(|obj| obj.name.as_str()).collect()
+    }
     fn base(&self) -> &CategoryBase {
         &self.base
     }

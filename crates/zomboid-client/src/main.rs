@@ -15,6 +15,7 @@ mod lua_inventory;
 mod lua_ui_renderer;
 mod menu;
 mod menu_avatar;
+mod new_game_save;
 mod new_game_trace;
 mod player_climb_trace;
 mod player_collision_trace;
@@ -2433,6 +2434,7 @@ fn stream_benchmark(
 struct App {
     root: std::path::PathBuf,
     save_dir: Option<std::path::PathBuf>,
+    new_game_save: bool,
     hud_opts: hud_bridge::HudOptions,
     scene: Scene,
     async_stream: Option<AsyncWorldStreamer>,
@@ -2636,6 +2638,26 @@ struct PreparedGpu {
 }
 
 impl App {
+    fn persist_new_game(&self) -> Result<(), String> {
+        if !self.new_game_save {
+            return Ok(());
+        }
+        let (Some(dir), Some(player), Some(state)) = (
+            self.save_dir.as_deref(),
+            self.real_player.as_ref(),
+            self.scene.state.as_ref(),
+        ) else {
+            return Err("new-game player or save state unavailable".into());
+        };
+        new_game_save::write_player(
+            &self.root,
+            dir,
+            &state.world.scripts,
+            &state.world.meta_grid,
+            player,
+        )
+    }
+
     /// The first part of `resumed` after the world renderer: its scene options and the character and UI renderers.
     fn live_parts(
         &mut self,
@@ -3110,6 +3132,10 @@ impl ApplicationHandler for App {
                         }
                     }
                 }
+                if let Err(e) = self.persist_new_game() {
+                    log::error!("new-game save rejected: {e}");
+                    return;
+                }
                 el.exit();
             }
             WindowEvent::Focused(false) => {
@@ -3420,7 +3446,13 @@ impl ApplicationHandler for App {
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
-                            KeyCode::Escape => el.exit(),
+                            KeyCode::Escape => {
+                                if let Err(e) = self.persist_new_game() {
+                                    log::error!("new-game save rejected: {e}");
+                                    return;
+                                }
+                                el.exit();
+                            }
                             KeyCode::PageUp => {
                                 self.cam.max_level = (self.cam.max_level + 1).min(top)
                             }
@@ -4830,23 +4862,11 @@ fn run_main(
 }
 
 fn run_main_with_character(
-    mut a: Vec<String>,
+    a: Vec<String>,
     sink: Option<&mut Option<App>>,
     menu_world: Option<scene::MenuWorld>,
     selected_character: Option<zomboid_engine::zombie::lua::character_spawn::SelectedCharacter>,
 ) -> anyhow::Result<()> {
-    // A new game's save folder holds no WorldDictionary.bin and no chunk yet: the original writes them
-    // (WorldDictionary.init, IsoChunk saves), which is NOT PORTED here. Its world is then the map's lotpacks, the
-    // same as without --save, and nothing is written to that folder this session.
-    if selected_character.is_some() {
-        if let Some(j) = a.iter().position(|s| s == "--save") {
-            let dir = std::path::PathBuf::from(a.get(j + 1).cloned().unwrap_or_default());
-            if !dir.join("WorldDictionary.bin").is_file() {
-                println!("new game: {} has no WorldDictionary.bin yet; the world is loaded from the map, not saved (not ported)", dir.display());
-                a.drain(j..(j + 2).min(a.len()));
-            }
-        }
-    }
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
     // FMODManager.init (GameWindow.init): the sound system, with the profile's options.ini volumes
     {
@@ -4877,6 +4897,17 @@ fn run_main_with_character(
             scripts: Some(scripts),
             meta_grid,
         });
+        if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref()) {
+            new_game_save::write_initial(
+                &start.save_dir,
+                world,
+                character,
+                (start.x, start.y, start.z),
+                &start.game_map,
+                &start.game_time,
+            )
+            .map_err(anyhow::Error::msg)?;
+        }
         let args = vec![
             a.first().cloned().unwrap_or_default(),
             root.to_string_lossy().into_owned(),
@@ -4888,8 +4919,21 @@ fn run_main_with_character(
             "--player-z".into(),
             start.z.to_string(),
             "--player-trace".into(),
+            "--persist-worldgen".into(),
+            "--cachedir".into(),
+            cache.clone(),
         ];
-        return run_main_with_character(args, None, menu_world, start.character.clone());
+        run_main_with_character(args, None, menu_world, start.character.clone())?;
+        let continued = vec![
+            a.first().cloned().unwrap_or_default(),
+            root.to_string_lossy().into_owned(),
+            "--save".into(),
+            start.save_dir.to_string_lossy().into_owned(),
+            "--continue-trace".into(),
+            "--cachedir".into(),
+            cache,
+        ];
+        return run_main_with_character(continued, None, None, None);
     }
     if a.iter().any(|s| s == "--menu") {
         let arg = |k: &str| {
@@ -4913,6 +4957,7 @@ fn run_main_with_character(
         let exe = a.first().cloned().unwrap_or_default();
         let world_root = root.clone();
         let root_for_prepare = root.clone();
+        let cache_for_world = cache.clone();
         // the scene's diagnostics given to `--menu` go on to the world scene
         let mut forward = Vec::new();
         for (flag, n) in [("--capture-frames", 3), ("--hold-keys", 1)] {
@@ -4927,6 +4972,17 @@ fn run_main_with_character(
                 scripts: Some(scripts),
                 meta_grid,
             });
+            if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref()) {
+                new_game_save::write_initial(
+                    &start.save_dir,
+                    world,
+                    character,
+                    (start.x, start.y, start.z),
+                    &start.game_map,
+                    &start.game_time,
+                )
+                .map_err(anyhow::Error::msg)?;
+            }
             let mut args = vec![
                 exe.clone(),
                 world_root.to_string_lossy().into_owned(),
@@ -4937,7 +4993,12 @@ fn run_main_with_character(
                 start.y.to_string(),
                 "--player-z".into(),
                 start.z.to_string(),
+                "--cachedir".into(),
+                cache_for_world.clone(),
             ];
+            if start.character.is_some() {
+                args.push("--persist-worldgen".into());
+            }
             args.extend(forward.iter().cloned());
             let mut slot = None;
             run_main_with_character(args, Some(&mut slot), menu_world, start.character.clone())?;
@@ -6753,6 +6814,47 @@ fn run_main_with_character(
     if a.iter().any(|s| s == "--controls-trace") {
         return desktop_controls_trace(&root, &scene, world.player, world.clock.as_ref());
     }
+    if a.iter().any(|s| s == "--continue-trace") {
+        let dir = save_dir.as_deref().ok_or_else(|| anyhow::anyhow!("Continue has no save"))?;
+        let state = scene.state.as_ref().ok_or_else(|| anyhow::anyhow!("Continue has no engine world"))?;
+        let player = zomboid_engine::zombie::characters::iso_player::player_db::load_saved_player(
+            &root,
+            &dir.join("players.db"),
+            1,
+            &state.world.scripts,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let desc = player.character.descriptor.as_ref().ok_or_else(|| anyhow::anyhow!("Continue has no character descriptor"))?;
+        let (appearance, worn) =
+            zomboid_engine::zombie::lua::character_spawn::SelectedCharacter::from_saved_player(
+                &root,
+                &player,
+                &state.world.scripts,
+            )
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            (world.player.x - player.character.moving.x).abs() < 0.001
+                && (world.player.y - player.character.moving.y).abs() < 0.001
+                && (world.player.z as f32 - player.character.moving.z).abs() < 0.001,
+            "Continue position differs from IsoPlayer.save"
+        );
+        println!(
+            "CONTINUE name={} {} female={} profession={} traits={} skin={} hair={:?} clothing={} worn={} x={:.6} y={:.6} z={:.6}",
+            desc.forename,
+            desc.surname,
+            desc.female,
+            desc.profession,
+            player.character.traits.known_traits.len(),
+            appearance.skin_texture,
+            appearance.hair.as_ref().map(|hair| &hair.model),
+            appearance.clothing.len(),
+            worn.len(),
+            world.player.x,
+            world.player.y,
+            world.player.z
+        );
+        return Ok(());
+    }
     if a.iter().any(|s| s == "--player-trace") {
         let mut p = DesktopPlayer::new_with_character(
             &root,
@@ -6867,6 +6969,20 @@ fn run_main_with_character(
             "hunger/thirst capacity reduction missing"
         );
         println!("PLAYER needs thresholds and carrying strength OK");
+        if selected_character.is_some() {
+            let dir = save_dir.as_deref().ok_or_else(|| anyhow::anyhow!("new-game save missing"))?;
+            let state = scene.state.as_ref().ok_or_else(|| anyhow::anyhow!("new-game engine state missing"))?;
+            let pos = p.position();
+            new_game_save::write_player(
+                &root,
+                dir,
+                &state.world.scripts,
+                &state.world.meta_grid,
+                &p,
+            )
+            .map_err(anyhow::Error::msg)?;
+            println!("NEW GAME SAVED x={:.6} y={:.6} z={:.6}", pos.x, pos.y, pos.z);
+        }
         return Ok(());
     }
     if a.iter().any(|s| s == "--inventory-trace") {
@@ -8248,6 +8364,7 @@ fn run_main_with_character(
     let mut app = App {
         root,
         save_dir,
+        new_game_save: selected_character.is_some(),
         hud_opts,
         scene,
         async_stream,
