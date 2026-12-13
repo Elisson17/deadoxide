@@ -41,6 +41,7 @@ pub mod text;
 pub mod ui;
 pub mod util;
 pub mod vehicles;
+pub mod vispoly;
 pub mod world;
 pub mod world_map;
 pub mod zomboid_file_system;

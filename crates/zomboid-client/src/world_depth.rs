@@ -2050,6 +2050,11 @@ impl WorldDepth {
 
     /// Original separate world item / translucent floor and non-floor pass
     /// after the model renderer. The character pass must STORE shared depth.
+    /// The shared world/model depth buffer of the last `draw`.
+    pub fn depth_view(&self) -> Option<&wgpu::TextureView> {
+        self.target.as_ref().map(|t| &t.view)
+    }
+
     pub fn draw_translucent(
         &mut self,
         enc: &mut wgpu::CommandEncoder,

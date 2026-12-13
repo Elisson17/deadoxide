@@ -165,6 +165,31 @@ fn lightingcolor_matches_original() {
     check("lightingcolor", &[]);
 }
 
+/// The explored-area memory of the lighting library over a walk that turns away (tools/oracle.sh lightingmemory).
+#[test]
+fn lightingmemory_matches_original() {
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED lightingmemory: the isolated profile's save is not present");
+        return;
+    };
+    let tests = format!("{}/../../tests", env!("CARGO_MANIFEST_DIR"));
+    check(
+        "lightingmemory",
+        &[
+            &save,
+            "8036",
+            "11561",
+            "19",
+            "0",
+            "0",
+            "77",
+            "62",
+            &format!("{tests}/vision_memory_walk.txt"),
+            &format!("{tests}/vision_memory_scenarios.txt"),
+        ],
+    );
+}
+
 #[test]
 fn playerstart_matches_original() {
     check("playerstart", &[]);
