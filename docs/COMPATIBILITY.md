@@ -213,6 +213,19 @@ Four problems seen in the window client's main menu, each fixed the original's w
   method: Display.setVSyncEnabled, VoiceManager, ObjectTooltip.checkFont, the IsoWater/IsoPuddles shaders, the
   offscreen buffer, the options' change listeners (OptionGamepadBindingPresetChanged...), Core.CheckDelayResetLua
   (options that need a Lua reset take effect at the next launch), reading/writing binding-set XML files.
+- **Menu slow at the monitor's size (2560x1440).** The window client rasterizes the menu on the CPU
+  (`zomboid_scene::ui_raster`); with the frame now at Core's size (4x the pixels of 1280x720) it ran on one thread every
+  window frame. Now: the frame is cut into bands of rows drawn on their own threads (each pixel runs the same entries
+  in the same order, so the bytes are the same: test `row_bands_give_the_bytes_one_pass_gives`, 1 vs 2/7/16/61 bands,
+  stencil, alpha test, texture, overlay; both outputs), the f32-to-RGBA8 step runs in each band, and a frame whose draw
+  list, size and texture pixels (video frame, animated texture) did not change keeps the last pixels and skips the
+  texture upload. Measured (`ZRS_FRAME_TIMES=1`, headless shot of the main menu, 130 frames, profile copy, 16 threads;
+  "raster" = the mean per frame): 1280x720 45 ms before, 11 ms with bands, 7 ms with the skip; 2560x1440 181-212 ms
+  before, 30 ms with bands, 16-18 ms with the skip (session logic 1-4 ms). A white 1920x1023 rectangle on black in
+  a capture of the user's window (`screenshots/menu/usuario_lento.png` in the main checkout) does not show in a
+  headless 2560x1440 frame (`menu_2560x1440_headless.png`); the window was closed before it could be checked: UNKNOWN
+  (a capture artefact or another window is the likely cause; the user has a second 1920-wide monitor). Drawing the UI
+  layer on the GPU instead: NOT done.
 - **Terms of Service on every launch.** `ISTermsOfServiceUI.OnGameStateEnter` leaves at once when
   `getCore():getTermsOfServiceVersion() == 1`, and ACCEPT writes it with `saveOptions()`. The port never loaded
   options.ini at boot, so the check always failed. With `init_display`: a copy of `profile/` (`termsOfServiceVersion=1`)

@@ -104,6 +104,12 @@ struct App {
     /// The keys held, as LWJGL key codes
     keys: std::collections::BTreeSet<usize>,
     start: std::time::Instant,
+    /// `ZRS_FRAME_TIMES=1`: the mean time of the port's frame and of the rasterizing, every 60 frames (stderr)
+    frame_times: FrameTimes,
+    /// The last menu frame: its size, its draws and its pixels
+    last_menu: Option<LastMenuFrame>,
+    /// Whether `frame` made new pixels (else the window's texture already holds them)
+    frame_changed: bool,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
     /// The menu video frame last copied into the cache
@@ -126,10 +132,13 @@ struct App {
 impl App {
     /// The pixels of the animated textures the frame just made (GameLoadingState's walking man: AnimatedTexture's frame
     /// Textures) into the rasterizer's cache, as the TextureIDs' glTexImage2D does.
-    fn upload_animated(&mut self) {
+    fn upload_animated(&mut self) -> bool {
+        let mut any = false;
         for u in self.session.take_animated_uploads() {
             self.cache.set_rgba(&u.path, &u.rgba, u.width, u.height);
+            any = true;
         }
+        any
     }
 
     /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
@@ -175,7 +184,8 @@ impl App {
 
     /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
     /// UIManager.update's doTick).
-    fn frame(&mut self) -> anyhow::Result<Vec<u8>> {
+    fn frame(&mut self) -> anyhow::Result<std::sync::Arc<[u8]>> {
+        let t0 = std::time::Instant::now();
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -196,7 +206,7 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
-        self.upload_animated();
+        let mut pixels_changed = self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
         crate::sound::with(|s| {
@@ -210,6 +220,7 @@ impl App {
                 self.cache
                     .set_rgba(&t.data_path, &v.rgba, t.width as usize, t.height as usize);
                 self.video_serial = v.serial;
+                pixels_changed = true;
             }
         }
         // GameWindow.frameStep after logic(): Core.setScreenSize at the display's size
@@ -228,13 +239,35 @@ impl App {
             }
             Vec::new()
         });
-        let rgba = rasterize_with_overlays(
-            &self.session.sprites(),
-            self.size.0 as usize,
-            self.size.1 as usize,
-            &mut self.cache,
-            &overlays,
-        );
+        let t1 = std::time::Instant::now();
+        // the same draws over the same pixels give the same frame: the last one is kept (the menu's still screens,
+        // and the window's frames between two video frames)
+        let sprites = self.session.sprites();
+        let draws = &sprites.sprite[..sprites.num_sprites];
+        let same = !pixels_changed
+            && overlays.is_empty()
+            && self
+                .last_menu
+                .as_ref()
+                .is_some_and(|(size, last, _)| *size == self.size && last.as_slice() == draws);
+        self.frame_changed = !same;
+        let rgba = match (&self.last_menu, same) {
+            (Some((_, _, rgba)), true) => rgba.clone(),
+            _ => {
+                let rgba: std::sync::Arc<[u8]> = rasterize_with_overlays(
+                    &sprites,
+                    self.size.0 as usize,
+                    self.size.1 as usize,
+                    &mut self.cache,
+                    &overlays,
+                )
+                .into();
+                self.last_menu = Some((self.size, draws.to_vec(), rgba.clone()));
+                rgba
+            }
+        };
+        drop(sprites);
+        self.frame_times.add(self.size, t1 - t0, t1.elapsed());
         for e in self.session.boot_errors.drain(..) {
             eprintln!("boot (not ported yet): {e}");
         }
@@ -533,20 +566,22 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let Some(l) = &mut self.live else { return };
-                l.queue.write_texture(
-                    l.tex.as_image_copy(),
-                    &rgba,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(self.size.0 * 4),
-                        rows_per_image: Some(self.size.1),
-                    },
-                    wgpu::Extent3d {
-                        width: self.size.0,
-                        height: self.size.1,
-                        depth_or_array_layers: 1,
-                    },
-                );
+                if self.frame_changed {
+                    l.queue.write_texture(
+                        l.tex.as_image_copy(),
+                        &rgba,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(self.size.0 * 4),
+                            rows_per_image: Some(self.size.1),
+                        },
+                        wgpu::Extent3d {
+                            width: self.size.0,
+                            height: self.size.1,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
                 use wgpu::CurrentSurfaceTexture as T;
                 match l.surface.get_current_texture() {
                     T::Success(f) | T::Suboptimal(f) => {
@@ -910,6 +945,9 @@ pub fn run(
             buttons: [false; 8],
             keys: Default::default(),
             start: std::time::Instant::now(),
+            frame_times: FrameTimes::default(),
+            last_menu: None,
+            frame_changed: true,
             last_tick_ms: -100,
             video_serial: 0,
             last_ui: Vec::new(),
@@ -1179,5 +1217,41 @@ fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
         K::SuperRight => 347,
         K::ContextMenu => 348,
         _ => -1,
+    }
+}
+
+/// A menu frame kept for the next: its size, its draws and its pixels.
+type LastMenuFrame = (
+    (u32, u32),
+    Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
+    std::sync::Arc<[u8]>,
+);
+
+/// The menu's frame times (`ZRS_FRAME_TIMES=1`): the session's frame (Lua, UI, video, previews) and the rasterizing.
+#[derive(Default)]
+struct FrameTimes {
+    n: u32,
+    logic: std::time::Duration,
+    raster: std::time::Duration,
+}
+
+impl FrameTimes {
+    fn add(&mut self, size: (u32, u32), logic: std::time::Duration, raster: std::time::Duration) {
+        if std::env::var_os("ZRS_FRAME_TIMES").is_none() {
+            return;
+        }
+        self.n += 1;
+        self.logic += logic;
+        self.raster += raster;
+        if self.n == 60 {
+            eprintln!(
+                "frame-times {}x{}: logic {:.2} ms, raster {:.2} ms (mean of 60)",
+                size.0,
+                size.1,
+                self.logic.as_secs_f64() * 1000.0 / 60.0,
+                self.raster.as_secs_f64() * 1000.0 / 60.0
+            );
+            *self = FrameTimes::default();
+        }
     }
 }
