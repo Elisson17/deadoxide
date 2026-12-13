@@ -1,6 +1,6 @@
 //! zombie.characters.BodyDamage.Nutrition: calories, macronutrients and body weight, as a save stores them.
 use super::body_sim::{BodyWorld, CharCtx};
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::inventory::inventory_item::not_ported;
 
 /// zombie.characters.BodyDamage.Nutrition: the saved fields and what `update` keeps between ticks.
@@ -20,6 +20,15 @@ pub struct Nutrition {
 }
 
 impl Nutrition {
+    /// zombie.characters.BodyDamage.Nutrition.save: five floats in getter order.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_float(self.calories);
+        output.put_float(self.proteins);
+        output.put_float(self.lipids);
+        output.put_float(self.carbohydrates);
+        output.put_float(self.weight as f32);
+    }
+
     /// zombie.characters.BodyDamage.Nutrition.load through the clamping setters. A weight below 35 also damages the
     /// character (`setWeight`), which is not ported.
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
