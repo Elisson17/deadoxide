@@ -29,11 +29,13 @@ use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
 use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
-use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightPower};
+use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightFeed, LightPower};
 use zomboid_engine::zombie::iso::lighting_jni::{
     feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
 };
-use zomboid_engine::zombie::iso::lighting_native::{LightingState, LightingVisibility, LEVEL_OFFSET};
+use zomboid_engine::zombie::iso::lighting_native::{
+    LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, LEVEL_OFFSET,
+};
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     circle_stencil_corner, circle_stencil_edge, do_cutaway_shader, is_cutaway_n, is_cutaway_nw,
     is_cutaway_w, runs_cutaway_shader, CircleStencilCornerInput, CircleStencilEdgeInput,
@@ -156,6 +158,10 @@ struct Prepared {
     lighting: Option<(LightingState, VisKey)>,
     /// the sky colour (`GameTime.getSkyLightLevel`) the colour inputs of `lighting` were fed with
     lighting_sky: Option<i32>,
+    /// lighting-thread mode: the sky this window's squares were handed to the thread with (`Some` once handed)
+    thread_fed: Option<Option<i32>>,
+    /// lighting-thread mode: the vision key of the last pass asked for
+    thread_key: Option<VisKey>,
     center: (i32, i32),
     stamps: Vec<((i32, i32), u64)>,
     st: ChunkStatics,
@@ -204,6 +210,178 @@ pub struct CutawayView {
     seen_new: Vec<(i32, i32, i32)>,
     /// the view-cone shadow of the last `update`
     shadow: VisionShadow,
+    /// `zombie.iso.LightingThread` (`PerformanceSettings.lightingThread`): the lighting passes run on a thread of their
+    /// own and `update` reads the last finished one; `None` runs them inline (the deterministic mode of a single frame).
+    lighting_thread: Option<LightingThread>,
+    /// lighting-thread mode: the flag bytes of the last finished pass, what the cutaway's visibility reads
+    published: Option<Arc<VisSnapshot>>,
+    /// lighting-thread mode: the colour half must run again (light power or sky changed) at the next pass
+    colour_dirty: bool,
+}
+
+/// One pass asked of the lighting thread (`LightingJNI.update` on the main thread hands it the squares and the player).
+struct LightJob {
+    /// a new window's squares, fed but not yet passed (`updateChunk` of every chunk); `None` keeps the thread's state
+    state: Option<Box<LightingState>>,
+    /// `updatePlayer`
+    player: VisPlayer,
+    /// run the vision pass (`false`: only the colour half, for a change of the lights)
+    vision: bool,
+    /// the sky light and the lights of `checkLights`, for the colour half; `None` while it is off
+    colour: Option<(i32, LightFeed)>,
+}
+
+/// The square lights of a pass and the chunks (wx, wy) whose lights changed since the previous published map.
+type PublishedLights = (Arc<LightMap>, Vec<(i32, i32)>);
+
+/// What a finished pass publishes to the main thread.
+struct LightResult {
+    snapshot: VisSnapshot,
+    /// the squares (x, y, level) that became seen in this pass
+    seen_new: Vec<(i32, i32, i32)>,
+    /// the square lights and the chunks whose lights changed since the previous published map
+    colour: Option<PublishedLights>,
+}
+
+/// The thread of `zombie.iso.LightingThread.threadLoop`: one pass per job. At most `lightingFps` passes a second: the
+/// caller (`CutawayView::update`) holds the next job back by its frame clock, as `Display.sync(lightingFps)` does.
+struct LightingThread {
+    jobs: std::sync::mpsc::Sender<LightJob>,
+    results: std::sync::mpsc::Receiver<Result<LightResult, String>>,
+    in_flight: bool,
+    /// the frame clock (ms) when the last pass was asked for
+    last_start: Option<i64>,
+    /// `PerformanceSettings.lightingFps`
+    fps: i32,
+}
+
+impl LightingThread {
+    fn spawn(fps: i32) -> Result<Self, String> {
+        let (jobs, job_rx) = std::sync::mpsc::channel::<LightJob>();
+        let (result_tx, results) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("Lighting Thread".into())
+            .spawn(move || {
+                let mut state: Option<LightingState> = None;
+                let mut prev_map: Option<Arc<LightMap>> = None;
+                let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
+                for job in job_rx {
+                    let result = run_light_job(job, &mut state, &mut prev_map, &mut seen);
+                    if result_tx.send(result).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| format!("lighting thread: {e}"))?;
+        Ok(Self {
+            jobs,
+            results,
+            in_flight: false,
+            last_start: None,
+            fps: fps.max(1),
+        })
+    }
+}
+
+/// One pass of the lighting thread: the vision half on the thread's state (a new window's first pass is
+/// `update(true)`, as `build_lighting`), the seen squares, then the colour half when it is on.
+fn run_light_job(
+    job: LightJob,
+    state: &mut Option<LightingState>,
+    prev_map: &mut Option<Arc<LightMap>>,
+    seen: &mut HashSet<(i32, i32, i32)>,
+) -> Result<LightResult, String> {
+    if let Some(fed) = job.state {
+        let mut fed = *fed;
+        fed.player = job.player;
+        fed.update(true);
+        *state = Some(fed);
+    } else if job.vision {
+        let st = state
+            .as_mut()
+            .ok_or("lighting thread: a pass before any window")?;
+        st.player = job.player;
+        st.update(false);
+    }
+    let st = state.as_ref().ok_or("lighting thread: no window")?;
+    let mut seen_new = Vec::new();
+    for (k, sq) in &st.squares {
+        if sq.flags & 1 != 0 {
+            let key = (k.0, k.1, k.2 - LEVEL_OFFSET);
+            if seen.insert(key) {
+                seen_new.push(key);
+            }
+        }
+    }
+    let colour = job.colour.map(|(sky, feed)| {
+        let map: LightMap = colour_pass(st, &feed.lamps, &feed.rooms, sky)
+            .into_iter()
+            .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
+            .collect();
+        let changed = light_changed_chunks(prev_map.as_deref(), &map);
+        let map = Arc::new(map);
+        *prev_map = Some(Arc::clone(&map));
+        (map, changed)
+    });
+    Ok(LightResult {
+        snapshot: st.vis_snapshot(),
+        seen_new,
+        colour,
+    })
+}
+
+/// The lights `checkLights` hands to the library: the room lights and placed lamps of the window (none without power).
+fn light_feed(
+    meta: &zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
+    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    st: &ChunkStatics,
+    center: (i32, i32),
+    power: Option<LightPower>,
+) -> LightFeed {
+    let Some(power) = power else {
+        return LightFeed::default();
+    };
+    let width = 2 * WINDOW_RADIUS + 1;
+    let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
+    let chunks: Vec<&_> = st.chunks.iter().collect();
+    let squares = SquareGrid(
+        chunks
+            .iter()
+            .flat_map(|c| {
+                (c.get_min_level()..=c.get_max_level())
+                    .flat_map(move |z| c.get_squares_for_level(z).iter().flatten())
+            })
+            .map(|q| ((q.x, q.y, q.z), &**q))
+            .collect(),
+    );
+    check_lights(
+        meta,
+        sm,
+        alias,
+        &chunks,
+        (x0, y0, x0 + width * 8, y0 + width * 8),
+        &squares,
+        power,
+    )
+}
+
+/// The chunks (wx, wy) of the squares whose light differs between two maps (a square in only one of them counts).
+fn light_changed_chunks(old: Option<&LightMap>, map: &LightMap) -> Vec<(i32, i32)> {
+    let mut changed: Vec<(i32, i32)> = Vec::new();
+    for (k, v) in map {
+        if old.is_none_or(|o| o.get(k) != Some(v)) {
+            changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
+        }
+    }
+    if let Some(o) = old {
+        for k in o.keys().filter(|k| !map.contains_key(k)) {
+            changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
+        }
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    changed
 }
 
 fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
@@ -331,6 +509,21 @@ fn build_lighting(
     sky: Option<i32>,
     seen: &HashSet<(i32, i32, i32)>,
 ) -> LightingState {
+    let mut ls = feed_lighting(st, sm, alias, center, sky, seen);
+    ls.player = args.player;
+    ls.update(true);
+    ls
+}
+
+/// `build_lighting` without its first pass: the window's squares fed to a new library state (`updateChunk`).
+fn feed_lighting(
+    st: &ChunkStatics,
+    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    center: (i32, i32),
+    sky: Option<i32>,
+    seen: &HashSet<(i32, i32, i32)>,
+) -> LightingState {
     let width = 2 * WINDOW_RADIUS + 1;
     let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
     let mut all = Vec::new();
@@ -353,14 +546,22 @@ fn build_lighting(
         }
         ls.set_square(v);
     }
-    ls.player = args.player;
-    ls.update(true);
     ls
 }
 
 impl CutawayView {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `PerformanceSettings.lightingThread`: `Some(lightingFps)` runs the lighting passes on their own thread, at most
+    /// that many a second, as the original's `LightingThread` (a frame shows the last finished pass); `None` (the
+    /// default) runs them inline in `update` whenever their inputs change, so a single frame (`--shot`) is complete.
+    pub fn set_lighting_thread(&mut self, fps: Option<i32>) -> Result<(), String> {
+        self.lighting_thread = fps.map(LightingThread::spawn).transpose()?;
+        self.published = None;
+        self.prepared = None;
+        Ok(())
     }
 
     /// The character state `LightingJNI.updatePlayer` reads, for the following frames (`None`: the oracle's constants).
@@ -379,6 +580,7 @@ impl CutawayView {
     pub fn set_sky_light(&mut self, sky: Option<i32>) {
         if self.sky_light != sky {
             self.sky_light = sky;
+            self.colour_dirty = true;
             if sky.is_none() {
                 self.light_map = None;
                 self.light_map_prev = None;
@@ -391,7 +593,12 @@ impl CutawayView {
     pub fn set_light_power(&mut self, power: Option<LightPower>) {
         if self.light_power != power {
             self.light_power = power;
-            self.light_map = None;
+            if self.lighting_thread.is_some() {
+                // the published map stays on screen until the thread's next pass replaces it
+                self.colour_dirty = true;
+            } else {
+                self.light_map = None;
+            }
         }
     }
 
@@ -461,7 +668,74 @@ impl CutawayView {
         let args = player_args(self.vision.as_ref(), &mut self.lerp, &p.st, &p.handles, &player);
         let key = vis_key(&player, &args);
         let mut computed = false;
-        if p.lighting.is_none() || p.lighting_sky != self.sky_light {
+        if let Some(thread) = self.lighting_thread.as_mut() {
+            // LightingThread: take the passes that finished, then hand the next one over when its inputs changed and the
+            // thread is free, at most `lightingFps` a second (Display.sync)
+            let mut finished = Vec::new();
+            while let Ok(r) = thread.results.try_recv() {
+                thread.in_flight = false;
+                finished.push(r);
+            }
+            let sky = self.sky_light;
+            let full = p.thread_fed != Some(sky);
+            let vision = full || p.thread_key != Some(key);
+            let due = thread
+                .last_start
+                .is_none_or(|t| time_ms - t >= 1000 / i64::from(thread.fps));
+            if !thread.in_flight && (vision || self.colour_dirty) && due {
+                let state = full
+                    .then(|| Box::new(feed_lighting(&p.st, sm, alias, center, sky, &self.seen)));
+                let colour = sky.map(|sky| {
+                    (
+                        sky,
+                        light_feed(meta, sm, alias, &p.st, center, self.light_power),
+                    )
+                });
+                if thread
+                    .jobs
+                    .send(LightJob {
+                        state,
+                        player: args.player,
+                        vision,
+                        colour,
+                    })
+                    .is_ok()
+                {
+                    thread.in_flight = true;
+                    thread.last_start = Some(time_ms);
+                    p.thread_fed = Some(sky);
+                    p.thread_key = Some(key);
+                    self.colour_dirty = false;
+                }
+            }
+            // the view's first pass: wait for it, so no frame is drawn before there is any visibility
+            if self.published.is_none() && finished.is_empty() && thread.in_flight {
+                if let Ok(r) = thread.results.recv() {
+                    thread.in_flight = false;
+                    finished.push(r);
+                }
+            }
+            for r in finished {
+                match r {
+                    Ok(r) => {
+                        self.published = Some(Arc::new(r.snapshot));
+                        for sq in r.seen_new {
+                            if self.seen.insert(sq) {
+                                self.seen_new.push(sq);
+                            }
+                        }
+                        if let Some((map, changed)) = r.colour {
+                            self.light_changed.extend(changed);
+                            self.light_changed.sort_unstable();
+                            self.light_changed.dedup();
+                            self.light_map_prev = Some(Arc::clone(&map));
+                            self.light_map = Some(map);
+                        }
+                    }
+                    Err(e) => eprintln!("{e}"),
+                }
+            }
+        } else if p.lighting.is_none() || p.lighting_sky != self.sky_light {
             // a new window, a changed world or the sky: feed every square to a new library state (`updateChunk`)
             p.lighting = Some((
                 build_lighting(&p.st, sm, alias, center, &args, self.sky_light, &self.seen),
@@ -539,56 +813,20 @@ impl CutawayView {
             }
             self.shadow = VisionShadow { verts: Arc::clone(&p.shadow), level: fz };
         }
-        let Some((lstate, _)) = p.lighting.as_ref() else {
-            return Vec::new();
+        let vis_source: &dyn VisFlags = match (&self.published, p.lighting.as_ref()) {
+            (Some(published), _) if self.lighting_thread.is_some() => published.as_ref(),
+            (_, Some((lstate, _))) if self.lighting_thread.is_none() => lstate,
+            _ => return Vec::new(),
         };
-        if let (Some(sky), None) = (self.sky_light, &self.light_map) {
-            // the lights `checkLights` hands to the library: room lights and placed lamps of the window (none without power)
-            let feed = match self.light_power {
-                Some(power) => {
-                    let width = 2 * WINDOW_RADIUS + 1;
-                    let (x0, y0) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
-                    let chunks: Vec<&_> = p.st.chunks.iter().collect();
-                    let squares = SquareGrid(
-                        chunks
-                            .iter()
-                            .flat_map(|c| {
-                                (c.get_min_level()..=c.get_max_level())
-                                    .flat_map(move |z| c.get_squares_for_level(z).iter().flatten())
-                            })
-                            .map(|q| ((q.x, q.y, q.z), &**q))
-                            .collect(),
-                    );
-                    check_lights(
-                        &state.world.meta_grid,
-                        sm,
-                        alias,
-                        &chunks,
-                        (x0, y0, x0 + width * 8, y0 + width * 8),
-                        &squares,
-                        power,
-                    )
-                }
-                None => Default::default(),
-            };
+        if let (Some(sky), None, Some((lstate, _))) =
+            (self.sky_light, &self.light_map, p.lighting.as_ref())
+        {
+            let feed = light_feed(meta, sm, alias, &p.st, center, self.light_power);
             let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, sky)
                 .into_iter()
                 .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))
                 .collect();
-            let mut changed: Vec<(i32, i32)> = Vec::new();
-            let old = self.light_map_prev.as_deref();
-            for (k, v) in &map {
-                if old.is_none_or(|o| o.get(k) != Some(v)) {
-                    changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
-                }
-            }
-            if let Some(o) = old {
-                for k in o.keys().filter(|k| !map.contains_key(k)) {
-                    changed.push((k.0.div_euclid(8), k.1.div_euclid(8)));
-                }
-            }
-            changed.sort_unstable();
-            changed.dedup();
+            let changed = light_changed_chunks(self.light_map_prev.as_deref(), &map);
             self.light_changed.extend(changed);
             self.light_changed.sort_unstable();
             self.light_changed.dedup();
@@ -597,7 +835,7 @@ impl CutawayView {
             self.light_map = Some(map);
         }
         let lighting_vis = LightingVisibility {
-            state: lstate,
+            state: vis_source,
             player_x: fx,
             player_y: fy,
             forward_direction: IsoDirections::from_angle_xy(player.forward.0, player.forward.1).ordinal(),
@@ -821,6 +1059,8 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
     let mut p = Prepared {
         lighting: None,
         lighting_sky: None,
+        thread_fed: None,
+        thread_key: None,
         center,
         stamps,
         st,
