@@ -2959,6 +2959,16 @@ impl ApplicationHandler for App {
             ..
         } = parts;
         let mut gfx = gfx;
+        // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
+        // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
+        if !std::env::args().any(|a| a == "--no-lighting-thread") {
+            let fps =
+                zomboid_engine::zombie::core::performance_settings::PerformanceSettings::default()
+                    .lighting_fps;
+            if let Err(e) = gfx.cutaway.set_lighting_thread(Some(fps)) {
+                log::warn!("{e}; lighting stays on the render thread");
+            }
+        }
         if let Some(path) = &self.gpu_profile_path {
             match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
                 Ok(Some(p)) => {

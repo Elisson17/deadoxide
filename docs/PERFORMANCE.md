@@ -3,6 +3,125 @@
 The desktop renderer still draws original sprites and depth maps. It does
 not replace them with approximate meshes or reduce the simulation tick rate.
 
+This file is the port's performance record: the plan and status first (what is being done, what comes later), then the
+older measurement rounds. Same rule as the rest of the repo: no claim without a measurement you ran, and the real game
+is the specification. A change that only moves *when* or *where* work runs (a thread, a cache) must leave the oracle
+cases byte-identical; a change that alters what a frame shows (a held re-bake, a budget) is an opt-in switch whose
+"off" is the original behaviour, and says so here.
+
+Ideas credited to **PZ_Optimization** come from github.com/xD3I/PZ_Optimization (class overrides for the Java game, by
+xD3I). That repository has no licence: only the ideas are used, never its code or text. Its numbers are for the Java
+game on 42.22 and do not transfer; every number in this file is the port's own.
+
+## Plan and status
+
+### Window baseline (2026-12-13, Windows 11, RX 9070 XT, 165 Hz Fifo, release, `32_45 --no-zombies`, 1500 frames, standing)
+
+```sh
+zomboid-client .. 32_45 --no-zombies --profile --profile-frames 1500 --profile-output fp.csv --memory-profile-output mem.csv
+```
+
+(Run a copy of the exe from a temp folder when other sessions build in the same `target/`: a running exe cannot be
+overwritten on Windows and their build fails. A fresh world needs `--no-zombies` on Windows, see Known problems.)
+
+| Configuration | mean fps | p50 | p95 | max |
+|---|---|---|---|---|
+| default | 81 | 6.3 ms | 28.3 ms | 79 ms |
+| `--no-light` | 96 | 7.4 ms | 26.7 ms | 59 ms |
+| `ZOMBOID_NO_CUTAWAY=1` | 84 | 6.3 ms | 28.5 ms | 85 ms |
+| `--no-light` + `ZOMBOID_NO_CUTAWAY=1` | **165** (vsync) | 6.1 ms | 6.5 ms | 9 ms |
+
+- The cost is CPU in the `draw` phase (GPU wait 0): ordinary frames ~6 ms, one frame in 3-4 at 25-30 ms.
+- Cause: `CutawayView::update` (`crates/zomboid-scene/src/cutaway_view.rs`) runs on the render thread every frame: the
+  whole-window vision pass (`LightingState::update`) whenever `vis_key` changes (exact bits of the look vector, cone and
+  perception distance), then the colour pass and `check_lights` (a HashMap of every square of the window), then the
+  re-render of every chunk whose light changed, all in that frame. The original runs this in `zombie.iso.LightingThread`
+  (its own thread, `Thread.sleep(13L)` between passes) and the render never waits for it.
+- Memory: steady after load, no leak over 75 s of walking: ~2.2 GB working set, 3.7 GB private. Accounted by the
+  client: GPU pages 785 MB (budget 1.5 GB), decoded texture pages 256 MB (budget full), atlas 73 MB, FBOs 103 MB, the
+  4065 lot headers 56 MB, depth caches ~67 MB. Not accounted: Lua states, animation clips, WorldGen, the population
+  grid, the world held twice (streamer worker + scene mirror).
+
+### In progress: lighting and cutaway off the render thread (branch `feat/perf-lighting-load`)
+
+| Step | Origin | Kind | Status |
+|---|---|---|---|
+| Vision + colour lighting pass on a worker; the frame uses the last finished pass | the original's `LightingThread` | parity: same results, the original's timing | **done** (window only; `--no-lighting-thread` keeps it inline) |
+| Lighting-only chunk re-renders spread over frames (a budget per frame) | PZ_Optimization `lightingRebakeBudget` | opt-in (old light for a few frames) | planned |
+| View-cone polygon (`VisibilityPolygon2`) on the worker | PZ_Optimization `visPolyAsync` | parity | planned |
+| Buildings-in-front scan every N frames while square and facing are unchanged; wall visits within a radius | PZ_Optimization `gridStackInterval`, `cutawayRadius` | opt-in | planned |
+
+The lighting thread (`CutawayView::set_lighting_thread`, called by the window with `PerformanceSettings.lightingFps` =
+15): the main thread hands it a job (a new window's fed squares, the player, the sky and the `checkLights` lights) at
+most every 1000/15 ms and only when an input changed; the thread runs the vision pass, the seen-square diff, the colour
+pass and the changed-chunk diff of the light map, and publishes a `VisSnapshot` (the flag bytes the cutaway reads) and
+the light map. The frame never waits, except for the very first pass of a session, so the first frame is lit as
+before. `--shot`, `pz-dump` and the tests do not call it and stay on the inline path, byte for byte.
+
+Measured (same build, same setup as the baseline above, 1500 frames standing):
+
+| Mode | mean fps | p50 | p95 | p99 | max | `CutawayView::update` mean / p95 / max |
+|---|---|---|---|---|---|---|
+| inline (`--no-lighting-thread`) | 104 | — | 22.1 ms | — | 78 ms | 5.81 / 17.4 / 26.8 ms (colour pass 4.5 ms mean, vision 0.4 ms) |
+| lighting thread | **164** (vsync) | 6.06 ms | 8.46 ms | 8.98 ms | 19.9 ms | 1.18 / 2.94 / 6.5 ms |
+
+- The colour pass was the cost, not the vision pass. What is left on the render thread is feeding a job
+  (`check_lights` over the window, up to 4.5 ms when it runs) and the cutaway walk (~0.9 ms).
+- The chunk re-render after a light change (`refresh_cutaway`) measured ~0 ms standing (max 2 ms), so the re-bake budget
+  stays planned until a measurement (walking, a lamp toggled, lightning) shows it matters.
+- Image check: frames 300-302 at 1280x720, thread vs inline, differ in ~1,700 pixels (0.19%): the player sprite and
+  single pixels along the view-cone edge. Two inline runs differ in ~850-1,400 pixels in the same places (the cone and
+  the animation already depend on the frame clock), so the thread adds about one 15 Hz step of cone lag, the
+  original's own behaviour. No cell lit differently was found.
+
+### In progress: load time (click to first world frame ~11 s, docs/PORT.md "Start-of-world timing")
+
+| Step | Origin | Kind | Status |
+|---|---|---|---|
+| Cache of the parsed `.X` clip names and durations: a memo for the process plus a file on disk | PZ_Optimization `animClipCache` | parity (keyed by path, size, mtime; `animclips` oracle OK) | **done**, small gain (below) |
+| Texture pack page index | PZ_Optimization `packIndex` | parity | measure first |
+| Lua chunks compiled once, in parallel, cached by name + contents | PZ_Optimization `luaPrecompile` | parity | measure first |
+| Script comment stripping in one pass (the original is quadratic) | PZ_Optimization `scriptParserFast` | parity, script oracle | measure first |
+| Chunk square recalculation in parallel, published in queue order | PZ_Optimization `parallel`/`workers` | parity, chunk oracles | measure first |
+
+The clip cache (`animation_clips.rs`): before, the 2,209 `.X` files of `Human` (508 MB) were parsed for their clip names
+and durations by every `AnimationClips::load` of a start (player, zombie renderer, menu avatar), and the take-once
+preparse made the later loads parse again. Now one memo serves the whole process and `x_animations.v1.bin` (320 KB;
+`%LOCALAPPDATA%\zomboid-rs` on Windows, `$XDG_CACHE_HOME/zomboid-rs` on Linux, `ZOMBOID_RS_CACHE` overrides it, empty
+turns it off) serves the next start. Any file whose size or mtime changed is parsed again; a damaged cache file is
+ignored. Measured (window, `32_45 --no-zombies --start-phases`): `PlayerLocomotionAssets::load` 1.90 s -> 1.65 s; launch to
+first world frame 16.0-17.4 s off vs 15.4-15.8 s warm (2 runs each, noisy). The rest of that phase is the on-demand
+keyframe parse (`with_keyframes`), not cached yet: the next candidate here, measured first.
+
+### Later (parts of the game the port has not ported yet)
+
+When each of these is ported, port it the original way first (oracle), then consider the idea:
+
+- **Puddles**: packed puddle vertices kept per chunk level, re-sent only on light change, chunk edge or re-bake
+  (PZ_Optimization `puddleCache`); early-depth puddle shaders without a `gl_FragDepth` write (`puddleEarlyZ`).
+- **Rain**: splash starts by geometric skipping instead of one RNG draw per idle square per frame (`rainSplashesFast`;
+  changes the RNG stream, opt-in only); rain particles packed once per screen cell (`rainTiles`).
+- **Lightning**: spread a strike's light-only re-bakes over frames; the original stalls 50-90 ms five times a strike.
+- **Heavy fog**: one pass into a quarter-size fog buffer instead of one screen rectangle per tile row per level (`fogPass`).
+- **Zombies**: bone math, action states, skinning palettes and draw preparation on worker threads (`frameThreads`,
+  `charDrawPrep`); simulation level of detail by distance (opt-in).
+- **Player line of sight**: an identity set beside the remembered-objects stack (`playerLosFast`).
+- **World sound / house alarms**: memoise the square walk quadratic in the radius (`worldSoundFast`).
+- **Ambient sound zones**: reuse the 80x80 zone scan while the listener's square is unchanged (`soundZoneCache`).
+- **Hot save**: the original serialises meta grid, time, world map and entities whenever the chunk save queue drains;
+  throttle it (`hotsaveIntervalSec`, opt-in: changes save timing).
+- **Chunk hand-off**: at most 1 + queue/8 new chunks a frame (`chunkHandoffDivisor`).
+- **Camera zoom**: keep chunk textures inside the widest zoom's rect, plan the bakes a zoom reveals over frames
+  (`zoomRetain`).
+- **Trees and translucent tiles baked into the chunk texture** (`treesInChunkTexture`): changes draw order, opt-in only.
+- **Memory**: lower the decoded-page and GPU-page budgets; drop the second copy of the world (streamer + mirror).
+
+### Known problems found while measuring
+
+- On Windows a fresh world without `--no-zombies` exits at start: `PopulationBridge::start` returns "population bridge
+  currently verified only on Linux x86_64" (`crates/zomboid-engine/src/native/population_bridge.rs`), so `play.cmd`
+  without a save closes the window.
+
 ## Run and diagnose
 
 ```sh
