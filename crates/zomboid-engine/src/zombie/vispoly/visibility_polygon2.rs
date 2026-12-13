@@ -287,9 +287,9 @@ impl Drawer<'_> {
         let dba_y = by - ay;
         let inv = 1.0 / (dba_y * dir_x - dba_x * dir_y);
         let t = (dba_x * doa_y - dba_y * doa_x) * inv;
-        if t >= 0.0 && t <= 1500.0 {
+        if (0.0..=1500.0).contains(&t) {
             let t2 = (doa_y * dir_x - doa_x * dir_y) * inv;
-            if t2 >= 0.0 && t2 <= 1.0 {
+            if (0.0..=1.0).contains(&t2) {
                 return true;
             }
         }

@@ -36,7 +36,7 @@ pub fn polygon_depth(centre: [f32; 2], x: f32, y: f32, z: f32) -> f32 {
 pub fn project(shadow: &VisionShadow, centre: [f32; 2]) -> Vec<f32> {
     let z = shadow.level as f32;
     let mut out = Vec::with_capacity(shadow.verts.len());
-    for v in shadow.verts.chunks_exact(3) {
+    for v in shadow.verts.as_chunks::<3>().0 {
         let p = zomboid_scene::scene::iso(v[0], v[1], shadow.level);
         // addVertex: the depth of the vertex's square, then `+ -1.0E-4F`; the vertex shader takes 1.0E-4 off again
         let d = polygon_depth(centre, v[0], v[1], z) - 1.0e-4 - 1.0e-4;
