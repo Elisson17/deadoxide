@@ -474,10 +474,37 @@ impl AnimationClips {
     }
 }
 
-/// Files `preparse_x_files` has read and parsed ahead of `load`, by path (each is taken out by the first load that
-/// reads it). Scheduling only: a parse here is the same `read_x_animations` of the same bytes.
-static PREPARSED: std::sync::Mutex<Option<HashMap<PathBuf, Vec<XAnimation>>>> =
-    std::sync::Mutex::new(None);
+/// The `.X` metadata parsed in this process, by path, with the file's stamp when it was read. A later `load` (the player,
+/// the zombie renderer and the menu avatar each load the clips) takes it from here instead of reading the 2,209 files
+/// (~500 MB) again. Scheduling and caching only: an entry is the `read_x_animations` of the same bytes, and an entry whose
+/// file changed since (length or modification time) is parsed again.
+/// `.X` metadata by path, with the stamp of the file it was parsed from.
+type XMemo = HashMap<PathBuf, (FileStamp, Vec<XAnimation>)>;
+
+static PARSED: std::sync::Mutex<Option<XMemo>> = std::sync::Mutex::new(None);
+
+/// A file's length and modification time (seconds, nanoseconds since the Unix epoch): what the caches check before
+/// reusing a parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    secs: u64,
+    nanos: u32,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let m = std::fs::metadata(path).ok()?;
+    let t = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(FileStamp {
+        len: m.len(),
+        secs: t.as_secs(),
+        nanos: t.subsec_nanos(),
+    })
+}
 
 /// Read and parse, on a thread of its own, the `.X` files `load(fs, mesh)` will read, so that load takes them parsed
 /// (a window client starts this while its loading screen is up). The returned handle ends when they are parsed.
@@ -499,42 +526,177 @@ pub fn preparse_x_files(
         .name("x-preparse".into())
         .spawn(move || {
             // a file that fails is parsed again (and its error returned) by load
-            if let Ok(parsed) = read_x_files_parallel(&files) {
-                if let Ok(mut cache) = PREPARSED.lock() {
-                    cache
-                        .get_or_insert_with(HashMap::new)
-                        .extend(files.into_iter().zip(parsed));
-                }
-            }
+            let _ = read_x_files_preparsed(&files);
         })
         .map_err(|e| format!("x-preparse thread: {e}"))
 }
 
-/// `read_x_files_parallel`, taking the files `preparse_x_files` already parsed.
+/// `read_x_files_parallel` through the caches: this process's `PARSED`, then the disk cache (`x_cache_path`), then a
+/// parse of the files neither holds with an unchanged stamp. New parses are added to both.
 fn read_x_files_preparsed(files: &[PathBuf]) -> Result<Vec<Vec<XAnimation>>, String> {
-    let mut taken: Vec<Option<Vec<XAnimation>>> = match PREPARSED.lock() {
-        Ok(mut cache) => match cache.as_mut() {
-            Some(cache) => files.iter().map(|f| cache.remove(f)).collect(),
-            None => vec![None; files.len()],
-        },
-        Err(_) => vec![None; files.len()],
+    let stamps: Vec<Option<FileStamp>> = files.iter().map(|f| file_stamp(f)).collect();
+    let lookup = |memo: &XMemo| -> Vec<Option<Vec<XAnimation>>> {
+        files
+            .iter()
+            .zip(&stamps)
+            .map(|(f, s)| match (memo.get(f), s) {
+                (Some((cached, a)), Some(s)) if cached == s => Some(a.clone()),
+                _ => None,
+            })
+            .collect()
     };
-    let missing: Vec<PathBuf> = files
+    let mut taken = {
+        let mut memo = PARSED.lock().map_err(|e| e.to_string())?;
+        let memo = memo.get_or_insert_with(HashMap::new);
+        let mut taken = lookup(memo);
+        if taken.iter().any(Option::is_none) {
+            if let Some(disk) = x_cache_path().and_then(|p| read_x_cache(&p)) {
+                for (path, entry) in disk {
+                    memo.entry(path).or_insert(entry);
+                }
+                taken = lookup(memo);
+            }
+        }
+        taken
+    };
+    let missing: Vec<usize> = (0..files.len()).filter(|&i| taken[i].is_none()).collect();
+    if missing.is_empty() {
+        return Ok(taken.into_iter().flatten().collect());
+    }
+    let paths: Vec<PathBuf> = missing.iter().map(|&i| files[i].clone()).collect();
+    let parsed = read_x_files_parallel(&paths)?;
+    if let Ok(mut memo) = PARSED.lock() {
+        let memo = memo.get_or_insert_with(HashMap::new);
+        for (&i, a) in missing.iter().zip(&parsed) {
+            if let Some(s) = stamps[i] {
+                memo.insert(files[i].clone(), (s, a.clone()));
+            }
+        }
+        if let Some(p) = x_cache_path() {
+            if let Err(e) = write_x_cache(&p, memo) {
+                eprintln!("animation metadata cache {}: {e}", p.display());
+            }
+        }
+    }
+    for (i, a) in missing.into_iter().zip(parsed) {
+        taken[i] = Some(a);
+    }
+    Ok(taken.into_iter().flatten().collect())
+}
+
+/// Where the `.X` metadata cache lives: `ZOMBOID_RS_CACHE` if set (empty: no disk cache), else the user's cache folder
+/// (`%LOCALAPPDATA%` on Windows, `$XDG_CACHE_HOME` or `~/.cache` elsewhere) under `zomboid-rs`. Never the game folder.
+fn x_cache_path() -> Option<PathBuf> {
+    let dir = match std::env::var_os("ZOMBOID_RS_CACHE") {
+        Some(d) if d.is_empty() => return None,
+        Some(d) => PathBuf::from(d),
+        None => {
+            let base = if cfg!(windows) {
+                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            } else {
+                std::env::var_os("XDG_CACHE_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+            };
+            base?.join("zomboid-rs")
+        }
+    };
+    Some(dir.join("x_animations.v1.bin"))
+}
+
+const X_CACHE_MAGIC: &[u8; 8] = b"PZXANIM1";
+
+fn read_x_cache(path: &Path) -> Option<XMemo> {
+    let bytes = std::fs::read(path).ok()?;
+    decode_x_cache(&bytes)
+}
+
+/// The cache's bytes: the magic, then per file its path, stamp and animations (name, duration and ticks per second as
+/// the bits of the f64, so a cached value is the parsed one exactly). `None` for anything malformed.
+fn decode_x_cache(bytes: &[u8]) -> Option<XMemo> {
+    struct R<'a>(&'a [u8]);
+    impl R<'_> {
+        fn take(&mut self, n: usize) -> Option<&[u8]> {
+            if self.0.len() < n {
+                return None;
+            }
+            let (a, b) = self.0.split_at(n);
+            self.0 = b;
+            Some(a)
+        }
+        fn u32(&mut self) -> Option<u32> {
+            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+        }
+        fn u64(&mut self) -> Option<u64> {
+            Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        }
+        fn string(&mut self) -> Option<String> {
+            let n = self.u32()? as usize;
+            String::from_utf8(self.take(n)?.to_vec()).ok()
+        }
+    }
+    let mut r = R(bytes);
+    if r.take(8)? != X_CACHE_MAGIC {
+        return None;
+    }
+    let files = r.u32()?;
+    let mut out = HashMap::new();
+    for _ in 0..files {
+        let path = PathBuf::from(r.string()?);
+        let stamp = FileStamp {
+            len: r.u64()?,
+            secs: r.u64()?,
+            nanos: r.u32()?,
+        };
+        let n = r.u32()?;
+        let mut anims = Vec::new();
+        for _ in 0..n {
+            anims.push(XAnimation {
+                name: r.string()?,
+                duration_ticks: f64::from_bits(r.u64()?),
+                ticks_per_second: f64::from_bits(r.u64()?),
+            });
+        }
+        out.insert(path, (stamp, anims));
+    }
+    r.0.is_empty().then_some(out)
+}
+
+fn encode_x_cache(memo: &XMemo) -> Vec<u8> {
+    let mut entries: Vec<(&str, &(FileStamp, Vec<XAnimation>))> = memo
         .iter()
-        .zip(&taken)
-        .filter(|(_, t)| t.is_none())
-        .map(|(f, _)| f.clone())
+        .filter_map(|(p, e)| Some((p.to_str()?, e)))
         .collect();
-    let mut parsed = read_x_files_parallel(&missing)?.into_iter();
-    taken
-        .iter_mut()
-        .map(|t| match t.take() {
-            Some(a) => Ok(a),
-            None => parsed
-                .next()
-                .ok_or_else(|| "animation file parse missing".to_string()),
-        })
-        .collect()
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    let mut out = X_CACHE_MAGIC.to_vec();
+    let put_str = |out: &mut Vec<u8>, s: &str| {
+        out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
+    };
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (path, (stamp, anims)) in entries {
+        put_str(&mut out, path);
+        out.extend_from_slice(&stamp.len.to_le_bytes());
+        out.extend_from_slice(&stamp.secs.to_le_bytes());
+        out.extend_from_slice(&stamp.nanos.to_le_bytes());
+        out.extend_from_slice(&(anims.len() as u32).to_le_bytes());
+        for a in anims {
+            put_str(&mut out, &a.name);
+            out.extend_from_slice(&a.duration_ticks.to_bits().to_le_bytes());
+            out.extend_from_slice(&a.ticks_per_second.to_bits().to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Write the cache through a temporary file and a rename, so a reader never sees half a file.
+fn write_x_cache(path: &Path, memo: &XMemo) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, encode_x_cache(memo))?;
+    std::fs::rename(&tmp, path)
 }
 
 /// `read_x_animations` of every file, in the order of `files`; the files are read and parsed on up to
@@ -656,6 +818,43 @@ mod tests {
     use crate::org::lwjgl::util::vector::{
         matrix4f::Matrix4f, quaternion::Quaternion, vector3f::Vector3f,
     };
+
+    #[test]
+    fn x_cache_round_trips_exact_values_and_rejects_damage() {
+        let mut memo = HashMap::new();
+        let stamp = FileStamp {
+            len: 123,
+            secs: 1_700_000_000,
+            nanos: 42,
+        };
+        let anims = vec![
+            XAnimation {
+                name: "Bob_Idle|Idle ".into(),
+                duration_ticks: 0.1 + 0.2,
+                ticks_per_second: 4800.0,
+            },
+            XAnimation {
+                name: "".into(),
+                duration_ticks: f64::MIN_POSITIVE,
+                ticks_per_second: -0.0,
+            },
+        ];
+        memo.insert(
+            PathBuf::from("media/anims_X/Bob/a.X"),
+            (stamp, anims.clone()),
+        );
+        memo.insert(PathBuf::from("media/anims_X/Bob/b.X"), (stamp, Vec::new()));
+        let bytes = encode_x_cache(&memo);
+        let back = decode_x_cache(&bytes).unwrap();
+        assert_eq!(back, memo);
+        let (_, a) = &back[&PathBuf::from("media/anims_X/Bob/a.X")];
+        assert_eq!(a[1].ticks_per_second.to_bits(), (-0.0f64).to_bits());
+        assert!(decode_x_cache(&bytes[..bytes.len() - 1]).is_none());
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert!(decode_x_cache(&extra).is_none());
+        assert!(decode_x_cache(b"PZXANIM0\0\0\0\0").is_none());
+    }
 
     #[test]
     fn visual_clip_queries_reject_metadata_and_missing_assets() {

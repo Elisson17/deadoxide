@@ -180,6 +180,17 @@ impl LightingState {
         self.get(x, y, z).map(|s| s.flags)
     }
 
+    /// The flag bytes of this pass, apart from the state: what the main thread reads (`getSquareLighting`) while
+    /// `zombie.iso.LightingThread` runs the next pass on the state.
+    pub fn vis_snapshot(&self) -> VisSnapshot {
+        VisSnapshot {
+            xmin: self.xmin,
+            ymin: self.ymin,
+            width: self.width,
+            flags: self.squares.iter().map(|(k, s)| (*k, s.flags)).collect(),
+        }
+    }
+
     /// 0x180003310: `TestVision` of one object record seen from `a` into `b`. 0 no effect, 1 blocked, 2 unblocked.
     fn object_test_vision(o: &VisObject, a: &VisSquare, b: &VisSquare) -> u8 {
         let w = o.flags as i32;
@@ -614,10 +625,44 @@ pub const FORCED_VIS: [[i32; 20]; 8] = [
     [-1, -1, 0, -1, 1, -1, 1, 0, 1, 1, 0, -2, 1, -2, 2, -2, 2, -1, 2, 0],
 ];
 
+/// The published flag byte of a square at world (x, y, level + 32), `None` outside the window: a [`LightingState`] or a
+/// [`VisSnapshot`] of one of its passes.
+pub trait VisFlags {
+    fn vis_flags(&self, x: i32, y: i32, z: i32) -> Option<u8>;
+}
+
+impl VisFlags for LightingState {
+    fn vis_flags(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        LightingState::vis_flags(self, x, y, z)
+    }
+}
+
+/// The flag bytes of one finished pass ([`LightingState::vis_snapshot`]), with the window they were computed for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VisSnapshot {
+    pub xmin: i32,
+    pub ymin: i32,
+    pub width: i32,
+    pub flags: HashMap<Key, u8>,
+}
+
+impl VisFlags for VisSnapshot {
+    fn vis_flags(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        if x < self.xmin
+            || y < self.ymin
+            || x >= self.xmin + self.width
+            || y >= self.ymin + self.width
+        {
+            return None;
+        }
+        self.flags.get(&(x, y, z)).copied()
+    }
+}
+
 /// `IsoGridSquare.isCouldSee` / `isCanSee` of player 0 over a [`LightingState`] (zombie.iso.LightingJNI.JNILighting:
 /// `couldSee` is bit 4 of the published byte; `canSee` is bit 2, plus the forced squares right in front of the player).
 pub struct LightingVisibility<'a> {
-    pub state: &'a LightingState,
+    pub state: &'a dyn VisFlags,
     /// floor of the player's position
     pub player_x: i32,
     pub player_y: i32,
@@ -704,6 +749,33 @@ mod tests {
         look(&mut fresh, -1.0);
         assert_eq!(fresh.vis_flags(14, 8, LEVEL_OFFSET).unwrap() & 1, 0);
         assert_eq!(fresh.squares[&(14, 8, LEVEL_OFFSET)].target, 0.0);
+    }
+
+    /// What the main thread reads from a published pass is what the state answers, inside and outside its window, and
+    /// it does not follow the state's later passes.
+    #[test]
+    fn a_published_snapshot_answers_as_its_pass() {
+        let mut st = field();
+        look(&mut st, 1.0);
+        let snap = st.vis_snapshot();
+        for y in -2..18 {
+            for x in -2..18 {
+                for z in [LEVEL_OFFSET, LEVEL_OFFSET + 1] {
+                    assert_eq!(
+                        VisFlags::vis_flags(&snap, x, y, z),
+                        st.vis_flags(x, y, z),
+                        "{x},{y},{z}"
+                    );
+                }
+            }
+        }
+        look(&mut st, -1.0);
+        assert_eq!(
+            snap.vis_flags(2, 8, LEVEL_OFFSET).map(|f| f & 1),
+            Some(0),
+            "the west was not seen in that pass"
+        );
+        assert_eq!(st.vis_flags(2, 8, LEVEL_OFFSET).map(|f| f & 1), Some(1));
     }
 
     /// A square fed with the seen bit (the chunk's saved `vis` byte, or the client's memory) starts seen.
