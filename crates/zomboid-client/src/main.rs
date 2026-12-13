@@ -41,6 +41,7 @@ mod stream_gpu;
 mod texture_upload;
 mod tile_depth;
 mod visual_interpolation;
+mod vision_shadow;
 mod world_depth;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
@@ -853,6 +854,10 @@ struct Gfx {
     clear: [f64; 3],
     /// the wall cutaway of player 0 (zomboid-scene cutaway_view.rs) and the client's frame clock for it
     cutaway: zomboid_scene::cutaway_view::CutawayView,
+    /// the view-cone shadow of VisibilityPolygon2 (created at the first lit frame)
+    vision_shadow: Option<vision_shadow::VisionShadowRenderer>,
+    /// `PerformanceSettings.viewConeOpacity` (0..5, the options screen's slider)
+    view_cone_opacity: i32,
     cutaway_clock: std::time::Instant,
     /// `ClimateManager.getDayLightStrength()` of the live climate; the player inputs of the visibility pass of the lighting
     /// library (`LightingJNI.updatePlayer`) are fed from the character only once it is known
@@ -1345,6 +1350,8 @@ impl Gfx {
             player_buf,
             clear: [0.0; 3],
             cutaway: zomboid_scene::cutaway_view::CutawayView::new(),
+            vision_shadow: None,
+            view_cone_opacity: vision_shadow::DEFAULT_VIEW_CONE_OPACITY,
             cutaway_clock: std::time::Instant::now(),
             day_light_strength: None,
             lit: !std::env::args().any(|a| a == "--no-light"),
@@ -1649,6 +1656,29 @@ impl Gfx {
             .as_mut()
             .ok_or("missing world depth renderer")?
             .draw_translucent(&mut enc, target)?;
+        // FBORenderCell: VisibilityPolygon2.renderMain right after the translucent floors of the player's level
+        if let (true, Some(world_depth)) = (
+            self.lit && self.light.is_some(),
+            self.world_depth.as_ref().and_then(world_depth::WorldDepth::depth_view),
+        ) {
+            let format = self.format;
+            let renderer = self
+                .vision_shadow
+                .get_or_insert_with(|| vision_shadow::VisionShadowRenderer::new(&self.device, format));
+            renderer.draw(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                target,
+                world_depth,
+                size,
+                cam.center,
+                cam.zoom,
+                center,
+                self.cutaway.vision_shadow(),
+                self.view_cone_opacity,
+            );
+        }
         // Debug/placeholder markers are UI-like overlays, not physical character models.
         if !markers.is_empty() {
             if self
@@ -4515,6 +4545,12 @@ impl ApplicationHandler for App {
                             l.gfx.draw(&view, size, self.cam, &markers);
                         }
                         profile.draw = frame_profile::ms(draw_start);
+                        // the squares the library marked seen this frame go to the chunks' `vis` byte (what IsoGridSquare.save
+                        // writes), so they stay seen when their chunk is streamed out and back
+                        let newly_seen = l.gfx.cutaway.take_new_seen();
+                        if !newly_seen.is_empty() {
+                            self.scene.remember_seen(&newly_seen);
+                        }
                         if let Some(z) = &l.zombie_renderers {
                             profile.zombie_prepare = z.prepare_ms;
                             profile.zombie_uploads = z.uploaded;

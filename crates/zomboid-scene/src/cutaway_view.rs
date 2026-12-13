@@ -13,7 +13,7 @@
 //! light of the player's square and of the one in front, which the cone reads, is PLACEHOLDER too (the day light) until
 //! the per-square colour of the library is ported. The `cutaway` oracle itself keeps `NothingVisible` (the headless
 //! server has no lighting).
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
@@ -43,6 +43,10 @@ use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
+use zomboid_engine::zombie::iso::vector2::Vector2;
+use zomboid_engine::zombie::vispoly::visibility_polygon2::{
+    calculate_visibility_polygon_new, ChunkLevelData, MapBounds, ShadowInput, SquareFacts,
+};
 
 use crate::scene::Scene;
 
@@ -158,6 +162,20 @@ struct Prepared {
     cell: IsoCell,
     cut: FboRenderCutaways,
     handles: HashMap<(i32, i32), usize>,
+    /// `VisibilityPolygon2.ChunkLevelData` of the chunk levels asked so far, by (wx, wy, level)
+    vispoly: HashMap<(i32, i32, i32), ChunkLevelData>,
+    /// what `shadow` was computed for (`Drawer.isDirty`): position, level, cone and look angle bits
+    shadow_key: Option<[u32; 5]>,
+    shadow: Arc<Vec<f32>>,
+}
+
+/// The shadow `VisibilityPolygon2` lays over the player's level: triangles of (x, y, blur width), three vertices each,
+/// x and y in tiles (`Drawer.shadowVerts`).
+#[derive(Clone, Debug, Default)]
+pub struct VisionShadow {
+    pub verts: Arc<Vec<f32>>,
+    /// the camera character's level
+    pub level: i32,
 }
 
 /// Per-player (index 0) cutaway state of a scene.
@@ -179,6 +197,13 @@ pub struct CutawayView {
     light_map_prev: Option<Arc<LightMap>>,
     /// chunks (wx, wy) whose square lights changed since the last `take_light_changed`
     light_changed: Vec<(i32, i32)>,
+    /// every square (x, y, level) of player 0 that the library has marked seen (`IsoGridSquare.isSeen(0)`): the explored
+    /// memory. A seen square stays seen for the rest of the session, whatever the player looks at.
+    seen: HashSet<(i32, i32, i32)>,
+    /// the squares added to `seen` since the last `take_new_seen`
+    seen_new: Vec<(i32, i32, i32)>,
+    /// the view-cone shadow of the last `update`
+    shadow: VisionShadow,
 }
 
 fn window_stamps(scene: &Scene, center: (i32, i32)) -> Vec<((i32, i32), u64)> {
@@ -304,6 +329,7 @@ fn build_lighting(
     center: (i32, i32),
     args: &PlayerSetArgs,
     sky: Option<i32>,
+    seen: &HashSet<(i32, i32, i32)>,
 ) -> LightingState {
     let width = 2 * WINDOW_RADIUS + 1;
     let mut ls = LightingState::new(center.0 - width / 2, center.1 - width / 2, width);
@@ -318,6 +344,9 @@ fn build_lighting(
     let grid = SquareGrid(all.iter().map(|q| ((q.x, q.y, q.z), *q)).collect());
     for q in &all {
         let mut v = feed_square(sm, alias, &grid, q, 0);
+        // the squares the player has seen in this session: what the original keeps in `JNILighting.vis` bit 0 of a square that
+        // stays loaded (a square of a chunk that was unloaded comes back through its saved `vis` byte, `Scene::remember_seen`)
+        v.seen_fed |= seen.contains(&(q.x, q.y, q.z));
         if let Some(sky) = sky {
             // updateChunk's colour arguments (squareSet, squareSetLightTransmission)
             v.colour = feed_colour_inputs(sm, alias, &grid, q, sky);
@@ -377,6 +406,21 @@ impl CutawayView {
         std::mem::take(&mut self.light_changed)
     }
 
+    /// The squares (x, y, level) that became seen since the last call, for `Scene::remember_seen` (the chunk's `vis` byte).
+    pub fn take_new_seen(&mut self) -> Vec<(i32, i32, i32)> {
+        std::mem::take(&mut self.seen_new)
+    }
+
+    /// `IsoGridSquare.isSeen(0)` of a square (x, y, level) as the view remembers it.
+    pub fn is_seen(&self, x: i32, y: i32, z: i32) -> bool {
+        self.seen.contains(&(x, y, z))
+    }
+
+    /// The view-cone shadow (`VisibilityPolygon2`) of the last `update`.
+    pub fn vision_shadow(&self) -> &VisionShadow {
+        &self.shadow
+    }
+
     /// The frame computed by the last `update`.
     pub fn frame(&self) -> &CutawayFrame {
         &self.last
@@ -416,13 +460,84 @@ impl CutawayView {
         // isCouldSee/isCanSee: the visibility half of the native lighting, recomputed when the player's square or look moves
         let args = player_args(self.vision.as_ref(), &mut self.lerp, &p.st, &p.handles, &player);
         let key = vis_key(&player, &args);
-        if p.lighting.as_ref().is_none_or(|l| l.1 != key) || p.lighting_sky != self.sky_light {
+        let mut computed = false;
+        if p.lighting.is_none() || p.lighting_sky != self.sky_light {
+            // a new window, a changed world or the sky: feed every square to a new library state (`updateChunk`)
             p.lighting = Some((
-                build_lighting(&p.st, sm, alias, center, &args, self.sky_light),
+                build_lighting(&p.st, sm, alias, center, &args, self.sky_light, &self.seen),
                 key,
             ));
             p.lighting_sky = self.sky_light;
             self.light_map = None;
+            computed = true;
+        } else if let Some((ls, k)) = p.lighting.as_mut().filter(|l| l.1 != key) {
+            // `updatePlayer` and the next pass over the squares the library already holds: the seen flags are the ones of the
+            // previous pass, so what was seen stays seen (0x1800041a0 keeps the old bit 0)
+            ls.player = args.player;
+            ls.update(false);
+            *k = key;
+            self.light_map = None;
+            computed = true;
+        }
+        if computed {
+            if let Some((ls, _)) = p.lighting.as_ref() {
+                for (k, s) in &ls.squares {
+                    if s.flags & 1 != 0 {
+                        let sq = (k.0, k.1, k.2 - LEVEL_OFFSET);
+                        if self.seen.insert(sq) {
+                            self.seen_new.push(sq);
+                        }
+                    }
+                }
+            }
+        }
+        // `Drawer.calculateVisibilityPolygonNew`, redone when the position, the look, the cone or the walls changed
+        {
+            let look_angle = self
+                .vision
+                .as_ref()
+                .map_or_else(|| player.forward.1.atan2(player.forward.0), |v| v.look_angle);
+            let cone = args.player.cone;
+            let skey = [player.x.to_bits(), player.y.to_bits(), fz as u32, cone.to_bits(), look_angle.to_bits()];
+            if p.shadow_key != Some(skey) {
+                p.shadow_key = Some(skey);
+                let width = 2 * WINDOW_RADIUS + 1;
+                let (x_min, y_min) = ((center.0 - width / 2) * 8, (center.1 - width / 2) * 8);
+                let mut look = Vector2::default();
+                look.set_length_and_direction(look_angle, 1.0);
+                let mut near: Vec<(i32, i32)> = p
+                    .handles
+                    .keys()
+                    .copied()
+                    .filter(|(wx, wy)| (wx - center.0).abs() <= ON_SCREEN_RADIUS && (wy - center.1).abs() <= ON_SCREEN_RADIUS)
+                    .collect();
+                // `chunkMap.getChunks()` order: rows, then columns
+                near.sort_unstable_by_key(|&(wx, wy)| (wy, wx));
+                for &(wx, wy) in &near {
+                    if !p.vispoly.contains_key(&(wx, wy, fz)) {
+                        let d = chunk_level_data(&p.st, &p.handles, sm, alias, wx, wy, fz);
+                        p.vispoly.insert((wx, wy, fz), d);
+                    }
+                }
+                let chunks: Vec<&ChunkLevelData> = near.iter().filter_map(|&(wx, wy)| p.vispoly.get(&(wx, wy, fz))).collect();
+                let inside_tree = square_at(&p.st, &p.handles, fx, fy, fz).is_some_and(|sq| {
+                    sq.objects.iter().any(|o| {
+                        matches!(o.kind, ObjectKind::IsoTree(_))
+                            && o.sprite.is_some_and(|s| sm.sprite(s).properties.has(IsoFlagType::blocksight))
+                    })
+                });
+                p.shadow = Arc::new(calculate_visibility_polygon_new(&ShadowInput {
+                    px: player.x,
+                    py: player.y,
+                    vision_cone: cone,
+                    look_angle_radians: look_angle,
+                    look,
+                    bounds: MapBounds { x_min, y_min, x_max: x_min + width * 8, y_max: y_min + width * 8 },
+                    inside_tree,
+                    chunks: &chunks,
+                }));
+            }
+            self.shadow = VisionShadow { verts: Arc::clone(&p.shadow), level: fz };
         }
         let Some((lstate, _)) = p.lighting.as_ref() else {
             return Vec::new();
@@ -603,6 +718,65 @@ impl CutawayView {
     }
 }
 
+/// The squares of a window for `testVisionAdjacent` (`square_at` over the window's chunks).
+struct StaticsGrid<'a> {
+    st: &'a ChunkStatics,
+    handles: &'a HashMap<(i32, i32), usize>,
+}
+
+impl GetSquare for StaticsGrid<'_> {
+    fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
+        square_at(self.st, self.handles, x, y, z)
+    }
+}
+
+/// `VisibilityPolygon2.ChunkLevelData.recreate` of one chunk level: what it reads of each square, from the window's chunks.
+fn chunk_level_data(
+    st: &ChunkStatics,
+    handles: &HashMap<(i32, i32), usize>,
+    sm: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
+    alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    wx: i32,
+    wy: i32,
+    level: i32,
+) -> ChunkLevelData {
+    use zomboid_engine::zombie::iso::iso_grid_square::TestResults;
+    let grid = StaticsGrid { st, handles };
+    let mut squares: [Option<SquareFacts>; 64] = std::array::from_fn(|_| None);
+    if let Some(&i) = handles.get(&(wx, wy)) {
+        let c = &st.chunks[i];
+        if level >= c.get_min_level() && level <= c.get_max_level() {
+            for (k, slot) in squares.iter_mut().enumerate() {
+                let (lx, ly) = ((k % 8) as i32, (k / 8) as i32);
+                let Some(sq) = c.get_grid_square(lx, ly, level) else {
+                    continue;
+                };
+                let solid = sq.has(IsoFlagType::solid);
+                let has_tree = sq.has_type(IsoObjectType::tree);
+                let tree_blocks_sight = sq.objects.iter().any(|o| {
+                    matches!(o.kind, ObjectKind::IsoTree(_))
+                        && o.sprite.is_some_and(|s| sm.sprite(s).properties.has(IsoFlagType::blocksight))
+                });
+                let wall = |dx, dy| {
+                    !solid
+                        && !has_tree
+                        && sq.test_vision_adjacent(sm, alias, &grid, dx, dy, 0, false, false, false) == TestResults::Blocked
+                };
+                *slot = Some(SquareFacts {
+                    x: sq.x,
+                    y: sq.y,
+                    solid,
+                    has_tree,
+                    tree_blocks_sight,
+                    vision_blocked_north: wall(0, -1),
+                    vision_blocked_west: wall(-1, 0),
+                });
+            }
+        }
+    }
+    ChunkLevelData::recreate(wx, wy, &squares)
+}
+
 fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) -> Prepared {
     let state = scene.state.as_ref();
     let width = 2 * WINDOW_RADIUS + 1;
@@ -653,6 +827,9 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
         cell,
         cut: FboRenderCutaways::new(),
         handles,
+        vispoly: HashMap::new(),
+        shadow_key: None,
+        shadow: Arc::new(Vec::new()),
     };
     let (Some(state), n) = (state, p.st.chunks.len()) else {
         return p;

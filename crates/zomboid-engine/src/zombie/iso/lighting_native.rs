@@ -650,3 +650,80 @@ impl crate::zombie::iso::fbo_render_chunk::fbo_render_cutaways::Visibility for L
             .any(|p| p[0] == dx && p[1] == dy)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 16 x 16 open field of one level (chunks 0..2), no walls or objects.
+    fn field() -> LightingState {
+        let mut st = LightingState::new(0, 0, 2);
+        for y in 0..16 {
+            for x in 0..16 {
+                st.set_square(VisSquare { x, y, z: LEVEL_OFFSET, room_id: -1, ..VisSquare::default() });
+            }
+        }
+        st
+    }
+
+    fn look(st: &mut LightingState, lx: f32) {
+        // `updatePlayer` of an unremarkable character: perception 3.5, the 144 degree cone
+        st.player = VisPlayer {
+            x: 8.5,
+            y: 8.5,
+            z: LEVEL_OFFSET as f32,
+            look_x: lx,
+            look_y: 0.0,
+            perception_distance: 3.5,
+            cone: (144.0f32 - 180.0) / 180.0,
+            ..VisPlayer::default()
+        };
+        st.update(false);
+    }
+
+    /// 0x1800041a0 keeps the old seen bit (`was_seen`): what the player looked at stays seen after turning away, the
+    /// squares behind stay unseen, and the dark target follows the seen bit.
+    #[test]
+    fn what_was_seen_stays_seen_when_the_player_turns_away() {
+        let mut st = field();
+        look(&mut st, 1.0);
+        let east = st.vis_flags(14, 8, LEVEL_OFFSET).unwrap();
+        let west = st.vis_flags(2, 8, LEVEL_OFFSET).unwrap();
+        assert_eq!(east & 7, 7, "east of a player looking east: seen, canSee, couldSee");
+        assert_eq!(west & 1, 0, "behind the player: not seen");
+        assert_eq!(west & 4, 4, "behind the player, clear line: couldSee");
+        look(&mut st, -1.0);
+        let east = st.vis_flags(14, 8, LEVEL_OFFSET).unwrap();
+        let west = st.vis_flags(2, 8, LEVEL_OFFSET).unwrap();
+        assert_eq!(east & 1, 1, "the east stays seen after the player turned west");
+        assert_eq!(east & 2, 0, "but it can no longer be seen");
+        assert_eq!(west & 7, 7, "the west is seen now");
+        assert_eq!(st.squares[&(14, 8, LEVEL_OFFSET)].target, 1.0);
+        // a library state built after the turn (what the client did every frame before) never saw the east
+        let mut fresh = field();
+        look(&mut fresh, -1.0);
+        assert_eq!(fresh.vis_flags(14, 8, LEVEL_OFFSET).unwrap() & 1, 0);
+        assert_eq!(fresh.squares[&(14, 8, LEVEL_OFFSET)].target, 0.0);
+    }
+
+    /// A square fed with the seen bit (the chunk's saved `vis` byte, or the client's memory) starts seen.
+    #[test]
+    fn a_fed_seen_bit_starts_the_square_seen() {
+        let mut st = LightingState::new(0, 0, 2);
+        for y in 0..16 {
+            for x in 0..16 {
+                st.set_square(VisSquare {
+                    x,
+                    y,
+                    z: LEVEL_OFFSET,
+                    room_id: -1,
+                    seen_fed: x == 14 && y == 8,
+                    ..VisSquare::default()
+                });
+            }
+        }
+        look(&mut st, -1.0);
+        assert_eq!(st.vis_flags(14, 8, LEVEL_OFFSET).unwrap() & 1, 1);
+        assert_eq!(st.vis_flags(13, 8, LEVEL_OFFSET).unwrap() & 1, 0);
+    }
+}

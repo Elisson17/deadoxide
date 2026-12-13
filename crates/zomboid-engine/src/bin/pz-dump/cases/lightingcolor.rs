@@ -218,7 +218,8 @@ pub fn lightingcolor(root: &Path, save: &Path, args: &[String]) -> Result<String
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
-        Some("lightingcolor") if a.len() == 13 => {
+        // the vision-memory oracle: the same probe and code with other poses (tools/oracle.d/1730-lightingmemory.sh)
+        Some("lightingcolor" | "lightingmemory") if a.len() == 13 => {
             lightingcolor(Path::new(&a[2]), Path::new(&a[3]), &a[4..])
         }
         _ => return None,

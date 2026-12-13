@@ -187,6 +187,11 @@ pub fn iso(gx: f32, gy: f32, z: i32) -> [f32; 2] {
 }
 
 impl Scene {
+    /// `SceneState::remember_seen` of the loaded world (none loaded: 0).
+    pub fn remember_seen(&mut self, squares: &[(i32, i32, i32)]) -> usize {
+        self.state.as_mut().map_or(0, |s| s.remember_seen(squares))
+    }
+
     /// Revision of static FBO metadata for a world chunk (8x8 squares).
     /// Compare only within this Scene; global instance indices may move even
     /// when a chunk's revision stays unchanged. A key outside the resident
@@ -1270,6 +1275,33 @@ impl SceneState {
     /// The resident chunk at a world chunk position.
     pub fn chunk_at(&self, wx: i32, wy: i32) -> Option<&IsoChunk> {
         self.chunk_index.get(&(wx, wy)).map(|&i| &self.chunks[i])
+    }
+
+    /// zombie.iso.IsoGridSquare.setIsSeen(0, true) kept where `IsoGridSquare.save` reads it: bit 0 of the square's `vis` byte
+    /// (`save`/`load` write and read `1 << playerIndex`). Resident and parked (recently streamed out) chunks both take it, so
+    /// the memory survives the chunk leaving the window and coming back (the original reaches the same through the chunk
+    /// save). Only squares that came from a save record (`SquareSave`) are marked: a generated square has no record to
+    /// carry the byte. Returns how many squares changed. Does not touch the chunk's render revision or dirty set (the
+    /// original does not mark a chunk modified for a seen bit either; the byte is written whenever the chunk is saved).
+    pub fn remember_seen(&mut self, squares: &[(i32, i32, i32)]) -> usize {
+        let mut changed = 0;
+        for &(x, y, z) in squares {
+            let (wx, wy) = (x.div_euclid(8), y.div_euclid(8));
+            let chunk = match self.chunk_index.get(&(wx, wy)) {
+                Some(&i) => Some(&mut self.chunks[i]),
+                None => self.stream.as_mut().and_then(|s| s.parked.get_mut(&(wx, wy))),
+            };
+            let Some(sq) = chunk.and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)) else {
+                continue;
+            };
+            if let Some(save) = sq.save.as_mut() {
+                if save.vis & 1 == 0 {
+                    save.vis |= 1;
+                    changed += 1;
+                }
+            }
+        }
+        changed
     }
 }
 
