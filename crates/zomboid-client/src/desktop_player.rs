@@ -107,9 +107,23 @@ struct WindowMaterials {
     returned: Option<(&'static str, Option<i32>)>,
 }
 
+/// The clothing `IsoGameCharacter.Dressup` made of a new character's descriptor, kept in an arena of its own beside the
+/// live inventory: the live equipment cannot wear general clothing yet and the avatar already draws these items, so
+/// the outfit exists only for the save (`new_game_save::write_player`).
+#[derive(Clone)]
+pub struct NewOutfit {
+    pub inventory: zomboid_engine::zombie::characters::player_inventory::PlayerInventory,
+    pub worn: Vec<(
+        zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation,
+        zomboid_engine::zombie::inventory::runtime::ItemId,
+    )>,
+}
+
 pub struct DesktopPlayer {
     pub controller: PlayerController,
     pub inventory_ui: DesktopInventory,
+    /// Set for a new character only.
+    pub new_outfit: Option<NewOutfit>,
     saved_inventory_origin: Option<zomboid_engine::zombie::characters::iso_player::PlayerData>,
     saved_inventory_db: Option<PathBuf>,
     saved_hand_protection: Option<[bool; 2]>,
@@ -517,9 +531,36 @@ impl DesktopPlayer {
                 },
             )?;
         }
+        // IsoGameCharacter.Dressup(desc) runs in the IsoPlayer constructor, before OnNewGame: the descriptor's worn
+        // items become inventory items. Drawn after the starting items so that their draws stay as they were.
+        let new_outfit = match character.filter(|c| saved.is_none() && !c.worn.is_empty()) {
+            Some(character) => {
+                let manager = &scene
+                    .state
+                    .as_ref()
+                    .ok_or("missing engine world")?
+                    .world
+                    .scripts;
+                let scripts = Scripts::new_with_clothing(manager, root)?;
+                let mut inventory = zomboid_engine::zombie::characters::player_inventory::PlayerInventory::new(
+                    i64::from(rng.next(i32::MAX)),
+                );
+                let outfit_root = inventory.root;
+                let worn = inventory.with_world(
+                    &scripts,
+                    assets.inventory_sandbox(),
+                    &Self::inventory_clock(world_clock),
+                    assets.equipped_encumbrance_multiplier(),
+                    |w| w.dress_up(outfit_root, &character.worn),
+                )?;
+                Some(NewOutfit { inventory, worn })
+            }
+            None => None,
+        };
         Ok(Self {
             controller,
             inventory_ui,
+            new_outfit,
             saved_inventory_origin: None,
             saved_inventory_db: None,
             saved_hand_protection: None,
@@ -910,6 +951,14 @@ impl DesktopPlayer {
                 .ok_or("unsupported DayLength")? as f32;
         }
         Ok(PlayerFrameTime::from_game_time(&time, 1.0 / TICK_HZ))
+    }
+
+    pub(crate) fn inventory_sandbox(&self) -> &zomboid_engine::zombie::sandbox_options::SandboxOptions {
+        self.assets.inventory_sandbox()
+    }
+
+    pub(crate) fn equipped_multiplier(&self) -> f64 {
+        self.assets.equipped_encumbrance_multiplier()
     }
 
     pub(crate) fn inventory_clock(clock: Option<&GameClock>) -> GameTime {
@@ -3528,6 +3577,7 @@ mod character_handoff_tests {
                 texture_choice: Some(0),
                 base_texture: None,
             }],
+            worn: vec![],
         };
         let mut player =
             DesktopPlayer::new_with_character(&root, &scene, spawn, None, Some(&character))?;
