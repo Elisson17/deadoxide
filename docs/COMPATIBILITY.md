@@ -2779,6 +2779,13 @@ PLACEHOLDER/UNKNOWN: `SandboxVars.StarterKit`, the Darkwallow Lake, Bunker and R
 inventory, the multiplayer `SpawnItems` option, known-trait order of the menu versus `getKnownTraits`, inventory
 copies of outfit layers.
 
+The `newgamesave` oracle on Windows now prints `OK   newgamesave: 33 lines identical` for a synthetic
+`Clothing.saveWithSize` item with a sprite, nonzero dirt, blood, wetness and last-update fields, one cotton patch,
+and an `ItemVisual` with base texture 2. The loaded-inventory writer accepts this clothing subtype. The menu's
+actual clothing, other starting items, and full character blob remain UNKNOWN by oracle; client save wiring remains
+NOT PORTED. Patch keys that collide in the Java HashMap's iteration buckets are rejected by the writer because the
+loaded view does not retain their insertion order.
+
 Controllable new-game player (2026-12-10, Windows, not an oracle): `zomboid-client .. --new-game-trace --cachedir <dir>`
 drives the installed menus headless (Solo, first preset, Rosewood, Unemployed + Slow Reader, a female character, Play,
 loading click-through) and hands the menu's `WorldStart` to `--player-trace`. Measured: square 8078.5 11547.5 z1 (a
