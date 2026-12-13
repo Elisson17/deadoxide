@@ -3,8 +3,15 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::java_nio::ByteBufferWriter;
+use zomboid_engine::zombie::characters::body_damage::body_damage::BodyDamage;
 use zomboid_engine::zombie::characters::body_damage::{fitness::Fitness, nutrition::Nutrition};
+use zomboid_engine::zombie::characters::iso_game_character::{Xp, XpMultiplier};
 use zomboid_engine::zombie::characters::iso_player::player_db;
+use zomboid_engine::zombie::characters::stats::{CharacterStat, Stats};
+use zomboid_engine::zombie::characters::survivor_desc::SurvivorDesc;
+use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
+use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
+use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::building_def::BuildingDef;
 use zomboid_engine::zombie::iso::iso_meta_cell::IsoMetaCell;
@@ -14,6 +21,7 @@ use zomboid_engine::zombie::iso::room_def::RoomDef;
 use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
 use zomboid_engine::zombie::iso::world_version::write_map_ver;
 use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
+use zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 use zomboid_engine::zombie::world::world_dictionary::init_new_game_empty;
 
@@ -190,6 +198,31 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
         let _ = write!(out, "{byte:02x}");
     }
     out.push('\n');
+    let mut stats = Stats::default();
+    stats.set(CharacterStat::Hunger, 0.375);
+    stats.set(CharacterStat::Panic, 43.25);
+    stats.set(CharacterStat::Boredom, 200.0);
+    stats.set(CharacterStat::Temperature, 19.0);
+    let mut buffer = ByteBufferWriter::new();
+    stats.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player stats {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut traits = CharacterTraits::default();
+    traits.add(ResourceLocation::of("base:slowreader")?);
+    traits.add(ResourceLocation::of("base:brave")?);
+    traits.add(ResourceLocation::of("base:slowreader")?);
+    let mut buffer = ByteBufferWriter::new();
+    traits.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player traits {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
     let nutrition = Nutrition {
         calories: 1234.5,
         proteins: -12.25,
@@ -217,6 +250,103 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     fitness.save(&mut buffer);
     let bytes = buffer.bytes();
     let _ = write!(out, "player fitness {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut body = BodyDamage::new(true);
+    body.catch_a_cold = 0.75;
+    body.pain_reduction = 2.25;
+    let part = body
+        .body_parts
+        .get_mut(0)
+        .ok_or("missing first body part")?;
+    part.bandaged = true;
+    part.bandage_life = 3.5;
+    part.infected_wound = true;
+    part.wound_infection_level = 0.25;
+    part.splint = true;
+    part.splint_factor = 0.5;
+    part.cut_time = 2.5;
+    part.wetness = 10.0;
+    part.stiffness = 20.0;
+    let mut buffer = ByteBufferWriter::new();
+    body.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player body {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut xp = Xp {
+        total_xp: 13.5,
+        level: 1,
+        ..Xp::default()
+    };
+    xp.xp_map.insert("Cooking".into(), 12.25);
+    xp.xp_map_multiplier.insert(
+        "Cooking".into(),
+        XpMultiplier {
+            multiplier: 1.5,
+            min_level: 2,
+            max_level: 3,
+        },
+    );
+    let mut buffer = ByteBufferWriter::new();
+    xp.save(&CharacterTraits::default(), &mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player xp {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let desc = SurvivorDesc {
+        id: 7,
+        forename: "Mia".into(),
+        surname: "Trace".into(),
+        torso: "FemaleBody01".into(),
+        female: true,
+        profession: "base:unemployed".into(),
+        extra: vec!["Base.ExtraOne".into(), "Base.ExtraTwo".into()],
+        xp_boosts: vec![("Cooking".into(), 2)],
+        voice_prefix: "VoiceFemale".into(),
+        voice_pitch: 1.125,
+        voice_type: 2,
+        ..SurvivorDesc::default()
+    };
+    let mut buffer = ByteBufferWriter::new();
+    desc.save(&mut buffer);
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player descriptor {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    let mut human = HumanVisual {
+        hair_color: Some([31, 63, 127]),
+        beard_color: None,
+        skin_color: Some([255, 200, 150]),
+        hair_model: Some("Long".into()),
+        beard_model: None,
+        skin_texture_name: Some("FemaleBody01".into()),
+        body_hair: 3,
+        skin_texture: 2,
+        zombie_rot_stage: 0,
+        non_attached_hair: Some("LooseHair".into()),
+        natural_hair_color: Some([0, 0, 0]),
+        natural_beard_color: Some([0, 0, 0]),
+        ..HumanVisual::default()
+    };
+    human.body_visuals.push(ItemVisual {
+        full_type: "Base.Shirt".into(),
+        clothing_item_name: "Shirt".into(),
+        base_texture: 2,
+        ..ItemVisual::default()
+    });
+    let mut buffer = ByteBufferWriter::new();
+    human.save(&mut buffer)?;
+    let bytes = buffer.bytes();
+    let _ = write!(out, "player humanvisual {} ", bytes.len());
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }

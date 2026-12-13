@@ -11,7 +11,7 @@
 use super::body_part::BodyPart;
 use super::body_part_type;
 use super::metabolics::Metabolics;
-use crate::java_nio::ByteBuffer;
+use crate::java_nio::{ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::stats::{CharacterStat, Stats};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::iso::weather::temperature;
@@ -130,6 +130,35 @@ pub struct Thermoregulator {
     pub rate_of_change_counter: f32,
     /// field initialiser 37.0
     pub core_celcius_cache: f32,
+}
+
+impl Thermoregulator {
+    /// zombie.characters.BodyDamage.Thermoregulator.save(ByteBuffer): write thermal state and each node
+    /// in the original nodes-array order.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_float(self.set_point);
+        output.put_float(self.metabolic_rate);
+        output.put_float(self.metabolic_rate_real);
+        output.put_float(self.metabolic_target);
+        output.put_float(self.body_heat_delta);
+        output.put_float(self.core_heat_delta);
+        output.put_float(self.thermal_damage);
+        output.put_float(self.damage_counter);
+        output.put_float(self.thermal_duration);
+        output.put_int(self.nodes.len() as i32);
+        for (index, node) in &self.nodes {
+            output.put_int(*index as i32);
+            output.put_float(node.celcius);
+            output.put_float(node.skin_celcius);
+            output.put_float(node.heat_delta);
+            output.put_float(node.primary_delta);
+            output.put_float(node.secondary_delta);
+            output.put_float(node.insulation);
+            output.put_float(node.windresist);
+            output.put_float(node.body_wetness);
+            output.put_float(node.clothing_wetness);
+        }
+    }
 }
 
 impl Default for Thermoregulator {

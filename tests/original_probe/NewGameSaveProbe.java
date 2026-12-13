@@ -21,6 +21,12 @@ import zombie.GameTime;
 import zombie.iso.weather.ClimateManager;
 import zombie.characters.BodyDamage.Nutrition;
 import zombie.characters.BodyDamage.Fitness;
+import zombie.characters.Stats;
+import zombie.characters.CharacterStat;
+import zombie.characters.traits.CharacterTraits;
+import zombie.scripting.objects.CharacterTrait;
+import zombie.characters.IsoPlayer;
+import zombie.iso.IsoCell;
 
 /** The map_ver.bin part of a new game's original GameWindow.save(boolean), in an isolated scratch save. */
 public class NewGameSaveProbe extends SaveProbeBase {
@@ -209,13 +215,30 @@ public class NewGameSaveProbe extends SaveProbeBase {
     }
 
     static void playerFields(java.io.PrintStream out) throws Exception {
+        Stats stats = new Stats();
+        stats.set(CharacterStat.HUNGER, 0.375f);
+        stats.set(CharacterStat.PANIC, 43.25f);
+        stats.set(CharacterStat.BOREDOM, 200.0f);
+        stats.set(CharacterStat.TEMPERATURE, 19.0f);
+        ByteBuffer statsBuffer = ByteBuffer.allocate(1024);
+        stats.save(statsBuffer);
+        byte[] statsBytes = java.util.Arrays.copyOf(statsBuffer.array(), statsBuffer.position());
+        out.println("player stats " + statsBytes.length + " " + java.util.HexFormat.of().formatHex(statsBytes));
+        CharacterTraits traits = new CharacterTraits();
+        traits.add(CharacterTrait.SLOW_READER);
+        traits.add(CharacterTrait.BRAVE);
+        traits.add(CharacterTrait.SLOW_READER);
+        ByteBuffer traitBuffer = ByteBuffer.allocate(1024);
+        traits.save(traitBuffer);
+        byte[] traitBytes = java.util.Arrays.copyOf(traitBuffer.array(), traitBuffer.position());
+        out.println("player traits " + traitBytes.length + " " + java.util.HexFormat.of().formatHex(traitBytes));
         Nutrition nutrition = new Nutrition(null);
         nutrition.setCalories(1234.5f);
         nutrition.setProteins(-12.25f);
         nutrition.setLipids(44.5f);
         nutrition.setCarbohydrates(9.75f);
         nutrition.setWeight(72.25);
-        ByteBuffer buffer = ByteBuffer.allocate(1024);
+        ByteBuffer buffer = ByteBuffer.allocate(8192);
         nutrition.save(buffer);
         byte[] bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         out.println("player nutrition " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
@@ -241,6 +264,86 @@ public class NewGameSaveProbe extends SaveProbeBase {
         fitness.save(buffer);
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         out.println("player fitness " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        zombie.SoundManager.instance = new zombie.SoundManager();
+        zombie.characters.SurvivorDesc.HairCommonColors.add(zombie.core.ImmutableColor.black);
+        zombie.core.skinnedmodel.population.HairStyles.instance = new zombie.core.skinnedmodel.population.HairStyles();
+        zombie.core.skinnedmodel.population.BeardStyles.instance = new zombie.core.skinnedmodel.population.BeardStyles();
+        zombie.core.skinnedmodel.population.PopTemplateManager.instance.init();
+        zombie.Lua.LuaManager.init();
+        IsoPlayer bodyPlayer = new IsoPlayer(new IsoCell(1, 1));
+        var bodyDamage = bodyPlayer.getBodyDamage();
+        set(bodyDamage, "zombie.characters.BodyDamage.BodyDamage", "catchACold", 0.75f);
+        set(bodyDamage, "zombie.characters.BodyDamage.BodyDamage", "painReduction", 2.25f);
+        var part = bodyDamage.getBodyParts().get(0);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "bandaged", true);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "bandageLife", 3.5f);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "infectedWound", true);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "woundInfectionLevel", 0.25f);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "splint", true);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "splintFactor", 0.5f);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "cutTime", 2.5f);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "wetness", 10.0f);
+        set(part, "zombie.characters.BodyDamage.BodyPart", "stiffness", 20.0f);
+        buffer.clear();
+        bodyDamage.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player body " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        var xp = bodyPlayer.getXp();
+        set(xp, "zombie.characters.IsoGameCharacter$XP", "totalXp", 13.5f);
+        set(xp, "zombie.characters.IsoGameCharacter$XP", "level", 1);
+        @SuppressWarnings("unchecked")
+        java.util.Map<zombie.characters.skills.PerkFactory.Perk, Float> xpMap =
+            (java.util.Map<zombie.characters.skills.PerkFactory.Perk, Float>)get(xp, "zombie.characters.IsoGameCharacter$XP", "xpMap");
+        xpMap.put(zombie.characters.skills.PerkFactory.Perks.Cooking, 12.25f);
+        @SuppressWarnings("unchecked")
+        java.util.Map<zombie.characters.skills.PerkFactory.Perk, zombie.characters.IsoGameCharacter.XPMultiplier> multipliers =
+            (java.util.Map<zombie.characters.skills.PerkFactory.Perk, zombie.characters.IsoGameCharacter.XPMultiplier>)get(xp, "zombie.characters.IsoGameCharacter$XP", "xpMapMultiplier");
+        var multiplier = new zombie.characters.IsoGameCharacter.XPMultiplier();
+        multiplier.multiplier = 1.5f;
+        multiplier.minLevel = 2;
+        multiplier.maxLevel = 3;
+        multipliers.put(zombie.characters.skills.PerkFactory.Perks.Cooking, multiplier);
+        buffer.clear();
+        xp.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player xp " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        var desc = new zombie.characters.SurvivorDesc(true);
+        set(desc, "zombie.characters.SurvivorDesc", "id", 7);
+        desc.setForename("Mia");
+        desc.setSurname("Trace");
+        desc.setTorso("FemaleBody01");
+        desc.setFemale(true);
+        desc.setCharacterProfession(zombie.scripting.objects.CharacterProfession.UNEMPLOYED);
+        desc.getExtras().add("Base.ExtraOne");
+        desc.getExtras().add("Base.ExtraTwo");
+        desc.getXPBoostMap().put(zombie.characters.skills.PerkFactory.Perks.Cooking, 2);
+        desc.setVoicePrefix("VoiceFemale");
+        desc.setVoicePitch(1.125f);
+        desc.setVoiceType(2);
+        buffer.clear();
+        desc.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player descriptor " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
+        var human = bodyPlayer.getHumanVisual();
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "hairColor", new zombie.core.ImmutableColor(31, 63, 127));
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "beardColor", null);
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "skinColor", new zombie.core.ImmutableColor(255, 200, 150));
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "hairModel", "Long");
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "beardModel", null);
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "skinTextureName", "FemaleBody01");
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "bodyHair", 3);
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "skinTexture", 2);
+        set(human, "zombie.core.skinnedmodel.visual.HumanVisual", "zombieRotStage", 0);
+        human.setNonAttachedHair("LooseHair");
+        var visual = new zombie.core.skinnedmodel.visual.ItemVisual();
+        set(visual, "zombie.core.skinnedmodel.visual.ItemVisual", "fullType", "Base.Shirt");
+        set(visual, "zombie.core.skinnedmodel.visual.ItemVisual", "clothingItemName", "Shirt");
+        set(visual, "zombie.core.skinnedmodel.visual.ItemVisual", "baseTexture", 2);
+        human.getBodyVisuals().add(visual);
+        buffer.clear();
+        human.save(buffer);
+        bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
+        out.println("player humanvisual " + bytes.length + " " + java.util.HexFormat.of().formatHex(bytes));
     }
 
     public static void main(String[] args) throws Exception {

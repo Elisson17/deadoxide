@@ -1,7 +1,7 @@
 //! zombie.characters.SurvivorDesc: a character's name, gender, profession, extras, XP boosts and voice.
 use super::survivor_factory::SurvivorType;
 use crate::java::JavaRandom;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::visual::human_visual::LiveHumanVisual;
 
@@ -38,6 +38,34 @@ pub struct SurvivorDesc {
 }
 
 impl SurvivorDesc {
+    /// zombie.characters.SurvivorDesc.save(ByteBuffer): identity, profession, extras, perk boosts
+    /// and voice in save order. Multiple XP boosts retain the loaded vector order; Java uses HashMap.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        output.put_int(self.id);
+        write_string(output, Some(&self.forename));
+        write_string(output, Some(&self.surname));
+        write_string(output, Some(&self.torso));
+        output.put_int(i32::from(self.female));
+        write_string(output, Some(&self.profession));
+        if !self.extra.is_empty() {
+            output.put_int(1);
+            output.put_int(self.extra.len() as i32);
+            for extra in &self.extra {
+                write_string(output, Some(extra));
+            }
+        } else {
+            output.put_int(0);
+        }
+        output.put_int(self.xp_boosts.len() as i32);
+        for (perk, level) in &self.xp_boosts {
+            write_string(output, Some(perk));
+            output.put_int(*level);
+        }
+        write_string(output, Some(&self.voice_prefix));
+        output.put_float(self.voice_pitch);
+        output.put_int(self.voice_type);
+    }
+
     /// zombie.characters.SurvivorDesc(): `id = idCount++`, then `doStats` (six draws). The field initialisers are the
     /// Java ones (gender FEMALE, voice prefix "VoiceFemale", torso "Base_Torso", names "None", stats 1/0 before
     /// `doStats`). `IsoWorld.instance.survivorDescriptors.put(id, this)` is the caller's registry, not modelled.

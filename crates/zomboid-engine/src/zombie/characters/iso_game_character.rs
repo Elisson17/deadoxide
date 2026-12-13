@@ -9,7 +9,7 @@ use super::stats::Stats;
 use super::survivor_desc::SurvivorDesc;
 use super::traits::character_traits::CharacterTraits;
 use crate::java::JavaRandom;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
@@ -120,6 +120,32 @@ pub struct Xp {
 }
 
 impl Xp {
+    /// zombie.characters.IsoGameCharacter.XP.save(ByteBuffer): traits, total XP, level, perk XP,
+    /// perk levels and multiplier entries. BTreeMap key order differs from Java HashMap for multiple keys.
+    pub fn save(&self, traits: &CharacterTraits, output: &mut ByteBufferWriter) {
+        traits.save(output);
+        output.put_float(self.total_xp);
+        output.put_int(self.level);
+        output.put_int(self.lastlevel);
+        output.put_int(self.xp_map.len() as i32);
+        for (perk, xp) in &self.xp_map {
+            write_string(output, Some(perk));
+            output.put_float(*xp);
+        }
+        output.put_int(self.perk_list.len() as i32);
+        for (perk, level) in &self.perk_list {
+            write_string(output, Some(perk));
+            output.put_int(*level);
+        }
+        output.put_int(self.xp_map_multiplier.len() as i32);
+        for (perk, multiplier) in &self.xp_map_multiplier {
+            write_string(output, Some(perk));
+            output.put_float(multiplier.multiplier);
+            output.put(multiplier.min_level as i8);
+            output.put(multiplier.max_level as i8);
+        }
+    }
+
     /// LuaManager.GlobalObject.addXpNoMultiplier -> XP.AddXP(perk, amount,
     /// true, false, false): metal construction grants six unboosted XP.
     /// PerkFactory.init scales thresholds by 1.5; level crossings also

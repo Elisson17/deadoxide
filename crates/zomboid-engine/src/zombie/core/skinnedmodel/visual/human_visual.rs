@@ -1,7 +1,7 @@
 //! zombie.core.skinnedmodel.visual.HumanVisual: skin, hair, beard, blood and the body's own item visuals.
 use super::item_visual::{load_color, ItemVisual, BLOOD_BODY_PART_COUNT};
 use crate::java::{math_max_f32, math_min_f32};
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::characters::hair_outfit_definitions::{self, VisualFail};
 use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::skinnedmodel::population::beard_styles::BeardStyles;
@@ -68,6 +68,79 @@ fn load_fixed(b: &mut ByteBuffer, arr: &mut [i8; BLOOD_BODY_PART_COUNT]) -> Resu
 }
 
 impl HumanVisual {
+    /// zombie.core.skinnedmodel.visual.HumanVisual.save(ByteBuffer): optional colours and models,
+    /// body-part byte arrays, ItemVisuals and natural colours in original order.
+    pub fn save(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        let mut flags1 = 0i8;
+        if self.hair_color.is_some() {
+            flags1 |= 4;
+        }
+        if self.beard_color.is_some() {
+            flags1 |= 2;
+        }
+        if self.skin_color.is_some() {
+            flags1 |= 8;
+        }
+        if self.beard_model.is_some() {
+            flags1 |= 16;
+        }
+        if self.hair_model.is_some() {
+            flags1 |= 32;
+        }
+        if self.skin_texture_name.is_some() {
+            flags1 |= 64;
+        }
+        output.put(flags1);
+        for color in [self.hair_color, self.beard_color, self.skin_color]
+            .into_iter()
+            .flatten()
+        {
+            for channel in color {
+                output.put(channel as i8);
+            }
+        }
+        output.put(self.body_hair as i8);
+        output.put(self.skin_texture as i8);
+        output.put(self.zombie_rot_stage as i8);
+        if let Some(name) = &self.skin_texture_name {
+            write_string(output, Some(name));
+        }
+        if let Some(name) = &self.beard_model {
+            write_string(output, Some(name));
+        }
+        if let Some(name) = &self.hair_model {
+            write_string(output, Some(name));
+        }
+        for parts in [&self.blood, &self.dirt, &self.holes] {
+            output.put(parts.len() as i8);
+            for &value in parts {
+                output.put(value);
+            }
+        }
+        output.put(self.body_visuals.len() as i8);
+        for visual in &self.body_visuals {
+            visual.save(output)?;
+        }
+        write_string(output, self.non_attached_hair.as_deref());
+        let mut flags2 = 0i8;
+        if self.natural_hair_color.is_some() {
+            flags2 |= 4;
+        }
+        if self.natural_beard_color.is_some() {
+            flags2 |= 2;
+        }
+        output.put(flags2);
+        for color in [self.natural_hair_color, self.natural_beard_color]
+            .into_iter()
+            .flatten()
+        {
+            for channel in color {
+                output.put(channel as i8);
+            }
+        }
+        Ok(())
+    }
+
     /// zombie.core.skinnedmodel.visual.HumanVisual.getBlood: `(blood[index] & 255) / 255.0F`.
     pub fn get_blood(&self, index: usize) -> f32 {
         f32::from(self.blood[index] as u8) / 255.0

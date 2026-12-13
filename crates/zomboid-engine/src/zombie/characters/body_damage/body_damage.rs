@@ -6,7 +6,7 @@ use super::body_part_type;
 pub use super::thermoregulator::{ThermalNode, Thermoregulator};
 use crate::java;
 use crate::java::JavaRandom;
-use crate::java_nio::{read_string, ByteBuffer};
+use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 
 /// zombie.characters.BodyDamage.BodyDamage, the saved fields.
@@ -72,6 +72,80 @@ pub struct BodyDamage {
 }
 
 impl BodyDamage {
+    /// zombie.characters.BodyDamage.BodyDamage.save(ByteBuffer): write each BodyPart, the main fields,
+    /// then the optional Thermoregulator in the original order.
+    pub fn save(&self, output: &mut ByteBufferWriter) {
+        let flag = |value: bool| if value { 1 } else { 0 };
+        for part in &self.body_parts {
+            output.put(flag(part.cut));
+            output.put(flag(part.bitten));
+            output.put(flag(part.scratched));
+            output.put(flag(part.bandaged));
+            output.put(flag(part.bleeding));
+            output.put(flag(part.deep_wounded));
+            output.put(flag(part.is_fake_infected));
+            output.put(flag(part.is_infected));
+            output.put_float(part.health);
+            if part.bandaged {
+                output.put_float(part.bandage_life);
+            }
+            output.put(flag(part.infected_wound));
+            if part.infected_wound {
+                output.put_float(part.wound_infection_level);
+            }
+            output.put_float(part.cut_time);
+            output.put_float(part.bite_time);
+            output.put_float(part.scratch_time);
+            output.put_float(part.bleeding_time);
+            output.put_float(part.alcohol_level);
+            output.put_float(part.additional_pain);
+            output.put_float(part.deep_wound_time);
+            output.put(flag(part.have_glass));
+            output.put(flag(part.get_bandage_xp));
+            output.put(flag(part.stitched));
+            output.put_float(part.stitch_time);
+            output.put(flag(part.get_stitch_xp));
+            output.put(flag(part.get_splint_xp));
+            output.put_float(part.fracture_time);
+            output.put(flag(part.splint));
+            if part.splint {
+                output.put_float(part.splint_factor);
+            }
+            output.put(flag(part.have_bullet));
+            output.put_float(part.burn_time);
+            output.put(flag(part.need_burn_wash));
+            output.put_float(part.last_time_burn_wash);
+            write_string(output, part.splint_item.as_deref());
+            write_string(output, part.bandage_type.as_deref());
+            output.put_float(part.cut_time);
+            output.put_float(part.wetness);
+            output.put_float(part.stiffness);
+            output.put_float(part.comfrey_factor);
+            output.put_float(part.garlic_factor);
+            output.put_float(part.plantain_factor);
+        }
+        self.save_main_fields(output);
+        output.put(flag(self.thermoregulator.is_some()));
+        if let Some(thermoregulator) = &self.thermoregulator {
+            thermoregulator.save(output);
+        }
+    }
+
+    /// zombie.characters.BodyDamage.BodyDamage.saveMainFields(ByteBuffer): write cold, infection and pain fields.
+    pub fn save_main_fields(&self, output: &mut ByteBufferWriter) {
+        output.put_float(self.catch_a_cold);
+        output.put(if self.has_a_cold { 1 } else { 0 });
+        output.put_float(self.cold_strength);
+        output.put_int(self.time_to_sneeze_or_cough as i32);
+        output.put(if self.reduce_fake_infection { 1 } else { 0 });
+        output.put_float(self.health_from_food_timer);
+        output.put_float(self.pain_reduction);
+        output.put_float(self.cold_reduction);
+        output.put_float(self.infection_time);
+        output.put_float(self.infection_mortality_duration);
+        output.put_float(self.cold_damage_stage);
+    }
+
     /// zombie.characters.BodyDamage.BodyDamage.setScratchedWindow: single-player/server path.
     pub fn set_scratched_window<R: JavaRandom>(
         &mut self,
