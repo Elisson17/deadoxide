@@ -987,6 +987,49 @@ Measured, and different from what a first reading of the files gives:
 
 NOT ported / UNKNOWN: audio playback itself (`FMOD_System_Init` output, event instances, DSP graph, the 3D engine), Vorbis decoding (setup headers inside the library), the bank GUID hashes (`HASH`), the events' numeric head fields, the buses' and effects' contents, the parameter id hash, `radio.bank` as a loaded bank (only its FSB5 and container are compared).
 
+## Sound: menu music and the player's footsteps through the game's own FMOD Studio (2026-12-13)
+Playback is not reimplemented: the desktop client (`crates/zomboid-client/src/sound.rs`, cargo feature `fmod`, Windows)
+drives the game's own `fmod.dll`/`fmodstudio.dll` (FMOD 2.03.09) and banks (`media/sound/banks/Desktop`) through the
+`libfmod` crate (safe API: no `unsafe` in this repository). Its import libraries are made at build time from a list of API
+names (`crates/zomboid-client/fmod_exports.txt`, `lib.exe /def`) and both DLLs are delay-loaded, so nothing of the game is
+linked or committed and a machine without them starts. The logic that decides what plays is ported from the Java:
+- `zombie/audio/footstep.rs`: ParameterFootstepMaterial / ParameterFootstepMaterial2 (`getMaterial`), the movement type
+  and speed of `IsoPlayer.DoFootstepSound(String)`, ParameterShoeType.getShoeType, the two footstep slots of
+  `CharacterSoundEmitter.playFootsteps`. `sh tools/oracle.sh footstep` -> `OK   footstep: 586 lines identical`
+  (FootstepProbe on the booted server: all 560 sprites with FootstepMaterial, a stairs tile type or the trash/leaves
+  tilesets, each alone on a square, then 25 crafted squares: last material object wins, stairs -> Metal by property and
+  Wood by fallback, an object without sprite, broken glass as a special object, trash before leaves, puddles -1, 0.1,
+  0.10001, 0.5, 0.50001, 1 (the square's puddle cache primed), the Upstairs test with one listener and a second player at
+  z below/level/above, two listeners, a null player slot). Golden `tests/golden/engine/footstep.windows.sha256`, test
+  `oracle_hashes.rs::footstep_matches_original`. The playFootsteps slot swap has a unit test (expected values by hand).
+- `zombie/audio/sound_manager.rs`: the bank list and `FMOD_System_Init(1024, 0, 131840)` arguments of FMODManager.init;
+  the settings VCA volumes GameWindow.init sets from options.ini (`vca:/Settings_Sfx` = soundVolume/10,
+  `Settings_Music` = musicVolume/10, `Settings_Ambience` = 1.0 as setAmbientVolume forces, `Settings_VehicleEngines`);
+  the global music parameters updateMusic feeds (MusicState from setMusicState, MusicLibrary and MusicActionStyle from
+  the options, MusicToggleMute from allowMusic). 42.21 has no master volume option (Core has sound, music, ambient,
+  vehicleEngine). GameSound scripts: `MusicCombined` -> clip event `Music/Main`, `HumanFootstepsCombined` -> clip event
+  `Character/Foley/Footsteps`, both volume 1 (the `sounds` oracle already compares the registry).
+- The client: the menu session's SoundManager (MusicState) drives the music each frame; each footstep event of the live
+  player starts `HumanFootstepsCombined` at the player's position (FMOD gets z * 3, as FMODSoundEmitter) with
+  FootstepMaterial, FootstepMaterial2, CharacterMovementSpeed and ShoeType of the square it steps on; the listener follows
+  the player with SoundListener.tick's orientation. `--mute` plays nothing; `--sound-log <file>` logs every VCA volume,
+  global parameter change and started event; `--sound-wav <file>` sets FMOD's WAV writer output.
+Measured (`screenshots/sound/`, the client with `--sound-log`, save copy, `--hold-keys`): on the menu (`--menu --shot`, `menu_nofmod.log`) the nine music globals are set (MusicState 0 =
+MainMenu, MusicLibrary 0 = Official for musicLibrary=1) and `Music/Main` starts once at the session's
+first frame; walking out of the house from (8031.5, 11561.5) the steps alternate Grass (3) and Gravel (4) as the path
+crosses the yard, the kitchen gives Concrete (2) (its floor tiles have no FootstepMaterial); with FMOD unavailable the
+client logs `FMOD not available (...)` and runs silent, the log still written.
+BLOCKED / UNKNOWN: audible playback. The published `libfmod` 2.222.6 is FMOD 2.02.22 and the game's 2.03.09 refuses it
+(`FMOD_Studio_System_Create` -> FMOD_ERR_HEADER_MISMATCH, code 20, measured), so the `fmod` feature currently runs silent;
+a 2.03.09 binding is needed (see the slice's hand-over: the NPC-Studio fork of libfmod at rev 0060e9aa51 is generated for
+2.03.09 and was not fetched without approval; fmod-oxide 0.2.2 matches but needs `unsafe` calls). No WAV of FMOD's own
+mix exists yet. What the native `fmodintegration64` shim does around Studio initialize and `EventInstance3D` (orientation)
+is UNKNOWN. PLACEHOLDER: snow (gridSquareIsSnow) and puddles are not computed in the client (false / 0), the shoe type
+is Shoes for any worn shoes, the in-game music parameters (intensity, threat, zombies, wake state) are 0, the in-game
+music state comes from the session (or "InGame" without the menu). Side finding, not changed here: the player controller
+(`player_controller.rs` footstep) uses IsoGameCharacter.DoFootstepSound's volume table, but IsoPlayer overrides
+`DoFootstepSound(String)` (walk 0.5, run 0.75, sprint 1.0, sneak 0.25, strafe 0.5): it only feeds the world noise radius.
+
 ## Player body and needs by direct port (2026-11-17)
 `sh tools/oracle.sh body` -> `OK   body: 738 lines identical` (golden hash `tests/golden/engine/body.<os>.sha256`, test `oracle_hashes.rs::body_matches_original`; `BodyProbe` in the booted dedicated server against `pz-dump body`). The ORIGINAL runs on a headless `IsoPlayer` (no client, no animation, no inventory contents): `Nutrition.update`, `IsoGameCharacter.calculateStats`, `Moodles.Update` and `BodyDamage.Update` are ticked N times per scenario (`tests/body_cases.txt`, spec `seed:ticks:run:every:show[:options]`), and the probe prints every stat, the nutrition state, the moodle levels (with the thermoregulation chevrons), the trait list, the draw count of `RandStandard`, the thermoregulator and its 17 nodes, every body part (pain and 40 fields) and the body state, floats as the hex of their raw bits. Scenario options set the world (`mpd`, `mult`, `tod`, `nights`, `sb.<SandboxOption>`, the climate floats `temp wind daylight night rain humidity`), the player (`stat.<Id>`, nutrition, traits, perks, `moving running sprint sneak asleep sit bed delay sleep`, `zombies`, the square: `room`, `sqfield`) and inject any Java field of a part, the body, the character, the thermoregulator or a node by name (`bp.<i>.<field>`, `bd.`, `ch.`, `th.`, `node.<i>.`; no setter runs, so no random draw is spent).
 

@@ -1929,7 +1929,30 @@ impl DesktopPlayer {
             self.collision.sync(&mut self.controller.player);
         }
         // Use the original footstep event and its already-drawn noise radius.
-        for footstep in self.controller.take_footsteps() {
+        let footsteps = self.controller.take_footsteps();
+        let p = &self.controller.player.base.moving;
+        let (px, py, pz) = (p.x, p.y, p.z);
+        crate::sound::with(|sound| sound.set_listener(px, py, pz));
+        crate::sound::world_frame();
+        if !footsteps.is_empty() {
+            // ParameterShoeType: PLACEHOLDER Shoes for any worn shoes (the exact type needs the item's script name)
+            let shoes = zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation::of("Shoes")
+                .ok()
+                .and_then(|l| self.controller.player.inventory.equipment().worn_item(&l));
+            let shoe = if shoes.is_some() {
+                zomboid_engine::zombie::audio::footstep::ShoeType::Shoes
+            } else {
+                zomboid_engine::zombie::audio::footstep::ShoeType::Barefoot
+            };
+            for footstep in &footsteps {
+                let (sx, sy, sz) = footstep.position;
+                let params = crate::sound::FootstepParams::at(scene, sx, sy, sz, pz, shoe);
+                crate::sound::with(|sound| {
+                    sound.player_footstep(&footstep.kind, (px, py, pz), params)
+                });
+            }
+        }
+        for footstep in footsteps {
             self.add_player_footstep(&footstep);
             log::trace!("player footstep: {:?}", footstep);
         }

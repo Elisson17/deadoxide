@@ -35,6 +35,7 @@ mod frame_profile;
 mod gpu_pages;
 mod gpu_profile;
 mod hud_bridge;
+mod sound;
 mod resource_profile;
 mod stream_gpu;
 mod texture_upload;
@@ -4120,6 +4121,17 @@ fn run_main_with_character(
         }
     }
     let root = std::path::PathBuf::from(a.get(1).map(String::as_str).unwrap_or(".."));
+    // FMODManager.init (GameWindow.init): the sound system, with the profile's options.ini volumes
+    {
+        let cache = a
+            .iter()
+            .position(|s| s == "--cachedir" || s == "-cachedir")
+            .and_then(|i| a.get(i + 1))
+            .map(std::path::PathBuf::from)
+            // the repository's isolated profile (its options.ini) when no cache dir is given
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile"));
+        sound::init(&root, &cache, &a);
+    }
     start_phase("run_main_with_character: entry");
     if a.iter().any(|s| s == "--new-game-trace") && selected_character.is_none() {
         let cache = a
