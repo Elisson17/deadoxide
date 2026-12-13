@@ -5,8 +5,13 @@
 //! entry (GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA; GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA before any) and
 //! glEnable/glDisable(GL_BLEND). Every sprite of these frames has the TransparentStyle, whose setupState runs once, so
 //! the entries decide the blending (zombie.core.SpriteRenderer.RingBuffer's render). Checked against the real game:
-//! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). PLACEHOLDER for anything else the
-//! renderer queues (rotated quads, stencils, other blend modes).
+//! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). The stencil entries UIElement's
+//! setStencilRect / clearStencilRect / repaintStencilRect queue (GL_STENCIL_TEST, glStencilFunc, glStencilOp,
+//! glStencilMask, glClear's GL_STENCIL_BUFFER_BIT, glColorMask, GL_ALPHA_TEST with glAlphaFunc) run as GL 1.x defines
+//! them over an 8-bit stencil buffer cleared to 0 at the frame's start (Core.StartFrameUI: glStencilMask(255),
+//! glClear(GL_STENCIL_BUFFER_BIT)); without them the stencil writes (a red 1,0,0,1 quad under glColorMask(false))
+//! showed as red panels and scrolled lists were not clipped. PLACEHOLDER for anything else the renderer queues
+//! (rotated quads, other blend modes, the depth buffer).
 use std::collections::HashMap;
 
 use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
@@ -192,6 +197,8 @@ fn draw(
 ) -> (Vec<f32>, Vec<f32>) {
     let mut fb = vec![0f32; width * height * 3];
     let mut under = vec![1f32; width * height];
+    let mut stencil = vec![0u8; width * height];
+    let mut gl = StencilState::default();
     let (mut src, mut dst, mut blend) = (770, 771, true);
     for (draw_index, d) in state.sprite[..state.num_sprites].iter().enumerate() {
         for overlay in overlays.iter().filter(|o| o.draw_index == draw_index) {
@@ -202,12 +209,47 @@ fn draw(
                 (src, dst) = (d.a, d.b);
                 continue;
             }
-            Type::GlEnable | Type::GlDisable if d.a == 3042 => {
-                blend = d.r#type == Type::GlEnable;
+            Type::GlEnable | Type::GlDisable => {
+                let on = d.r#type == Type::GlEnable;
+                match d.a {
+                    3042 => blend = on,
+                    2960 => gl.stencil_test = on,
+                    3008 => gl.alpha_test = on,
+                    _ => {}
+                }
+                continue;
+            }
+            Type::GlStencilFunc => {
+                gl.func = [d.a, d.b, d.c];
+                continue;
+            }
+            Type::GlStencilOp => {
+                gl.op = [d.a, d.b, d.c];
+                continue;
+            }
+            Type::GlStencilMask => {
+                gl.write_mask = d.a as u8;
+                continue;
+            }
+            Type::GlColorMask => {
+                gl.color_mask = [d.a != 0, d.b != 0, d.c != 0, d.x0 != 0.0];
+                continue;
+            }
+            Type::GlAlphaFunc => {
+                gl.alpha_func = (d.a, d.f1);
+                continue;
+            }
+            Type::GlClear => {
+                // GL_STENCIL_BUFFER_BIT: the clear value 0 through the stencil write mask (the colour and depth bits
+                // are not modelled: the frame starts black and the UI has no depth)
+                if d.a & 1024 != 0 {
+                    for s in &mut stencil {
+                        *s &= !gl.write_mask;
+                    }
+                }
                 continue;
             }
             Type::GlDraw => {}
-            _ => continue,
         }
         // the colour factor of a GL constant for this pixel's source alpha (PLACEHOLDER: other factors as SRC_ALPHA /
         // ONE_MINUS_SRC_ALPHA)
@@ -250,16 +292,30 @@ fn draw(
                         c[i] *= f32::from(t[i]) / 255.0;
                     }
                 }
-                let k = (py * width + px) * 3;
+                // the per-fragment tests in GL's order: alpha test, then stencil test (with its op)
+                if gl.alpha_test && !compare(gl.alpha_func.0, c[3], gl.alpha_func.1) {
+                    continue;
+                }
+                let si = py * width + px;
+                if gl.stencil_test && !gl.stencil_pass(&mut stencil[si]) {
+                    continue;
+                }
+                let k = si * 3;
                 let (fs, fd) = if blend {
                     (factor(src, c[3], true), factor(dst, c[3], false))
                 } else {
                     (1.0, 0.0)
                 };
+                let mut wrote = false;
                 for i in 0..3 {
-                    fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
+                    if gl.color_mask[i] {
+                        fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
+                        wrote = true;
+                    }
                 }
-                under[py * width + px] *= fd;
+                if wrote {
+                    under[si] *= fd;
+                }
             }
         }
     }
@@ -270,6 +326,70 @@ fn draw(
         composite_overlay(overlay, width, height, &mut fb, &mut under);
     }
     (fb, under)
+}
+
+/// The GL state the stencil entries set (GL 1.x initial values: tests off, glStencilFunc(GL_ALWAYS, 0, ~0),
+/// glStencilOp(GL_KEEP x3), glStencilMask(~0), glColorMask(true x4), glAlphaFunc(GL_ALWAYS, 0)).
+struct StencilState {
+    stencil_test: bool,
+    alpha_test: bool,
+    func: [i32; 3],
+    op: [i32; 3],
+    write_mask: u8,
+    color_mask: [bool; 4],
+    alpha_func: (i32, f32),
+}
+
+impl Default for StencilState {
+    fn default() -> Self {
+        StencilState {
+            stencil_test: false,
+            alpha_test: false,
+            func: [519, 0, 255],
+            op: [7680, 7680, 7680],
+            write_mask: 255,
+            color_mask: [true; 4],
+            alpha_func: (519, 0.0),
+        }
+    }
+}
+
+/// A GL comparison function (GL_NEVER 512 .. GL_ALWAYS 519) of `a` against `b`, as `a func b`.
+fn compare<T: PartialOrd>(func: i32, a: T, b: T) -> bool {
+    match func {
+        512 => false,
+        513 => a < b,
+        514 => a == b,
+        515 => a <= b,
+        516 => a > b,
+        517 => a != b,
+        518 => a >= b,
+        _ => true,
+    }
+}
+
+impl StencilState {
+    /// The stencil test of one fragment over the stored value `s` ((ref & mask) func (s & mask)), applying
+    /// glStencilOp's sfail or zpass operation through the write mask (no depth test: zfail never happens).
+    fn stencil_pass(&self, s: &mut u8) -> bool {
+        let [func, reference, mask] = self.func;
+        let reference = reference.clamp(0, 255) as u8;
+        let mask = mask as u8;
+        let pass = compare(func, reference & mask, *s & mask);
+        let op = if pass { self.op[2] } else { self.op[0] };
+        let new = match op {
+            0 => 0,
+            7681 => reference,
+            7682 => s.saturating_add(1),
+            7683 => s.saturating_sub(1),
+            5386 => !*s,
+            34055 => s.wrapping_add(1),
+            34056 => s.wrapping_sub(1),
+            _ => *s,
+        };
+        *s = (*s & !self.write_mask) | (new & self.write_mask);
+        pass
+    }
 }
 
 fn composite_overlay(
@@ -332,6 +452,58 @@ mod layer_tests {
             num_sprites: draws.len(),
             sprite: draws,
             ..Default::default()
+        }
+    }
+
+    /// A GL state entry with the given ints (TextureDraw.glEnable / glStencilFunc / glStencilOp / glColorMask...).
+    fn gl(t: Type, a: i32, b: i32, c: i32, x0: f32) -> TextureDraw {
+        TextureDraw {
+            r#type: t,
+            a,
+            b,
+            c,
+            x0,
+            ..Default::default()
+        }
+    }
+
+    /// UIElement.setStencilRect's queue (stencil test on, EQUAL 0, INCR on pass, colour writes off, the red 1,0,0,1
+    /// quad, colour writes on, EQUAL 1), a white quad over the whole image, then clearStencilRect at level 0
+    /// (stencil test off, glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) and a grey quad: GL leaves white
+    /// only inside the stencil rect, no red anywhere, and the grey unclipped.
+    #[test]
+    fn set_stencil_rect_clips_and_its_red_quad_is_not_drawn() {
+        let (w, h) = (8, 4);
+        let mut cache = ImageCache::default();
+        let draws = vec![
+            gl(Type::GlStencilMask, 255, 0, 0, 0.0),
+            gl(Type::GlEnable, 2960, 0, 0, 0.0),
+            gl(Type::GlEnable, 3008, 0, 0, 0.0),
+            gl(Type::GlStencilFunc, 514, 0, 255, 0.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7682, 0.0),
+            gl(Type::GlColorMask, 0, 0, 0, 0.0),
+            quad(2.0, 1.0, 5.0, 3.0, 0xff_00_00_ff),
+            gl(Type::GlColorMask, 1, 1, 1, 1.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7680, 0.0),
+            gl(Type::GlStencilFunc, 514, 1, 255, 0.0),
+            quad(0.0, 0.0, 8.0, 4.0, 0xff_ff_ff_ff),
+            gl(Type::GlDisable, 2960, 0, 0, 0.0),
+            gl(Type::GlClear, 1280, 0, 0, 0.0),
+            quad(0.0, 3.0, 1.0, 4.0, 0xff_80_80_80),
+        ];
+        let rgba = rasterize(&state(draws), w, h, &mut cache);
+        for y in 0..h {
+            for x in 0..w {
+                let p = &rgba[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                let expected: [u8; 3] = if (2..5).contains(&x) && (1..3).contains(&y) {
+                    [255; 3]
+                } else if x == 0 && y == 3 {
+                    [0x80; 3]
+                } else {
+                    [0; 3]
+                };
+                assert_eq!(p, expected, "pixel ({x}, {y})");
+            }
         }
     }
 

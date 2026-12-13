@@ -18,7 +18,7 @@
 //!
 //! FMOD is reached through `libfmod` (safe API, no `unsafe` here); the import libraries are made from a name list at
 //! build time and both DLLs are delay-loaded (build.rs), so a machine without the game's FMOD still starts. Only with
-//! the cargo feature `fmod` (Windows).
+//! the cargo feature `fmod` (Windows), on by default (`--no-default-features` builds without it).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -51,6 +51,10 @@ trait Backend {
     fn restart(&mut self, inst: u64, ev: &StartedEvent) -> bool;
     fn stop(&mut self, inst: u64);
     fn update(&mut self);
+    /// What the mixer is doing (for `--sound-log`): the output type, the drivers and the channels playing.
+    fn status(&mut self) -> String {
+        String::new()
+    }
 }
 
 /// The options.ini of the profile, read into the Core option fields (not written back).
@@ -90,6 +94,8 @@ pub struct Sound {
     sounds: std::collections::HashMap<String, GameSound>,
     globals: Vec<(&'static str, f32)>,
     music_combined: u64,
+    /// the last STATUS line's time in the log (ms since start)
+    last_status_ms: u128,
     footsteps: FootstepSlots,
     /// SoundManager.allowMusic
     pub allow_music: bool,
@@ -138,6 +144,7 @@ impl Sound {
             sounds: load_game_sounds(root),
             globals: Vec::new(),
             music_combined: 0,
+            last_status_ms: 0,
             footsteps: FootstepSlots::default(),
             allow_music: true,
             menu_driven: false,
@@ -224,6 +231,17 @@ impl Sound {
     pub fn update(&mut self) {
         if let Some(b) = &mut self.backend {
             b.update();
+        }
+        // `--sound-log`: every 2 s, the mixer's state (the evidence that sound reaches the output device)
+        let now = self.start.elapsed().as_millis();
+        if self.log.is_some() && now >= self.last_status_ms + 2000 {
+            self.last_status_ms = now;
+            let st = self
+                .backend
+                .as_mut()
+                .map(|b| b.status())
+                .unwrap_or_default();
+            self.line(&format!("STATUS {st}"));
         }
     }
 
@@ -605,6 +623,18 @@ mod fmod_backend {
         }
         fn update(&mut self) {
             let _ = self.studio.update();
+        }
+        fn status(&mut self) -> String {
+            let Ok(core) = self.studio.get_core_system() else {
+                return "no core system".into();
+            };
+            format!(
+                "output={:?} drivers={:?} driver={:?} channels_playing={:?}",
+                core.get_output(),
+                core.get_num_drivers(),
+                core.get_driver(),
+                core.get_channels_playing()
+            )
         }
     }
 

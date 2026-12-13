@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use super::client_boot::MenuSession;
-use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
 use crate::zombie::core::sprite_renderer::SpriteRenderer;
 use crate::zombie::game_states::game_loading_state::{GameLoadingHost, GameLoadingState};
 use crate::zombie::game_states::loading_queue_state::{LoadingQueueHost, LoadingQueueState};
@@ -101,7 +100,8 @@ impl MenuSession {
     }
 
     fn black_screen(&self) {
-        self.with_sr(|sr| sr.renderi(None, 0, 0, CORE_WIDTH, CORE_HEIGHT, 0.0, 0.0, 0.0, 1.0));
+        let (w, h) = super::exposed_methods::core_size(&self.lm.statics);
+        self.with_sr(|sr| sr.renderi(None, 0, 0, w, h, 0.0, 0.0, 0.0, 1.0));
     }
 }
 
@@ -232,8 +232,8 @@ impl GameLoadingHost for MenuSession {
     /// zombie.core.Core.setInitialSize: `initialHeight = height; initialWidth = width` (Core's int screen size, here
     /// the headless 1280x720 the port measures with).
     fn set_initial_size(&mut self) {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
-        self.world_load.core_initial_size = (CORE_WIDTH as f32, CORE_HEIGHT as f32);
+        let (w, h) = super::exposed_methods::core_size(&self.lm.statics);
+        self.world_load.core_initial_size = (w as f32, h as f32);
     }
     fn server(&self) -> bool {
         false
@@ -367,12 +367,12 @@ impl GameLoadingHost for MenuSession {
     /// IsoChunkMap.CalcChunkWidth on the session's screen size. The World.ChunkMap.* sizes are debug-only options,
     /// false outside `-debug`; reading them in a debug session is NOT PORTED (taken as false).
     fn calc_chunk_width(&mut self) {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
-        self.world_load.grid.borrow_mut().chunks.calc_chunk_width(
-            [false; 5],
-            CORE_WIDTH,
-            CORE_HEIGHT,
-        );
+        let (w, h) = super::exposed_methods::core_size(&self.lm.statics);
+        self.world_load
+            .grid
+            .borrow_mut()
+            .chunks
+            .calc_chunk_width([false; 5], w, h);
     }
     fn chunk_grid_width(&self) -> i32 {
         self.world_load.grid.borrow().chunks.chunk_grid_width
@@ -491,7 +491,8 @@ impl GameLoadingHost for MenuSession {
     fn set_fade_time(&mut self, _player: i32, _time: f64) {}
     fn set_current_game_speed(&mut self, _speed: i32) {}
     fn render_fader(&mut self, fader: &ScreenFader) {
-        self.with_sr(|sr| fader.render(sr, CORE_WIDTH, CORE_HEIGHT));
+        let (w, h) = super::exposed_methods::core_size(&self.lm.statics);
+        self.with_sr(|sr| fader.render(sr, w, h));
     }
 
     // player: exit's, which a session that never leaves the loading screen does not reach
@@ -512,10 +513,10 @@ impl GameLoadingHost for MenuSession {
 
     // render
     fn screen_width(&self) -> i32 {
-        CORE_WIDTH
+        super::exposed_methods::core_size(&self.lm.statics).0
     }
     fn screen_height(&self) -> i32 {
-        CORE_HEIGHT
+        super::exposed_methods::core_size(&self.lm.statics).1
     }
     // GameTime's InMenu getters leave out the game speed, which is 1 here: the plain ones. The window host does not
     // move fpsMultiplier, so these count frames, not time.

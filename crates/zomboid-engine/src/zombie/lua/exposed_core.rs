@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::exposed_core_accessors::accessor;
 use super::exposed_methods::{
     bool_arg, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, type_error, ud,
-    want_args, with_this, ArrayListObject, CoreObject, CORE_HEIGHT, CORE_WIDTH,
+    want_args, with_this, ArrayListObject, CoreObject,
 };
 use super::exposer::{Fail, Imp, JavaObject, JavaStatics, Ret};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -496,6 +496,188 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(0)
             })
         },
+        // Core.getOptionOnStartup(name): `optionsOnStartup.get(name)` (null when absent)
+        "getOptionOnStartup" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_this!(cf, CoreObject, c, {
+                let name = string_arg(cf, 1)?;
+                let v = c.options_on_startup.borrow().get(&name).cloned();
+                ret(cf, v.unwrap_or(Object::Nil))
+            })
+        },
+        // Core.setOptionOnStartup(name, value): `optionsOnStartup.put(name, value)`
+        "setOptionOnStartup" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            with_this!(cf, CoreObject, c, {
+                let name = string_arg(cf, 1)?;
+                c.options_on_startup.borrow_mut().insert(name, cf.get(2));
+                Ok(0)
+            })
+        },
+        // Core.setOptionGamepadBindingPreset / setOptionControllerButtonStyle: the option's setValue. NOT PORTED: the
+        // options' change listeners (onOptionGamepadBindingPresetChanged / onOptionControllerButtonStyleChanged, a Lua
+        // event when the value changes)
+        "setOptionGamepadBindingPreset" => {
+            |s, _, cf, n| set(s, cf, n, "optionGamepadBindingPreset", 's')
+        }
+        "setOptionControllerButtonStyle" => {
+            |s, _, cf, n| set(s, cf, n, "optionControllerButtonStyle", 'i')
+        }
+        // Core.setOptionChatFadeTime / setOptionMaxChatOpaque / setOptionMinChatOpaque: the float widened to the
+        // DoubleConfigOption
+        "setOptionChatFadeTime" => |s, _, cf, n| set(s, cf, n, "optionChatFadeTime", 'f'),
+        "setOptionMaxChatOpaque" => |s, _, cf, n| set(s, cf, n, "optionMaxChatOpaque", 'f'),
+        "setOptionMinChatOpaque" => |s, _, cf, n| set(s, cf, n, "optionMinChatOpaque", 'f'),
+        // Core.setOptionCodeFontSize: the option; `TextManager.currentCodeFont` NOT PORTED (no code font drawn in the
+        // menu)
+        "setOptionCodeFontSize" => |s, _, cf, n| set(s, cf, n, "optionCodeFontSize", 's'),
+        // Core.setOptionActiveController(index, active): nothing unless `0 <= index < GameInput.getControllerCount()`;
+        // the port sees no controllers (GLFW joysticks NOT PORTED), so nothing
+        "setOptionActiveController" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let _ = (int_arg(cf, 1)?, bool_arg(cf, 2)?);
+            with_this!(cf, CoreObject, _c, Ok(0))
+        },
+        // Core.getOptionActiveController(guid): JoypadManager.instance.activeControllerGuids.contains(guid) (empty: no
+        // controllers, see setOptionActiveController)
+        "getOptionActiveController" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let _ = string_arg(cf, 1)?;
+            with_this!(cf, CoreObject, _c, ret_bool(cf, false))
+        },
+        // Core.setDisplayCursor / isDisplayCursor: `displayCursor` (true)
+        "setDisplayCursor" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = bool_arg(cf, 1)?;
+            with_this!(cf, CoreObject, c, {
+                c.display_cursor.set(b);
+                Ok(0)
+            })
+        },
+        "isDisplayCursor" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, c, ret_bool(cf, c.display_cursor.get()))
+        },
+        // Core.setOptionVSync: the option, then `Display.setVSyncEnabled(sync)` on the render thread (NOT PORTED: the
+        // window client presents with FIFO either way)
+        "setOptionVSync" => |s, _, cf, n| set(s, cf, n, "optionVsync", 'z'),
+        // Core.setOptionTieredZombieUpdates: the option, then MovingObjectUpdateScheduler.instance.setEnabled (NOT
+        // PORTED: no scheduler in the menu)
+        "setOptionTieredZombieUpdates" => {
+            |s, _, cf, n| set(s, cf, n, "optionTieredZombieUpdates", 'z')
+        }
+        // Core.setOptionUIFBO: the option; `UIManager.useUiFbo` only changes in the IngameState
+        "setOptionUIFBO" => |s, _, cf, n| set(s, cf, n, "optionUiFbo", 'z'),
+        // Core.setOptionTooltipFont: the option, then ObjectTooltip.checkFont (NOT PORTED: no tooltip object here)
+        "setOptionTooltipFont" => |s, _, cf, n| set(s, cf, n, "optionTooltipFont", 's'),
+        // Core.setOptionScreenFilter: `optionScreenFilter.parse(value == null ? "" : value)`; `screenFilter` (GL_LINEAR
+        // for "linear", else GL_NEAREST) is NOT PORTED (getScreenFilter is not exposed by the port yet)
+        "setOptionScreenFilter" => |s, _, cf, n| zoom_levels_set(s, cf, n, "optionScreenFilter"),
+        // Core.setOptionVoiceEnable(option): setOptionVoiceEnable(option, true): the option when it changes, then
+        // VoiceManager.VoiceRestartClient (NOT PORTED: no voice chat)
+        "setOptionVoiceEnable" => |s, _, cf, n| set(s, cf, n, "optionVoiceEnable", 'z'),
+        // Core.setOptionVoiceMode / VADMode / AGCMode / VolumeMic / VolumePlayers: the option, then the
+        // VoiceManager.instance setter (NOT PORTED: no voice chat)
+        "setOptionVoiceMode" => |s, _, cf, n| set(s, cf, n, "optionVoiceMode", 'i'),
+        "setOptionVoiceVADMode" => |s, _, cf, n| set(s, cf, n, "optionVoiceVadMode", 'i'),
+        "setOptionVoiceAGCMode" => |s, _, cf, n| set(s, cf, n, "optionVoiceAgcMode", 'i'),
+        "setOptionVoiceVolumeMic" => |s, _, cf, n| set(s, cf, n, "optionVoiceVolumeMic", 'i'),
+        "setOptionVoiceVolumePlayers" => {
+            |s, _, cf, n| set(s, cf, n, "optionVoiceVolumePlayers", 'i')
+        }
+        // Core.setOptionVoiceRecordDevice: nothing while VoiceManager.voipDisabled (no voice chat in the port: the
+        // FMOD record driver lookup is NOT PORTED)
+        "setOptionVoiceRecordDevice" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let _ = int_arg(cf, 1)?;
+            with_this!(cf, CoreObject, _c, Ok(0))
+        },
+        // Core.setAutoZoom(playerIndex, auto): the `autoZoom` element; `offscreenBuffer.autoZoom[playerIndex]` NOT
+        // PORTED (no offscreen buffer in the menu)
+        "setAutoZoom" => |_, _, cf, n| array_element_set(cf, n, "autoZoom"),
+        // Core.setMpTextColor: `mpTextColor` (a copy of the ColorInfo: the port keeps no shared reference to Lua's
+        // object) and `optionMpTextColor.setValueVarArgs(r, g, b)`
+        "setMpTextColor" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_this!(cf, CoreObject, c, {
+                let (r, g, b, a) = color_arg(cf, 1)?;
+                *c.mp_text_color.borrow_mut() = Some(Rc::new(ColorInfo::new(r, g, b, a)));
+                let mut log = Vec::new();
+                c.options
+                    .borrow_mut()
+                    .get_mut("optionMpTextColor")
+                    .array_mut()
+                    .set_value_var_args(
+                        &[
+                            Arg::Double(f64::from(r)),
+                            Arg::Double(f64::from(g)),
+                            Arg::Double(f64::from(b)),
+                        ],
+                        &mut log,
+                    );
+                s.loader.borrow_mut().log.extend(log);
+                Ok(0)
+            })
+        },
+        // Core.DelayResetLua(activeMods, reason): kept for Core.CheckDelayResetLua (NOT PORTED: the frame loop does
+        // not reset Lua; the options the reset is for take effect at the next launch)
+        "DelayResetLua" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            with_this!(cf, CoreObject, c, {
+                let mods = string_arg(cf, 1)?;
+                let reason = string_arg(cf, 2)?;
+                *c.delay_reset_lua.borrow_mut() = Some((mods, reason));
+                Ok(0)
+            })
+        },
+        // Core.zoomLevelsChanged: nothing while `offscreenBuffer.current` is null (the menu has no world FBO)
+        "zoomLevelsChanged" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, _c, Ok(0))
+        },
+        // Core.zoomOptionChanged(false) (the menu): `safeMode = safeModeForced` (false: no -safemode) and the offscreen
+        // buffer's zoomEnabled (NOT PORTED: no offscreen buffer); `true` (in game) is NOT PORTED
+        "zoomOptionChanged" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let in_game = bool_arg(cf, 1)?;
+            with_this!(cf, CoreObject, _c, {
+                if in_game {
+                    return Err(Fail::Lua(Throwable::runtime(
+                        "not ported: zombie.core.Core.zoomOptionChanged(true)",
+                    )));
+                }
+                Ok(0)
+            })
+        },
+        // Core.setResolutionAndFullScreen: isUseGameViewport() is false (Core.debug is off), so
+        // `setDisplayMode(w, h, fullScreen)` then `setScreenSize(Display.getWidth(), Display.getHeight())`
+        "setResolutionAndFullScreen" => |s, thread, cf, n| {
+            want_args(n, true, 3)?;
+            let (w, h, full) = (int_arg(cf, 1)?, int_arg(cf, 2)?, bool_arg(cf, 3)?);
+            with_this!(cf, CoreObject, c, {
+                let mut log = Vec::new();
+                super::exposed_methods::set_display_mode(c, w, h, full, &mut log);
+                let shown = c.display.current.get();
+                log.extend(super::exposed_methods::set_screen_size(
+                    s,
+                    thread,
+                    shown.width,
+                    shown.height,
+                ));
+                c.display.log.borrow_mut().extend(log);
+                Ok(0)
+            })
+        },
+        // Core.setScreenSize
+        "setScreenSize" => |s, thread, cf, n| {
+            want_args(n, true, 2)?;
+            let (w, h) = (int_arg(cf, 1)?, int_arg(cf, 2)?);
+            with_this!(cf, CoreObject, c, {
+                let log = super::exposed_methods::set_screen_size(s, thread, w, h);
+                c.display.log.borrow_mut().extend(log);
+                Ok(0)
+            })
+        },
         // Core.saveOptions: `<cache>/options.ini` (ConfigFile.write)
         "saveOptions" => |s, _, cf, n| {
             want_args(n, true, 0)?;
@@ -503,8 +685,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 let path = std::path::Path::new(&s.cache_dir()?).join("options.ini");
                 let ctx = SaveContext {
                     file_version: 8,
-                    screen_width: CORE_WIDTH,
-                    screen_height: CORE_HEIGHT,
+                    screen_width: c.width.get(),
+                    screen_height: c.height.get(),
                     performance: &s.state.performance_settings.borrow(),
                     // the measurement host is macOS (os.name "Mac OS X")
                     os_x: cfg!(target_os = "macos"),

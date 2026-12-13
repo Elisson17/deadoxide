@@ -4,6 +4,7 @@ pub mod colors;
 #[allow(clippy::module_inception)] // zombie.core.Core
 pub mod core;
 pub mod core_options;
+pub mod display_mode;
 pub mod core_options_table;
 pub mod credits_name;
 pub mod credits_role;

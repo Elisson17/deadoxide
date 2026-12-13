@@ -147,6 +147,78 @@ pt_BR: every probe now gets `-Duser.language=en -Duser.country=US` (`JENV` in `t
 real-content tests of `zomboid-lua` (6 of 7) and `zomboid-scene` (5 of 5) pass, `isolated_original_save_matches_java_load`
 fails for want of the isolated save.
 
+## Menu fixes: OPTIONS clipping, music, window size, Terms of Service (2026-12-13, Windows 11)
+
+Four problems seen in the window client's main menu, each fixed the original's way.
+
+- **OPTIONS screen (red panel, list spilling over the footer).** `zombie.ui.UIElement.setStencilRect` draws a red
+  (1,0,0,1) quad into the stencil buffer with `glColorMask(false, false, false, false)`, `glStencilFunc(EQUAL)` and
+  `glStencilOp(KEEP, KEEP, INCR)`; `clearStencilRect` at level 0 disables the test and clears depth+stencil. The CPU
+  rasterizer (`zomboid_scene::ui_raster`) ignored the GL state calls in the draw list, so the red quad was painted and
+  nothing was clipped. It now keeps a stencil plane and the GL state the draw list sets (STENCIL_TEST, ALPHA_TEST, BLEND,
+  `glStencilFunc/Op/Mask`, `glColorMask`, `glAlphaFunc`, `glClear` with the stencil bit) with GL's per-fragment order
+  (alpha test, stencil test and op, colour write mask). Test `set_stencil_rect_clips_and_its_red_quad_is_not_drawn`.
+  Shots (`screenshots/menu/`, Rust only, profile copy, 1280x720): `options_before.png` (main: red panel, rows over
+  BACK/ACCEPT/APPLY, the user's bug), `options_after.png`, `options_2560x1440.png`. Not compared with an original shot of
+  the OPTIONS screen (the original was not launched): UNKNOWN per pixel; the `options`/`menu*` oracles cover the draw list,
+  not the rasterizer.
+- **Menu music silent.** The client's `fmod` cargo feature was off by default, so a normal build ran with
+  `sound: built without the fmod feature; running silent` (`screenshots/menu/sound/menu_main_build_nofmod.log`:
+  `INIT backend=none`). The feature is now on by default (both DLLs are delay-loaded; `--no-default-features` builds
+  without it). Measured in a window run (`screenshots/menu/sound/menu_window_fmod.log`, `--sound-log`, which now also
+  prints FMOD's output every 2 s): `INIT backend=fmod`, `START MusicCombined event:/Music/Main`, `STATUS output=Ok(Wasapi)
+  drivers=Ok(2) driver=Ok(0) channels_playing=Ok((2, 2))` (the default WASAPI device). Heard by ear: UNKNOWN (agent run).
+- **Window size and fullscreen.** Ported `GameWindow.InitDisplay` + `Core.setDisplayModeInternal` + lwjglx `Display`
+  (read with `javap -c`): options.ini is loaded before the Lua starts (`client_boot::init_display`), `Core.width/height`
+  (`CoreObject.width/height`, before the fixed 1280x720) come from it and feed `getScreenWidth/Height`, the player screen
+  rects and `getOptionFontSizeReal` (auto font size: 720 → 1, 1080 → 2, 1440 → 3); with no options.ini the first run is
+  `fullScreen=true` at the desktop size and the file is written. Window (`zomboid-client/src/display.rs`): the primary
+  monitor; fullscreen = exclusive mode with the exact size, desktop depth, desktop refresh when the size is the desktop's
+  (the mode loop of `setDisplayModeInternal`: else the closest width; test `fullscreen_takes_the_exact_size_else_the_closest_width`);
+  borderless = undecorated at the monitor's size and origin; windowed = the asked size, centred, resizable. The frame is
+  rasterized at Core's size, so fullscreen below the monitor size is the monitor scaling a native-size frame, as in the
+  original. Measured: options.ini 1920x1080 and 2560x1440 give natively laid-out frames (`menu_1920x1080.png`,
+  `options_2560x1440.png`); the isolated `profile/options.ini` (1280x720 windowed) still gives a 1280x720 window
+  (`display: desktop 2560x1440 165 Hz; asked 1280x720 ...; window 1280x720`). NOT run live: exclusive fullscreen (it would
+  switch the user's monitor mode). A resized window relays the menu out (Core.setScreenSize each frame, below); PLACEHOLDER:
+  `user.language` is `en` (`Translator::default_user_language`); the in-game host still uses 1280x720
+  (`ingame_host.rs`, `world_init_host.rs`); `initOptionsINI`'s other steps NOT PORTED.
+- **OPTIONS: APPLY/ACCEPT did nothing (resolution included).** `MainOptions:apply` runs every GameOption's `apply`
+  and then `getCore():saveOptions()`; the first Java method the port lacked threw, so the loop stopped and nothing was
+  saved. With `ZRS_LUA_ERRORS=1` the chain was, in order: `Core.setResolutionAndFullScreen`, `Core.setOptionVSync`,
+  `Core.getOptionOnStartup` (GameOption.restartRequired), `PerformanceSettings.setWaterQuality/setPuddlesQuality`,
+  `Core.setOptionGamepadBindingPreset`, `CharacterInputBindingSet.saveAll`, plus `IsoPlayer.getPlayers` in an
+  OnResolutionChange callback. Ported: `Core.setResolutionAndFullScreen` (isUseGameViewport is false: setDisplayMode,
+  then setScreenSize at the display's size), `setDisplayModeInternal` (`exposed_methods::set_display_mode`: the same
+  check, the `fullScreen` option, the target mode: desktop size for a borderless window, the size asked, or
+  `display_mode::choose_fullscreen`), `Core.setScreenSize` (Core.width/height and `OnResolutionChange(oldW, oldH, w,
+  h)`; GameWindow.frameStep's per-frame call with the window's size, so resizing the window now lays the menu out
+  again instead of stretching it), `getScreenModes` filling a new `screenresolution.ini` from the monitor's modes
+  (before: always empty, so a fresh cache dir offered only "CURRENT"; a file the port already wrote empty stays
+  empty, as the original never refills it), the option setters MainOptions and the controller tab call
+  (`setOptionVSync`, `setOptionTieredZombieUpdates`, `setOptionUIFBO`, `setOptionTooltipFont`, `setOptionScreenFilter`,
+  the `setOptionVoice*`, `setOptionGamepadBindingPreset`, `setOptionControllerButtonStyle`, the chat opacity/fade
+  setters, `setOptionCodeFontSize`, `setOptionActiveController`, `get/setOptionOnStartup`, `setAutoZoom`,
+  `setMpTextColor`, `setDisplayCursor`, `DelayResetLua`, `zoomLevelsChanged`, `zoomOptionChanged(false)`),
+  `PerformanceSettings.setWaterQuality/setPuddlesQuality`, `IsoPlayer.getPlayers`, `CharacterInputBindingSet.saveAll`.
+  The window client carries out each mode (`display::apply`: exclusive fullscreen, borderless, or a resizable window,
+  re-centred when it leaves fullscreen/borderless). Measured (Rust only, headless shot, a profile copy with the real
+  game's `screenresolution.ini`, `--script` clicks): the list shows the monitor's modes
+  (`screenshots/menu/options_resolution_list.png`); 1600 x 900 + APPLY: `Display mode changed to 1600x900`, `Screen
+  resolution changed from 1280x720 to 1600x900`, the frame becomes 1600 x 900, options.ini `width=1600 height=900`
+  and the original's "Keep these screen settings? Reverting in 18 seconds." dialog
+  (`options_apply_confirm_1600x900.png`); Yes keeps it (`options_apply_yes_1600x900.png`), No goes back to 1280 x 720
+  and writes it back (`options_apply_no_reverted.png`). NOT run: the same clicks in a live window (the window side is
+  `display::apply`; exclusive fullscreen would switch the user's monitor). NOT PORTED side effects, each noted at its
+  method: Display.setVSyncEnabled, VoiceManager, ObjectTooltip.checkFont, the IsoWater/IsoPuddles shaders, the
+  offscreen buffer, the options' change listeners (OptionGamepadBindingPresetChanged...), Core.CheckDelayResetLua
+  (options that need a Lua reset take effect at the next launch), reading/writing binding-set XML files.
+- **Terms of Service on every launch.** `ISTermsOfServiceUI.OnGameStateEnter` leaves at once when
+  `getCore():getTermsOfServiceVersion() == 1`, and ACCEPT writes it with `saveOptions()`. The port never loaded
+  options.ini at boot, so the check always failed. With `init_display`: a copy of `profile/` (`termsOfServiceVersion=1`)
+  opens the menu directly (`tos_accepted_profile.png`); an empty cache dir shows the ToS (`tos_first_run.png`), ACCEPT
+  writes `termsOfServiceVersion=1`, and the next launch opens the menu (`tos_second_run.png`).
+
 ## MainScreenState on Linux (2026-12-07)
 
 Ubuntu x86-64, JDK 25.0.5 probes, game build 25485521, `PZ_ROOT` = the Steam `projectzomboid` folder, repo outside it.

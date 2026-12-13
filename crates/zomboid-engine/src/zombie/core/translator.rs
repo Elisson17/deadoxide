@@ -171,6 +171,11 @@ impl Default for Translator {
 }
 
 impl Translator {
+    /// System.getProperty("user.language") as the port takes it (PLACEHOLDER "en", not the OS locale).
+    pub fn default_user_language() -> String {
+        "en".into()
+    }
+
     /// The class's initial static state over the game folder `base`: no table loaded, `Languages.instance` with
     /// only English, no language chosen.
     pub fn new(base: &Path) -> Self {
@@ -178,7 +183,7 @@ impl Translator {
             base: base.to_path_buf(),
             languages: Languages::default(),
             option_language_name: String::new(),
-            user_language: "en".into(),
+            user_language: Translator::default_user_language(),
             core_debug: false,
             translation_prefix: false,
             language: None,

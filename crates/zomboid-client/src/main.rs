@@ -3,6 +3,7 @@
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod character_renderer;
 mod desktop_climate;
+mod display;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_zombie_paths;
