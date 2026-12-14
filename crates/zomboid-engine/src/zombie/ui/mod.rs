@@ -1,4 +1,5 @@
 //! Package `zombie.ui`: the fonts of `TextManager`, UIElement and UIManager's lists.
+pub mod clock;
 pub mod fonts_file;
 pub mod fonts_file_font;
 pub mod screen_fader;

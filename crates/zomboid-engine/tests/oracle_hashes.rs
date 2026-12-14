@@ -1639,6 +1639,15 @@ fn luagame_matches_original() {
 }
 
 #[test]
+fn clock_matches_original() {
+    // zombie.ui.Clock.render at nine clock states (sizes, 12/24 h, digital, alarm, temperature): the queued TextureDraws
+    let scratch = oracle_scratch("clock");
+    let _ = std::fs::remove_dir_all(&scratch);
+    check("clock", &[scratch.as_str(), "shared", "client"]);
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn menudraw_matches_original() {
     // luagame's menu, then one UIManager.render: the TextureDraws it queues (a fresh scratch cache dir, as luagame's)
     let scratch = oracle_scratch("menudraw");
