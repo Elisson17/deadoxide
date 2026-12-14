@@ -119,6 +119,8 @@ pub struct UiGpu {
     sampler: wgpu::Sampler,
     pipelines: HashMap<Key, wgpu::RenderPipeline>,
     textures: HashMap<String, GpuTex>,
+    /// Textures larger than the GPU allows, already logged
+    too_big: std::collections::HashSet<String>,
     white: GpuTex,
     stencil: Option<((u32, u32), wgpu::TextureView)>,
 }
@@ -257,6 +259,7 @@ impl UiGpu {
             sampler,
             pipelines: HashMap::new(),
             textures: HashMap::new(),
+            too_big: Default::default(),
             white,
             stencil: None,
         }
@@ -346,6 +349,18 @@ impl UiGpu {
         let Some(im) = cache.image(path) else {
             return false;
         };
+        // a texture the GPU cannot hold draws as missing (logged once) instead of aborting the window
+        let max = device.limits().max_texture_dimension_2d as usize;
+        if im.whw > max || im.hhw > max {
+            if self.too_big.insert(path.to_string()) {
+                log::error!(
+                    "ui texture {path} is {}x{} (GPU max {max}): not drawn",
+                    im.whw,
+                    im.hhw
+                );
+            }
+            return false;
+        }
         match self.textures.get(path) {
             Some(t) if t.version == im.version => {}
             Some(t) if t.size == (im.w, im.h) && im.whw == im.w && im.hhw == im.h => {

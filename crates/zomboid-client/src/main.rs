@@ -1778,6 +1778,8 @@ fn init_device(
         } else {
             wgpu::Features::empty()
         },
+        // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
+        required_limits: adapter.limits(),
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -4946,9 +4948,11 @@ fn run_main_with_character(
                 .and_then(|i| a.get(i + 1))
                 .cloned()
         };
+        // the repository's isolated profile (its options.ini and Saves/), as the sound init above and
+        // CLAUDE.md's `-cachedir=<repo>/profile`, when no cache dir is given
         let cache = arg("--cachedir").unwrap_or_else(|| {
-            std::env::temp_dir()
-                .join("zomboid-rs-menu")
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../profile")
                 .to_string_lossy()
                 .into_owned()
         });

@@ -78,7 +78,11 @@ impl HeadlessUi {
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
+                required_limits: adapter.limits(),
+                ..Default::default()
+            }))?;
         let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
         let tex = crate::ui_gpu::target(&device, size);
         Ok(HeadlessUi {
@@ -427,9 +431,12 @@ impl ApplicationHandler for App {
             ..Default::default()
         }))
         .expect("adapter");
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("device");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .expect("device");
         let caps = surface.get_capabilities(&adapter);
         // non-sRGB: the rasterized bytes pass through unchanged
         let format = caps
