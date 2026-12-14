@@ -50,6 +50,11 @@ public final class NewGameDressProbe {
         desc.setCharacterProfession(profession);
         desc.setFemale(female);
         // the menu's descriptor: its worn items, made by instanceItem before the world exists
+        // the menu draws these visuals with the game's unseeded generators; seed them here so each run (and the golden
+        // hash) is reproducible; the port reads the drawn visuals from worn-<seed>.txt either way
+        zombie.core.skinnedmodel.population.OutfitRNG.setSeed(seed);
+        seed(RandStandard.INSTANCE, seed + 2);
+        seed(RandLua.INSTANCE, seed + 3);
         var menu = new SurvivorDesc();
         menu.setFemale(female);
         var lines = new ArrayList<String>();
