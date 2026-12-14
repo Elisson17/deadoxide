@@ -68,10 +68,13 @@ pub fn init_new_game_scripts(
     Ok(data)
 }
 
+/// A script register's entries: (full type, version hash).
+type ScriptVersions = Vec<(String, i64)>;
+
 /// zombie.scripting.entity.components.spriteconfig.SpriteConfigScript.OnScriptsLoaded and SpriteOverlayConfigScript.
 /// OnScriptsLoaded (`ScriptsDictionary.registerScript`) for every loaded entity script in `getAllGameEntities` order,
 /// then `ScriptRegister.getVersionHash` of each: (SpriteConfigs, SpriteOverlayConfigs) as (full type, version).
-fn script_register_lists(scripts: &ScriptManager) -> (Vec<(String, i64)>, Vec<(String, i64)>) {
+fn script_register_lists(scripts: &ScriptManager) -> (ScriptVersions, ScriptVersions) {
     let mut sprite_configs = Vec::new();
     let mut overlay_configs = Vec::new();
     for entity in &scripts.entities {

@@ -336,7 +336,7 @@ impl DictionaryData {
             .ok_or_else(|| format!("no string register {register}"))?;
         let keys: Vec<&str> = strings.iter().map(String::as_str).collect();
         for index in crate::java::hash_map_order(&keys) {
-            if r.next_id >= 32767 {
+            if r.next_id == i16::MAX {
                 return Err(format!("Max string ID value reached for {register}!"));
             }
             let registry_id = r.next_id;
@@ -368,7 +368,7 @@ impl DictionaryData {
             .ok_or_else(|| format!("no script register {register}"))?;
         let keys: Vec<&str> = scripts.iter().map(|s| s.0.as_str()).collect();
         for index in crate::java::hash_map_order(&keys) {
-            if r.next_id >= 32767 {
+            if r.next_id == i16::MAX {
                 return Err(format!("[{register}] Max script ID value reached for {register}!"));
             }
             let registry_id = r.next_id;
