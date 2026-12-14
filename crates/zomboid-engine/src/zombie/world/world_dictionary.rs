@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use super::dictionary_data::DictionaryData;
+use super::version_hash::VersionHash;
+use super::world_dictionary_logger;
 use crate::zombie::erosion::erosion_regions::ErosionRegions;
 use crate::zombie::erosion::season::erosion_ice_queen::ErosionIceQueen;
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
@@ -28,13 +30,9 @@ pub fn collect_erosion_object_names() -> Vec<String> {
     names
 }
 
-/// zombie.world.WorldDictionary.init: parse the vanilla item and entity load lists gathered by
-/// ScriptManager.Load, then ErosionRegions' object names, and save the registry used by chunk and item writers.
-/// StringDictionary and ScriptsDictionary registrations remain PLACEHOLDER until their script callbacks are ported.
-pub fn init_new_game_scripts(
-    save_dir: &Path,
-    scripts: &ScriptManager,
-) -> Result<DictionaryData, String> {
+/// zombie.world.WorldDictionary.init up to `data.parseObjectNameLoadList`: parse the vanilla item and entity load lists
+/// gathered by ScriptManager.Load, then ErosionRegions' object names.
+fn register_items_entities_objects(scripts: &ScriptManager) -> Result<DictionaryData, String> {
     let item_by_name: std::collections::HashSet<_> =
         scripts.items.iter().map(|item| item.full_name()).collect();
     let entries: Vec<_> = scripts
@@ -47,11 +45,81 @@ pub fn init_new_game_scripts(
     data.register_item_load_list(&entries)?;
     data.register_entity_load_list(&scripts.entity_parse_order)?;
     data.register_object_name_load_list(&collect_erosion_object_names());
+    Ok(data)
+}
+
+fn write_bin(save_dir: &Path, data: &DictionaryData) -> Result<(), String> {
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     let temp = save_dir.join("WorldDictionary.tmp");
     std::fs::write(&temp, data.save_to_byte_buffer()?).map_err(|e| e.to_string())?;
     std::fs::copy(&temp, save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?;
-    std::fs::remove_file(&temp).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&temp).map_err(|e| e.to_string())
+}
+
+/// zombie.world.WorldDictionary.init without the StringDictionary and ScriptsDictionary registers: the item and entity
+/// load lists and ErosionRegions' object names, saved as `WorldDictionary.bin`. The dictionaryscripts oracle's
+/// partial (115,385-byte) measurement; `init_new_game` is the whole init.
+pub fn init_new_game_scripts(
+    save_dir: &Path,
+    scripts: &ScriptManager,
+) -> Result<DictionaryData, String> {
+    let data = register_items_entities_objects(scripts)?;
+    write_bin(save_dir, &data)?;
+    Ok(data)
+}
+
+/// zombie.scripting.entity.components.spriteconfig.SpriteConfigScript.OnScriptsLoaded and SpriteOverlayConfigScript.
+/// OnScriptsLoaded (`ScriptsDictionary.registerScript`) for every loaded entity script in `getAllGameEntities` order,
+/// then `ScriptRegister.getVersionHash` of each: (SpriteConfigs, SpriteOverlayConfigs) as (full type, version).
+fn script_register_lists(scripts: &ScriptManager) -> (Vec<(String, i64)>, Vec<(String, i64)>) {
+    let mut sprite_configs = Vec::new();
+    let mut overlay_configs = Vec::new();
+    for entity in &scripts.entities {
+        let full_type = format!("{}.{}", entity.module, entity.name);
+        if let Some(config) = &entity.sprite_config {
+            let mut hash = VersionHash::default();
+            config.get_version(&entity.name, &mut hash);
+            sprite_configs.push((full_type.clone(), hash.get_hash()));
+        }
+        if let Some(config) = &entity.sprite_overlay_config {
+            let mut hash = VersionHash::default();
+            config.get_version(&entity.name, &mut hash);
+            overlay_configs.push((full_type, hash.get_hash()));
+        }
+    }
+    (sprite_configs, overlay_configs)
+}
+
+/// zombie.world.WorldDictionary.init for a new world: the item and entity load lists, ErosionRegions' object names,
+/// `StringDictionary.parseRegisters` and `ScriptsDictionary.parseRegisters`, then `data.saveAsText`
+/// (`WorldDictionaryReadable.lua`), `data.save` (`WorldDictionary.bin`) and `WorldDictionaryLogger.saveLog`
+/// (`WorldDictionaryLog.lua`, appended). `save_world` is `Core.gameSaveWorld` and `time` the `yyyy/MM/dd HH:mm:ss` the
+/// original reads from the wall clock (a parameter: the simulation core has no clock).
+/// PLACEHOLDER: the `Generic` string register is filled by XuiManager.GetAllLayouts and FluidFilterScript, neither of
+/// which is ported; the original's own full init, run over the installed scripts, leaves it empty (measured by the
+/// dictionaryscripts oracle). The `ContextMenuConfigs` register is empty there too, as no script registers into it.
+pub fn init_new_game(
+    save_dir: &Path,
+    scripts: &ScriptManager,
+    save_world: &str,
+    time: &str,
+) -> Result<DictionaryData, String> {
+    let mut data = register_items_entities_objects(scripts)?;
+    data.register_string_load_list("Generic", &[])?;
+    let (sprite_configs, overlay_configs) = script_register_lists(scripts);
+    data.register_script_load_list("SpriteConfigs", &sprite_configs)?;
+    data.register_script_load_list("SpriteOverlayConfigs", &overlay_configs)?;
+    std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        save_dir.join("WorldDictionaryReadable.lua"),
+        data.save_as_text(),
+    )
+    .map_err(|e| e.to_string())?;
+    write_bin(save_dir, &data)?;
+    world_dictionary_logger::append_log(
+        &save_dir.join("WorldDictionaryLog.lua"),
+        &world_dictionary_logger::new_world_log_text(time, save_world, &data),
+    )?;
     Ok(data)
 }
 

@@ -14,7 +14,7 @@ use zomboid_engine::zombie::lua::character_spawn::SelectedCharacter;
 use zomboid_engine::zombie::network::id::object_id_manager::write_new_game_ids;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
-use zomboid_engine::zombie::world::world_dictionary::init_new_game_scripts;
+use zomboid_engine::zombie::world::world_dictionary::init_new_game;
 use zomboid_scene::scene::MenuWorld;
 
 use crate::desktop_player::DesktopPlayer;
@@ -23,7 +23,7 @@ use zomboid_engine::zombie::inventory::runtime::Scripts;
 
 /// zombie.GameWindow.save / zombie.world.WorldDictionary.init / zombie.savefile.PlayerDB.savePlayer:
 /// write the first persistent state after the menu hands off its loaded world and selected player.
-/// The live clothing inventory, script registers and later world mutations are PLACEHOLDER.
+/// The `Generic` string register (XUI layouts, fluid filters) is PLACEHOLDER (empty, as the original's is over the installed scripts).
 pub fn write_initial(
     save_dir: &Path,
     world: &MenuWorld,
@@ -37,7 +37,13 @@ pub fn write_initial(
     }
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     let scripts = world.scripts.as_ref().ok_or("new game has no scripts")?;
-    let dictionary = init_new_game_scripts(save_dir, scripts)?;
+    // Core.gameSaveWorld is the save folder's name; the log's times are the local wall clock, as in the original.
+    let save_world = save_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let time = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
+    let dictionary = init_new_game(save_dir, scripts, save_world, &time)?;
     std::fs::write(save_dir.join("map_ver.bin"), write_map_ver(Some(game_map)))
         .map_err(|e| e.to_string())?;
     let mut meta = ByteBufferWriter::new();

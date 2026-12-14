@@ -2802,15 +2802,30 @@ obsolete item. The real item-script list, entities and erosion names are measure
 items, and the Rust `ScriptManager` plus `DictionaryData.parseInfoLoadList` writes the same 110,054-byte
 `WorldDictionary.bin` subset, byte for byte. The 219-entity registration extends it to 114,674 bytes,
 and the separate 46-name erosion registration writes the same 860 bytes. Their combined dictionary is
-115,385 bytes, also byte-identical. A separate original probe
-run of full `WorldDictionary.init` produced 121,521 bytes with 219 entities, 46 erosion object names and populated
-sprite and context-menu script registers; the Rust full-init output remains UNKNOWN, as does the menu save.
+115,385 bytes, also byte-identical.
+
+The whole `WorldDictionary.init` for a new world is now in the same case (2026-12-13, Windows):
+`RUSTC_WRAPPER="" sh tools/oracle.sh dictionaryscripts` prints `OK   dictionaryscripts: 7 lines identical`. The probe
+runs the ORIGINAL `WorldDictionary.init` over the installed scripts and prints its `WorldDictionary.bin` in hex
+(121,521 bytes) and the length and sha256 of `WorldDictionaryReadable.lua` (953,513 bytes) and of
+`WorldDictionaryLog.lua`; the Rust `init_new_game` writes the same three files, byte for byte. The 6,136 bytes the
+partial dictionary lacked are the two script registers: `SpriteConfigs` (211 entity scripts with a `SpriteConfig`
+component) and `SpriteOverlayConfigs` (7), each entry a sha256-based `VersionHash` (`getVersion` of the config:
+owner name, validity, faces, layers, rows, tiles; overlay styles in HashMap order) in the HashMap order of the
+register's load list. Measured empty in the original's own init: the `Generic` string register (XuiManager layouts
+and FluidFilterScript names) and `ContextMenuConfigs` (no script calls `registerScript` for them); the Rust side
+registers nothing there, which is PLACEHOLDER only for the case that XuiScript or FluidFilterScript get ported and
+start to register. The log's two wall-clock times (the `-- Time:` comment and the info record's `timeStamp`) are
+replaced by `T` on both sides before hashing, so the log is compared exactly apart from the clock; Rust takes the
+time as a parameter (the client passes the local time) and appends, as the original's `FileWriter(f, true)` does.
+Only a fresh dictionary is covered (a loaded one also logs reinstated, obsolete, removed and changed entries).
+The client's new-game save now calls this full init.
 
 Controllable new-game player (2026-12-13, Windows, client trace rather than an original-game oracle): `zomboid-client .. --new-game-trace --cachedir <dir>`
 drives the installed menus headless (Solo, first preset, Rosewood, Unemployed + Slow Reader, a female character, Play,
 loading click-through) and hands the menu's `WorldStart` to `--player-trace`. Measured: square 8078.5 11547.5 z1 (a
 Rosewood spawnpoints.lua point), Kate Trace, female, FemaleBody01, 5 clothing layers, 35 bones; idle → walk 1.70 tiles
-west → run into a wall (`collided=true`) → turn 45° → idle, needs moodles updated. A new game's save folder now receives `map_ver.bin`, the 115,385-byte partial `WorldDictionary.bin`,
+west → run into a wall (`collided=true`) → turn 45° → idle, needs moodles updated. A new game's save folder now receives `map_ver.bin`, `WorldDictionary.bin` (121,521 bytes with the full init below; 115,385 when this note was written),
 `map_meta.bin`, `map_t.bin`, `id_manager_data.bin`, a `players.db` local row, and generated map chunks. The
 new-game trace in a fresh scratch cachedir wrote 81 chunks, moved Kate Trace to (8075.245605, 11546.319336, 1),
 and reopened that directory through `--save`; Continue read 81 saved chunks and recovered Kate Trace, female,
@@ -2824,8 +2839,7 @@ The scratch output measured `map_ver.bin` 330 bytes (the menu's full map list), 
 The initial row contains the selected descriptor, human visual and Slow Reader trait; the exit writer updates the
 row's saved position, ported stats, body damage, traits, XP, nutrition and fitness, then rewrites the meta grid.
 UNKNOWN by original-file oracle: the menu-selected player's full blob, the actual map metadata
-and time bytes, and the exit update. PLACEHOLDER/NOT PORTED: the script and string registers that make the original
-full `WorldDictionary.bin` 121,521 bytes, its readable/log files, starting inventory and worn clothing, climate
+and time bytes, and the exit update. PLACEHOLDER/NOT PORTED: starting inventory and worn clothing (see the newgamedress entries), climate
 state, item/world mutations after entry, and other original new-save files. Continued clothing appearance was
 measured as missing (zero layers). The `--persist-worldgen` path writes generated chunks, but no claim is made for
 the original's full save/exit sequence.

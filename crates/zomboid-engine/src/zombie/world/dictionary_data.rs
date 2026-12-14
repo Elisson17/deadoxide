@@ -1,6 +1,7 @@
 //! zombie.world.DictionaryData: a save's `WorldDictionary.bin`, the id tables chunk saves refer to (item and entity
 //! registry ids, object-name ids, sprite-name ids) plus the string and script registers.
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 
 use crate::java_nio::{
     read_string, write_string, BitHeaderRead, BitHeaderWrite, ByteBlock, ByteBuffer,
@@ -318,6 +319,155 @@ impl DictionaryData {
             self.object_names.insert(id, name.clone());
             self.object_ids.insert(name.clone(), id);
         }
+    }
+
+    /// zombie.world.StringDictionary.StringRegister.parseLoadList for a fresh dictionary: ids are assigned to the
+    /// registered strings in the Java HashMap iteration order of the register's load list. `strings` are in
+    /// registration order (`StringRegister.register`); a repeat is ignored as `register` ignores it.
+    pub fn register_string_load_list(
+        &mut self,
+        register: &str,
+        strings: &[String],
+    ) -> Result<(), String> {
+        let r = self
+            .string_registers
+            .iter_mut()
+            .find(|r| r.name == register)
+            .ok_or_else(|| format!("no string register {register}"))?;
+        let keys: Vec<&str> = strings.iter().map(String::as_str).collect();
+        for index in crate::java::hash_map_order(&keys) {
+            if r.next_id >= 32767 {
+                return Err(format!("Max string ID value reached for {register}!"));
+            }
+            let registry_id = r.next_id;
+            r.next_id += 1;
+            r.by_id.insert(
+                registry_id,
+                DictionaryStringInfo {
+                    registry_id,
+                    string: strings[index].clone(),
+                    is_loaded: true,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// zombie.world.ScriptsDictionary.ScriptRegister.parseLoadList for a fresh dictionary: ids and version hashes
+    /// (`getVersionHash`) for the registered scripts, in the Java HashMap iteration order of the register's load list.
+    /// `scripts` are (full type, version) in registration order.
+    pub fn register_script_load_list(
+        &mut self,
+        register: &str,
+        scripts: &[(String, i64)],
+    ) -> Result<(), String> {
+        let r = self
+            .script_registers
+            .iter_mut()
+            .find(|r| r.name == register)
+            .ok_or_else(|| format!("no script register {register}"))?;
+        let keys: Vec<&str> = scripts.iter().map(|s| s.0.as_str()).collect();
+        for index in crate::java::hash_map_order(&keys) {
+            if r.next_id >= 32767 {
+                return Err(format!("[{register}] Max script ID value reached for {register}!"));
+            }
+            let registry_id = r.next_id;
+            r.next_id += 1;
+            r.by_id.insert(
+                registry_id,
+                DictionaryScriptInfo {
+                    registry_id,
+                    version: scripts[index].1,
+                    name: scripts[index].0.clone(),
+                    is_loaded: true,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// zombie.world.DictionaryData.saveAsText (with StringDictionary.saveAsText and ScriptsDictionary.saveAsText): the
+    /// text of `WorldDictionaryReadable.lua`. Every map is walked in its Java HashMap order and every entry is loaded.
+    pub fn save_as_text(&self) -> String {
+        fn hash_ordered<K: Copy + Into<i32>, T>(map: &BTreeMap<K, T>) -> Vec<(K, &T)> {
+            let entries: Vec<(K, &T)> = map.iter().map(|(k, v)| (*k, v)).collect();
+            let ids: Vec<i32> = entries.iter().map(|(k, _)| (*k).into()).collect();
+            crate::java::int_hash_map_order(&ids)
+                .into_iter()
+                .map(|i| entries[i])
+                .collect()
+        }
+        fn name_ordered<T>(map: &BTreeMap<i16, T>, name: impl Fn(&T) -> &str) -> Vec<&T> {
+            let entries: Vec<&T> = map.values().collect();
+            let names: Vec<&str> = entries.iter().map(|i| name(i)).collect();
+            crate::java::hash_map_order(&names)
+                .into_iter()
+                .map(|i| entries[i])
+                .collect()
+        }
+        fn info_text(out: &mut String, eol: &str, info: &DictionaryInfo) {
+            let _ = write!(out, "\t\t");
+            let _ = write!(out, "registryID = {},{eol}", info.registry_id);
+            let _ = write!(out, "\t\tfulltype = \"{}\",{eol}", info.full_type);
+            let _ = write!(out, "\t\tmodID = \"{}\",{eol}", info.mod_id);
+            let _ = write!(out, "\t\texistsAsVanilla = {},{eol}", info.exists_as_vanilla);
+            let _ = write!(out, "\t\tisModded = {},{eol}", info.is_modded);
+            let _ = write!(out, "\t\tobsolete = {},{eol}", info.obsolete);
+            let _ = write!(out, "\t\tremoved = {},{eol}", info.removed);
+            if let Some(overrides) = &info.mod_overrides {
+                let list: Vec<String> = overrides.iter().map(|m| format!("\"{m}\"")).collect();
+                let _ = write!(out, "\t\tmodOverrides = {{ {} }},{eol}", list.join(", "));
+            }
+        }
+        let eol = crate::java::line_separator();
+        let mut out = String::new();
+        let _ = write!(out, "--[[ ---- ITEMS ---- --]]{eol}items = {{{eol}");
+        for (_, info) in hash_ordered(&self.items) {
+            let _ = write!(out, "\t{{{eol}");
+            info_text(&mut out, eol, info);
+            let _ = write!(out, "\t}},{eol}");
+        }
+        let _ = write!(out, "}}{eol}{eol}--[[ ---- ENTITIES ---- --]]{eol}entities = {{{eol}");
+        for (_, info) in hash_ordered(&self.entities) {
+            let _ = write!(out, "\t{{{eol}");
+            info_text(&mut out, eol, info);
+            let _ = write!(out, "\t}},{eol}");
+        }
+        let _ = write!(out, "}}{eol}{eol}--[[ ---- OBJECTS ---- --]]{eol}objects = {{{eol}");
+        for (id, name) in hash_ordered(&self.object_names) {
+            let _ = write!(out, "\t{id} = \"{name}\",{eol}");
+        }
+        let _ = write!(out, "}}{eol}{eol}--[[ ---- SPRITES ---- --]]{eol}sprites = {{{eol}");
+        for (id, name) in hash_ordered(&self.sprite_names) {
+            let _ = write!(out, "\t{id} = \"{name}\",{eol}");
+        }
+        let _ = write!(out, "}}{eol}{eol}--[[ ---- STRINGS ---- --]]{eol}strings = {{{eol}");
+        for r in &self.string_registers {
+            let _ = write!(out, "\t{} = {{{eol}", r.name);
+            for info in name_ordered(&r.by_id, |i| &i.string) {
+                let _ = write!(out, "\t\t{{{eol}");
+                let _ = write!(out, "\t\t\tregistryID = {},{eol}", info.registry_id);
+                let _ = write!(out, "\t\t\tstring = \"{}\",{eol}", info.string);
+                let _ = write!(out, "\t\t\tisLoaded = {},{eol}", info.is_loaded);
+                let _ = write!(out, "\t\t}},{eol}");
+            }
+            let _ = write!(out, "\t}},{eol}");
+        }
+        let _ = write!(out, "}}{eol}{eol}}}{eol}--[[ ---- SCRIPTS ---- --]]{eol}scripts = {{{eol}");
+        for r in &self.script_registers {
+            let _ = write!(out, "\t{} = {{{eol}", r.name);
+            for info in name_ordered(&r.by_id, |i| &i.name) {
+                let _ = write!(out, "\t\t{{{eol}");
+                let _ = write!(out, "\t\t\tregistryID = {},{eol}", info.registry_id);
+                let _ = write!(out, "\t\t\tname = \"{}\",{eol}", info.name);
+                let _ = write!(out, "\t\t\tversion = \"{}\",{eol}", info.version);
+                let _ = write!(out, "\t\t\tisLoaded = {},{eol}", info.is_loaded);
+                let _ = write!(out, "\t\t}},{eol}");
+            }
+            let _ = write!(out, "\t}},{eol}");
+        }
+        let _ = write!(out, "}}{eol}");
+        out
     }
 
     /// zombie.world.DictionaryData.saveToByteBuffer: serialize the dictionary and both register families.

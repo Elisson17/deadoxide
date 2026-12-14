@@ -7,6 +7,7 @@ use crate::java;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
+use crate::zombie::world::version_hash::VersionHash;
 
 /// zombie.scripting.entity.components.spriteconfig.SpriteConfigScript.TileScript
 #[derive(Clone, Debug, PartialEq)]
@@ -177,6 +178,35 @@ impl SpriteConfigScript {
         }
         if has_face && !has_duplicates {
             self.is_valid = true;
+        }
+    }
+}
+
+impl SpriteConfigScript {
+    /// zombie.scripting.entity.components.spriteconfig.SpriteConfigScript.getVersion: the owner's name, validity, and
+    /// (when valid) every face's name, layer count and each layer's rows and tiles. `name` is `ComponentScript.getName`,
+    /// the owning entity's script name.
+    pub fn get_version(&self, name: &str, hash: &mut VersionHash) {
+        hash.add(name);
+        hash.add(if self.is_valid { "true" } else { "false" });
+        if self.is_valid {
+            for face in self.faces.iter().flatten() {
+                hash.add(&face.face_name);
+                hash.add(&face.layers.len().to_string());
+                for layer in &face.layers {
+                    hash.add(&layer.len().to_string());
+                    for row in layer {
+                        hash.add(&row.len().to_string());
+                        for tile in row {
+                            if let Some(tile_name) = &tile.tile_name {
+                                hash.add(tile_name);
+                            }
+                            hash.add(if tile.is_empty_space { "true" } else { "false" });
+                            hash.add(if tile.blocks_square { "true" } else { "false" });
+                        }
+                    }
+                }
+            }
         }
     }
 }

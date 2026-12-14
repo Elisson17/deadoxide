@@ -77,5 +77,19 @@ public final class NewGameScriptDictionaryProbe extends SaveProbeBase {
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         result.println("dictionary combined " + bytes.length + " "
             + java.util.HexFormat.of().formatHex(bytes));
+        // The ORIGINAL full WorldDictionary.init (fresh data: new game), then the files it wrote.
+        zombie.world.WorldDictionary.init();
+        File dictDir = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
+        byte[] full = java.nio.file.Files.readAllBytes(new File(dictDir, "WorldDictionary.bin").toPath());
+        result.println("dictionary full " + full.length + " " + java.util.HexFormat.of().formatHex(full));
+        // The log carries wall-clock times (a comment and the info record): both are replaced by "T" before hashing.
+        for (String f : new String[]{"WorldDictionaryReadable.lua", "WorldDictionaryLog.lua"}) {
+            File file = new File(dictDir, f);
+            String text = file.exists() ? new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8) : "";
+            text = text.replaceAll("-- Time: [^\\r\\n]*", "-- Time: T").replaceAll("timeStamp = \"[^\"]*\"", "timeStamp = \"T\"");
+            byte[] bytes8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            result.println(f + " " + bytes8.length + " " + java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes8)));
+        }
     }
 }
