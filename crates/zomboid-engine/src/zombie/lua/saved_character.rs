@@ -112,6 +112,7 @@ impl SelectedCharacter {
             hair: appearance.hair.clone(),
             beard: appearance.beard.clone(),
             clothing: appearance.clothing.clone(),
+            worn: Vec::new(),
         };
         if hide_head {
             selected.hair = None;

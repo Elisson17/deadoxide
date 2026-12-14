@@ -196,6 +196,17 @@ fn footstep_matches_original() {
 }
 
 #[test]
+fn newgamedress_matches_original() {
+    // the port reads the worn visuals the original probe wrote into its scratch folder
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-newgamedress");
+    if !scratch.join("worn-1.txt").is_file() {
+        eprintln!("SKIPPED newgamedress: run sh tools/oracle.sh newgamedress first (the probe's scratch folder)");
+        return;
+    }
+    check("newgamedress", &[&scratch.to_string_lossy()]);
+}
+
+#[test]
 fn playerstart_matches_original() {
     check("playerstart", &[]);
 }

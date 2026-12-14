@@ -388,6 +388,16 @@ impl IsoGameCharacter {
     /// zombie.characters.IsoGameCharacter.save: write the non-zombie player body in Java field order. The loaded
     /// inventory view supports plain starting items; subclass item writers remain unported.
     pub fn save_player(&self, output: &mut ByteBufferWriter) -> Result<(), String> {
+        self.save_player_with(output, None)
+    }
+
+    /// `save_player` with the inventory section and hand indexes of a live inventory (`player_inventory_blob`) in
+    /// place of the loaded view's items.
+    pub fn save_player_with(
+        &self,
+        output: &mut ByteBufferWriter,
+        live: Option<&crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob>,
+    ) -> Result<(), String> {
         if self.cheat_flags.len() != 13 {
             return Err("IsoGameCharacter.save requires 13 current-version cheat flags".into());
         }
@@ -399,14 +409,17 @@ impl IsoGameCharacter {
             output.put(0);
         }
         self.visual.save(output)?;
-        self.inventory.save_plain_items(output)?;
+        match live {
+            Some(blob) => output.put_bytes(&blob.container),
+            None => self.inventory.save_plain_items(output)?,
+        }
         output.put(i8::from(self.asleep));
         output.put_float(self.force_wake_up_time);
         self.stats.save(output);
         self.body_damage.save(output);
         self.xp.save(&self.traits, output);
-        output.put_int(self.left_hand.map_or(-1, |i| i as i32));
-        output.put_int(self.right_hand.map_or(-1, |i| i as i32));
+        output.put_int(live.map_or(self.left_hand.map_or(-1, |i| i as i32), |b| b.left_hand));
+        output.put_int(live.map_or(self.right_hand.map_or(-1, |i| i as i32), |b| b.right_hand));
         output.put(0);
         for value in [
             self.depress_effect,

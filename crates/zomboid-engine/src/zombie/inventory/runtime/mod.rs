@@ -10,6 +10,7 @@
 pub mod alarm_clock;
 pub mod clothing;
 pub mod container;
+pub mod dress_up;
 pub mod fluid;
 pub mod food;
 pub mod hand_weapon;

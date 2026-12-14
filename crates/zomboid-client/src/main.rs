@@ -656,6 +656,10 @@ impl App {
             println!("inventory: I opens original Lua inventory (experimental); short right click adjacent door/window opens context menu");
         }
         self.real_player = Some(player);
+        // The new game's first save held the player without items; the outfit and starting items exist now.
+        if let Err(e) = self.persist_new_game() {
+            log::error!("new-game inventory save rejected: {e}");
+        }
         Ok(())
     }
 }

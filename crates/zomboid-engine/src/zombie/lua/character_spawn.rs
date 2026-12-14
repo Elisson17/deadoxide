@@ -28,6 +28,17 @@ pub struct SelectedCharacter {
     pub hair: Option<MenuAvatarFeature>,
     pub beard: Option<MenuAvatarFeature>,
     pub clothing: Vec<MenuAvatarClothing>,
+    /// `SurvivorDesc.getWornItems()` of the menu's descriptor, in the order WornItems stores them: what
+    /// `IsoGameCharacter.Dressup` turns into the new player's inventory. Empty for a character read from a save.
+    pub worn: Vec<SelectedWorn>,
+}
+
+/// One `WornItem` of the menu descriptor: the item type, its body location and the visual that drives its look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectedWorn {
+    pub full_type: String,
+    pub body_location: String,
+    pub visual: crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual,
 }
 
 #[derive(Default)]
@@ -331,6 +342,7 @@ pub(super) fn init_world(session: &mut MenuSession) -> Result<(), String> {
         hair: appearance.hair.clone(),
         beard: appearance.beard.clone(),
         clothing: appearance.clothing.clone(),
+        worn: descriptor.menu_worn_items(),
     });
     Ok(())
 }

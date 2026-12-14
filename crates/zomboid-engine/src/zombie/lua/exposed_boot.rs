@@ -286,6 +286,22 @@ fn clothing_asset_textures(cf: &FrameRef, texture_choices: bool) -> Ret {
 }
 
 impl SurvivorDescObject {
+    /// The descriptor's worn items with their types and body locations, in the order WornItems stores its slots.
+    pub(crate) fn menu_worn_items(&self) -> Vec<super::character_spawn::SelectedWorn> {
+        match &*self.1 {
+            super::exposed_inventory_item::WornItemsObject::Descriptor(items) => items
+                .borrow()
+                .iter()
+                .map(|(location, item)| super::character_spawn::SelectedWorn {
+                    full_type: item.full_type.clone(),
+                    body_location: location.to_string(),
+                    visual: item.visual.borrow().clone(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The descriptor's real menu outfit, in the order WornItems stores its slots.
     pub(crate) fn menu_worn_visuals(&self) -> Vec<ItemVisual> {
         match &*self.1 {
