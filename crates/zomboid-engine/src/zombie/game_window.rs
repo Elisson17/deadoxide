@@ -86,19 +86,43 @@ pub const RAND_LUA_SEED: [u8; 4] = [0, 0, 0, 2];
 const OPTION_FONT_SIZE: i32 = 6;
 const OPTION_ENABLE_DYSLEXIC_FONT: bool = false;
 
+/// What the startup reads of Core after GameWindow.InitDisplay: `getOptionFontSize()`, `Core.height` (through
+/// `getOptionFontSizeReal`), `getOptionEnableDyslexicFont()` and the language option (`Translator.getLanguage`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartupOptions {
+    pub font_size: i32,
+    pub screen_height: i32,
+    pub dyslexic_font: bool,
+    /// `getOptionLanguageName()`; None: InitDisplay with no options.ini, `user.language` upper-cased
+    pub language_name: Option<String>,
+}
+
+impl Default for StartupOptions {
+    /// No options.ini and no display yet: the defaults at Core's 1280 x 720.
+    fn default() -> Self {
+        StartupOptions {
+            font_size: OPTION_FONT_SIZE,
+            screen_height: CORE_HEIGHT,
+            dyslexic_font: OPTION_ENABLE_DYSLEXIC_FONT,
+            language_name: None,
+        }
+    }
+}
+
 /// GameWindow.initFonts: `TextManager.instance.Init()` in the language Translator.getLanguage() picks (the original
 /// then waits for the fonts' textures, which load on the render thread; not here).
 fn init_fonts(
     fs: &ZomboidFileSystem,
     tm: &mut TextManager,
     translator: &mut Translator,
+    options: &StartupOptions,
 ) -> Result<(), String> {
     let lang = translator.get_language().name.clone();
     tm.init(
         fs,
         &lang,
-        OPTION_ENABLE_DYSLEXIC_FONT,
-        get_option_font_size_real(OPTION_FONT_SIZE, CORE_HEIGHT),
+        options.dyslexic_font,
+        get_option_font_size_real(options.font_size, options.screen_height),
     )
 }
 
@@ -111,18 +135,27 @@ impl ClientStartup {
     /// `Translator.language = null`, `initFonts()`, `Translator.loadFiles()`.
     /// The caller makes the Lua state (LuaManager.init), then runs `init_shared`.
     pub fn init(root: &Path) -> Result<ClientStartup, String> {
+        ClientStartup::init_with(root, &StartupOptions::default())
+    }
+
+    /// `init` after an InitDisplay that read options.ini (or made the first run's display): its font size, screen
+    /// height, dyslexic font and language option.
+    pub fn init_with(root: &Path, options: &StartupOptions) -> Result<ClientStartup, String> {
         let mut translator = Translator::new(root);
-        // InitDisplay: no options.ini, so the language option is the JVM's user.language upper-cased
-        translator.option_language_name = crate::java::to_upper_case(&translator.user_language);
+        // InitDisplay: the language option (with no options.ini, the JVM's user.language upper-cased)
+        translator.option_language_name = match &options.language_name {
+            Some(name) => name.clone(),
+            None => crate::java::to_upper_case(&translator.user_language),
+        };
         // InitDisplay's Display.create: Keyboard.create = initKeyNames
         let mut keyboard = Keyboard::new();
         keyboard.create();
         let fs = ZomboidFileSystem::init(root)?;
         let mut tm = TextManager::new();
-        init_fonts(&fs, &mut tm, &mut translator)?;
+        init_fonts(&fs, &mut tm, &mut translator, options)?;
         translator.languages.init(root);
         translator.language = None;
-        init_fonts(&fs, &mut tm, &mut translator)?;
+        init_fonts(&fs, &mut tm, &mut translator, options)?;
         translator.load_files().map_err(|e| e.to_string())?;
         Ok(ClientStartup {
             root: root.to_path_buf(),

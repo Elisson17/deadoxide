@@ -325,6 +325,12 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let sets = b.reload_all(&dir)?;
             ret(cf, binding_sets_table(s, sets))
         },
+        ("zombie.characters.CharacterInputBindingSet", "saveAll") => |s, _, cf, n| {
+            static_args(n, 0)?;
+            let dir = s.cache_dir()?;
+            let ok = s.state.input_bindings.borrow_mut().save_all(&dir)?;
+            ret(cf, Object::Boolean(ok))
+        },
         ("zombie.characters.CharacterInputBindingSet", "resetAllToDefault") => |s, _, _, n| {
             static_args(n, 0)?;
             s.state.input_bindings.borrow_mut().reset_all_to_default();

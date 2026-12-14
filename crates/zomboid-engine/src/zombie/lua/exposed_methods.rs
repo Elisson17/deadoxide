@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::zombie::core::display_mode::DisplayMode;
+
 use super::exposer::{is_instance, Fail, Imp, JavaEnum, JavaObject, JavaStatics, Ret};
 use crate::java_formatter::FormatArg;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -210,6 +212,59 @@ pub struct CoreObject {
     pub option_mods_enabled: std::cell::Cell<bool>,
     /// `modsPopupDone` (false; only setModsPopupDone changes it)
     pub mods_popup_done: std::cell::Cell<bool>,
+    /// `Core.width` / `Core.height` (public statics, 1280 x 720 until GameWindow.InitDisplay's Core.init sets them to
+    /// the display's size; Core.setScreenSize after)
+    pub width: std::cell::Cell<i32>,
+    pub height: std::cell::Cell<i32>,
+    /// `optionsOnStartup` (a static HashMap<String, Object>: an option's value when the game started, kept by
+    /// GameOption.restartRequired)
+    pub options_on_startup: RefCell<HashMap<Option<String>, Object>>,
+    /// `displayCursor` (true until setDisplayCursor)
+    pub display_cursor: std::cell::Cell<bool>,
+    /// `delayResetLuaActiveMods` / `delayResetLuaReason` (Core.DelayResetLua)
+    pub delay_reset_lua: RefCell<Option<(Option<String>, Option<String>)>>,
+    /// The display Core.setDisplayModeInternal works on (org.lwjglx.opengl.Display, owned by the window client)
+    pub display: DisplayHost,
+}
+
+/// org.lwjglx.opengl.Display as the window client reports it, and the Core.setDisplayMode calls the window has yet to
+/// carry out (the original runs them on the render thread, `RenderThread.invokeOnRenderContext`; here the client takes
+/// them from `pending` and changes its window).
+pub struct DisplayHost {
+    /// Display.getWidth/getHeight/isFullscreen/isBorderlessWindow: the mode the last setDisplayModeInternal set (the
+    /// client's window as made at boot until then)
+    pub current: std::cell::Cell<super::client_boot::DisplayRequest>,
+    /// Display.getDesktopDisplayMode
+    pub desktop: std::cell::Cell<DisplayMode>,
+    /// Display.getAvailableDisplayModes (glfwGetVideoModes of the primary monitor; empty with no display)
+    pub modes: RefCell<Vec<DisplayMode>>,
+    /// The modes set and not yet carried out by the window
+    pub pending: RefCell<Vec<super::client_boot::DisplayRequest>>,
+    /// DebugLog lines of setDisplayModeInternal / setScreenSize (and OnResolutionChange callback errors), for the
+    /// window client to print
+    pub log: RefCell<Vec<String>>,
+}
+
+impl Default for DisplayHost {
+    fn default() -> DisplayHost {
+        DisplayHost {
+            current: std::cell::Cell::new(super::client_boot::DisplayRequest {
+                width: CORE_WIDTH,
+                height: CORE_HEIGHT,
+                fullscreen: false,
+                borderless: false,
+            }),
+            desktop: std::cell::Cell::new(DisplayMode {
+                width: CORE_WIDTH,
+                height: CORE_HEIGHT,
+                bpp: 32,
+                freq: 60,
+            }),
+            modes: RefCell::new(Vec::new()),
+            pending: RefCell::new(Vec::new()),
+            log: RefCell::new(Vec::new()),
+        }
+    }
 }
 
 /// zombie.core.Core.height (public static, 720 until the display is created).
@@ -237,13 +292,19 @@ impl CoreObject {
             key_maps: RefCell::new(Default::default()),
             option_mods_enabled: std::cell::Cell::new(true),
             mods_popup_done: std::cell::Cell::new(false),
+            width: std::cell::Cell::new(CORE_WIDTH),
+            height: std::cell::Cell::new(CORE_HEIGHT),
+            options_on_startup: RefCell::new(HashMap::new()),
+            display_cursor: std::cell::Cell::new(true),
+            delay_reset_lua: RefCell::new(None),
+            display: DisplayHost::default(),
         }
     }
 
     /// zombie.core.Core.getOptionFontSizeReal, with `getScreenHeight()` = Core.height.
     pub fn get_option_font_size_real(&self) -> i32 {
         let size = self.options.borrow().get("optionFontSize").int_value();
-        crate::zombie::core::core::get_option_font_size_real(size, CORE_HEIGHT)
+        crate::zombie::core::core::get_option_font_size_real(size, self.height.get())
     }
 
     /// zombie.core.Core.getOptionControllerButtonStyleString
@@ -840,6 +901,113 @@ pub(super) fn core(s: &Rc<JavaStatics>) -> Rc<CoreObject> {
         .borrow_mut()
         .get_or_insert_with(|| Rc::new(CoreObject::new()))
         .clone()
+}
+
+/// `(Core.width, Core.height)`: Core.getInstance().getScreenWidth() / getScreenHeight()
+pub fn core_size(s: &Rc<JavaStatics>) -> (i32, i32) {
+    let c = core(s);
+    (c.width.get(), c.height.get())
+}
+
+/// zombie.core.Core.setDisplayModeInternal: nothing when the display already has that size, fullscreen flag and
+/// `optionBorderlessWindow`; else `fullScreen` takes `fullscreen` and the target mode is the primary monitor's desktop
+/// size (borderless window), the size asked (window) or `choose_fullscreen`'s mode (fullscreen; none: "Failed to find
+/// value mode", the display unchanged). Display.setDisplayMode / setDisplayModeAndFullscreen are the window client's
+/// (`DisplayHost.pending`); `Display` reports the new mode at once, as lwjglx does after glfwSetWindowSize.
+pub fn set_display_mode(
+    c: &CoreObject,
+    width: i32,
+    height: i32,
+    fullscreen: bool,
+    log: &mut Vec<String>,
+) {
+    use crate::zombie::core::core_options::Opt;
+    let borderless =
+        matches!(c.options.borrow().get("optionBorderlessWindow"), Opt::Bool(b) if b.value);
+    let cur = c.display.current.get();
+    if cur.width == width
+        && cur.height == height
+        && cur.fullscreen == fullscreen
+        && cur.borderless == borderless
+    {
+        return;
+    }
+    if let Opt::Bool(b) = c.options.borrow_mut().get_mut("fullScreen") {
+        b.value = fullscreen;
+    }
+    let desktop = c.display.desktop.get();
+    let target = if !fullscreen {
+        Some(if borderless {
+            (desktop.width, desktop.height)
+        } else {
+            (width, height)
+        })
+    } else {
+        let modes = c.display.modes.borrow();
+        crate::zombie::core::display_mode::choose_fullscreen(&modes, width, height, desktop)
+            .map(|i| (modes[i].width, modes[i].height))
+    };
+    let Some((w, h)) = target else {
+        log.push(format!(
+            "Failed to find value mode: {width}x{height} fs={fullscreen}"
+        ));
+        return;
+    };
+    let next = super::client_boot::DisplayRequest {
+        width: w,
+        height: h,
+        fullscreen,
+        borderless,
+    };
+    c.display.current.set(next);
+    c.display.pending.borrow_mut().push(next);
+    log.push(format!(
+        "Display mode changed to {w}x{h} fullScreen={fullscreen}"
+    ));
+}
+
+/// zombie.core.Core.setScreenSize: when the size changes, `Core.width/height` take it and
+/// `LuaEventManager.triggerEvent("OnResolutionChange", oldWidth, oldHeight, width, height)` runs. NOT PORTED: the
+/// debug context, the offscreen buffer's re-creation (none in the menu) and the players' `dirtyRecalcGridStackTime`.
+/// Returns the log lines and each callback's error.
+pub fn set_screen_size(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    width: i32,
+    height: i32,
+) -> Vec<String> {
+    let c = core(s);
+    let (old_width, old_height) = (c.width.get(), c.height.get());
+    let mut log = Vec::new();
+    if old_width == width && old_height == height {
+        return log;
+    }
+    let full = matches!(
+        c.options.borrow().get("fullScreen"),
+        crate::zombie::core::core_options::Opt::Bool(b) if b.value
+    );
+    log.push(format!(
+        "Screen resolution changed from {old_width}x{old_height} to {width}x{height} fullScreen={full}"
+    ));
+    c.width.set(width);
+    c.height.set(height);
+    let params = [old_width, old_height, width, height].map(|v| Object::Number(f64::from(v)));
+    let fired = s.env().and_then(|env| {
+        s.events
+            .trigger_event("OnResolutionChange", &env, thread, &params)
+    });
+    match fired {
+        Ok(results) => {
+            for (_, r) in results {
+                if !matches!(r.first(), Some(Object::Boolean(true))) {
+                    let msg = r.get(1).map(Object::java_to_string).unwrap_or_default();
+                    log.push(format!("OnResolutionChange: {msg}"));
+                }
+            }
+        }
+        Err(e) => log.push(format!("OnResolutionChange: {e:?}")),
+    }
+    log
 }
 
 // ---- methods ----

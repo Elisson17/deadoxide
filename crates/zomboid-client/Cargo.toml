@@ -22,7 +22,8 @@ zomboid-game = { path = "../zomboid-game" }
 zomboid-ui = { path = "../zomboid-ui" }
 zomboid-audio = { path = "../zomboid-audio" }
 
-# FMOD Studio over the game's own DLLs (see src/sound.rs and build.rs); off by default
+# FMOD Studio over the game's own DLLs (see src/sound.rs and build.rs); on by default: both DLLs are delay-loaded, so a
+# machine without them runs silent (`--no-default-features` builds without FMOD)
 [target.'cfg(windows)'.dependencies]
 libfmod = { git = "https://github.com/NPC-Studio/libfmod", rev = "0060e9aa51", optional = true }
 
@@ -30,6 +31,7 @@ libfmod = { git = "https://github.com/NPC-Studio/libfmod", rev = "0060e9aa51", o
 cc = { version = "1", optional = true }
 
 [features]
+default = ["fmod"]
 fmod = ["dep:libfmod", "dep:cc"]
 
 [dev-dependencies]

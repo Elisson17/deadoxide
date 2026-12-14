@@ -71,6 +71,8 @@ pub enum MenuState {
 /// A booted client Lua state at the main menu.
 pub struct MenuSession {
     pub lm: LuaManager,
+    /// What GameWindow.InitDisplay's Core.init asks of the display (`boot_with_display`; None without it)
+    pub display: Option<DisplayRequest>,
     pub tos: Rc<TermsOfServiceStateObject>,
     /// The protected-call failures of the boot events, `<event>: <message>` (a debugging aid for the host; a frame
     /// that enters the MainScreenState adds OnMainMenuEnter's).
@@ -110,6 +112,92 @@ pub struct MenuSession {
     pub(super) slept_ms: i64,
 }
 
+/// GameWindow.InitDisplay's outcome before LuaManager.init: Core's options, PerformanceSettings, what the startup reads
+/// of them and what Core.init asks of the display.
+struct InitDisplay {
+    options: CoreOptions,
+    performance: crate::zombie::core::performance_settings::PerformanceSettings,
+    startup: crate::zombie::game_window::StartupOptions,
+    request: DisplayRequest,
+    log: Vec<String>,
+}
+
+/// zombie.GameWindow.InitDisplay, as far as the options and Core's screen size go: `Core.loadOptions` over
+/// `<cache dir>/options.ini` (the options, `Core.width/height` from its `width` / `height`, saveOptions writing the file
+/// back); with no file, `Core.setFullScreen(true)` and `Core.init` at the desktop's display mode (`desktop`), the
+/// language option from `user.language` upper-cased, then saveOptions. `initOptionsINI`'s width/height (the widest mode
+/// under the primary monitor's work area) never reach the file: Core.init's display size replaces them before
+/// saveOptions; its other steps (the My Documents folder, the mods copy, azerty, the zoom levels) are NOT PORTED.
+/// `user.language` is the Translator's (PLACEHOLDER "en").
+fn init_display(cache: &Path, desktop: (i32, i32)) -> InitDisplay {
+    use crate::zombie::core::core_options::{LoadState, SaveContext};
+    let user_language = crate::zombie::core::translator::Translator::default_user_language();
+    let mut options = CoreOptions::new();
+    let mut st = LoadState::new(&user_language);
+    let mut log = Vec::new();
+    let loaded = options.load_options(&mut st, cache, false, &mut log);
+    let (width, height) = if loaded {
+        (st.width, st.height)
+    } else {
+        if let Opt::Bool(b) = options.get_mut("fullScreen") {
+            b.value = true;
+        }
+        options
+            .get_mut("optionLanguageName")
+            .parse(&crate::java::to_upper_case(&user_language), &mut log);
+        let ctx = SaveContext {
+            file_version: 8,
+            screen_width: desktop.0,
+            screen_height: desktop.1,
+            performance: &st.performance,
+            os_x: false,
+            active_controller_guids: &[],
+        };
+        options.save_options(&ctx, &cache.join("options.ini"), &mut log);
+        desktop
+    };
+    let bool_of = |o: &CoreOptions, f: &str| matches!(o.get(f), Opt::Bool(b) if b.value);
+    let startup = crate::zombie::game_window::StartupOptions {
+        font_size: options.get("optionFontSize").int_value(),
+        screen_height: height,
+        dyslexic_font: bool_of(&options, "optionEnableDyslexicFont"),
+        language_name: Some(options.get("optionLanguageName").str_value().to_string()),
+    };
+    let request = DisplayRequest {
+        width,
+        height,
+        fullscreen: bool_of(&options, "fullScreen"),
+        borderless: bool_of(&options, "optionBorderlessWindow"),
+    };
+    InitDisplay {
+        options,
+        performance: st.performance,
+        startup,
+        request,
+        log: log
+            .into_iter()
+            .map(|l| format!("options.ini: {l}"))
+            .collect(),
+    }
+}
+
+/// Display.getDesktopDisplayMode and Display.getAvailableDisplayModes (the primary monitor's, from the window client).
+#[derive(Clone, Debug)]
+pub struct DisplayModes {
+    pub desktop: crate::zombie::core::display_mode::DisplayMode,
+    pub modes: Vec<crate::zombie::core::display_mode::DisplayMode>,
+}
+
+/// What GameWindow.InitDisplay's Core.init asks of the display (Core.setDisplayModeInternal's arguments and the
+/// `borderless` option it reads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayRequest {
+    pub width: i32,
+    pub height: i32,
+    pub fullscreen: bool,
+    pub borderless: bool,
+}
+
 impl MenuSession {
     /// What the window client's world scene takes over from this load instead of making it again: ScriptManager.instance
     /// and IsoWorld.metaGrid as the load left them (CreateStep1/2 over the session's `Rand`, the save's basements,
@@ -136,11 +224,49 @@ impl MenuSession {
         clock_ms: i64,
         preview: bool,
     ) -> Result<MenuSession, String> {
-        let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
+        MenuSession::boot_with_display(root, cache_dir, clock_ms, preview, None)
+    }
+
+    /// `boot` with GameWindow.InitDisplay first when `display` (Display.getDesktopDisplayMode and
+    /// getAvailableDisplayModes of the primary monitor) is given: the options
+    /// and Core's screen size (`init_display`) before the startup's fonts and LuaManager.init, as the original's
+    /// order has them; `display` then holds what Core.init asks of the window. With None, the startup runs as with
+    /// no options.ini at Core's 1280 x 720 and options.ini is neither read nor written (the oracles' sessions).
+    pub fn boot_with_display(
+        root: &Path,
+        cache_dir: &str,
+        clock_ms: i64,
+        preview: bool,
+        display: Option<DisplayModes>,
+    ) -> Result<MenuSession, String> {
+        let modes = display;
+        let display = modes
+            .as_ref()
+            .map(|m| init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height)));
+        let startup = match &display {
+            Some(d) => ClientStartup::init_with(root, &d.startup),
+            None => ClientStartup::init(root),
+        }
+        .map_err(|e| format!("startup: {e}"))?;
         let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
             .map_err(|e| format!("init: {e:?}"))?;
         lm.platform.current_time_millis.set(clock_ms);
         *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
+        let mut display_errors = Vec::new();
+        let display_request = display.map(|d| {
+            let core = super::exposed_methods::core(&lm.statics);
+            *core.options.borrow_mut() = d.options;
+            core.width.set(d.request.width);
+            core.height.set(d.request.height);
+            if let Some(m) = modes {
+                core.display.desktop.set(m.desktop);
+                *core.display.modes.borrow_mut() = m.modes;
+            }
+            core.display.current.set(d.request);
+            *lm.statics.state.performance_settings.borrow_mut() = d.performance;
+            display_errors = d.log;
+            d.request
+        });
         super::exposed_game::init_shared(&lm.statics).map_err(|e| format!("initShared: {e}"))?;
         for dir in ["shared", "client"] {
             lm.load_dir_base(dir)
@@ -165,7 +291,9 @@ impl MenuSession {
             ingame_frame: Default::default(),
             ingame_errors: Default::default(),
             slept_ms: 0,
+            display: display_request,
         };
+        s.boot_errors.extend(display_errors);
         s.lm.statics
             .state
             .zomboid_globals
@@ -199,6 +327,50 @@ impl MenuSession {
         }
         s.load_font_images(root);
         Ok(s)
+    }
+
+    /// `Core.width` / `Core.height` (Core.getScreenWidth / getScreenHeight).
+    pub fn core_size(&self) -> (i32, i32) {
+        super::exposed_methods::core_size(&self.lm.statics)
+    }
+
+    /// Core.init's `Core.width = Display.getWidth(); Core.height = Display.getHeight()`: the size the display took.
+    pub fn set_initial_screen_size(&self, width: i32, height: i32) {
+        let core = super::exposed_methods::core(&self.lm.statics);
+        core.width.set(width);
+        core.height.set(height);
+    }
+
+    /// GameWindow.frameStep's `Core.getInstance().setScreenSize(RenderThread.getDisplayWidth(), getDisplayHeight())`
+    /// (each frame, after `logic()`): the window's size as it is now. Returns Core's log lines (the size change, an
+    /// OnResolutionChange callback's error).
+    pub fn set_screen_size(&mut self, width: i32, height: i32) -> Vec<String> {
+        super::exposed_methods::set_screen_size(
+            &self.lm.statics,
+            &mut self.lm.thread,
+            width,
+            height,
+        )
+    }
+
+    /// Core's display log lines since the last call (setDisplayModeInternal, setScreenSize, OnResolutionChange errors).
+    pub fn take_display_log(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *super::exposed_methods::core(&self.lm.statics)
+                .display
+                .log
+                .borrow_mut(),
+        )
+    }
+
+    /// The Core.setDisplayMode calls the window has yet to carry out, oldest first (see DisplayHost).
+    pub fn take_display_requests(&self) -> Vec<DisplayRequest> {
+        std::mem::take(
+            &mut *super::exposed_methods::core(&self.lm.statics)
+                .display
+                .pending
+                .borrow_mut(),
+        )
     }
 
     /// GameWindow.states.update / .render (the machine is lent out so its states can borrow the session).
@@ -276,7 +448,7 @@ impl MenuSession {
 
     /// zombie.gameStates.TISLogoState.render (zombie::game_states::tis_logo_state).
     fn tis_logo_render(&mut self) -> Result<(), String> {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let (core_w, core_h) = super::exposed_methods::core_size(&self.lm.statics);
         use crate::zombie::game_states::tis_logo_state::LogoFrame;
         let s = self.lm.statics.clone();
         let client = s
@@ -313,8 +485,8 @@ impl MenuSession {
             t.render(&mut LogoFrame {
                 sr: &mut sr,
                 draw_string_centre: &mut centre,
-                screen_w: CORE_WIDTH,
-                screen_h: CORE_HEIGHT,
+                screen_w: core_w,
+                screen_h: core_h,
                 root: &root,
                 png: &mut textures.png_size,
             });
@@ -340,7 +512,7 @@ impl MenuSession {
     /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
     /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).
     fn main_screen_enter(&mut self) -> Result<(), String> {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let (core_w, core_h) = super::exposed_methods::core_size(&self.lm.statics);
         let s = self.lm.statics.clone();
         let (mut logo_w, mut logo_h) = (0, 0);
         s.state.use_texture_filtering.set(true);
@@ -354,13 +526,9 @@ impl MenuSession {
             }
         }
         s.state.use_texture_filtering.set(false);
-        let no_video_effects = self.main_screen_state.enter(
-            CORE_WIDTH,
-            CORE_HEIGHT,
-            logo_w,
-            logo_h,
-            total_memory_size(),
-        );
+        let no_video_effects =
+            self.main_screen_state
+                .enter(core_w, core_h, logo_w, logo_h, total_memory_size());
         if no_video_effects {
             self.core_options(|o| {
                 if let Opt::Bool(x) = o.get_mut("optionDoVideoEffects") {
@@ -377,10 +545,10 @@ impl MenuSession {
     /// zombie.gameStates.MainScreenState.update (zombie::game_states::main_screen_state) with the client's OnFETick.
     /// Left out: DebugFileWatcher.update, ZomboidFileSystem.update and Core.CheckDelayResetLua.
     fn main_screen_update(&mut self) -> Result<StateAction, String> {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let (core_w, core_h) = super::exposed_methods::core_size(&self.lm.statics);
         let mut state = std::mem::take(&mut self.main_screen_state);
         let mut fired = Ok(());
-        let action = state.update(CORE_WIDTH, CORE_HEIGHT, || {
+        let action = state.update(core_w, core_h, || {
             fired = self.fire("OnFETick", &[Object::Number(0.0)]);
         });
         self.main_screen_state = state;
@@ -411,7 +579,7 @@ impl MenuSession {
         &mut self,
         env: &crate::se::krka::kahlua::vm::object::TableRef,
     ) -> Result<(), String> {
-        use super::exposed_methods::{CORE_HEIGHT, CORE_WIDTH};
+        let (core_w, core_h) = super::exposed_methods::core_size(&self.lm.statics);
         use crate::zombie::game_states::main_screen_state::{BackgroundFrame, BACKGROUND};
         let s = self.lm.statics.clone();
         let client = s
@@ -438,8 +606,8 @@ impl MenuSession {
             let tex = BACKGROUND.map(|n| textures.get_shared_texture(&client.fs, Some(n)));
             let root = textures.root().to_path_buf();
             let frame = BackgroundFrame {
-                screen_w: CORE_WIDTH,
-                screen_h: CORE_HEIGHT,
+                screen_w: core_w,
+                screen_h: core_h,
                 multiplier,
                 do_video_effects,
                 textures: tex,
@@ -460,8 +628,8 @@ impl MenuSession {
         self.main_screen_state.render_after_ui(
             &mut s.state.sprite_renderer.borrow_mut(),
             black.as_ref(),
-            CORE_WIDTH,
-            CORE_HEIGHT,
+            core_w,
+            core_h,
             now,
         );
         Ok(())

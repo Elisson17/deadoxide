@@ -20,14 +20,16 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
-use zomboid_engine::zombie::lua::client_boot::MenuSession;
+use zomboid_engine::zombie::core::display_mode::DisplayMode;
+use zomboid_engine::zombie::lua::client_boot::{DisplayModes, DisplayRequest, MenuSession};
 
 use zomboid_scene::ui_raster::{rasterize_layer, rasterize_with_overlays, ImageCache};
 
 use crate::menu_avatar::MenuAvatarSystem;
 use crate::session_ui::{SessionUiFrame, SessionUiSlot};
 
-/// Core's screen size with no options.ini (what the oracles ran at).
+/// The IngameState UI's screen (zomboid_engine::zombie::lua::ingame_host's 1280 x 720, what the oracles ran at); the
+/// menu itself renders at Core's screen size (`App::size`, GameWindow.InitDisplay).
 const W: u32 = 1280;
 const H: u32 = 720;
 
@@ -53,6 +55,63 @@ struct Live {
     pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     tex: wgpu::Texture,
+    bgl: wgpu::BindGroupLayout,
+    samp: wgpu::Sampler,
+    /// The UI renderer that draws each menu frame into `tex`
+    ui: crate::ui_gpu::UiGpu,
+}
+
+/// `--gpu` with `--shot`: the frame drawn by the GPU UI renderer on a device of its own and read back, to compare
+/// with the CPU reference (zomboid_scene::ui_raster), which a shot uses otherwise.
+struct HeadlessUi {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    ui: crate::ui_gpu::UiGpu,
+    tex: wgpu::Texture,
+    size: (u32, u32),
+    _instance: wgpu::Instance,
+}
+
+impl HeadlessUi {
+    fn new(size: (u32, u32)) -> anyhow::Result<HeadlessUi> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
+        let tex = crate::ui_gpu::target(&device, size);
+        Ok(HeadlessUi {
+            device,
+            queue,
+            ui,
+            tex,
+            size,
+            _instance: instance,
+        })
+    }
+}
+
+impl Live {
+    /// The menu frame's texture at a new Core size (after Core.setScreenSize).
+    fn resize_frame(&mut self, (w, h): (u32, u32)) {
+        self.tex = crate::ui_gpu::target(&self.device, (w, h));
+        let view = self.tex.create_view(&Default::default());
+        self.bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.samp),
+                },
+            ],
+        });
+    }
 }
 
 struct App {
@@ -65,6 +124,12 @@ struct App {
     /// The keys held, as LWJGL key codes
     keys: std::collections::BTreeSet<usize>,
     start: std::time::Instant,
+    /// `ZRS_FRAME_TIMES=1`: the mean time of the port's frame and of the rasterizing, every 60 frames (stderr)
+    frame_times: FrameTimes,
+    /// The last menu frame: its size, its draws and its pixels
+    last_menu: Option<LastMenuFrame>,
+    /// `--gpu` shots: the GPU UI renderer without a window
+    gpu_shot: Option<HeadlessUi>,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
     /// The menu video frame last copied into the cache
@@ -75,15 +140,25 @@ struct App {
     avatar_preview_error_reported: bool,
     /// `--auto-click`: press the left button as soon as the loading screen shows "click to start"
     auto_click: bool,
+    /// Core.width / Core.height: the menu frames' size (the display's, after GameWindow.InitDisplay)
+    size: (u32, u32),
+    /// RenderThread.displayWidth / displayHeight: the window's size as the display last reported it
+    display_size: (u32, u32),
+    /// The primary monitor and its desktop mode (Display.init)
+    monitor: Option<winit::monitor::MonitorHandle>,
+    desktop: DisplayMode,
 }
 
 impl App {
     /// The pixels of the animated textures the frame just made (GameLoadingState's walking man: AnimatedTexture's frame
     /// Textures) into the rasterizer's cache, as the TextureIDs' glTexImage2D does.
-    fn upload_animated(&mut self) {
+    fn upload_animated(&mut self) -> bool {
+        let mut any = false;
         for u in self.session.take_animated_uploads() {
             self.cache.set_rgba(&u.path, &u.rgba, u.width, u.height);
+            any = true;
         }
+        any
     }
 
     /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
@@ -129,7 +204,8 @@ impl App {
 
     /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
     /// UIManager.update's doTick).
-    fn frame(&mut self) -> anyhow::Result<Vec<u8>> {
+    fn frame(&mut self) -> anyhow::Result<std::sync::Arc<[u8]>> {
+        let t0 = std::time::Instant::now();
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -150,7 +226,7 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
-        self.upload_animated();
+        let mut pixels_changed = self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;
         crate::sound::with(|s| {
@@ -164,8 +240,11 @@ impl App {
                 self.cache
                     .set_rgba(&t.data_path, &v.rgba, t.width as usize, t.height as usize);
                 self.video_serial = v.serial;
+                pixels_changed = true;
             }
         }
+        // GameWindow.frameStep after logic(): Core.setScreenSize at the display's size
+        self.display_step();
         let preview_result = match self.live.as_ref() {
             Some(live) => {
                 self.avatar_previews
@@ -180,17 +259,125 @@ impl App {
             }
             Vec::new()
         });
-        let rgba = rasterize_with_overlays(
-            &self.session.sprites(),
-            W as usize,
-            H as usize,
-            &mut self.cache,
-            &overlays,
-        );
+        let t1 = std::time::Instant::now();
+        // the same draws over the same pixels give the same frame: the last one is kept (the menu's still screens,
+        // and the window's frames between two video frames)
+        let sprites = self.session.sprites();
+        let draws = &sprites.sprite[..sprites.num_sprites];
+        let same = !pixels_changed
+            && overlays.is_empty()
+            && self
+                .last_menu
+                .as_ref()
+                .is_some_and(|(size, last, _)| *size == self.size && last.as_slice() == draws);
+        let rgba = match (&self.last_menu, same) {
+            (Some((_, _, rgba)), true) => rgba.clone(),
+            _ => {
+                // the window: the GPU draws the frame into its texture (the pixels stay there); a shot: the CPU
+                // reference, or the GPU on a device of its own (`--gpu`, read back at the end)
+                let rgba: std::sync::Arc<[u8]> = if let Some(l) = self.live.as_mut() {
+                    let view = l.tex.create_view(&Default::default());
+                    l.ui.render(
+                        &l.device,
+                        &l.queue,
+                        &view,
+                        self.size,
+                        &sprites,
+                        &mut self.cache,
+                        &overlays,
+                    );
+                    std::sync::Arc::from([])
+                } else if let Some(g) = self.gpu_shot.as_mut() {
+                    if g.size != self.size {
+                        g.tex = crate::ui_gpu::target(&g.device, self.size);
+                        g.size = self.size;
+                    }
+                    let view = g.tex.create_view(&Default::default());
+                    g.ui.render(
+                        &g.device,
+                        &g.queue,
+                        &view,
+                        self.size,
+                        &sprites,
+                        &mut self.cache,
+                        &overlays,
+                    );
+                    // the frame time counts the GPU's work
+                    let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+                    std::sync::Arc::from([])
+                } else {
+                    rasterize_with_overlays(
+                        &sprites,
+                        self.size.0 as usize,
+                        self.size.1 as usize,
+                        &mut self.cache,
+                        &overlays,
+                    )
+                    .into()
+                };
+                self.last_menu = Some((self.size, draws.to_vec(), rgba.clone()));
+                rgba
+            }
+        };
+        drop(sprites);
+        self.frame_times.add(self.size, t1 - t0, t1.elapsed());
         for e in self.session.boot_errors.drain(..) {
             eprintln!("boot (not ported yet): {e}");
         }
         Ok(rgba)
+    }
+}
+
+impl App {
+    /// The Core.setDisplayMode calls the frame's Lua made (MainOptions' APPLY: Core.setResolutionAndFullScreen), on
+    /// the window as the render thread's invokeOnRenderContext does, then GameWindow.frameStep's
+    /// `Core.setScreenSize(RenderThread.getDisplayWidth(), getDisplayHeight())`; the frame texture follows Core's size.
+    fn display_step(&mut self) {
+        for line in self.session.take_display_log() {
+            eprintln!("core: {line}");
+        }
+        for req in self.session.take_display_requests() {
+            let taken = match &self.live {
+                // the size the window took at once; else the mode's (lwjglx's Display reports the mode it set; a
+                // Resized event brings the size the system gave)
+                Some(l) => Some(
+                    crate::display::apply(&l.window, req, self.monitor.as_ref(), self.desktop)
+                        .map_or((req.width as u32, req.height as u32), |s| {
+                            (s.width, s.height)
+                        }),
+                ),
+                // no window (shots): the display takes the mode at once
+                None => Some(if !req.fullscreen && req.borderless {
+                    (self.desktop.width as u32, self.desktop.height as u32)
+                } else {
+                    (req.width as u32, req.height as u32)
+                }),
+            };
+            if let Some((w, h)) = taken {
+                self.display_size = (w.max(1), h.max(1));
+            }
+            eprintln!(
+                "display: mode {}x{} fullScreen={} borderless={}; display {}x{}",
+                req.width,
+                req.height,
+                req.fullscreen,
+                req.borderless,
+                self.display_size.0,
+                self.display_size.1
+            );
+        }
+        let (w, h) = self.display_size;
+        for line in self.session.set_screen_size(w as i32, h as i32) {
+            eprintln!("core: {line}");
+        }
+        let (cw, ch) = self.session.core_size();
+        let size = (cw.max(1) as u32, ch.max(1) as u32);
+        if size != self.size {
+            self.size = size;
+            if let Some(l) = &mut self.live {
+                l.resize_frame(size);
+            }
+        }
     }
 }
 
@@ -199,10 +386,40 @@ impl ApplicationHandler for App {
         if self.live.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
-            .with_title("zomboid-rs: main menu (port)")
-            .with_inner_size(winit::dpi::PhysicalSize::new(W, H));
+        // GameWindow.InitDisplay: the options (or the first run's fullscreen at the desktop's mode), then Core.init's
+        // display on the primary monitor (crate::display)
+        let monitor = el
+            .primary_monitor()
+            .or_else(|| el.available_monitors().next());
+        let desktop = crate::display::desktop_mode(monitor.as_ref());
+        self.monitor = monitor.clone();
+        self.desktop = desktop;
+        let req = self.session.display.unwrap_or(DisplayRequest {
+            width: W as i32,
+            height: H as i32,
+            fullscreen: false,
+            borderless: false,
+        });
+        let attrs = crate::display::window_attributes(req, monitor.as_ref(), desktop)
+            .with_title("zomboid-rs: main menu (port)");
         let window = Arc::new(el.create_window(attrs).expect("window"));
+        // Core.init: `Core.width = Display.getWidth(); Core.height = Display.getHeight()`
+        let taken = window.inner_size();
+        let (w, h) = (taken.width.max(1), taken.height.max(1));
+        self.session.set_initial_screen_size(w as i32, h as i32);
+        self.size = (w, h);
+        self.display_size = (w, h);
+        eprintln!(
+            "display: desktop {}x{} {} Hz; asked {}x{} fullScreen={} borderless={}; window {w}x{h}",
+            desktop.width,
+            desktop.height,
+            desktop.freq,
+            req.width,
+            req.height,
+            req.fullscreen,
+            req.borderless
+        );
+        let (fw, fh) = self.size;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -234,20 +451,8 @@ impl ApplicationHandler for App {
             color_space: Default::default(),
         };
         surface.configure(&device, &config);
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("menu"),
-            size: wgpu::Extent3d {
-                width: W,
-                height: H,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let tex = crate::ui_gpu::target(&device, (fw, fh));
+        let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
         let view = tex.create_view(&Default::default());
         let samp = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Nearest,
@@ -337,6 +542,9 @@ impl ApplicationHandler for App {
             pipeline,
             bind,
             tex,
+            bgl,
+            samp,
+            ui,
         });
     }
 
@@ -347,8 +555,8 @@ impl ApplicationHandler for App {
                 if let Some(l) = &self.live {
                     let sz = l.window.inner_size();
                     self.cursor = (
-                        (position.x * f64::from(W) / f64::from(sz.width.max(1))) as i32,
-                        (position.y * f64::from(H) / f64::from(sz.height.max(1))) as i32,
+                        (position.x * f64::from(self.size.0) / f64::from(sz.width.max(1))) as i32,
+                        (position.y * f64::from(self.size.1) / f64::from(sz.height.max(1))) as i32,
                     );
                 }
             }
@@ -378,6 +586,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(sz) => {
+                // RenderThread's displayWidth / displayHeight (Display.getWidth after the window's resize)
+                self.display_size = (sz.width.max(1), sz.height.max(1));
                 if let Some(l) = &mut self.live {
                     l.config.width = sz.width.max(1);
                     l.config.height = sz.height.max(1);
@@ -385,8 +595,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let rgba = match self.frame() {
-                    Ok(p) => p,
+                match self.frame() {
+                    Ok(_) => {}
                     Err(e) => {
                         eprintln!("frame: {e}");
                         el.exit();
@@ -398,20 +608,6 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let Some(l) = &mut self.live else { return };
-                l.queue.write_texture(
-                    l.tex.as_image_copy(),
-                    &rgba,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(W * 4),
-                        rows_per_image: Some(H),
-                    },
-                    wgpu::Extent3d {
-                        width: W,
-                        height: H,
-                        depth_or_array_layers: 1,
-                    },
-                );
                 use wgpu::CurrentSurfaceTexture as T;
                 match l.surface.get_current_texture() {
                     T::Success(f) | T::Suboptimal(f) => {
@@ -508,7 +704,11 @@ pub fn report_click_to_first_frame() {
 /// The window's two phases in one event loop: the menu until its loading screen is clicked through, then the world
 /// scene the builder makes, in the same window, with the menu session ticked under it.
 struct Flow<'a, 'b> {
-    menu: App,
+    /// the menu, once `boot` made it in the first `resumed` (where the primary monitor is known)
+    menu: Option<App>,
+    boot: Option<Box<MenuBoot<'a>>>,
+    /// `--no-preload` not given: the world scene loads under the loading screen
+    preload: bool,
     world: Option<Box<dyn ApplicationHandler>>,
     prepare: &'a mut WorldPreparer<'b>,
     build: &'a mut WorldBuilder<'b>,
@@ -530,19 +730,44 @@ struct Flow<'a, 'b> {
     loading_frames: u32,
 }
 
+/// Boots the menu session at the desktop display mode's size (GameWindow.InitDisplay, then the startup and Lua).
+type MenuBoot<'a> = dyn FnOnce(DisplayModes) -> anyhow::Result<App> + 'a;
+
 impl ApplicationHandler for Flow<'_, '_> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        match &mut self.world {
-            Some(w) => w.resumed(el),
-            None => self.menu.resumed(el),
+        if self.menu.is_none() {
+            if let Some(boot) = self.boot.take() {
+                let monitor = el
+                    .primary_monitor()
+                    .or_else(|| el.available_monitors().next());
+                match boot(crate::display::display_modes(monitor.as_ref())) {
+                    Ok(mut app) => {
+                        app.session.client_assets_loading = self.preload;
+                        self.menu = Some(app);
+                    }
+                    Err(e) => {
+                        eprintln!("menu: {e}");
+                        el.exit();
+                        return;
+                    }
+                }
+            }
+        }
+        match (&mut self.world, &mut self.menu) {
+            (Some(w), _) => w.resumed(el),
+            (None, Some(menu)) => menu.resumed(el),
+            (None, None) => {}
         }
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
         if let Some(w) = &mut self.world {
             if matches!(ev, WindowEvent::RedrawRequested) {
                 let t = std::time::Instant::now();
-                match self.menu.tick() {
+                match menu.tick() {
                     Ok(None) => {}
                     Ok(Some(rgba)) => {
                         if let Ok(mut slot) = self.ui.lock() {
@@ -566,7 +791,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                         self.tick_time.as_secs_f64() * 1000.0 / f64::from(self.ticks)
                     );
                 }
-                let errors = &self.menu.session.ingame_errors;
+                let errors = &menu.session.ingame_errors;
                 if errors.len() > self.printed {
                     self.printed = errors.len();
                     eprintln!(
@@ -579,7 +804,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             return;
         }
         let redraw = matches!(ev, WindowEvent::RedrawRequested);
-        if redraw && self.menu.session.loading_screen_up() {
+        if redraw && menu.session.loading_screen_up() {
             let now = std::time::Instant::now();
             if let Some(last) = self.last_redraw {
                 self.longest_frame = self.longest_frame.max(now - last);
@@ -587,24 +812,21 @@ impl ApplicationHandler for Flow<'_, '_> {
             self.last_redraw = Some(now);
             self.loading_frames += 1;
         }
-        self.menu.window_event(el, id, ev);
+        menu.window_event(el, id, ev);
         if !self.prefetched {
-            if let Some(start) = self.menu.session.world_prefetch_start() {
+            if let Some(start) = menu.session.world_prefetch_start() {
                 self.prefetched = true;
-                let loaded = self.menu.session.world_for_scene();
+                let loaded = menu.session.world_for_scene();
                 crate::prefetch_world(&self.root, &start, loaded);
             }
         }
         if self.prefetched {
-            self.menu.session.world_streamer_busy = crate::prefetch_busy();
+            menu.session.world_streamer_busy = crate::prefetch_busy();
         }
         // GameLoadingState's loader thread waits at assetLock2 while the asset loading goes on: here that is the world
         // scene, one stage per loading-screen frame, so "click to start" shows only once it is made
-        if redraw
-            && self.menu.session.client_assets_loading
-            && self.menu.session.loading.game.loader_parked
-        {
-            match (self.menu.session.world_prefetch_start(), &self.menu.live) {
+        if redraw && menu.session.client_assets_loading && menu.session.loading.game.loader_parked {
+            match (menu.session.world_prefetch_start(), &menu.live) {
                 (Some(start), Some(live)) => {
                     let gpu = MenuGpu {
                         instance: &live.instance,
@@ -615,7 +837,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                         size: (live.config.width, live.config.height),
                     };
                     let t = std::time::Instant::now();
-                    let step = (self.prepare)(&start, &self.menu.session, &gpu);
+                    let step = (self.prepare)(&start, &menu.session, &gpu);
                     if std::env::args().any(|a| a == "--start-phases")
                         && t.elapsed().as_millis() > 50
                     {
@@ -625,24 +847,24 @@ impl ApplicationHandler for Flow<'_, '_> {
                         );
                     }
                     match step {
-                        Ok(true) => self.menu.session.client_assets_loading = false,
+                        Ok(true) => menu.session.client_assets_loading = false,
                         Ok(false) => {}
                         Err(e) => {
                             // the click makes it as before
                             eprintln!("world scene before the click: {e}");
-                            self.menu.session.client_assets_loading = false;
+                            menu.session.client_assets_loading = false;
                         }
                     }
                 }
                 // a new game: its character is only chosen, the scene is made after the click
-                _ => self.menu.session.client_assets_loading = false,
+                _ => menu.session.client_assets_loading = false,
             }
         }
-        let Some(start) = self.menu.session.world_start.clone() else {
+        let Some(start) = menu.session.world_start.clone() else {
             return;
         };
         // the menu's surface goes; the window stays for the world scene's own
-        let Some(live) = self.menu.live.take() else {
+        let Some(live) = menu.live.take() else {
             el.exit();
             return;
         };
@@ -667,7 +889,7 @@ impl ApplicationHandler for Flow<'_, '_> {
         let loaded = if crate::world_prepared() {
             None
         } else {
-            let loaded = self.menu.session.world_for_scene();
+            let loaded = menu.session.world_for_scene();
             crate::start_phase("world_for_scene (clone of the menu's scripts and meta grid)");
             loaded
         };
@@ -709,47 +931,80 @@ pub fn run(
     let clock_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    let session =
-        MenuSession::boot(root, cache_dir, clock_ms, preview).map_err(|e| anyhow::anyhow!(e))?;
-    for e in &session.boot_errors {
-        eprintln!("boot (not ported yet): {e}");
-    }
-    let mut session = session;
-    session.enable_avatar_previews();
-    // Dev flags for a hands-free run of the whole start (`--menu-save <Sandbox save folder name>` goes straight to the
-    // loading screen of that save in the cache dir, as Continue does; `--auto-click` clicks "click to start" the
-    // frame it shows): the timing of the loading screen, the click and the world scene's first frame.
     let args: Vec<String> = std::env::args().collect();
-    let menu_save = args
-        .iter()
-        .position(|a| a == "--menu-save")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
-    if let Some(name) = &menu_save {
-        let mut game = session.lm.statics.state.game.borrow_mut();
-        game.game_mode = "Sandbox".into();
-        game.game_save_world = name.clone();
-    }
-    if loading || menu_save.is_some() {
-        session.start_loading();
-    }
-    session.main_screen_state.video_hold = video_frame;
-    let mut app = App {
-        session,
-        cache: ImageCache::with_root(root),
-        live: None,
-        cursor: (0, 0),
-        buttons: [false; 8],
-        keys: Default::default(),
-        start: std::time::Instant::now(),
-        last_tick_ms: -100,
-        video_serial: 0,
-        last_ui: Vec::new(),
-        avatar_previews: MenuAvatarSystem::new(root),
-        avatar_preview_error_reported: false,
-        auto_click: args.iter().any(|a| a == "--auto-click"),
+    // The session boots with GameWindow.InitDisplay first (`desktop`: the primary monitor's mode, known in the window's
+    // `resumed`; a shot takes the headless 1280 x 720)
+    let boot_args = args.clone();
+    let boot = move |display: DisplayModes| -> anyhow::Result<App> {
+        let args = boot_args;
+        let desktop = display.desktop;
+        let session =
+            MenuSession::boot_with_display(root, cache_dir, clock_ms, preview, Some(display))
+                .map_err(|e| anyhow::anyhow!(e))?;
+        for e in &session.boot_errors {
+            eprintln!("boot (not ported yet): {e}");
+        }
+        let mut session = session;
+        session.enable_avatar_previews();
+        // Dev flags for a hands-free run of the whole start (`--menu-save <Sandbox save folder name>` goes straight to the
+        // loading screen of that save in the cache dir, as Continue does; `--auto-click` clicks "click to start" the
+        // frame it shows): the timing of the loading screen, the click and the world scene's first frame.
+        let menu_save = args
+            .iter()
+            .position(|a| a == "--menu-save")
+            .and_then(|i| args.get(i + 1))
+            .cloned();
+        if let Some(name) = &menu_save {
+            let mut game = session.lm.statics.state.game.borrow_mut();
+            game.game_mode = "Sandbox".into();
+            game.game_save_world = name.clone();
+        }
+        if loading || menu_save.is_some() {
+            session.start_loading();
+        }
+        session.main_screen_state.video_hold = video_frame;
+        let mut app = App {
+            session,
+            cache: ImageCache::with_root(root),
+            live: None,
+            cursor: (0, 0),
+            buttons: [false; 8],
+            keys: Default::default(),
+            start: std::time::Instant::now(),
+            frame_times: FrameTimes::default(),
+            last_menu: None,
+            gpu_shot: None,
+            last_tick_ms: -100,
+            video_serial: 0,
+            last_ui: Vec::new(),
+            avatar_previews: MenuAvatarSystem::new(root),
+            avatar_preview_error_reported: false,
+            auto_click: args.iter().any(|a| a == "--auto-click"),
+            size: (W, H),
+            display_size: (W, H),
+            monitor: None,
+            desktop,
+        };
+        if let Some(req) = app.session.display {
+            app.size = (req.width.max(1) as u32, req.height.max(1) as u32);
+            app.display_size = app.size;
+        }
+        Ok(app)
     };
     if let Some(out) = shot {
+        // GameWindow.InitDisplay with no monitor: the headless 1280 x 720 desktop; the frame at Core's size
+        let mut app = boot(DisplayModes {
+            desktop: DisplayMode {
+                width: W as i32,
+                height: H as i32,
+                bpp: 32,
+                freq: 60,
+            },
+            modes: Vec::new(),
+        })?;
+        if args.iter().any(|a| a == "--gpu") {
+            app.gpu_shot = Some(HeadlessUi::new(app.size)?);
+        }
         // Without `--logo`, the shot skips the TISLogoState as a player does: the left button held at (0, 0) while
         // the logos show (TISLogoState.update's Mouse.isLeftDown), released in the next state's first frame.
         if !logo {
@@ -764,6 +1019,35 @@ pub fn run(
             app.buttons[0] = false;
         }
         let mut rgba = app.frame()?;
+        // `--script <file>`: the menuscreens oracle's input script (tests/menuscreens_script.txt format: `x y left key
+        // dump` per frame, `#` comments; `dump` is ignored), one frame per line, before the click / hover below
+        if let Some(path) = args
+            .iter()
+            .position(|a| a == "--script")
+            .and_then(|i| args.get(i + 1))
+        {
+            for line in std::fs::read_to_string(path)?.lines() {
+                let v: Vec<i32> = line
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                if v.len() < 4 {
+                    continue;
+                }
+                app.cursor = (v[0], v[1]);
+                app.buttons[0] = v[2] != 0;
+                app.keys.clear();
+                if v[3] > 0 {
+                    app.keys.insert(v[3] as usize);
+                }
+                rgba = app.frame()?;
+            }
+            app.buttons[0] = false;
+            app.keys.clear();
+        }
         // the click comes first when both are given; the hover then follows the extra frames
         if let Some(c) = click.or(hover) {
             app.cursor = c;
@@ -785,19 +1069,37 @@ pub fn run(
                 rgba = app.frame()?;
             }
         }
-        let file = std::io::BufWriter::new(std::fs::File::create(out)?);
-        let mut enc = png::Encoder::new(file, W, H);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header()?.write_image_data(&rgba)?;
+        let write_png = |out: &str, rgba: &[u8]| -> anyhow::Result<()> {
+            let file = std::io::BufWriter::new(std::fs::File::create(out)?);
+            let mut enc = png::Encoder::new(file, app.size.0, app.size.1);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()?.write_image_data(rgba)?;
+            Ok(())
+        };
+        if let Some(g) = &app.gpu_shot {
+            rgba = crate::ui_gpu::read_back(&g.device, &g.queue, &g.tex, g.size)?.into();
+            // the same frame's draw list through the CPU reference, next to it (`<out>.cpu.png`; the avatar
+            // previews are left out of it)
+            let cpu = rasterize_with_overlays(
+                &app.session.sprites(),
+                app.size.0 as usize,
+                app.size.1 as usize,
+                &mut app.cache,
+                &[],
+            );
+            write_png(&format!("{out}.cpu.png"), &cpu)?;
+        }
+        write_png(out, &rgba)?;
         return Ok(());
     }
     // the window loads the world scene under the loading screen (`--no-preload`: after the click, as before)
-    app.session.client_assets_loading = !args.iter().any(|a| a == "--no-preload");
+    let preload = !args.iter().any(|a| a == "--no-preload");
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     let mut flow = Flow {
-        menu: app,
+        menu: None,
+        boot: Some(Box::new(boot)),
         world: None,
         prepare,
         build,
@@ -810,6 +1112,7 @@ pub fn run(
         last_redraw: None,
         longest_frame: Default::default(),
         loading_frames: 0,
+        preload,
     };
     el.run_app(&mut flow)?;
     Ok(())
@@ -960,5 +1263,41 @@ fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
         K::SuperRight => 347,
         K::ContextMenu => 348,
         _ => -1,
+    }
+}
+
+/// A menu frame kept for the next: its size, its draws and its pixels.
+type LastMenuFrame = (
+    (u32, u32),
+    Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
+    std::sync::Arc<[u8]>,
+);
+
+/// The menu's frame times (`ZRS_FRAME_TIMES=1`): the session's frame (Lua, UI, video, previews) and the rasterizing.
+#[derive(Default)]
+struct FrameTimes {
+    n: u32,
+    logic: std::time::Duration,
+    raster: std::time::Duration,
+}
+
+impl FrameTimes {
+    fn add(&mut self, size: (u32, u32), logic: std::time::Duration, raster: std::time::Duration) {
+        if std::env::var_os("ZRS_FRAME_TIMES").is_none() {
+            return;
+        }
+        self.n += 1;
+        self.logic += logic;
+        self.raster += raster;
+        if self.n == 60 {
+            eprintln!(
+                "frame-times {}x{}: logic {:.2} ms, raster {:.2} ms (mean of 60)",
+                size.0,
+                size.1,
+                self.logic.as_secs_f64() * 1000.0 / 60.0,
+                self.raster.as_secs_f64() * 1000.0 / 60.0
+            );
+            *self = FrameTimes::default();
+        }
     }
 }

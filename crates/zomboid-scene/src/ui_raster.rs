@@ -5,8 +5,13 @@
 //! entry (GL_ZERO, GL_ONE, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA; GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA before any) and
 //! glEnable/glDisable(GL_BLEND). Every sprite of these frames has the TransparentStyle, whose setupState runs once, so
 //! the entries decide the blending (zombie.core.SpriteRenderer.RingBuffer's render). Checked against the real game:
-//! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). PLACEHOLDER for anything else the
-//! renderer queues (rotated quads, stencils, other blend modes).
+//! the Terms of Service frame (docs/COMPATIBILITY.md, `zomboid-ctl uidraw`). The stencil entries UIElement's
+//! setStencilRect / clearStencilRect / repaintStencilRect queue (GL_STENCIL_TEST, glStencilFunc, glStencilOp,
+//! glStencilMask, glClear's GL_STENCIL_BUFFER_BIT, glColorMask, GL_ALPHA_TEST with glAlphaFunc) run as GL 1.x defines
+//! them over an 8-bit stencil buffer cleared to 0 at the frame's start (Core.StartFrameUI: glStencilMask(255),
+//! glClear(GL_STENCIL_BUFFER_BIT)); without them the stencil writes (a red 1,0,0,1 quad under glColorMask(false))
+//! showed as red panels and scrolled lists were not clipped. PLACEHOLDER for anything else the renderer queues
+//! (rotated quads, other blend modes, the depth buffer).
 use std::collections::HashMap;
 
 use zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState;
@@ -18,6 +23,19 @@ struct Image {
     h: usize,
     whw: usize,
     hhw: usize,
+    /// Changes whenever the pixels change (`set_rgba`), so a GPU copy knows when to upload again
+    version: u64,
+}
+
+/// A cached image as the GPU UI renderer uploads it: `w x h` RGBA rows inside a `whw x hhw` TextureID (the rest
+/// transparent padding).
+pub struct ImageView<'a> {
+    pub rgba: &'a [u8],
+    pub w: usize,
+    pub h: usize,
+    pub whw: usize,
+    pub hhw: usize,
+    pub version: u64,
 }
 
 /// The decoded texture files, by TextureID path (a missing file draws as transparent); a pack page
@@ -26,6 +44,7 @@ struct Image {
 pub struct ImageCache {
     images: HashMap<String, Option<Image>>,
     root: std::path::PathBuf,
+    versions: u64,
 }
 
 impl ImageCache {
@@ -34,15 +53,21 @@ impl ImageCache {
         ImageCache {
             images: HashMap::new(),
             root: root.to_path_buf(),
+            versions: 0,
         }
     }
 
     /// Sets the pixels of a TextureID filled by glTexImage2D (VideoTexture.RenderFrame): `w x h` RGBA, its UVs 0..1
     /// over the whole image (RenderFrame asks for GL_NEAREST, but the real menu shows the video bilinear).
     pub fn set_rgba(&mut self, path: &str, rgba: &[u8], w: usize, h: usize) {
+        self.versions += 1;
+        let version = self.versions;
         let im = self.images.entry(path.to_string()).or_insert(None);
         match im {
-            Some(i) if i.w == w && i.h == h => i.rgba.copy_from_slice(&rgba[..w * h * 4]),
+            Some(i) if i.w == w && i.h == h => {
+                i.rgba.copy_from_slice(&rgba[..w * h * 4]);
+                i.version = version;
+            }
             _ => {
                 *im = Some(Image {
                     rgba: rgba[..w * h * 4].to_vec(),
@@ -50,9 +75,22 @@ impl ImageCache {
                     h,
                     whw: w,
                     hhw: h,
+                    version,
                 })
             }
         }
+    }
+
+    /// The image of a TextureID path (loaded on first use; None for a missing file).
+    pub fn image(&mut self, path: &str) -> Option<ImageView<'_>> {
+        self.get(path).map(|i| ImageView {
+            rgba: &i.rgba,
+            w: i.w,
+            h: i.h,
+            whw: i.whw,
+            hhw: i.hhw,
+            version: i.version,
+        })
     }
 
     /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
@@ -92,6 +130,7 @@ impl ImageCache {
                     h,
                     whw: w.max(1).next_power_of_two(),
                     hhw: h.max(1).next_power_of_two(),
+                    version: 0,
                 })
             })
             .as_ref()
@@ -142,15 +181,7 @@ pub fn rasterize_with_overlays(
     cache: &mut ImageCache,
     overlays: &[UiRasterOverlay<'_>],
 ) -> Vec<u8> {
-    let (fb, _) = draw(state, width, height, cache, overlays);
-    let mut out = Vec::with_capacity(width * height * 4);
-    for p in fb.chunks(3) {
-        for v in p {
-            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
-        }
-        out.push(255);
-    }
-    out
+    draw(state, width, height, cache, overlays, opaque)
 }
 
 /// The frame's sprites as a layer over whatever is under it: premultiplied RGBA8, alpha = how much of the image under
@@ -162,16 +193,31 @@ pub fn rasterize_layer(
     height: usize,
     cache: &mut ImageCache,
 ) -> Vec<u8> {
-    let (fb, under) = draw(state, width, height, cache, &[]);
-    let mut out = Vec::with_capacity(width * height * 4);
-    for (p, t) in fb.chunks(3).zip(&under) {
-        for v in p {
-            out.push((v * 255.0).round().clamp(0.0, 255.0) as u8);
-        }
-        out.push(((1.0 - t) * 255.0).round().clamp(0.0, 255.0) as u8);
-    }
-    out
+    draw(state, width, height, cache, &[], layer)
 }
+
+/// RGBA8 of drawn rows over black, opaque.
+fn opaque(fb: &[f32], _under: &[f32], out: &mut [u8]) {
+    for (p, o) in fb.chunks(3).zip(out.chunks_mut(4)) {
+        for (v, o) in p.iter().zip(o.iter_mut()) {
+            *o = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        o[3] = 255;
+    }
+}
+
+/// Premultiplied RGBA8 of drawn rows, alpha = how much they cover.
+fn layer(fb: &[f32], under: &[f32], out: &mut [u8]) {
+    for ((p, t), o) in fb.chunks(3).zip(under).zip(out.chunks_mut(4)) {
+        for (v, o) in p.iter().zip(o.iter_mut()) {
+            *o = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        o[3] = ((1.0 - t) * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// How a band's drawn rows (colour, what shows through) become its RGBA8 rows.
+type Finish = fn(&[f32], &[f32], &mut [u8]);
 
 /// Premultiplied transparent preview images inserted into the UI sprite stream. `draw_index` is the
 /// position in `GenericSpriteRenderState.sprite`, so ordinary UI drawn later still covers the model.
@@ -181,33 +227,194 @@ pub struct UiRasterOverlay<'a> {
     pub rgba: &'a [u8],
 }
 
+/// One sprite-stream entry with its texture resolved, plain data the row bands share across threads (the stream's
+/// TextureDraws hold `Rc` textures). `img`: None for an untextured quad; `skip`: a texture whose file is missing.
+struct Op<'c> {
+    d: OpData,
+    img: Option<&'c Image>,
+    skip: bool,
+}
+
+#[derive(Clone, Copy)]
+struct OpData {
+    r#type: Type,
+    a: i32,
+    b: i32,
+    c: i32,
+    f1: f32,
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y2: f32,
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v2: f32,
+    col0: i32,
+}
+
 /// The draws over an empty image: the colour they leave (premultiplied, over black) and, per pixel, the fraction of
-/// the image under them that still shows through (each draw scales it by its destination factor).
+/// the image under them that still shows through (each draw scales it by its destination factor). The frame is cut
+/// into bands of rows drawn on their own threads: every pixel goes through the same entries in the same order (the
+/// GL state, the stencil value and the colour of a pixel depend only on that pixel and the stream), so the bands give
+/// the bytes one pass gives.
 fn draw(
     state: &GenericSpriteRenderState,
     width: usize,
     height: usize,
     cache: &mut ImageCache,
     overlays: &[UiRasterOverlay<'_>],
-) -> (Vec<f32>, Vec<f32>) {
-    let mut fb = vec![0f32; width * height * 3];
-    let mut under = vec![1f32; width * height];
-    let (mut src, mut dst, mut blend) = (770, 771, true);
-    for (draw_index, d) in state.sprite[..state.num_sprites].iter().enumerate() {
-        for overlay in overlays.iter().filter(|o| o.draw_index == draw_index) {
-            composite_overlay(overlay, width, height, &mut fb, &mut under);
+    finish: Finish,
+) -> Vec<u8> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // small frames (tests, previews) in one band
+    let bands = if width * height < 1 << 16 {
+        1
+    } else {
+        threads * 2
+    };
+    draw_in_bands(state, width, height, cache, overlays, bands, finish)
+}
+
+/// `draw` with the frame cut into `bands` bands of rows.
+fn draw_in_bands(
+    state: &GenericSpriteRenderState,
+    width: usize,
+    height: usize,
+    cache: &mut ImageCache,
+    overlays: &[UiRasterOverlay<'_>],
+    bands: usize,
+    finish: Finish,
+) -> Vec<u8> {
+    let sprites = &state.sprite[..state.num_sprites];
+    // every texture loaded first: the cache is read-only while the bands draw
+    let paths: Vec<Option<String>> = sprites
+        .iter()
+        .map(|d| {
+            (d.r#type == Type::GlDraw)
+                .then(|| d.tex.as_ref().map(|t| t.borrow().data_path.clone()))
+                .flatten()
+        })
+        .collect();
+    for p in paths.iter().flatten() {
+        cache.get(p);
+    }
+    let cache = &*cache;
+    let ops: Vec<Op<'_>> = sprites
+        .iter()
+        .zip(&paths)
+        .map(|(d, path)| {
+            let img = path
+                .as_deref()
+                .and_then(|p| cache.images.get(p).and_then(Option::as_ref));
+            Op {
+                d: OpData {
+                    r#type: d.r#type,
+                    a: d.a,
+                    b: d.b,
+                    c: d.c,
+                    f1: d.f1,
+                    x0: d.x0,
+                    x1: d.x1,
+                    y0: d.y0,
+                    y2: d.y2,
+                    u0: d.u0,
+                    u1: d.u1,
+                    v0: d.v0,
+                    v2: d.v2,
+                    col0: d.col0,
+                },
+                img,
+                skip: path.is_some() && img.is_none(),
+            }
+        })
+        .collect();
+    let mut out = vec![0u8; width * height * 4];
+    let bands = bands.max(1);
+    let band_rows = height.div_ceil(bands).max(1);
+    let ops = &ops;
+    std::thread::scope(|scope| {
+        for (n, out) in out.chunks_mut(band_rows * width * 4).enumerate() {
+            let rows = (n * band_rows)..(n * band_rows + out.len() / (width * 4).max(1));
+            let work = move || {
+                let px = rows.len() * width;
+                let (mut fb, mut under) = (vec![0f32; px * 3], vec![1f32; px]);
+                draw_band(ops, overlays, width, rows, &mut fb, &mut under);
+                finish(&fb, &under, out);
+            };
+            if bands == 1 {
+                work();
+            } else {
+                scope.spawn(work);
+            }
         }
+    });
+    out
+}
+
+/// The stream over the frame's rows `rows` (`fb`/`under` hold just those rows).
+fn draw_band(
+    ops: &[Op<'_>],
+    overlays: &[UiRasterOverlay<'_>],
+    width: usize,
+    rows: std::ops::Range<usize>,
+    fb: &mut [f32],
+    under: &mut [f32],
+) {
+    let mut stencil = vec![0u8; under.len()];
+    let mut gl = StencilState::default();
+    let (mut src, mut dst, mut blend) = (770, 771, true);
+    for (draw_index, op) in ops.iter().enumerate() {
+        for overlay in overlays.iter().filter(|o| o.draw_index == draw_index) {
+            composite_overlay(overlay, width, &rows, fb, under);
+        }
+        let d = &op.d;
         match d.r#type {
             Type::GlBlendFuncSeparate => {
                 (src, dst) = (d.a, d.b);
                 continue;
             }
-            Type::GlEnable | Type::GlDisable if d.a == 3042 => {
-                blend = d.r#type == Type::GlEnable;
+            Type::GlEnable | Type::GlDisable => {
+                let on = d.r#type == Type::GlEnable;
+                match d.a {
+                    3042 => blend = on,
+                    2960 => gl.stencil_test = on,
+                    3008 => gl.alpha_test = on,
+                    _ => {}
+                }
+                continue;
+            }
+            Type::GlStencilFunc => {
+                gl.func = [d.a, d.b, d.c];
+                continue;
+            }
+            Type::GlStencilOp => {
+                gl.op = [d.a, d.b, d.c];
+                continue;
+            }
+            Type::GlStencilMask => {
+                gl.write_mask = d.a as u8;
+                continue;
+            }
+            Type::GlColorMask => {
+                gl.color_mask = [d.a != 0, d.b != 0, d.c != 0, d.x0 != 0.0];
+                continue;
+            }
+            Type::GlAlphaFunc => {
+                gl.alpha_func = (d.a, d.f1);
+                continue;
+            }
+            Type::GlClear => {
+                // GL_STENCIL_BUFFER_BIT: the clear value 0 through the stencil write mask (the colour and depth bits
+                // are not modelled: the frame starts black and the UI has no depth)
+                if d.a & 1024 != 0 {
+                    for s in &mut stencil {
+                        *s &= !gl.write_mask;
+                    }
+                }
                 continue;
             }
             Type::GlDraw => {}
-            _ => continue,
         }
         // the colour factor of a GL constant for this pixel's source alpha (PLACEHOLDER: other factors as SRC_ALPHA /
         // ONE_MINUS_SRC_ALPHA)
@@ -220,7 +427,7 @@ fn draw(
             _ => 1.0 - sa,
         };
         let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
-        if qw <= 0.0 || qh <= 0.0 {
+        if qw <= 0.0 || qh <= 0.0 || op.skip {
             continue;
         }
         let col = d.col0 as u32;
@@ -230,15 +437,11 @@ fn draw(
             (col >> 16 & 0xff) as f32 / 255.0,
             (col >> 24 & 0xff) as f32 / 255.0,
         ];
-        let path = d.tex.as_ref().map(|t| t.borrow().data_path.clone());
-        let img = path.as_deref().and_then(|p| cache.get(p));
-        if path.is_some() && img.is_none() {
-            continue;
-        }
+        let img = op.img;
         let px0 = d.x0.max(0.0) as usize;
-        let px1 = d.x1.min(width as f32).max(0.0) as usize;
-        let py0 = d.y0.max(0.0) as usize;
-        let py1 = d.y2.min(height as f32).max(0.0) as usize;
+        let px1 = (d.x1.min(width as f32).max(0.0) as usize).min(width);
+        let py0 = (d.y0.max(0.0) as usize).max(rows.start);
+        let py1 = (d.y2.max(0.0) as usize).min(rows.end);
         for py in py0..py1 {
             for px in px0..px1 {
                 let mut c = vc;
@@ -250,32 +453,107 @@ fn draw(
                         c[i] *= f32::from(t[i]) / 255.0;
                     }
                 }
-                let k = (py * width + px) * 3;
+                // the per-fragment tests in GL's order: alpha test, then stencil test (with its op)
+                if gl.alpha_test && !compare(gl.alpha_func.0, c[3], gl.alpha_func.1) {
+                    continue;
+                }
+                let si = (py - rows.start) * width + px;
+                if gl.stencil_test && !gl.stencil_pass(&mut stencil[si]) {
+                    continue;
+                }
+                let k = si * 3;
                 let (fs, fd) = if blend {
                     (factor(src, c[3], true), factor(dst, c[3], false))
                 } else {
                     (1.0, 0.0)
                 };
+                let mut wrote = false;
                 for i in 0..3 {
-                    fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
+                    if gl.color_mask[i] {
+                        fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
+                        wrote = true;
+                    }
                 }
-                under[py * width + px] *= fd;
+                if wrote {
+                    under[si] *= fd;
+                }
             }
         }
     }
-    for overlay in overlays
-        .iter()
-        .filter(|o| o.draw_index >= state.num_sprites)
-    {
-        composite_overlay(overlay, width, height, &mut fb, &mut under);
+    for overlay in overlays.iter().filter(|o| o.draw_index >= ops.len()) {
+        composite_overlay(overlay, width, &rows, fb, under);
     }
-    (fb, under)
 }
 
+/// The GL state the stencil entries set (GL 1.x initial values: tests off, glStencilFunc(GL_ALWAYS, 0, ~0),
+/// glStencilOp(GL_KEEP x3), glStencilMask(~0), glColorMask(true x4), glAlphaFunc(GL_ALWAYS, 0)).
+struct StencilState {
+    stencil_test: bool,
+    alpha_test: bool,
+    func: [i32; 3],
+    op: [i32; 3],
+    write_mask: u8,
+    color_mask: [bool; 4],
+    alpha_func: (i32, f32),
+}
+
+impl Default for StencilState {
+    fn default() -> Self {
+        StencilState {
+            stencil_test: false,
+            alpha_test: false,
+            func: [519, 0, 255],
+            op: [7680, 7680, 7680],
+            write_mask: 255,
+            color_mask: [true; 4],
+            alpha_func: (519, 0.0),
+        }
+    }
+}
+
+/// A GL comparison function (GL_NEVER 512 .. GL_ALWAYS 519) of `a` against `b`, as `a func b`.
+fn compare<T: PartialOrd>(func: i32, a: T, b: T) -> bool {
+    match func {
+        512 => false,
+        513 => a < b,
+        514 => a == b,
+        515 => a <= b,
+        516 => a > b,
+        517 => a != b,
+        518 => a >= b,
+        _ => true,
+    }
+}
+
+impl StencilState {
+    /// The stencil test of one fragment over the stored value `s` ((ref & mask) func (s & mask)), applying
+    /// glStencilOp's sfail or zpass operation through the write mask (no depth test: zfail never happens).
+    fn stencil_pass(&self, s: &mut u8) -> bool {
+        let [func, reference, mask] = self.func;
+        let reference = reference.clamp(0, 255) as u8;
+        let mask = mask as u8;
+        let pass = compare(func, reference & mask, *s & mask);
+        let op = if pass { self.op[2] } else { self.op[0] };
+        let new = match op {
+            0 => 0,
+            7681 => reference,
+            7682 => s.saturating_add(1),
+            7683 => s.saturating_sub(1),
+            5386 => !*s,
+            34055 => s.wrapping_add(1),
+            34056 => s.wrapping_sub(1),
+            _ => *s,
+        };
+        *s = (*s & !self.write_mask) | (new & self.write_mask);
+        pass
+    }
+}
+
+/// A preview image over the frame's rows `rows` (`fb`/`under` hold just those rows).
 fn composite_overlay(
     overlay: &UiRasterOverlay<'_>,
     width: usize,
-    height: usize,
+    rows: &std::ops::Range<usize>,
     fb: &mut [f32],
     under: &mut [f32],
 ) {
@@ -287,15 +565,15 @@ fn composite_overlay(
         return;
     }
     let x0 = x.max(0) as usize;
-    let y0 = y.max(0) as usize;
+    let y0 = (y.max(0) as usize).max(rows.start);
     let x1 = (i64::from(x) + i64::from(w)).clamp(0, width as i64) as usize;
-    let y1 = (i64::from(y) + i64::from(h)).clamp(0, height as i64) as usize;
+    let y1 = ((i64::from(y) + i64::from(h)).clamp(0, rows.end as i64) as usize).max(y0);
     for py in y0..y1 {
         for px in x0..x1 {
             let src = (((py as i64 - i64::from(y)) as usize) * w as usize
                 + (px as i64 - i64::from(x)) as usize)
                 * 4;
-            let dst = py * width + px;
+            let dst = (py - rows.start) * width + px;
             let a = f32::from(overlay.rgba[src + 3]) / 255.0;
             for ch in 0..3 {
                 fb[dst * 3 + ch] = (f32::from(overlay.rgba[src + ch]) / 255.0
@@ -332,6 +610,58 @@ mod layer_tests {
             num_sprites: draws.len(),
             sprite: draws,
             ..Default::default()
+        }
+    }
+
+    /// A GL state entry with the given ints (TextureDraw.glEnable / glStencilFunc / glStencilOp / glColorMask...).
+    fn gl(t: Type, a: i32, b: i32, c: i32, x0: f32) -> TextureDraw {
+        TextureDraw {
+            r#type: t,
+            a,
+            b,
+            c,
+            x0,
+            ..Default::default()
+        }
+    }
+
+    /// UIElement.setStencilRect's queue (stencil test on, EQUAL 0, INCR on pass, colour writes off, the red 1,0,0,1
+    /// quad, colour writes on, EQUAL 1), a white quad over the whole image, then clearStencilRect at level 0
+    /// (stencil test off, glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) and a grey quad: GL leaves white
+    /// only inside the stencil rect, no red anywhere, and the grey unclipped.
+    #[test]
+    fn set_stencil_rect_clips_and_its_red_quad_is_not_drawn() {
+        let (w, h) = (8, 4);
+        let mut cache = ImageCache::default();
+        let draws = vec![
+            gl(Type::GlStencilMask, 255, 0, 0, 0.0),
+            gl(Type::GlEnable, 2960, 0, 0, 0.0),
+            gl(Type::GlEnable, 3008, 0, 0, 0.0),
+            gl(Type::GlStencilFunc, 514, 0, 255, 0.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7682, 0.0),
+            gl(Type::GlColorMask, 0, 0, 0, 0.0),
+            quad(2.0, 1.0, 5.0, 3.0, 0xff_00_00_ff),
+            gl(Type::GlColorMask, 1, 1, 1, 1.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7680, 0.0),
+            gl(Type::GlStencilFunc, 514, 1, 255, 0.0),
+            quad(0.0, 0.0, 8.0, 4.0, 0xff_ff_ff_ff),
+            gl(Type::GlDisable, 2960, 0, 0, 0.0),
+            gl(Type::GlClear, 1280, 0, 0, 0.0),
+            quad(0.0, 3.0, 1.0, 4.0, 0xff_80_80_80),
+        ];
+        let rgba = rasterize(&state(draws), w, h, &mut cache);
+        for y in 0..h {
+            for x in 0..w {
+                let p = &rgba[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                let expected: [u8; 3] = if (2..5).contains(&x) && (1..3).contains(&y) {
+                    [255; 3]
+                } else if x == 0 && y == 3 {
+                    [0x80; 3]
+                } else {
+                    [0; 3]
+                };
+                assert_eq!(p, expected, "pixel ({x}, {y})");
+            }
         }
     }
 
@@ -374,5 +704,77 @@ mod layer_tests {
             &layer[(7 * w + 10) * 4..(7 * w + 10) * 4 + 4],
             &[0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn row_bands_give_the_bytes_one_pass_gives() {
+        use std::{cell::RefCell, rc::Rc};
+        use zomboid_engine::zombie::core::textures::texture::Texture;
+        let (w, h) = (97, 61);
+        let mut cache = ImageCache::default();
+        // a 5x3 texture with alpha, sampled bilinear across a quad that is not 1:1
+        let px: Vec<u8> = (0..5 * 3 * 4).map(|i| (i * 37 % 256) as u8).collect();
+        cache.set_rgba("tex", &px, 5, 3);
+        let tex = Rc::new(RefCell::new(Texture {
+            name: "tex".into(),
+            width: 5,
+            height: 3,
+            split_x: -1,
+            split_y: -1,
+            split_w: 0,
+            split_h: 0,
+            offset_x: 0,
+            offset_y: 0,
+            width_orig: 5,
+            height_orig: 3,
+            data_path: "tex".into(),
+            ready: true,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: 5,
+            height_hw: 3,
+        }));
+        let textured = TextureDraw {
+            tex: Some(tex),
+            ..quad(3.5, 2.25, 90.0, 58.5, 0xc0_ff_ff_ff)
+        };
+        let draws = vec![
+            quad(0.0, 0.0, 97.0, 61.0, 0xff_20_40_60),
+            gl(Type::GlStencilMask, 255, 0, 0, 0.0),
+            gl(Type::GlEnable, 2960, 0, 0, 0.0),
+            gl(Type::GlStencilFunc, 514, 0, 255, 0.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7682, 0.0),
+            gl(Type::GlColorMask, 0, 0, 0, 0.0),
+            quad(10.0, 7.0, 80.0, 50.0, 0xff_00_00_ff),
+            gl(Type::GlColorMask, 1, 1, 1, 1.0),
+            gl(Type::GlStencilOp, 7680, 7680, 7680, 0.0),
+            gl(Type::GlStencilFunc, 514, 1, 255, 0.0),
+            gl(Type::GlEnable, 3008, 0, 0, 0.0),
+            gl(Type::GlAlphaFunc, 516, 0, 0, 0.0),
+            textured,
+            gl(Type::GlDisable, 2960, 0, 0, 0.0),
+            gl(Type::GlBlendFuncSeparate, 1, 1, 0, 0.0),
+            quad(30.0, 20.0, 60.0, 40.0, 0x40_10_80_f0),
+            gl(Type::GlClear, 1280, 0, 0, 0.0),
+        ];
+        let st = state(draws);
+        let ov: Vec<u8> = (0..20 * 9 * 4).map(|i| (i * 13 % 200) as u8).collect();
+        let overlays = [UiRasterOverlay {
+            draw_index: 12,
+            rect: [40, 25, 20, 9],
+            rgba: &ov,
+        }];
+        for finish in [opaque as Finish, layer] {
+            let one = draw_in_bands(&st, w, h, &mut cache, &overlays, 1, finish);
+            for bands in [2, 7, 16, 61] {
+                let many = draw_in_bands(&st, w, h, &mut cache, &overlays, bands, finish);
+                assert!(one == many, "{bands} bands");
+            }
+            // the frame is not trivial: many colours (texture, stencil clip, overlay)
+            let colours: std::collections::HashSet<&[u8]> = one.chunks(4).collect();
+            assert!(colours.len() > 50, "{} colours", colours.len());
+        }
     }
 }

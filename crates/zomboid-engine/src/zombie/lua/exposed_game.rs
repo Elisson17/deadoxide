@@ -1544,11 +1544,22 @@ fn performance_method(name: &str) -> Option<Imp> {
             let v = s.state.performance_settings.borrow().puddles_quality;
             ret_int(cf, v)
         },
-        // setWaterQuality / setPuddlesQuality: they also apply the quality to IsoWater / IsoPuddles
-        "setWaterQuality" | "setPuddlesQuality" => |_, _, _, _| {
-            Err(Fail::Lua(Throwable::runtime(
-                "not ported: zombie.core.PerformanceSettings.setWaterQuality/setPuddlesQuality (IsoWater, IsoPuddles)",
-            )))
+        // setWaterQuality: `waterQuality = water`, then IsoWater.applyWaterQuality (its shader choice on the render
+        // thread: NOT PORTED, the menu has no water renderer)
+        "setWaterQuality" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            s.state.performance_settings.borrow_mut().water_quality = v;
+            Ok(0)
+        },
+        // setPuddlesQuality: `puddlesQuality = puddles` (0 outside 0..2), then IsoPuddles.applyPuddlesQuality (its
+        // shader setup: NOT PORTED, the menu has no puddle renderer)
+        "setPuddlesQuality" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            s.state.performance_settings.borrow_mut().puddles_quality =
+                if (0..=2).contains(&v) { v } else { 0 };
+            Ok(0)
         },
         "getNewRoofHiding" => |s, _, cf, n| {
             want_args(n, true, 0)?;

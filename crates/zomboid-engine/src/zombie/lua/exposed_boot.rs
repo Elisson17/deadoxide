@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::exposed_client::static_args;
 use super::exposed_methods::{
-    arg_count_error, core, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float, ret_int,
-    ret_str, singleton, string_arg, this, translator_get_text, type_error, ud, want_args,
-    with_this, ArrayListObject, ScriptManagerObject, CORE_HEIGHT, CORE_WIDTH,
+    arg_count_error, core, core_size, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float,
+    ret_int, ret_str, singleton, string_arg, this, translator_get_text, type_error, ud, want_args,
+    with_this, ArrayListObject, ScriptManagerObject,
 };
 use super::exposed_table::{CLASSES, JAVA_CLASSES};
 use super::exposer::Static;
@@ -613,25 +613,39 @@ pub fn global(name: &str) -> Option<Imp> {
         },
         // LuaManager.GlobalObject.getPlayerScreenLeft/Top/Width/Height: IsoCamera.getScreenLeft... of the player, on
         // Core's screen (numPlayers 1: the whole screen for player 0)
-        "getPlayerScreenLeft" => |_, _, cf, n| {
+        "getPlayerScreenLeft" => |s, _, cf, n| {
             static_args(n, 1)?;
             let p = int_arg(cf, 0)?;
-            ret_int(cf, if p != 1 && p != 3 { 0 } else { CORE_WIDTH / 2 })
+            ret_int(
+                cf,
+                if p != 1 && p != 3 {
+                    0
+                } else {
+                    core_size(s).0 / 2
+                },
+            )
         },
-        "getPlayerScreenTop" => |_, _, cf, n| {
+        "getPlayerScreenTop" => |s, _, cf, n| {
             static_args(n, 1)?;
             let p = int_arg(cf, 0)?;
-            ret_int(cf, if p != 2 && p != 3 { 0 } else { CORE_HEIGHT / 2 })
+            ret_int(
+                cf,
+                if p != 2 && p != 3 {
+                    0
+                } else {
+                    core_size(s).1 / 2
+                },
+            )
         },
-        "getPlayerScreenWidth" => |_, _, cf, n| {
+        "getPlayerScreenWidth" => |s, _, cf, n| {
             static_args(n, 1)?;
             int_arg(cf, 0)?;
-            ret_int(cf, CORE_WIDTH)
+            ret_int(cf, core_size(s).0)
         },
-        "getPlayerScreenHeight" => |_, _, cf, n| {
+        "getPlayerScreenHeight" => |s, _, cf, n| {
             static_args(n, 1)?;
             int_arg(cf, 0)?;
-            ret_int(cf, CORE_HEIGHT)
+            ret_int(cf, core_size(s).1)
         },
         // LuaManager.GlobalObject.getMouseX / getMouseY: Mouse.getXA / getYA (the live desktop UI keeps its own
         // pointer)
@@ -875,6 +889,18 @@ pub(super) fn resource_location_id(cf: &FrameRef, i: i32) -> Result<String, Fail
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // IsoPlayer.getPlayers: `new ArrayList<>(Arrays.asList(players))`, the four slots (null where no player)
+        ("zombie.characters.IsoPlayer", "getPlayers") => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            let players: Vec<Object> = s
+                .state
+                .iso_players
+                .borrow()
+                .iter()
+                .map(|p| p.clone().unwrap_or(Object::Nil))
+                .collect();
+            ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(players)))))
+        },
         ("zombie.scripting.objects.ResourceLocation", "of") => |_, _, cf, n| {
             want_args(n, false, 1)?;
             let id = string_arg(cf, 0)?.ok_or_else(npe)?;
@@ -1933,9 +1959,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })
         },
         // Core.getScreenModes: the lines of <Lua cache dir>/screenresolution.ini at 1..n. A missing file is created
-        // and filled from `Display.getAvailableDisplayModes()`; with no display (this headless state) there are no
-        // modes (UNKNOWN whether that call throws: either way the table stays empty, the exception is logged and the
-        // file stays empty).
+        // and filled from `Display.getAvailableDisplayModes()` (each new "W x H" once, `"W x H \r\n"`; the window
+        // client's monitor modes, `DisplayHost.modes`); with no display (the headless oracles) there are no modes
+        // (UNKNOWN whether that call throws: either way the table stays empty and the file stays empty).
         ("zombie.core.Core", "getScreenModes") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let t = s.platform.new_table();
@@ -1947,7 +1973,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let file = dir.join("screenresolution.ini");
             if !file.exists() {
                 // createNewFile; a failure (no Lua folder) is logged and leaves the table empty
-                let _ = std::fs::File::create(&file);
+                if std::fs::File::create(&file).is_ok() {
+                    let mut seen: Vec<String> = Vec::new();
+                    let mut text = String::new();
+                    for m in core(s).display.modes.borrow().iter() {
+                        let resolution = format!("{} x {}", m.width, m.height);
+                        if !seen.contains(&resolution) {
+                            KahluaTableImpl::rawset(
+                                &t,
+                                Object::Number(seen.len() as f64 + 1.0),
+                                Object::str(&resolution),
+                            );
+                            text.push_str(&resolution);
+                            text.push_str(" \r\n");
+                            seen.push(resolution);
+                        }
+                    }
+                    let _ = std::fs::write(&file, text);
+                }
             } else if let Ok(bytes) = std::fs::read(&file) {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 let mut c = 1.0;
@@ -2016,7 +2059,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     .ui_runtime
                     .borrow()
                     .viewport
-                    .map_or(CORE_WIDTH, |v| v[0] as i32),
+                    .map_or(core_size(s).0, |v| v[0] as i32),
             )
         },
         ("zombie.core.Core", "getScreenHeight") => |s, _, cf, n| {
@@ -2028,7 +2071,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     .ui_runtime
                     .borrow()
                     .viewport
-                    .map_or(CORE_HEIGHT, |v| v[1] as i32),
+                    .map_or(core_size(s).1, |v| v[1] as i32),
             )
         },
         ("zombie.gameStates.TermsOfServiceState", "fromLua0") => |_, _, cf, n| {
