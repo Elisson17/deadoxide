@@ -1,11 +1,12 @@
-//! pz-dump dictionaryscripts: register the original game's loaded vanilla item scripts.
+//! pz-dump dictionaryscripts: register the original game's loaded vanilla item scripts, then the whole init.
 
+use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::zombie::scripting::script_manager::ScriptManager;
 use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
 use zomboid_engine::zombie::world::world_dictionary::{
-    collect_erosion_object_names, init_new_game_scripts,
+    collect_erosion_object_names, init_new_game, init_new_game_scripts,
 };
 
 fn dictionaryscripts(root: &Path, scratch: &Path) -> Result<String, String> {
@@ -61,6 +62,24 @@ fn dictionaryscripts(root: &Path, scratch: &Path) -> Result<String, String> {
         let _ = write!(out, "{byte:02x}");
     }
     out.push('\n');
+    // The whole init: registers, readable text and log. The log's wall-clock times are "T" (the probe normalizes the
+    // original's the same way before hashing).
+    let full_dir = scratch.join("rust-dictionary-full");
+    let _ = init_new_game(&full_dir, &scripts, "dictionary-scripts", "T")?;
+    let bytes = std::fs::read(full_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?;
+    let _ = write!(out, "dictionary full {} ", bytes.len());
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('\n');
+    for name in ["WorldDictionaryReadable.lua", "WorldDictionaryLog.lua"] {
+        let text = std::fs::read(full_dir.join(name)).map_err(|e| e.to_string())?;
+        let _ = write!(out, "{name} {} ", text.len());
+        for byte in Sha256::digest(&text) {
+            let _ = write!(out, "{byte:02x}");
+        }
+        out.push('\n');
+    }
     Ok(out)
 }
 

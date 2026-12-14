@@ -20,6 +20,7 @@ use super::objects::xui_layout_script::XuiLayoutScript;
 use super::objects::xui_skin_script::XuiSkinScript;
 use super::script_parser::{self, Block};
 use super::sprite_config::SpriteConfigScript;
+use super::sprite_overlay_config::SpriteOverlayConfigScript;
 use super::ui::xui_manager::{XuiManager, XuiScripts};
 use super::ui::xui_script_type::XuiScriptType;
 use crate::java;
@@ -34,9 +35,12 @@ use crate::zombie::vehicles::vehicle_engine_rpm::VehicleEngineRPM;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct GameEntityScript {
     pub name: String,
+    /// BaseScriptObject.getModule().getName(): the module whose script file defined the entity.
+    pub module: String,
     pub enabled: bool,
     pub debug_only: bool,
     pub sprite_config: Option<SpriteConfigScript>,
+    pub sprite_overlay_config: Option<SpriteOverlayConfigScript>,
 }
 
 /// zombie.scripting.objects.ScriptModule with its ScriptBucket load data: script bodies by (tag, name), in file order.
@@ -392,9 +396,11 @@ impl ScriptManager {
                 let name = &names[k];
                 let mut script = GameEntityScript {
                     name: name.clone(),
+                    module: module.name.clone(),
                     enabled: true,
                     debug_only: false,
                     sprite_config: None,
+                    sprite_overlay_config: None,
                 };
                 let mut ok = true;
                 // ScriptType.Flags.ResetExisting calls reset() before every later body, but GameEntityScript keeps
@@ -1055,14 +1061,21 @@ impl GameEntityScript {
         true
     }
 
-    /// zombie.scripting.entity.GameEntityScript.LoadComponentBlock, for the one component type ported so far.
+    /// zombie.scripting.entity.GameEntityScript.LoadComponentBlock, for the component types ported so far
+    /// (SpriteConfig and SpriteOverlayConfig).
     fn load_component_block(&mut self, block: &Block) {
-        if java::equals_ignore_case(&block.r#type, "component")
-            && block.id.as_deref() == Some("SpriteConfig")
-        {
-            self.sprite_config
-                .get_or_insert_with(SpriteConfigScript::default)
-                .load(block);
+        if java::equals_ignore_case(&block.r#type, "component") {
+            match block.id.as_deref() {
+                Some("SpriteConfig") => self
+                    .sprite_config
+                    .get_or_insert_with(SpriteConfigScript::default)
+                    .load(block),
+                Some("SpriteOverlayConfig") => self
+                    .sprite_overlay_config
+                    .get_or_insert_with(SpriteOverlayConfigScript::default)
+                    .load(block),
+                _ => {}
+            }
         }
     }
 }
