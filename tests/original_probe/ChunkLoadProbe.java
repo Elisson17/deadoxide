@@ -100,7 +100,7 @@ public class ChunkLoadProbe {
                 dst.getParentFile().mkdirs();
                 Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            Core.gameSaveWorld = "chunkload";
+            Core.gameSaveWorld("chunkload");
             ChunkMapFilenames.instance = new ChunkMapFilenames();
             Field rf = zombie.core.random.RandAbstract.class.getDeclaredField("rand");
             rf.setAccessible(true);

@@ -10,7 +10,7 @@ use zomboid_scene::scene::{iso, load_region, Mover, Scene};
 /// Root under which the page mounts files (`game/media/...`).
 const ROOT: &str = "game";
 
-/// Mount one file of the player's install, `path` relative to the game root (e.g. `media/newtiledefinitions.tiles`).
+/// Mount one file of the player's install, `path` relative to the game root (e.g. `media/tile_definitions/newtiledefinitions.tiles`).
 #[wasm_bindgen]
 pub fn mount(path: &str, data: Vec<u8>) {
     vfs::mount(&format!("{ROOT}/{path}"), data);

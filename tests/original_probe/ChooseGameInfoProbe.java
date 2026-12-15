@@ -242,7 +242,7 @@ public class ChooseGameInfoProbe {
         ZomboidFileSystem.instance.setCacheDir(a[0] + "/java");
         ZomboidFileSystem.instance.init();
         Languages.instance.init();
-        zombie.core.random.RandStandard.INSTANCE.init();
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         cache = ZomboidFileSystem.instance.getCacheDir();
         base = ZomboidFileSystem.instance.base.canonicalFile.getPath();
         Field u = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");

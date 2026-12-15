@@ -166,7 +166,7 @@ public class LoadingQueueProbe {
         Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         uf.setAccessible(true);
         unsafe = (sun.misc.Unsafe) uf.get(null);
-        zombie.core.random.RandStandard.INSTANCE.init(); // GameClient's ServerOptions draw
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         cls = load();
         UdpConnection connection = (UdpConnection) unsafe.allocateInstance(UdpConnection.class);
         GameWindow.activatedJoyPad = (JoypadManager.Joypad) unsafe.allocateInstance(JoypadManager.Joypad.class);

@@ -60,8 +60,6 @@ public class LuaGameProbe {
     static void init(String[] a) throws Exception {
         // MainScreenState.main
         ZomboidFileSystem.instance.setCacheDir(a[0]);
-        step("RandStandard.init", () -> zombie.core.random.RandStandard.INSTANCE.init());
-        step("RandLua.init", () -> zombie.core.random.RandLua.INSTANCE.init());
         step("Bullet.init", () -> zombie.core.physics.Bullet.init());
         Core.soundDisabled = true;
         // InitDisplay with no options.ini (a fresh cache): loadOptions' initOptionsINI asks GLFW for the display modes
@@ -126,8 +124,6 @@ public class LuaGameProbe {
         step("HairStyles.init", () -> zombie.core.skinnedmodel.population.HairStyles.init());
         step("OutfitManager.init", () -> zombie.core.skinnedmodel.population.OutfitManager.init());
         step("VoiceStyles.init", () -> zombie.core.skinnedmodel.population.VoiceStyles.init());
-        step("RandStandard.init", () -> zombie.core.random.RandStandard.INSTANCE.init());
-        step("RandLua.init", () -> zombie.core.random.RandLua.INSTANCE.init());
         seed();
         zombie.core.textures.TexturePackPage.ignoreWorldItemTextures = false;
         step("Mouse.initCustomCursor", () -> zombie.input.Mouse.initCustomCursor());
@@ -159,7 +155,7 @@ public class LuaGameProbe {
      * ModelManager.create and TileDepthTextureManager.init abort the JVM without OpenGL (exit 134), and
      * TileDepthMapManager.init needs the latter's textures: left out. */
     static void enter() throws Exception {
-        Core.tileScale = Core.getInstance().getOptionTexture2x() ? 2 : 1;
+        // 42.23: Core.tileScale is a constant 2 (the Texture2x option is gone)
         step("IsoCamera.init", () -> zombie.iso.IsoCamera.init());
         int flags = (zombie.core.textures.TextureID.useCompression ? 4 : 0) | 64;
         for (String p : new String[]{"Tiles2x", "Overlays2x", "JumboTrees2x", "JumboTreesBigs2x"})

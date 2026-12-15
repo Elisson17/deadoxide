@@ -52,8 +52,8 @@ public final class NewGameScriptDictionaryProbe extends SaveProbeBase {
         bytes = java.util.Arrays.copyOf(buffer.array(), buffer.position());
         result.println("dictionary entities " + entities.size() + " " + bytes.length + " "
             + java.util.HexFormat.of().formatHex(bytes));
-        zombie.core.Core.gameMode = "Sandbox";
-        zombie.core.Core.gameSaveWorld = "dictionary-scripts";
+        zombie.core.Core.getInstance().setGameMode("Sandbox");
+        zombie.core.Core.gameSaveWorld("dictionary-scripts");
         new File(ZomboidFileSystem.instance.getCurrentSaveDir()).mkdirs();
         zombie.erosion.ErosionGlobals.Boot(zombie.iso.sprite.IsoSpriteManager.instance);
         Method collect = WorldDictionary.class.getDeclaredMethod("collectObjectNames");

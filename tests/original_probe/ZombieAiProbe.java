@@ -389,7 +389,7 @@ public class ZombieAiProbe {
             z.postupdate();
             int draws = (Integer) ActionContextProbe.g(RandStandard.INSTANCE, "id");
             out.println("T " + n + " draws=" + (draws - prev) + " ctx=" + z.getActionContext().getCurrentStateName()
-                + " child=" + ActionContextProbe.list(z.getActionContext().getChildStates())
+                + " child=" + ActionContextProbe.list(z.getActionContext().getChildStates(s -> s))
                 + " ai=" + (z.getCurrentState() == null ? "null" : z.getCurrentState().getClass().getSimpleName())
                 + " x=" + z.getX() + " y=" + z.getY() + " dir=" + z.getDir()
                 + " fwd=" + z.getForwardDirection().x + "," + z.getForwardDirection().y

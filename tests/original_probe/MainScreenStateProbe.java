@@ -91,7 +91,7 @@ public class MainScreenStateProbe {
         Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         uf.setAccessible(true);
         U = (sun.misc.Unsafe) uf.get(null);
-        zombie.core.random.RandStandard.INSTANCE.init(); // GameClient's ServerOptions draw when GameClient loads
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         zombie.SoundManager.instance = new zombie.DummySoundManager();
         HashMap<String, Texture> shared = (HashMap<String, Texture>) f(Texture.class, "s_sharedTextureTable").get(null);
         com.sun.management.OperatingSystemMXBean os =
@@ -100,13 +100,12 @@ public class MainScreenStateProbe {
         StringBuilder sb = new StringBuilder();
         for (int r = 0; r < RUNS.length; r++) {
             int[] run = RUNS[r];
-            Core.getInstance().setOptionDoVideoEffects(true); // before the size: the first getInstance sets it
+            // 42.23: the doVideoEffects option and MainScreenState's 8 GB check are gone
             size(run[0], run[1]);
             shared.put("media/ui/PZ_Logo.png", tex(run[2], run[3]));
             MainScreenState s = new MainScreenState();
             line(sb, r, -2, null, s);
             s.enter();
-            if (Core.getInstance().getOptionDoVideoEffects() == lowMem) throw new IllegalStateException("memory check");
             line(sb, r, -1, null, s);
             int script = run[5];
             if (script == 1) {

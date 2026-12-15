@@ -298,11 +298,11 @@ public class ModsProbe {
         ZomboidFileSystem.instance.init();
         Languages.instance.init();
         // loadMods(String) reads GameClient.client: GameClient's class init builds ServerOptions, which draws from Rand
-        zombie.core.random.RandStandard.INSTANCE.init();
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         cache = ZomboidFileSystem.instance.getCacheDir();
         cacheCanon = new File(cache).getCanonicalPath();
         base = ZomboidFileSystem.instance.base.canonicalFile.getPath();
-        line("GAME version " + version(Core.getInstance().getGameVersion()) + " min " + version(ChooseGameInfo.getMinRequiredVersion())
+        line("GAME version " + version(Core.getInstance().getGameVersion()) + " min " + version(Core.getInstance().getBreakModGameVersion())
             + " compression " + TextureID.useCompressionOption + " modsEnabled " + Core.optionModsEnabled);
         for (String l : Files.readAllLines(Paths.get(a[1]), StandardCharsets.UTF_8)) {
             if (l.isEmpty() || l.startsWith("#")) continue;

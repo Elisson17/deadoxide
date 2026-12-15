@@ -14,12 +14,13 @@ fn game_root() -> Option<PathBuf> {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
     if std::env::var_os("PZ_ROOT").is_some() {
         assert!(
-            root.join("media/newtiledefinitions.tiles").is_file(),
+            root.join("media/tile_definitions/newtiledefinitions.tiles")
+                .is_file(),
             "invalid PZ_ROOT: {}",
             root.display()
         );
     }
-    root.join("media/newtiledefinitions.tiles")
+    root.join("media/tile_definitions/newtiledefinitions.tiles")
         .exists()
         .then_some(root)
 }
@@ -198,7 +199,8 @@ fn footstep_matches_original() {
 #[test]
 fn newgamedress_matches_original() {
     // the port reads the worn visuals the original probe wrote into its scratch folder
-    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-newgamedress");
+    let scratch =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/oracle/pz-oracle-newgamedress");
     if !scratch.join("worn-1.txt").is_file() {
         eprintln!("SKIPPED newgamedress: run sh tools/oracle.sh newgamedress first (the probe's scratch folder)");
         return;

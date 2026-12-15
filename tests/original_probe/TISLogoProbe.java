@@ -48,7 +48,7 @@ public class TISLogoProbe {
         sun.misc.Unsafe u = (sun.misc.Unsafe) uf.get(null);
         Field kd = zombie.input.GameKeyboard.class.getDeclaredField("down");
         kd.setAccessible(true);
-        zombie.core.random.RandStandard.INSTANCE.init(); // GameTime.getMultiplier loads GameClient, whose ServerOptions draw
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         StringBuilder sb = new StringBuilder();
         for (int r = 0; r < RUNS.length; r++) {
             float[] run = RUNS[r];
