@@ -191,7 +191,18 @@ impl App {
             (inp.cursor_px.1 * f64::from(H) / f64::from(inp.window.1.max(1))) as i32,
         );
         self.session.mouse(cursor.0, cursor.1, inp.buttons, now);
-        let keys: Vec<usize> = inp.keys.iter().copied().collect();
+        let mut keys: Vec<usize> = inp.keys.iter().copied().collect();
+        // diagnostic for shots without a keyboard: ZOMBOID_ESC_AT_MS=<ms since the start> holds ESC for 300 ms
+        if let Some(at) = std::env::var("ZOMBOID_ESC_AT_MS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            if now >= at && now < at + 300 {
+                keys.push(zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(
+                    winit::keyboard::KeyCode::Escape,
+                )) as usize);
+            }
+        }
         self.session.keyboard(&keys);
         // UIManager.init's SpeedControls exist in the game
         self.session.make_speed_controls();

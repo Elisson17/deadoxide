@@ -215,7 +215,10 @@ impl Clock {
             height = f64::from(h);
         }
         let top = dy as i32;
-        if !(f64::from(top) + get_height < 0.0) && top <= 4096 {
+        // the Java `!(top + h < 0.0)` (NaN-safe form kept literally)
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        let on_screen = !(f64::from(top) + get_height < 0.0) && top <= 4096;
+        if on_screen {
             sr.renderi(
                 tex.as_ref(),
                 dx as i32,

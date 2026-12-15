@@ -36,13 +36,11 @@ pub fn read_ui_png(root: &Path, file: &str) -> Option<(u32, u32, Vec<u8>)> {
     let data = &buf[..info.buffer_size()];
     let rgba: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => data.to_vec(),
-        png::ColorType::Rgb => data
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
+        png::ColorType::Rgb => (0..data.len() / 3)
+            .flat_map(|i| [data[3 * i], data[3 * i + 1], data[3 * i + 2], 255])
             .collect(),
-        png::ColorType::GrayscaleAlpha => data
-            .chunks_exact(2)
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+        png::ColorType::GrayscaleAlpha => (0..data.len() / 2)
+            .flat_map(|i| [data[2 * i], data[2 * i], data[2 * i], data[2 * i + 1]])
             .collect(),
         png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None,

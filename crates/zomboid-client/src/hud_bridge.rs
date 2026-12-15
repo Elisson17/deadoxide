@@ -2,7 +2,7 @@
 //! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
 //! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events + 2D `SpatialMix`).
 use crate::desktop_player::DesktopPlayer;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zomboid_audio::{AudioEngine, ResolvedSound};
 use zomboid_engine::zombie::{
     characters::stats::CharacterStat, scripting::objects::moodle_type::ALL_MOODLE_TYPES,
@@ -449,17 +449,14 @@ impl LiveHud {
             let listener = (snap.player.x, snap.player.y, snap.player.z);
             self.dispatch_sound(listener, "UI/Click", listener, 0.8);
         }
-        match action {
-            UiHitAction::CycleSpeed => {
-                self.speed = match self.speed {
-                    0 => 1,
-                    1 => 2,
-                    2 => 3,
-                    _ => 0,
-                };
-                self.paused = self.speed == 0;
-            }
-            _ => {}
+        if action == UiHitAction::CycleSpeed {
+            self.speed = match self.speed {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                _ => 0,
+            };
+            self.paused = self.speed == 0;
         }
         action
     }
