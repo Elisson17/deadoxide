@@ -39,7 +39,6 @@ pub struct LiveHud {
     pub state: UiState,
     pub audio: AudioEngine,
     base_session: GameSession,
-    save_dir: Option<PathBuf>,
     pub enabled: bool,
     pub speed: u8,
     pub paused: bool,
@@ -100,7 +99,6 @@ impl LiveHud {
             state,
             audio,
             base_session,
-            save_dir: save_dir.map(Path::to_path_buf),
             enabled: opts.enabled,
             speed: 1,
             paused: false,
@@ -461,24 +459,6 @@ impl LiveHud {
                 };
                 self.paused = self.speed == 0;
             }
-            UiHitAction::MenuResume => {
-                self.state.show_main_menu = false;
-                self.paused = false;
-            }
-            UiHitAction::MenuSave => {
-                self.base_session.player_x = snap.player.x;
-                self.base_session.player_y = snap.player.y;
-                self.base_session.player_z = snap.player.z;
-                let out = self
-                    .save_dir
-                    .as_deref()
-                    .map(|d| d.join("session_snapshot.json"))
-                    .unwrap_or_else(|| PathBuf::from("session_snapshot.json"));
-                match self.base_session.save_snapshot_json(&out) {
-                    Ok(()) => println!("save: wrote HUD snapshot -> {}", out.display()),
-                    Err(e) => log::error!("save HUD snapshot {}: {e}", out.display()),
-                }
-            }
             _ => {}
         }
         action
@@ -539,6 +519,8 @@ pub fn draw_hud_overlay(
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
+    // zombie.ui.Clock (the original's, not an imitation) over the scene, only with a worn watch
+    crate::clock_overlay::draw(device, queue, view, size, root, &ingame_status(real_player, clock, climate));
     if opts.show_minimap || opts.show_worldmap {
         hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
     }
@@ -637,7 +619,7 @@ pub fn ingame_status(
     }
     IngameStatus {
         valid: true,
-        ui_visible: true,
+        ui_visible: !crate::session_ui::input().menu_open,
         time_of_day: c.time,
         day: i32::from(c.day),
         month: i32::from(c.month),

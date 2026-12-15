@@ -812,6 +812,15 @@ impl MenuSession {
             self.start_loading();
         }
         self.with_states(|m, s| m.update(s))?;
+        // SpeedControls.SetCurrentGameSpeed's SoundManager.setMusicState
+        let music = super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .pending_music_state
+            .take();
+        if let Some(state) = music {
+            self.loading.sound.set_music_state(state);
+        }
         self.lm
             .statics
             .state
@@ -820,6 +829,20 @@ impl MenuSession {
             .pre_populating();
         self.with_states(|m, s| m.render(s))?;
         Ok(self.sprites())
+    }
+
+    /// UIManager.init makes the SpeedControls with the in-game UI: from here setGameSpeed and isGamePaused work.
+    pub fn make_speed_controls(&self) {
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .exists = true;
+    }
+
+    /// `UIManager.visibleAllUi` and GameTime.isGamePaused (what the game's Lua left, for the world scene).
+    pub fn ui_flags(&self) -> (bool, bool) {
+        let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+        (ui.visible_all_ui, ui.speed.is_game_paused())
     }
 
     /// The sprites the last frame queued (the main list).

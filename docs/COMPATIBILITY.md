@@ -3042,3 +3042,39 @@ disjoint, else `Err`; the worn slots of the live equipment together with outfit 
 so the file holds the starting items from the start. `zomboid-client .. --new-game-trace`: `NEW GAME ... clothing=5`, then after Continue
 `CONTINUE ... clothing=5 worn=5` (before this change `clothing=0 worn=0`). Not done: the rest of `WorldDictionary.init` (sprite and context-menu script registers, readable and log
 files; 115,385 of the original's 121,521 bytes) remains UNKNOWN/NOT PORTED.
+
+## In-game UI pieces (branch feat/ingame-ui, 2026-12-14)
+
+The imitations of the original's in-game UI are being replaced by the original's own code. State:
+
+- **Mouse cursor**: `zombie.input.Mouse.initCustomCursor` / `renderCursorTexture` ported in `crates/zomboid-client/src/cursor.rs`.
+  `media/ui/cursor_white.png` is the window's cursor (winit `CustomCursor`, hotspot 1,1, as `Cursor`'s `flipImages`
+  hotspot), so the OS arrow is gone; `lockCursorToWindow` hides the OS cursor, confines it (`Display.updateMouseCursor`
+  GLFW modes) and draws the same image in software. UNKNOWN / not proven: the image's orientation and colours against the
+  original (a native cursor has no oracle); `blankCursor` is loaded by the original and never used.
+- **Clock**: `zombie.ui.Clock` ported literally (`zombie/ui/clock.rs`: render, renderDisplay, digits, date, temperature).
+  `sh tools/oracle.sh clock` (probe `ClockDrawProbe`): `OK clock: 283 lines identical`, run 2026-12-14 00:06-00:10, before
+  the game updated to 42.23 (golden `tests/golden/engine/clock.windows.sha256` is that 42.21 hash). It covers nine clock
+  states: sizes 1/2, 12/24 h, digital and analogue, alarm set/ringing, with and without `clockPlayer` temperature.
+  Not covered: `Clock.resize`'s search for the worn watch (the host does it: `hud_bridge::ingame_status`, worn
+  AlarmClock/AlarmClockClothing in the player's equipment), `onMouseDown`, `ClimateManager` (PLACEHOLDER: the outdoor
+  `getTemperature()`, not `getAirTemperatureForCharacter`'s room and vehicle branches). The clock appears only with a
+  worn watch (the old always-on widget was wrong). Drawn on the GPU UI path (`ui_gpu.rs`, transparent layer) on the
+  `--menu` path, and by `clock_overlay.rs` on the direct `--save` path (default clock options there: PLACEHOLDER).
+- **Pause menu**: the imitation (`draw_pause_menu`, `pause_menu_layout`, its hit-testing, and the invented SAVE button) is
+  deleted. ESC and the mouse now reach the original `MainScreen.lua` (`ToggleEscapeMenu`, `ISUIHandler.setVisibleAllUI`)
+  through the menu session in the world phase (`session_ui::SessionInput`). Ported for it from 42.21:
+  `UIManager.setVisibleAllUI`, `LuaManager.setGameSpeed`, `GameTime.isGamePaused` and the state of
+  `SpeedControls.SetCurrentGameSpeed` (speed, speed before pause, music state PauseMenu/InGame; the buttons are not
+  ported: the HUD's speed strip stays PLACEHOLDER). Only on the `--menu`/Continue path: the direct `--save` path has no
+  menu session, so ESC does nothing there. Not run against the original yet (no oracle for this flow).
+- **Left rail** (`ISEquippedItem.lua`): NOT done. `draw_left_rail` and its hit-testing in `zomboid-ui` are still the
+  imitation. Needs the Lua UI runtime of the inventory (`getPlayerInventory`, `getPlayerLoot`, `getPlayerInfoPanel`) plus
+  `IsoGameCharacter.getSafety`, `getMoveableMode`, `getOptionSidebarSize` and others ported.
+- Tests changed because they encoded the imitation: `zomboid-ui` `lib.rs` `hud_renders_watch_moodles_hotbar_and_left_rail`
+  (no longer expects the clock text "09:30"/"09/07"/"22.4°C"), the pause-menu block of the HUD click test (RESUME/OPTIONS/
+  SAVE/QUIT TO DESKTOP, the hidden "QUIT" marker, `pause_menu_layout` hit-tests) is removed, and the options test opens the
+  options screen directly instead of through the pause menu.
+- 42.21 vs 42.23 (diff of the decompiled Java): `Clock`, `Mouse`, `SpeedControls` (except a Tutorial check) identical;
+  `UIElement`, `UIManager` differ only in code the port does not use (`LastStand` checks, `addFirst`); `GameTime`,
+  `Core` changed elsewhere (not in the methods used).

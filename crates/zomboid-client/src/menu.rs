@@ -184,9 +184,17 @@ impl App {
         if do_tick {
             self.last_tick_ms = now;
         }
-        self.session
-            .mouse(self.cursor.0, self.cursor.1, [false; 8], now);
-        self.session.keyboard(&[]);
+        // the world window's devices (session_ui::SessionInput), as Mouse.update / GameKeyboard.update read them
+        let inp = crate::session_ui::input();
+        let cursor = (
+            (inp.cursor_px.0 * f64::from(W) / f64::from(inp.window.0.max(1))) as i32,
+            (inp.cursor_px.1 * f64::from(H) / f64::from(inp.window.1.max(1))) as i32,
+        );
+        self.session.mouse(cursor.0, cursor.1, inp.buttons, now);
+        let keys: Vec<usize> = inp.keys.iter().copied().collect();
+        self.session.keyboard(&keys);
+        // UIManager.init's SpeedControls exist in the game
+        self.session.make_speed_controls();
         drop(
             self.session
                 .frame(do_tick)
@@ -202,6 +210,12 @@ impl App {
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
+        // what MainScreen's ToggleEscapeMenu left: UIManager.visibleAllUi and the game speed
+        let (visible_all_ui, paused) = self.session.ui_flags();
+        crate::session_ui::with_input(|i| {
+            i.menu_open = !visible_all_ui;
+            i.paused = paused;
+        });
         self.render_ingame_clock();
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
@@ -1221,7 +1235,7 @@ pub fn run(
 
 /// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:
 /// GLFW_KEY_UNKNOWN). The game then maps it with org.lwjglx.input.KeyCodes.toLwjglKey.
-fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
+pub(crate) fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
     use winit::keyboard::KeyCode as K;
     let letters = [
         K::KeyA,

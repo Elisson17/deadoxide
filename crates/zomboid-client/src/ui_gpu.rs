@@ -125,6 +125,8 @@ pub struct UiGpu {
     /// The target is cleared to transparent black, not opaque: the frame is a layer over the world (the UI FBO of
     /// UIManager.useUiFbo, drawn over the scene), whose alpha the sprite stream's separate blend factors accumulate
     pub transparent: bool,
+    /// Draw over what the target already holds (a layer on the scene's frame) instead of clearing it
+    pub load_existing: bool,
     stencil: Option<((u32, u32), wgpu::TextureView)>,
 }
 
@@ -265,6 +267,7 @@ impl UiGpu {
             too_big: Default::default(),
             white,
             transparent: false,
+            load_existing: false,
             stencil: None,
         }
     }
@@ -691,11 +694,15 @@ impl UiGpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if self.transparent {
+                        load: if self.load_existing {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(if self.transparent {
                             wgpu::Color::TRANSPARENT
                         } else {
                             wgpu::Color::BLACK
-                        }),
+                        })
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],

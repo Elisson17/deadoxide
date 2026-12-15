@@ -278,3 +278,31 @@ pub fn set_status(s: IngameStatus) {
 pub fn status() -> IngameStatus {
     STATUS.lock().map(|g| *g).unwrap_or_default()
 }
+
+/// What the world window's input gives the menu session (Mouse.update and GameKeyboard.update read the window's own
+/// devices in the original; the world `App` owns the window here), and what the session's Lua left for the world.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionInput {
+    /// The cursor in window pixels, and the window's size
+    pub cursor_px: (f64, f64),
+    pub window: (u32, u32),
+    pub buttons: [bool; 8],
+    /// LWJGL key codes down
+    pub keys: std::collections::BTreeSet<usize>,
+    /// `UIManager.visibleAllUi` is false: the in-game menu (MainScreen) has the input
+    pub menu_open: bool,
+    /// GameTime.isGamePaused (SpeedControls' current speed is 0)
+    pub paused: bool,
+}
+
+static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
+
+/// Edits the shared input state.
+pub fn with_input<R>(f: impl FnOnce(&mut SessionInput) -> R) -> Option<R> {
+    let mut g = INPUT.lock().ok()?;
+    Some(f(g.get_or_insert_with(Default::default)))
+}
+
+pub fn input() -> SessionInput {
+    with_input(|i| i.clone()).unwrap_or_default()
+}
