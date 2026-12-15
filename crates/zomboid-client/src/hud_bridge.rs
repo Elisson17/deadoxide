@@ -607,3 +607,41 @@ pub fn draw_hud_overlay(
     hud.draw(device, queue, view, size, &snap);
     Ok(())
 }
+
+/// What zombie.ui.Clock reads each frame, from the world scene: `GameTime` (time of day, 0-based day and month),
+/// `ClimateManager` (PLACEHOLDER: the outdoor temperature `getTemperature()`, not `getAirTemperatureForCharacter`'s
+/// room and vehicle branches) and `Clock.resize`'s search of the player's worn items for an AlarmClock /
+/// AlarmClockClothing (the worn entries of the player's equipment; `Clock.resize`'s second loop over the inventory's
+/// `isWorn() || isEquipped()` items finds the same ones).
+pub fn ingame_status(
+    real_player: Option<&DesktopPlayer>,
+    clock: Option<&GameClock>,
+    climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+) -> crate::session_ui::IngameStatus {
+    use crate::session_ui::{IngameStatus, WornClock};
+    let (Some(p), Some(c)) = (real_player, clock) else {
+        return IngameStatus::default();
+    };
+    let inv = &p.controller.player.inventory;
+    let mut worn_clock = None;
+    for w in inv.equipment().worn() {
+        if let Some(a) = inv.items().get(w.item).and_then(|it| it.alarm_data()) {
+            let prev: Option<WornClock> = worn_clock;
+            worn_clock = Some(WornClock {
+                // `this.digital | item.hasTag(ItemTag.DIGITAL)` over every worn clock
+                digital: prev.is_some_and(|w| w.digital) || a.is_digital,
+                alarm_set: prev.is_some_and(|w| w.alarm_set) || a.alarm_set,
+                ringing: prev.is_some_and(|w| w.ringing) || a.is_ringing(),
+            });
+        }
+    }
+    IngameStatus {
+        valid: true,
+        ui_visible: true,
+        time_of_day: c.time,
+        day: i32::from(c.day),
+        month: i32::from(c.month),
+        air_temperature: climate.map_or(0.0, |cl| cl.manager.get_temperature()),
+        worn_clock,
+    }
+}

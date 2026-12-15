@@ -122,6 +122,9 @@ pub struct UiGpu {
     /// Textures larger than the GPU allows, already logged
     too_big: std::collections::HashSet<String>,
     white: GpuTex,
+    /// The target is cleared to transparent black, not opaque: the frame is a layer over the world (the UI FBO of
+    /// UIManager.useUiFbo, drawn over the scene), whose alpha the sprite stream's separate blend factors accumulate
+    pub transparent: bool,
     stencil: Option<((u32, u32), wgpu::TextureView)>,
 }
 
@@ -261,6 +264,7 @@ impl UiGpu {
             textures: HashMap::new(),
             too_big: Default::default(),
             white,
+            transparent: false,
             stencil: None,
         }
     }
@@ -687,7 +691,11 @@ impl UiGpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(if self.transparent {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color::BLACK
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

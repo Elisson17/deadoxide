@@ -508,6 +508,39 @@ impl MenuSession {
         }
     }
 
+    /// A boolean Core option (`Core.getInstance().getOptionLockCursorToWindow()` and its kind) as it stands now.
+    pub fn core_option_bool(&self, field: &str) -> bool {
+        self.core_options(|o| matches!(o.get(field), Opt::Bool(x) if x.value))
+            .unwrap_or(false)
+    }
+
+    /// An integer Core option (`getOptionClockSize`, `getOptionClockFormat`) as it stands now.
+    pub fn core_option_int(&self, field: &str) -> i32 {
+        self.core_options(|o| match o.get(field) {
+            Opt::Int(x) => x.value,
+            _ => 0,
+        })
+        .unwrap_or(0)
+    }
+
+    /// zombie.ui.Clock.render into the frame's sprite list (UIManager.render draws the Clock after the UI elements):
+    /// the client's textures and file system are the ones the Lua UI uses.
+    pub fn render_clock(
+        &mut self,
+        clock: &mut crate::zombie::ui::clock::Clock,
+        env: &crate::zombie::ui::clock::ClockEnv,
+    ) {
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let mut textures = client.textures.borrow_mut();
+        let mut tx = crate::zombie::ui::clock::ClockTextures {
+            textures: &mut textures,
+            fs: &client.fs,
+        };
+        clock.render(env, &mut tx, &mut self.lm.statics.state.sprite_renderer.borrow_mut());
+    }
+
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
     /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
     /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).

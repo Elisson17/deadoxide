@@ -25,6 +25,7 @@ mod player_melee_trace;
 mod player_scene;
 mod player_shove_trace;
 mod saved_player_keys;
+mod cursor;
 mod session_ui;
 mod ui_gpu;
 mod zombie_outfit_visual;
@@ -2086,6 +2087,8 @@ struct Live {
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
     /// The menu session's UI over the scene (`--menu`)
     session_ui_layer: Option<session_ui::SessionUiLayer>,
+    /// Mouse.renderCursorTexture (with the option lockCursorToWindow)
+    soft_cursor: Option<cursor::SoftCursor>,
     live_hud: Option<hud_bridge::LiveHud>,
     live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
     /// `IsoWorld.isHydroPowerOn()` of the loaded world
@@ -2875,7 +2878,12 @@ impl ApplicationHandler for App {
                 w.set_title("zomboid-rs");
                 w
             }
-            None => Arc::new(el.create_window(attrs).unwrap()),
+            None => {
+                let w = Arc::new(el.create_window(attrs).unwrap());
+                // GameWindow.init: Mouse.initCustomCursor
+                cursor::init_custom_cursor(el, &w, &self.root);
+                w
+            }
         };
         start_phase("App::resumed: entry");
         while self.pending_player.is_some() {
@@ -3064,6 +3072,7 @@ impl ApplicationHandler for App {
             .session_ui
             .as_ref()
             .map(|_| session_ui::SessionUiLayer::new(&gfx.device, format));
+        let soft_cursor = cursor::SoftCursor::new(&gfx.device, &gfx.queue, format, &self.root);
         self.live = Some(Live {
             window,
             surface,
@@ -3075,6 +3084,7 @@ impl ApplicationHandler for App {
             lua_inventory,
             lua_ui_renderer,
             session_ui_layer,
+            soft_cursor,
             live_hud,
             live_climate,
             power_grid,
@@ -4736,14 +4746,35 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
-                        if let Some(ui) = &l.lua_inventory {
-                            l.window.set_cursor_visible(ui.display_cursor());
-                        }
+                        // Display.updateMouseCursor: Mouse.isCursorVisible (Core.displayCursor, GameWindow.logic)
+                        let cursor_visible = l
+                            .lua_inventory
+                            .as_ref()
+                            .is_none_or(|ui| ui.display_cursor());
+                        let soft_cursor_on = cursor::update_mouse_cursor(&l.window, cursor_visible);
+                        // UIManager.render's Clock reads the game time, the climate and the worn watch
+                        session_ui::set_status(hud_bridge::ingame_status(
+                            self.real_player.as_ref(),
+                            self.world.clock.as_ref(),
+                            l.live_climate.as_ref(),
+                        ));
                         // IngameState.render: UIManager.render after IsoWorld.render
                         if let (Some(layer), Some(slot)) =
                             (&mut l.session_ui_layer, &self.session_ui)
                         {
                             layer.draw(&l.gfx.device, &l.gfx.queue, &view, slot);
+                        }
+                        // Core.EndFrameUI: Mouse.renderCursorTexture
+                        if soft_cursor_on {
+                            if let Some(c) = &l.soft_cursor {
+                                c.draw(
+                                    &l.gfx.device,
+                                    &l.gfx.queue,
+                                    &view,
+                                    size,
+                                    (l.cursor[0] as i32, l.cursor[1] as i32),
+                                );
+                            }
                         }
                         profile.ui = frame_profile::ms(ui_start);
                         if let Some((dir, first, count)) = &self.capture {

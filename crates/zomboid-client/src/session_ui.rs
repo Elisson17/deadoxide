@@ -233,3 +233,48 @@ impl SessionUiLayer {
         }
     }
 }
+
+/// What the world scene tells the session's UI each frame: the inputs of zombie.ui.Clock (GameTime, ClimateManager,
+/// `UIManager.visibleAllUi` and the player's worn AlarmClock / AlarmClockClothing, what `Clock.resize` looks for).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IngameStatus {
+    /// The world scene has a player and sets this
+    pub valid: bool,
+    pub ui_visible: bool,
+    /// GameTime.getTimeOfDay / getDay / getMonth (0-based day and month)
+    pub time_of_day: f32,
+    pub day: i32,
+    pub month: i32,
+    /// ClimateManager.getAirTemperatureForCharacter(player, false)
+    pub air_temperature: f32,
+    pub worn_clock: Option<WornClock>,
+}
+
+/// A worn AlarmClock / AlarmClockClothing
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WornClock {
+    /// `item.hasTag(ItemTag.DIGITAL)`
+    pub digital: bool,
+    pub alarm_set: bool,
+    pub ringing: bool,
+}
+
+static STATUS: Mutex<IngameStatus> = Mutex::new(IngameStatus {
+    valid: false,
+    ui_visible: true,
+    time_of_day: 0.0,
+    day: 0,
+    month: 0,
+    air_temperature: 0.0,
+    worn_clock: None,
+});
+
+pub fn set_status(s: IngameStatus) {
+    if let Ok(mut g) = STATUS.lock() {
+        *g = s;
+    }
+}
+
+pub fn status() -> IngameStatus {
+    STATUS.lock().map(|g| *g).unwrap_or_default()
+}
