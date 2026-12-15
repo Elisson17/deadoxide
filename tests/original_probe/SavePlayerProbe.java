@@ -114,8 +114,8 @@ public final class SavePlayerProbe extends SaveProbeBase {
             files.updateAsyncTransactions();
             Thread.sleep(2);
         }
-        Core.gameMode = "Sandbox";
-        Core.gameSaveWorld = "saved-player";
+        Core.getInstance().setGameMode("Sandbox");
+        Core.gameSaveWorld("saved-player");
         Path dest = Path.of(ZomboidFileSystem.instance.getCurrentSaveDir());
         Files.createDirectories(dest);
         Path backup = Path.of(args[1]);

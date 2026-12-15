@@ -85,7 +85,7 @@ public class SaveInfoProbe {
         new File(a[0] + "/java").mkdirs();
         ZomboidFileSystem.instance.setCacheDir(a[0] + "/java");
         ZomboidFileSystem.instance.init();
-        zombie.core.random.RandStandard.INSTANCE.init();
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         String cache = ZomboidFileSystem.instance.getCacheDir();
         for (String l : Files.readAllLines(Paths.get(a[1]), StandardCharsets.UTF_8)) {
             if (l.isEmpty() || l.startsWith("#")) continue;
@@ -106,8 +106,8 @@ public class SaveInfoProbe {
                 case "mtime" -> new File(cache, f[1]).setLastModified(Long.parseLong(f[2]));
                 case "info" -> info(f[1]);
                 case "alive" -> {
-                    Core.gameMode = f[1];
-                    Core.gameSaveWorld = f[2];
+                    Core.getInstance().setGameMode(f[1]);
+                    Core.gameSaveWorld(f[2]);
                     sb.append("alive ").append(LuaManager.GlobalObject.checkSavePlayerExists()).append('\n');
                 }
                 default -> throw new IllegalArgumentException(l);

@@ -51,7 +51,7 @@ public class SearchModeProbe {
 
     public static void main(String[] args) throws Exception {
         // GameTime.getMultiplier reads GameClient, whose static init draws from Rand
-        zombie.core.random.RandStandard.INSTANCE.init();
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         SearchMode sm = SearchMode.getInstance();
         dump("new");
         sm.setEnabled(0, true);

@@ -105,7 +105,7 @@ public class MsStartupProbe {
     }
 
     static void run(String scratch, String wmicDir) throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init(); // the log formatter loads GameClient, whose ServerOptions draw
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         zombie.debug.DebugType.General.setLogSeverity(zombie.debug.LogSeverity.General);
         // LWJGL takes its platform from os.name once: load it before the icon cases change that property
         org.lwjgl.system.Library.initialize();

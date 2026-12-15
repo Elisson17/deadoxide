@@ -63,7 +63,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
 
     static void dictionaryItems(java.io.PrintStream out) throws Exception {
         game = NewGameSaveProbe.class.getClassLoader();
-        zombie.core.random.RandStandard.INSTANCE.init();
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         Class<?> dc = Class.forName("zombie.world.DictionaryData");
         Constructor<?> ctor = dc.getDeclaredConstructor();
         ctor.setAccessible(true);
@@ -126,9 +126,9 @@ public class NewGameSaveProbe extends SaveProbeBase {
         cache.mkdirs();
         ZomboidFileSystem.instance.setCacheDir(cache.getAbsolutePath());
         ZomboidFileSystem.instance.init();
-        zombie.core.random.RandStandard.INSTANCE.init();
-        Core.gameMode = "Sandbox";
-        Core.gameSaveWorld = "dictionary-init";
+        // 42.23: RandStandard builds its generator in its constructor (no init())
+        Core.getInstance().setGameMode("Sandbox");
+        Core.gameSaveWorld("dictionary-init");
         File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
         save.mkdirs();
         WorldDictionary.setIsNewGame(true);
@@ -145,7 +145,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
 
     static void playerDb(File dir, File source, java.io.PrintStream out) throws Exception {
         game = NewGameSaveProbe.class.getClassLoader();
-        Core.gameSaveWorld = "playerdb";
+        Core.gameSaveWorld("playerdb");
         File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
         save.mkdirs();
         Class<?> rowClass = Class.forName("zombie.savefile.PlayerDB$PlayerData");
@@ -178,7 +178,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
     }
 
     static void idManager(java.io.PrintStream out) throws Exception {
-        Core.gameSaveWorld = "id-manager";
+        Core.gameSaveWorld("id-manager");
         File save = new File(ZomboidFileSystem.instance.getCurrentSaveDir());
         save.mkdirs();
         ObjectIDManager.getInstance().clear();

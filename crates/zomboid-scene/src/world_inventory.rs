@@ -44,7 +44,7 @@ pub struct SavedWorldFloorItem {
 }
 
 /// Deliberately allowlist ordinary non-temperature storage types observed in
-/// media/newtiledefinitions.tiles.txt. Unknown/modded types and appliances,
+/// media/tile_definitions/newtiledefinitions.tiles.txt. Unknown/modded types and appliances,
 /// special racks, ground, corpses, vending etc. are excluded for native export.
 fn ordinary_storage_type(name: &str) -> bool {
     matches!(

@@ -154,8 +154,8 @@ public abstract class SaveProbeBase {
      * map's bounds in cells (the only thing isValidChunk reads). Returns IsoWorld.instance.
      */
     protected static Object bootWorld(int xa, int ya, int width, int minX, int minY, int maxX, int maxY) throws Exception {
-        Object rand = get(null, "zombie.core.random.RandStandard", "INSTANCE");
-        call(rand, "zombie.core.random.RandStandard", "init", new Class<?>[0]);
+        // 42.23: RandStandard builds its generator in its constructor (no init()); reading INSTANCE loads the class
+        get(null, "zombie.core.random.RandStandard", "INSTANCE");
         set(null, "zombie.iso.IsoChunkMap", "chunkGridWidth", width);
         set(null, "zombie.iso.IsoChunkMap", "chunkWidthInTiles", width * 8);
         set(null, "zombie.iso.IsoChunkMap", "worldXa", xa);

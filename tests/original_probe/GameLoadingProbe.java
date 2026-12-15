@@ -98,8 +98,14 @@ public class GameLoadingProbe {
     public static void initFbos(Core c) { log("initFBOs"); }
     public static void initShaders(Core c) { log("initShaders"); }
     public static void setInitialSize() { log("setInitialSize"); }
-    public static void setGameMode(Core c, String mode) { log("setGameMode " + mode); Core.gameMode = mode; }
-    public static String getGameMode(Core c) { return Core.gameMode; }
+    // 42.23: Core.gameMode is an instance field (a GameMode); the probe runs without a Core, so it keeps the mode here
+    // (default as Core's: GameMode.SANDBOX) and the rewritten Core calls read and write it.
+    static zombie.core.GameMode mode = zombie.core.GameMode.SANDBOX;
+    public static void setGameMode(Core c, String m) { log("setGameMode " + m); mode = zombie.core.GameMode.get(zombie.scripting.objects.ResourceLocation.of(m)); }
+    public static zombie.core.GameMode getGameMode(Core c) { return mode; }
+    // 42.23: Core.isTutorial() (GameMode.TUTORIAL == getGameMode(), as Core does), over the probe's mode
+    public static boolean isTutorial(Core c) { return mode == zombie.core.GameMode.TUTORIAL; }
+    public static void setGameMode(Core c, zombie.core.GameMode m) { log("setGameMode " + m); mode = m; }
     public static boolean isNoSave(Core c) { return is("noSave"); }
     public static boolean isLastStand() { return is("lastStand"); }
     // GameClient, network
@@ -330,7 +336,7 @@ public class GameLoadingProbe {
             "core/Core.initFBOs", "initFbos", "core/Core.initShaders", "initShaders",
             "core/Core.setInitialSize", "setInitialSize", "core/Core.setGameMode", "setGameMode",
             "core/Core.getGameMode", "getGameMode", "core/Core.isNoSave", "isNoSave",
-            "core/Core.isLastStand", "isLastStand",
+            "core/Core.isLastStand", "isLastStand", "core/Core.isTutorial", "isTutorial",
             "network/GameClient.init", "clientInit", "network/GameClient.update", "clientUpdate",
             "network/GameClient.sendLoginQueueDone", "sendLoginQueueDone", "network/GameClient.Shutdown", "shutdown",
             "core/znet/SteamUtils.shutdown", "steamShutdown", "network/NetworkAIParams.Init", "networkAiInit",
@@ -527,8 +533,8 @@ public class GameLoadingProbe {
         s.append(" | ").append(fader.getClass().getMethod("getAlpha").invoke(fader))
             .append(' ').append(fader.getClass().getMethod("isFading").invoke(fader));
         s.append(" | ").append(GameWindow.loadedAsClient).append(' ').append(GameWindow.okToSaveOnExit)
-            .append(' ').append(GameWindow.serverDisconnected).append(' ').append(Core.gameSaveWorld)
-            .append(' ').append(Core.gameMode).append(' ').append(GameKeyboard.noEventsWhileLoading)
+            .append(' ').append(GameWindow.serverDisconnected).append(' ').append(Core.gameSaveWorld())
+            .append(' ').append(String.valueOf(mode)).append(' ').append(GameKeyboard.noEventsWhileLoading)
             .append(' ').append(suspend).append(' ').append(useUiFbo).append(' ').append(get("loader") != null);
         log(s.toString());
         Path ini = dir.resolve("cache").resolve("latestSave.ini");
@@ -564,8 +570,8 @@ public class GameLoadingProbe {
         GameClient.instance.connected = false;
         GameClient.instance.id = -1;
         GameServer.server = false;
-        Core.gameSaveWorld = "save";
-        Core.gameMode = "Apocalypse";
+        Core.gameSaveWorld("save");
+        mode = zombie.core.GameMode.APOCALYPSE;
         Core.tutorial = false;
         Core.debug = false;
         GameWindow.loadedAsClient = false;
@@ -579,7 +585,7 @@ public class GameLoadingProbe {
         rand = new ArrayList<>();
         savedWorldVersion = 249;
         stall = 0;
-        zombie.core.PerformanceSettings.fboRenderChunk = false;
+        // 42.23: PerformanceSettings.fboRenderChunk is gone (always on), so the old non-FBO path cannot be chosen
         Files.deleteIfExists(dir.resolve("save").resolve("map_ver.bin"));
     }
 
@@ -590,7 +596,7 @@ public class GameLoadingProbe {
         Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         uf.setAccessible(true);
         unsafe = (sun.misc.Unsafe) uf.get(null);
-        zombie.core.random.RandStandard.INSTANCE.init(); // GameClient's ServerOptions draw
+        // 42.23: RandStandard builds its generator in its constructor (no init())
         dir = Files.createTempDirectory("pz-gameloading");
         Files.createDirectories(dir.resolve("save"));
         Files.createDirectories(dir.resolve("cache"));
@@ -614,8 +620,8 @@ public class GameLoadingProbe {
                 case "server" -> GameServer.server = Boolean.parseBoolean(w[1]);
                 case "tutorial" -> Core.tutorial = Boolean.parseBoolean(w[1]);
                 case "debug" -> Core.debug = Boolean.parseBoolean(w[1]);
-                case "saveName" -> Core.gameSaveWorld = w.length > 1 ? w[1] : "";
-                case "gameMode" -> Core.gameMode = w[1];
+                case "saveName" -> Core.gameSaveWorld(w.length > 1 ? w[1] : "");
+                case "gameMode" -> mode = zombie.core.GameMode.get(zombie.scripting.objects.ResourceLocation.of(w[1]));
                 case "world" -> world = w[1];
                 case "serverDisconnected" -> GameWindow.serverDisconnected = Boolean.parseBoolean(w[1]);
                 case "useUiFbo" -> useUiFbo = Boolean.parseBoolean(w[1]);
@@ -640,7 +646,7 @@ public class GameLoadingProbe {
                 case "rand" -> { for (String n : w[1].split(",")) rand.add(Integer.parseInt(n)); }
                 case "render" -> state.render();
                 case "savedWorldVersion" -> savedWorldVersion = Integer.parseInt(w[1]);
-                case "fbo" -> zombie.core.PerformanceSettings.fboRenderChunk = Boolean.parseBoolean(w[1]);
+                case "fbo" -> { } // 42.23: PerformanceSettings.fboRenderChunk is gone (always on)
                 case "stall" -> stall = Integer.parseInt(w[1]);
                 case "run" -> {
                     ((Thread) get("loader")).run();

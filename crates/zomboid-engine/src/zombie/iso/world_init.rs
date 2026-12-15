@@ -192,15 +192,18 @@ const ZONE_STORIES: [&str; 41] = [
     "RZSWaterPump",
 ];
 
-/// The tile definition files `init` loads, with their file numbers.
+/// zombie.iso.IsoWorld.TILE_DEFINITIONS_*: the tile definition files `init` loads (relative to `media/`), with their file numbers.
 const TILE_DEFS: [(&str, i32); 7] = [
-    ("newtiledefinitions.tiles", 1),
-    ("tiledefinitions_erosion.tiles", 2),
-    ("tiledefinitions_overlays.tiles", 4),
-    ("tiledefinitions_b42chunkcaching.tiles", 5),
-    ("tiledefinitions_noiseworks.patch.tiles", -1),
-    ("jumbo_trees_big.tiles", 6),
-    ("jumbo_trees.tiles", 8),
+    ("tile_definitions/newtiledefinitions.tiles", 1),
+    ("tile_definitions/tiledefinitions_erosion.tiles", 2),
+    ("tile_definitions/tiledefinitions_overlays.tiles", 4),
+    ("tile_definitions/tiledefinitions_b42chunkcaching.tiles", 5),
+    (
+        "tile_definitions/tiledefinitions_noiseworks.patch.tiles",
+        -1,
+    ),
+    ("tile_definitions/jumbo_trees_big.tiles", 6),
+    ("tile_definitions/jumbo_trees.tiles", 8),
 ];
 
 /// What a Java object argument prints as.

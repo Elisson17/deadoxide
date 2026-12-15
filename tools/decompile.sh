@@ -31,6 +31,19 @@ JAR_ABS=$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")
 # Only packages written by the game's authors (and Kahlua with its luaj compiler fork, which the game ships inside its
 # own jar); third-party libraries stay as a classpath for type resolution.
 # -W with '**': some unzip builds (Git for Windows) never let '*' cross '/', which silently keeps only the top level.
-(cd target/pzclasses && unzip -q -W "$JAR_ABS" 'zombie/**' 'se/krka/**' 'org/luaj/kahluafork/**' 'fmod/**' 'generation/**' 'astar/**' 'N3D/**' 'de/**' && jar cf ../pz-own.jar .) || exit 1
+PKGS="zombie/ se/krka/ org/luaj/kahluafork/ fmod/ generation/ astar/ N3D/ de/"
+if command -v unzip >/dev/null 2>&1; then
+  (cd target/pzclasses && unzip -q -W "$JAR_ABS" 'zombie/**' 'se/krka/**' 'org/luaj/kahluafork/**' 'fmod/**' 'generation/**' 'astar/**' 'N3D/**' 'de/**') || exit 1
+else
+  # No unzip (a Git Bash without it): the same prefixes through Python's zipfile.
+  # Windows has a python3 alias that only opens the Store: take the first interpreter that really runs.
+  PY=
+  for p in python3 python py; do "$p" -c pass >/dev/null 2>&1 && { PY=$p; break; }; done
+  [ -n "$PY" ] || { echo "need unzip or python" >&2; exit 1; }
+  "$PY" -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1]); pre = tuple(sys.argv[3:])
+z.extractall(sys.argv[2], [n for n in z.namelist() if n.startswith(pre)])' "$JAR_ABS" target/pzclasses $PKGS || exit 1
+fi
+(cd target/pzclasses && jar cf ../pz-own.jar .) || exit 1
 java -Xmx8g -jar "$VF" -thr=8 -log=WARN -e="$JAR_ABS" target/pz-own.jar "$OUT" > target/vineflower.log 2>&1 || { tail -20 target/vineflower.log; exit 1; }
 echo "$(find "$OUT" -name '*.java' | wc -l) files, $(find "$OUT" -name '*.java' -print0 | xargs -0 cat | wc -l) lines in ./$OUT"

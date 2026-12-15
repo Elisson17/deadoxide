@@ -18,15 +18,19 @@ use crate::zombie::util::string_utils;
 /// zombie.iso.IsoWorld.TDEF_FILE_MAGIC
 const TDEF_FILE_MAGIC: &[u8; 4] = b"tdef";
 
-/// The vanilla files in the order `IsoWorld.init` loads them, with their file numbers (-1 = patch file).
+/// zombie.iso.IsoWorld.TILE_DEFINITIONS_*: the vanilla files (under `media/`, in `tile_definitions/` since 42.23) in the
+/// order `IsoWorld.init` loads them, with their file numbers (-1 = patch file).
 pub const VANILLA_TILE_DEFINITION_FILES: [(&str, i32); 7] = [
-    ("newtiledefinitions.tiles", 1),
-    ("tiledefinitions_erosion.tiles", 2),
-    ("tiledefinitions_overlays.tiles", 4),
-    ("tiledefinitions_b42chunkcaching.tiles", 5),
-    ("tiledefinitions_noiseworks.patch.tiles", -1),
-    ("jumbo_trees_big.tiles", 6),
-    ("jumbo_trees.tiles", 8),
+    ("tile_definitions/newtiledefinitions.tiles", 1),
+    ("tile_definitions/tiledefinitions_erosion.tiles", 2),
+    ("tile_definitions/tiledefinitions_overlays.tiles", 4),
+    ("tile_definitions/tiledefinitions_b42chunkcaching.tiles", 5),
+    (
+        "tile_definitions/tiledefinitions_noiseworks.patch.tiles",
+        -1,
+    ),
+    ("tile_definitions/jumbo_trees_big.tiles", 6),
+    ("tile_definitions/jumbo_trees.tiles", 8),
 ];
 
 /// Byte cursor with the semantics of `IsoWorld.readInt(InputStream)` / `readString(InputStream, StringBuilder)`.

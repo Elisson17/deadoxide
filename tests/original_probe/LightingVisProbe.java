@@ -74,7 +74,7 @@ public class LightingVisProbe {
                 dst.getParentFile().mkdirs();
                 Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            Core.gameSaveWorld = "cutaway";
+            Core.gameSaveWorld("cutaway");
             ChunkMapFilenames.instance = new ChunkMapFilenames();
             Field rf = zombie.core.random.RandAbstract.class.getDeclaredField("rand");
             rf.setAccessible(true);

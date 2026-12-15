@@ -38,6 +38,9 @@ public final class ServerHarness {
     // first chunks).
     public static void run(String scratch, File[] preseed, Probe probe, boolean first) throws Exception {
         PrintStream out = new PrintStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), 1 << 20), false, "UTF-8");
+        // 42.23: GameServer.main starts with zombie.Bootstrap.bootstrap(), which points System.out back at the real stdout
+        // (and the game log with it). Run it first (it only runs once), then send System.out to stderr.
+        zombie.Bootstrap.bootstrap();
         System.setOut(System.err);
         File dir = new File(scratch);
         if (!dir.getName().startsWith("pz-oracle-")) throw new IllegalArgumentException("scratch dir must be named pz-oracle-*: " + scratch);

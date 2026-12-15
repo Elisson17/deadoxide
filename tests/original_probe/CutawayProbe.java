@@ -198,7 +198,7 @@ public class CutawayProbe {
                 dst.getParentFile().mkdirs();
                 Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            Core.gameSaveWorld = "cutaway";
+            Core.gameSaveWorld("cutaway");
             ChunkMapFilenames.instance = new ChunkMapFilenames();
             Field rf = zombie.core.random.RandAbstract.class.getDeclaredField("rand");
             rf.setAccessible(true);
@@ -259,7 +259,7 @@ public class CutawayProbe {
             FBORenderCutaways cut = FBORenderCutaways.getInstance();
             cut.cell = cell;
             float zoom = Core.getInstance().getZoom(0);
-            out.println("H\t" + Core.tileScale + "\t" + zoom + "\t" + placed.size() + "\t" + b(zombie.core.PerformanceSettings.fboRenderChunk) + "\t" + IsoCell.maxHeight);
+            out.println("H\t" + Core.tileScale + "\t" + zoom + "\t" + placed.size() + "\t" + b(true) /* 42.23: PerformanceSettings.fboRenderChunk is gone, always on */ + "\t" + IsoCell.maxHeight);
 
             if (System.getenv("CUTAWAY_DISCOVER") != null) {
                 discover(out, cell, placed);
