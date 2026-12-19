@@ -1123,6 +1123,12 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_radial_menu::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_vehicle_gauge::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_designation_zone::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1277,6 +1283,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_radial_menu::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_vehicle_gauge::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {

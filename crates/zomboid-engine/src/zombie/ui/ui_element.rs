@@ -40,6 +40,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                 any.downcast_ref::<super::radial_menu::RadialMenuObject>()
                     .map(|m| &m.element)
             })
+            .or_else(|| {
+                any.downcast_ref::<super::vehicle_gauge::VehicleGaugeObject>()
+                    .map(|g| &g.element)
+            })
     })
 }
 

@@ -978,6 +978,25 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ))),
             })
         },
+        // isUnstableScriptNameSpam: `return false`; getFirstYear: `return 1993`
+        ("zombie.SandboxOptions", "isUnstableScriptNameSpam") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |_| super::exposed_methods::ret_bool(cf, false))
+        },
+        ("zombie.SandboxOptions", "getFirstYear") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |_| super::exposed_methods::ret_int(cf, 1993))
+        },
+        // getElecShutModifier / getTimeSinceApo: `elecShutModifier.getValue()` / `timeSinceApo.getValue()` (an
+        // integer and an enum option)
+        ("zombie.SandboxOptions", "getElecShutModifier") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("ElecShutModifier"), "ElecShutModifier"))
+        },
+        ("zombie.SandboxOptions", "getTimeSinceApo") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("TimeSinceApo"), "TimeSinceApo"))
+        },
         // loadGameFile(preset) on the receiver (SandboxOptions.instance or one of `SandboxOptions.new()`)
         ("zombie.SandboxOptions", "loadGameFile") => |s, t, cf, n| {
             want_args(n, true, 1)?;
@@ -1636,4 +1655,12 @@ fn performance_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// An integer or enum sandbox option's value as the Lua return.
+fn sandbox_int(cf: &FrameRef, v: Option<&SandboxValue>, name: &str) -> Ret {
+    match v {
+        Some(SandboxValue::Integer(i)) => super::exposed_methods::ret_int(cf, *i),
+        _ => Err(Fail::Lua(Throwable::runtime(format!("no {name} option")))),
+    }
 }

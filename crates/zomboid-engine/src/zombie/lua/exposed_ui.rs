@@ -562,6 +562,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != "zombie.ui.UIElement"
         && class != "zombie.ui.NewHealthPanel"
         && class != "zombie.ui.RadialMenu"
+        && class != "zombie.ui.VehicleGauge"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -1819,6 +1820,13 @@ pub fn render(
         .is::<crate::zombie::ui::radial_menu::RadialMenuObject>()
     {
         return super::exposed_radial_menu::render(s, u);
+    }
+    // VehicleGauge.render: UIElement.render (`super.render()`), then the dial and the needle
+    if u.as_any()
+        .is::<crate::zombie::ui::vehicle_gauge::VehicleGaugeObject>()
+    {
+        render_element(s, thread, u)?;
+        return super::exposed_vehicle_gauge::render_own(s, u);
     }
     // NewHealthPanel.render replaces UIElement.render (it draws its body parts itself)
     if u.as_any()

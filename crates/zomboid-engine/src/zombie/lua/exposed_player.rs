@@ -55,6 +55,12 @@ pub struct IsoPlayerObject {
     /// IsoObject.table as the live Lua table (made from the saved one, or new, by the first getModData). Saving
     /// it back into `moving.table` is not ported (the session does not save the player yet).
     pub mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    /// IsoPlayer.seeDesignationZone (false), selectedZoneForHighlight (null), selectedZonesForHighlight (empty),
+    /// offSetXUi / offSetYUi (0): fields the save does not hold
+    pub see_designation_zone: std::cell::Cell<bool>,
+    pub selected_zone_for_highlight: std::cell::Cell<Option<f64>>,
+    pub selected_zones_for_highlight: RefCell<Vec<f64>>,
+    pub off_set_ui: std::cell::Cell<(i32, i32)>,
     pub parts:
         RefCell<std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>>,
 }
@@ -186,6 +192,10 @@ impl IsoPlayerObject {
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
             mod_data: RefCell::new(None),
+            see_designation_zone: std::cell::Cell::new(false),
+            selected_zone_for_highlight: std::cell::Cell::new(None),
+            selected_zones_for_highlight: RefCell::new(Vec::new()),
+            off_set_ui: std::cell::Cell::new((0, 0)),
         })
     }
 
@@ -331,6 +341,91 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     return ret(cf, Object::Nil);
                 }
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
+            })
+        },
+        // IsoGameCharacter.isAsleep: `asleep`
+        "isAsleep" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.asleep;
+                ret_bool(cf, v)
+            })
+        },
+        // IsoPlayer.isSeeDesignationZone / setSeeDesignationZone: `seeDesignationZone`
+        "isSeeDesignationZone" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.see_designation_zone.get()))
+        },
+        "setSeeDesignationZone" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::bool_arg(cf, 1)?;
+            player!(cf, p, {
+                p.see_designation_zone.set(v);
+                Ok(0)
+            })
+        },
+        // IsoPlayer.addSelectedZoneForHighlight(Double): added unless `contains` (Double.equals: the bits)
+        "addSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = nullable_double(cf, 1)?;
+            player!(cf, p, {
+                let mut l = p.selected_zones_for_highlight.borrow_mut();
+                // a null id: ArrayList.contains(null) is false for a list of Doubles, then null is added; the
+                // port keeps Doubles only
+                let v = v.ok_or_else(npe)?;
+                if !l.iter().any(|d| d.to_bits() == v.to_bits()) {
+                    l.push(v);
+                }
+                Ok(0)
+            })
+        },
+        "resetSelectedZonesForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                p.selected_zones_for_highlight.borrow_mut().clear();
+                Ok(0)
+            })
+        },
+        "setSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = nullable_double(cf, 1)?;
+            player!(cf, p, {
+                p.selected_zone_for_highlight.set(v);
+                Ok(0)
+            })
+        },
+        "getSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.selected_zone_for_highlight.get();
+                ret(cf, v.map_or(Object::Nil, Object::Number))
+            })
+        },
+        // IsoPlayer.getOffSetXUI / setOffSetXUI / getOffSetYUI / setOffSetYUI: `offSetXUi` / `offSetYUi`
+        "getOffSetXUI" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, super::exposed_methods::ret_int(cf, p.off_set_ui.get().0))
+        },
+        "getOffSetYUI" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, super::exposed_methods::ret_int(cf, p.off_set_ui.get().1))
+        },
+        "setOffSetXUI" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            player!(cf, p, {
+                let (_, y) = p.off_set_ui.get();
+                p.off_set_ui.set((v, y));
+                Ok(0)
+            })
+        },
+        "setOffSetYUI" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            player!(cf, p, {
+                let (x, _) = p.off_set_ui.get();
+                p.off_set_ui.set((x, v));
+                Ok(0)
             })
         },
         // IsoObject.getModData: `table`, a new table when there is none (the saved one, loaded with the player)
@@ -1081,4 +1176,13 @@ pub fn cell_object() -> Object {
 /// The Lua object of players[0], made by `IsoCell.LoadPlayer`.
 pub fn object(p: &Rc<IsoPlayerObject>) -> Object {
     Object::Userdata(p.clone())
+}
+
+/// A Double parameter: null for nil.
+fn nullable_double(cf: &FrameRef, i: i32) -> Result<Option<f64>, Fail> {
+    match cf.get(i) {
+        Object::Nil => Ok(None),
+        Object::Number(d) => Ok(Some(d)),
+        o => Err(super::exposed_methods::type_error("Double", &o)),
+    }
 }

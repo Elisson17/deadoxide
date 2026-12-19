@@ -10,3 +10,5 @@ zombie.characters.Safety
 zombie.characters.Moodles.Moodles
 zombie.ui.NewHealthPanel
 zombie.ui.RadialMenu
+zombie.ui.VehicleGauge
+zombie.iso.areas.DesignationZoneAnimal
