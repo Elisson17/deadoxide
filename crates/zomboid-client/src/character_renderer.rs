@@ -17,6 +17,7 @@ use zomboid_engine::zombie::core::skinnedmodel::{
 #[path = "equipment_visual.rs"]
 pub mod equipment_visual;
 use equipment_visual::{EquipmentBinding, EquipmentVisual};
+use zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms;
 
 /// Original HumanVisual.getSkinTexture name (including optional body-hair suffix).
 /// ModelInstanceTextureCreator.java:170 resolves it to this exact path.
@@ -46,6 +47,10 @@ pub struct CharacterView {
     pub zoom: f32,
     pub viewport: (u32, u32),
     pub ambient: f32,
+    /// The original's light uniforms (`Shader.startCharacter`: `ModelInstance.PlayerData.updateLights` through
+    /// `setLights`/`setAmbient`). `None`: one camera-facing light scaled by `ambient` (the UI previews and the
+    /// characters that do not run `updateLights` yet; PLACEHOLDER).
+    pub lights: Option<ModelLightUniforms>,
     /// Shared IsoDepthHelper depth at the model origin. None for isolated diagnostics.
     pub square_depth: Option<f32>,
     /// A UI3DModel's own camera (AnimatedModel.UIModelCamera) instead of the world's isometric one: `position`,
@@ -133,8 +138,10 @@ struct CharacterUniform {
     clip_x: [f32; 4],
     clip_y: [f32; 4],
     clip_z: [f32; 4],
-    // xyz = one approximate camera-facing light in model coordinates; w = ambient.
-    light: [f32; 4],
+    // basicEffect.frag: AmbientColour (xyz), Light0..4Direction and Light0..4Colour (xyz), model space.
+    ambient: [f32; 4],
+    light_dir: [[f32; 4]; 5],
+    light_col: [[f32; 4]; 5],
     // x = rigid equipment mode; remaining components preserve WGSL alignment.
     skin_mode: [u32; 4],
 }
@@ -191,8 +198,7 @@ fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
             clip_x,
             clip_y,
             clip_z,
-            light: [light[0], light[1], light[2], view.ambient.clamp(0.0, 1.0)],
-            skin_mode: [0; 4],
+            ..lit(view, light)
         });
     }
     let (w, h) = view.viewport;
@@ -254,15 +260,34 @@ fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
             z[2] * depth,
             view.square_depth.map_or(0.5 + t[2] * depth, |d| d - 1.0e-4),
         ],
-        // A single diffuse term + ambient is an explicit lighting approximation.
-        light: [
-            x[2] / 1.5,
-            y[2] / 1.5,
-            z[2] / 1.5,
-            view.ambient.clamp(0.0, 1.0),
-        ],
-        skin_mode: [0; 4],
+        ..lit(view, [x[2] / 1.5, y[2] / 1.5, z[2] / 1.5])
     })
+}
+
+/// The light part of the uniform: the original's (`CharacterView::lights`), or one light from the camera direction
+/// (`toward_camera`, model space) of strength `0.55 * ambient` over an ambient of `0.45 * ambient` (PLACEHOLDER).
+fn lit(view: CharacterView, toward_camera: [f32; 3]) -> CharacterUniform {
+    let v4 = |a: [f32; 3]| [a[0], a[1], a[2], 0.0];
+    let (ambient, dir, col) = match view.lights {
+        Some(u) => (u.ambient, u.direction, u.colour),
+        None => {
+            let a = view.ambient.clamp(0.0, 1.0);
+            let mut dir = [[0.0, 1.0, 0.0]; 5];
+            let mut col = [[0.0; 3]; 5];
+            dir[0] = toward_camera;
+            col[0] = [0.55 * a; 3];
+            ([0.45 * a; 3], dir, col)
+        }
+    };
+    CharacterUniform {
+        clip_x: [0.0; 4],
+        clip_y: [0.0; 4],
+        clip_z: [0.0; 4],
+        ambient: v4(ambient),
+        light_dir: dir.map(v4),
+        light_col: col.map(v4),
+        skin_mode: [0; 4],
+    }
 }
 
 #[repr(C)]
@@ -1324,7 +1349,7 @@ mod tests {
         let prepared = PreparedVertices::new(&source, vertex_data(&source)?)?;
         assert_eq!(std::mem::size_of::<GpuVertex>(), 64);
         assert_eq!(std::mem::size_of::<BoneRows>(), 48);
-        assert_eq!(std::mem::size_of::<CharacterUniform>(), 80);
+        assert_eq!(std::mem::size_of::<CharacterUniform>(), 240);
         let mut upload = PaletteUpload::new(&prepared, false, 4 * 48)?;
         assert!(PaletteUpload::new(&prepared, false, 3 * 48).is_err());
         let m = Matrix4f {
@@ -1498,6 +1523,7 @@ mod tests {
             zoom: 1.0,
             viewport: (1920, 1080),
             ambient: 1.0,
+            lights: None,
             square_depth: None,
             ui_camera: None,
         }
@@ -1553,7 +1579,7 @@ mod tests {
         let mut v = view();
         let u = uniforms(v).unwrap();
         let d = [u.clip_z[0], u.clip_z[1], u.clip_z[2]];
-        let n = u.light;
+        let n = u.light_dir[0];
         let near_depth = u.clip_z[3] + d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
         assert!(near_depth < u.clip_z[3]);
         assert!((0.0..1.0).contains(&near_depth));

@@ -20,6 +20,7 @@ use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
 use zomboid_engine::zombie::characters::stats::Stats;
 use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
+use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::ResultLight;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
     Env, FboRenderCutaways, FrameState, NothingVisible, PlayerState, Sq, Visibility,
 };
@@ -131,6 +132,11 @@ pub struct SquareLight {
     pub light_level: i32,
     /// `cacheVertLight[0..8]`: 0..3 the floor level corners, 4..7 the corners one level up
     pub verts: [u32; 8],
+    /// `lightsCount`: the lights that reach the square (at most 5 in the 43 ints)
+    pub lights_count: u8,
+    /// `lights[0..4]` (`IsoGridSquare.ResultLight`): the first four of them, all `ModelInstance.PlayerData.updateLights`
+    /// reads (the fifth light's colour is not in the 43 ints)
+    pub lights: [ResultLight; 4],
 }
 
 /// The square lights of the window by world position (x, y, level); a square the library does not know is absent.
@@ -150,6 +156,26 @@ fn square_light(o: &[i32; 43]) -> SquareLight {
         target_dark_multi: o[3] as f32 / 100000.0,
         light_level: o[4],
         verts: std::array::from_fn(|i| o[5 + i] as u32),
+        lights_count: o[13].clamp(0, 5) as u8,
+        // JNILighting.updateFBORenderChunk: id, x, y, z + 32, radius, rgb | flags << 24
+        lights: std::array::from_fn(|k| {
+            let b = 14 + 6 * k;
+            if k >= o[13].clamp(0, 4) as usize {
+                return ResultLight::default();
+            }
+            let rgb = o[b + 5];
+            ResultLight {
+                id: o[b],
+                x: o[b + 1],
+                y: o[b + 2],
+                z: o[b + 3] - LEVEL_OFFSET,
+                radius: o[b + 4],
+                r: (rgb & 0xFF) as f32 / 255.0,
+                g: (rgb >> 8 & 0xFF) as f32 / 255.0,
+                b: (rgb >> 16 & 0xFF) as f32 / 255.0,
+                flags: rgb >> 24 & 0xFF,
+            }
+        }),
     }
 }
 
@@ -201,6 +227,8 @@ pub struct CutawayView {
     light_map: Option<Arc<LightMap>>,
     /// the previous `light_map`, kept to find the chunks whose lights changed
     light_map_prev: Option<Arc<LightMap>>,
+    /// the room lights of the last feed, (`IsoMetaGrid.iso_rooms` index, `IsoRoomLight.id`): `IsoRoom.findRoomLightByID`
+    room_lights: Vec<(usize, i32)>,
     /// chunks (wx, wy) whose square lights changed since the last `take_light_changed`
     light_changed: Vec<(i32, i32)>,
     /// every square (x, y, level) of player 0 that the library has marked seen (`IsoGridSquare.isSeen(0)`): the explored
@@ -328,6 +356,15 @@ fn run_light_job(
         seen_new,
         colour,
     })
+}
+
+/// (room, id) of each room light of a feed.
+fn room_light_ids(feed: &LightFeed) -> Vec<(usize, i32)> {
+    feed.room_of
+        .iter()
+        .zip(&feed.rooms)
+        .map(|(r, l)| (*r, l.id))
+        .collect()
 }
 
 /// The lights `checkLights` hands to the library: the room lights and placed lamps of the window (none without power).
@@ -610,6 +647,16 @@ impl CutawayView {
         }
     }
 
+    /// `IsoRoom.roomLights` ids of a room (`IsoMetaGrid.iso_rooms` index) in the last light feed: what
+    /// `IsoRoom.findRoomLightByID` finds.
+    pub fn room_light_ids(&self, room: usize) -> Vec<i32> {
+        self.room_lights
+            .iter()
+            .filter(|(r, _)| *r == room)
+            .map(|(_, id)| *id)
+            .collect()
+    }
+
     /// The square lights of the last `update`, or `None` while the colour half is off.
     pub fn light_map(&self) -> Option<Arc<LightMap>> {
         self.light_map.clone()
@@ -700,10 +747,9 @@ impl CutawayView {
                 let state = full
                     .then(|| Box::new(feed_lighting(&p.st, sm, alias, center, sky, &self.seen)));
                 let colour = sky.map(|sky| {
-                    (
-                        sky,
-                        light_feed(meta, sm, alias, &p.st, center, self.light_power),
-                    )
+                    let feed = light_feed(meta, sm, alias, &p.st, center, self.light_power);
+                    self.room_lights = room_light_ids(&feed);
+                    (sky, feed)
                 });
                 if thread
                     .jobs
@@ -858,6 +904,7 @@ impl CutawayView {
             (self.sky_light, &self.light_map, p.lighting.as_ref())
         {
             let feed = light_feed(meta, sm, alias, &p.st, center, self.light_power);
+            self.room_lights = room_light_ids(&feed);
             let map: LightMap = colour_pass(lstate, &feed.lamps, &feed.rooms, sky)
                 .into_iter()
                 .map(|((x, y, z), o)| ((x, y, z - LEVEL_OFFSET), square_light(&o)))

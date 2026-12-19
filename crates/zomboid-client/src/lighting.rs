@@ -23,14 +23,14 @@ use zomboid_engine::zombie::core::opengl::render_settings::{
 };
 use zomboid_engine::zombie::iso::lighting_lights::LightPower;
 use zomboid_engine::zombie::iso::weather::climate_live::LiveClimate;
-use zomboid_engine::zombie::sandbox_options::SandboxOptions;
-use zomboid_scene::sim::GameClock;
 use zomboid_engine::zombie::iso::weather::climate_manager::{
-    COLOR_GLOBAL_LIGHT, FLOAT_AMBIENT, FLOAT_DAYLIGHT_STRENGTH, FLOAT_DESATURATION, FLOAT_FOG_INTENSITY,
-    FLOAT_NIGHT_STRENGTH, FLOAT_VIEW_DISTANCE,
+    COLOR_GLOBAL_LIGHT, FLOAT_AMBIENT, FLOAT_DAYLIGHT_STRENGTH, FLOAT_DESATURATION,
+    FLOAT_FOG_INTENSITY, FLOAT_NIGHT_STRENGTH, FLOAT_VIEW_DISTANCE,
 };
+use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 use zomboid_scene::cutaway_view::{LightMap, SquareLight};
 use zomboid_scene::scene::{SpriteDepthKind, StaticRenderLayer};
+use zomboid_scene::sim::GameClock;
 
 /// The climate-driven inputs of the lighting: what `RenderSettings` gives `LightingJNI.stateEndFrame` and the screen shader.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,7 +83,10 @@ pub fn climate_light(climate: &LiveClimate, night_darkness: i32, power_grid: boo
         sky: sky_light_level(&settings),
         desaturation: settings.desaturation,
         // GameTime.getNight() is ClimateManager.getNightStrength()
-        power: LightPower { hydro: power_grid, night: f(FLOAT_NIGHT_STRENGTH) },
+        power: LightPower {
+            hydro: power_grid,
+            night: f(FLOAT_NIGHT_STRENGTH),
+        },
     }
 }
 
@@ -237,6 +240,8 @@ mod tests {
                 target_dark_multi: 0.0,
                 light_level: 0,
                 verts,
+                lights_count: 0,
+                lights: Default::default(),
             },
         );
         m
@@ -245,12 +250,24 @@ mod tests {
     #[test]
     fn no_map_or_unknown_square_is_unlit() {
         assert_eq!(
-            tile_colours(None, (1, 2, 0), SpriteDepthKind::Floor, StaticRenderLayer::Floor, 0),
+            tile_colours(
+                None,
+                (1, 2, 0),
+                SpriteDepthKind::Floor,
+                StaticRenderLayer::Floor,
+                0
+            ),
             WHITE
         );
         let m = light([abgr(9, 9, 9); 8], [0.5; 3]);
         assert_eq!(
-            tile_colours(Some(&m), (0, 0, 0), SpriteDepthKind::Default, StaticRenderLayer::MinusFloor, 0),
+            tile_colours(
+                Some(&m),
+                (0, 0, 0),
+                SpriteDepthKind::Default,
+                StaticRenderLayer::MinusFloor,
+                0
+            ),
             WHITE
         );
     }
@@ -260,10 +277,31 @@ mod tests {
         // red channels of the four diamond corners: 200, 100, 50, 101. Rotated by half a step the quad corners are
         // (200+101)/2 = 150.5, (100+200)/2 = 150, (50+100)/2 = 75, (101+50)/2 = 75.5 (the original truncates float products,
         // so a value may land one byte below)
-        let m = light([abgr(200, 0, 0), abgr(100, 0, 0), abgr(50, 0, 0), abgr(101, 0, 0), 0, 0, 0, 0], [0.0; 3]);
-        let c = tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::Floor, StaticRenderLayer::Floor, 0);
+        let m = light(
+            [
+                abgr(200, 0, 0),
+                abgr(100, 0, 0),
+                abgr(50, 0, 0),
+                abgr(101, 0, 0),
+                0,
+                0,
+                0,
+                0,
+            ],
+            [0.0; 3],
+        );
+        let c = tile_colours(
+            Some(&m),
+            (10, 20, 0),
+            SpriteDepthKind::Floor,
+            StaticRenderLayer::Floor,
+            0,
+        );
         let red = |v: u32| (v & 0xFF) as i32;
-        for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])].into_iter().zip([150, 150, 75, 75]) {
+        for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])]
+            .into_iter()
+            .zip([150, 150, 75, 75])
+        {
             assert!((got - want).abs() <= 1, "{got} vs {want}");
         }
         // every colour is opaque
@@ -272,10 +310,31 @@ mod tests {
 
     #[test]
     fn attached_floor_sprites_take_the_corners_unrotated() {
-        let m = light([abgr(200, 0, 0), abgr(100, 0, 0), abgr(50, 0, 0), abgr(101, 0, 0), 0, 0, 0, 0], [0.0; 3]);
-        let c = tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::Floor, StaticRenderLayer::Floor, 1);
+        let m = light(
+            [
+                abgr(200, 0, 0),
+                abgr(100, 0, 0),
+                abgr(50, 0, 0),
+                abgr(101, 0, 0),
+                0,
+                0,
+                0,
+                0,
+            ],
+            [0.0; 3],
+        );
+        let c = tile_colours(
+            Some(&m),
+            (10, 20, 0),
+            SpriteDepthKind::Floor,
+            StaticRenderLayer::Floor,
+            1,
+        );
         let red = |v: u32| (v & 0xFF) as i32;
-        for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])].into_iter().zip([200, 100, 50, 101]) {
+        for (got, want) in [red(c[0]), red(c[1]), red(c[2]), red(c[3])]
+            .into_iter()
+            .zip([200, 100, 50, 101])
+        {
             assert!((got - want).abs() <= 1, "{got} vs {want}");
         }
     }
@@ -289,7 +348,13 @@ mod tests {
         v[1] = abgr(100, 100, 100);
         v[5] = abgr(200, 200, 200);
         let m = light(v, [0.0; 3]);
-        let c = tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::WallN, StaticRenderLayer::MinusFloor, 0);
+        let c = tile_colours(
+            Some(&m),
+            (10, 20, 0),
+            SpriteDepthKind::WallN,
+            StaticRenderLayer::MinusFloor,
+            0,
+        );
         let red = |x: u32| (x & 0xFF) as i32;
         // col = [colu2 = 64, coll2 = 200 * 1.045 = 209, coll = 100, colu = 128 * 1.045 = 133]; byte -> float -> byte loses
         // at most one unit to truncation
@@ -308,7 +373,13 @@ mod tests {
         v[3] = abgr(10, 10, 10);
         v[7] = abgr(250, 250, 250);
         let m = light(v, [0.0; 3]);
-        let c = tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::WallW, StaticRenderLayer::MinusFloor, 0);
+        let c = tile_colours(
+            Some(&m),
+            (10, 20, 0),
+            SpriteDepthKind::WallW,
+            StaticRenderLayer::MinusFloor,
+            0,
+        );
         let red = |x: u32| (x & 0xFF) as i32;
         // col = [coll2 = 250 * 1.045 clamped to 255, colu2 = 128, colu = 128 * 1.045 = 133, coll = 10]
         assert!((red(c[0]) - 255).abs() <= 1, "{}", red(c[0]));
@@ -320,7 +391,13 @@ mod tests {
     #[test]
     fn other_objects_get_one_flat_light_info_colour() {
         let m = light([abgr(1, 2, 3); 8], [0.5, 0.25, 1.0]);
-        let c = tile_colours(Some(&m), (10, 20, 0), SpriteDepthKind::Default, StaticRenderLayer::MinusFloor, 0);
+        let c = tile_colours(
+            Some(&m),
+            (10, 20, 0),
+            SpriteDepthKind::Default,
+            StaticRenderLayer::MinusFloor,
+            0,
+        );
         // colorToABGR: (int)(0.5 * 255) = 127, (int)(0.25 * 255) = 63, 255
         assert_eq!(c, [abgr(127, 63, 255); 4]);
     }

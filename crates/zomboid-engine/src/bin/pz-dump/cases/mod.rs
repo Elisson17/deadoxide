@@ -76,6 +76,7 @@ cases! {
     menuscreens,
     metagrid,
     moddata,
+    modellights,
     models,
     mods,
     msmain,

@@ -416,6 +416,10 @@ impl MenuAvatarPreviews {
             zoom: 1.0,
             viewport: (rw as u32, rh as u32),
             ambient: 1.0,
+            // AnimatedModel.DoRender: a UI3DModel's default lights (no setAmbient/setLights)
+            lights: Some(
+                zomboid_engine::zombie::core::skinnedmodel::shader::shader::ui_model_lights(angle),
+            ),
             square_depth: None,
             ui_camera: Some(UiModelCamera {
                 size_v,

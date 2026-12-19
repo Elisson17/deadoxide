@@ -3,11 +3,11 @@
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod character_renderer;
 mod desktop_climate;
-mod display;
 mod desktop_inventory;
 mod desktop_player;
 mod desktop_zombie_paths;
 mod desktop_zombies;
+mod display;
 mod inventory_panel;
 mod light;
 mod lighting;
@@ -38,13 +38,13 @@ mod frame_profile;
 mod gpu_pages;
 mod gpu_profile;
 mod hud_bridge;
-mod sound;
 mod resource_profile;
+mod sound;
 mod stream_gpu;
 mod texture_upload;
 mod tile_depth;
-mod visual_interpolation;
 mod vision_shadow;
+mod visual_interpolation;
 mod world_depth;
 use scene::*;
 use sim::{Player, World, TICK_HZ};
@@ -541,13 +541,7 @@ impl App {
                         .map_err(|e| e.to_string())
                         .and_then(|id| {
                             if native_export.is_some() {
-                                player.restore_saved_keys(
-                                    scene,
-                                    dir,
-                                    &db,
-                                    id,
-                                    world.clock.as_ref(),
-                                )
+                                player.restore_saved_keys(scene, dir, &db, id, world.clock.as_ref())
                             } else {
                                 player.restore_saved_full_inventory_readonly(
                                     scene,
@@ -793,7 +787,10 @@ mod look_angle_tests {
             let rendered = f32::atan2(fy, fx) + std::f32::consts::FRAC_PI_2;
             let a = look_angle_from_rendered(rendered);
             let (lx, ly) = (a.cos(), a.sin());
-            assert!((lx - fx).abs() < 1e-5 && (ly - fy).abs() < 1e-5, "look ({lx},{ly}) != forward ({fx},{fy})");
+            assert!(
+                (lx - fx).abs() < 1e-5 && (ly - fy).abs() < 1e-5,
+                "look ({lx},{ly}) != forward ({fx},{fy})"
+            );
             assert_eq!(IsoDirections::from_angle_xy(lx, ly), dir);
         }
     }
@@ -907,6 +904,11 @@ struct Gfx {
     /// the ported light (lighting.rs): `--no-light` leaves `lit` false and every sprite unlit
     lit: bool,
     light: Option<lighting::ClimateLight>,
+    /// `ModelInstance.playerData[0]` of the local player's model (`updateLights` once per drawn frame) and the time of
+    /// the last update (`FPSTracking.frameStep`'s frame delta for `GameTime.fpsMultiplier`)
+    model_lights:
+        Option<zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData>,
+    model_lights_at: Option<std::time::Instant>,
 }
 
 struct GpuInstanceBand {
@@ -1398,6 +1400,8 @@ impl Gfx {
             day_light_strength: None,
             lit: !std::env::args().any(|a| a == "--no-light"),
             light: None,
+            model_lights: None,
+            model_lights_at: None,
         })
     }
 
@@ -1512,6 +1516,80 @@ impl Gfx {
         )
     }
 
+    /// `ModelInstance.updateLights` for the local player (player index 0), then `Shader.startCharacter`'s light uniforms
+    /// (`setLights` over `effectLightsMain`, `setAmbient(currentAmbient * 0.45)`). `None` (the old camera light) when the
+    /// ported light is off or the player's square has no light yet. PLACEHOLDER inputs: the torch strength is 0 (no
+    /// active light item), the forward vector is the model's heading.
+    fn player_model_lights(
+        &mut self,
+        scene: &Scene,
+        pos: [f32; 3],
+        rendered_angle: f32,
+    ) -> Option<zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms>
+    {
+        use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::{
+            LightsCharacter, PlayerData, SquareLights,
+        };
+        use zomboid_engine::zombie::game_time::GameTime;
+        if !(self.lit && self.light.is_some()) {
+            self.model_lights = None;
+            return None;
+        }
+        let map = self.cutaway.light_map()?;
+        let square = |x: i32, y: i32, z: i32| -> Option<SquareLights> {
+            let l = map.get(&(x, y, z))?;
+            let (outside, room) = scene.square_outside_room(x, y, z)?;
+            let n = usize::from(l.lights_count).min(4);
+            Some(SquareLights {
+                verts: [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|v| v as i32),
+                lights: l.lights[..n].to_vec(),
+                outside,
+                room: room.map(|r| self.cutaway.room_light_ids(r)),
+            })
+        };
+        let (sx, sy, sz) = (
+            pos[0].floor() as i32,
+            pos[1].floor() as i32,
+            pos[2].floor() as i32,
+        );
+        let here = square(sx, sy, sz)?;
+        let above = square(sx, sy, sz + 1);
+        // FPSTracking.frameStep: GameTime.fpsMultiplier = 60 / (1 / frame seconds), at most 5
+        let now = std::time::Instant::now();
+        let seconds = self
+            .model_lights_at
+            .map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
+        self.model_lights_at = Some(now);
+        let time = GameTime {
+            fps_multiplier: ((60.0 * seconds) as f32).min(5.0),
+            ..Default::default()
+        };
+        let a = look_angle_from_rendered(rendered_angle);
+        let character = LightsCharacter {
+            x: pos[0],
+            y: pos[1],
+            z: pos[2],
+            forward_x: a.cos(),
+            forward_y: a.sin(),
+            torch_strength: 0.0,
+            player_index: Some(0),
+            square: Some(&here),
+            above: above.as_ref(),
+        };
+        let never_done = self.model_lights.is_none();
+        let data = self.model_lights.get_or_insert_with(PlayerData::default);
+        data.update_lights(&character, never_done, time.get_multiplier());
+        Some(
+            zomboid_engine::zombie::core::skinnedmodel::shader::shader::character_lights(
+                &data.effect_lights_main,
+                data.current_ambient,
+                rendered_angle,
+                pos,
+                false,
+            ),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     fn draw_player_sample(
         &mut self,
@@ -1584,6 +1662,9 @@ impl Gfx {
                 d.refresh_cutaway(&self.device, &self.queue, &self.atlas_tex, scene)?;
             }
         }
+        // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)
+        let rendered_angle = sample.map_or_else(|| player.angle(), |s| s.angle);
+        let lights = self.player_model_lights(scene, [p.x, p.y, p.z], rendered_angle);
         let mut enc = self.device.create_command_encoder(&Default::default());
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 0);
@@ -1625,6 +1706,7 @@ impl Gfx {
             } else {
                 player.palette()?
             };
+
             renderer.render_equipped(
                 &self.device,
                 &self.queue,
@@ -1633,11 +1715,12 @@ impl Gfx {
                 &palette,
                 CharacterView {
                     position: [p.x, p.y, p.z],
-                    rendered_angle: sample.map_or_else(|| player.angle(), |s| s.angle),
+                    rendered_angle,
                     camera_center: cam.center,
                     zoom: cam.zoom,
                     viewport: size,
                     ambient: cam.ambient,
+                    lights,
                     square_depth: Some(world_depth::square_depth(center, [p.x, p.y, p.z])),
                     ui_camera: None,
                 },
@@ -1686,6 +1769,8 @@ impl Gfx {
                         zoom: cam.zoom,
                         viewport: size,
                         ambient: cam.ambient,
+                        // PLACEHOLDER: zombies do not run ModelInstance.updateLights yet (the old camera light)
+                        lights: None,
                         square_depth: None,
                         ui_camera: None,
                     },
@@ -1705,12 +1790,14 @@ impl Gfx {
         // FBORenderCell: VisibilityPolygon2.renderMain right after the translucent floors of the player's level
         if let (true, Some(world_depth)) = (
             self.lit && self.light.is_some(),
-            self.world_depth.as_ref().and_then(world_depth::WorldDepth::depth_view),
+            self.world_depth
+                .as_ref()
+                .and_then(world_depth::WorldDepth::depth_view),
         ) {
             let format = self.format;
-            let renderer = self
-                .vision_shadow
-                .get_or_insert_with(|| vision_shadow::VisionShadowRenderer::new(&self.device, format));
+            let renderer = self.vision_shadow.get_or_insert_with(|| {
+                vision_shadow::VisionShadowRenderer::new(&self.device, format)
+            });
             renderer.draw(
                 &self.device,
                 &self.queue,
@@ -3034,10 +3121,17 @@ impl ApplicationHandler for App {
         // IsoWorld.isHydroPowerOn: decided once, when the world loads
         let power_grid = {
             let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-            if let Some(bytes) = self.save_dir.as_deref().and_then(|d| std::fs::read(d.join("map_sand.bin")).ok()) {
+            if let Some(bytes) = self
+                .save_dir
+                .as_deref()
+                .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
+            {
                 let _ = sb.load(&bytes);
             }
-            self.world.clock.as_ref().is_none_or(|c| lighting::power_grid_exists(c, &sb))
+            self.world
+                .clock
+                .as_ref()
+                .is_none_or(|c| lighting::power_grid_exists(c, &sb))
         };
         let live_climate =
             if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
@@ -4658,7 +4752,9 @@ impl ApplicationHandler for App {
                             // the ported light replaces the global colour proxy below
                             if l.gfx.lit {
                                 self.cam.light_rgb = [1.0; 3];
-                            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
+                            } else if let Some(rgb) =
+                                desktop_climate::exterior_light_proxy(cl, true)
+                            {
                                 self.cam.light_rgb = [
                                     (rgb[0] * 1.9).clamp(0.18, 1.0),
                                     (rgb[1] * 1.9).clamp(0.20, 1.0),
@@ -4884,7 +4980,9 @@ fn run_main_with_character(
             .and_then(|i| a.get(i + 1))
             .map(std::path::PathBuf::from)
             // the repository's isolated profile (its options.ini) when no cache dir is given
-            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile"));
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../profile")
+            });
         sound::init(&root, &cache, &a);
     }
     start_phase("run_main_with_character: entry");
@@ -4982,7 +5080,8 @@ fn run_main_with_character(
                 scripts: Some(scripts),
                 meta_grid,
             });
-            if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref()) {
+            if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref())
+            {
                 new_game_save::write_initial(
                     &start.save_dir,
                     world,
@@ -5684,7 +5783,14 @@ fn run_main_with_character(
                     if let Some(c) = &mut shot_clock {
                         c.advance(false);
                     }
-                    let _ = p.tick(&scene, [false; 4], false, false, shot_clock.as_ref(), |_, _| {});
+                    let _ = p.tick(
+                        &scene,
+                        [false; 4],
+                        false,
+                        false,
+                        shot_clock.as_ref(),
+                        |_, _| {},
+                    );
                 }
             }
         }
@@ -5714,71 +5820,72 @@ fn run_main_with_character(
                 }
             }
         }
-        let shot_climate =
-            if let (Some(st), Some(clk)) = (scene.state.as_ref(), shot_clock.as_ref()) {
-                use zomboid_engine::zombie::{
-                    core::random::rand_abstract::RandAbstract,
-                    iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
-                    sandbox_options::SandboxOptions,
-                };
-                let mut sb = SandboxOptions::new();
-                if let Some(dir) = save_dir.as_deref() {
-                    if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
-                        let _ = sb.load(&bytes);
-                    }
-                }
-                let mut rng = RandAbstract::new(zomboid_engine::java::Random::new(12345));
-                match desktop_climate::init_desktop_climate(
-                    &root,
-                    st,
-                    Some(clk),
-                    &sb,
-                    save_dir.as_deref(),
-                    "Sandbox",
-                    0,
-                    true,
-                    &mut rng,
-                ) {
-                    Ok(mut cl) => {
-                        let _ = desktop_climate::tick_desktop_climate(&mut cl, clk, &mut rng);
-                        if explicit_tod.is_some() || a.iter().any(|s| s == "--climate-light") {
-                            // the ported light (lighting.rs) replaces this global colour proxy unless `--no-light`
-                            if !a.iter().any(|s| s == "--no-light") {
-                                cam.light_rgb = [1.0; 3];
-                            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(&cl, true) {
-                                // `exterior_light_proxy` multiplies `exterior * global_light_intensity` (~0.52 at noon);
-                                // scale to match the original PZ screen shader's ~1.0 midday exposure while keeping
-                                // authentic dawn/dusk tints and deep-blue night visibility.
-                                cam.light_rgb = [
-                                    (rgb[0] * 1.9).clamp(0.18, 1.0),
-                                    (rgb[1] * 1.9).clamp(0.20, 1.0),
-                                    (rgb[2] * 1.9).clamp(0.26, 1.0),
-                                ];
-                            }
-                            cam.fog = cl
-                                .manager
-                                .get_climate_float(FLOAT_FOG_INTENSITY)
-                                .get_final_value();
-                            println!(
-                                "climate: time={:.2} temp={:.1}C rgb=({:.2},{:.2},{:.2}) fog={:.2}",
-                                clk.time,
-                                cl.manager.get_temperature(),
-                                cam.light_rgb[0],
-                                cam.light_rgb[1],
-                                cam.light_rgb[2],
-                                cam.fog
-                            );
-                        }
-                        Some(cl)
-                    }
-                    Err(e) => {
-                        log::warn!("climate init skipped: {e}");
-                        None
-                    }
-                }
-            } else {
-                None
+        let shot_climate = if let (Some(st), Some(clk)) =
+            (scene.state.as_ref(), shot_clock.as_ref())
+        {
+            use zomboid_engine::zombie::{
+                core::random::rand_abstract::RandAbstract,
+                iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
+                sandbox_options::SandboxOptions,
             };
+            let mut sb = SandboxOptions::new();
+            if let Some(dir) = save_dir.as_deref() {
+                if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
+                    let _ = sb.load(&bytes);
+                }
+            }
+            let mut rng = RandAbstract::new(zomboid_engine::java::Random::new(12345));
+            match desktop_climate::init_desktop_climate(
+                &root,
+                st,
+                Some(clk),
+                &sb,
+                save_dir.as_deref(),
+                "Sandbox",
+                0,
+                true,
+                &mut rng,
+            ) {
+                Ok(mut cl) => {
+                    let _ = desktop_climate::tick_desktop_climate(&mut cl, clk, &mut rng);
+                    if explicit_tod.is_some() || a.iter().any(|s| s == "--climate-light") {
+                        // the ported light (lighting.rs) replaces this global colour proxy unless `--no-light`
+                        if !a.iter().any(|s| s == "--no-light") {
+                            cam.light_rgb = [1.0; 3];
+                        } else if let Some(rgb) = desktop_climate::exterior_light_proxy(&cl, true) {
+                            // `exterior_light_proxy` multiplies `exterior * global_light_intensity` (~0.52 at noon);
+                            // scale to match the original PZ screen shader's ~1.0 midday exposure while keeping
+                            // authentic dawn/dusk tints and deep-blue night visibility.
+                            cam.light_rgb = [
+                                (rgb[0] * 1.9).clamp(0.18, 1.0),
+                                (rgb[1] * 1.9).clamp(0.20, 1.0),
+                                (rgb[2] * 1.9).clamp(0.26, 1.0),
+                            ];
+                        }
+                        cam.fog = cl
+                            .manager
+                            .get_climate_float(FLOAT_FOG_INTENSITY)
+                            .get_final_value();
+                        println!(
+                            "climate: time={:.2} temp={:.1}C rgb=({:.2},{:.2},{:.2}) fog={:.2}",
+                            clk.time,
+                            cl.manager.get_temperature(),
+                            cam.light_rgb[0],
+                            cam.light_rgb[1],
+                            cam.light_rgb[2],
+                            cam.fog
+                        );
+                    }
+                    Some(cl)
+                }
+                Err(e) => {
+                    log::warn!("climate init skipped: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         return screenshot(
             &root,
             save_dir.as_deref(),
@@ -6825,8 +6932,13 @@ fn run_main_with_character(
         return desktop_controls_trace(&root, &scene, world.player, world.clock.as_ref());
     }
     if a.iter().any(|s| s == "--continue-trace") {
-        let dir = save_dir.as_deref().ok_or_else(|| anyhow::anyhow!("Continue has no save"))?;
-        let state = scene.state.as_ref().ok_or_else(|| anyhow::anyhow!("Continue has no engine world"))?;
+        let dir = save_dir
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("Continue has no save"))?;
+        let state = scene
+            .state
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Continue has no engine world"))?;
         let player = zomboid_engine::zombie::characters::iso_player::player_db::load_saved_player(
             &root,
             &dir.join("players.db"),
@@ -6834,7 +6946,11 @@ fn run_main_with_character(
             &state.world.scripts,
         )
         .map_err(anyhow::Error::msg)?;
-        let desc = player.character.descriptor.as_ref().ok_or_else(|| anyhow::anyhow!("Continue has no character descriptor"))?;
+        let desc = player
+            .character
+            .descriptor
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Continue has no character descriptor"))?;
         let (appearance, worn) =
             zomboid_engine::zombie::lua::character_spawn::SelectedCharacter::from_saved_player(
                 &root,
@@ -6980,8 +7096,13 @@ fn run_main_with_character(
         );
         println!("PLAYER needs thresholds and carrying strength OK");
         if selected_character.is_some() {
-            let dir = save_dir.as_deref().ok_or_else(|| anyhow::anyhow!("new-game save missing"))?;
-            let state = scene.state.as_ref().ok_or_else(|| anyhow::anyhow!("new-game engine state missing"))?;
+            let dir = save_dir
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("new-game save missing"))?;
+            let state = scene
+                .state
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("new-game engine state missing"))?;
             let pos = p.position();
             new_game_save::write_player(
                 &root,
@@ -6991,7 +7112,10 @@ fn run_main_with_character(
                 &p,
             )
             .map_err(anyhow::Error::msg)?;
-            println!("NEW GAME SAVED x={:.6} y={:.6} z={:.6}", pos.x, pos.y, pos.z);
+            println!(
+                "NEW GAME SAVED x={:.6} y={:.6} z={:.6}",
+                pos.x, pos.y, pos.z
+            );
         }
         return Ok(());
     }

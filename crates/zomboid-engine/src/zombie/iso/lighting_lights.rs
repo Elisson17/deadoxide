@@ -35,6 +35,9 @@ pub struct LightPower {
 pub struct LightFeed {
     pub lamps: Vec<GlobalLight>,
     pub rooms: Vec<RoomLight>,
+    /// the room (`IsoMetaGrid.iso_rooms` index) of each entry of `rooms`: `IsoRoomLight.room`, what
+    /// `IsoRoom.findRoomLightByID` searches
+    pub room_of: Vec<usize>,
 }
 
 /// zombie.iso.objects.IsoLightSwitch's fields a lamp needs.
@@ -52,7 +55,13 @@ struct Switch {
     saved: bool,
 }
 
-fn switch_of(o: &IsoObject, sq: &IsoGridSquare, sm: &IsoSpriteManager, alias: &TilePropertyAliasMap, rooms_active: &dyn Fn(usize) -> bool) -> Switch {
+fn switch_of(
+    o: &IsoObject,
+    sq: &IsoGridSquare,
+    sm: &IsoSpriteManager,
+    alias: &TilePropertyAliasMap,
+    rooms_active: &dyn Fn(usize) -> bool,
+) -> Switch {
     let props = o.sprite.map(|s| &sm.sprite(s).properties);
     let has_red = props.is_some_and(|p| p.has_str(alias, pt::RED_LIGHT));
     let street = props.is_some_and(|p| p.has_str(alias, pt::STREETLIGHT));
@@ -93,7 +102,10 @@ fn switch_of(o: &IsoObject, sq: &IsoGridSquare, sm: &IsoSpriteManager, alias: &T
 
 /// `Float.parseFloat(prop) / 255.0F` of a light colour property.
 fn channel(p: &PropertyContainer, alias: &TilePropertyAliasMap, name: &str) -> f32 {
-    p.get(alias, name).and_then(crate::java::parse_float).unwrap_or(0.0) / 255.0
+    p.get(alias, name)
+        .and_then(crate::java::parse_float)
+        .unwrap_or(0.0)
+        / 255.0
 }
 
 /// A placed light source before its `addLight` conversion (`IsoLightSource`).
@@ -136,11 +148,25 @@ pub fn check_lights(
         for x in 0..8 {
             for y in 0..8 {
                 for z in c.get_min_level()..=c.get_max_level() {
-                    let Some(sq) = c.get_squares_for_level(z).get((x + y * 8) as usize).and_then(|s| s.as_deref()) else {
+                    let Some(sq) = c
+                        .get_squares_for_level(z)
+                        .get((x + y * 8) as usize)
+                        .and_then(|s| s.as_deref())
+                    else {
                         continue;
                     };
                     for o in &sq.objects {
-                        collect_object(o, sq, sm, alias, get, power, &rooms_active, &mut lamps, &mut with_switch);
+                        collect_object(
+                            o,
+                            sq,
+                            sm,
+                            alias,
+                            get,
+                            power,
+                            &rooms_active,
+                            &mut lamps,
+                            &mut with_switch,
+                        );
                     }
                     if let Some(r) = sq.room {
                         let def = meta.room(meta.iso_rooms[r].def);
@@ -159,6 +185,7 @@ pub fn check_lights(
                 seen_rooms.push(r);
                 let def = meta.room(meta.iso_rooms[r].def);
                 for rect in &def.rects {
+                    feed.room_of.push(r);
                     feed.rooms.push(RoomLight {
                         id: 100000 + feed.rooms.len() as i32 + 1,
                         x: rect.x,
@@ -175,9 +202,19 @@ pub fn check_lights(
         }
     }
     // IsoRoomLight.isInBounds: the rectangle widened by 5 touches the window
-    feed.rooms.retain(|l| l.x - 5 < xmax && l.x + l.width + 5 > xmin && l.y - 5 < ymax && l.y + l.height + 5 > ymin);
+    let in_bounds = |l: &RoomLight| {
+        l.x - 5 < xmax && l.x + l.width + 5 > xmin && l.y - 5 < ymax && l.y + l.height + 5 > ymin
+    };
+    let keep: Vec<bool> = feed.rooms.iter().map(in_bounds).collect();
+    let mut k = keep.iter();
+    feed.room_of.retain(|_| *k.next().unwrap_or(&false));
+    feed.rooms.retain(in_bounds);
     for (i, l) in lamps.iter().enumerate() {
-        if !(l.x - l.radius < xmax && l.x + l.radius > xmin && l.y - l.radius < ymax && l.y + l.radius > ymin) {
+        if !(l.x - l.radius < xmax
+            && l.x + l.radius > xmin
+            && l.y - l.radius < ymax
+            && l.y + l.radius > ymin)
+        {
             continue;
         }
         // checkLights: addLight(id, x, y, z + 32, min(radius, 20), clamp(r * 2, 0, 1) ..., active)
@@ -210,12 +247,20 @@ fn collect_object(
 ) {
     let Some(sprite) = o.sprite else { return };
     let props = &sm.sprite(sprite).properties;
-    let has_rgb = props.has_str(alias, pt::RED_LIGHT) && props.has_str(alias, pt::GREEN_LIGHT) && props.has_str(alias, pt::BLUE_LIGHT);
+    let has_rgb = props.has_str(alias, pt::RED_LIGHT)
+        && props.has_str(alias, pt::GREEN_LIGHT)
+        && props.has_str(alias, pt::BLUE_LIGHT);
     let radius_prop = props
         .get(alias, pt::LIGHT_RADIUS)
         .and_then(crate::java::parse_int)
         .filter(|r| *r > 0);
-    let rgb = |p: &PropertyContainer| [channel(p, alias, pt::RED_LIGHT), channel(p, alias, pt::GREEN_LIGHT), channel(p, alias, pt::BLUE_LIGHT)];
+    let rgb = |p: &PropertyContainer| {
+        [
+            channel(p, alias, pt::RED_LIGHT),
+            channel(p, alias, pt::GREEN_LIGHT),
+            channel(p, alias, pt::BLUE_LIGHT),
+        ]
+    };
     match &o.kind {
         ObjectKind::IsoLightSwitch => {
             let s = switch_of(o, sq, sm, alias, rooms_active);
@@ -227,7 +272,11 @@ fn collect_object(
             }
             // the lamp: CellLoader (radius 10) or IsoLightSwitch.createLightSource (radius 8)
             let radius = radius_prop.unwrap_or(if s.saved { 8 } else { 10 });
-            let colour = if s.can_be_modified { s.primary } else { rgb(props) };
+            let colour = if s.can_be_modified {
+                s.primary
+            } else {
+                rgb(props)
+            };
             // the source starts active (CellLoader) or `activated` (createLightSource), then checkLights moves it
             let mut active = if s.saved { s.activated } else { true };
             // IsoLightSwitch.canSwitchLight
@@ -236,12 +285,23 @@ fn collect_object(
                 is_building_square(Some(sq))
                     || s.street_light
                     || (-1..=0).any(|dz| {
-                        (-1..=1).any(|dx| (-1..=1).any(|dy| (dx, dy, dz) != (0, 0, 0) && is_building_square(get.get_grid_square(sq.x + dx, sq.y + dy, sq.z + dz))))
+                        (-1..=1).any(|dx| {
+                            (-1..=1).any(|dy| {
+                                (dx, dy, dz) != (0, 0, 0)
+                                    && is_building_square(get.get_grid_square(
+                                        sq.x + dx,
+                                        sq.y + dy,
+                                        sq.z + dz,
+                                    ))
+                            })
+                        })
                     })
             } else {
                 false
             };
-            let mut has_power = s.has_bulb && ((!s.use_battery && electricity_around) || (s.can_be_modified && s.use_battery && s.has_battery && s.power > 0.0));
+            let mut has_power = s.has_bulb
+                && ((!s.use_battery && electricity_around)
+                    || (s.can_be_modified && s.use_battery && s.has_battery && s.power > 0.0));
             if s.street_light && (power.night < 0.5 || !power.hydro) {
                 has_power = false;
             }
@@ -250,7 +310,14 @@ fn collect_object(
             } else if !active && has_power && s.activated {
                 active = true;
             }
-            lamps.push(Lamp { x: sq.x, y: sq.y, z: sq.z, rgb: colour, radius, active });
+            lamps.push(Lamp {
+                x: sq.x,
+                y: sq.y,
+                z: sq.z,
+                rgb: colour,
+                radius,
+                active,
+            });
         }
         ObjectKind::IsoObject | ObjectKind::IsoThumpable(_) if has_rgb => {
             // IsoObject.addLightSourceToWorld: not hydro powered; active = checkObjectPowered (PLACEHOLDER below)
@@ -260,7 +327,14 @@ fn collect_object(
             } else {
                 power.hydro && is_building_square(Some(sq))
             };
-            lamps.push(Lamp { x: sq.x, y: sq.y, z: sq.z, rgb: rgb(props), radius: radius_prop.unwrap_or(10), active });
+            lamps.push(Lamp {
+                x: sq.x,
+                y: sq.y,
+                z: sq.z,
+                rgb: rgb(props),
+                radius: radius_prop.unwrap_or(10),
+                active,
+            });
         }
         _ => {}
     }

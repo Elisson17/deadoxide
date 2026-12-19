@@ -1289,9 +1289,14 @@ impl SceneState {
             let (wx, wy) = (x.div_euclid(8), y.div_euclid(8));
             let chunk = match self.chunk_index.get(&(wx, wy)) {
                 Some(&i) => Some(&mut self.chunks[i]),
-                None => self.stream.as_mut().and_then(|s| s.parked.get_mut(&(wx, wy))),
+                None => self
+                    .stream
+                    .as_mut()
+                    .and_then(|s| s.parked.get_mut(&(wx, wy))),
             };
-            let Some(sq) = chunk.and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z)) else {
+            let Some(sq) =
+                chunk.and_then(|c| c.get_grid_square_mut(x.rem_euclid(8), y.rem_euclid(8), z))
+            else {
                 continue;
             };
             if let Some(save) = sq.save.as_mut() {
@@ -7620,6 +7625,14 @@ impl Scene {
             .rev()
             .find(|n| st.get_grid_square(sx, sy, *n).is_some())
             .map(|n| (sx, sy, n))
+    }
+
+    /// What `ModelInstance.PlayerData.updateLights` reads of a square besides its light: `IsoGridSquare.isOutside()` and
+    /// `getRoom()` (the `IsoMetaGrid.iso_rooms` index). `None` when the square is not resident.
+    pub fn square_outside_room(&self, x: i32, y: i32, z: i32) -> Option<(bool, Option<usize>)> {
+        let st = self.state.as_ref()?;
+        let sq = st.get_grid_square(x, y, z)?;
+        Some((sq.has(IsoFlagType::exterior), sq.room))
     }
 
     /// IsoGameCharacter.getMinFloorZ / getHeightAboveFloor, with resident

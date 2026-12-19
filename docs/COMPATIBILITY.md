@@ -3097,6 +3097,24 @@ Now: `CutawayView` keeps one `LightingState` per window and only re-runs the pas
 - Unit-tested only (independent values, NOT oracle-proven): the polygon geometry, the persistence of the flags (`lighting_native` tests), the depth/projection helpers. UNKNOWN: the shadow's pixels against the original.
 - PLACEHOLDER: shadow polygons use a full-resolution depth target (original: half resolution), are drawn after the translucent floors (original: inside the translucent loop of the player's level), the window is the view's 9x9 chunks (original: the chunk map), the vehicle reverse look flip and `isDirty` zoom term are not modelled, the saved `vis` byte is not flushed unless the chunk is exported for another reason.
 
+## The character's model lights (ModelInstance.updateLights, main, 2026-12-19, Windows)
+
+What the original does (read from `decompiled-42.23/`; the original game was NOT launched): `ModelInstance.PlayerData.updateLights` (once per frame per player and model) takes the four lower vertex colours of the character's square, interpolated at (x%1, y%1) (mixed with the square above when z frac > 0.2), as the target ambient, and steps the current ambient towards it by (target - cur) / (10 * multiplier). It fades five frame lights (signum / (60 * multiplier)) chosen from the square's `ResultLight`s: a room light (flag 1) moves to the character one level up, at 0.7 times its colour, while the room still has it (`IsoRoom.findRoomLightByID`). A torch (flag 2) is skipped when its id is the player's own (pi*4+1..pi*4+4). The player's own flashlight goes in slot 2 when at most three lights reach the square. Lights 3 and 4 are ambient * 1.7 / 4 at +-2 tiles, radius 5000, when the square is outside or in a room. `Shader.startCharacter` hands them to `basicEffect.frag` through `setLight` (direction in model space, colour * clamp(1 - dist/rad)) and `setAmbient(ambient * 0.45)`. The fragment shader sums the five diffuse terms plus the ambient, each channel capped at 1. The UI previews (`AnimatedModel.DoRender`, UI3DModel) never get `setAmbient`/`setLights`, so they use a white ambient, `outside` true, and lights 3/4 at the origin +-2.
+
+- PROVEN: oracle `modellights` (`tools/oracle.d/1790-modellights.sh`, probe `tests/original_probe/ModelLightsProbe.java` running the original `ModelInstance.PlayerData.updateLights` by reflection, `tests/model_lights_scenarios.txt`, 12 scenarios: street by day at multipliers 1/2/0.5, room lamp, room light kept then removed, other players' torches and the player's own, the flashlight, five lights, stairs mixes with the square above, roof): `OK modellights: 306 lines identical` (ambient and the five effect lights per frame). Code: `zombie/core/skinnedmodel/model/model_instance.rs`.
+- Unit-tested only (hand-computed values, NOT oracle-proven: these values go to the GPU): `zombie/core/skinnedmodel/shader/shader.rs` (`Shader.setLight`, `character_lights` = `startCharacter`'s light part, `ui_model_lights` = `AnimatedModel.DoRender` without lights).
+- Client: the local player runs `updateLights` once per drawn frame (`main.rs` `player_model_lights`) from the cutaway's `LightMap`. `SquareLight` now also decodes `lightsCount` and the first four lights of the 43 ints; the fifth light's colour is not in them. `IsoRoom.roomLights` ids come from the light feed (`LightFeed.room_of`), and outside/room from `Scene::square_outside_room`. `character.wgsl` follows `basicEffect.frag`'s lighting. The creation-screen avatar uses `ui_model_lights`.
+- The other lighting oracles stay byte-identical after the change (Windows, 2026-12-19): `lightingcolor` 3962 lines, `lightingvis` 17706, `lightingmemory` 1844, `cutaway` 2752, `cutawaymask` 195580; `cargo test --release -p zomboid-client` (85) and `-p zomboid-scene --lib` (81) pass, the menu avatar tests with `--include-ignored` (3) pass.
+- Shots (not compared with the original): `screenshots/lighting/model_lights_t23.png`, `model_lights_t12.png` (save `2026-11-28_18-31-51` scratch copy, `--real-player`, 1280x720).
+- UNKNOWN: the character's pixels against the original (never measured), in game and in the creation screen (the old approximation, 0.45 + 0.55 * diffuse from the camera, was not measured either).
+- PLACEHOLDER:
+  - the multiplier is 0.8 * min(60 * frame seconds, 5): `FPSTracking.frameStep`'s instant FPS, with `GameTime.multiplier`, bias and perObject at 1;
+  - the torch strength is 0 (no active light item in the client yet);
+  - the forward vector comes from the rendered angle;
+  - zombies and other characters keep the old camera light;
+  - `HueChange`, `TintColour` and `Alpha` of `basicEffect.frag` are not applied;
+  - `DebugOptions nolighting` is not read.
+
 ## The loading screen's walking man (feat/loading-anim, 2026-12-13, Windows)
 
 What the original does (read from `decompiled/`; the original game was NOT launched): `GameLoadingState.renderProgressIndicator` asks
