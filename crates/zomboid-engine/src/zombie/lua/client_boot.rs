@@ -484,6 +484,53 @@ impl MenuSession {
         Ok(())
     }
 
+    /// Core.getInstance()'s object (None without a client's startup)
+    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> Option<R> {
+        match super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.core.Core"),
+        ) {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_methods::CoreObject>()
+                .map(|c| f(&mut c.options.borrow_mut())),
+            _ => None,
+        }
+    }
+
+    /// A boolean Core option (`Core.getInstance().getOptionLockCursorToWindow()` and its kind) as it stands now.
+    pub fn core_option_bool(&self, field: &str) -> bool {
+        self.core_options(|o| matches!(o.get(field), Opt::Bool(x) if x.value))
+            .unwrap_or(false)
+    }
+
+    /// An integer Core option (`getOptionClockSize`, `getOptionClockFormat`) as it stands now.
+    pub fn core_option_int(&self, field: &str) -> i32 {
+        self.core_options(|o| match o.get(field) {
+            Opt::Int(x) => x.value,
+            _ => 0,
+        })
+        .unwrap_or(0)
+    }
+
+    /// zombie.ui.Clock.render into the frame's sprite list (UIManager.render draws the Clock after the UI elements):
+    /// the client's textures and file system are the ones the Lua UI uses.
+    pub fn render_clock(
+        &mut self,
+        clock: &mut crate::zombie::ui::clock::Clock,
+        env: &crate::zombie::ui::clock::ClockEnv,
+    ) {
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let mut textures = client.textures.borrow_mut();
+        let mut tx = crate::zombie::ui::clock::ClockTextures {
+            textures: &mut textures,
+            fs: &client.fs,
+        };
+        clock.render(env, &mut tx, &mut self.lm.statics.state.sprite_renderer.borrow_mut());
+    }
+
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
     /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
     /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).
@@ -742,6 +789,15 @@ impl MenuSession {
             self.start_loading();
         }
         self.with_states(|m, s| m.update(s))?;
+        // SpeedControls.SetCurrentGameSpeed's SoundManager.setMusicState
+        let music = super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .pending_music_state
+            .take();
+        if let Some(state) = music {
+            self.loading.sound.set_music_state(state);
+        }
         self.lm
             .statics
             .state
@@ -750,6 +806,20 @@ impl MenuSession {
             .pre_populating();
         self.with_states(|m, s| m.render(s))?;
         Ok(self.sprites())
+    }
+
+    /// UIManager.init makes the SpeedControls with the in-game UI: from here setGameSpeed and isGamePaused work.
+    pub fn make_speed_controls(&self) {
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .exists = true;
+    }
+
+    /// `UIManager.visibleAllUi` and GameTime.isGamePaused (what the game's Lua left, for the world scene).
+    pub fn ui_flags(&self) -> (bool, bool) {
+        let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+        (ui.visible_all_ui, ui.speed.is_game_paused())
     }
 
     /// The sprites the last frame queued (the main list).

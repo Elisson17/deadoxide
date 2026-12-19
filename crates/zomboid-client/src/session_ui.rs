@@ -233,3 +233,76 @@ impl SessionUiLayer {
         }
     }
 }
+
+/// What the world scene tells the session's UI each frame: the inputs of zombie.ui.Clock (GameTime, ClimateManager,
+/// `UIManager.visibleAllUi` and the player's worn AlarmClock / AlarmClockClothing, what `Clock.resize` looks for).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IngameStatus {
+    /// The world scene has a player and sets this
+    pub valid: bool,
+    pub ui_visible: bool,
+    /// GameTime.getTimeOfDay / getDay / getMonth (0-based day and month)
+    pub time_of_day: f32,
+    pub day: i32,
+    pub month: i32,
+    /// ClimateManager.getAirTemperatureForCharacter(player, false)
+    pub air_temperature: f32,
+    pub worn_clock: Option<WornClock>,
+}
+
+/// A worn AlarmClock / AlarmClockClothing
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WornClock {
+    /// `item.hasTag(ItemTag.DIGITAL)`
+    pub digital: bool,
+    pub alarm_set: bool,
+    pub ringing: bool,
+}
+
+static STATUS: Mutex<IngameStatus> = Mutex::new(IngameStatus {
+    valid: false,
+    ui_visible: true,
+    time_of_day: 0.0,
+    day: 0,
+    month: 0,
+    air_temperature: 0.0,
+    worn_clock: None,
+});
+
+pub fn set_status(s: IngameStatus) {
+    if let Ok(mut g) = STATUS.lock() {
+        *g = s;
+    }
+}
+
+pub fn status() -> IngameStatus {
+    STATUS.lock().map(|g| *g).unwrap_or_default()
+}
+
+/// What the world window's input gives the menu session (Mouse.update and GameKeyboard.update read the window's own
+/// devices in the original; the world `App` owns the window here), and what the session's Lua left for the world.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionInput {
+    /// The cursor in window pixels, and the window's size
+    pub cursor_px: (f64, f64),
+    pub window: (u32, u32),
+    pub buttons: [bool; 8],
+    /// LWJGL key codes down
+    pub keys: std::collections::BTreeSet<usize>,
+    /// `UIManager.visibleAllUi` is false: the in-game menu (MainScreen) has the input
+    pub menu_open: bool,
+    /// GameTime.isGamePaused (SpeedControls' current speed is 0)
+    pub paused: bool,
+}
+
+static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
+
+/// Edits the shared input state.
+pub fn with_input<R>(f: impl FnOnce(&mut SessionInput) -> R) -> Option<R> {
+    let mut g = INPUT.lock().ok()?;
+    Some(f(g.get_or_insert_with(Default::default)))
+}
+
+pub fn input() -> SessionInput {
+    with_input(|i| i.clone()).unwrap_or_default()
+}

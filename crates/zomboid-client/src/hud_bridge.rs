@@ -2,7 +2,7 @@
 //! save files) and the 1:1 `zomboid-ui` HUD (`ClockAssets`, `Moodles/64`, `Sidebar/48`, BMFont)
 //! + `zomboid-audio` (`BankIndex`, 3,490 FMOD events + 2D `SpatialMix`).
 use crate::desktop_player::DesktopPlayer;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zomboid_audio::{AudioEngine, ResolvedSound};
 use zomboid_engine::zombie::{
     characters::stats::CharacterStat, scripting::objects::moodle_type::ALL_MOODLE_TYPES,
@@ -39,7 +39,6 @@ pub struct LiveHud {
     pub state: UiState,
     pub audio: AudioEngine,
     base_session: GameSession,
-    save_dir: Option<PathBuf>,
     pub enabled: bool,
     pub speed: u8,
     pub paused: bool,
@@ -100,7 +99,6 @@ impl LiveHud {
             state,
             audio,
             base_session,
-            save_dir: save_dir.map(Path::to_path_buf),
             enabled: opts.enabled,
             speed: 1,
             paused: false,
@@ -451,35 +449,14 @@ impl LiveHud {
             let listener = (snap.player.x, snap.player.y, snap.player.z);
             self.dispatch_sound(listener, "UI/Click", listener, 0.8);
         }
-        match action {
-            UiHitAction::CycleSpeed => {
-                self.speed = match self.speed {
-                    0 => 1,
-                    1 => 2,
-                    2 => 3,
-                    _ => 0,
-                };
-                self.paused = self.speed == 0;
-            }
-            UiHitAction::MenuResume => {
-                self.state.show_main_menu = false;
-                self.paused = false;
-            }
-            UiHitAction::MenuSave => {
-                self.base_session.player_x = snap.player.x;
-                self.base_session.player_y = snap.player.y;
-                self.base_session.player_z = snap.player.z;
-                let out = self
-                    .save_dir
-                    .as_deref()
-                    .map(|d| d.join("session_snapshot.json"))
-                    .unwrap_or_else(|| PathBuf::from("session_snapshot.json"));
-                match self.base_session.save_snapshot_json(&out) {
-                    Ok(()) => println!("save: wrote HUD snapshot -> {}", out.display()),
-                    Err(e) => log::error!("save HUD snapshot {}: {e}", out.display()),
-                }
-            }
-            _ => {}
+        if action == UiHitAction::CycleSpeed {
+            self.speed = match self.speed {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                _ => 0,
+            };
+            self.paused = self.speed == 0;
         }
         action
     }
@@ -539,6 +516,8 @@ pub fn draw_hud_overlay(
 ) -> anyhow::Result<()> {
     let mut hud = LiveHud::new(device, queue, format, root, save_dir, opts);
     let snap = hud.snapshot_from_desktop(real_player, clock, climate);
+    // zombie.ui.Clock (the original's, not an imitation) over the scene, only with a worn watch
+    crate::clock_overlay::draw(device, queue, view, size, root, &ingame_status(real_player, clock, climate));
     if opts.show_minimap || opts.show_worldmap {
         hud.populate_minimap(scene, real_player, snap.player.x, snap.player.y);
     }
@@ -606,4 +585,42 @@ pub fn draw_hud_overlay(
     }
     hud.draw(device, queue, view, size, &snap);
     Ok(())
+}
+
+/// What zombie.ui.Clock reads each frame, from the world scene: `GameTime` (time of day, 0-based day and month),
+/// `ClimateManager` (PLACEHOLDER: the outdoor temperature `getTemperature()`, not `getAirTemperatureForCharacter`'s
+/// room and vehicle branches) and `Clock.resize`'s search of the player's worn items for an AlarmClock /
+/// AlarmClockClothing (the worn entries of the player's equipment; `Clock.resize`'s second loop over the inventory's
+/// `isWorn() || isEquipped()` items finds the same ones).
+pub fn ingame_status(
+    real_player: Option<&DesktopPlayer>,
+    clock: Option<&GameClock>,
+    climate: Option<&zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+) -> crate::session_ui::IngameStatus {
+    use crate::session_ui::{IngameStatus, WornClock};
+    let (Some(p), Some(c)) = (real_player, clock) else {
+        return IngameStatus::default();
+    };
+    let inv = &p.controller.player.inventory;
+    let mut worn_clock = None;
+    for w in inv.equipment().worn() {
+        if let Some(a) = inv.items().get(w.item).and_then(|it| it.alarm_data()) {
+            let prev: Option<WornClock> = worn_clock;
+            worn_clock = Some(WornClock {
+                // `this.digital | item.hasTag(ItemTag.DIGITAL)` over every worn clock
+                digital: prev.is_some_and(|w| w.digital) || a.is_digital,
+                alarm_set: prev.is_some_and(|w| w.alarm_set) || a.alarm_set,
+                ringing: prev.is_some_and(|w| w.ringing) || a.is_ringing(),
+            });
+        }
+    }
+    IngameStatus {
+        valid: true,
+        ui_visible: !crate::session_ui::input().menu_open,
+        time_of_day: c.time,
+        day: i32::from(c.day),
+        month: i32::from(c.month),
+        air_temperature: climate.map_or(0.0, |cl| cl.manager.get_temperature()),
+        worn_clock,
+    }
 }

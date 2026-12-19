@@ -329,6 +329,7 @@ live_or_ported!(
         "isModalVisible",
         "isShowPausedMessage",
         "setShowPausedMessage",
+        "setVisibleAllUI",
         "setPlayerInventory",
         "setPlayerInventoryTooltip",
     ]
@@ -453,6 +454,13 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             static_args(n, 1)?;
             let el = element_arg(cf, 0)?.ok_or_else(npe)?;
             ui_manager(s).borrow_mut().remove_element(&el);
+            Ok(0)
+        },
+        // zombie.ui.UIManager.setVisibleAllUI: `visibleAllUi = visible`
+        ("zombie.ui.UIManager", "setVisibleAllUI") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let b = boolean_arg(cf, 0)?;
+            ui_manager(s).borrow_mut().visible_all_ui = b;
             Ok(0)
         },
         ("zombie.ui.UIManager", "setShowPausedMessage") => |s, _, cf, n| {
