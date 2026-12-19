@@ -352,8 +352,8 @@ The client's GameLoadingState/LoadingQueueState host (`zombie/lua/loading_host.r
 `SoundManager.setMusicState` (`audio/sound_manager.rs`: the `ParameterMusicState` state and its labels 0..4; an unknown name
 gives the Java `General.warn` text), `WorldMapImages.Reset` (`world_map/world_map_images.rs`: the `s_filenameToImages` cache is cleared),
 `WorldMapVisited.Reset` (`WorldMapVisited::reset`: destroy and drop the instance) and `ChunkMapFilenames.clear` (`chunk_map_filenames.rs`:
-dirFile, cacheDir and wxFolders emptied). PLACEHOLDER: the FMOD "MusicState" global parameter is only kept, nothing plays; WorldMapImages
-holds no pyramid textures; ChunkMapFilenames' constructor listing, getFilename and getDir are still not ported (iso_chunk_load builds the paths).
+dirFile, cacheDir and wxFolders emptied). PLACEHOLDER: the FMOD "MusicState" global parameter is only kept, nothing plays; (WorldMapImages
+now holds its pyramids: see "Spawn screen map drawn from the image pyramid"); ChunkMapFilenames' constructor listing, getFilename and getDir are still not ported (iso_chunk_load builds the paths).
 Proof: unit tests with expected values read from the Java (switch cases and State labels, the Reset/clear bodies) and the `gameloading`
 and `loadingqueue` oracle cases, whose host calls are unchanged.
 
@@ -2830,8 +2830,15 @@ Verified:
   remains opt-in and has no matching golden hash.
 
 The first slice stopped at `ResourceLocation.of` while applying the initial outfit. See the follow-up below for
-the outfit, hair and beard support measured after that change. The preview still uses the client's isometric
-projection; the appearance screen's exact camera, animation choices and original pixels remain UNKNOWN.
+the outfit, hair and beard support measured after that change. Camera (2026-12-19): the preview no longer fits the
+mesh into the client's isometric projection; it uses `AnimatedModel.UIModelCamera.Begin` literally
+(`character_renderer.rs::ui_camera_rows`: ortho of `sizeV = (isometric ? 22 : 25) - zoom` scaled by sqrt(2048) with
+x mirrored, `rotate(PI/6, X) * rotate(angle + PI/4, Y)` when isometric else `rotate(angle, Y)`, then the offset
+`(xOffset, yOffset or -0.45/-0.5, 0)` of UI3DModel.Drawer.init), with the angle AnimationPlayer.getRenderedAngle gives
+after `SetForceDir` (`getDirection(x, y) + PI/2`). The appearance screen (`setIsometric(false)`, `setZoom(-3)`) now
+shows the whole character from the front, filling the panel; `setFacePreview` (zoom 14, yOffset -0.85) frames the
+head. Not compared with a screenshot of the real screen: the lighting (one diffuse term + ambient), the idle
+animation's frame and the pixels remain UNKNOWN.
 The spawn flow is outside these tests.
 
 ### Hair, beard and clothing controls (2026-12-10, Windows)
@@ -2853,8 +2860,14 @@ Verified:
   (45,225 lines). The split `menucharacter` diagnostic agrees through frame 29; frames 30 and 31 have 31 draws
   in headless Java and 721 in Rust. Full appearance-screen parity remains UNKNOWN.
 
-The start screen subset uses installed vanilla outfit assets. Full worn-item stacking and exclusivity, body
-stubble overlays, hat-specific hair variations and decal controls have not been verified end to end.
+The start screen subset uses installed vanilla outfit assets. Worn items (2026-12-19): `SurvivorDesc.setWornItem`
+now runs `WornItems.setItem` literally over the descriptor's list (`exposed_boot.rs::menu_worn_set_item`, group
+"Human"): the item at the same location goes unless the location is multi-item, every item at a location exclusive
+with it goes (`BodyLocations.lua`'s `setExclusive`: a skirt takes trousers and shorts off), the same item worn
+elsewhere is removed, and the new one is inserted before the first item whose location comes later in the group.
+Before, only the same location was replaced, so a random outfit could show shorts over a long skirt. Test:
+`menu_session::a_long_skirt_takes_the_trousers_off_the_descriptor` (the installed Lua and items). Body stubble
+overlays, hat-specific hair variations and decal controls have not been verified end to end.
 
 ### Spawn region and new-game avatar (2026-12-10, Windows)
 
@@ -2884,9 +2897,33 @@ forest.pyramid.zip) or `addImagePyramid(info.spawnSelectImagePyramid)` (Muldraug
 the lists of data files and pyramids with the original's existence checks and de-duplication, so the real Lua lays the
 panel out for Muldraugh and the other regions. Trace result: `--new-game-trace` passes the spawn screen check
 (`hasSomethingToDisplay`, width > 0, an image) and ends at a controllable player at Rosewood.
-PLACEHOLDER (clearly labelled in `client_boot.rs`): the map itself is not drawn (WorldMapRenderer, data parsing and
-ImagePyramid are not ported); an `ISImage` over the panel shows the folder's thumb.png, else worldmap.png. Not measured
-against a screenshot of the real screen: UNKNOWN.
+
+Spawn screen map drawn from the image pyramid (2026-12-19, 42.23, branch feat/worldmap-pyramid). Ported:
+`zombie.worldMap.ImagePyramid` (`world_map/image_pyramid.rs`: pyramid.txt, the zip's tiles, the request numbers,
+the loading queue, `calculateRequiredTiles` and the lower-resolution fallback), `WorldMapImages` and its cache
+(`world_map_images.rs`), the view half of `WorldMapRenderer` (`world_map_renderer.rs`: `calcMatrices`, the camera ray,
+`uiToWorld`/`worldToUI`, `zoomAt`, `centerOn`, `moveView`, `setZoom`, `resetView`, `transitionTo`, `updateView`) and of
+its `Drawer` (`calcVisiblePyramidTiles` through `rasterize.rs`, `renderImagePyramid`, `paintAreasOutsideBounds`,
+`renderWorldBounds`, the drop shadow), JOML's `Matrix4f` (`org/joml/matrix4f.rs`) and the UIWorldMapV3 Lua API that
+MapSpawnSelect calls (`setBoundsInSquares`, `getImagePyramidWidthInSquares`, `resetView`, `centerOn`, `zoomAt`,
+`setZoom`, `transitionTo`, `uiToWorldX/Y`, `worldToUIX/Y`...). `UIWorldMap.render` (`exposed_ui.rs::world_map_render`)
+issues the original's order: stencil, background colour, `updateView`, the pyramid tiles, the areas outside the bounds,
+the world bounds, then the element's children. The CPU reference rasterizer (`ui_raster.rs`) and the GPU path
+(`ui_gpu.rs`) gained untextured quads with four corners and four colours (the drop shadow's triangles, rotated
+lines) and `@zip@/<zip>!/<entry>` texture paths. The old ISImage thumbnail PLACEHOLDER is gone.
+Measured: `sh tools/oracle.sh worldmapview` (WorldMapViewProbe runs the original WorldMapRenderer and ImagePyramid
+headless over Muldraugh's spawnSelectImagePyramid.zip: the matrices, uiToWorld/worldToUI round trips, zoomAt,
+transitionTo, resetView, the visible tiles per zoom and the required/lower-res tiles) is byte-identical (580 lines,
+Windows). One fact found on the way: `getZoom`'s `adj` is a double from `Math.log`/`Math.pow`, which HotSpot's
+intrinsics round differently from the ported fdlibm in the last bit (see `fdlibm`); both sides print it as the float
+`getZoom` uses.
+Seen, not measured against the real game: `zomboid-client .. --menu --shot` (CPU and `--gpu`, 1280 x 720, Apocalypse,
+NEXT) shows Muldraugh's pyramid at the region's zoom, and a double click (`resetView`) the whole Knox Country map with
+its border and shadow (`screenshots/spawnmap_cpu.png`, `spawnmap_gpu.png`, `spawnmap_reset_gpu.png` of the worktree).
+Not ported: the vector map data (`worldmap.xml` via `WorldMapData`, used by maps without a spawn pyramid: those show
+only the background), the isometric view's slerp, the symbols and the mouse-over highlight of spawn regions drawn by
+`WorldMapRenderer` (MapSpawnSelect draws its own markers in Lua). Pyramid tiles stay in the GPU texture cache (no
+eviction yet). Pixel parity with a screenshot of the real spawn screen: UNKNOWN.
 
 XP of a new character. Measured: `sh tools/oracle.sh playerstart` (PlayerStartProbe in the original headless server:
 `SurvivorDesc.setProfessionSkills` then `IsoGameCharacter.applyTraits`) prints for Unemployed, Carpenter with Handy,

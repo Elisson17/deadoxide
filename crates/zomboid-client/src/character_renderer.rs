@@ -48,6 +48,83 @@ pub struct CharacterView {
     pub ambient: f32,
     /// Shared IsoDepthHelper depth at the model origin. None for isolated diagnostics.
     pub square_depth: Option<f32>,
+    /// A UI3DModel's own camera (AnimatedModel.UIModelCamera) instead of the world's isometric one: `position`,
+    /// `camera_center`, `zoom` and `square_depth` are then unused.
+    pub ui_camera: Option<UiModelCamera>,
+}
+
+/// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.UIModelCamera: what `DoRender(x, y, w, h, sizeV,
+/// animPlayerAngle)` gives it (the viewport is `CharacterView::viewport`, the angle `rendered_angle`), plus the
+/// model's `isometric` flag and the StateInfo `offset` (UI3DModel.Drawer.init's `setOffset(xOffset, newyOffset, 0)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiModelCamera {
+    pub size_v: f32,
+    pub isometric: bool,
+    pub offset: [f32; 3],
+}
+
+/// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.UIModelCamera.Begin (flipY false, as UI3DModel never sets
+/// it): `projection = ortho(-sizeV * w/h, sizeV * w/h, -sizeV, sizeV, -100, 100) * scale(-sqrt(2048), sqrt(2048),
+/// sqrt(2048))`, `modelView = [rotate(PI/6, X) *] rotate(angle [+ PI/4], Y) * translate(offset)`; the body's own
+/// transform (AnimatedModelInstanceRenderData.xfrm) is the identity. Returns the clip rows for a skinned position and
+/// the model-space direction towards the camera (the uniform's light, as the world path's).
+fn ui_camera_rows(
+    view: &CharacterView,
+    cam: UiModelCamera,
+) -> Result<([[f32; 4]; 3], [f32; 3]), String> {
+    let (w, h) = view.viewport;
+    if w == 0
+        || h == 0
+        || !cam.size_v.is_finite()
+        || cam.size_v == 0.0
+        || !view.rendered_angle.is_finite()
+        || cam.offset.iter().any(|v| !v.is_finite())
+    {
+        return Err("invalid UI model camera".into());
+    }
+    let x_scale = w as f32 / h as f32;
+    let f = 2048.0f32.sqrt();
+    // the rotation part of modelView, rows
+    let rot_y = |a: f32| {
+        let (s, c) = a.sin_cos();
+        [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+    };
+    let mul = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| {
+        let mut m = [[0.0f32; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+            }
+        }
+        m
+    };
+    let r = if cam.isometric {
+        let (s, c) = (std::f32::consts::PI / 6.0).sin_cos();
+        let rot_x = [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]];
+        mul(
+            rot_x,
+            rot_y(view.rendered_angle + std::f32::consts::PI / 4.0),
+        )
+    } else {
+        rot_y(view.rendered_angle)
+    };
+    // clip = P * S * R * (p + offset); GL's depth (z_ndc + 1) / 2 is wgpu's [0, 1] depth
+    let scale = [
+        -f / (cam.size_v * x_scale),
+        f / cam.size_v,
+        -f / 100.0 * 0.5,
+    ];
+    let mut rows = [[0.0f32; 4]; 3];
+    for i in 0..3 {
+        let t = r[i][0] * cam.offset[0] + r[i][1] * cam.offset[1] + r[i][2] * cam.offset[2];
+        rows[i] = [
+            r[i][0] * scale[i],
+            r[i][1] * scale[i],
+            r[i][2] * scale[i],
+            t * scale[i] + if i == 2 { 0.5 } else { 0.0 },
+        ];
+    }
+    Ok((rows, r[2]))
 }
 
 #[repr(C)]
@@ -105,6 +182,19 @@ fn anchor_world_pixels(position: [f32; 3]) -> [f32; 2] {
 }
 
 fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
+    if let Some(cam) = view.ui_camera {
+        let ([clip_x, clip_y, clip_z], light) = ui_camera_rows(&view, cam)?;
+        if !view.ambient.is_finite() {
+            return Err("invalid character camera".into());
+        }
+        return Ok(CharacterUniform {
+            clip_x,
+            clip_y,
+            clip_z,
+            light: [light[0], light[1], light[2], view.ambient.clamp(0.0, 1.0)],
+            skin_mode: [0; 4],
+        });
+    }
     let (w, h) = view.viewport;
     if w == 0
         || h == 0
@@ -173,75 +263,6 @@ fn uniforms(view: CharacterView) -> Result<CharacterUniform, String> {
         ],
         skin_mode: [0; 4],
     })
-}
-
-/// Fit the actual skinned mesh bounds into a transparent preview viewport using the same projection as the render pass.
-pub fn fit_character_view(
-    mesh: &ImportedSkinnedMesh,
-    palette: &[Matrix4f],
-    mut view: CharacterView,
-    margin: f32,
-) -> Result<CharacterView, String> {
-    let (w, h) = view.viewport;
-    if w == 0 || h == 0 || !margin.is_finite() || !(0.0..0.5).contains(&margin) {
-        return Err("invalid menu avatar fit bounds".into());
-    }
-    view.zoom = 1.0;
-    view.camera_center = [0.0; 2];
-    let camera = uniforms(view)?;
-    let base = vertex_data(&mesh.vertices)?;
-    let prepared = PreparedVertices::new(&mesh.vertices, base)?;
-    let mut min = [f32::INFINITY; 2];
-    let mut max = [f32::NEG_INFINITY; 2];
-    let dot = |a: [f32; 4], p: [f32; 3]| a[0] * p[0] + a[1] * p[1] + a[2] * p[2] + a[3];
-    let mut visible = 0usize;
-    for vertex in &prepared.vertices {
-        let mut p = [0.0f32; 3];
-        for i in 0..4 {
-            let weight = vertex.weights[i];
-            if weight <= 0.0 {
-                continue;
-            }
-            let bone = palette
-                .get(vertex.indices[i] as usize)
-                .ok_or("menu avatar fit: bone index out of range")?;
-            let rows = BoneRows::from(bone).rows;
-            for axis in 0..3 {
-                let row = rows[axis];
-                p[axis] += (row[0] * vertex.base.position[0]
-                    + row[1] * vertex.base.position[1]
-                    + row[2] * vertex.base.position[2]
-                    + row[3])
-                    * weight;
-            }
-        }
-        let clip = [dot(camera.clip_x, p), dot(camera.clip_y, p)];
-        if clip.iter().any(|v| !v.is_finite()) {
-            return Err("menu avatar fit: non-finite projected vertex".into());
-        }
-        for axis in 0..2 {
-            min[axis] = min[axis].min(clip[axis]);
-            max[axis] = max[axis].max(clip[axis]);
-        }
-        visible += 1;
-    }
-    if visible == 0 {
-        return Err("menu avatar fit: empty mesh".into());
-    }
-    let extent = [max[0] - min[0], max[1] - min[1]];
-    if extent.iter().any(|v| !v.is_finite() || *v <= f32::EPSILON) {
-        return Err("menu avatar fit: degenerate mesh bounds".into());
-    }
-    let fit = ((2.0 * (1.0 - margin)) / extent[0])
-        .min((2.0 * (1.0 - margin)) / extent[1])
-        .clamp(0.01, 12.0);
-    let center = [(min[0] + max[0]) * 0.5 * fit, (min[1] + max[1]) * 0.5 * fit];
-    view.zoom = fit;
-    view.camera_center = [
-        center[0] * w as f32 / (2.0 * fit),
-        -center[1] * h as f32 / (2.0 * fit),
-    ];
-    Ok(view)
 }
 
 #[repr(C)]
@@ -1478,6 +1499,7 @@ mod tests {
             viewport: (1920, 1080),
             ambient: 1.0,
             square_depth: None,
+            ui_camera: None,
         }
     }
     #[test]

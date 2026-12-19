@@ -24,7 +24,7 @@ use zomboid_engine::zombie::{
 
 use crate::character_renderer::{
     equipment_visual::{EquipmentAssetLoader, EquipmentVisual},
-    fit_character_view, load_body_texture, CharacterRenderer, CharacterView,
+    load_body_texture, CharacterRenderer, CharacterView, UiModelCamera,
 };
 use crate::zombie_outfit_visual::{ZombieOutfitVisual, ZombieOutfitVisualLoader};
 use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
@@ -392,24 +392,24 @@ impl MenuAvatarPreviews {
         if rw <= 0 || rh <= 0 {
             return Err("menu avatar: invalid UI3DModel rectangle".into());
         }
-        let angle = if a.angle.0 == 0.0 && a.angle.1 == 0.0 {
-            match a.direction {
-                Some("N") => 0.0,
-                Some("S") => std::f32::consts::PI,
-                Some("W") => std::f32::consts::FRAC_PI_2,
-                Some("E") => -std::f32::consts::FRAC_PI_2,
-                _ => 0.0,
-            }
+        // AnimationPlayer.getRenderedAngle after ModelInstance.SetForceDir(angle): setTargetAndCurrentDirection
+        // stores Vector2.getDirection(x, y) (atan2 wrapped to [-PI, PI]); the rendered angle adds PI / 2
+        let angle = zomboid_engine::zombie::core::math::pz_math::wrap(
+            a.angle.1.atan2(a.angle.0),
+            -std::f32::consts::PI,
+            std::f32::consts::PI,
+        ) + std::f32::consts::FRAC_PI_2;
+        // UI3DModel.Drawer.render: `size = isometric ? 22 : 25; size -= zoom`; Drawer.init: the y offset is
+        // `isometric ? -0.45 : -0.5` unless the element's yOffset is non-zero
+        let size_v = if a.isometric { 22.0 } else { 25.0 } - a.zoom;
+        let y_offset = if a.offset.1 != 0.0 {
+            a.offset.1
+        } else if a.isometric {
+            -0.45
         } else {
-            a.angle.1.atan2(a.angle.0)
+            -0.5
         };
-        let original_size = if a.isometric { 22.0 } else { 25.0 };
-        let ui_model_size = if a.zoom.is_finite() {
-            (original_size - a.zoom).max(1.0)
-        } else {
-            original_size
-        };
-        let mut view = CharacterView {
+        let view = CharacterView {
             position: [0.0, 0.0, 0.0],
             rendered_angle: angle,
             camera_center: [0.0; 2],
@@ -417,22 +417,12 @@ impl MenuAvatarPreviews {
             viewport: (rw as u32, rh as u32),
             ambient: 1.0,
             square_depth: None,
+            ui_camera: Some(UiModelCamera {
+                size_v,
+                isometric: a.isometric,
+                offset: [a.offset.0, y_offset, 0.0],
+            }),
         };
-        let mesh = Rc::clone(
-            &self
-                .bodies
-                .get(&a.female)
-                .ok_or("menu avatar body cache invariant")?
-                .mesh,
-        );
-        view = fit_character_view(&mesh, &palette, view, 0.16)?;
-        // UI3DModel begins at 25 (male) or 22 (female) and subtracts its zoom field.
-        // Fit establishes the maximum visible size; larger model-space sizes reduce it proportionally.
-        view.zoom *= (11.0 / ui_model_size).clamp(0.35, 1.0);
-        if view.zoom > 0.0 {
-            view.camera_center[0] -= a.offset.0 * rw as f32 / (2.0 * view.zoom);
-            view.camera_center[1] -= a.offset.1 * rh as f32 / (2.0 * view.zoom);
-        }
         let renderer = self
             .renderers
             .get_mut(&key)
@@ -521,9 +511,10 @@ mod tests {
             beard: None,
             clothing: Vec::new(),
             angle: (0.0, 1.0),
-            isometric: true,
+            // CharacterCreationAvatar.setFacePreview(true) on the avatar panel (setIsometric(false))
+            isometric: false,
             zoom: 14.0,
-            offset: (0.0, 0.0),
+            offset: (0.0, -0.85),
             direction: Some("E"),
             draw_index: 0,
         };

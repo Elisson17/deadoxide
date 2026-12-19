@@ -24,6 +24,7 @@ use crate::zombie::characters::iso_survivor::{add_item, CharacterInventory, IsoS
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::characters::survivor_factory::SurvivorFactory;
 use crate::zombie::characters::traits::observation_factory::ObservationFactory;
+use crate::zombie::characters::worn_items::body_locations::BodyLocationGroup;
 use crate::zombie::core::color::Color;
 use crate::zombie::core::immutable_color::ImmutableColor;
 use crate::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
@@ -240,6 +241,90 @@ fn menu_body_location(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
         o => return Err(type_error("ItemBodyLocation", &o)),
     };
     ResourceLocation::of(&id).map_err(|_| npe())
+}
+
+/// The ResourceLocation of a body location's id object (an ItemBodyLocation registry entry), as menu_body_location.
+fn location_object_id(o: &Object) -> Option<ResourceLocation> {
+    let Object::Userdata(u) = o else {
+        return None;
+    };
+    let id = u
+        .as_any()
+        .downcast_ref::<MenuLocationObject>()
+        .filter(|o| o.class_name == "zombie.scripting.objects.ItemBodyLocation")
+        .map(|o| o.id.clone())
+        .or_else(|| {
+            u.as_any()
+                .downcast_ref::<JavaObject>()
+                .filter(|o| o.class.name == "zombie.scripting.objects.ItemBodyLocation")
+                .map(|o| o.id.to_string())
+        })?;
+    ResourceLocation::of(&id).ok()
+}
+
+/// zombie.characters.WornItems.WornItems.setItem over the menu descriptor's worn list (group "Human", as
+/// SurvivorDesc's `new WornItems(BodyLocations.getGroup("Human"))`): drop the item at that location unless it is a
+/// multi-item one, drop every item at a location exclusive with it, then (item non-null) `remove(item)` and insert
+/// it before the first item whose location comes later in the group. A location the group does not hold is a
+/// NullPointerException in isMultiItem / isExclusive, as in the original; the group's indexOf gives -1 for it.
+/// `remove(item)` compares identity: the menu item's visual is shared by every copy of one item.
+fn menu_worn_set_item(
+    group: &BodyLocationGroup,
+    entries: &mut Vec<(ResourceLocation, Rc<MenuClothingItemObject>)>,
+    location: ResourceLocation,
+    item: Option<Rc<MenuClothingItemObject>>,
+) -> Result<(), Fail> {
+    let find = |r: &ResourceLocation| {
+        group
+            .locations
+            .borrow()
+            .iter()
+            .find(|l| location_object_id(&l.id).as_ref() == Some(r))
+            .cloned()
+    };
+    let index_of = |r: &ResourceLocation| {
+        group
+            .locations
+            .borrow()
+            .iter()
+            .position(|l| location_object_id(&l.id).as_ref() == Some(r))
+            .map_or(-1, |i| i as i32)
+    };
+    let here = find(&location).ok_or_else(npe)?;
+    if !here.multi_item.get() {
+        if let Some(i) = entries.iter().position(|(where_, _)| where_ == &location) {
+            entries.remove(i);
+        }
+    }
+    let mut i = 0;
+    while i < entries.len() {
+        let exclusive = find(&location)
+            .ok_or_else(npe)?
+            .exclusive
+            .borrow()
+            .iter()
+            .any(|x| location_object_id(x).as_ref() == Some(&entries[i].0));
+        if exclusive {
+            entries.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    if let Some(item) = item {
+        if let Some(i) = entries
+            .iter()
+            .position(|(_, worn)| Rc::ptr_eq(&worn.visual, &item.visual))
+        {
+            entries.remove(i);
+        }
+        let at = index_of(&location);
+        let insert_at = entries
+            .iter()
+            .position(|(where_, _)| index_of(where_) > at)
+            .unwrap_or(entries.len());
+        entries.insert(insert_at, (location, item));
+    }
+    Ok(())
 }
 
 fn pick_menu_item_visual(
@@ -1687,7 +1772,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_desc(cf, |d| d.torso.clone())?;
             ret_str(cf, Some(&v))
         },
-        ("zombie.characters.SurvivorDesc", "setWornItem") => |_, _, cf, n| {
+        // SurvivorDesc.setWornItem: `wornItems.setItem(location, item)` (WornItems.setItem, see menu_worn_set_item)
+        ("zombie.characters.SurvivorDesc", "setWornItem") => |s, _, cf, n| {
             want_args(n, true, 2)?;
             let desc = this::<SurvivorDescObject>(cf)?;
             let desc = desc
@@ -1718,20 +1804,17 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
                 o => return Err(type_error("InventoryItem", &o)),
             };
-            let mut entries = items.borrow_mut();
-            entries.retain(|(where_, _)| where_ != &location);
-            if let Some((full_type, body_location, display_name, asset, visual)) = item {
-                entries.push((
-                    location,
-                    Rc::new(MenuClothingItemObject {
-                        full_type,
-                        body_location,
-                        display_name,
-                        asset,
-                        visual,
-                    }),
-                ));
-            }
+            let group = s.state.body_locations.borrow_mut().get_group("Human")?;
+            let item = item.map(|(full_type, body_location, display_name, asset, visual)| {
+                Rc::new(MenuClothingItemObject {
+                    full_type,
+                    body_location,
+                    display_name,
+                    asset,
+                    visual,
+                })
+            });
+            menu_worn_set_item(&group, &mut items.borrow_mut(), location, item)?;
             Ok(0)
         },
         ("zombie.characters.SurvivorDesc", "getWornItem") => |_, _, cf, n| {
