@@ -163,6 +163,19 @@ impl GenericSpriteRenderState {
         self.num_sprites += 1;
     }
 
+    /// zombie.core.sprite.GenericSpriteRenderState.renderPoly(float x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a): an
+    /// untextured quad of the four corners, one colour, no alpha test.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_poly(&mut self, [x1, y1, x2, y2, x3, y3, x4, y4]: [f32; 8], r: f32, g: f32, b: f32, a: f32) {
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        self.sprite[n].reset();
+        let c = color_to_abgr(r, g, b, a);
+        self.sprite[n].create(None, x1, y1, x2, y2, x3, y3, x4, y4, c, c, c, c);
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.render(Texture, float x, y, width, height, r, g, b, a, u1, v1,
     /// u2, v2, u3, v3, u4, v4, Consumer) with a null modifier: unlike the overload above, no readiness check.
     /// `uv`: the four corners' (u, v), top left, top right, bottom right, bottom left.
@@ -414,6 +427,12 @@ impl SpriteRenderer {
         self.gl_state.stencil_mask.dirty = true;
         self.gl_state.stencil_op.dirty = true;
         self.gl_state.stencil_test.dirty = true;
+    }
+
+    /// zombie.core.SpriteRenderer.renderPoly(float x1, y1, x2, y2, x3, y3, x4, y4, r, g, b, a)
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_poly(&mut self, xy: [f32; 8], r: f32, g: f32, b: f32, a: f32) {
+        self.populating.get_active_state().render_poly(xy, r, g, b, a);
     }
 
     /// zombie.core.SpriteRenderer.renderi(Texture, int x, y, width, height, float r, g, b, a, Consumer) with a null

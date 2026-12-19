@@ -36,6 +36,10 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                 any.downcast_ref::<super::new_health_panel::HudButtonObject>()
                     .map(|b| &b.element)
             })
+            .or_else(|| {
+                any.downcast_ref::<super::radial_menu::RadialMenuObject>()
+                    .map(|m| &m.element)
+            })
     })
 }
 

@@ -561,6 +561,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     if class != "zombie.ui.UIElement"
         && class != "zombie.ui.NewHealthPanel"
+        && class != "zombie.ui.RadialMenu"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -1675,7 +1676,7 @@ fn draw_sub_texture_rgba(
 /// zombie.ui.UIElement.DrawTextureScaledAspect: a visible element with a texture fits it in the box keeping the
 /// aspect (the ratio against getWidthOrig/getHeightOrig, the size from getWidth/getHeight, centred), then queues
 /// `renderi` at the absolute position plus the scroll (ints), without DrawTextureScaledCol's on-screen test.
-fn draw_texture_scaled_aspect(
+pub(super) fn draw_texture_scaled_aspect(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1729,7 +1730,7 @@ fn draw_texture_scaled_aspect(
 
 /// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's offset and size (getWidth and
 /// getHeight, which read a file texture's size when it is not loaded); a null texture is 0 by 0.
-fn draw_texture_col(
+pub(super) fn draw_texture_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1812,6 +1813,12 @@ pub fn render(
 ) -> Result<(), Fail> {
     if u.as_any().is::<UITextBox2Object>() {
         return text_box2_render(s, thread, u);
+    }
+    // RadialMenu.render replaces UIElement.render
+    if u.as_any()
+        .is::<crate::zombie::ui::radial_menu::RadialMenuObject>()
+    {
+        return super::exposed_radial_menu::render(s, u);
     }
     // NewHealthPanel.render replaces UIElement.render (it draws its body parts itself)
     if u.as_any()

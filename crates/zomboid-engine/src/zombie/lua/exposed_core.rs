@@ -256,6 +256,23 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "getOptionUsePhysicsHitReaction" => {
             |s, _, cf, n| get(s, cf, n, "optionUsePhysicsHitReaction", 'z')
         }
+        // Core.getDebug (an instance method): the static `debug`
+        "getDebug" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, s.debug)
+        },
+        // Core.isSelectingAll / setIsSelectingAll: `isSelectingAll`
+        "isSelectingAll" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, CoreObject, c, ret_bool(cf, c.is_selecting_all.get()))
+        },
+        "setIsSelectingAll" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_this!(cf, CoreObject, c, {
+                c.is_selecting_all.set(bool_arg(cf, 1)?);
+                Ok(0)
+            })
+        },
         "isAzerty" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_this!(cf, CoreObject, c, ret_bool(cf, c.is_azerty.get()))

@@ -52,6 +52,9 @@ pub struct IsoPlayerObject {
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
     /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
     /// (exposed_character), keyed by Java class
+    /// IsoObject.table as the live Lua table (made from the saved one, or new, by the first getModData). Saving
+    /// it back into `moving.table` is not ported (the session does not save the player yet).
+    pub mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
     pub parts:
         RefCell<std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>>,
 }
@@ -182,6 +185,7 @@ impl IsoPlayerObject {
             max_weight: 8,
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
+            mod_data: RefCell::new(None),
         })
     }
 
@@ -329,6 +333,57 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
             })
         },
+        // IsoObject.getModData: `table`, a new table when there is none (the saved one, loaded with the player)
+        "getModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let t = p
+                    .mod_data
+                    .borrow_mut()
+                    .get_or_insert_with(|| {
+                        p.player
+                            .borrow()
+                            .character
+                            .moving
+                            .table
+                            .as_ref()
+                            .map_or_else(
+                                crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                                |t| t.to_live(),
+                            )
+                    })
+                    .clone();
+                ret(cf, Object::Table(t))
+            })
+        },
+        // IsoObject.hasModData: `table != null && !table.isEmpty()`
+        "hasModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let live = p.mod_data.borrow().clone();
+                let v = match live {
+                    Some(t) => !t.borrow().is_empty(),
+                    None => p
+                        .player
+                        .borrow()
+                        .character
+                        .moving
+                        .table
+                        .as_ref()
+                        .is_some_and(|t| !t.entries.is_empty()),
+                };
+                ret_bool(cf, v)
+            })
+        },
+        // IsoGameCharacter.getSafety: `safety` (one object)
+        "getSafety" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::SAFETY)
+            )
+        },
         // IsoGameCharacter.getBodyDamage: `bodyDamage` (one object)
         "getBodyDamage" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -393,6 +448,29 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "getSecondaryHandItem" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, hand_item(cf, p, false))
+        },
+        // IsoGameCharacter.isHandItem: isPrimaryHandItem || isSecondaryHandItem; those: `item != null &&
+        // getXHandItem() == item` (the same object)
+        "isHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, true)? || is_hand_item(cf, p, false)?;
+                ret_bool(cf, v)
+            })
+        },
+        "isPrimaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, true)?;
+                ret_bool(cf, v)
+            })
+        },
+        "isSecondaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, false)?;
+                ret_bool(cf, v)
+            })
         },
         // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
         "isEquipped" => |_, _, cf, n| {
@@ -581,6 +659,29 @@ fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::expose
     let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
     let o = super::exposed_inventory_item::saved_item_object(&owner, saved)?;
     ret(cf, o)
+}
+
+/// IsoGameCharacter.isPrimaryHandItem / isSecondaryHandItem of argument 1: `item != null && hand == item`.
+fn is_hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> Result<bool, Fail> {
+    let Object::Userdata(item) = cf.get(1) else {
+        return Ok(false);
+    };
+    let saved = {
+        let c = &p.player.borrow().character;
+        if primary {
+            c.left_hand
+        } else {
+            c.right_hand
+        }
+    };
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
+    Ok(matches!(
+        super::exposed_inventory_item::saved_item_object(&owner, saved)?,
+        Object::Userdata(h) if Rc::ptr_eq(&h, &item)
+    ))
 }
 
 /// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.

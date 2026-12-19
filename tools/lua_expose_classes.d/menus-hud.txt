@@ -9,3 +9,4 @@ zombie.characters.IsoGameCharacter$XP
 zombie.characters.Safety
 zombie.characters.Moodles.Moodles
 zombie.ui.NewHealthPanel
+zombie.ui.RadialMenu

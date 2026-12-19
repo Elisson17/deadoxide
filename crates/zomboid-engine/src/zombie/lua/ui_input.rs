@@ -609,6 +609,11 @@ pub fn update(
     {
         return super::exposed_health_panel::update(u, || update_element(s, thread, u, do_tick));
     }
+    if u.as_any()
+        .is::<crate::zombie::ui::radial_menu::RadialMenuObject>()
+    {
+        return super::exposed_radial_menu::update(u);
+    }
     update_element(s, thread, u, do_tick)
 }
 

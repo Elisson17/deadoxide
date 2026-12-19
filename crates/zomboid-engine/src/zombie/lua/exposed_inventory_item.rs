@@ -114,6 +114,32 @@ pub fn item_at<'a>(items: &'a [InventoryItem], path: &[usize]) -> Option<&'a Inv
     Some(item)
 }
 
+/// `item_at` for writing.
+fn item_at_mut<'a>(items: &'a mut [InventoryItem], path: &[usize]) -> Option<&'a mut InventoryItem> {
+    let (first, rest) = path.split_first()?;
+    let mut item = items.get_mut(*first)?;
+    for i in rest {
+        let ItemKind::Container(bag) = &mut item.kind else {
+            return None;
+        };
+        item = bag.container.items.get_mut(*i)?;
+    }
+    Some(item)
+}
+
+/// Runs `f` on the receiver's item, writable.
+fn with_item_mut<R>(cf: &FrameRef, f: impl FnOnce(&mut InventoryItem) -> R) -> Result<R, Fail> {
+    let u = item_arg(cf, 0)?;
+    let o = u
+        .as_any()
+        .downcast_ref::<LoadedItemObject>()
+        .ok_or_else(npe)?;
+    let p = o.owner.upgrade().ok_or_else(npe)?;
+    let mut player = p.player.borrow_mut();
+    let item = item_at_mut(&mut player.character.inventory.items, &o.path).ok_or_else(npe)?;
+    Ok(f(item))
+}
+
 /// The inner container of the bag at `path` in `items`.
 pub fn bag_at_mut<'a>(
     items: &'a mut [InventoryItem],
@@ -284,7 +310,10 @@ fn try_get_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>
 /// InventoryItem.texture of a loaded item: `Texture.trygetTexture("Item_" + icon)`, else Question_On.png, both for
 /// the classes whose constructor takes the texture name (Key, WeaponPart, InventoryContainer, Radio: the script's
 /// icon, "None" by default) and for those taking the script's normalTexture (set the same way by the Icon parameter;
-/// null without one). Clothing's tinted name and an IconsForTexture choice (`modelIndex`) are NOT PORTED.
+/// null without one). Clothing (and AlarmClockClothing) take `"Item_" + icon.replace(".png", "") + col`, `col`
+/// empty since no installed script has palette choices; then InventoryItem.synchWithVisual (run by Clothing.load)
+/// replaces it with `IconsForTexture[modelIndex]` when the item has a model index. The IconsForTexture choice of
+/// the other classes is NOT PORTED.
 fn texture(
     s: &Rc<JavaStatics>,
     item: &InventoryItem,
@@ -305,7 +334,36 @@ fn texture(
         item.item_type,
         ItemType::Clothing | ItemType::AlarmClockClothing
     ) {
-        return Err(not_ported("InventoryItem.getTex of clothing"));
+        // InventoryItem.synchWithVisual: `getIconsForTexture().get(modelIndex)` (each piece trimmed by DoParam)
+        if item.model_index != -1 {
+            if let Some(icons) = script_complex(script, "iconsfortexture") {
+                let icons: Vec<&str> = crate::java::split_char(icons, ';')
+                    .into_iter()
+                    .map(crate::java::trim)
+                    .collect();
+                let icon = usize::try_from(item.model_index)
+                    .ok()
+                    .and_then(|i| icons.get(i).copied())
+                    .ok_or_else(|| {
+                        not_ported("IconsForTexture.get(modelIndex) out of range")
+                    })?;
+                if !crate::zombie::util::string_utils::is_null_or_whitespace(Some(icon)) {
+                    if let Some(t) = try_get_texture(s, &format!("Item_{icon}"))? {
+                        return Ok(Some(t));
+                    }
+                    let mut textures = client.textures.borrow_mut();
+                    return Ok(textures
+                        .get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")));
+                }
+            }
+        }
+        // Clothing(module, name, type, "Item_" + icon.replace(".png", "") + col, ...): InventoryItem(String tex)
+        let icon = script_complex(script, "icon").unwrap_or("None").replace(".png", "");
+        if let Some(t) = try_get_texture(s, &format!("Item_{icon}"))? {
+            return Ok(Some(t));
+        }
+        let mut textures = client.textures.borrow_mut();
+        return Ok(textures.get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")));
     }
     if script_complex(script, "iconsfortexture").is_some() {
         return Err(not_ported("InventoryItem.getTex with IconsForTexture"));
@@ -586,6 +644,32 @@ fn worn_items_method(name: &str) -> Option<Imp> {
                 .into()),
             }
         },
+        // WornItems.getItemByIndex(int): the item of `items.get(index)` in range, else null
+        "getItemByIndex" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let i = int_arg(cf, 1)?;
+            if menu_worn_items(cf).is_some() {
+                return Err(Throwable::runtime(
+                    "not ported: WornItems.getItemByIndex on a menu descriptor",
+                )
+                .into());
+            }
+            let p = worn_owner(cf)?;
+            let saved = {
+                let player = p.player.borrow();
+                usize::try_from(i)
+                    .ok()
+                    .and_then(|i| player.worn_items.get(i))
+                    .map(|(_, s)| *s)
+            };
+            match saved {
+                Some(saved) => {
+                    let item = saved_item_object(&p, saved)?;
+                    ret(cf, item)
+                }
+                None => ret(cf, Object::Nil),
+            }
+        },
         "clear" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let items = menu_worn_items(cf).ok_or_else(|| {
@@ -696,6 +780,81 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(has_tag(script, id))
             })?;
             ret_bool(cf, has)
+        },
+        // InventoryItem.getAttachedSlot / getAttachedSlotType / getAttachedToModel and their setters: the fields
+        "getAttachedSlot" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(cf, |i, _| Ok(i.attached_slot))?;
+            ret_int(cf, v)
+        },
+        "getAttachedSlotType" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(cf, |i, _| Ok(i.attached_slot_type.clone()))?;
+            ret_str(cf, v.as_deref())
+        },
+        "getAttachedToModel" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(cf, |i, _| Ok(i.attached_to_model.clone()))?;
+            ret_str(cf, v.as_deref())
+        },
+        "setAttachedSlot" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = int_arg(cf, 1)?;
+            with_item_mut(cf, |i| i.attached_slot = v)?;
+            Ok(0)
+        },
+        "setAttachedSlotType" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 1)?;
+            with_item_mut(cf, |i| i.attached_slot_type = v)?;
+            Ok(0)
+        },
+        "setAttachedToModel" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 1)?;
+            with_item_mut(cf, |i| i.attached_to_model = v)?;
+            Ok(0)
+        },
+        // InventoryItem.getAttachmentsProvided: the script's `attachmentsProvided` (Item.DoParam:
+        // `val.split(";")`, the last such parameter; Item.InstanceItem hands the list over), null without one.
+        // PLACEHOLDER in identity: a new list per call (the original shares the script's one list)
+        "getAttachmentsProvided" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s.state.client.borrow().clone();
+            let shared = client
+                .as_ref()
+                .and_then(|c| c.shared.get())
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let list = with_item(cf, |i, _| {
+                let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+                Ok(script_complex(script, "attachmentsprovided").map(|v| {
+                    crate::java::split_char(v, ';')
+                        .into_iter()
+                        .map(Object::str)
+                        .collect::<Vec<_>>()
+                }))
+            })?;
+            match list {
+                Some(v) => ret(cf, Object::Userdata(Rc::new(ArrayListObject(RefCell::new(v))))),
+                None => ret(cf, Object::Nil),
+            }
+        },
+        // InventoryItem.getAttachmentReplacement: the script's `attachmentReplacement` (`val.trim()`)
+        "getAttachmentReplacement" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let client = s.state.client.borrow().clone();
+            let shared = client
+                .as_ref()
+                .and_then(|c| c.shared.get())
+                .ok_or_else(|| not_ported("ScriptManager"))?;
+            let v = with_item(cf, |i, _| {
+                let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
+                Ok(match script.get("attachmentReplacement") {
+                    Some(Value::Str(v)) => v.clone(),
+                    _ => None,
+                })
+            })?;
+            ret_str(cf, v.as_deref())
         },
         // InventoryItem.getTex: getTexture (`texture`)
         "getTex" | "getTexture" => |s, _, cf, n| {

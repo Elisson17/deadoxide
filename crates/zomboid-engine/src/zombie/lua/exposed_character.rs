@@ -15,6 +15,7 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 pub const CHARACTER_TRAITS: &str = "zombie.characters.traits.CharacterTraits";
 pub const SURVIVOR_DESC: &str = "zombie.characters.SurvivorDesc";
+pub const SAFETY: &str = "zombie.characters.Safety";
 pub const BODY_DAMAGE: &str = "zombie.characters.BodyDamage.BodyDamage";
 const BODY_PART: &str = "zombie.characters.BodyDamage.BodyPart";
 const BODY_PART_TYPE: &str = "zombie.characters.BodyDamage.BodyPartType";
@@ -109,6 +110,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         PERK => perk_method(name),
         BODY_DAMAGE => body_damage_method(name),
         BODY_PART => body_part_method(name),
+        SAFETY => safety_method(name),
         _ => None,
     }
 }
@@ -328,6 +330,80 @@ fn body_part_method(name: &str) -> Option<Imp> {
         "getGarlicFactor" => bp_getter!(ret_float, |b: &Bp| b.garlic_factor),
         "getAlcoholLevel" => bp_getter!(ret_float, |b: &Bp| b.alcohol_level),
         "getWetness" => bp_getter!(ret_float, |b: &Bp| b.wetness),
+        _ => return None,
+    })
+}
+
+/// Runs `f` on the receiver Safety.
+fn with_safety<T>(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut crate::zombie::characters::safety::Safety) -> T,
+) -> Result<T, Fail> {
+    let p = owner(cf, SAFETY)?;
+    let mut player = p.player.borrow_mut();
+    Ok(f(&mut player.character.safety))
+}
+
+/// zombie.characters.Safety's getters and setters (isToggleAllowed / toggleSafety read the server options and
+/// the non-PvP zones: not ported).
+fn safety_method(name: &str) -> Option<Imp> {
+    use super::exposed_methods::{bool_arg, float_arg, ret_bool, ret_float};
+    Some(match name {
+        "isEnabled" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_safety(cf, |s| s.enabled)?;
+            ret_bool(cf, v)
+        },
+        "setEnabled" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = bool_arg(cf, 1)?;
+            with_safety(cf, |s| s.enabled = v)?;
+            Ok(0)
+        },
+        "isLast" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_safety(cf, |s| s.last)?;
+            ret_bool(cf, v)
+        },
+        "setLast" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = bool_arg(cf, 1)?;
+            with_safety(cf, |s| s.last = v)?;
+            Ok(0)
+        },
+        "getCooldown" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_safety(cf, |s| s.cooldown)?;
+            ret_float(cf, v)
+        },
+        "setCooldown" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            with_safety(cf, |s| s.cooldown = v)?;
+            Ok(0)
+        },
+        "getToggle" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_safety(cf, |s| s.toggle)?;
+            ret_float(cf, v)
+        },
+        "setToggle" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            with_safety(cf, |s| s.toggle = v)?;
+            Ok(0)
+        },
+        // Safety.getCharacter: `character`
+        "getCharacter" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, SAFETY)?;
+            ret(cf, Object::Userdata(p))
+        },
+        "getDescription" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_safety(cf, |s| s.get_description())?;
+            super::exposed_methods::ret_str(cf, Some(&v))
+        },
         _ => return None,
     })
 }

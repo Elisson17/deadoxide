@@ -207,6 +207,8 @@ pub struct CoreObject {
     pub mp_text_color: RefCell<Option<Rc<ColorInfo>>>,
     /// `isAzerty` (false).
     pub is_azerty: std::cell::Cell<bool>,
+    /// Core.isSelectingAll (false)
+    pub is_selecting_all: std::cell::Cell<bool>,
     /// `iPerfSkybox` (1), `perfReflections` (true) and `iPerfPuddles` (0): what the options file held at load.
     pub i_perf_skybox: std::cell::Cell<i32>,
     pub perf_reflections: std::cell::Cell<bool>,
@@ -292,6 +294,7 @@ impl CoreObject {
             no_target_color: Rc::new(ColorInfo::new(1.0, 1.0, 1.0, 1.0)),
             mp_text_color: RefCell::new(None),
             is_azerty: std::cell::Cell::new(false),
+            is_selecting_all: std::cell::Cell::new(false),
             i_perf_skybox: std::cell::Cell::new(1),
             perf_reflections: std::cell::Cell::new(true),
             i_perf_puddles: std::cell::Cell::new(0),
@@ -1117,6 +1120,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_health_panel::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_radial_menu::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1268,6 +1274,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_health_panel::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_radial_menu::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {

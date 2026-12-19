@@ -44,6 +44,7 @@ pub mod player_runtime;
 pub mod player_wall_climb;
 pub mod player_window;
 pub mod professions;
+pub mod safety;
 pub mod skills;
 pub mod stats;
 pub mod survivor_desc;

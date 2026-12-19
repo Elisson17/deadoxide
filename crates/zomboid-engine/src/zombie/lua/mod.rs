@@ -13,6 +13,7 @@ pub mod exposed_definitions;
 pub mod exposed_game;
 pub mod exposed_game_time;
 pub mod exposed_health_panel;
+pub mod exposed_radial_menu;
 pub mod exposed_inventory_item;
 pub mod exposed_io;
 pub mod exposed_item_container;
