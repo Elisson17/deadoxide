@@ -15,12 +15,17 @@ use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 pub const CHARACTER_TRAITS: &str = "zombie.characters.traits.CharacterTraits";
 pub const SURVIVOR_DESC: &str = "zombie.characters.SurvivorDesc";
+pub const BODY_DAMAGE: &str = "zombie.characters.BodyDamage.BodyDamage";
+const BODY_PART: &str = "zombie.characters.BodyDamage.BodyPart";
+const BODY_PART_TYPE: &str = "zombie.characters.BodyDamage.BodyPartType";
 const CHARACTER_TRAIT: &str = "zombie.scripting.objects.CharacterTrait";
 
 /// One object a character's field holds: its owner and its Java class.
 pub struct PartObject {
     pub owner: Weak<IsoPlayerObject>,
     pub class: &'static str,
+    /// which one of a list field's objects (a BodyPart's BodyPartType index); 0 for a field's one object
+    pub index: usize,
 }
 
 impl Userdata for PartObject {
@@ -38,16 +43,25 @@ impl Userdata for PartObject {
 
 /// The getter of the field whose object is of `class`: the one Lua value of it, made on the first call.
 pub fn part(cf: &FrameRef, p: &IsoPlayerObject, class: &'static str) -> super::exposer::Ret {
+    ret(cf, part_object(p, class, 0))
+}
+
+/// The one Lua value of the `index`th object of `class` the character holds.
+fn part_object(p: &IsoPlayerObject, class: &'static str, index: usize) -> Object {
     let o = p
         .parts
         .borrow_mut()
-        .entry(class)
+        .entry((class, index))
         .or_insert_with(|| {
             let owner = p.inventory.owner.clone();
-            Rc::new(PartObject { owner, class })
+            Rc::new(PartObject {
+                owner,
+                class,
+                index,
+            })
         })
         .clone();
-    ret(cf, Object::Userdata(o))
+    Object::Userdata(o)
 }
 
 /// The receiver's owner, when the receiver is a PartObject of `class`.
@@ -93,6 +107,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
         CHARACTER_TRAITS => character_traits_method(name),
         PERK => perk_method(name),
+        BODY_DAMAGE => body_damage_method(name),
+        BODY_PART => body_part_method(name),
         _ => None,
     }
 }
@@ -115,6 +131,203 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 o => Err(type_error("Perk", &o)),
             }
         },
+        // BodyPartType.FromIndex(int): `values[index]`, MAX out of range
+        (BODY_PART_TYPE, "FromIndex") => |s, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let i = super::exposed_methods::int_arg(cf, 0)?;
+            ret(cf, body_part_type(s, bpt::from_index(i)))
+        },
+        // BodyPartType.ToIndex(BodyPartType): the ordinal, 0 for null
+        (BODY_PART_TYPE, "ToIndex") => |_, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let i = match cf.get(0) {
+                Object::Nil => 0,
+                o => body_part_type_arg(&o)? as i32,
+            };
+            super::exposed_methods::ret_int(cf, i)
+        },
+        // BodyPartType.ToString(BodyPartType): `name`, MAX's for null
+        (BODY_PART_TYPE, "ToString") => |_, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let i = match cf.get(0) {
+                Object::Nil => bpt::MAX,
+                o => body_part_type_arg(&o)?,
+            };
+            super::exposed_methods::ret_str(cf, Some(bpt::BODY_PART_TYPES[i.min(bpt::MAX)].0))
+        },
+        // BodyPartType.FromString(String)
+        (BODY_PART_TYPE, "FromString") => |s, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let v = super::exposed_methods::string_arg(cf, 0)?;
+            // StringUtils.equalsIgnoreCase(name, null) is false for every part
+            let i = v.as_deref().map_or(bpt::MAX, bpt::from_string);
+            ret(cf, body_part_type(s, i))
+        },
+        // BodyPartType.getDisplayName(BodyPartType): Translator.getText(displayNameKey), MAX's for null
+        (BODY_PART_TYPE, "getDisplayName") => |s, _, cf, n| {
+            super::exposed_client::static_args(n, 1)?;
+            let i = match cf.get(0) {
+                Object::Nil => bpt::MAX,
+                o => body_part_type_arg(&o)?,
+            };
+            let key = bpt::DISPLAY_NAME_KEYS[i.min(bpt::MAX)];
+            let text = super::exposed_methods::translator_get_text(s, key, &[])?;
+            super::exposed_methods::ret_str(cf, Some(&text))
+        },
+        _ => return None,
+    })
+}
+
+use crate::zombie::characters::body_damage::body_part_type as bpt;
+
+/// The BodyPartType constant of ordinal `i` (MAX for 17).
+fn body_part_type(s: &Rc<super::exposer::JavaStatics>, i: usize) -> Object {
+    let name = if i >= bpt::MAX {
+        "MAX"
+    } else {
+        bpt::BODY_PART_TYPES[i].0
+    };
+    s.field(BODY_PART_TYPE, name)
+}
+
+/// A BodyPartType argument's ordinal (null: NullPointerException).
+fn body_part_type_arg(o: &Object) -> Result<usize, Fail> {
+    match o {
+        Object::Userdata(u) if u.class().name == BODY_PART_TYPE => u
+            .as_any()
+            .downcast_ref::<super::exposer::JavaEnum>()
+            .and_then(|e| usize::try_from(e.ordinal).ok())
+            .ok_or_else(npe),
+        Object::Nil => Err(npe()),
+        o => Err(type_error("BodyPartType", o)),
+    }
+}
+
+/// The receiver's owner and index, when the receiver is a PartObject of `class`.
+fn owner_index(cf: &FrameRef, class: &str) -> Result<(Rc<IsoPlayerObject>, usize), Fail> {
+    let u = this::<PartObject>(cf)?;
+    let o = u.as_any().downcast_ref::<PartObject>().ok_or_else(npe)?;
+    if o.class != class {
+        return Err(npe());
+    }
+    Ok((o.owner.upgrade().ok_or_else(npe)?, o.index))
+}
+
+fn body_damage_method(name: &str) -> Option<Imp> {
+    use super::exposed_methods::ret_float;
+    Some(match name {
+        // BodyDamage.getBodyPart(BodyPartType): `bodyParts.get(BodyPartType.ToIndex(type))` (one object per part)
+        "getBodyPart" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let i = match cf.get(1) {
+                Object::Nil => 0,
+                o => body_part_type_arg(&o)?,
+            };
+            if i >= p.player.borrow().character.body_damage.body_parts.len() {
+                return Err(Fail::Lua(
+                    crate::se::krka::kahlua::vm::object::Throwable::runtime(format!(
+                        "java.lang.IndexOutOfBoundsException: Index {i} out of bounds for length {}",
+                        bpt::MAX
+                    )),
+                ));
+            }
+            ret(cf, part_object(&p, BODY_PART, i))
+        },
+        // BodyDamage.getBodyParts: the `bodyParts` ArrayList. PLACEHOLDER in identity: a new list of the same
+        // BodyPart objects on each call (the original returns its one field)
+        "getBodyParts" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let len = p.player.borrow().character.body_damage.body_parts.len();
+            let v = (0..len).map(|i| part_object(&p, BODY_PART, i)).collect();
+            ret(cf, ud(Rc::new(ArrayListObject(std::cell::RefCell::new(v)))))
+        },
+        // BodyDamage.getHealth: getOverallBodyHealth; getOverallBodyHealth: `overallBodyHealth`
+        "getHealth" | "getOverallBodyHealth" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let v = p.player.borrow().character.body_damage.overall_body_health;
+            ret_float(cf, v)
+        },
+        _ => return None,
+    })
+}
+
+/// A BodyPart getter that returns one of the part's fields.
+macro_rules! bp_getter {
+    ($ret:ident, $f:expr) => {
+        |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (p, i) = owner_index(cf, BODY_PART)?;
+            let v = {
+                let player = p.player.borrow();
+                let bp = player
+                    .character
+                    .body_damage
+                    .body_parts
+                    .get(i)
+                    .ok_or_else(npe)?;
+                #[allow(clippy::redundant_closure_call)]
+                ($f)(bp)
+            };
+            super::exposed_methods::$ret(cf, v)
+        }
+    };
+}
+
+type Bp = crate::zombie::characters::body_damage::body_part::BodyPart;
+
+fn body_part_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // BodyPart.getType: `type`
+        "getType" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (_, i) = owner_index(cf, BODY_PART)?;
+            ret(cf, body_part_type(s, i))
+        },
+        // BodyPart.getIndex: BodyPartType.ToIndex(type)
+        "getIndex" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (_, i) = owner_index(cf, BODY_PART)?;
+            super::exposed_methods::ret_int(cf, i as i32)
+        },
+        // the BodyPart getters of single fields
+        "getHealth" => bp_getter!(ret_float, |b: &Bp| b.health),
+        "bandaged" => bp_getter!(ret_bool, |b: &Bp| b.bandaged),
+        "bitten" => bp_getter!(ret_bool, |b: &Bp| b.bitten),
+        "bleeding" => bp_getter!(ret_bool, |b: &Bp| b.bleeding),
+        "scratched" => bp_getter!(ret_bool, |b: &Bp| b.scratched),
+        "stitched" => bp_getter!(ret_bool, |b: &Bp| b.stitched),
+        "deepWounded" => bp_getter!(ret_bool, |b: &Bp| b.deep_wounded),
+        "isCut" => bp_getter!(ret_bool, |b: &Bp| b.cut),
+        "IsInfected" => bp_getter!(ret_bool, |b: &Bp| b.is_infected),
+        "IsFakeInfected" => bp_getter!(ret_bool, |b: &Bp| b.is_fake_infected),
+        "isInfectedWound" => bp_getter!(ret_bool, |b: &Bp| b.infected_wound),
+        "isSplint" => bp_getter!(ret_bool, |b: &Bp| b.splint),
+        "haveGlass" => bp_getter!(ret_bool, |b: &Bp| b.have_glass),
+        "haveBullet" => bp_getter!(ret_bool, |b: &Bp| b.have_bullet),
+        "isNeedBurnWash" => bp_getter!(ret_bool, |b: &Bp| b.need_burn_wash),
+        // isBandageDirty: `getBandageLife() <= 0.0F`
+        "isBandageDirty" => bp_getter!(ret_bool, |b: &Bp| b.bandage_life <= 0.0),
+        "getBandageLife" => bp_getter!(ret_float, |b: &Bp| b.bandage_life),
+        "getScratchTime" => bp_getter!(ret_float, |b: &Bp| b.scratch_time),
+        "getBiteTime" => bp_getter!(ret_float, |b: &Bp| b.bite_time),
+        "getDeepWoundTime" => bp_getter!(ret_float, |b: &Bp| b.deep_wound_time),
+        "getFractureTime" => bp_getter!(ret_float, |b: &Bp| b.fracture_time),
+        "getSplintFactor" => bp_getter!(ret_float, |b: &Bp| b.splint_factor),
+        "getBurnTime" => bp_getter!(ret_float, |b: &Bp| b.burn_time),
+        "getCutTime" => bp_getter!(ret_float, |b: &Bp| b.cut_time),
+        "getWoundInfectionLevel" => bp_getter!(ret_float, |b: &Bp| b.wound_infection_level),
+        "getStiffness" => bp_getter!(ret_float, |b: &Bp| b.stiffness),
+        "getBleedingTime" => bp_getter!(ret_float, |b: &Bp| b.bleeding_time),
+        "getAdditionalPain" => bp_getter!(ret_float, |b: &Bp| b.additional_pain),
+        "getStitchTime" => bp_getter!(ret_float, |b: &Bp| b.stitch_time),
+        "getPlantainFactor" => bp_getter!(ret_float, |b: &Bp| b.plantain_factor),
+        "getComfreyFactor" => bp_getter!(ret_float, |b: &Bp| b.comfrey_factor),
+        "getGarlicFactor" => bp_getter!(ret_float, |b: &Bp| b.garlic_factor),
+        "getAlcoholLevel" => bp_getter!(ret_float, |b: &Bp| b.alcohol_level),
+        "getWetness" => bp_getter!(ret_float, |b: &Bp| b.wetness),
         _ => return None,
     })
 }

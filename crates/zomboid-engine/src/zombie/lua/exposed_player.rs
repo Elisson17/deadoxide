@@ -53,7 +53,7 @@ pub struct IsoPlayerObject {
     /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
     /// (exposed_character), keyed by Java class
     pub parts:
-        RefCell<std::collections::HashMap<&'static str, Rc<super::exposed_character::PartObject>>>,
+        RefCell<std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>>,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -328,6 +328,15 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
             })
+        },
+        // IsoGameCharacter.getBodyDamage: `bodyDamage` (one object)
+        "getBodyDamage" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::BODY_DAMAGE)
+            )
         },
         // IsoGameCharacter.getCharacterTraits: `characterTraits` (one object)
         "getCharacterTraits" => |_, _, cf, n| {

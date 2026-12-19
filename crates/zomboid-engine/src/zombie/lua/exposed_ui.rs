@@ -560,6 +560,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         }
     }
     if class != "zombie.ui.UIElement"
+        && class != "zombie.ui.NewHealthPanel"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -1561,7 +1562,7 @@ fn with_text_manager(
 
 /// zombie.ui.UIElement.DrawTextureScaledCol: a visible element queues `renderi` at its absolute position plus the
 /// scroll (ints), unless the top is above the screen by more than the height or below 4096.
-fn draw_texture_scaled_col(
+pub(super) fn draw_texture_scaled_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1811,6 +1812,12 @@ pub fn render(
 ) -> Result<(), Fail> {
     if u.as_any().is::<UITextBox2Object>() {
         return text_box2_render(s, thread, u);
+    }
+    // NewHealthPanel.render replaces UIElement.render (it draws its body parts itself)
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::NewHealthPanelObject>()
+    {
+        return super::exposed_health_panel::render(s, u);
     }
     render_element(s, thread, u)
 }

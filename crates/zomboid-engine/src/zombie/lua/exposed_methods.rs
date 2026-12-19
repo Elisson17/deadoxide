@@ -762,7 +762,8 @@ pub fn global(name: &str) -> Option<Imp> {
             ret(cf, ud(o))
         },
         "getCore" => |s, _, cf, _| ret(cf, ud(core(s))),
-        "getDebug" => |s, _, cf, _| ret_bool(cf, s.debug),
+        // getDebug / isDebugEnabled: `Core.debug`
+        "getDebug" | "isDebugEnabled" => |s, _, cf, _| ret_bool(cf, s.debug),
         // isMultiplayer: `GameClient.client || GameServer.server`, both false in this single-player state
         // isSteamRunningOnSteamDeck: `SteamUtils.isSteamModeEnabled() ? ... : false`; the port runs without Steam
         "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" | "isSteamRunningOnSteamDeck" => {
@@ -1113,6 +1114,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_character::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_health_panel::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1261,6 +1265,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_character::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_health_panel::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {

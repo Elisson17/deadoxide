@@ -1123,6 +1123,33 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             // f32::clamp is the same comparisons in the same order (a NaN value stays NaN)
             ret_float(cf, float_arg(cf, 0)?.clamp(0.0, 1.0))
         },
+        // zombie.core.math.PZMath.clampFloat(float, float, float): `clamp(val, min, max)` (the float one)
+        ("zombie.core.math.PZMath", "clampFloat") => |_, _, cf, n| {
+            static_args(n, 3)?;
+            let (v, lo, hi) = (float_arg(cf, 0)?, float_arg(cf, 1)?, float_arg(cf, 2)?);
+            ret_float(cf, crate::zombie::core::math::pz_math::clamp(v, lo, hi))
+        },
+        // zombie.core.math.PZMath.lerp: with three numbers only lerp(float, float, float) fits (the other
+        // overloads take a LerpType or vectors)
+        ("zombie.core.math.PZMath", "lerp") => |_, _, cf, n| {
+            static_args(n, 3)?;
+            let (a, b, t) = (float_arg(cf, 0)?, float_arg(cf, 1)?, float_arg(cf, 2)?);
+            ret_float(cf, crate::zombie::core::math::pz_math::lerp(a, b, t))
+        },
+        // zombie.core.math.PZMath.radToDeg(float)
+        ("zombie.core.math.PZMath", "radToDeg") => |_, _, cf, n| {
+            static_args(n, 1)?;
+            ret_float(cf, crate::zombie::core::math::pz_math::rad_to_deg(float_arg(cf, 0)?))
+        },
+        // zombie.core.math.PZMath.ceil(float), its only overload
+        ("zombie.core.math.PZMath", "ceil") => |_, _, cf, n| {
+            static_args(n, 1)?;
+            ret_float(cf, crate::zombie::core::math::pz_math::ceil(float_arg(cf, 0)?))
+        },
+        // zombie.core.math.PZMath.min / max with 2 to 5 numbers: the float overload of that arity (the int ones
+        // are sorted after it, as for `clamp` above), folded from the right as the Java does
+        ("zombie.core.math.PZMath", "min") => |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::min),
+        ("zombie.core.math.PZMath", "max") => |_, _, cf, n| pz_min_max(cf, n, crate::zombie::core::math::pz_math::max),
         ("zombie.characters.traits.ObservationFactory", "addObservation") => |s, _, cf, n| {
             static_args(n, 3)?;
             let (ty, name, desc) = (string_arg(cf, 0)?, string_arg(cf, 1)?, string_arg(cf, 2)?);
@@ -2034,6 +2061,41 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             with_this!(cf, ColorObject, c, ret_float(cf, c.0.borrow().b))
         },
+        // zombie.core.Color.interp(Color to, float delta, Color dest): `dest = this + (to - this) * delta` per
+        // channel, every difference read before dest is written (dest may be this or to)
+        ("zombie.core.Color", "interp") => |_, _, cf, n| {
+            want_args(n, true, 3)?;
+            let color = |i| match cf.get(i) {
+                Object::Userdata(u) if u.as_any().is::<ColorObject>() => Ok(u),
+                Object::Nil => Err(npe()),
+                o => Err(type_error("Color", &o)),
+            };
+            let (me, to) = (color(0)?, color(1)?);
+            let delta = float_arg(cf, 2)?;
+            let dest = color(3)?;
+            let get = |u: &Rc<dyn Userdata>| {
+                u.as_any()
+                    .downcast_ref::<ColorObject>()
+                    .map(|c| *c.0.borrow())
+                    .ok_or_else(npe)
+            };
+            let (this, to) = (get(&me)?, get(&to)?);
+            let mut r = to.r - this.r;
+            let mut g = to.g - this.g;
+            let mut b = to.b - this.b;
+            let mut a = to.a - this.a;
+            r *= delta;
+            g *= delta;
+            b *= delta;
+            a *= delta;
+            let d = dest.as_any().downcast_ref::<ColorObject>().ok_or_else(npe)?;
+            let mut d = d.0.borrow_mut();
+            d.r = this.r + r;
+            d.g = this.g + g;
+            d.b = this.b + b;
+            d.a = this.a + a;
+            Ok(0)
+        },
         ("zombie.core.Color", "getAlphaFloat") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_this!(cf, ColorObject, c, ret_float(cf, c.0.borrow().a))
@@ -2238,4 +2300,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// PZMath.min / max(float a, float b[, c, d, e]): `f(a, f(b, f(c, ...)))`.
+fn pz_min_max(cf: &FrameRef, n: i32, f: fn(f32, f32) -> f32) -> Ret {
+    if !(2..=5).contains(&n) {
+        return Err(super::exposed_methods::arg_count_error(2, n));
+    }
+    let mut v = float_arg(cf, n - 1)?;
+    for i in (0..n - 1).rev() {
+        v = f(float_arg(cf, i)?, v);
+    }
+    ret_float(cf, v)
 }

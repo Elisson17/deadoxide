@@ -24,6 +24,18 @@ pub fn ui_element(u: &Rc<dyn Userdata>) -> Option<&UIElementObject> {
                 any.downcast_ref::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
                     .map(|m| &m.element)
             })
+            .or_else(|| {
+                any.downcast_ref::<super::new_health_panel::NewHealthPanelObject>()
+                    .map(|p| &p.element)
+            })
+            .or_else(|| {
+                any.downcast_ref::<super::new_health_panel::UIBodyPartObject>()
+                    .map(|p| &p.element)
+            })
+            .or_else(|| {
+                any.downcast_ref::<super::new_health_panel::HudButtonObject>()
+                    .map(|b| &b.element)
+            })
     })
 }
 

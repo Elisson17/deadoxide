@@ -604,6 +604,21 @@ pub fn update(
     {
         return super::exposed_ui::text_box_update(s, thread, u, None);
     }
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::NewHealthPanelObject>()
+    {
+        return super::exposed_health_panel::update(u, || update_element(s, thread, u, do_tick));
+    }
+    update_element(s, thread, u, do_tick)
+}
+
+/// zombie.ui.UIElement.update's own body (see `update`).
+fn update_element(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    do_tick: bool,
+) -> Result<(), Fail> {
     let e = el(u)?;
     if !e.0.borrow().enabled {
         return Ok(());

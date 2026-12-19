@@ -5,6 +5,7 @@ pub mod dialog_button;
 pub mod fonts_file;
 pub mod fonts_file_font;
 pub mod generic_button;
+pub mod new_health_panel;
 pub mod screen_fader;
 pub mod text_manager;
 pub mod ui_3d_model;

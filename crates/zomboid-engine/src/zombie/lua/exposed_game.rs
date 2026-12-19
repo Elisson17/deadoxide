@@ -869,6 +869,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             with_texture(s, cf, Texture::get_height)
         },
+        // Texture.getOffsetX / getOffsetY: the `offsetX` / `offsetY` fields (no load)
+        ("zombie.core.textures.Texture", "getOffsetX") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, TextureObject, t, {
+                let v = t.0.borrow().offset_x as f32;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        ("zombie.core.textures.Texture", "getOffsetY") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, TextureObject, t, {
+                let v = t.0.borrow().offset_y as f32;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
         ("zombie.core.textures.Texture", "getWidthOrig") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_texture(s, cf, Texture::get_width_orig)

@@ -8,3 +8,4 @@ zombie.characters.BodyDamage.Nutrition
 zombie.characters.IsoGameCharacter$XP
 zombie.characters.Safety
 zombie.characters.Moodles.Moodles
+zombie.ui.NewHealthPanel
