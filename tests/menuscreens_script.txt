@@ -1,7 +1,8 @@
 # MenuScreensProbe / pz-dump menuscreens: x y left key dump (UI pixels of the probe's 1280 x 720 screen; key = LWJGL
 # code held, 1 = Escape; dump 1 = print every TextureDraw of that frame). The main menu's labels (MainScreen.lua,
 # no save, no Steam): TUTORIAL (y 381 in menuinput), SOLO, multiplayer, coop, separator, OPTIONS, MODS, CREDITS (655), EXIT;
-# one label is 52 pixels, the separator 16. OPTIONS (y 553) opens MainOptions (getPerformance(), PerformanceSettings);
+# one label is 52 pixels, the separator 16. 42.23 (measured with PZ_MENU_SCREENS_DEBUG=1): labels 42 pixels, y 367
+# TUTORIAL, 409 SOLO, 451 MULTIPLAYER, 493 HOST, 551 OPTIONS, 593 MODS, 635 CREDITS, 693 EXIT; the clicks below still hit. OPTIONS (y 553) opens MainOptions (getPerformance(), PerformanceSettings);
 # its seven tabs' labels centre at y 115 (x 298 462 574 667 787 904 1016, from the Rust dump of the opened screen);
 # on the key bindings tab the first binding's button is at x 463-539, y 158-180. The new game screen's six mode panels
 # are 211 wide from x 10 (y 438-677), BACK at x 11-92 and NEXT at x 1188-1269 (y 687-709). NEXT on a mode other than

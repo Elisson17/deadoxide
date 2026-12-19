@@ -6056,6 +6056,28 @@ pub fn luaload_after(
                 "FRAME {i} {} {}",
                 sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites
             );
+            if dump && std::env::var_os("PZ_MENU_SCREENS_DEBUG").is_some() {
+                let src: Vec<u16> = MENU_SCREENS_DEBUG.encode_utf16().collect();
+                let files = lm.platform.compile_files.borrow().clone();
+                if let Ok(c) =
+                    zomboid_engine::se::krka::kahlua::luaj::compiler::lua_compiler::loadstring(
+                        &src,
+                        Some("screens"),
+                        env.clone(),
+                        &files,
+                    )
+                {
+                    let r = lm.thread.pcall_args(
+                        &zomboid_engine::se::krka::kahlua::vm::object::Object::Closure(c),
+                        &[],
+                    );
+                    if let Ok(r) = r {
+                        let msg: Vec<String> =
+                            r.iter().skip(1).map(|o| o.java_to_string()).collect();
+                        eprintln!("SCREENS {i} {}", msg.join(" "));
+                    }
+                }
+            }
             if dump {
                 let _ = writeln!(sb, "DUMP {i}");
                 menudraw_dump(&mut sb, "ui", &sr.populating.state_ui, false);
@@ -7163,3 +7185,16 @@ pub fn load_all_headers(
     }
     Ok(())
 }
+
+/// Diagnostic only (PZ_MENU_SCREENS_DEBUG): the visible MainScreen children and top-level UI elements.
+const MENU_SCREENS_DEBUG: &str = "local out = {}
+local m = MainScreen.instance
+if m then for k, v in pairs(m) do
+  if type(v) == 'table' and v.javaObject and v.isReallyVisible and v:isReallyVisible() then out[#out + 1] = k .. '@' .. v:getAbsoluteX() .. ',' .. v:getAbsoluteY() .. '+' .. v:getWidth() .. 'x' .. v:getHeight() end
+end end
+local ui = UIManager.getUI()
+for j = 0, ui:size() - 1 do
+  local t = ui:get(j):getTable()
+  out[#out + 1] = 'UI:' .. tostring(t and t.Type or ui:get(j))
+end
+error(table.concat(out, ','))";

@@ -148,7 +148,7 @@ game_case() {
   [ -n "$java_filter" ] && sed -i "$java_filter" "target/oracle/$name.java.txt"
   # The Java challenge creates a save while the script runs. Reusing it from
   # frame zero makes Rust show LOAD and shifts all subsequent clicks.
-  if [ "$name" = menuscreens ]; then
+  if [ "$name" = menuscreens ] || [ "$name" = menucharacter ]; then
     scratch="$scratch/rust"
     mkdir "$scratch" || { echo "FAIL $name (fresh Rust cache)"; fail=1; return; }
   fi

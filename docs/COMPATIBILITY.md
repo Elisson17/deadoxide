@@ -18,14 +18,17 @@ Full suite, 2026-12-19 (`sh tools/oracle.sh`, every case, main checkout at 74b0d
 - The previously divergent `invbytes inventory loot pathfind pathfindnative radio texturepacks zonetriangles` all match
   in this run; `radio` got its first Windows golden and `fmodstrings`' golden was refreshed (42.23 output, still
   byte-identical between Java and Rust).
-- Coverage gap found on the way: the 42.23 main menu is denser (labels 42 px apart: TUTORIAL 338, SOLO 380,
-  MULTIPLAYER 422, HOST 464, OPTIONS 522, MODS 564, CREDITS 606, QUIT 664 at 1280 x 720, no save), while
-  `tests/menuscreens_script.txt` and `menucharacter_script.txt` still click the 42.21 positions (SOLO 433, CREDITS 655,
-  MODS 605, OPTIONS 553). The cases still match, Java and Rust agree, but under 42.23 the scripts visit other screens
-  than their comments say (433 is MULTIPLAYER now). Moving the clicks to the 42.23 positions keeps Java and Rust
-  identical to frame 136 and then differs (Java 300 / 237 draws, the port fewer) on a screen the headless dump cannot
-  name (its textures are null). UNKNOWN which screen; the scripts were left at the 42.21 positions. `menucharacter`
-  (opt-in diagnostic, no golden) differs from frame 0 as before (4 more draws in the port, then the multiplayer click).
+- The menu scripts still click the 42.21 positions (SOLO 433, OPTIONS 553, MODS 605, CREDITS 655), and these hit the same
+  buttons in 42.23: the main-menu labels measured on the port after the terms screen (`PZ_MENU_SCREENS_DEBUG=1 pz-dump
+  menuscreens ...` prints each visible MainScreen child's absolute rect at the script's dump frames; 1280 x 720, no
+  save) span TUTORIAL y 367-409, SOLO 409-451, MULTIPLAYER 451-493, HOST 493-535, OPTIONS 551-593, MODS 593-635,
+  CREDITS 635-677, EXIT 693-735 (x 149-381). An earlier note here gave centres 47 px higher (from a guess, not a
+  measurement) and called this a coverage gap; it was wrong: clicking y 606 opens ISModsNagPanel (MODS), as the
+  probe agreed.
+- `menucharacter` (opt-in diagnostic, no golden) now gets a fresh Rust cache like `menuscreens` (`tools/oracle.sh`):
+  the Java challenge writes a save, and reading it gave the port a LOAD button from frame 0. With that, it agrees
+  through frame 29 again; from frame 30 (CharacterCreationMain) headless Java throws in AnimatedModel.updateInternal
+  (no ModelInstance without a GL model manager) and stops UIManager.render at 31 draws, the port draws 721.
 
 The list below records individual reruns made during the migration, before that full run.
 
