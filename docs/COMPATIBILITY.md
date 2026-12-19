@@ -3103,17 +3103,19 @@ What the original does (read from `decompiled-42.23/`; the original game was NOT
 
 - PROVEN: oracle `modellights` (`tools/oracle.d/1790-modellights.sh`, probe `tests/original_probe/ModelLightsProbe.java` running the original `ModelInstance.PlayerData.updateLights` by reflection, `tests/model_lights_scenarios.txt`, 12 scenarios: street by day at multipliers 1/2/0.5, room lamp, room light kept then removed, other players' torches and the player's own, the flashlight, five lights, stairs mixes with the square above, roof): `OK modellights: 306 lines identical` (ambient and the five effect lights per frame). Code: `zombie/core/skinnedmodel/model/model_instance.rs`.
 - Unit-tested only (hand-computed values, NOT oracle-proven: these values go to the GPU): `zombie/core/skinnedmodel/shader/shader.rs` (`Shader.setLight`, `character_lights` = `startCharacter`'s light part, `ui_model_lights` = `AnimatedModel.DoRender` without lights).
-- Client: the local player runs `updateLights` once per drawn frame (`main.rs` `player_model_lights`) from the cutaway's `LightMap`. `SquareLight` now also decodes `lightsCount` and the first four lights of the 43 ints; the fifth light's colour is not in them. `IsoRoom.roomLights` ids come from the light feed (`LightFeed.room_of`), and outside/room from `Scene::square_outside_room`. `character.wgsl` follows `basicEffect.frag`'s lighting. The creation-screen avatar uses `ui_model_lights`.
+- Client: the local player and every zombie drawn that frame run `updateLights` once per drawn frame (`main.rs` `update_model_lights`, one `PlayerData` per zombie, as player 0's view; a zombie that leaves the view starts again from `bNeverDone`) from the cutaway's `LightMap`. `SquareLight` now also decodes `lightsCount` and the first four lights of the 43 ints; the fifth light's colour is not in them. `IsoRoom.roomLights` ids come from the light feed (`LightFeed.room_of`), and outside/room from `Scene::square_outside_room`. `character.wgsl` follows `basicEffect.frag`'s lighting. The creation-screen avatar uses `ui_model_lights`.
 - The other lighting oracles stay byte-identical after the change (Windows, 2026-12-19): `lightingcolor` 3962 lines, `lightingvis` 17706, `lightingmemory` 1844, `cutaway` 2752, `cutawaymask` 195580; `cargo test --release -p zomboid-client` (85) and `-p zomboid-scene --lib` (81) pass, the menu avatar tests with `--include-ignored` (3) pass.
 - Shots (not compared with the original): `screenshots/lighting/model_lights_t23.png`, `model_lights_t12.png` (save `2026-11-28_18-31-51` scratch copy, `--real-player`, 1280x720).
 - UNKNOWN: the character's pixels against the original (never measured), in game and in the creation screen (the old approximation, 0.45 + 0.55 * diffuse from the camera, was not measured either).
+- Torch strength: `IsoPlayer.getTorchStrength` / `getActiveLightItem` (`PlayerInventory::torch_strength`), `InventoryItem.canEmitLight` / `isEmittingLight` and the item's `lightStrength` (`Item.InstanceItem`). Unit test: `torch_strength_needs_an_active_light_in_hand` (a torch like 42.23's `Base.Torch`, `LightStrength = 2.0`). In practice it is still 0: `validate_hand_item` does not let the client equip a torch yet (only `Base.BlowTorch` among drainables), and there is no "turn on" action.
+- After the zombie and torch changes (Windows, 2026-12-19): `itemcreate` 5101 lines, `items` 5093, `playerinventory` 66, `inventory` 15519, `invbytes` 11232 and `modellights` 306 stay byte-identical; engine lib tests 348, client 85, scene 81 pass.
+- Shader inputs other than the lights: `HueChange` is 0 for characters in the original too (`ModelInstance.hue` is set only for world items; clothing hue goes through `ModelInstanceTextureCreator`). `TintColour` is baked into the texture by the client (`tint_texture`; same product, 8-bit rounding).
 - PLACEHOLDER:
   - the multiplier is 0.8 * min(60 * frame seconds, 5): `FPSTracking.frameStep`'s instant FPS, with `GameTime.multiplier`, bias and perObject at 1;
-  - the torch strength is 0 (no active light item in the client yet);
-  - the forward vector comes from the rendered angle;
-  - zombies and other characters keep the old camera light;
-  - `HueChange`, `TintColour` and `Alpha` of `basicEffect.frag` are not applied;
-  - `DebugOptions nolighting` is not read.
+  - the `AttachedItems` loop of `getActiveLightItem` (a torch on the belt) is not ported;
+  - `Alpha` (`IsoGameCharacter.getAlpha(playerIndex)`, the fade of characters out of view) is 1;
+  - `DebugOptions nolighting` is not read;
+  - worn clothes with a tint, hue, masks or a texture composition are still refused by `EquipmentLoader::load_worn` (`ModelInstanceTextureCreator` not ported).
 
 ## The loading screen's walking man (feat/loading-anim, 2026-12-13, Windows)
 

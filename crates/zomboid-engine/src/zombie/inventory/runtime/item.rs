@@ -388,6 +388,8 @@ pub struct LiveItem {
     pub can_stack: bool,
     pub activated: bool,
     pub can_be_activated: bool,
+    /// `lightStrength` (`Item.InstanceItem`: `setLightStrength(script.lightStrength)`)
+    pub light_strength: f32,
     pub item_heat: f32,
     pub is_wet: bool,
     pub wet_cooldown: f32,
@@ -630,6 +632,7 @@ impl LiveItem {
             can_stack: false,
             activated: false,
             can_be_activated: false,
+            light_strength: 0.0,
             item_heat: 1.0,
             is_wet: false,
             wet_cooldown: -1.0,
@@ -967,6 +970,7 @@ impl LiveItem {
         it.fatigue_change = script_float(item, "fatigueChange") / 100.0f32;
         it.set_replace_on_use(text(item, "replaceOnUse"));
         it.can_be_activated = script_bool(item, "activatedItem");
+        it.light_strength = script_float(item, "lightStrength");
         it.ammo_item = ammo_item;
         it.max_ammo = script_int(item, "maxAmmo");
         if is_detachable_semiauto(&it.full_type) {
@@ -1268,6 +1272,25 @@ impl LiveItem {
             Kind::Drainable(d) => f64::from(1.0f32 / d.use_delta).floor() as i32,
             Kind::WeaponPart(wp) => f64::from(1.0f32 / wp.use_delta).floor() as i32,
             _ => 1,
+        }
+    }
+
+    /// InventoryItem.canEmitLight: a light strength above 0 and, for a `Drainable` (DrainableComboItem, WeaponPart),
+    /// uses left.
+    pub fn can_emit_light(&self) -> bool {
+        if self.light_strength <= 0.0 {
+            false
+        } else {
+            !matches!(self.kind, Kind::Drainable(_) | Kind::WeaponPart(_)) || self.uses > 0
+        }
+    }
+
+    /// InventoryItem.isEmittingLight
+    pub fn is_emitting_light(&self) -> bool {
+        if !self.can_emit_light() {
+            false
+        } else {
+            !self.can_be_activated || self.activated
         }
     }
 

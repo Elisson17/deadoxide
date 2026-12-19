@@ -88,6 +88,16 @@ impl PlayerEquipment {
     pub fn secondary(&self) -> Option<ItemId> {
         self.secondary
     }
+    /// Tests only: the hands without `validate_hand_item` (items the client cannot equip yet).
+    #[cfg(test)]
+    pub(crate) fn set_hands_unchecked(
+        &mut self,
+        primary: Option<ItemId>,
+        secondary: Option<ItemId>,
+    ) {
+        self.primary = primary;
+        self.secondary = secondary;
+    }
     pub fn worn(&self) -> &[WornEntry] {
         &self.worn
     }

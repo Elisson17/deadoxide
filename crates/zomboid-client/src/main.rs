@@ -761,6 +761,100 @@ fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
 /// Inverse of zombie.core.skinnedmodel.animation.AnimationPlayer.getRenderedAngle (`angle + PI/2`): the raw
 /// `AnimationPlayer.getAngle`, which `IsoGameCharacter.getLookAngleRadians` returns (plus twist, none here) and whose
 /// `(cos, sin)` is the look vector handed to `LightingJNI.updatePlayer`.
+/// What `update_model_lights` hands to the character renderers: `Shader.startCharacter`'s light uniforms of the local
+/// player's model and of each drawn zombie (by actor id).
+#[derive(Default)]
+struct ModelLights {
+    player: Option<zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms>,
+    zombies: std::collections::HashMap<
+        usize,
+        zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms,
+    >,
+}
+
+/// The character fields `ModelInstance.PlayerData.updateLights` reads, and the frame's `GameTime.getMultiplier`.
+struct ModelLightsInput {
+    pos: [f32; 3],
+    angle: f32,
+    forward: [f32; 2],
+    torch_strength: f32,
+    player_index: Option<i32>,
+    multiplier: f32,
+}
+
+/// One model's `ModelInstance.PlayerData.updateLights` from the cutaway's light map (`getCurrentSquare().lighting[0]`,
+/// the square above, `isOutside`, `getRoom`), then `Shader.startCharacter`'s lights. `None` while the character's
+/// square has no light yet (the model keeps the old camera light).
+fn model_light_uniforms(
+    map: &zomboid_scene::cutaway_view::LightMap,
+    scene: &Scene,
+    cutaway: &zomboid_scene::cutaway_view::CutawayView,
+    data: &mut zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData,
+    never_done: bool,
+    c: ModelLightsInput,
+) -> Option<zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms> {
+    use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::{
+        LightsCharacter, SquareLights,
+    };
+    let square = |x: i32, y: i32, z: i32| -> Option<SquareLights> {
+        let l = map.get(&(x, y, z))?;
+        let (outside, room) = scene.square_outside_room(x, y, z)?;
+        let n = usize::from(l.lights_count).min(4);
+        Some(SquareLights {
+            verts: [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|v| v as i32),
+            lights: l.lights[..n].to_vec(),
+            outside,
+            room: room.map(|r| cutaway.room_light_ids(r)),
+        })
+    };
+    let [x, y, z] = c.pos;
+    let (sx, sy, sz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+    let here = square(sx, sy, sz)?;
+    let above = square(sx, sy, sz + 1);
+    let character = LightsCharacter {
+        x,
+        y,
+        z,
+        forward_x: c.forward[0],
+        forward_y: c.forward[1],
+        torch_strength: c.torch_strength,
+        player_index: c.player_index,
+        square: Some(&here),
+        above: above.as_ref(),
+    };
+    data.update_lights(&character, never_done, c.multiplier);
+    Some(
+        zomboid_engine::zombie::core::skinnedmodel::shader::shader::character_lights(
+            &data.effect_lights_main,
+            data.current_ambient,
+            c.angle,
+            c.pos,
+            false,
+        ),
+    )
+}
+
+/// The zombies the client draws: not pending virtualization, on a resident square up to the top level shown, and
+/// near the viewport (models outside it are culled before palette/upload work).
+fn zombie_drawn(
+    actor: &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+    scene: &Scene,
+    max_z: i32,
+    cam: Camera,
+    size: (u32, u32),
+) -> bool {
+    if actor.sp.population_virtualization_pending {
+        return false;
+    }
+    let m = &actor.character.moving;
+    if m.z.floor() as i32 > max_z || scene.current_square(m.x, m.y, m.z).is_none() {
+        return false;
+    }
+    let c = iso(m.x, m.y, m.z.floor() as i32);
+    (c[0] - cam.center[0]).abs() * cam.zoom <= size.0 as f32 * 0.5 + 128.0
+        && (c[1] - cam.center[1]).abs() * cam.zoom <= size.1 as f32 * 0.5 + 256.0
+}
+
 fn look_angle_from_rendered(rendered: f32) -> f32 {
     rendered - (std::f64::consts::PI / 2.0) as f32
 }
@@ -909,6 +1003,11 @@ struct Gfx {
     model_lights:
         Option<zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData>,
     model_lights_at: Option<std::time::Instant>,
+    /// `ModelInstance.playerData[0]` of each drawn zombie's model, by actor id
+    zombie_model_lights: std::collections::HashMap<
+        usize,
+        zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData,
+    >,
 }
 
 struct GpuInstanceBand {
@@ -1402,6 +1501,7 @@ impl Gfx {
             light: None,
             model_lights: None,
             model_lights_at: None,
+            zombie_model_lights: Default::default(),
         })
     }
 
@@ -1516,78 +1616,101 @@ impl Gfx {
         )
     }
 
-    /// `ModelInstance.updateLights` for the local player (player index 0), then `Shader.startCharacter`'s light uniforms
-    /// (`setLights` over `effectLightsMain`, `setAmbient(currentAmbient * 0.45)`). `None` (the old camera light) when the
-    /// ported light is off or the player's square has no light yet. PLACEHOLDER inputs: the torch strength is 0 (no
-    /// active light item), the forward vector is the model's heading.
-    fn player_model_lights(
-        &mut self,
-        scene: &Scene,
-        pos: [f32; 3],
-        rendered_angle: f32,
-    ) -> Option<zomboid_engine::zombie::core::skinnedmodel::shader::shader::ModelLightUniforms>
-    {
-        use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::{
-            LightsCharacter, PlayerData, SquareLights,
-        };
-        use zomboid_engine::zombie::game_time::GameTime;
-        if !(self.lit && self.light.is_some()) {
-            self.model_lights = None;
-            return None;
-        }
-        let map = self.cutaway.light_map()?;
-        let square = |x: i32, y: i32, z: i32| -> Option<SquareLights> {
-            let l = map.get(&(x, y, z))?;
-            let (outside, room) = scene.square_outside_room(x, y, z)?;
-            let n = usize::from(l.lights_count).min(4);
-            Some(SquareLights {
-                verts: [l.verts[0], l.verts[1], l.verts[2], l.verts[3]].map(|v| v as i32),
-                lights: l.lights[..n].to_vec(),
-                outside,
-                room: room.map(|r| self.cutaway.room_light_ids(r)),
-            })
-        };
-        let (sx, sy, sz) = (
-            pos[0].floor() as i32,
-            pos[1].floor() as i32,
-            pos[2].floor() as i32,
-        );
-        let here = square(sx, sy, sz)?;
-        let above = square(sx, sy, sz + 1);
-        // FPSTracking.frameStep: GameTime.fpsMultiplier = 60 / (1 / frame seconds), at most 5
+    /// `FPSTracking.frameStep`: `GameTime.fpsMultiplier = 60 / (1 / frame seconds)`, at most 5, then
+    /// `GameTime.getMultiplier` (multiplier, bias and perObject 1). Once per drawn frame.
+    fn frame_multiplier(&mut self) -> f32 {
         let now = std::time::Instant::now();
         let seconds = self
             .model_lights_at
             .map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f64());
         self.model_lights_at = Some(now);
-        let time = GameTime {
+        zomboid_engine::zombie::game_time::GameTime {
             fps_multiplier: ((60.0 * seconds) as f32).min(5.0),
             ..Default::default()
+        }
+        .get_multiplier()
+    }
+
+    /// `ModelInstance.updateLights` (as player 0's view, `IsoCamera.frameState.playerIndex`) for the local player and the
+    /// zombies drawn this frame, then `Shader.startCharacter`'s light uniforms (`setLights` over `effectLightsMain`,
+    /// `setAmbient(currentAmbient * 0.45)`). The zombie map holds only the zombies `drawn` names (`ModelInstance` data
+    /// of a model that leaves the view is reused by the next one in the original: `PlayerData.pool`); a model starts
+    /// again from `bNeverDone`. Empty when the ported light is off.
+    fn update_model_lights(
+        &mut self,
+        scene: &Scene,
+        player: &DesktopPlayer,
+        player_pos: [f32; 3],
+        player_angle: f32,
+        drawn: &[(
+            usize,
+            &zomboid_engine::zombie::characters::iso_zombie::IsoZombie,
+        )],
+    ) -> ModelLights {
+        use zomboid_engine::zombie::core::skinnedmodel::model::model_instance::PlayerData;
+        let mut out = ModelLights::default();
+        if !(self.lit && self.light.is_some()) {
+            self.model_lights = None;
+            self.zombie_model_lights.clear();
+            return out;
+        }
+        let multiplier = self.frame_multiplier();
+        let Some(map) = self.cutaway.light_map() else {
+            return out;
         };
-        let a = look_angle_from_rendered(rendered_angle);
-        let character = LightsCharacter {
-            x: pos[0],
-            y: pos[1],
-            z: pos[2],
-            forward_x: a.cos(),
-            forward_y: a.sin(),
-            torch_strength: 0.0,
-            player_index: Some(0),
-            square: Some(&here),
-            above: above.as_ref(),
-        };
+        let pc = &self.controller_forward(player);
         let never_done = self.model_lights.is_none();
         let data = self.model_lights.get_or_insert_with(PlayerData::default);
-        data.update_lights(&character, never_done, time.get_multiplier());
-        Some(
-            zomboid_engine::zombie::core::skinnedmodel::shader::shader::character_lights(
-                &data.effect_lights_main,
-                data.current_ambient,
-                rendered_angle,
-                pos,
-                false,
-            ),
-        )
+        out.player = model_light_uniforms(
+            &map,
+            scene,
+            &self.cutaway,
+            data,
+            never_done,
+            ModelLightsInput {
+                pos: player_pos,
+                angle: player_angle,
+                forward: *pc,
+                torch_strength: player.controller.player.inventory.torch_strength(),
+                player_index: Some(0),
+                multiplier,
+            },
+        );
+        self.zombie_model_lights
+            .retain(|id, _| drawn.iter().any(|(d, _)| d == id));
+        for (id, actor) in drawn {
+            let Some(angle) = actor.live_visual_angle() else {
+                continue;
+            };
+            let m = &actor.character.moving;
+            let f = actor.character.forward_direction;
+            let never_done = !self.zombie_model_lights.contains_key(id);
+            let data = self.zombie_model_lights.entry(*id).or_default();
+            if let Some(u) = model_light_uniforms(
+                &map,
+                scene,
+                &self.cutaway,
+                data,
+                never_done,
+                ModelLightsInput {
+                    pos: [m.x, m.y, m.z],
+                    angle,
+                    forward: [f.x, f.y],
+                    torch_strength: 0.0,
+                    player_index: None,
+                    multiplier,
+                },
+            ) {
+                out.zombies.insert(*id, u);
+            }
+        }
+        out
+    }
+
+    /// IsoGameCharacter.getForwardDirection of the local player.
+    fn controller_forward(&self, player: &DesktopPlayer) -> [f32; 2] {
+        let f = player.controller.player.base.forward_direction;
+        [f.x, f.y]
     }
 
     #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
@@ -1664,7 +1787,17 @@ impl Gfx {
         }
         // ModelInstance.updateLights of the player's model, once per drawn frame (after the light map of this frame)
         let rendered_angle = sample.map_or_else(|| player.angle(), |s| s.angle);
-        let lights = self.player_model_lights(scene, [p.x, p.y, p.z], rendered_angle);
+        let drawn: Vec<_> = if zombie_renderers.is_some() {
+            player
+                .live_zombie_actors()
+                .filter(|(_, actor)| zombie_drawn(actor, scene, max_z, cam, size))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut model_lights =
+            self.update_model_lights(scene, player, [p.x, p.y, p.z], rendered_angle, &drawn);
+        let lights = model_lights.player.take();
         let mut enc = self.device.create_command_encoder(&Default::default());
         if let Some(gpu) = &self.gpu_profiler {
             gpu.mark(&mut enc, 0);
@@ -1738,21 +1871,8 @@ impl Gfx {
                 renderer,
                 false,
             )?;
-            for (id, actor) in player.live_zombie_actors() {
-                if actor.sp.population_virtualization_pending {
-                    continue;
-                }
+            for (id, actor) in drawn {
                 let m = &actor.character.moving;
-                if m.z.floor() as i32 > max_z || scene.current_square(m.x, m.y, m.z).is_none() {
-                    continue;
-                }
-                let c = iso(m.x, m.y, m.z.floor() as i32);
-                // Cull models outside the viewport before palette/upload work.
-                if (c[0] - cam.center[0]).abs() * cam.zoom > size.0 as f32 * 0.5 + 128.0
-                    || (c[1] - cam.center[1]).abs() * cam.zoom > size.1 as f32 * 0.5 + 256.0
-                {
-                    continue;
-                }
                 renderers.draw(
                     &self.device,
                     &self.queue,
@@ -1769,8 +1889,7 @@ impl Gfx {
                         zoom: cam.zoom,
                         viewport: size,
                         ambient: cam.ambient,
-                        // PLACEHOLDER: zombies do not run ModelInstance.updateLights yet (the old camera light)
-                        lights: None,
+                        lights: model_lights.zombies.remove(&id),
                         square_depth: None,
                         ui_camera: None,
                     },
