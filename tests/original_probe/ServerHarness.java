@@ -45,6 +45,9 @@ public final class ServerHarness {
         File dir = new File(scratch);
         if (!dir.getName().startsWith("pz-oracle-")) throw new IllegalArgumentException("scratch dir must be named pz-oracle-*: " + scratch);
         delete(dir);
+        // Windows can keep a previous server database delete-pending.
+        if (dir.exists()) dir = java.nio.file.Files.createTempDirectory(
+            dir.getParentFile().toPath(), dir.getName() + "-").toFile();
         if (preseed.length > 0) {
             File save = new File(dir, "Saves/Multiplayer/oracle");
             if (!save.mkdirs()) throw new java.io.IOException("cannot create " + save);

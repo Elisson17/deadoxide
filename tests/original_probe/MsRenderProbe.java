@@ -345,8 +345,8 @@ public class MsRenderProbe {
                     vt.set(m, v);
                 }
                 rec.setLength(0);
-                boolean ret = (Boolean) rv.invoke(m);
-                sb.append("VIDEO ").append(s[0]).append(' ').append(s[1]).append(' ').append(state).append(" -> ").append(ret).append('\n');
+                rv.invoke(m);
+                sb.append("VIDEO ").append(s[0]).append(' ').append(s[1]).append(' ').append(state).append('\n');
                 for (String line : rec.toString().split("\n")) {
                     if (!line.isEmpty() && !line.startsWith("getOrCreate")) sb.append(line).append('\n');
                 }

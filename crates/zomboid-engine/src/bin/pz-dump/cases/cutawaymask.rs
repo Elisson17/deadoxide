@@ -141,9 +141,6 @@ fn shader_events(res: &CutawayShaderResult, dir: IsoDirections) -> Vec<String> {
     ev.push("extra null".to_string());
     ev.push("clear".to_string());
     ev.push("clearverts".to_string());
-    if res.overlay_sprites_after {
-        ev.push("overlay".to_string());
-    }
     ev
 }
 
@@ -229,7 +226,6 @@ fn shader(
             window_w: bw[3],
         },
         CutawayGates {
-            fbo_render_chunk: gate != 0,
             lowest_cutaway_object_n_is_obj: gate != 3,
             lowest_cutaway_object_w_is_obj: gate != 3,
             render_window_frame_outline: gate == 2,
@@ -247,7 +243,6 @@ struct SpriteCall<'a> {
     dir: IsoDirections,
     f: [i32; 5],
     k: i32,
-    ts: i32,
     tex: (i32, i32, f32),
     has_tex: bool,
     tex_ok: bool,
@@ -271,7 +266,6 @@ fn sprite(call: SpriteCall<'_>) -> (Vec<String>, String) {
         call.dir,
         flags(&call.f),
         caps(call.k),
-        call.ts,
         call.tex_ok,
     );
     let finally = || {
@@ -284,7 +278,7 @@ fn sprite(call: SpriteCall<'_>) -> (Vec<String>, String) {
     match r {
         Ok(passes) => {
             let mut ev = sprite_events(&passes, call.dir);
-            if call.tex_ok && call.ts != 0 {
+            if call.tex_ok {
                 ev.extend(finally());
             }
             (ev, String::new())
@@ -506,7 +500,6 @@ pub fn cutawaymask(root: &Path) -> Result<String, String> {
                     dir,
                     f,
                     k,
-                    ts: 2,
                     tex: if variant == 1 { (6, 196, 0.0) } else { (66, 226, 0.0) },
                     has_tex: true,
                     tex_ok: true,
@@ -600,7 +593,6 @@ pub fn cutawaymask(root: &Path) -> Result<String, String> {
                             dir,
                             f,
                             k,
-                            ts,
                             tex: tx,
                             has_tex: true,
                             tex_ok: true,
@@ -633,7 +625,6 @@ pub fn cutawaymask(root: &Path) -> Result<String, String> {
             dir: IsoDirections::NW,
             f: FLAGS_B[1],
             k: 31,
-            ts: if g == 3 { 0 } else { 2 },
             tex: (66, 226, 0.0),
             has_tex: g != 1,
             tex_ok: g != 2,
@@ -647,7 +638,6 @@ pub fn cutawaymask(root: &Path) -> Result<String, String> {
             dir: IsoDirections::NW,
             f: FLAGS_B[1],
             k: 31,
-            ts: 2,
             tex: (70, 230, oy),
             has_tex: true,
             tex_ok: true,

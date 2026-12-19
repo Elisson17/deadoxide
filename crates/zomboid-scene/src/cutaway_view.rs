@@ -16,6 +16,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
+use zomboid_engine::zombie::characters::stats::Stats;
+use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
 use zomboid_engine::zombie::core::math::pz_math::fastfloor;
 use zomboid_engine::zombie::iso::fbo_render_chunk::fbo_render_cutaways::{
     Env, FboRenderCutaways, FrameState, NothingVisible, PlayerState, Sq, Visibility,
@@ -25,17 +28,6 @@ use zomboid_engine::zombie::iso::iso_cell::IsoCell;
 use zomboid_engine::zombie::iso::iso_chunk_map::ChunkStatics;
 use zomboid_engine::zombie::iso::iso_directions::IsoDirections;
 use zomboid_engine::zombie::iso::iso_grid_square::{GetSquare, IsoGridSquare};
-use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
-use zomboid_engine::zombie::characters::stats::Stats;
-use zomboid_engine::zombie::characters::traits::character_traits::CharacterTraits;
-use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
-use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightFeed, LightPower};
-use zomboid_engine::zombie::iso::lighting_jni::{
-    feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
-};
-use zomboid_engine::zombie::iso::lighting_native::{
-    LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, LEVEL_OFFSET,
-};
 use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     circle_stencil_corner, circle_stencil_edge, do_cutaway_shader, is_cutaway_n, is_cutaway_nw,
     is_cutaway_w, runs_cutaway_shader, CircleStencilCornerInput, CircleStencilEdgeInput,
@@ -43,6 +35,14 @@ use zomboid_engine::zombie::iso::iso_grid_square_cutaway::{
     CutawayWallObject,
 };
 use zomboid_engine::zombie::iso::iso_object::{IsoObject, ObjectKind};
+use zomboid_engine::zombie::iso::lighting_colour::colour_pass;
+use zomboid_engine::zombie::iso::lighting_jni::{
+    feed_colour_inputs, feed_square, update_player, PlayerSetArgs, PlayerVisionFacts, VisionLerp,
+};
+use zomboid_engine::zombie::iso::lighting_lights::{check_lights, LightFeed, LightPower};
+use zomboid_engine::zombie::iso::lighting_native::{
+    LightingState, LightingVisibility, VisFlags, VisPlayer, VisSnapshot, LEVEL_OFFSET,
+};
 use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 use zomboid_engine::zombie::iso::sprite_details::iso_object_type::IsoObjectType;
 use zomboid_engine::zombie::iso::vector2::Vector2;
@@ -437,7 +437,11 @@ fn player_args(
     let Some(v) = vision else {
         let (fx, fy) = player.forward;
         let len = ((fx * fx + fy * fy) as f64).sqrt() as f32;
-        let (lx, ly) = if len == 0.0 { (0.0, 0.0) } else { (fx / len, fy / len) };
+        let (lx, ly) = if len == 0.0 {
+            (0.0, 0.0)
+        } else {
+            (fx / len, fy / len)
+        };
         return PlayerSetArgs {
             player: zomboid_engine::zombie::iso::lighting_native::VisPlayer {
                 x: player.x,
@@ -455,7 +459,11 @@ fn player_args(
             short_sighted: false,
         };
     };
-    let (px, py, pz) = (fastfloor(player.x), fastfloor(player.y), fastfloor(player.z));
+    let (px, py, pz) = (
+        fastfloor(player.x),
+        fastfloor(player.y),
+        fastfloor(player.z),
+    );
     let here = square_at(st, handles, px, py, pz);
     let dir = IsoDirections::from_angle_xy(player.forward.0, player.forward.1);
     let ahead = here.and_then(|_| square_at(st, handles, px + dir.dx(), py + dir.dy(), pz));
@@ -665,7 +673,13 @@ impl CutawayView {
             fastfloor(player.z),
         );
         // isCouldSee/isCanSee: the visibility half of the native lighting, recomputed when the player's square or look moves
-        let args = player_args(self.vision.as_ref(), &mut self.lerp, &p.st, &p.handles, &player);
+        let args = player_args(
+            self.vision.as_ref(),
+            &mut self.lerp,
+            &p.st,
+            &p.handles,
+            &player,
+        );
         let key = vis_key(&player, &args);
         let mut computed = false;
         if let Some(thread) = self.lighting_thread.as_mut() {
@@ -767,12 +781,18 @@ impl CutawayView {
         }
         // `Drawer.calculateVisibilityPolygonNew`, redone when the position, the look, the cone or the walls changed
         {
-            let look_angle = self
-                .vision
-                .as_ref()
-                .map_or_else(|| player.forward.1.atan2(player.forward.0), |v| v.look_angle);
+            let look_angle = self.vision.as_ref().map_or_else(
+                || player.forward.1.atan2(player.forward.0),
+                |v| v.look_angle,
+            );
             let cone = args.player.cone;
-            let skey = [player.x.to_bits(), player.y.to_bits(), fz as u32, cone.to_bits(), look_angle.to_bits()];
+            let skey = [
+                player.x.to_bits(),
+                player.y.to_bits(),
+                fz as u32,
+                cone.to_bits(),
+                look_angle.to_bits(),
+            ];
             if p.shadow_key != Some(skey) {
                 p.shadow_key = Some(skey);
                 let width = 2 * WINDOW_RADIUS + 1;
@@ -783,7 +803,10 @@ impl CutawayView {
                     .handles
                     .keys()
                     .copied()
-                    .filter(|(wx, wy)| (wx - center.0).abs() <= ON_SCREEN_RADIUS && (wy - center.1).abs() <= ON_SCREEN_RADIUS)
+                    .filter(|(wx, wy)| {
+                        (wx - center.0).abs() <= ON_SCREEN_RADIUS
+                            && (wy - center.1).abs() <= ON_SCREEN_RADIUS
+                    })
                     .collect();
                 // `chunkMap.getChunks()` order: rows, then columns
                 near.sort_unstable_by_key(|&(wx, wy)| (wy, wx));
@@ -793,11 +816,16 @@ impl CutawayView {
                         p.vispoly.insert((wx, wy, fz), d);
                     }
                 }
-                let chunks: Vec<&ChunkLevelData> = near.iter().filter_map(|&(wx, wy)| p.vispoly.get(&(wx, wy, fz))).collect();
+                let chunks: Vec<&ChunkLevelData> = near
+                    .iter()
+                    .filter_map(|&(wx, wy)| p.vispoly.get(&(wx, wy, fz)))
+                    .collect();
                 let inside_tree = square_at(&p.st, &p.handles, fx, fy, fz).is_some_and(|sq| {
                     sq.objects.iter().any(|o| {
                         matches!(o.kind, ObjectKind::IsoTree(_))
-                            && o.sprite.is_some_and(|s| sm.sprite(s).properties.has(IsoFlagType::blocksight))
+                            && o.sprite.is_some_and(|s| {
+                                sm.sprite(s).properties.has(IsoFlagType::blocksight)
+                            })
                     })
                 });
                 p.shadow = Arc::new(calculate_visibility_polygon_new(&ShadowInput {
@@ -806,12 +834,20 @@ impl CutawayView {
                     vision_cone: cone,
                     look_angle_radians: look_angle,
                     look,
-                    bounds: MapBounds { x_min, y_min, x_max: x_min + width * 8, y_max: y_min + width * 8 },
+                    bounds: MapBounds {
+                        x_min,
+                        y_min,
+                        x_max: x_min + width * 8,
+                        y_max: y_min + width * 8,
+                    },
                     inside_tree,
                     chunks: &chunks,
                 }));
             }
-            self.shadow = VisionShadow { verts: Arc::clone(&p.shadow), level: fz };
+            self.shadow = VisionShadow {
+                verts: Arc::clone(&p.shadow),
+                level: fz,
+            };
         }
         let vis_source: &dyn VisFlags = match (&self.published, p.lighting.as_ref()) {
             (Some(published), _) if self.lighting_thread.is_some() => published.as_ref(),
@@ -838,7 +874,8 @@ impl CutawayView {
             state: vis_source,
             player_x: fx,
             player_y: fy,
-            forward_direction: IsoDirections::from_angle_xy(player.forward.0, player.forward.1).ordinal(),
+            forward_direction: IsoDirections::from_angle_xy(player.forward.0, player.forward.1)
+                .ordinal(),
         };
         let vis: &dyn Visibility = if self.nothing_visible {
             &NothingVisible
@@ -993,12 +1030,14 @@ fn chunk_level_data(
                 let has_tree = sq.has_type(IsoObjectType::tree);
                 let tree_blocks_sight = sq.objects.iter().any(|o| {
                     matches!(o.kind, ObjectKind::IsoTree(_))
-                        && o.sprite.is_some_and(|s| sm.sprite(s).properties.has(IsoFlagType::blocksight))
+                        && o.sprite
+                            .is_some_and(|s| sm.sprite(s).properties.has(IsoFlagType::blocksight))
                 });
                 let wall = |dx, dy| {
                     !solid
                         && !has_tree
-                        && sq.test_vision_adjacent(sm, alias, &grid, dx, dy, 0, false, false, false) == TestResults::Blocked
+                        && sq.test_vision_adjacent(sm, alias, &grid, dx, dy, 0, false, false, false)
+                            == TestResults::Blocked
                 };
                 *slot = Some(SquareFacts {
                     x: sq.x,
@@ -1312,7 +1351,6 @@ fn wall_cutaways(
             continue;
         }
         let gates = CutawayGates {
-            fbo_render_chunk: true,
             lowest_cutaway_object_n_is_obj: lowest_n == Some(i),
             lowest_cutaway_object_w_is_obj: lowest_w == Some(i),
             render_window_frame_outline: false,

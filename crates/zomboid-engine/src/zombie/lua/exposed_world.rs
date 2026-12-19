@@ -143,8 +143,14 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.ai.states.ClimbOverWallState", "instance") => {
             |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ClimbOverWallState"))
         }
-        ("zombie.ai.states.ClimbSheetRopeState", "instance") => {
-            |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ClimbSheetRopeState"))
+        ("zombie.ai.states.ForceOpenState", "instance") => {
+            |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ForceOpenState"))
+        }
+        ("zombie.ai.states.ClimbDownState", "instance") => {
+            |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ClimbDownState"))
+        }
+        ("zombie.ai.states.ClimbState", "instance") => {
+            |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ClimbState"))
         }
         ("zombie.ai.states.ClimbThroughWindowState", "instance") => {
             |s, _, cf, _| ret(cf, the(s, "zombie.ai.states.ClimbThroughWindowState"))

@@ -57,10 +57,7 @@ impl ImageData {
     }
 
     /// zombie.core.textures.ImageData.ImageData(InputStream, boolean): `from_png` plus, with `do_mask`, PNGDecoder's
-    /// mask as its copy functions set it: colour type 6 (`copy`) marks every pixel whose alpha byte `% 255 != 0`, i.e.
-    /// not 0; colour type 2 with tRNS (`copyRGBtoRGBA`) marks the next index of a running counter (`maskId`, not the
-    /// pixel's own index) for each transparent pixel; other colour types leave it all false. Grey with tRNS
-    /// (`copyGREYtoRGBA`) is transparent where the grey byte equals the FIRST byte of the 2-byte tRNS value.
+    /// mask from the decoded RGBA row. PNGDecoder marks alpha != 0 for every source colour type.
     pub fn from_png_mask(bytes: &[u8], do_mask: bool) -> Result<ImageData, String> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -97,6 +94,7 @@ impl ImageData {
         };
         let (whw, hhw) = (width_hw as usize, height_hw as usize);
         let mut frames = Vec::new();
+        let mut mask = do_mask.then(|| vec![false; width as usize * height as usize]);
         if let Some(animation) = animation {
             // ImageData(InputStream, boolean), the isAnimated branch: ImageData.data stays null (the zeroed buffer
             // above); frame 0 decodes at (0,0) as `PNGDecoder.decode`, then each next frame is the composite so far
@@ -125,6 +123,16 @@ impl ImageData {
                 let line = fw * channels;
                 if raw.len() < line * fh {
                     return Err("animated png frame larger than the image".into());
+                }
+                // PNGDecoder.decodeFrame marks the raw rectangle before compositing.
+                // Its mask persists across frames and uses frame-local coordinates.
+                if let Some(m) = &mut mask {
+                    for y in 0..fh.min(height as usize) {
+                        for x in 0..fw.min(width as usize) {
+                            let p = y * line + x * channels;
+                            m[y * width as usize + x] |= rgba_of(&raw[p..p + channels])[3] != 0;
+                        }
+                    }
                 }
                 let mut data;
                 if i == 0 {
@@ -207,26 +215,13 @@ impl ImageData {
                 }
             }
         }
-        let mask = do_mask.then(|| {
-            let (w, h) = (width as usize, height as usize);
-            let mut m = vec![false; w * h];
+        if let (None, Some(m)) = (animation, &mut mask) {
+            let w = width as usize;
             let alpha = |i: usize| data[((i / w) * width_hw as usize + i % w) * 4 + 3];
-            match source_color {
-                png::ColorType::Rgba => {
-                    for (i, v) in m.iter_mut().enumerate() {
-                        *v = alpha(i) != 0;
-                    }
-                }
-                png::ColorType::Rgb if trns.is_some() => {
-                    let transparent = (0..w * h).filter(|&i| alpha(i) == 0).count();
-                    for v in m.iter_mut().take(transparent) {
-                        *v = true;
-                    }
-                }
-                _ => {}
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = alpha(i) != 0;
             }
-            m
-        });
+        }
         Ok(ImageData {
             width,
             height,

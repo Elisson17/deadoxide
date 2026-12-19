@@ -761,14 +761,6 @@ pub fn get_cost(cx: &BitsContext, sq: &IsoGridSquare) -> i16 {
     }
 }
 
-/// The bits of a square as libPZPathFind's `updateChunk` stores them: it assembles the eight bytes of the chunk buffer as
-/// `(int64)(int32)bytes[0..4] | bytes[4] << 32 | bytes[5] << 40 | bytes[6] << 48 | bytes[7] << 56` (`movslq` of the low
-/// word, found in the disassembly), so a square with bit 31 (a tall hoppable west wall) gets the bits 32..63 set as well,
-/// among them the farming plant bit. (`updateSquare` stores the 64 bits as they are.)
-pub fn native_chunk_bits(bits: i64) -> i64 {
-    i64::from(bits as i32) | (bits & !0xFFFF_FFFF)
-}
-
 impl ChunkUpdateTask {
     /// Compare the exact payload of ChunkUpdateTask.init without allocating
     /// temporary levels for an unchanged resident chunk.
@@ -846,7 +838,9 @@ impl ChunkUpdateTask {
                 for x in 0..8 {
                     if let Some(sq) = chunk.get_grid_square(x, y, z - 32) {
                         lv.data[(x + y * 8) as usize] = match native {
-                            Some(nx) => native_chunk_bits(get_bits_native(cx, nx, sq)),
+                            // The Windows 42.23 chunk preserves the full 64-bit mask. Sign-extending
+                            // bit 31 would also mark a tall west wall as a farming plant (bit 32).
+                            Some(nx) => get_bits_native(cx, nx, sq),
                             None => get_bits(cx, sq),
                         };
                         lv.cost[(x + y * 8) as usize] = get_cost(cx, sq);

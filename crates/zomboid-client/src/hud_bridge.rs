@@ -557,7 +557,7 @@ pub fn draw_hud_overlay(
                             .map_or_else(|| "Sandbox".into(), |s| s.to_string_lossy().to_string()),
                         survivor_name: "Taylor Stallworth".into(),
                         map_name: "Muldraugh, KY (Rosewood)".into(),
-                        version: "42.21.0".into(),
+                        version: "42.23.0".into(),
                     });
                 }
             }

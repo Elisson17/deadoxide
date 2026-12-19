@@ -1466,7 +1466,7 @@ fn invbytes_matches_original() {
     );
     let cases = std::env::temp_dir().join(format!("pz-invbytes-{}.cases", std::process::id()));
     std::fs::write(&cases, &out.stdout).expect("write the corpus");
-    check("invbytes", &[cases.to_str().expect("utf-8 path")]);
+    check("invbytes", &[cases.to_str().expect("utf-8 path"), &save]);
     let _ = std::fs::remove_file(&cases);
 }
 
@@ -1659,18 +1659,39 @@ fn menuinput_matches_original() {
 }
 
 #[test]
+fn menuscreens_matches_original() {
+    // The Java challenge writes a save during its run. Start the Rust script with a clean cache.
+    let scratch = oracle_scratch("menuscreens-regression");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/menuscreens_script.txt");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("create menu cache");
+    check(
+        "menuscreens",
+        &[
+            &scratch,
+            script.to_str().expect("utf-8 path"),
+            "shared",
+            "client",
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
 fn loot_matches_original() {
     // the client's startup, shared + server Lua, the distribution merge events, then ItemPickerJava.Parse and its
     // tables (and the loot scenarios rolled over them); a fresh scratch cache dir, as luagame's
     let scratch = std::env::temp_dir().join("pz-oracle-hashes-loot");
     let _ = std::fs::remove_dir_all(&scratch);
-    let scenarios = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/loot_scenarios.txt"),
-    )
-    .expect("tests/loot_scenarios.txt");
-    let mut args = vec![scratch.to_str().expect("utf-8 path")];
-    args.extend(scenarios.split_whitespace());
-    check("loot", &args);
+    let scenarios = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/loot_scenarios.txt");
+    check(
+        "loot",
+        &[
+            scratch.to_str().expect("utf-8 path"),
+            "--scenarios",
+            scenarios.to_str().expect("utf-8 path"),
+        ],
+    );
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

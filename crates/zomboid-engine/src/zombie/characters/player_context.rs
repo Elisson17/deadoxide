@@ -94,9 +94,11 @@ pub enum ContextAction {
     ToggleCurtain,
     ToggleDoor,
     ToggleWindow,
+    ClimbLadderDown,
+    ClimbLadder,
 }
 impl ContextAction {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::None,
         Self::AnimalInteraction,
         Self::ClimbOverFence,
@@ -112,6 +114,8 @@ impl ContextAction {
         Self::ToggleCurtain,
         Self::ToggleDoor,
         Self::ToggleWindow,
+        Self::ClimbLadderDown,
+        Self::ClimbLadder,
     ];
     pub fn priority(self) -> i32 {
         match self {
@@ -139,6 +143,8 @@ impl ContextAction {
             Self::ThrowGrappledIntoContainer => "ThrowGrappledIntoContainer",
             Self::ToggleCurtain => "ToggleCurtain",
             Self::ToggleDoor => "ToggleDoor",
+            Self::ClimbLadderDown => "ClimbLadderDown",
+            Self::ClimbLadder => "ClimbLadder",
             Self::ToggleWindow => "ToggleWindow",
         }
     }

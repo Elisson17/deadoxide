@@ -61,7 +61,7 @@ impl IsoMetaGrid {
             return Err("map_meta world-list writers are not ported".into());
         }
         output.put_bytes(b"META");
-        output.put_int(249);
+        output.put_int(253);
         output.put_int(self.min_x);
         output.put_int(self.min_y);
         output.put_int(self.max_x);
@@ -126,7 +126,7 @@ impl IsoMetaGrid {
             return Err("invalid map_meta magic".into());
         }
         let version = b.get_int()?;
-        if !(201..=249).contains(&version) {
+        if !(201..=253).contains(&version) {
             return Err("unsupported map_meta version".into());
         }
         let (x1, y1, x2, y2) = (b.get_int()?, b.get_int()?, b.get_int()?, b.get_int()?);
@@ -442,7 +442,7 @@ mod tests {
         });
         cell.building_by_meta_id.insert(42, BuildingRef(0));
         grid.set_cell(grid.cell_index(0, 0).unwrap(), cell);
-        for version in [249, 250] {
+        for version in [249, 253, 254] {
             let mut w = ByteBufferWriter::new();
             w.put_bytes(b"META");
             w.put_int(version);

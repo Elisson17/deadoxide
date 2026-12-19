@@ -43,7 +43,7 @@ pub struct IsoGridSquare {
     pub chunk_loaded: bool,
     /// What `getHoppableOrWindowFrame` finds on the square, per object (bit 1: an object whose `IsoObject.isHoppable`
     /// or `isWindowFrame` direction is NORTH_SOUTH, bit 2: EAST_WEST), set by `recalc_properties`. The union in
-    /// `properties` cannot say it: one object with both `HoppableN` and `HoppableW` is a NORTH_SOUTH hoppable only, and
+    /// `properties` cannot say it: window frames prefer NORTH_SOUTH when both flags are set, and
     /// a non-hoppable wall removes `HoppableN` from the union.
     pub hoppable_edges: u8,
     /// zombie.iso.IsoGridSquare.playerCutawayFlags: per player, bit 1 = north wall cut away, bit 2 = west wall.
@@ -374,14 +374,13 @@ impl IsoGridSquare {
         for obj in &self.objects {
             let Some(spr) = obj.sprite else { continue };
             let sp = &sm.sprite(spr).properties;
-            // IsoObject.getHoppableDirection: HoppableN is NORTH_SOUTH, else HoppableW is EAST_WEST; getWindowFrameDirection:
-            // WindowN then WindowW
-            for (n, w) in [(F::HoppableN, F::HoppableW), (F::WindowN, F::WindowW)] {
-                if sp.has(n) {
-                    self.hoppable_edges |= 1;
-                } else if sp.has(w) {
-                    self.hoppable_edges |= 2;
-                }
+            // IsoObject.isHoppable(facingDirection) checks each direction independently in 42.23.
+            // IsoObject.isWindowFrame still uses getWindowFrameDirection (north first).
+            if sp.has(F::HoppableN) || sp.has(F::WindowN) {
+                self.hoppable_edges |= 1;
+            }
+            if sp.has(F::HoppableW) || (sp.has(F::WindowW) && !sp.has(F::WindowN)) {
+                self.hoppable_edges |= 2;
             }
         }
         let (mut non_water_solid_trans, mut non_water_solid_floor, mut non_transparent_solid_floor) =
@@ -668,9 +667,9 @@ impl IsoGridSquare {
     /// zombie.iso.IsoGridSquare.isWall (GridSquareEdgeFacingDirection): `north` is NORTH_SOUTH.
     fn is_wall_facing(&self, north: bool) -> bool {
         if north {
-            self.has(F::collideN) && !self.has(F::windowN)
+            self.has(F::collideN) && !self.has(F::WindowN)
         } else {
-            self.has(F::collideW) && !self.has(F::windowW)
+            self.has(F::collideW) && !self.has(F::WindowW)
         }
     }
     /// zombie.iso.IsoGridSquare.isWallTo: a wall (not a window) on the edge between two orthogonally offset squares.

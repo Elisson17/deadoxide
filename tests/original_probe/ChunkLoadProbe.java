@@ -90,7 +90,7 @@ public class ChunkLoadProbe {
                 last[2] = 1;
             }
         }
-        ServerHarness.run(a[0], new File[0], out -> {
+        ServerHarness.run(a[0], new java.io.File[]{new java.io.File(a[1], "WorldDictionary.bin")}, out -> {
             ChunkSaveProbe.setUp(save);
             File copy = new File(ZomboidFileSystem.instance.getGameModeCacheDir(), "chunkload");
             for (int[] j : jobs) {

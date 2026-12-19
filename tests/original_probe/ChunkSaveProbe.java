@@ -23,7 +23,7 @@ import zombie.iso.sprite.IsoSpriteInstance;
 
 // Inside the ORIGINAL dedicated server (fresh world, seed DeadOxideOracle), the private IsoChunk.LoadFromDiskOrBuffer
 // reads every map/<wx>/<wy>.bin of a save; then the chunk, square, object, container and corpse state is printed.
-// The save's WorldDictionary.bin must equal the fresh server's (vanilla items, no mods). World-item removal and the
+// Seed the server with the save's WorldDictionary.bin so registry ids survive upgrades. World-item removal and the
 // blood-splat lifespan are switched off so that the result does not depend on the world age. Items print as their
 // registry entry (WorldDictionary type) and id (a Moveable takes its world sprite as type), then one I line per item
 // with the state its load sets and a J line with the subclass part; a bag's contents follow it. The save's
@@ -540,7 +540,8 @@ public class ChunkSaveProbe {
         for (int i = 0; i < zombie.characters.CharacterStat.ORDERED_STATS.length; i++) {
             sb.append(i == 0 ? "" : ",").append(fh(p.getStats().get(zombie.characters.CharacterStat.ORDERED_STATS[i])));
         }
-        sb.append('\t').append(identityIndex(saved, g(p, "leftHandItem"))).append(',').append(identityIndex(saved, g(p, "rightHandItem"))).append('\t')
+        // 42.23: read equipped hands through the accessors after the backing fields were renamed.
+        sb.append('\t').append(identityIndex(saved, p.getPrimaryHandItem())).append(',').append(identityIndex(saved, p.getSecondaryHandItem())).append('\t')
             .append(fields(p, "depressEffect", "depressFirstTakeTime", "betaEffect", "betaDelta", "painEffect", "painDelta", "sleepingTabletEffect",
                 "sleepingTabletDelta"))
             .append('\t');
@@ -709,7 +710,7 @@ public class ChunkSaveProbe {
     }
 
     public static void main(String[] a) throws Exception {
-        ServerHarness.run(a[0], out -> {
+        ServerHarness.run(a[0], new java.io.File[]{new java.io.File(a[1], "WorldDictionary.bin")}, out -> {
             setUp(new File(a[1]));
             // Rand: RandStandard's generator is java.util.Random(0) before the loads (pz-dump chunksave seeds the same):
             // an item load draws (InventoryItemFactory.CreateItem(short), Key.setKeyId(-1)).

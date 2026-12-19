@@ -608,7 +608,7 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         assert!(dl_menu.texts.iter().any(|t| t == "OPTIONS"));
         assert!(dl_menu.texts.iter().any(|t| t == "SAVE"));
         assert!(dl_menu.texts.iter().any(|t| t == "QUIT TO DESKTOP"));
-        assert!(dl_menu.texts.iter().any(|t| t == "42.21.0"));
+        assert!(dl_menu.texts.iter().any(|t| t == "42.23.0"));
         assert!(dl_menu.texts.iter().any(|t| t == "REPORT BUG"));
 
         // Clicking behind modal (on HP button) is blocked while menu is open
@@ -674,7 +674,7 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         let dl = build_hud((1280, 720), &snap, &state);
         for item in [
             "CONTINUE", "LOAD", "SOLO", "HOST", "JOIN", "OPTIONS", "MODS", "WORKSHOP", "CREDITS",
-            "QUIT", "42.21.0",
+            "QUIT", "42.23.0",
         ] {
             assert!(dl.texts.iter().any(|t| t == item), "missing {item}");
         }

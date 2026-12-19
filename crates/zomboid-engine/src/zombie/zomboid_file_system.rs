@@ -545,16 +545,16 @@ impl ZomboidFileSystem {
         version_dir_name
     }
 
-    /// zombie.ZomboidFileSystem.getGameVersionIntFromName: `name.split("\\.")`; one piece `p0 * 1000`, two or more
-    /// `p0 * 1000 + min(p1, 999)` (int arithmetic), each through `PZMath.tryParseInt(s, 0)`; none 0.
+    /// zombie.ZomboidFileSystem.getGameVersionIntFromName: `name.split("\\.")`; one piece `p0 * 1000000`, two or more
+    /// `p0 * 1000000 + clamp(p1, 0, 999) * 1000` (int arithmetic), each through `PZMath.tryParseInt(s, 0)`; none 0.
     pub fn get_game_version_int_from_name(&self, name: &str) -> i32 {
         use crate::zombie::core::math::pz_math::try_parse_int;
         let parts = java::split_char(name, '.');
         match parts.len() {
-            1 => try_parse_int(Some(parts[0]), 0).wrapping_mul(1000),
+            1 => try_parse_int(Some(parts[0]), 0).wrapping_mul(1_000_000),
             n if n >= 2 => try_parse_int(Some(parts[0]), 0)
-                .wrapping_mul(1000)
-                .wrapping_add(try_parse_int(Some(parts[1]), 0).min(999)),
+                .wrapping_mul(1_000_000)
+                .wrapping_add(try_parse_int(Some(parts[1]), 0).clamp(0, 999) * 1000),
             _ => 0,
         }
     }

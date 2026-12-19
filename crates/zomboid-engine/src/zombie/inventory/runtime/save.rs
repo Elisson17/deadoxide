@@ -157,6 +157,9 @@ impl World<'_> {
         w.put_int(id_value);
         let mut header = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
         let uses = self.current_uses(id);
+        if it.custom_color {
+            header.add_flags(2);
+        }
         if uses != 1 {
             header.add_flags(1);
             w.put_int(uses);
@@ -705,7 +708,7 @@ impl World<'_> {
         let mut frame = ByteBuffer::wrap(b.get_bytes(data_len as usize)?);
         let registry_id = frame.get_short()?;
         let save_type = frame.get()?;
-        if strict_keys && world_version == 249 && save_type != -1 {
+        if strict_keys && matches!(world_version, 249 | 253) && save_type != -1 {
             return Err("unexpected native inventory save type".into());
         }
         let created = match self.scripts.registry_type(registry_id).map(str::to_string) {
@@ -734,6 +737,15 @@ impl World<'_> {
                 Ok(None)
             };
         };
+        // InventoryItem.loadItem reads the complete subclass payload. The compact stock
+        // representation is reserved for strict player restore, which validates its own format.
+        if !strict_keys && matches!(self.items[id].kind, Kind::WindowTool) {
+            let item = &mut self.items[id];
+            let script = self.scripts.item(item.script);
+            if let Some(data) = item.hand_weapon_data(script) {
+                item.kind = Kind::HandWeapon(Box::new(data));
+            }
+        }
         let exact_frame = strict_keys
             || super::item::is_native_stock_weapon(&self.items[id].full_type)
             || super::item::is_detachable_magazine(&self.items[id].full_type);
@@ -838,7 +850,17 @@ impl World<'_> {
                 }
                 Ok(())
             }
-            Kind::Clothing(_) => self.load_clean_clothing(id, b, world_version),
+            Kind::Clothing(_) => {
+                self.load_clean_clothing(id, b, world_version)?;
+                // Clothing.load sets the timestamp to the current world age. Strict player restore
+                // preserves the saved timestamp until the player clock has been loaded.
+                if !strict_keys {
+                    if let Kind::Clothing(data) = &mut self.items[id].kind {
+                        data.last_wetness_update = self.game_time.get_world_age_hours() as f32;
+                    }
+                }
+                Ok(())
+            }
             Kind::HandWeapon(_) => self.load_hand_weapon(id, b, world_version),
             Kind::AlarmClock(_) => self.load_alarm_clock(id, b, world_version),
             Kind::AlarmClockClothing(_, _) => {
@@ -855,8 +877,17 @@ impl World<'_> {
             }
             Kind::RuntimeKeyRing => Ok(()),
             Kind::Moveable(_) => {
-                if let Kind::Moveable(m) = &mut self.items[id].kind {
+                let item = &mut self.items[id];
+                if let Kind::Moveable(m) = &mut item.kind {
                     m.load(b)?;
+                    // Moveable.load uses the saved sprite as the type for non-custom furniture.
+                    if m.custom_item.is_none()
+                        && !m.world_sprite.trim().is_empty()
+                        && !item.type_name.eq_ignore_ascii_case(&m.world_sprite)
+                    {
+                        item.type_name.clone_from(&m.world_sprite);
+                        item.full_type = format!("{}.{}", item.module, item.type_name);
+                    }
                 }
                 Ok(())
             }
@@ -984,7 +1015,7 @@ impl World<'_> {
         b: &mut ByteBuffer,
         version: i32,
     ) -> Result<(), String> {
-        if version != 249 {
+        if !matches!(version, 249 | 253) {
             return Err(unported("HandWeapon world version"));
         }
         if let Some(gun) = &mut self.items[id].firearm {
@@ -1206,7 +1237,7 @@ impl World<'_> {
         b: &mut ByteBuffer,
         version: i32,
     ) -> Result<(), String> {
-        if version != 249 {
+        if !matches!(version, 249 | 253) {
             return Err(unported("clothing world version"));
         }
         let flags = BitHeaderRead::alloc_read(HeaderSize::Byte, b)?;
@@ -1243,12 +1274,12 @@ impl World<'_> {
         Ok(())
     }
 
-    /// `if (this.getVisual() != null) this.getVisual().setTint(new ImmutableColor(this.colorRed, this.colorGreen,
-    /// this.colorBlue))`, as `InventoryItem.load` does after it loads a custom colour.
+    /// zombie.inventory.InventoryItem.load: flag 16 uses the RGBA payload directly. Flag 2048
+    /// updates both the RGB fields and the colour. The tint follows the most recent colour.
     fn set_visual_tint_from_item_colors(&mut self, id: ItemId) -> Result<(), String> {
         let mut tmp = self.items[id].clone();
         if self.get_visual(&mut tmp)? {
-            let tint = ImmutableColor::new_rgb(tmp.color_red, tmp.color_green, tmp.color_blue);
+            let tint = ImmutableColor::new_rgb(tmp.col[0], tmp.col[1], tmp.col[2]);
             if let Some(v) = tmp.visual.as_mut() {
                 v.tint = Some(tint);
             }
@@ -1774,6 +1805,9 @@ impl World<'_> {
                 if header.has_flags(2)? {
                     b.get()?;
                 }
+            }
+            if world_version >= 252 {
+                self.items[id].custom_color = header.has_flags(2)?;
             }
             if header.has_flags(4)? {
                 // setConditionWhileLoading

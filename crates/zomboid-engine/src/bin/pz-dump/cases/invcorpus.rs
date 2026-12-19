@@ -24,7 +24,9 @@ pub fn invcorpus(root: &Path, save: &Path) -> Result<String, String> {
     for (n, (kind, hex)) in ranges.into_iter().enumerate() {
         if seen.insert((kind, hex.clone())) {
             let cmd = if kind == "CONT" { "rawcont" } else { "rawitem" };
-            let _ = writeln!(out, "{cmd} s{n} {hex}");
+            // Each block is a separate snapshot. Unsupported records can consume a different
+            // number of draws before SKIPPED, so give every snapshot its own reproducible seed.
+            let _ = writeln!(out, "{cmd} s{n} {hex} {n}");
         }
     }
     Ok(out)

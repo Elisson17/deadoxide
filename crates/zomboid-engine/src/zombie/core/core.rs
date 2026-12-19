@@ -20,22 +20,25 @@ pub fn get_option_font_size_real(option_font_size: i32, screen_height: i32) -> i
     size
 }
 
-/// zombie.core.Core.gameVersion: `new GameVersion(42, 21, "")`; its `toString()` is `String.format("%d.%d%s", major,
-/// minor, suffix)`.
-pub const GAME_VERSION: &str = "42.21";
+/// zombie.core.Core.gameVersion
+pub const GAME_VERSION: &str = "42.23.0";
 
 /// The git revision `Core.getGitRevisionString()` and `getGitSha()` return when `Core.IS_DEV` is false (the
 /// game's own value).
-pub const GIT_REVISION: &str = "4a0e9546ec";
+pub const GIT_REVISION: &str = "bda9fe80f6";
 
-/// zombie.core.Core.getGameAndBuildVersion: `gameVersion + ".0"`.
+/// zombie.core.Core.getGameAndBuildVersion: `gameVersion.toString()`.
 pub fn get_game_and_build_version() -> String {
-    format!("{GAME_VERSION}.0")
+    GAME_VERSION.to_owned()
 }
 
 /// zombie.core.Core.getVersion: `getGameAndBuildVersion() + " " + getGitRevisionString()`.
 pub fn get_version() -> String {
-    format!("{} {GIT_REVISION}", get_game_and_build_version())
+    // IntegrityReport.currentSummary() before publication of a report. Verification is not ported.
+    format!(
+        "{} {GIT_REVISION} integrity=pending",
+        get_game_and_build_version()
+    )
 }
 
 /// zombie.core.Core.getBulletVersion: `Bullet.getPZBulletVersion()`, a native of the game's libPZBullet. MEASURED

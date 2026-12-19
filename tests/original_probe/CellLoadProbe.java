@@ -18,7 +18,7 @@ import java.util.TreeMap;
  * DoChunk / DoChunkAlways, IsoChunk.loadGridSquare, ConnectMultitileObjects. Every other class is loaded child-first
  * from the jar with the same bytes. Redirected to the probe, and logged: the chunk's data load (IsoChunk.LoadChunk,
  * answering true; `disk` when the save has map/<wx>/<wy>.bin, as LoadOrCreate tests, else `new`),
- * VehiclesDB2.loadChunk, IsoChunk.loadInWorldStreamerThread, IsoChunk.setCache, IsoChunk.updateBuildings, the
+ * VehiclesDB2.loadChunk, IsoChunk.loadInWorldStreamerThread, IsoChunk.setCache, the
  * OnPostMapLoad event; made no-ops: Thread.sleep, ChunkSaveWorker.Update, WorldReuserThread.run (a thread),
  * PlayerDB.isAvailable (false), VehiclesDB2.updateWorldStreamer. The streamer thread is modelled as polling once the
  * main thread has queued every job (it sleeps 140 ms while its list is empty).
@@ -35,7 +35,6 @@ public class CellLoadProbe extends SaveProbeBase {
     public static void vehiclesLoadChunk(Object db, Object c) throws Exception { log("VehiclesDB2.loadChunk " + chunk(c)); }
     public static void loadInWorldStreamerThread(Object c) throws Exception { log("loadInWorldStreamerThread " + chunk(c)); }
     public static void setCache(Object c) throws Exception { log("setCache " + chunk(c)); }
-    public static void updateBuildings(Object c) throws Exception { log("updateBuildings " + chunk(c)); }
     public static void triggerEvent(String name, Object a, Object b, Object c) { log("event " + name + " " + b + " " + c); }
     public static void sleep(long ms) { }
     public static void saveWorkerUpdate(Object w, Object c) { }
@@ -50,7 +49,6 @@ public class CellLoadProbe extends SaveProbeBase {
         R.add("zombie/vehicles/VehiclesDB2.loadChunk", "vehiclesLoadChunk", MethodTypeDesc.of(ConstantDescs.CD_void, OBJ, OBJ));
         R.add("zombie/iso/IsoChunk.loadInWorldStreamerThread", "loadInWorldStreamerThread", OBJ_V);
         R.add("zombie/iso/IsoChunk.setCache", "setCache", OBJ_V);
-        R.add("zombie/iso/IsoChunk.updateBuildings", "updateBuildings", OBJ_V);
         R.add("zombie/Lua/LuaEventManager.triggerEvent", "triggerEvent", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_String, OBJ, OBJ, OBJ));
         R.add("java/lang/Thread.sleep", "sleep", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_long));
         R.add("zombie/iso/ChunkSaveWorker.Update", "saveWorkerUpdate", MethodTypeDesc.of(ConstantDescs.CD_void, OBJ, OBJ));

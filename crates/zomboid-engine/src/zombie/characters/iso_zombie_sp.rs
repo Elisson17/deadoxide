@@ -269,11 +269,16 @@ impl GetSquare for Sq<'_> {
     }
 }
 
-/// The 164 variables the single-player zombie has at construction (`registerVariableCallbacks` of `IsoGameCharacter`,
+/// The 169 variables the single-player zombie has at construction (`registerVariableCallbacks` of `IsoGameCharacter`,
 /// `BaseGrappleable` and `IsoZombie`, in registration order): name in lower case, slot type and the value read from the
 /// original (oracle `zombieai`, the `VAR` lines; "?" is a variable whose getter makes the animation player, which the
 /// first animation frame does in the game, so it is not read).
-pub const REGISTERED: [(&str, &str, &str); 164] = [
+pub const REGISTERED: [(&str, &str, &str); 169] = [
+    ("canshovewprimary", "Boolean", "true"),
+    ("canshovewsecondary", "Boolean", "true"),
+    ("isdraggingcorpse", "Boolean", "false"),
+    ("lefthandmask", "String", ""),
+    ("righthandmask", "String", ""),
     ("isrendered", "Boolean", "true"),
     ("stateeventdelaytimer", "Float", "0.0"),
     ("hashitreaction", "Boolean", "false"),

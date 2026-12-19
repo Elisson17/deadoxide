@@ -429,8 +429,8 @@ mod tests {
         let p = std::path::Path::new("../../../media/maps/Muldraugh, KY/objects.lua");
         let Ok(b) = std::fs::read(p) else { return };
         let z = parse_objects(&b).unwrap();
-        // 37,389 zone rows counted with `grep -c '^  {'` and by the real Lua (#objects, see docs/COMPATIBILITY.md)
-        assert_eq!(z.len(), 37389);
+        // 42.23: #objects measured by zomboid-lua/tests/objects_lua.rs.
+        assert_eq!(z.len(), 37_316);
         let bad: Vec<_> = z
             .iter()
             .filter(|z| z.kind == "Mannequin" && !z.has_properties)

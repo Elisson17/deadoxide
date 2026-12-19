@@ -166,6 +166,7 @@ impl IngameHost for MenuSession {
 
     fn flag(&mut self, member: &str) -> bool {
         match member {
+            "core.Core.isTutorial" => self.lm.statics.state.game.borrow().game_mode == "Tutorial",
             "characters.IsoPlayer.getInstance" | "iso.IsoCamera.getCameraCharacter" => {
                 self.world_load.player.is_some()
             }

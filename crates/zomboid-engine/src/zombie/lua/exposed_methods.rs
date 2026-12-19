@@ -46,6 +46,10 @@ pub type MenuClothingAssets = (
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
+    /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
+    pub close_requested: std::cell::Cell<bool>,
+    /// SoundManager.pauseSoundAndMusic during the main menu's shutdown.
+    pub menu_audio_paused: std::cell::Cell<bool>,
     /// The installed clothing registry and decals used by main-menu `instanceItem` choices.
     pub menu_clothing_assets: RefCell<Option<MenuClothingAssets>>,
     pub menu_outfit_rng:
@@ -112,7 +116,7 @@ pub struct State {
     /// VoiceManager.instance.testingMicrophone (setTestingMicrophone). Its `testingMicrophoneMs` (the wall clock) is
     /// read only by the voice thread, which nothing on the menu path starts (VoiceInitClient), so it is not kept.
     pub voice_testing_microphone: std::cell::Cell<bool>,
-    /// ChooseGameInfo.Maps as getMapInfo fills it: map folder name → its details (failures are not kept).
+    /// ChooseGameInfo.Maps as getMapInfo fills it: map folder name â†’ its details (failures are not kept).
     pub map_details: RefCell<
         std::collections::HashMap<String, crate::zombie::game_states::choose_game_info::Map>,
     >,
@@ -596,6 +600,18 @@ pub(super) fn string_arg(cf: &FrameRef, i: i32) -> Result<Option<String>, Fail> 
         Object::String(s) => Ok(Some(rstr(&s))),
         o => Err(type_error("String", &o)),
     }
+}
+
+/// zombie.iso.IsoWorld.setGameMode accepts a registered GameMode as well as a legacy string.
+pub(super) fn mode_arg(cf: &FrameRef, i: i32) -> Result<String, Fail> {
+    if let Object::Userdata(u) = cf.get(i) {
+        if let Some(m) = u.as_any().downcast_ref::<JavaObject>() {
+            if m.class.name == "zombie.core.GameMode" {
+                return Ok(m.id.to_owned());
+            }
+        }
+    }
+    string_arg_nn(cf, i)
 }
 
 /// A String parameter the method dereferences: null is a NullPointerException.

@@ -5,8 +5,8 @@
 //! - `newInstance`: a default `Clipper64` (`PreserveCollinear` true, `ReverseSolution` false), an empty `PolyTree64`,
 //!   an empty list of open result paths and an empty list of `JNIPolygon` (an outer ring and its holes);
 //! - `clear`: `ClipperBase::Clear` (the added paths only);
-//! - `addPath(n, buffer, bClip, bClosed)`: `n` float pairs read from the buffer, each `floor(v * 1000 + 0.5)` (one fused
-//!   multiply-add in f32) as an int64 point; a clip path when `bClip`, otherwise a subject, open unless `bClosed`;
+//! - `addPath(n, buffer, bClip, bClosed)`: `n` float pairs read from the buffer, each `floor(v * 1000 + 0.5)` (separate f32
+//!   roundings on x86-64) as an int64 point; a clip path when `bClip`, otherwise a subject, open unless `bClosed`;
 //! - `generatePolygons(clipType, delta, joinType)`: the polygon list and the tree are emptied, then
 //!   `ExecuteInternal(clipType, Positive, polytree)` and `BuildTree64`; on success `getPolygons`: every top-level node
 //!   becomes a polygon (its ring, its children as holes, the islands inside those holes as further polygons, depth
@@ -55,8 +55,8 @@ impl Clipper {
             .iter()
             .map(|&(x, y)| {
                 Point64::new(
-                    i64::from(x.mul_add(1000.0, 0.5).floor() as i32),
-                    i64::from(y.mul_add(1000.0, 0.5).floor() as i32),
+                    i64::from((x * 1000.0 + 0.5).floor() as i32),
+                    i64::from((y * 1000.0 + 0.5).floor() as i32),
                 )
             })
             .collect();

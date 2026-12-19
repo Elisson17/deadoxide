@@ -29,8 +29,6 @@ pub trait ChunkLoadHost {
     fn do_load_gridsquare(&mut self, chunk: &mut IsoChunk);
     /// zombie.iso.IsoChunk.setCache (IsoCell.setCacheChunk)
     fn set_cache(&mut self, chunk: &mut IsoChunk);
-    /// zombie.iso.IsoChunk.updateBuildings
-    fn update_buildings(&mut self, chunk: &mut IsoChunk);
     /// zombie.debug.DebugLog.log
     fn debug_log(&mut self, line: &str);
     /// LuaEventManager.triggerEvent("OnPostMapLoad", cell, wx, wy)

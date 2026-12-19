@@ -536,7 +536,7 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     let mut read = ByteBuffer::wrap(&source_player);
     let player = IsoPlayer::load(
         &mut read,
-        249,
+        253,
         &NoItems,
         &dictionary,
         &BodySandbox {
@@ -573,7 +573,7 @@ fn newgamesave(scratch: &Path, source: &Path, source_db: &Path) -> Result<String
     let mut read = ByteBuffer::wrap(&source_player);
     let player = IsoPlayer::load(
         &mut read,
-        249,
+        253,
         &NoItems,
         &dictionary,
         &BodySandbox {

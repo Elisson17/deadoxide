@@ -1,6 +1,6 @@
 //! The FMOD sound bank dumps of `pz-dump` (cases `fmodbanks`, `fmodstrings`, `fmodevents`, `fmodsamples`): the Rust side
 //! of `FmodBanksProbe` in `tests/original_probe`, which asks the game's own FMOD (natives of this OS) what it loaded
-//! from `media/sound/banks/Desktop`.
+//! from `media/sound/banks`.
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -15,10 +15,10 @@ fn hex(b: &[u8]) -> String {
     })
 }
 
-/// `FmodBanksProbe banks`: the Studio bank list as `FMODManager.init` builds it, `radio.bank` loaded after it, and the
+/// `FmodBanksProbe banks`: the Studio bank list as `FMODManager.init` builds it, and the
 /// RIFF container of every bank file.
 fn banks(root: &Path) -> Result<String, String> {
-    let mut sys = StudioSystem::init_banks(root)?;
+    let sys = StudioSystem::init_banks(root)?;
     let mut o = String::new();
     let events: u32 = (0..sys.bank_count()).map(|i| sys.bank_event_count(i)).sum();
     let _ = writeln!(o, "FMOD init banks={} events={events}", sys.bank_count());
@@ -33,9 +33,6 @@ fn banks(root: &Path) -> Result<String, String> {
     for i in 0..sys.bank_count() {
         let _ = writeln!(o, "{}", line(&sys, i));
     }
-    sys.load_bank_file(&root.join(BANK_DIR).join("radio.bank"))?;
-    let _ = writeln!(o, "FMOD radio banks={}", sys.bank_count());
-    let _ = writeln!(o, "{}", line(&sys, sys.bank_count() - 1));
     for b in &sys.banks {
         container(&mut o, b);
     }
@@ -185,7 +182,7 @@ fn samples(root: &Path) -> Result<String, String> {
         Fsb5, CODEC_VORBIS, SOUND_FORMAT_PCMFLOAT, SOUND_TYPE_FSB,
     };
     let mut o = String::new();
-    for n in ["ZomboidMusic", "ZomboidSound", "ZomboidSoundMP", "radio"] {
+    for n in ["ZomboidMusic", "ZomboidSound", "ZomboidSoundMP"] {
         let bank = Bank::open(&root.join(BANK_DIR).join(format!("{n}.bank")))?;
         let f = Fsb5::open(&bank)?.ok_or_else(|| format!("{n}: no FSB5 in the SND chunk"))?;
         if f.mode != CODEC_VORBIS {

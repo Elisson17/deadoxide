@@ -291,7 +291,7 @@ impl WorldMapVisited {
     /// `saveHeader` and the array: the bytes `save()` writes.
     pub fn save(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_BYTES + self.visited.len());
-        for v in [249, 2, self.min_x, self.min_y, self.max_x, self.max_y, 8] {
+        for v in [253, 2, self.min_x, self.min_y, self.max_x, self.max_y, 8] {
             out.extend_from_slice(&v.to_be_bytes());
         }
         out.extend_from_slice(&self.visited);

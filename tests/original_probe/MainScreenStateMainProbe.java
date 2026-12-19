@@ -44,7 +44,7 @@ import zombie.debug.LogSeverity;
  * printSpecs, Bullet.init, writeOutCurrentVersion, loadIcons, DebugLog.printLogLevels, StatisticManager.init.
  * Redirected and recorded: ZomboidFileSystem.setCacheDir (the string), getCacheDir (the scratch folder: console.txt goes
  * there), Core.setConsoleDotTxtSizeKB (then the original), System.getProperties (the case's prop line), DebugType
- * println/trace, DebugLog.log, DebugLog.loadDebugConfig, Attribute.init. UnitTests.runIfEnabled, the last call before
+ * println/trace, DebugLog.log, DebugLog.loadDebugConfig, Attribute.init. RenderThread.init, the last call before
  * the window's try block, throws to end main there. Prints a block per case; booleans as Java prints. */
 public class MainScreenStateMainProbe {
     static final String[] KEYS = {"args.server.connect", "args.server.password", "zomboid.steam"};
@@ -82,7 +82,7 @@ public class MainScreenStateMainProbe {
     static final Map<String, String> REDIRECT = new HashMap<>();
     static {
         for (String m : new String[]{"org/lwjglx/opengl/Display.init", "org/lwjglx/opengl/Display.setIcon",
-                "zombie/LocaleManager.initialise", "zombie/core/logger/ZipLogs.addZipFile", "java/lang/System.setOut",
+                "zombie/Bootstrap.bootstrap", "zombie/core/logger/ZipLogs.addZipFile", "java/lang/System.setOut",
                 "java/lang/System.setErr", "zombie/core/random/RandStandard.init", "zombie/core/random/RandLua.init",
                 "zombie/debug/DebugLog.init", "zombie/core/logger/LoggerManager.init",
                 "zombie/core/skinnedmodel/model/jassimp/JAssImpImporter.Init", "zombie/gameStates/MainScreenState.printSpecs",
@@ -102,7 +102,7 @@ public class MainScreenStateMainProbe {
         REDIRECT.put("zombie/debug/DebugLog.log", "log");
         REDIRECT.put("zombie/debug/DebugLog.loadDebugConfig", "loadDebugConfig");
         REDIRECT.put("zombie/entity/components/attributes/Attribute.init", "attributeInit");
-        REDIRECT.put("zombie/UnitTests.runIfEnabled", "stop");
+        REDIRECT.put("zombie/core/opengl/RenderThread.init", "stop");
     }
 
     static final class Stop extends RuntimeException {}
@@ -124,7 +124,8 @@ public class MainScreenStateMainProbe {
     public static void log(String s) { logged.add(s); }
     public static void loadDebugConfig(DebugLog d, String s) { loadedDebugConfig = true; debugcfg = s; }
     public static void attributeInit() { attributeInited = true; }
-    public static void stop() { throw new Stop(); }
+    public static boolean reachedRenderer;
+    public static void stop() { reachedRenderer = true; }
 
     static byte[] transformed() throws Exception {
         byte[] bytes;
@@ -133,17 +134,20 @@ public class MainScreenStateMainProbe {
         }
         ClassFile cf = ClassFile.of();
         ClassDesc probe = ClassDesc.of("MainScreenStateMainProbe");
-        return cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethods(
+        boolean[] stopped = {false};
+        byte[] result = cf.transformClass(cf.parse(bytes), ClassTransform.transformingMethods(
             m -> m.methodName().equalsString("main"),
             MethodTransform.transformingCode((cb, ce) -> {
                 if (ce instanceof InvokeInstruction ii) {
                     String key = ii.owner().asInternalName() + "." + ii.name().stringValue();
+                    if ("stop".equals(REDIRECT.get(key))) stopped[0] = true;
                     if (REDIRECT.containsKey(key)) {
                         MethodTypeDesc t = ii.typeSymbol();
                         if (ii.opcode() != Opcode.INVOKESTATIC) t = t.insertParameterTypes(0, ii.owner().asSymbol());
                         String to = REDIRECT.get(key);
                         if (to != null) {
                             cb.invokestatic(probe, to, t);
+                            if ("stop".equals(to)) cb.return_();
                         } else { // dropped: every one of these returns void
                             for (int i = t.parameterCount() - 1; i >= 0; i--) cb.pop();
                         }
@@ -152,6 +156,8 @@ public class MainScreenStateMainProbe {
                 }
                 cb.with(ce);
             })));
+        if (!stopped[0]) throw new IllegalStateException("missing headless stop before RenderThread.init");
+        return result;
     }
 
     static class Loader extends ClassLoader {
@@ -167,15 +173,15 @@ public class MainScreenStateMainProbe {
     }
 
     /** main from the redirected copy; returns what ended it (null: it returned) */
-    static Throwable run(Class<?> mss, String[] args, boolean ran) throws Exception {
-        field(mss, "mainHasRan").setBoolean(null, ran);
+    static Throwable run(Class<?> mss, String[] args) throws Exception {
+        reachedRenderer = false;
         cacheDir = consoleString = debugcfg = null;
         loadedDebugConfig = attributeInited = false;
         logged.clear();
         listed.clear();
         try {
             mss.getMethod("main", String[].class).invoke(null, (Object) args);
-            return null;
+            return reachedRenderer ? new Stop() : null;
         } catch (InvocationTargetException e) {
             return e.getCause();
         }
@@ -188,9 +194,6 @@ public class MainScreenStateMainProbe {
         scratch = Files.createTempDirectory("msmain").toString();
         Class<?> mss = new Loader(transformed()).loadClass(MSS);
         StringBuilder sb = new StringBuilder();
-        // the guard: main likes to be ran once
-        Throwable g = run(mss, new String[0], true);
-        sb.append(g == null ? "guard none\n" : "guard " + g.getClass().getName() + ": " + g.getMessage() + "\n");
         Field kbField = field(Core.class, "consoleDotTxtSizeKb");
         Field tsField = field(LoggerManager.class, "useTimeStampedLogFileNames");
         Field prefixField = field(LoggerManager.class, "debugLogFilePrefix");
@@ -202,7 +205,7 @@ public class MainScreenStateMainProbe {
             if (f[0].equals("prop")) {
                 props = new Properties();
                 props.setProperty(unescape(f[1]), f.length > 2 ? unescape(f[2]) : "");
-                Throwable end = run(mss, new String[0], false);
+                Throwable end = run(mss, new String[0]);
                 if (!(end instanceof Stop)) throw new AssertionError(end);
                 for (String l : listed) sb.append(l).append('\n');
                 props = new Properties();
@@ -231,7 +234,7 @@ public class MainScreenStateMainProbe {
             }
             String[] args = new String[f.length - 2];
             for (int i = 2; i < f.length; i++) args[i - 2] = f[i].equals("<null>") ? null : unescape(f[i]);
-            Throwable end = run(mss, args, false);
+            Throwable end = run(mss, args);
             String exception = null;
             if (end instanceof NullPointerException) exception = "NullPointerException";
             else if (!(end instanceof Stop)) throw new AssertionError(end);

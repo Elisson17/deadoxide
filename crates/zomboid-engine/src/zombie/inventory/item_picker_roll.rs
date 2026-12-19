@@ -593,7 +593,7 @@ impl<'a> LootRoller<'a> {
         let mut current_chance = 0i32;
         for name in order {
             current_chance = current_chance.wrapping_add(map.vals[name]);
-            if current_chance >= rand {
+            if current_chance > rand {
                 return Some(name.to_string());
             }
         }

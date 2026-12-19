@@ -178,7 +178,6 @@ impl ChunkLoadHost for Host<'_> {
     }
     fn do_load_gridsquare(&mut self, _c: &mut IsoChunk) {}
     fn set_cache(&mut self, _c: &mut IsoChunk) {}
-    fn update_buildings(&mut self, _c: &mut IsoChunk) {}
     fn debug_log(&mut self, line: &str) {
         eprintln!("{line}");
     }
@@ -275,9 +274,10 @@ pub fn build(root: &Path, save: &Path, args: &[String]) -> Result<Built, String>
     let seed = java::string_hash_code("DeadOxideOracle") as i64;
     let basements = Basements::before_load_meta_grid(&media, &mut g, &dirs, seed)?;
     let dict_path = save.join("WorldDictionary.bin");
-    let dictionary = DictionaryData::load_from_byte_buffer(
+    let mut dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
     )?;
+    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(&mut dictionary, &scripts)?;
     let media_path = save.join("recorded_media.bin");
     let recorded_media = RecordedMedia::load(
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,
@@ -427,9 +427,10 @@ pub fn itemcreate(root: &Path, save: &Path) -> Result<String, String> {
     let scripts = ScriptManager::load(root)?;
     let (sm, alias, _defs) = tile_definitions(root, &scripts)?;
     let dict_path = save.join("WorldDictionary.bin");
-    let dictionary = DictionaryData::load_from_byte_buffer(
+    let mut dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
     )?;
+    zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(&mut dictionary, &scripts)?;
     let media_path = save.join("recorded_media.bin");
     let recorded_media = RecordedMedia::load(
         &std::fs::read(&media_path).map_err(|e| format!("{}: {e}", media_path.display()))?,

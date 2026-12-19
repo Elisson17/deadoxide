@@ -33,16 +33,8 @@ pub fn collect_erosion_object_names() -> Vec<String> {
 /// zombie.world.WorldDictionary.init up to `data.parseObjectNameLoadList`: parse the vanilla item and entity load lists
 /// gathered by ScriptManager.Load, then ErosionRegions' object names.
 fn register_items_entities_objects(scripts: &ScriptManager) -> Result<DictionaryData, String> {
-    let item_by_name: std::collections::HashSet<_> =
-        scripts.items.iter().map(|item| item.full_name()).collect();
-    let entries: Vec<_> = scripts
-        .item_parse_order
-        .iter()
-        .filter(|name| item_by_name.contains(*name))
-        .map(|name| (name.as_str(), "pz-vanilla", false))
-        .collect();
     let mut data = DictionaryData::new_empty();
-    data.register_item_load_list(&entries)?;
+    register_vanilla_items(&mut data, scripts)?;
     data.register_entity_load_list(&scripts.entity_parse_order)?;
     data.register_object_name_load_list(&collect_erosion_object_names());
     Ok(data)
@@ -186,4 +178,20 @@ fn empty_readable_text() -> String {
         "",
     ]
     .join(eol)
+}
+
+/// zombie.world.WorldDictionary.init: reconcile vanilla scripts with the saved registry before loading chunks.
+pub fn register_vanilla_items(
+    data: &mut DictionaryData,
+    scripts: &ScriptManager,
+) -> Result<(), String> {
+    let item_by_name: std::collections::HashSet<_> =
+        scripts.items.iter().map(|item| item.full_name()).collect();
+    let entries: Vec<_> = scripts
+        .item_parse_order
+        .iter()
+        .filter(|name| item_by_name.contains(*name))
+        .map(|name| (name.as_str(), "pz-vanilla", false))
+        .collect();
+    data.register_item_load_list(&entries)
 }

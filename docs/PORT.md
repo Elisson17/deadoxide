@@ -123,7 +123,7 @@ menu session's meta grid (the save's room flags, instead of `Random(1)`). (2026-
 Next: the IsoPlayer object's methods the HUD's handlers call (getPlayerNum, getJoypadBind, isDead, ...).
 
 ## Mode / assumptions
-- Compatible runtime, loads original content from the user's install (build 25485521, see `reference.lock.json`).
+- Compatible runtime, loads original content from the user's install (target build 27379912, see `reference.lock.json` and the migration status in `docs/COMPATIBILITY.md`).
 - Goal stated by user: full working game. This is a multi-year-scale scope; work proceeds in measured slices.
 - Decompiling `projectzomboid.jar` (REA) is allowed as a hint only; no decompiled output is copied or committed.
 - No GPU deps until a slice needs them (wgpu planned for the render slice).

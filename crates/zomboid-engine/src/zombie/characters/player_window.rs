@@ -121,19 +121,22 @@ pub fn open_window_attempt(
     if next(100) < break_chance {
         return WindowAttempt::BreakLock;
     }
-    if (strength > 7 && next(100) < 20)
-        || (strength > 5 && next(100) < 10)
-        || (strength > 3 && next(100) < 6)
-        || (strength > 1 && next(100) < 4)
-        || next(100) <= 1
-    {
+    // IsoGameCharacter.getBaseForceOpenChance
+    let chance = match strength {
+        2 | 3 => 4,
+        4 | 5 => 6,
+        6 | 7 => 10,
+        8..=10 => 20,
+        _ => 1,
+    };
+    if next(100) <= chance {
         WindowAttempt::Success
     } else {
         WindowAttempt::Struggle
     }
 }
 
-/// zombie.ai.states.OpenWindowState.exert: raw amount passed to IsoGameCharacter.exert.
+/// zombie.characters.IsoGameCharacter.exertForForcing: raw amount passed to IsoGameCharacter.exert.
 pub fn open_window_exertion(fitness: i32) -> f32 {
     match fitness {
         0 => 0.011,
@@ -194,8 +197,8 @@ mod tests {
         let cases: &[(i32, bool, &[i32], WindowAttempt)] = &[
             (8, false, &[9], WindowAttempt::BreakLock),
             (8, true, &[9, 19], WindowAttempt::Success),
-            (8, false, &[10, 20, 10, 6, 4, 1], WindowAttempt::Success),
-            (8, false, &[10, 20, 10, 6, 4, 2], WindowAttempt::Struggle),
+            (8, false, &[10, 20], WindowAttempt::Success),
+            (8, false, &[10, 21], WindowAttempt::Struggle),
             (6, false, &[10, 9], WindowAttempt::Success),
             (4, false, &[10, 5], WindowAttempt::Success),
             (2, false, &[10, 3], WindowAttempt::Success),

@@ -37,9 +37,10 @@ impl NativeImage {
     pub fn read(path: &str, flip_vertically: bool) -> Result<NativeImage, ReadError> {
         use std::io::BufReader;
 
-        let Ok(file) = std::fs::File::open(path) else {
-            return Err(ReadError::Failed("Unable to open file".into()));
-        };
+        let file = std::fs::File::open(path).map_err(|error| {
+            let reason = crate::zombie::game_states::main_screen_state::java_io_reason(&error);
+            ReadError::Failed(format!("{path} ({reason})"))
+        })?;
         let mut decoder = png::Decoder::new(BufReader::new(file));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder

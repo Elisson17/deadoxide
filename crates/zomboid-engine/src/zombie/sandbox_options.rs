@@ -621,13 +621,13 @@ impl SandboxOptions {
         Ok(())
     }
 
-    /// zombie.SandboxOptions.save (ByteBuffer): `"SAND"`, world version 249, options version 6,
+    /// zombie.SandboxOptions.save (ByteBuffer): `"SAND"`, world version 253, options version 6,
     /// option count, `(name, value)` string pairs, and preset name.
     pub fn save(&self) -> Vec<u8> {
         use crate::java_nio::{write_string, ByteBufferWriter};
         let mut w = ByteBufferWriter::new();
         w.put_bytes(b"SAND");
-        w.put_int(249);
+        w.put_int(253);
         w.put_int(6);
         let defs = self.defs();
         w.put_int(defs.len() as i32);

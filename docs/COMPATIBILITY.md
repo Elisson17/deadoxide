@@ -1,3 +1,39 @@
+## 42.23.0 migration in progress (Windows x86-64, 2026-12-15)
+
+Steam build 27379912, jar pinned by `reference.lock.json`. Earlier measurements below refer to their original
+builds. The initial 42.23 run had 118 matches and 62 failures. The list below records individual reruns of
+`sh tools/oracle.sh <case>` against the installed jar. It is not a full-suite result. Linux parity is UNKNOWN.
+
+- Byte-identical on the inputs in `tools/oracle.d/` during migration (before the final regression run):
+  `basements bink cellload cellload-edge choosegameinfo chunksave climate cutawaymask dictionaryscripts erosionini`,
+  `fmodbanks fmodevents fmodsamples gameloading gos ingame itemcreate luaboot luaclient luagame luaload luaserver`,
+  `menudraw menuinput menuload menuscreens metagrid mods msmain msrender msstartup newgamesave options playercontext`,
+  `playerwindowlock recipes sounds visited wgsavereload worldinit zextents zombieai zombieattack zombieattackx`,
+  `zombieclimb zombiecrawl zombiecrawlmove zombiehit zombiekill zombiestep zombiethump`,
+  `zoneoutlines chunkload`.
+- Pending verification or divergent: `fdlibm invbytes inventory loot pathfind pathfindnative`,
+  `radio texturepacks zonetriangles`.
+- World version 253 for new worlds. For probes that load saved items, preserve the isolated world's item IDs by
+  seeding the scratch server from its WorldDictionary.bin and registering new vanilla scripts against that dictionary.
+  The Windows profile used here includes a version 249 save. Other world versions are UNKNOWN.
+- `invbytes` uses one seed per independent corpus block (its original index), preserving the draw order within
+  each container. The probe omits unsupported scripts and their containing bags. Before isolation, two padlock
+  IDs diverged after unsupported items consumed different draws. Cross-block RNG continuity is UNKNOWN.
+  The isolated comparison produced 11,232 identical lines, including SKIPPED records. The report uses
+  ItemContainer.getCapacity, which caps a detached container at 100 even when its stored capacity is higher.
+- 2026-12-17, Windows, before the new tutorial and hosting bindings: `menuscreens` matched all 46,457 lines.
+  This measures scripted Lua screens. OS focus switching, hosting a live server and joining one remain UNKNOWN.
+- `menuscreens` starts each runtime with an empty cache. The Java challenge creates a save during the script.
+  Reading that save from Rust at frame zero introduces a LOAD button and changes the click targets.
+- `fdlibm` compares raw bits with the bundled JRE. Three repeated runs of FdLibmProbe reproduced the same Java
+  output and 863 differing lines out of 64,016 (350 tanh, 168 exp, 129 log10, 102 tan, 71 pow, 43 log, including
+  aggregate hashes). A separate diagnostic substituting StrictMath for these six calls reproduced all 64,016 Rust
+  lines. The official probe still calls Math. Visual parity in a running game remains UNKNOWN.
+- In Rosewood, the fence east of (8092,11640,0) has both Hoppable flags. The 42.23 facing-direction overload
+  checks them independently. The native path test uses a 64-bit mask. Sign-extending the low 32 bits marked
+  west walls as crops and changed eight player routes. For triangulation the x86-64 Clipper input rounds the
+  float product before adding 0.5. Linux results for these native cases are UNKNOWN.
+
 ## Golden hashes per platform (2026-11-26)
 
 `tools/oracle.sh` writes `tests/golden/engine/<case>.<os>.sha256` (`windows` under Git Bash, `linux`) and

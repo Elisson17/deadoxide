@@ -391,7 +391,7 @@ const EXIT_DEFINITIONS: [&str; 7] = [
 ];
 
 /// `exit`'s new singletons and the resets of the game's data, up to the sound update.
-const EXIT_DATA: [&str; 66] = [
+const EXIT_DATA: [&str; 65] = [
     "new iso.WorldStreamer",
     "core.physics.WorldSimulation.destroy",
     "new core.physics.WorldSimulation",
@@ -443,7 +443,6 @@ const EXIT_DATA: [&str; 66] = [
     "GameWindow.activatedJoyPad=null",
     "GameWindow.okToSaveOnExit=false",
     "GameWindow.loadedAsClient=false",
-    "core.Core.lastStand=false",
     "core.Core.challengeId=null",
     "core.Core.tutorial=false",
     "core.Core.setChallenge(false)",
@@ -519,7 +518,7 @@ pub fn create_world(h: &mut impl IngameHost, world_name: &str) -> Result<(), Str
     if !Path::new(&dir).exists() {
         let _ = std::fs::create_dir_all(&dir);
     }
-    h.call(&format!("core.Core.gameSaveWorld={name}"))
+    h.call(&format!("core.Core.gameSaveWorld({name})"))
 }
 
 /// zombie.gameStates.IngameState.copyWorld
@@ -643,7 +642,7 @@ impl IngameState {
         }
 
         h.call("iso.IsoCell.putInVehicle(_)")?;
-        let music = if h.string("core.Core.getGameMode") == "Tutorial" {
+        let music = if h.flag("core.Core.isTutorial") {
             "Tutorial"
         } else {
             "InGame"
@@ -1322,9 +1321,7 @@ impl IngameState {
             n += 1;
         }
 
-        if h.flag("core.PerformanceSettings.fboRenderChunk") {
-            h.call("iso.fboRenderChunk.FBORenderObjectHighlight.clearHighlightOnceFlag")?;
-        }
+        h.call("iso.fboRenderChunk.FBORenderObjectHighlight.clearHighlightOnceFlag")?;
 
         if h.flag("DebugOptions.offscreenBuffer.render") {
             h.call("core.Core.RenderOffScreenBuffer")?;
@@ -1508,10 +1505,6 @@ impl IngameState {
             && h.has_player(0)
         {
             h.call("core.skinnedmodel.advancedanimation.AdvancedAnimator.render")?;
-        }
-
-        if h.flag("core.Core.debug") {
-            h.call("core.skinnedmodel.model.ModelOutlines.renderDebug")?;
         }
 
         h.call("core.Core.EndFrameUI")

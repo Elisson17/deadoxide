@@ -69,8 +69,6 @@ impl IsoChunk {
     pub fn set_cache(&self, cell: &mut super::iso_cell::IsoCell) {
         cell.set_cache_chunk(self);
     }
-    /// zombie.iso.IsoChunk.updateBuildings: an empty body in 42.21.0 (bytecode `return`).
-    pub fn update_buildings(&mut self) {}
     /// zombie.iso.IsoChunk.getGridSquare: chunk-local x and y.
     pub fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
         if !(0..8).contains(&x) || !(0..8).contains(&y) {

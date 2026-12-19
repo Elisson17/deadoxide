@@ -43,8 +43,8 @@ impl IsoMetaGrid {
     pub fn register_zone(&mut self, zone: Zone, log: &mut Vec<String>) -> Option<ZoneRef> {
         if zone.x >= self.min_x * 256 - 100
             && zone.y >= self.min_y * 256 - 100
-            && zone.x + self.grid_x() <= (self.max_x + 1) * 256 + 100
-            && zone.y + self.grid_y() <= (self.max_y + 1) * 256 + 100
+            && zone.x.wrapping_add(self.grid_x()) <= (self.max_x + 1) * 256 + 100
+            && zone.y.wrapping_add(self.grid_y()) <= (self.max_y + 1) * 256 + 100
             && zone.z >= -32
             && zone.z <= 31
             && zone.w <= 1202
@@ -70,8 +70,8 @@ impl IsoMetaGrid {
     /// cell range is inclusive of `(x + w) / 256`), creating cells without a header where needed.
     pub fn add_zone(&mut self, mut zone: Zone) -> ZoneRef {
         let r = ZoneRef(self.zones.len() as u32);
-        for yy in zone.y / 256..=(zone.y + zone.h) / 256 {
-            for xx in zone.x / 256..=(zone.x + zone.w) / 256 {
+        for yy in zone.y / 256..=zone.y.wrapping_add(zone.h) / 256 {
+            for xx in zone.x / 256..=zone.x.wrapping_add(zone.w) / 256 {
                 if xx >= self.min_x && xx <= self.max_x && yy >= self.min_y && yy <= self.max_y {
                     self.add_zone_to_cell(xx, yy, r, &mut zone);
                 }

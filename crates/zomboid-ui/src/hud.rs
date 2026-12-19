@@ -1731,7 +1731,7 @@ fn draw_options_screen(
             dl.push_text_styled(
                 label_x,
                 info_y + 22.0,
-                "Renderer: WGPU Metal | Resolution: 1280x720 | Build: 42.21.0",
+                "Renderer: WGPU Metal | Resolution: 1280x720 | Build: 42.23.0",
                 1.2,
                 TEXT_MUTED,
                 assets,
@@ -2089,7 +2089,7 @@ fn draw_load_screen(
             mode: "Sandbox".into(),
             survivor_name: state.char_info.name.clone(),
             map_name: "Muldraugh, KY (Rosewood)".into(),
-            version: "42.21.0".into(),
+            version: "42.23.0".into(),
         }]
     } else {
         state.save_slots.clone()
@@ -2756,7 +2756,7 @@ fn draw_mainscreen_branding(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Opti
         );
     }
 
-    // Bottom-right authentic TIS logo, build version 42.21.0, and REPORT BUG button (MainScreen.lua:624)
+    // Bottom-right authentic TIS logo, build version 42.23.0, and REPORT BUG button (MainScreen.lua:624)
     if let Some(sp) = assets.and_then(|a| a.sprite("tis_logo")) {
         let sz = 54.0;
         dl.push_sprite(
@@ -2794,7 +2794,7 @@ fn draw_mainscreen_branding(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Opti
     dl.push_text_right_styled(
         btn_x - 14.0,
         btn_y + 5.0,
-        "42.21.0",
+        "42.23.0",
         1.25,
         TEXT_MUTED,
         assets,

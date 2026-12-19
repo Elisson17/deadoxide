@@ -69,6 +69,7 @@ public class LuaLoadEnvProbe {
         if (o instanceof LuaClosure c) {
             int line = c.prototype.lines != null && c.prototype.lines.length > 0 ? c.prototype.lines[0] : -1;
             String f = c.prototype.origin.filename();
+            if (f != null) f = f.replace('\\', '/');
             int i = f == null ? -1 : f.indexOf("/media/lua/");
             return "closure " + (i < 0 ? f : f.substring(i + 1)) + ":" + line;
         }

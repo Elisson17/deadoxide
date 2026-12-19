@@ -7,7 +7,7 @@ use std::path::Path;
 pub fn write_new_game_ids(save_dir: &Path) -> Result<Vec<u8>, String> {
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     let mut bytes = Vec::with_capacity(41);
-    bytes.extend_from_slice(&249_i32.to_be_bytes());
+    bytes.extend_from_slice(&253_i32.to_be_bytes());
     bytes.push(4);
     for index in [2_u8, 3, 4, 5] {
         bytes.push(index);

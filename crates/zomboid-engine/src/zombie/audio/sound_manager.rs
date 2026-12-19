@@ -63,21 +63,13 @@ impl ParameterMusicState {
 /// zombie.SoundManager.updateMusic: the GameSound the music emitter keeps playing.
 pub const MUSIC_COMBINED: &str = "MusicCombined";
 
-/// fmod.fmod.FMODManager.init: the banks loaded from `media/sound/banks/Desktop/<name>.bank`, in order (a missing
+/// fmod.fmod.FMODManager.init: the banks loaded from `media/sound/banks/<name>.bank`, in order (a missing
 /// file only logs: 42.21 ships the first four).
-pub const BANKS: [&str; 12] = [
+pub const BANKS: [&str; 4] = [
     "ZomboidSound.strings",
     "ZomboidMusic",
     "ZomboidSound",
     "ZomboidSoundMP",
-    "Animal",
-    "Broadcast",
-    "Character",
-    "Object",
-    "Vehicle",
-    "Weapon",
-    "World",
-    "Zombie",
 ];
 
 /// fmod.fmod.FMODManager.init: `FMOD_System_Init(1024, studioFlags, 131840 | profileFlags)` outside debug

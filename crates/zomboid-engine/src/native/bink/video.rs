@@ -7,16 +7,11 @@
 /// File offsets in `natives/libbink64.so` (sha256 47497f4eb060801a7fca91cd2947066a8bf9d325215209cb101257ed3ee6b67b):
 /// the JNI bridge of zombie.core.textures.VideoTexture, which links RAD's SDK statically (no DT_NEEDED on
 /// libBink2x64.so). The same bytes sit in libBink2x64.so at 0x3370, 0x4b40, 0x4760, 0x340c, 0xc520, 0xa4e0, 0xb4e0.
-const SDK_LEN: usize = 274600;
-const TREE_MAXBITS: usize = 0x30a00;
-const TREE_OFFSETS: usize = 0x30e40;
-const TREE_TABLES: usize = 0x30a60;
-const RUN_LENGTHS: usize = 0x30e80;
-const PATTERNS: usize = 0x38920;
-const QUANT_INTER: usize = 0x368a0;
-const QUANT_INTRA: usize = 0x378a0;
-/// The float YCbCr -> RGB matrix BinkBlit_init reads (16 floats; it holds the BT.601 limited-range numbers).
-const BLIT_MATRIX: usize = 0x2f480;
+pub const SDK_PATH: &str = if cfg!(windows) {
+    "bink2w64.dll"
+} else {
+    "natives/libbink64.so"
+};
 
 /// The coefficient-list position stored at each 8x8 position (row-major), the copy at the end of `0x13aea0`; the
 /// residue's byte order (`0x13bb70`) is the same permutation.
@@ -52,16 +47,50 @@ impl BinkTables {
     /// Reads the tables from the bytes of `natives/libbink64.so`; checks the length and that every tree is a
     /// complete prefix code (each leaf fills `2^(maxbits - len)` entries).
     pub fn from_sdk(lib: &[u8]) -> Result<BinkTables, String> {
-        if lib.len() != SDK_LEN {
-            return Err(format!(
-                "bink: libbink64.so is {} bytes, the tables are pinned to {SDK_LEN}",
-                lib.len()
-            ));
+        use sha2::{Digest, Sha256};
+        // The bridge links the SDK statically on Linux. Windows ships it separately.
+        let (
+            digest,
+            tree_maxbits,
+            tree_offsets,
+            tree_tables,
+            run_lengths,
+            patterns_base,
+            quant_inter,
+            quant_intra,
+            blit_matrix,
+        ) = match lib.len() {
+            274600 => (
+                "47497f4eb060801a7fca91cd2947066a8bf9d325215209cb101257ed3ee6b67b",
+                0x30a00,
+                0x30e40,
+                0x30a60,
+                0x30e80,
+                0x38920,
+                0x368a0,
+                0x378a0,
+                0x2f480,
+            ),
+            421792 => (
+                "804f05a1cd57cc59e8bf82f266a67ffe2748b78d6c298ce8e000619136e51c2b",
+                0x470c0,
+                0x47080,
+                0x46ca0,
+                0x470d0,
+                0x49500,
+                0x48500,
+                0x47500,
+                0x44680,
+            ),
+            _ => return Err(format!("bink: unsupported SDK length {}", lib.len())),
+        };
+        if format!("{:x}", Sha256::digest(lib)) != digest {
+            return Err("bink: unknown SDK hash".into());
         }
         let mut trees = Vec::with_capacity(16);
         for t in 0..16 {
-            let maxbits = lib[TREE_MAXBITS + t] as u32;
-            let off = TREE_TABLES + i32_at(lib, TREE_OFFSETS + 4 * t) as usize;
+            let maxbits = lib[tree_maxbits + t] as u32;
+            let off = tree_tables + i32_at(lib, tree_offsets + 4 * t) as usize;
             let table = lib[off..off + (1 << maxbits)].to_vec();
             let mut fill = [0u32; 16];
             for &e in &table {
@@ -77,7 +106,7 @@ impl BinkTables {
         }
         let mut patterns = [[0u8; 64]; 16];
         for (i, p) in patterns.iter_mut().enumerate() {
-            p.copy_from_slice(&lib[PATTERNS + 64 * i..PATTERNS + 64 * (i + 1)]);
+            p.copy_from_slice(&lib[patterns_base + 64 * i..patterns_base + 64 * (i + 1)]);
         }
         let quant = |base: usize| {
             let mut q = [[0i32; 64]; 16];
@@ -91,21 +120,21 @@ impl BinkTables {
         Ok(BinkTables {
             trees,
             run_lengths: [
-                lib[RUN_LENGTHS],
-                lib[RUN_LENGTHS + 1],
-                lib[RUN_LENGTHS + 2],
-                lib[RUN_LENGTHS + 3],
+                lib[run_lengths],
+                lib[run_lengths + 1],
+                lib[run_lengths + 2],
+                lib[run_lengths + 3],
             ],
             patterns,
-            quant_intra: quant(QUANT_INTRA),
-            quant_inter: quant(QUANT_INTER),
+            quant_intra: quant(quant_intra),
+            quant_inter: quant(quant_inter),
             blit: {
                 let f = |i: usize| {
                     f32::from_le_bytes([
-                        lib[BLIT_MATRIX + 4 * i],
-                        lib[BLIT_MATRIX + 4 * i + 1],
-                        lib[BLIT_MATRIX + 4 * i + 2],
-                        lib[BLIT_MATRIX + 4 * i + 3],
+                        lib[blit_matrix + 4 * i],
+                        lib[blit_matrix + 4 * i + 1],
+                        lib[blit_matrix + 4 * i + 2],
+                        lib[blit_matrix + 4 * i + 3],
                     ])
                 };
                 // (float)(+-0.5) + v, truncated to int then short, as BinkBlit_init does

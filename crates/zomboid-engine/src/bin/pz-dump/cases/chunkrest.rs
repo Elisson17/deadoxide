@@ -1,5 +1,5 @@
 //! `pz-dump zextents <root> <cases>` and `pz-dump vehload <root> <save> <scratch db>`: the port's
-//! IsoChunkMap.calculateZExtentsForChunkMap (with IsoCell.setCacheChunk and IsoChunk.updateBuildings) and
+//! IsoChunkMap.calculateZExtentsForChunkMap (with IsoCell.setCacheChunk) and
 //! VehiclesDB2.loadChunk, printed as tests/original_probe/ZExtentsProbe.java and VehicleLoadProbe.java print the
 //! original's.
 use std::fmt::Write as _;
@@ -60,10 +60,9 @@ pub fn zextents(cases: &Path) -> Result<String, String> {
     let last = last.ok_or("no chunk in the cases")?;
     let mut cell = IsoCell::new(256, 256, &st);
     st.chunks[last].set_cache(&mut cell);
-    st.chunks[last].update_buildings();
     let _ = writeln!(
         out,
-        "setCacheChunk updateBuildings levels {} {}",
+        "setCacheChunk levels {} {}",
         st.chunks[last].get_min_level(),
         st.chunks[last].get_max_level()
     );
@@ -135,9 +134,7 @@ pub fn vehload(save: &Path, synth: &Path) -> Result<String, String> {
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
         Some("zextents") if a.len() == 4 => zextents(Path::new(&a[3])),
-        Some("vehload") if a.len() == 5 => {
-            vehload(Path::new(&a[3]), Path::new(&a[4]))
-        }
+        Some("vehload") if a.len() == 5 => vehload(Path::new(&a[3]), Path::new(&a[4])),
         _ => return None,
     })
 }

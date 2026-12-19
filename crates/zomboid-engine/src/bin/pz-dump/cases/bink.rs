@@ -5,13 +5,13 @@ use std::path::Path;
 
 /// The menu video decoded by the port (pairs with BinkProbe.java): per frame the RGBA buffer
 /// `BinkVideo::GetCurrentFrame` hands VideoTexture, its size and FNV-1a 64 digest, and `isEndOfVideo` after the
-/// frame (true on the last one). The SDK tables come from the player's `natives/libbink64.so`.
+/// frame (true on the last one). The SDK tables come from the player's `bink2w64.dll or natives/libbink64.so`.
 pub fn bink(root: &Path, video: &str, frames: &str) -> Result<String, String> {
     use zomboid_engine::native::bink::video::{BinkTables, BinkVideo};
     use zomboid_engine::native::bink::BinkFile;
     let read =
         |p: std::path::PathBuf| std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
-    let lib = read(root.join("natives/libbink64.so"))?;
+    let lib = read(root.join(zomboid_engine::native::bink::video::SDK_PATH))?;
     let b = read(root.join(video))?;
     let f = BinkFile::parse(&b)?;
     let n: usize = frames.parse().map_err(|e| format!("frames: {e}"))?;

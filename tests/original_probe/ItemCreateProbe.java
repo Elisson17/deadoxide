@@ -67,7 +67,7 @@ public class ItemCreateProbe {
     }
 
     public static void main(String[] a) throws Throwable {
-        ServerHarness.run(a[0], new java.io.File[0], out -> {
+        ServerHarness.run(a[0], new java.io.File[]{new java.io.File(a[1], "WorldDictionary.bin")}, out -> {
             Field rf = RandAbstract.class.getDeclaredField("rand");
             rf.setAccessible(true);
             StringBuilder sb = new StringBuilder();

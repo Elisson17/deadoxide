@@ -181,9 +181,6 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         fn tutorial(&self) -> bool {
             self.tutorial
         }
-        fn last_stand(&self) -> bool {
-            self.is("lastStand")
-        }
         fn debug(&self) -> bool {
             self.debug
         }
@@ -624,9 +621,6 @@ pub fn gameloading(cases: &Path) -> Result<String, String> {
         fn load_texture(&mut self, path: &str, flags: Option<i32>) -> Result<(), String> {
             let flags = flags.map(|f| format!(" {f}")).unwrap_or_default();
             self.call(&format!("getSharedTexture {path}{flags}"), "texture")
-        }
-        fn fbo_render_chunk(&self) -> bool {
-            self.fbo
         }
         fn fbo_game_loaded(&mut self) -> Result<(), String> {
             self.call("fbo.gameLoaded", "fbo")

@@ -91,6 +91,14 @@ fn exclusive(
     monitor: &MonitorHandle,
     desktop: Mode,
 ) -> Option<(Fullscreen, PhysicalSize<u32>)> {
+    // Windows exclusive mode can keep the game above the Alt+Tab target.
+    // Keep the desktop video mode unless exclusive mode is explicitly requested.
+    if cfg!(windows) && std::env::var_os("PZ_EXCLUSIVE_FULLSCREEN").is_none() {
+        return Some((
+            Fullscreen::Borderless(Some(monitor.clone())),
+            monitor.size(),
+        ));
+    }
     let modes = glfw_modes(monitor);
     let list: Vec<Mode> = modes.iter().map(|(x, _)| *x).collect();
     let chosen = list[choose_fullscreen(&list, req.width, req.height, desktop)?];

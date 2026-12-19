@@ -71,8 +71,6 @@ pub trait GameLoadingHost: Frame {
     fn set_game_mode(&mut self, mode: &str);
     /// Core.tutorial
     fn tutorial(&self) -> bool;
-    /// Core.isLastStand()
-    fn last_stand(&self) -> bool;
     /// Core.debug
     fn debug(&self) -> bool;
     /// Core.getInstance().isNoSave()
@@ -336,8 +334,6 @@ pub trait GameLoadingHost: Frame {
     fn start_loading_physics_meshes(&mut self) -> Result<(), String>;
     /// Texture.getSharedTexture(path) or (path, flags)
     fn load_texture(&mut self, path: &str, flags: Option<i32>) -> Result<(), String>;
-    /// PerformanceSettings.fboRenderChunk
-    fn fbo_render_chunk(&self) -> bool;
     /// FBORenderChunkManager.instance.gameLoaded()
     fn fbo_game_loaded(&mut self) -> Result<(), String>;
     /// Bullet.initPhysicsMeshes()
@@ -525,12 +521,7 @@ impl GameLoadingState {
             let dir = h.current_save_dir();
             h.ensure_subdirectories_exist(&dir);
         }
-        if !h.client()
-            && !h.server()
-            && !h.tutorial()
-            && !h.last_stand()
-            && h.game_mode() != "Multiplayer"
-        {
+        if !h.client() && !h.server() && !h.tutorial() && h.game_mode() != "Multiplayer" {
             let path = format!(
                 "{}{}latestSave.ini",
                 h.cache_dir(),
@@ -858,7 +849,7 @@ impl GameLoadingState {
                 let text = self.text.clone().unwrap_or_default();
                 h.draw_string_centre("Medium", x, f64::from(y), &text, [0.1, 0.1, 0.1, 1.0]);
             }
-        } else if !self.player_created && self.new_game && !h.last_stand() {
+        } else if !self.player_created && self.new_game {
             let x = h.screen_width() / 2;
             let y = (h.screen_height() - 40) as f32 - font_height_small - 5.0;
             let loading = h.get_text("UI_Loading", &[]).replace('.', "");
@@ -890,10 +881,7 @@ impl GameLoadingState {
         }
         if self.done
             && self.player_created
-            && (!self.new_game
-                || self.time >= 33.0
-                || h.last_stand()
-                || h.game_mode() == "Tutorial")
+            && (!self.new_game || self.time >= 33.0 || h.game_mode() == "Tutorial")
         {
             self.render_click_to_skip(h, font_height_small);
         }
@@ -1045,6 +1033,7 @@ impl GameLoadingState {
 
     /// zombie.gameStates.GameLoadingState.runInner: that Runnable's
     fn run_loader_inner(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
+        let was_client = h.client();
         self.wait_for_asset_loading_to_finish1 = true;
         while self.wait_for_asset_loading_to_finish1 {
             h.wait_asset_lock(self, 1);
@@ -1066,6 +1055,9 @@ impl GameLoadingState {
         h.new_iso_world(&spawn_region)?;
         h.test_thread_crash()?;
         h.iso_world_init()?;
+        if was_client && !h.client() {
+            return Ok(());
+        }
         if h.server_disconnected() {
             self.done = true;
             return Ok(());
@@ -1084,7 +1076,7 @@ impl GameLoadingState {
         // the original also asks whether map_t.bin exists, and does nothing with it
         if !h.server() {
             let new_game = !h.file_in_current_save("map_ver.bin").exists();
-            if new_game || h.saved_world_version() != 249 {
+            if new_game || h.saved_world_version() != 253 {
                 if !new_game {
                     self.game_loading_string = "Saving converted world.".into();
                 }
@@ -1122,7 +1114,7 @@ impl GameLoadingState {
     /// zombie.gameStates.GameLoadingState.runInner: from `assetLock2.wait()` returning to SendDone
     fn run_loader_after_asset_lock2(&mut self, h: &mut impl GameLoadingHost) -> Result<(), String> {
         h.debug_general("bWaitForAssetLoadingToFinish2 end");
-        if h.fbo_render_chunk() {
+        {
             h.debug_general("FBORenderChunkManager.gameLoaded() start");
             h.fbo_game_loaded()?;
             h.debug_general("FBORenderChunkManager.gameLoaded() end");

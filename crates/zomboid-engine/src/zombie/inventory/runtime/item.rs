@@ -879,10 +879,7 @@ impl LiveItem {
             ItemType::KeyRing => {
                 it.kind = Kind::RuntimeKeyRing;
             }
-            ItemType::Moveable
-                if !(item.full_name() == "Base.BrokenGlass"
-                    && script_str(item, "worldObjectSprite") == Some("brokenglass_1_0")) =>
-            {
+            ItemType::Moveable => {
                 let mut mv = MoveableData::default();
                 if let Some(ws) = text(item, "worldObjectSprite") {
                     if let Some((sprites, alias)) = scripts.and_then(|s| s.sprites.as_ref()) {
@@ -891,23 +888,16 @@ impl LiveItem {
                             let props = &spr.properties;
                             if props.has_str(alias, "IsMoveAble") {
                                 mv.world_sprite = ws;
+                                let pw = props
+                                    .get(alias, "PickUpWeight")
+                                    .and_then(crate::java::parse_float)
+                                    .map_or(1.0f32, |v| v / 10.0f32);
+                                moveable_weight_override = Some(pw);
+                                it.custom_weight = true;
                                 if let Some(ci) = props.get(alias, "CustomItem") {
                                     mv.custom_item = Some(ci.to_string());
-                                    if let Some(sc) = scripts {
-                                        if let Some(si) = sc.find_item(ci) {
-                                            let (cw, _) =
-                                                script_weight_capacity(&sc.manager.items[si]);
-                                            moveable_weight_override = Some(cw);
-                                        }
-                                    }
                                 } else {
                                     mv.is_light = props.has_str(alias, "lightR");
-                                    let pw = props
-                                        .get(alias, "PickUpWeight")
-                                        .and_then(crate::java::parse_float)
-                                        .map_or(1.0f32, |v| v / 10.0f32);
-                                    moveable_weight_override = Some(pw);
-                                    it.custom_weight = true;
                                     let custom_name =
                                         if let Some(cn) = props.get(alias, "CustomName") {
                                             if let Some(gn) = props.get(alias, "GroupName") {
@@ -954,7 +944,10 @@ impl LiveItem {
                     moveable_weight_override =
                         Some(if it.name == it.full_type { 0.0 } else { 1.0 });
                 }
-                it.kind = Kind::Moveable(Box::new(mv));
+                // Keep the sprite variant for window interactions after applying the shared weight rules.
+                if !matches!(it.kind, Kind::BrokenGlass(_)) {
+                    it.kind = Kind::Moveable(Box::new(mv));
+                }
             }
             _ => {}
         }

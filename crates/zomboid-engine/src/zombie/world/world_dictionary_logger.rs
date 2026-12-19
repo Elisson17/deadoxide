@@ -11,7 +11,7 @@ const SEPARATOR: &str = "-------------------------------------------------------
 
 /// zombie.world.logger.WorldDictionaryLogger.saveLog for a new world: `log = log or {}; table.insert(log, { ... })`
 /// with the entries `WorldDictionary.init` logs while it registers a fresh dictionary, in the order it logs them:
-/// the separator and time comments, the Info record (`worldVersion` 249 as the original passes), then
+/// the separator and time comments, the Info record (`worldVersion` 253 as the original passes), then
 /// `Log.RegisterItem` for every item and then every entity (ids ascend in registration order: the load lists are
 /// parsed in iteration order and ids are handed out sequentially), `Log.RegisterObject`, `Log.RegisterString` and
 /// `Log.RegisterScript`. `time` is `yyyy/MM/dd HH:mm:ss`; `save_world` is `Core.gameSaveWorld`.
@@ -28,8 +28,14 @@ pub fn new_world_log_text(time: &str, save_world: &str, data: &DictionaryData) -
         }
     }
     let _ = write!(out, "\t{{{eol}\t\ttype = \"info\",{eol}");
-    let _ = write!(out, "\t\ttimeStamp = \"{time}\",{eol}\t\tsaveWorld = \"{save_world}\",{eol}");
-    let _ = write!(out, "\t\tworldVersion = 249,{eol}\t\thasErrored = false,{eol}\t\titemMods = {{{eol}");
+    let _ = write!(
+        out,
+        "\t\ttimeStamp = \"{time}\",{eol}\t\tsaveWorld = \"{save_world}\",{eol}"
+    );
+    let _ = write!(
+        out,
+        "\t\tworldVersion = 253,{eol}\t\thasErrored = false,{eol}\t\titemMods = {{{eol}"
+    );
     for m in &mods {
         let _ = write!(out, "\t\t\t\"{m}\",{eol}");
     }
@@ -44,7 +50,10 @@ pub fn new_world_log_text(time: &str, save_world: &str, data: &DictionaryData) -
         }
     }
     for (id, name) in &data.object_names {
-        let _ = write!(out, "\t{{ type = \"reg_obj\", id = {id}, obj = \"{name}\" }}{eol}");
+        let _ = write!(
+            out,
+            "\t{{ type = \"reg_obj\", id = {id}, obj = \"{name}\" }}{eol}"
+        );
     }
     for r in &data.string_registers {
         for info in r.by_id.values() {

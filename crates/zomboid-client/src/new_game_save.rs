@@ -110,7 +110,7 @@ pub fn write_initial(
             x: position.0,
             y: position.1,
             z: position.2,
-            world_version: 249,
+            world_version: 253,
             is_dead: false,
             data,
         },
@@ -152,7 +152,9 @@ pub fn write_player(
     let runtime_scripts = Scripts::new_with_clothing(scripts, root)?;
     for (full_type, id) in &dictionary.item_types {
         if runtime_scripts.registry_id(full_type) != *id {
-            return Err(format!("item registry id of {full_type} differs from the saved dictionary"));
+            return Err(format!(
+                "item registry id of {full_type} differs from the saved dictionary"
+            ));
         }
     }
     let mut outfit = live.new_outfit.clone();

@@ -202,7 +202,7 @@ impl GameTime {
     }
 
     /// zombie.GameTime.load(DataInputStream) over the bytes of `map_t.bin`: the world version from the "GMTM" header
-    /// (without it, `savedWorldVersion`, or 249 when that is -1, and the data starts at byte 0), the clock and
+    /// (without it, `savedWorldVersion`, or 253 when that is -1, and the data starts at byte 0), the clock and
     /// calendar, three unused values, the mod data table when its byte is 1 (loaded into the existing table without
     /// wiping it), the poisonous berry and mushroom (not on a client), the first helicopter day and hours, then
     /// `ClimateManager.load`, and the minute stamp. `Err` where the original throws; what was read before stays, as
@@ -219,7 +219,7 @@ impl GameTime {
         let mut input = ByteBuffer::wrap(data);
         let mut world_version = saved_world_version;
         if world_version == -1 {
-            world_version = 249;
+            world_version = 253;
         }
         let magic = [input.get()?, input.get()?, input.get()?, input.get()?];
         if magic == [71, 77, 84, 77] {
@@ -256,11 +256,11 @@ impl GameTime {
     }
 
     /// zombie.GameTime.save (DataOutputStream) prefix up to `ClimateManager.save`:
-    /// writes `"GMTM"`, world version 249, clock/calendar, modData table via `save_stream`,
+    /// writes `"GMTM"`, world version 253, clock/calendar, modData table via `save_stream`,
     /// poisonous berry/mushroom (non-client), and helicopter schedule.
     pub fn save_prefix(&self, w: &mut ByteBufferWriter, core: &CorePoisonous, side: MetaSide) {
         w.put_bytes(b"GMTM");
-        w.put_int(249);
+        w.put_int(253);
         w.put_float(self.multiplier);
         w.put_int(self.nights_survived);
         w.put_int(self.target_zombies);
@@ -420,7 +420,7 @@ mod tests {
             [71, 77, 84, 77]
         );
         let wv = b.get_int().unwrap();
-        assert_eq!(wv, 249);
+        assert_eq!(wv, 253);
         // fields are evaluated in the written order, which is the stream order
         let mut loaded = GameTime {
             multiplier: b.get_float().unwrap(),

@@ -297,8 +297,7 @@ impl IsoChunkMap {
     }
 
     /// zombie.iso.IsoChunkMap.setChunkDirect (no lock; the lock-time debug log is not modelled): a chunk inside the
-    /// grid goes into the read buffer's slot and is marked loaded (a None job also gets setCache and
-    /// updateBuildings); one outside leaves this map, and SharedChunks once no map refers to it.
+    /// grid goes into the read buffer's slot and is marked loaded (a None job also gets setCache).
     pub fn set_chunk_direct(
         &mut self,
         st: &mut ChunkStatics,
@@ -326,7 +325,6 @@ impl IsoChunkMap {
             chunk.loaded = true;
             if chunk.job_type == JobType::None {
                 host.set_cache(chunk);
-                host.update_buildings(chunk);
             }
             true
         } else {

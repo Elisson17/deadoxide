@@ -370,7 +370,7 @@ pub struct IsoZombie {
     pub sp: SpState,
 }
 
-/// What the single-player zombie keeps besides the dedicated server's: its target, its variables (the 164
+/// What the single-player zombie keeps besides the dedicated server's: its target, its variables (the 169
 /// `registerVariableCallbacks` registers and the plain ones states set), the animation player's angles, the movement and
 /// turning flags and the state parameters.
 pub struct SpState {

@@ -4,12 +4,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// `pz-dump msmain <game> <cases>`: MainScreenStateMainProbe's output from zombie::game_states::main_screen_state
-/// (`main_guard`, `main_args` over each `args` line of tests/msmain_cases.txt, `main_listing_property_line` over each
+/// (`main_args` over each `args` line of tests/msmain_cases.txt, `main_listing_property_line` over each
 /// `prop` line), in its format.
 pub fn msmain(cases: &Path) -> Result<String, String> {
     use std::fmt::Write as _;
     use zomboid_engine::zombie::game_states::main_screen_state::{
-        main_args, main_guard, main_listing_property_line, DEBUG_TYPE_NAMES,
+        main_args, main_listing_property_line, DEBUG_TYPE_NAMES,
     };
     // "\uXXXX" escapes of the cases file (MainScreenStateMainProbe.unescape)
     fn unescape(s: &str) -> String {
@@ -43,13 +43,6 @@ pub fn msmain(cases: &Path) -> Result<String, String> {
     }
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let mut sb = String::new();
-    let mut ran = true; // the probe sets mainHasRan by reflection, then calls main
-    match main_guard(&mut ran) {
-        Ok(()) => sb.push_str("guard none\n"),
-        Err(m) => {
-            let _ = writeln!(sb, "guard java.lang.RuntimeException: {m}");
-        }
-    }
     let mut case_no = 0;
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') {

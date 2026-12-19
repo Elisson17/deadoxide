@@ -51,9 +51,6 @@ impl ChunkLoadHost for Log {
     fn set_cache(&mut self, c: &mut IsoChunk) {
         let _ = writeln!(self.out, "setCache {}", chunk(c));
     }
-    fn update_buildings(&mut self, c: &mut IsoChunk) {
-        let _ = writeln!(self.out, "updateBuildings {}", chunk(c));
-    }
     fn debug_log(&mut self, line: &str) {
         let _ = writeln!(self.out, "{line}");
     }

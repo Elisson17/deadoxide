@@ -239,8 +239,6 @@ pub struct CutawayDoorWindow {
 /// The state `DoCutawayShader` reads besides its arguments.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct CutawayGates {
-    /// PerformanceSettings.fboRenderChunk
-    pub fbo_render_chunk: bool,
     /// FBORenderCell.lowestCutawayObjectN == obj
     pub lowest_cutaway_object_n_is_obj: bool,
     /// FBORenderCell.lowestCutawayObjectW == obj
@@ -277,10 +275,10 @@ pub struct CutawayPass {
     pub tex_render: WallShaderTexRender,
     /// `obj.getRenderInfo(playerIndex).cutawayOutline = true` was executed in this pass (a door or window, gated).
     pub outline: bool,
-    /// fboRenderChunk && renderWindowFrameOutline: `obj.setAlpha(calculateCutawayOutlineAlpha(...))` before the draw, with
+    /// renderWindowFrameOutline: `obj.setAlpha(calculateCutawayOutlineAlpha(...))` before the draw, with
     /// the window on this edge: true = NORTH_SOUTH (the N pass), false = EAST_WEST (the W pass).
     pub outline_alpha_north_south: Option<bool>,
-    /// fboRenderChunk && !renderWindowFrameOutline (the SE pass: always when fboRenderChunk).
+    /// !renderWindowFrameOutline (the SE pass: always).
     pub attached: Option<CutawayAttached>,
 }
 
@@ -293,8 +291,6 @@ pub struct CutawayShaderResult {
     pub garage_door_prerender: bool,
     /// the passes in the original's order (empty for a `dir` other than N, NW, W, SE)
     pub passes: Vec<CutawayPass>,
-    /// fboRenderChunk == false: `renderAttachedAndOverlaySprites` after the passes
-    pub overlay_sprites_after: bool,
 }
 
 const WIN_ROW: i32 = 226;
@@ -333,7 +329,6 @@ pub fn do_cutaway_shader(
     res.cutaway = true;
     res.garage_door_prerender = obj.garage_door;
     let mut tex2 = CutawayTexture::WallCutaways;
-    let fbo = gates.fbo_render_chunk;
 
     if dir == IsoDirections::N || dir == IsoDirections::NW {
         let mut x = 700;
@@ -353,7 +348,7 @@ pub fn do_cutaway_shader(
         }
         let mut y = 0;
         let mut outline = false;
-        if !fbo || gates.lowest_cutaway_object_n_is_obj {
+        if gates.lowest_cutaway_object_n_is_obj {
             if dw.door_n {
                 outline = true;
                 y = 904;
@@ -410,8 +405,8 @@ pub fn do_cutaway_shader(
             },
             tex_render,
             outline,
-            outline_alpha_north_south: (fbo && gates.render_window_frame_outline).then_some(true),
-            attached: (fbo && !gates.render_window_frame_outline).then_some(CutawayAttached {
+            outline_alpha_north_south: (gates.render_window_frame_outline).then_some(true),
+            attached: (!gates.render_window_frame_outline).then_some(CutawayAttached {
                 x,
                 y,
                 w: 66,
@@ -442,7 +437,7 @@ pub fn do_cutaway_shader(
         }
         let mut y = 0;
         let mut outline = false;
-        if !fbo || gates.lowest_cutaway_object_w_is_obj {
+        if gates.lowest_cutaway_object_w_is_obj {
             if dw.door_w {
                 outline = true;
                 y = 904;
@@ -499,8 +494,8 @@ pub fn do_cutaway_shader(
             },
             tex_render,
             outline,
-            outline_alpha_north_south: (fbo && gates.render_window_frame_outline).then_some(false),
-            attached: (fbo && !gates.render_window_frame_outline).then_some(CutawayAttached {
+            outline_alpha_north_south: (gates.render_window_frame_outline).then_some(false),
+            attached: (!gates.render_window_frame_outline).then_some(CutawayAttached {
                 x,
                 y,
                 w: 66,
@@ -529,7 +524,7 @@ pub fn do_cutaway_shader(
             outline: false,
             outline_alpha_north_south: None,
             // the original passes 66x226 here (the 6x196 of the mask is not the attached call's size)
-            attached: fbo.then_some(CutawayAttached {
+            attached: Some(CutawayAttached {
                 x,
                 y: 0,
                 w: 66,
@@ -538,7 +533,6 @@ pub fn do_cutaway_shader(
             }),
         });
     }
-    res.overlay_sprites_after = !fbo;
     res
 }
 
@@ -596,40 +590,35 @@ fn parse_sprite_id(name: &str) -> Result<i32, String> {
         .ok_or_else(|| format!("java.lang.NumberFormatException: For input string: \"{tail}\""))
 }
 
-/// zombie.iso.IsoGridSquare.DoCutawayShaderSprite. `tile_scale` is `Core.tileScale` (1 or 2); `wall_cutaways_loaded` is
+/// zombie.iso.IsoGridSquare.DoCutawayShaderSprite. `wall_cutaways_loaded` is
 /// `getSharedTexture("media/wallcutaways.png")` not null with `getID() != -1`. `Err` is what the original throws: the
 /// unguarded `Integer.parseInt` of the sprite number of `location_community_medical*` and `walls_exterior_roofs*` names
-/// (NumberFormatException, e.g. a name ending in a non-number) and `2 / Core.tileScale` (ArithmeticException for 0).
+/// (NumberFormatException, e.g. a name ending in a non-number).
 /// The original's `finally` still clears the cutaway state, which here is nothing to undo.
 pub fn do_cutaway_shader_sprite(
     sprite: CutawaySprite<'_>,
     dir: IsoDirections,
     f: CutawayFlags,
     nb: CutawayNeighbours,
-    tile_scale: i32,
     wall_cutaways_loaded: bool,
 ) -> Result<Vec<CutawaySpritePass>, String> {
     let mut passes = Vec::new();
     if !wall_cutaways_loaded {
         return Ok(passes);
     }
-    if tile_scale == 0 {
-        return Err("java.lang.ArithmeticException: / by zero".to_string());
-    }
-    let tile_scale = 2 / tile_scale;
     let Some((tex_w, tex_h, tex_offset_y)) = sprite.texture else {
         return Ok(passes);
     };
     let mut x_offset = 0.0f32;
     let offset_y = tex_offset_y;
     let mut w_offset = 0i32;
-    let mut h_offset = 226i32.wrapping_sub(tex_h.wrapping_mul(tile_scale));
+    let mut h_offset = 226i32.wrapping_sub(tex_h);
     if dir != IsoDirections::NW {
-        w_offset = 66i32.wrapping_sub(tex_w.wrapping_mul(tile_scale));
+        w_offset = 66i32.wrapping_sub(tex_w);
     }
     if sprite.is_wall_se {
-        w_offset = 6i32.wrapping_sub(tex_w.wrapping_mul(tile_scale));
-        h_offset = 196i32.wrapping_sub(tex_h.wrapping_mul(tile_scale));
+        w_offset = 6i32.wrapping_sub(tex_w);
+        h_offset = 196i32.wrapping_sub(tex_h);
     }
     let name = sprite.name;
     if name.contains("fencing_01_11") || name.contains("carpentry_02_80") {

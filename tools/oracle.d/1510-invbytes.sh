@@ -4,7 +4,7 @@
 if sel invbytes; then
   if [ -f "$PZ_SAVE/players.db" ] \
      && ./target/release/pz-dump invcorpus "$ROOT" "$PZ_SAVE" >target/oracle/invbytes.cases 2>target/oracle/invbytes.corpus.err; then
-    server_case invbytes InventoryProbe "$HERE/target/oracle/invbytes.cases"
+    server_case invbytes InventoryProbe "$HERE/target/oracle/invbytes.cases" "$PZ_SAVE"
   else
     echo "FAIL invbytes: no corpus (the isolated profile's save, or pz-dump invcorpus)"; fail=1
   fi

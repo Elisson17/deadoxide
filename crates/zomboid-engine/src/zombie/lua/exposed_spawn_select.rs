@@ -49,6 +49,7 @@ pub(super) fn game_mode_object(s: &Rc<super::exposer::JavaStatics>, id: &str) ->
         ("base", "extinction") => "EXTINCTION",
         ("base", "rising") => "RISING",
         ("base", "sandbox") => "SANDBOX",
+        ("base", "tutorial") => "TUTORIAL",
         ("base", "challenges") => "CHALLENGES",
         _ => return Object::Nil,
     };

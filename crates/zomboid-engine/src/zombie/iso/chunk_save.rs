@@ -29,7 +29,7 @@ use crate::zombie::scripting::item::parse_float;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// The highest world version this build reads (`IsoChunk.LoadFromDiskOrBufferInternal` refuses newer chunks).
-pub const WORLD_VERSION: i32 = 249;
+pub const WORLD_VERSION: i32 = 253;
 
 /// What chunk loading reads from the running game.
 pub struct SaveLoadContext<'a, R: JavaRandom> {

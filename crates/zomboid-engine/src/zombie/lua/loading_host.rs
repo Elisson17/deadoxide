@@ -246,9 +246,6 @@ impl GameLoadingHost for MenuSession {
     fn tutorial(&self) -> bool {
         false
     }
-    fn last_stand(&self) -> bool {
-        false
-    }
     fn debug(&self) -> bool {
         false
     }
@@ -740,7 +737,7 @@ impl GameLoadingHost for MenuSession {
         self.stub("TutorialManager.init")
     }
     fn saved_world_version(&self) -> i32 {
-        249
+        253
     }
     fn save_game(&mut self) -> Result<(), String> {
         self.stub("GameWindow.save")
@@ -756,9 +753,6 @@ impl GameLoadingHost for MenuSession {
     }
     fn load_texture(&mut self, _path: &str, _flags: Option<i32>) -> Result<(), String> {
         self.stub("core.textures.Texture.getSharedTexture (world textures)")
-    }
-    fn fbo_render_chunk(&self) -> bool {
-        false
     }
     fn fbo_game_loaded(&mut self) -> Result<(), String> {
         Ok(())

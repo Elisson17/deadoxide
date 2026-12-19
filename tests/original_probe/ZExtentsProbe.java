@@ -7,7 +7,7 @@ import java.nio.file.Path;
  * without their constructors and only the fields the method reads are set (chunksSwapA / chunksSwapB, readBufferA,
  * the static chunkGridWidth, each chunk's minLevel / maxLevel; maxHeight / minHeight before the call). Prints the
  * fields after the call, or the exception's text and the fields left as they were. Then the ORIGINAL
- * IsoCell.setCacheChunk(IsoChunk) and IsoChunk.updateBuildings on such a chunk, single player (GameServer.server
+ * IsoCell.setCacheChunk(IsoChunk) on such a chunk, single player (GameServer.server
  * false), and the chunk's levels after them. Arg: the cases file. */
 public class ZExtentsProbe {
     static sun.misc.Unsafe unsafe;
@@ -62,12 +62,11 @@ public class ZExtentsProbe {
             }
             out.append(" max=").append(get(map, mapC, "maxHeight")).append(" min=").append(get(map, mapC, "minHeight")).append('\n');
         }
-        // IsoCell.setCacheChunk(IsoChunk) and IsoChunk.updateBuildings on the last case's chunk
+        // IsoCell.setCacheChunk(IsoChunk) on the last case's chunk
         Class<?> cellC = Class.forName("zombie.iso.IsoCell");
         Object cell = unsafe.allocateInstance(cellC);
         cellC.getMethod("setCacheChunk", chunkC).invoke(cell, last);
-        chunkC.getMethod("updateBuildings").invoke(last);
-        out.append("setCacheChunk updateBuildings levels ").append(get(last, chunkC, "minLevel")).append(' ')
+        out.append("setCacheChunk levels ").append(get(last, chunkC, "minLevel")).append(' ')
             .append(get(last, chunkC, "maxLevel")).append('\n');
         System.out.print(out);
         System.out.flush();

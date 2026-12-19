@@ -11,7 +11,7 @@
 //! `loadInWorldStreamerThread`, over tables loaded once per Continue (`ChunkTables`: tile definitions, the save's
 //! WorldDictionary and recorded media) and the session's `Rand`; every load is also recorded in
 //! `WorldLoad::chunk_loads`. `VehiclesDB2.loadChunk` takes each chunk's rows of the save's `vehicles.db`
-//! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `updateBuildings`, `setCache` (no
+//! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `setCache` (no
 //! effect in 42.21.0) and `calculateZExtentsForChunkMap` are ported.
 //! For a menu-created save, `OnInitWorld` captures the chosen character and the spawn square from the installed Lua.
 //! Other unported members answer false / 0 / "" / null, perform no work and are reported once as `not ported: <member>`.
@@ -315,10 +315,6 @@ impl ChunkLoadHost for ChunkHost<'_> {
     /// zombie.iso.IsoChunk.setCache: `IsoCell.setCacheChunk`, which changes nothing in 42.21.0 (`IsoChunk::set_cache`,
     /// proven by the `zextents` oracle); the cell is not at hand here, so nothing is called.
     fn set_cache(&mut self, _chunk: &mut IsoChunk) {}
-    /// zombie.iso.IsoChunk.updateBuildings (an empty body)
-    fn update_buildings(&mut self, chunk: &mut IsoChunk) {
-        chunk.update_buildings();
-    }
     fn debug_log(&mut self, line: &str) {
         self.log.push(line.to_string());
     }
@@ -1014,7 +1010,10 @@ impl WorldInitHost for Session<'_> {
             GameLoadingHost::debug_general(self.s, text.strip_suffix(')').unwrap_or(text));
             return Ok(());
         }
-        if let Some(map) = label.strip_prefix("core.Core.gameMap=") {
+        if let Some(map) = label
+            .strip_prefix("core.Core.gameMap(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
             self.s.lm.statics.state.game.borrow_mut().game_map = map.to_string();
             return Ok(());
         }

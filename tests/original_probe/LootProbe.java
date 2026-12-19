@@ -331,7 +331,12 @@ public class LootProbe {
                 if (n++ < 12) System.err.println("CHANCE " + it.itemName + " " + it.chance + " -> " + ItemPickerJava.getActualSpawnChance(it, null, dc, 0.0F, false) + " mod=" + ItemPickerJava.getLootModifier(it.itemName));
             }
         }
-        for (int i = 1; i < a.length; i++) scenario(a[i]);
+        if (a.length == 3 && a[1].equals("--scenarios")) {
+            String text = java.nio.file.Files.readString(java.nio.file.Path.of(a[2]));
+            for (String spec : text.split("\\s+")) if (!spec.isEmpty()) scenario(spec);
+        } else {
+            for (int i = 1; i < a.length; i++) scenario(a[i]);
+        }
         for (Map.Entry<String, Integer> e : sites.entrySet()) System.err.println("SITE " + e.getValue() + " " + e.getKey());
         out.flush();
         Runtime.getRuntime().halt(0);

@@ -480,6 +480,33 @@ fn instance_of_name(o: &Object, name: &str) -> bool {
 /// The written ones of LuaManager.GlobalObject's global functions this module owns.
 pub fn global(name: &str) -> Option<Imp> {
     Some(match name {
+        // LuaManager.GlobalObject.isQuitCooldown: no connected players in the offline main menu.
+        "isQuitCooldown" => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret_bool(cf, false)
+        },
+        // LuaManager.GlobalObject.setGameSpeed: UIManager.getSpeedControls() is null in the menu.
+        "setGameSpeed" => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            Ok(0)
+        },
+        "pauseSoundAndMusic" => |s, _, _, n| {
+            static_args(n, 0)?;
+            s.state.menu_audio_paused.set(true);
+            Ok(0)
+        },
+        "resumeSoundAndMusic" => |s, _, _, n| {
+            static_args(n, 0)?;
+            s.state.menu_audio_paused.set(false);
+            Ok(0)
+        },
+        "setShowPausedMessage" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let show = super::exposed_methods::bool_arg(cf, 0)?;
+            s.state.ui_manager.borrow_mut().show_paused_message = show;
+            Ok(0)
+        },
         "instanceItem" => |s, _, cf, n| {
             static_args(n, 1)?;
             let full_type = string_arg(cf, 0)?.ok_or_else(npe)?;
@@ -1045,7 +1072,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         }
         // SurvivorFactory.CreateSurvivor(): over the static name lists, drawing from Rand (the startup's
         // RandStandard). The registries the descriptor is put in (IsoWorld.survivorDescriptors,
-        // IsoGameCharacter.getSurvivorMap) are not modelled; the (SurvivorType[, boolean]) overloads are not ported.
+        // IsoGameCharacter.getSurvivorMap) are not modelled.
         // zombie.characters.SurvivorFactory.randomName: assign names from the descriptor's current body type.
         ("zombie.characters.SurvivorFactory", "randomName") => |s, _, cf, n| {
             static_args(n, 1)?;
@@ -1068,15 +1095,37 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         },
         ("zombie.characters.SurvivorFactory", "CreateSurvivor") => |s, _, cf, n| {
             let client = s.state.client.borrow().clone();
-            let (Some(client), 0) = (client, n) else {
-                return Err(Fail::Lua(Throwable::runtime(
-                    "not ported: SurvivorFactory.CreateSurvivor with arguments or without a client startup",
-                )));
-            };
+            use crate::zombie::characters::survivor_factory::SurvivorType;
+            let client = client.ok_or_else(npe)?;
             let factory = survivor_factory(s);
             let mut id_count = s.state.survivor_desc_id_count.get();
-            let desc =
-                factory.create_survivor(&mut client.rand_standard.borrow_mut(), &mut id_count);
+            let mut rand = client.rand_standard.borrow_mut();
+            let desc = if n == 0 {
+                factory.create_survivor(&mut rand, &mut id_count)
+            } else {
+                let arg = cf.get(0);
+                let kind = match &arg {
+                    Object::Userdata(u) => u.as_any().downcast_ref::<super::exposer::JavaEnum>(),
+                    _ => None,
+                };
+                let kind = match kind
+                    .filter(|v| v.class.name == "zombie.characters.SurvivorFactory$SurvivorType")
+                    .map(|v| v.name)
+                {
+                    Some("Friendly") => SurvivorType::Friendly,
+                    Some("Neutral") => SurvivorType::Neutral,
+                    Some("Aggressive") => SurvivorType::Aggressive,
+                    _ => return Err(type_error("SurvivorType", &arg)),
+                };
+                if n == 1 {
+                    factory.create_survivor_of_type(kind, &mut rand, &mut id_count)
+                } else {
+                    want_args(n, false, 2)?;
+                    let female = super::exposed_methods::bool_arg(cf, 1)?;
+                    factory.create_survivor_with_gender(kind, female, &mut rand, &mut id_count)
+                }
+            };
+            drop(rand);
             // the descriptor took its id before randomName can fail
             s.state.survivor_desc_id_count.set(id_count);
             let desc = desc.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
@@ -2041,6 +2090,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 cf,
                 Some(&crate::zombie::core::core::get_game_and_build_version()),
             )
+        },
+        ("zombie.core.Core", "isTutorial") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::exposed_methods::ret_bool(cf, s.state.game.borrow().game_mode == "Tutorial")
+        },
+        // zombie.core.Core.quitToDesktop: GameWindow closes at the host event loop boundary.
+        ("zombie.core.Core", "quitToDesktop") => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            s.state.close_requested.set(true);
+            Ok(0)
         },
         ("zombie.core.Core", "getBulletVersion") => |_, _, cf, n| {
             want_args(n, true, 0)?;

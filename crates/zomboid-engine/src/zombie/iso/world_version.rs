@@ -5,7 +5,7 @@ use crate::java_nio::{read_string_stream, write_string_stream, ByteBuffer, ByteB
 /// zombie.GameWindow.save(boolean): writes the world version and `Core.gameMap` to `map_ver.bin`.
 pub fn write_map_ver(game_map: Option<&str>) -> Vec<u8> {
     let mut out = ByteBufferWriter::new();
-    out.put_int(249);
+    out.put_int(253);
     write_string_stream(&mut out, game_map);
     out.bytes().to_vec()
 }

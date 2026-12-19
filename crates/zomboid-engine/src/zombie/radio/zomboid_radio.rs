@@ -1,6 +1,6 @@
 //! zombie.radio.ZomboidRadio: the radio of a world. Ported: the channel name tables (`addChannelName`,
 //! `removeChannelName`, `getRandomFrequency`), `Init` (the vanilla channels, `OnLoadRadioScripts`, the start times of a new
-//! game, `checkGameModeSpecificStart`, `Load`), `Save` (the text of `radio/data/RADIO_SAVE.txt`), `UpdateScripts`,
+//! game, `Load`), `Save` (the text of `radio/data/RADIO_SAVE.txt`), `UpdateScripts`,
 //! `update`, `scrambleString`, `computerize`, `getRandomBzztFzzt`, `ObfuscateChannelCheck` and the transmission part
 //! that a world without devices shows (the weather interference).
 //!
@@ -156,9 +156,6 @@ pub struct ZomboidRadio {
     pub save_dir_exists: bool,
 }
 
-const NPE_CURRENT_SCRIPT: &str = "java.lang.NullPointerException: Cannot invoke \"zombie.radio.scripting.RadioScript.GetName()\" because the return value of \"zombie.radio.scripting.RadioChannel.getCurrentScript()\" is null";
-const NPE_SET_START: &str = "java.lang.NullPointerException: Cannot invoke \"zombie.radio.scripting.RadioScript.setStartDayStamp(int)\" because the return value of \"zombie.radio.scripting.RadioChannel.getCurrentScript()\" is null";
-
 impl ZomboidRadio {
     /// `new ZomboidRadio()` (what `getInstance()` makes after `Reset()`): `lastRecordedHour` is the game's current hour.
     /// The three static flags are not touched by `Reset`, so the caller passes the old instance's.
@@ -278,7 +275,6 @@ impl ZomboidRadio {
                     m.simulate_scripts_until(d, true, rand);
                 }
             }
-            self.check_game_mode_specific_start(inp.game_mode, rand)?;
         } else {
             let is_loaded = self.load(inp.radio_save, rand);
             if !is_loaded {
@@ -293,45 +289,6 @@ impl ZomboidRadio {
                 let d = self.days_since_start;
                 if let Some(m) = self.script_manager.as_mut() {
                     m.simulate_scripts_until(d, false, rand);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// `checkGameModeSpecificStart` (private)
-    fn check_game_mode_specific_start<R: JavaRandom>(
-        &mut self,
-        game_mode: &str,
-        rand: &mut RandAbstract<R>,
-    ) -> Result<(), String> {
-        let days = self.days_since_start;
-        let Some(m) = self.script_manager.as_mut() else {
-            return Ok(());
-        };
-        if game_mode == "Initial Infection" {
-            for (_, c) in &mut m.channels {
-                if c.scripts.contains_key("init_infection") {
-                    let cur = c.current_script().ok_or(NPE_CURRENT_SCRIPT)?.name.clone();
-                    if let Some(s) = c.scripts.get_mut("init_infection") {
-                        s.clear_exit_options();
-                        s.add_exit_option(&cur, 100, 0);
-                    }
-                    c.set_active_script(Some("init_infection"), days, rand);
-                } else {
-                    let name = c.current_script.clone().ok_or(NPE_SET_START)?;
-                    c.scripts
-                        .get_mut(&name)
-                        .ok_or(NPE_SET_START)?
-                        .set_start_day_stamp(days.wrapping_add(1));
-                }
-            }
-        } else if game_mode == "Six Months Later" {
-            for (_, c) in &mut m.channels {
-                if c.name == "Classified M1A1" {
-                    c.set_active_script(Some("numbers"), days, rand);
-                } else if c.name == "NNR Radio" {
-                    c.set_active_script(Some("pastor"), days, rand);
                 }
             }
         }

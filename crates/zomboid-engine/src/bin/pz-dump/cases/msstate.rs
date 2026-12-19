@@ -1,12 +1,11 @@
 //! pz-dump msstate: moved out of pz-dump.rs unchanged (see `route` for the arms).
 
-
 /// `pz-dump msstate <game>`: MainScreenStateProbe's runs over zombie::game_states::main_screen_state (the
 /// constructor, enter, then update per frame, with the probe's scripted element changes), printed in its format.
 pub fn msstate() -> Result<String, String> {
     use std::fmt::Write as _;
-    use zomboid_engine::zombie::game_states::main_screen_state::{MainScreenState, ScreenElement};
     use zomboid_engine::zombie::game_states::game_state_machine::StateAction;
+    use zomboid_engine::zombie::game_states::main_screen_state::{MainScreenState, ScreenElement};
     fn line(out: &mut String, r: usize, fr: i32, act: Option<StateAction>, s: &MainScreenState) {
         let _ = write!(
             out,
@@ -70,7 +69,7 @@ pub fn msstate() -> Result<String, String> {
         };
         line(&mut out, r, -2, None, &s);
         // the probe's machine memory is not an input here (it asserts the option itself)
-        let _ = s.enter(off_w, off_h, lw, lh, None);
+        s.enter(off_w, off_h, lw, lh);
         line(&mut out, r, -1, None, &s);
         let ts = s.total_scale;
         match script {

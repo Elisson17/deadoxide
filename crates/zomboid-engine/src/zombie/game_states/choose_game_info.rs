@@ -37,6 +37,14 @@ pub fn base_game_mode(id: &ResourceLocation) -> Option<String> {
         "Rising",
         "Sandbox",
         "Challenges",
+        "Tutorial",
+        "Multiplayer",
+        "A Really CD DA",
+        "Winter is Coming",
+        "28 Minutes Later",
+        "Top Of The World",
+        "In The Woods",
+        "The Bunker",
     ]
     .iter()
     .find(|mode| id.namespace == "base" && id.path == mode.to_lowercase())
@@ -100,7 +108,9 @@ impl Map {
             } else if line.starts_with("demoVideo=") {
                 self.demo_video = Some(line.replace("demoVideo=", ""));
             } else if line.starts_with("only_for_game_mode=") {
-                let id = ResourceLocation::of(&line.replace("only_for_game_mode=", ""))?;
+                let name = line.replace("only_for_game_mode=", "");
+                let name = java::trim(&name);
+                let id = ResourceLocation::of(name.strip_prefix("GameMode.").unwrap_or(name))?;
                 self.only_for_game_mode = game_mode(&id);
             }
         }
@@ -815,7 +825,8 @@ impl Mod {
                 let version_str = java::trim(&version_str);
                 if !version_str.is_empty() {
                     // DebugType.Mod.error("invalid versionMax: " + message)
-                    self.version_max = Some(GameVersion::parse(version_str).map_err(|_| ())?);
+                    self.version_max =
+                        Some(GameVersion::parse_with_default(version_str, 999).map_err(|_| ())?);
                 }
             } else if input_line.starts_with("versionMin=") {
                 let version_str = input_line.replace("versionMin=", "");

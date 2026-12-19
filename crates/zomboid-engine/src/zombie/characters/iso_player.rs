@@ -50,8 +50,9 @@ pub struct IsoPlayer {
     pub faction_pvp: bool,
     /// `None` before world version 239 (the field initialiser stays).
     pub auto_drink: Option<bool>,
-    /// `getExtraInfoFlags()`; the loaded byte is retained for a current-version save.
-    pub extra_info_flags: i8,
+    /// IsoPlayer.extraInfoFlags: 253 stores a second PlayerCheats set. Legacy staged saves
+    /// retain their original byte so a 249 database row always has a 249 payload.
+    pub extra_info_flags: ExtraInfoFlags,
     pub saved_vehicle: Option<SavedVehicle>,
     /// `mechanicsItem` (a HashMap in the original; ordered here).
     pub mechanics_item: BTreeMap<i64, i64>,
@@ -130,7 +131,7 @@ impl IsoPlayer {
             show_tag: true,
             faction_pvp: false,
             auto_drink: Some(true),
-            extra_info_flags: 0,
+            extra_info_flags: ExtraInfoFlags::Current(PlayerCheats::default()),
             saved_vehicle: None,
             mechanics_item: BTreeMap::new(),
             fitness: Fitness::default(),
@@ -191,7 +192,10 @@ impl IsoPlayer {
         output.put(i8::from(self.show_tag));
         output.put(i8::from(self.faction_pvp));
         output.put(i8::from(self.auto_drink.unwrap_or(false)));
-        output.put(self.extra_info_flags);
+        match &self.extra_info_flags {
+            ExtraInfoFlags::Current(flags) => flags.save(&mut output),
+            ExtraInfoFlags::Legacy(byte) => output.put(*byte),
+        }
         if let Some(v) = self.saved_vehicle {
             output.put(1);
             output.put_float(v.x);
@@ -274,7 +278,13 @@ impl IsoPlayer {
         } else {
             None
         };
-        let extra_info_flags = b.get()?;
+        let extra_info_flags = if world_version >= 253 {
+            let mut flags = PlayerCheats::default();
+            flags.load(b)?;
+            ExtraInfoFlags::Current(flags)
+        } else {
+            ExtraInfoFlags::Legacy(b.get()?)
+        };
         let saved_vehicle = if b.get()? != 0 {
             let v = SavedVehicle {
                 x: b.get_float()?,
@@ -652,8 +662,8 @@ pub mod player_db {
         use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
         if expected.sql_id < 1
             || expected.sql_id != next.sql_id
-            || expected.world_version != 249
-            || next.world_version != 249
+            || !matches!(expected.world_version, 249 | 253)
+            || next.world_version != expected.world_version
             || expected.is_dead
             || next.is_dead
             || expected.name != next.name
@@ -716,4 +726,11 @@ pub mod player_db {
         }
         Ok(())
     }
+}
+
+/// zombie.characters.IsoPlayer.load: representation of the versioned flags field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExtraInfoFlags {
+    Legacy(i8),
+    Current(PlayerCheats),
 }

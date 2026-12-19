@@ -1,5 +1,5 @@
 //! Desktop sound the original way: the game's own FMOD Studio (`fmod.dll`, `fmodstudio.dll` in the player's install)
-//! playing the game's banks (`media/sound/banks/Desktop`), driven by the ported logic of zombie.SoundManager
+//! playing the game's banks (`media/sound/banks`), driven by the ported logic of zombie.SoundManager
 //! (music) and zombie.characters.CharacterSoundEmitter / IsoPlayer.DoFootstepSound (footsteps).
 //!
 //! - The menu: SoundManager.updateMusic keeps the GameSound "MusicCombined" (clip event `Music/Main`) playing on
@@ -531,9 +531,7 @@ mod fmod_backend {
             core.set_3d_settings(1.0, 1.0, 1.0)
                 .map_err(|e| format!("{e:?}"))?;
             for bank in smod::BANKS {
-                let p = root
-                    .join("media/sound/banks/Desktop")
-                    .join(format!("{bank}.bank"));
+                let p = root.join("media/sound/banks").join(format!("{bank}.bank"));
                 if !p.is_file() {
                     continue;
                 }

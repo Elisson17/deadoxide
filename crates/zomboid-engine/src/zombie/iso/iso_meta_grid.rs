@@ -302,18 +302,21 @@ impl IsoMetaGrid {
     pub fn add_room_list_to_adjacent_cells(&mut self, b: BuildingRef, rooms: &[RoomRef]) {
         let def = &self.building_defs[b.0 as usize];
         let (cell_x, cell_y) = (
-            pz_math::fastfloor(def.x as f32 / 256.0),
-            pz_math::fastfloor(def.y as f32 / 256.0),
+            pz_math::coorddivision(def.x, 256),
+            pz_math::coorddivision(def.y, 256),
         );
-        let (cell_x2, cell_y2) = ((def.x2 - 1) / 256, (def.y2 - 1) / 256);
+        let (cell_x2, cell_y2) = (
+            pz_math::coorddivision(def.x2 - 1, 256),
+            pz_math::coorddivision(def.y2 - 1, 256),
+        );
         if cell_x2 == cell_x && cell_y2 == cell_y {
             return;
         }
-        for dy in 0..=1 {
-            for dx in 0..=1 {
-                if dx != 0 || dy != 0 {
+        for y in cell_y..=cell_y2 {
+            for x in cell_x..=cell_x2 {
+                if x != cell_x || y != cell_y {
                     for &r in rooms {
-                        self.add_room_to_cell(cell_x + dx, cell_y + dy, r);
+                        self.add_room_to_cell(x, y, r);
                     }
                 }
             }
@@ -722,20 +725,26 @@ impl IsoMetaGrid {
     }
 
     /// zombie.iso.IsoMetaGrid.addRoomsToAdjacentCells (BuildingDef): a building that crosses a cell border also
-    /// registers its rooms in the cells to the east, south and south-east of its origin cell.
+    /// registers its rooms in every other cell it overlaps.
     pub fn add_rooms_to_adjacent_cells(&mut self, b: BuildingRef) {
         let def = &self.building_defs[b.0 as usize];
-        let (cell_x, cell_y) = (def.x / 256, def.y / 256);
-        let (cell_x2, cell_y2) = ((def.x2 - 1) / 256, (def.y2 - 1) / 256);
+        let (cell_x, cell_y) = (
+            pz_math::coorddivision(def.x, 256),
+            pz_math::coorddivision(def.y, 256),
+        );
+        let (cell_x2, cell_y2) = (
+            pz_math::coorddivision(def.x2 - 1, 256),
+            pz_math::coorddivision(def.y2 - 1, 256),
+        );
         if cell_x2 == cell_x && cell_y2 == cell_y {
             return;
         }
         let (rooms, empty) = (def.rooms.clone(), def.emptyoutside.clone());
-        for dy in 0..=1 {
-            for dx in 0..=1 {
-                if dx != 0 || dy != 0 {
+        for y in cell_y..=cell_y2 {
+            for x in cell_x..=cell_x2 {
+                if x != cell_x || y != cell_y {
                     for &r in rooms.iter().chain(&empty) {
-                        self.add_room_to_cell(cell_x + dx, cell_y + dy, r);
+                        self.add_room_to_cell(x, y, r);
                     }
                 }
             }

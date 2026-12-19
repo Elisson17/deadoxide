@@ -224,13 +224,21 @@ impl<'a> Scripts<'a> {
         dictionary: &crate::zombie::world::dictionary_data::DictionaryData,
     ) -> Self {
         let mut scripts = Self::without_clothing(manager);
-        scripts.registry = dictionary.item_types.clone();
-        scripts.registry_types = dictionary
+        scripts.use_dictionary(dictionary);
+        scripts
+    }
+
+    /// zombie.world.WorldDictionary.init: retain the IDs already stored in the save.
+    pub fn use_dictionary(
+        &mut self,
+        dictionary: &crate::zombie::world::dictionary_data::DictionaryData,
+    ) {
+        self.registry = dictionary.item_types.clone();
+        self.registry_types = dictionary
             .items
             .iter()
             .map(|(&id, info)| (id, info.full_type.clone()))
             .collect();
-        scripts
     }
 
     /// `Item.getClothingItemAsset()` of the script at `index` when the asset is ready (`ClothingItem.isReady()`).

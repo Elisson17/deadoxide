@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (name) => fs.readFileSync(path.join(repo, name), "utf8");
+const reference = JSON.parse(read("reference.lock.json"));
 const audit = read("docs/GLOBAL_COVERAGE.md");
 const previous = JSON.parse(read("site/progress.json"));
 const scores = new Map();
@@ -122,7 +123,7 @@ const engine = {
 };
 const out = {
   generated: "2026-12-13",
-  game: "Project Zomboid 42.21.0 (Steam build 25485521)",
+  game: `Project Zomboid ${reference.game_version_reported_in_ui.split(" ")[0]} (Steam build ${reference.steam_buildid})`,
   overall,
   note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   methodology: { authorEstimate: true, auditSource: source, auditedCommit: currentSource, auditDomains: 50, auditedPoints: domainPoints, possiblePoints: 200, auditPercent,

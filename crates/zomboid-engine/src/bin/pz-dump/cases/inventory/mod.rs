@@ -342,10 +342,22 @@ fn equipped_multiplier(root: &Path) -> Result<f64, String> {
     Ok(g.field("equippedOrWornEncumbranceMultiplier"))
 }
 
-pub fn inventory(root: &Path, cases: &Path) -> Result<String, String> {
+pub fn inventory(root: &Path, cases: &Path, save: Option<&Path>) -> Result<String, String> {
     let text = std::fs::read_to_string(cases).map_err(|e| format!("{}: {e}", cases.display()))?;
     let manager = ScriptManager::load(root)?;
-    let scripts = Scripts::new_with_clothing(&manager, root)?;
+    let mut scripts = Scripts::new_with_clothing(&manager, root)?;
+    if let Some(save) = save {
+        use zomboid_engine::zombie::world::dictionary_data::DictionaryData;
+        let dict_path = save.join("WorldDictionary.bin");
+        let mut dictionary = DictionaryData::load_from_byte_buffer(
+            &std::fs::read(&dict_path).map_err(|e| format!("{}: {e}", dict_path.display()))?,
+        )?;
+        zomboid_engine::zombie::world::world_dictionary::register_vanilla_items(
+            &mut dictionary,
+            &manager,
+        )?;
+        scripts.use_dictionary(&dictionary);
+    }
     let multiplier = equipped_multiplier(root)?;
     let mut out = String::new();
     let mut sc: Option<Scenario> = None;
@@ -534,17 +546,22 @@ impl<'a> Scenario<'a> {
         }
     }
 
-    /// InventoryProbe.skipDeep (the part the port can know: an animal corpse, in a bag too).
-    fn corpse_deep(&self, id: ItemId) -> bool {
+    /// InventoryProbe.skipDeep: apply the same script exclusions as create, including inside bags.
+    fn skip_deep(&self, id: ItemId) -> bool {
         let it = &self.world.items[id];
-        if it.full_type == "Base.CorpseAnimal" {
+        let script = self.world.scripts.item(it.script);
+        if it.full_type == "Base.CorpseAnimal"
+            || script.has_components()
+            || matches!(script.get("luaCreate"), Some(Value::Str(Some(_))))
+            || accept_function(script)
+        {
             return true;
         }
         match &it.kind {
             Kind::Bag{container:Some(c),..} => self.world.containers[*c]
                 .items
                 .iter()
-                .any(|&i| self.corpse_deep(i)),
+                .any(|&i| self.skip_deep(i)),
             _ => false,
         }
     }
@@ -1195,6 +1212,11 @@ impl<'a> Scenario<'a> {
 
     /// InventoryProbe.scenario for the commands after `reset`
     fn run(&mut self, out: &mut String, p: &[&str]) -> Result<(), String> {
+        if matches!(p[0], "rawitem" | "rawcont") && p.len() == 4 {
+            use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+            let seed = p[3].parse().map_err(|_| format!("invalid seed {}", p[3]))?;
+            self.world.rand = RandAbstract::new(java::Random::new(seed));
+        }
         match p[0] {
             "container" => {
                 let (ty, cap) = (p[2], int(p[3])?);
@@ -1537,7 +1559,7 @@ impl<'a> Scenario<'a> {
                     let _ = writeln!(out, "RAWITEM {} null", p[1]);
                     return Ok(());
                 };
-                if self.corpse_deep(back) {
+                if self.skip_deep(back) {
                     let _ = writeln!(out, "SKIPPED {}", p[1]);
                     return Ok(());
                 }
@@ -1575,7 +1597,7 @@ impl<'a> Scenario<'a> {
                     r => r?,
                 };
                 let items: Vec<ItemId> = self.world.containers[n].items.clone();
-                if items.iter().any(|&i| self.corpse_deep(i)) {
+                if items.iter().any(|&i| self.skip_deep(i)) {
                     let _ = writeln!(out, "SKIPPED {}", p[1]);
                     return Ok(());
                 }
@@ -1590,7 +1612,7 @@ impl<'a> Scenario<'a> {
                     "RAWCONT {} type={} capacity={} explored={} looted={} items={} read={}/{} same={}{}",
                     p[1],
                     c.type_name,
-                    c.capacity,
+                    self.world.container_capacity(n),
                     c.explored,
                     c.has_been_looted,
                     items.len(),
@@ -1802,11 +1824,11 @@ fn create(out: &mut String, scripts: &Scripts, multiplier: f64) -> Result<(), St
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
         Some("inventory") if a.len() == 4 => {
-            inventory(Path::new(&a[2]), Path::new(&a[3]))
+            inventory(Path::new(&a[2]), Path::new(&a[3]), None)
         }
         // the inventory commands over the item and container bytes of the player's save (tools/oracle.sh invbytes)
-        Some("invbytes") if a.len() == 4 => {
-            inventory(Path::new(&a[2]), Path::new(&a[3]))
+        Some("invbytes") if a.len() == 5 => {
+            inventory(Path::new(&a[2]), Path::new(&a[3]), Some(Path::new(&a[4])))
         }
         _ => return None,
     })

@@ -999,10 +999,6 @@ impl CoreOptions {
             let lang = crate::java::to_upper_case(&st.user_language);
             self.set_str_field("optionLanguageName", &lang, log);
         }
-        if !self.bool_of("optionDoneNewSaveFolder") {
-            handle_new_save_folder_format(cache_dir);
-            self.set_bool_field("optionDoneNewSaveFolder", true);
-        }
         let guids = st.guids_in_set_order();
         let ctx = SaveContext {
             file_version: 8,
@@ -1024,39 +1020,6 @@ fn upgrade_option_value<'a>(option_name: &str, option_value: &'a str, version: i
         option_value
     } else {
         "false"
-    }
-}
-
-/// zombie.core.Core.handleNewSaveFolderFormat: makes `<cache>/Saves` (`getSaveDir`), then moves each old game-mode
-/// folder `<cache>/<mode>` to `<cache>/Saves/<mode>` (`mkdir` of the target, then `Files.move` with
-/// REPLACE_EXISTING: an empty target is replaced, a non-empty one makes the move throw, which ends the loop).
-fn handle_new_save_folder_format(cache_dir: &Path) {
-    let saves = cache_dir.join("Saves");
-    let _ = std::fs::create_dir(&saves);
-    const GAME_MODES: [&str; 9] = [
-        "Beginner",
-        "Survival",
-        "A Really CD DA",
-        "LastStand",
-        "Opening Hours",
-        "Sandbox",
-        "Tutorial",
-        "Winter is Coming",
-        "You Have One Day",
-    ];
-    for path in GAME_MODES {
-        let previous_save = cache_dir.join(path);
-        let new_save = saves.join(path);
-        if previous_save.exists() {
-            let _ = std::fs::create_dir(&new_save);
-            // REPLACE_EXISTING: an empty directory target is deleted first; a non-empty one fails
-            if std::fs::remove_dir(&new_save).is_err() && new_save.exists() {
-                return;
-            }
-            if std::fs::rename(&previous_save, &new_save).is_err() {
-                return;
-            }
-        }
     }
 }
 

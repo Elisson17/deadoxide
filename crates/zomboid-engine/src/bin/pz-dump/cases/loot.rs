@@ -486,6 +486,18 @@ fn loot_scenario(
 
 pub fn route(a: &[String]) -> Option<Result<String, String>> {
     Some(match a.get(1).map(String::as_str) {
+        Some("loot") if a.len() == 6 && a[4] == "--scenarios" => std::fs::read_to_string(&a[5])
+            .map_err(|e| format!("{}: {e}", a[5]))
+            .and_then(|text| {
+                loot(
+                    Path::new(&a[2]),
+                    &a[3],
+                    &text
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>(),
+                )
+            }),
         Some("loot") if a.len() >= 4 => loot(Path::new(&a[2]), &a[3], &a[4..]),
         _ => return None,
     })

@@ -50,6 +50,7 @@ impl PlayerCheats {
     /// zombie.characters.PlayerCheats.load: a count, then one ordinal byte per cheat, each added unconditionally
     /// (the private `set(CheatType)`). `CheatType.fromId` of an unknown id throws.
     pub fn load(&mut self, b: &mut ByteBuffer) -> Result<(), String> {
+        self.cheats.clear();
         let size = b.get_int()?;
         for _ in 0..size {
             let id = b.get()?;

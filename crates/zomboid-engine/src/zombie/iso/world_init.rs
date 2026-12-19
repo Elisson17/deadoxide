@@ -322,6 +322,7 @@ impl IsoWorldInit {
     /// zombie.iso.IsoWorld.init: the whole world load, in the original's order. `Err` is the exception it throws
     /// (`java.io.EOFException`, `java.lang.RuntimeException: <message>`, `zombie.world.WorldDictionaryException`).
     pub fn init(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
+        let was_client = client(h)?;
         if !h.flag("core.Core.tutorial")? {
             for (list, package, names) in [
                 (
@@ -358,7 +359,7 @@ impl IsoWorldInit {
 
         if server(h)? {
             let name = string_or_empty(h, "network.GameServer.serverName")?;
-            h.call(&format!("core.Core.gameSaveWorld={name}"))?;
+            h.call(&format!("core.Core.gameSaveWorld({name})"))?;
             let save_folder = string_or_empty(h, "ZomboidFileSystem.getCurrentSaveDir")?;
             if !h.file_exists(&save_folder) {
                 let id = h.int("core.random.Rand.Next(10000000)")?;
@@ -377,7 +378,7 @@ impl IsoWorldInit {
                 let _world_version = read_int(&mut b)?;
                 let map_dir = read_string(&mut b)?;
                 if !client(h)? {
-                    h.call(&format!("core.Core.gameMap={map_dir}"))?;
+                    h.call(&format!("core.Core.gameMap({map_dir})"))?;
                 }
             }
         }
@@ -494,6 +495,8 @@ impl IsoWorldInit {
         debugln(h, "LoadTileDefinitions end")?;
         h.object("iso.sprite.IsoSpriteManager.AddSprite(media/ui/missing-tile.png)")?;
         h.call("scripting.ScriptManager.PostTileDefinitions")?;
+        h.object("iso.BrokenFences.getInstance")?;
+        h.call("iso.BrokenFences.onTileDefinitionsLoaded")?;
         debugln(h, "triggerEvent OnLoadedTileDefinitions")?;
         h.call(&format!(
             "Lua.LuaEventManager.triggerEvent(OnLoadedTileDefinitions, {sprites})"
@@ -522,11 +525,16 @@ impl IsoWorldInit {
         if h.flag("gameStates.GameLoadingState.worldVersionError")? {
             return Ok(());
         }
-        self.load(h, sprites)
+        self.load(h, sprites, was_client)
     }
 
     /// The part of `init` after `WorldConverter.convert`, when the save's version is not an error.
-    fn load(&mut self, h: &mut impl WorldInitHost, sprites: &str) -> Result<(), String> {
+    fn load(
+        &mut self,
+        h: &mut impl WorldInitHost,
+        sprites: &str,
+        was_client: bool,
+    ) -> Result<(), String> {
         h.call("SandboxOptions.handleOldZombiesFile2")?;
         debugln(h, "GameTime.init() and load() start")?;
         h.object("GameTime.getInstance")?;
@@ -597,9 +605,7 @@ impl IsoWorldInit {
         h.call(&format!("iso.weather.ClimateManager.init({grid})"))?;
         h.call("iso.areas.SafeHouse.init")?;
         h.call("VirtualZombieManager.init")?;
-        if !client(h)? {
-            h.call("core.stash.StashSystem.init")?;
-        }
+        h.call("core.stash.StashSystem.init")?;
 
         h.object("basements.Basements.getInstance")?;
         h.call("basements.Basements.beforeOnLoadMapZones")?;
@@ -791,6 +797,9 @@ impl IsoWorldInit {
             h.sleep(100);
         }
         debugln(h, "WorldStreamer.isBusy() loop end")?;
+        if was_client && !client(h)? {
+            return Ok(());
+        }
         // the chunks the streamer loaded (none here: the host's queue is not modelled)
         h.call("util.CappedConcurrentQueue.copyTo(_)")?;
         h.call("iso.IsoChunkMap.calculateZExtentsForChunkMap")?;

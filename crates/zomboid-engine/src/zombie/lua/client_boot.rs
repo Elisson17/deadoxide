@@ -45,18 +45,6 @@ for k, v in pairs(wrapped) do
 end
 "#;
 
-/// OperatingSystemMXBean.getTotalMemorySize: /proc/meminfo's MemTotal. None where there is no such file (Windows:
-/// std has no call for it), which MainScreenState.enter treats as the MXBean throwing: nothing changes.
-fn total_memory_size() -> Option<i64> {
-    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
-    line.split_whitespace()
-        .next()?
-        .parse::<i64>()
-        .ok()
-        .map(|kb| kb * 1024)
-}
-
 /// GameWindow.init's states, as the GameStateMachine's handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuState {
@@ -302,6 +290,8 @@ impl MenuSession {
             .map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
         s.fire("OnLoadSoundBanks", &[])?;
         super::exposed_game::enter(&s.lm.statics).map_err(|e| format!("enter: {e}"))?;
+        // zombie.network.CoopMaster.register: only the menu folder queries, no server process.
+        s.run_lua("CoopServer = CoopServer or {}; function CoopServer:getServerSaveFolder(name) return sanitizeWorldName(name) end; function CoopServer:getPlayerSaveFolder(name) return sanitizeWorldName(name .. '_player') end")?;
         s.fire("OnGameBoot", &[])?;
         // GameWindow.init's `states.add(new TISLogoState())` (Core.debug is off): its LogoElements' getSharedTexture
         let logo = s.lm.statics.state.client.borrow().as_ref().map(|c| {
@@ -494,20 +484,6 @@ impl MenuSession {
         Ok(())
     }
 
-    /// Core.getInstance()'s object (None without a client's startup)
-    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> Option<R> {
-        match super::exposed_methods::singleton(
-            &self.lm.statics,
-            super::exposer::class_named("zombie.core.Core"),
-        ) {
-            Object::Userdata(u) => u
-                .as_any()
-                .downcast_ref::<super::exposed_methods::CoreObject>()
-                .map(|c| f(&mut c.options.borrow_mut())),
-            _ => None,
-        }
-    }
-
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
     /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
     /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).
@@ -526,16 +502,7 @@ impl MenuSession {
             }
         }
         s.state.use_texture_filtering.set(false);
-        let no_video_effects =
-            self.main_screen_state
-                .enter(core_w, core_h, logo_w, logo_h, total_memory_size());
-        if no_video_effects {
-            self.core_options(|o| {
-                if let Opt::Bool(x) = o.get_mut("optionDoVideoEffects") {
-                    x.value = false;
-                }
-            });
-        }
+        self.main_screen_state.enter(core_w, core_h, logo_w, logo_h);
         self.fire("OnMainMenuEnter", &[])?;
         *s.main_screen_state.borrow_mut() =
             Object::Userdata(Rc::new(super::exposed_game_time::MainScreenStateObject));
@@ -598,9 +565,6 @@ impl MenuSession {
                 .map_or(1.0, |g| g.0.borrow().get_multiplier()),
             _ => 1.0,
         };
-        let do_video_effects = self
-            .core_options(|o| matches!(o.get("optionDoVideoEffects"), Opt::Bool(x) if x.value))
-            .unwrap_or(true);
         {
             let mut textures = client.textures.borrow_mut();
             let tex = BACKGROUND.map(|n| textures.get_shared_texture(&client.fs, Some(n)));
@@ -609,7 +573,6 @@ impl MenuSession {
                 screen_w: core_w,
                 screen_h: core_h,
                 multiplier,
-                do_video_effects,
                 textures: tex,
                 root: &root,
                 png: &mut textures.png_size,

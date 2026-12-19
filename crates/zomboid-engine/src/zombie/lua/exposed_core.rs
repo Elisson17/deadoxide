@@ -244,7 +244,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "setNoTargetColor" => {
             |s, _, cf, n| set_color(s, cf, n, "optionNoTargetColor", |c| &c.no_target_color)
         }
-        // Core.getOptionZoomLevels1x/2x: `optionZoomLevelsNx.getValueAsString()`
         // Core.allowOptionTextureCompression: `RenderThread.invokeQueryOnRenderContext(..)` with no render thread (it
         // spins until `isInitialized`, which never becomes true headless) returns false; so does the option getter
         // (`allow && value`).
@@ -698,10 +697,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(0)
             })
         },
-        "getOptionZoomLevels1x" => |_, _, cf, n| zoom_levels_get(cf, n, "optionZoomLevels1x"),
         "getOptionZoomLevels2x" => |_, _, cf, n| zoom_levels_get(cf, n, "optionZoomLevels2x"),
-        // Core.setOptionZoomLevels1x/2x: `optionZoomLevelsNx.parse(levels == null ? "" : levels)`
-        "setOptionZoomLevels1x" => |s, _, cf, n| zoom_levels_set(s, cf, n, "optionZoomLevels1x"),
         "setOptionZoomLevels2x" => |s, _, cf, n| zoom_levels_set(s, cf, n, "optionZoomLevels2x"),
         _ => return None,
     })

@@ -3,7 +3,7 @@
 # DeadOxide
 
 An unofficial compatible runtime for **Project Zomboid** in Rust, modelled on [Horizon](https://github.com/horizon-rust/horizon) for Minecraft.
-It reads the files of your **own** copy of the game (Steam build 25485521, version 42.21.0). No game files are in this repository.
+It reads the files of your **own** copy of the game (Steam build 27379912, version 42.23.0, migration in progress). No game files are in this repository.
 
 **Progress, comparison with the original and mod catalog:** https://deadoxide-rust.github.io/deadoxide/
 

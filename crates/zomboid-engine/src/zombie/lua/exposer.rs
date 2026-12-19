@@ -392,6 +392,14 @@ pub fn expose_all(statics: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R<()>
             Object::str("__index"),
             Object::Table(index.clone()),
         );
+        // Core.isTutorial is called by 42.23 CharacterCreationProfession.initWorld.
+        if class.name == "zombie.core.Core" {
+            KahluaTableImpl::rawset(
+                &index,
+                Object::str("isTutorial"),
+                Object::Function(Rc::new(Invoker::new(class, "isTutorial", 1, true, statics))),
+            );
+        }
         for (name, overloads) in c.methods {
             KahluaTableImpl::rawset(
                 &index,
@@ -414,6 +422,17 @@ pub fn expose_all(statics: &Rc<JavaStatics>, thread: &mut KahluaThread) -> R<()>
             if KahluaTableImpl::rawget(&env, &Object::str(g))?.is_nil() {
                 KahluaTableImpl::rawset(&env, Object::str(g), Object::Table(container.clone()));
             }
+        }
+        // zombie.core.GameMode.TUTORIAL was added after the original exposure snapshot.
+        if class.name == "zombie.core.GameMode" {
+            let mode = exposed_methods::static_object(
+                statics, thread, class.name, "TUTORIAL", class, "Tutorial",
+            )?;
+            statics
+                .fields
+                .borrow_mut()
+                .insert((class.name, "TUTORIAL"), mode.clone());
+            KahluaTableImpl::rawset(&container, Object::str("TUTORIAL"), mode);
         }
         for (key, s) in c.statics {
             let value = match *s {

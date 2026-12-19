@@ -3976,7 +3976,14 @@ pub fn climate(root: &Path, scenarios: &[String]) -> Result<String, String> {
                     "climate" => env.climate_cycle = n()?,
                     "fog" => env.fog_cycle = n()?,
                     "daynight" => env.day_night_cycle = n()?,
-                    "mode" => mode = v.to_string(),
+                    "mode" => {
+                        use zomboid_engine::zombie::game_states::choose_game_info::base_game_mode;
+                        use zomboid_engine::zombie::scripting::objects::resource_location::ResourceLocation;
+                        mode = ResourceLocation::of(v)
+                            .ok()
+                            .and_then(|id| base_game_mode(&id))
+                            .unwrap_or_else(|| "null".into());
+                    }
                     _ => return Err(format!("option {kv}")),
                 }
             }

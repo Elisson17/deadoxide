@@ -113,7 +113,7 @@ public class NewGameSaveProbe extends SaveProbeBase {
         file.getParentFile().mkdirs();
         try (FileOutputStream fos = new FileOutputStream(file);
              DataOutputStream output = new DataOutputStream(fos)) {
-            output.writeInt(249);
+            output.writeInt(zombie.iso.IsoWorld.getWorldVersion());
             GameWindow.WriteString(output, gameMap);
         }
         byte[] bytes = Files.readAllBytes(file.toPath());

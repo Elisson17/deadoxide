@@ -146,6 +146,12 @@ game_case() {
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   # java_filter: a sed script for output the probe cannot keep out of its stdout (set per case below)
   [ -n "$java_filter" ] && sed -i "$java_filter" "target/oracle/$name.java.txt"
+  # The Java challenge creates a save while the script runs. Reusing it from
+  # frame zero makes Rust show LOAD and shifts all subsequent clicks.
+  if [ "$name" = menuscreens ]; then
+    scratch="$scratch/rust"
+    mkdir "$scratch" || { echo "FAIL $name (fresh Rust cache)"; fail=1; return; }
+  fi
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then

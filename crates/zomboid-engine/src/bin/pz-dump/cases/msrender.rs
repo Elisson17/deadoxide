@@ -178,7 +178,7 @@ pub fn msrender(root: &Path) -> Result<String, String> {
             ("valid", mss::VideoState::Valid),
         ] {
             let plan = mss::render_video_plan(state, w, h);
-            let _ = writeln!(out, "VIDEO {w} {h} {name} -> {}", plan.is_some());
+            let _ = writeln!(out, "VIDEO {w} {h} {name}");
             if let Some(v) = plan {
                 let one = b(1.0);
                 let _ = writeln!(

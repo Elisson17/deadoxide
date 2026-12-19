@@ -67,7 +67,7 @@ impl BaseScriptObject {
     }
 
     /// zombie.scripting.objects.BaseScriptObject.LoadCommonBlock (String): the first block of the parsed body. `Err`
-    /// is the original's IndexOutOfBoundsException for a body without a block.
+    /// is the original's NoSuchElementException for a body without a block.
     pub fn load_common_block_str(&mut self, body: &str) -> Result<(), String> {
         let parsed = script_parser::parse(body);
         let block = first_child(&parsed)?;
@@ -91,11 +91,12 @@ impl BaseScriptObject {
     }
 }
 
-/// `block.children.get(0)`: `Err` is the IndexOutOfBoundsException of an empty list.
+/// `block.children.getFirst()`: `Err` is the NoSuchElementException of an empty list.
 pub fn first_child(block: &Block) -> Result<&Block, String> {
-    block.children.first().ok_or_else(|| {
-        "java.lang.IndexOutOfBoundsException: Index 0 out of bounds for length 0".to_string()
-    })
+    block
+        .children
+        .first()
+        .ok_or_else(|| "java.util.NoSuchElementException".to_string())
 }
 
 /// What ScriptBucket.LoadScripts calls on a script object of a ported type.

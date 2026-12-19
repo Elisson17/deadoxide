@@ -39,7 +39,7 @@ impl std::fmt::Debug for VideoTexture {
 
 impl VideoTexture {
     /// zombie.core.textures.VideoTexture.getOrCreate(String, int, int): `<root>/media/videos/<filename>` opened
-    /// (`LoadVideoFile`; the SDK's tables from `<root>/natives/libbink64.so`); `None` where the original logs "Unable
+    /// (`LoadVideoFile`; the SDK's tables from `<root>/bink2w64.dll or natives/libbink64.so`); `None` where the original logs "Unable
     /// to load video texture" and remembers the failure (the caller keeps that).
     pub fn get_or_create(
         root: &Path,
@@ -49,7 +49,7 @@ impl VideoTexture {
     ) -> Option<VideoTexture> {
         let path = root.join("media/videos").join(filename);
         let file = std::fs::read(&path).ok()?;
-        let lib = std::fs::read(root.join("natives/libbink64.so")).ok()?;
+        let lib = std::fs::read(root.join(crate::native::bink::video::SDK_PATH)).ok()?;
         let f = BinkFile::parse(&file).ok()?;
         let tables = BinkTables::from_sdk(&lib).ok()?;
         let video = BinkVideo::new(tables, f.header.width as usize, f.header.height as usize);

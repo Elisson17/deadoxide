@@ -260,7 +260,18 @@ pub fn global(name: &str) -> Option<Imp> {
         // restored afterwards
         "deleteAllGameModeSaves" => |s, _, cf, n| {
             want_args(n, false, 1)?;
-            let mode = string_arg_nn(cf, 0)?;
+            let mode = super::exposed_methods::mode_arg(cf, 0)?;
+            if !matches!(
+                std::path::Path::new(&mode)
+                    .components()
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                [std::path::Component::Normal(_)]
+            ) || mode.contains(['/', '\\', ':'])
+                || mode.trim_end_matches(['.', ' ']).is_empty()
+            {
+                return Err(super::exposed_methods::npe());
+            }
             let saves = Path::new(&s.cache_dir()?).join("Saves");
             let _ = std::fs::create_dir_all(&saves);
             let dir = saves.join(mode);
@@ -479,9 +490,77 @@ pub fn global(name: &str) -> Option<Imp> {
     })
 }
 
+/// zombie.Lua.GameFile.file: only the enum selects a file under the Lua cache.
+fn game_file(s: &Rc<JavaStatics>, file: &super::exposer::JavaEnum) -> Result<PathBuf, Fail> {
+    let name = match file.name {
+        "CHEAT_PANEL" => "CheatPanel.ini",
+        "EMOTES" => "emote.ini",
+        "ENTITY_LAYOUT" => "entityLayout.ini",
+        "FORAGE_MISSING_ITEMS_LOG" => "forageMissingItems.log",
+        "HOST" => "host.ini",
+        "INVITED" => "invited.ini",
+        "KEYS" => "keys.ini",
+        "KEYS_B42" => "keysB42.ini",
+        "LAYOUT" => "layout.ini",
+        "LUA_GLOBALS_LOG" => "LuaGlobals.log",
+        "MOD_LIST_SETTINGS" => "pz_modlist_settings.cfg",
+        "MOD_OPTIONS" => "ModOptions.ini",
+        "SAVED_BUILDS" => "saved_builds.txt",
+        "SAVED_OUTFITS" => "saved_outfits.txt",
+        "STATISTICS_DEBUG_LOG" => "statisticsDebug.log",
+        _ => {
+            return Err(Fail::Lua(Throwable::runtime(
+                "invalid GameFile".to_string(),
+            )))
+        }
+    };
+    Ok(lua_cache_dir(s)?.join(name))
+}
+
 /// The methods of the reader and writer objects.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     match class {
+        "zombie.Lua.GameFile" => Some(match name {
+            "exists" => |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                with_this!(cf, super::exposer::JavaEnum, file, {
+                    super::exposed_methods::ret_bool(cf, game_file(s, file)?.exists())
+                })
+            },
+            "lines" => |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                with_this!(cf, super::exposer::JavaEnum, file, {
+                    let bytes = std::fs::read(game_file(s, file)?).unwrap_or_default();
+                    let text = String::from_utf8_lossy(&bytes)
+                        .replace("\r\n", "\n")
+                        .replace('\r', "\n");
+                    let lines = text.lines().map(Object::str).collect();
+                    ret(
+                        cf,
+                        ud(Rc::new(super::exposed_methods::ArrayListObject(
+                            RefCell::new(lines),
+                        ))),
+                    )
+                })
+            },
+            "writer" => |s, _, cf, n| {
+                want_args(n, true, 0)?;
+                with_this!(cf, super::exposer::JavaEnum, file, {
+                    let path = game_file(s, file)?;
+                    match std::fs::File::create(path) {
+                        Ok(f) => ret(
+                            cf,
+                            ud(Rc::new(LuaFileWriterObject {
+                                file: RefCell::new(Some(f)),
+                                buffer: RefCell::new(Vec::new()),
+                            })),
+                        ),
+                        Err(_) => ret(cf, Object::Nil),
+                    }
+                })
+            },
+            _ => return None,
+        }),
         "zombie.core.textures.VideoTexture" => Some(match name {
             // VideoTexture.RenderFrame: the Bink natives decode the next frame and the upload is queued on the render
             // context (RenderThread.queueInvokeOnRenderContext), so the main thread's TextureDraw list is unchanged.

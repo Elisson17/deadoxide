@@ -240,17 +240,12 @@ impl Default for MainScreenState {
     }
 }
 
-/// The minimum total physical memory for the menu's video effects (`MIN_MEM_VIDEO_EFFECTS`, 8 GiB).
-pub const MIN_MEM_VIDEO_EFFECTS: i64 = 8_589_934_592;
-
 /// What the background needs from the rest of the client for one frame.
 pub struct BackgroundFrame<'a> {
     pub screen_w: i32,
     pub screen_h: i32,
     /// GameTime.getInstance().getMultiplier()
     pub multiplier: f32,
-    /// Core.getOptionDoVideoEffects()
-    pub do_video_effects: bool,
     /// Texture.getSharedTexture of each BACKGROUND name (None: no such texture)
     pub textures: [Option<TextureRef>; 8],
     /// the game folder and Texture's PNGSize, for getWidth/getHeight of a texture not loaded yet
@@ -305,22 +300,12 @@ pub fn get_instance(instance: Option<&MainScreenState>) -> Option<&MainScreenSta
 }
 
 impl MainScreenState {
-    /// zombie.gameStates.MainScreenState.enter, without its side effects on other classes: the caller turns
-    /// Core's doVideoEffects off when this returns true (`getTotalMemorySize() < MIN_MEM_VIDEO_EFFECTS`; `total_memory`
-    /// None: the MXBean threw, nothing changes), sets GameClient.client false, TextureID.useFiltering around the
+    /// zombie.gameStates.MainScreenState.enter, without its side effects on other classes: the caller sets GameClient.client false, TextureID.useFiltering around the
     /// logo's getSharedTexture, the music state "MainMenu", then fires OnMainMenuEnter and sets `instance`. Here: the
     /// fields, totalScale = offscreen height / 1080, and the PZ_Logo element (`logo_w`/`logo_h`: getSharedTexture
     /// ("media/ui/PZ_Logo.png")'s getWidth/getHeight) centred, 350 * totalScale above 70% of the height, fading in at
     /// 0.9 of the default step.
-    pub fn enter(
-        &mut self,
-        off_w: i32,
-        off_h: i32,
-        logo_w: i32,
-        logo_h: i32,
-        total_memory: Option<i64>,
-    ) -> bool {
-        let no_video_effects = total_memory.is_some_and(|m| m < MIN_MEM_VIDEO_EFFECTS);
+    pub fn enter(&mut self, off_w: i32, off_h: i32, logo_w: i32, logo_h: i32) {
         self.elements.clear();
         self.target_alpha = 1.0;
         self.restart_debounce_click_timer = 100;
@@ -345,7 +330,6 @@ impl MainScreenState {
         el.alpha_step *= 0.9;
         self.logo = Some(self.elements.len());
         self.elements.push(el);
-        no_video_effects
     }
 
     /// zombie.gameStates.MainScreenState.update: with a connectToServerState, its update first; when that answers
@@ -502,15 +486,12 @@ impl MainScreenState {
         if rand.next(150) == 0 {
             self.light_off_count = 10.0;
         }
-        let a = 1.0 - self.lightning_delta * 0.6;
-        if !f.do_video_effects || !self.render_video(sr, &f) {
-            self.render_original_background(sr, a, f);
-        }
+        self.render_video(sr, &f);
     }
 
     /// zombie.gameStates.MainScreenState.renderVideo: `title_screen_background.bik` at 1920x1080, a new frame
     /// (RenderFrame), drawn 16:9 centred on the screen.
-    fn render_video(&mut self, sr: &mut SpriteRenderer, f: &BackgroundFrame<'_>) -> bool {
+    fn render_video(&mut self, sr: &mut SpriteRenderer, f: &BackgroundFrame<'_>) {
         if self.video_tex.is_none() && !self.video_failed {
             self.video_tex =
                 VideoTexture::get_or_create(f.root, "title_screen_background.bik", 1920, 1080).map(
@@ -522,10 +503,10 @@ impl MainScreenState {
             self.video_failed = self.video_tex.is_none();
         }
         let Some(v) = self.video_tex.clone() else {
-            return false;
+            return;
         };
         if !v.borrow().is_valid() {
-            return false;
+            return;
         }
         v.borrow_mut().render_frame(f.now_ms);
         let scale = (f.screen_w as f32 / 16.0).min(f.screen_h as f32 / 9.0);
@@ -540,10 +521,10 @@ impl MainScreenState {
             h,
             1.0,
         );
-        true
     }
 
     /// zombie.gameStates.MainScreenState.renderOriginalBackground
+    #[allow(dead_code)] // Still present but unused in 42.23.
     fn render_original_background(&self, sr: &mut SpriteRenderer, a: f32, f: BackgroundFrame<'_>) {
         let [l, l2, l3, l4, b, b2, b3, b4] = &f.textures;
         // a null texture's getWidth/getHeight is the original's NullPointerException; the files are in every install
@@ -587,13 +568,13 @@ impl MainScreenState {
 // ZomboidFileSystem.setCacheDir (it creates the folder: `MainArgs::cache_dir` keeps the string; apply it with
 // `ZomboidFileSystem::set_cache_dir`), the ZLogger.recreateLogFile calls of the LoggerManager setters, DebugLog.log's
 // console format (the "unknown option" text is kept), DebugLog.loadDebugConfig and Attribute.init (only whether main
-// calls them), DebugLog.printLogLevels, StatisticManager.init, UnitTests.runIfEnabled, the twelve asset managers'
+// calls them), DebugLog.printLogLevels, StatisticManager.init, the twelve asset managers'
 // create, onExceptionThrown_TryDeleteOptionsFile (msstartup).
 // Oracle: `sh tools/oracle.sh msmain` (MainScreenStateMainProbe runs the original main).
 
 /// zombie.debug.DebugType: the enum's constants in declaration order (what `DebugType.valueOf` resolves; `Default` is a
 /// static field, not a constant).
-pub const DEBUG_TYPE_NAMES: [&str; 76] = [
+pub const DEBUG_TYPE_NAMES: [&str; 75] = [
     "General",
     "Packet",
     "NetworkFileDebug",
@@ -668,7 +649,6 @@ pub const DEBUG_TYPE_NAMES: [&str; 76] = [
     "Context",
     "ClientCommand",
     "VehicleClientCommand",
-    "UnitTest",
     "AnimationRecorder",
 ];
 
@@ -819,16 +799,6 @@ impl MainArgs {
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
-}
-
-/// zombie.gameStates.MainScreenState.main: the `mainHasRan` guard. A second call is the original's
-/// RuntimeException("main likes to be ran once.").
-pub fn main_guard(main_has_ran: &mut bool) -> Result<(), &'static str> {
-    if *main_has_ran {
-        return Err("main likes to be ran once.");
-    }
-    *main_has_ran = true;
-    Ok(())
 }
 
 /// zombie.gameStates.MainScreenState.main: one entry of the "-- listing properties --" loop. A value longer than 40
@@ -1469,7 +1439,7 @@ pub fn java_io_reason(e: &std::io::Error) -> String {
 }
 
 /// zombie.gameStates.MainScreenState.writeOutCurrentVersion: logs `"version=" + Core.getVersion() + " demo=false"` and
-/// `"revision=4a0e9546ec pzbullet=" + Bullet.getPZBulletVersion()` (the revision is never empty), then writes
+/// `"revision=bda9fe80f6 pzbullet=" + Bullet.getPZBulletVersion()` (the revision is never empty), then writes
 /// `<cacheDir>/version.txt` (FileWriter, UTF-8, truncated): the version, '\n', the revision line. `cache_dir` is
 /// `ZomboidFileSystem.getCacheDir()` in Java form; `bullet_version` is the native's answer (MEASURED "1.0.0.28",
 /// `core::BULLET_VERSION`). A file that does not open is the FileNotFoundException
@@ -1526,7 +1496,7 @@ pub fn java_file_delete(path: &str) -> bool {
 
 /// zombie.gameStates.MainScreenState.onExceptionThrown_TryDeleteOptionsFile: the error line, the thrown exception
 /// (Error, with its stack), then `new File(cacheDir + File.separator + "options2.bin").delete()`; when that fails the
-/// IOException `"Failed to delete options file: <path>"` (its top frame is the original's own line 383, MEASURED) is
+/// IOException `"Failed to delete options file: <path>"` (its top frame is the original's own line 372, MEASURED) is
 /// printed at Error with the message "Failed to delete options file.".
 pub fn on_exception_thrown_try_delete_options_file(
     console: &mut StartupConsole,
@@ -1545,7 +1515,7 @@ pub fn on_exception_thrown_try_delete_options_file(
             to_string: format!(
                 "java.io.IOException: Failed to delete options file: {options_file_path}"
             ),
-            top_frame: format!("{CALLER}(MainScreenState.java:383)"),
+            top_frame: format!("{CALLER}(MainScreenState.java:372)"),
         };
         console.print_exception(
             &ex,
@@ -1577,7 +1547,7 @@ pub struct GlfwImage {
 /// fileName).getAbsolutePath(), false)` (`game_dir` is the working directory, `user.dir`, in Java form), then
 /// `resize(size, size)`. A file stb cannot open logs NativeImage.read's error line (`"failed to read image %s: %s"`,
 /// caller affix "NativeImage.read") and gives the IllegalStateException "Failed to load window icon <name>" (its top
-/// frame the original's line 931, MEASURED) as `Ok(Err(..))`. `Err`: what the port does not do (a resize to another
+/// frame the original's line 871, MEASURED) as `Ok(Err(..))`. `Err`: what the port does not do (a resize to another
 /// size, an undecodable file).
 pub fn load_resized_window_icon(
     console: &mut StartupConsole,
@@ -1598,7 +1568,7 @@ pub fn load_resized_window_icon(
                 to_string: format!(
                     "java.lang.IllegalStateException: Failed to load window icon {file_name}"
                 ),
-                top_frame: "MainScreenState.loadResizedWindowIcon(MainScreenState.java:931)".into(),
+                top_frame: "MainScreenState.loadResizedWindowIcon(MainScreenState.java:871)".into(),
             }))
         }
         Err(ReadError::NotPorted(e)) => Err(e),

@@ -239,7 +239,8 @@ public class CutawayMaskProbe {
     }
     static void addToSquare(Object sq, Object obj) throws Exception {
         Object list = get(sq, IGS, "objects");
-        call(list, "zombie.util.list.PZArrayList", "add", new Class<?>[]{Object.class}, obj);
+        // 42.23: square objects are exposed as java.util.List.
+        call(list, "java.util.List", "add", new Class<?>[]{Object.class}, obj);
         set(obj, OBJ, "square", sq);
         Object sprite = get(obj, OBJ, "sprite");
         call(get(sq, IGS, "properties"), PC, "AddProperties", new Class<?>[]{cls(PC)}, props(sprite));

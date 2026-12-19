@@ -69,8 +69,74 @@ fn path_component(value: &str) -> bool {
         && !value.trim_end_matches('.').is_empty()
 }
 
+/// zombie.Lua.LuaManager.GlobalObject.getServerSavedWorldVersion: GMTM and big-endian version.
+fn server_version(path: &Path) -> i32 {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return 0;
+    };
+    let mut buf = [0u8; 4];
+    if file.read_exact(&mut buf).is_err() {
+        return 0;
+    }
+    if &buf != b"GMTM" {
+        return 1;
+    }
+    if file.read_exact(&mut buf).is_ok() {
+        i32::from_be_bytes(buf)
+    } else {
+        0
+    }
+}
+
+/// ServerWorldDatabase.containsUser / PlayerDBHelper.containsNetworkPlayer, read-only for the menu.
+fn has_user(path: &Path, sql: &str, user: &str, world: &str) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|db| db.query_row(sql, [user, world], |_| Ok(true)))
+        .unwrap_or(false)
+}
+
 pub(super) fn global(name: &str) -> Option<Imp> {
     Some(match name {
+        "getServerSavedWorldVersion" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let name = string_arg_nn(cf, 0)?.replace('\\', "/");
+            let version = if name.split('/').all(path_component) {
+                server_version(
+                    &PathBuf::from(s.cache_dir()?)
+                        .join("Saves")
+                        .join(name)
+                        .join("map_t.bin"),
+                )
+            } else {
+                0
+            };
+            super::exposed_methods::ret_int(cf, version)
+        },
+        "checkPlayerExistsInDatabase" => |s, _, cf, n| {
+            want_args(n, false, 3)?;
+            let name = string_arg_nn(cf, 0)?.replace('\\', "/");
+            let user = string_arg_nn(cf, 1)?;
+            let world = string_arg_nn(cf, 2)?;
+            let cache = PathBuf::from(s.cache_dir()?);
+            let found = name.split('/').all(path_component)
+                && path_component(&world)
+                && (has_user(
+                    &cache.join("db").join(format!("{world}.db")),
+                    "SELECT id FROM whitelist WHERE username=? AND world=?",
+                    &user,
+                    &world,
+                ) || has_user(
+                    &cache.join("Saves").join(name).join("players.db"),
+                    "SELECT id FROM networkPlayers WHERE username=? AND world=?",
+                    &user,
+                    &world,
+                ));
+            ret_bool(cf, found)
+        },
         // zombie.Lua.LuaManager.GlobalObject.checkSaveFolderExists: look up a save relative to Saves.
         "checkSaveFolderExists" => |s, _, cf, n| {
             want_args(n, false, 1)?;

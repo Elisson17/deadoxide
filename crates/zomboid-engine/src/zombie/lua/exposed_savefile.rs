@@ -21,7 +21,7 @@ use crate::zombie::modding::active_mods_file;
 use crate::zombie::savefile::player_db_helper;
 
 /// zombie.iso.IsoWorld.WorldVersion
-pub const WORLD_VERSION: i32 = 249;
+pub const WORLD_VERSION: i32 = 253;
 
 /// The statics of zombie.core.Core and zombie.iso.IsoWorld that say which game is being played.
 pub struct CoreGame {
@@ -377,6 +377,22 @@ pub fn global(name: &str) -> Option<Imp> {
             );
             ret(cf, Object::Table(t))
         },
+        // zombie.Lua.LuaManager.GlobalObject.doTutorial: configure the menu's tutorial world.
+        "doTutorial" => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let Object::Table(t) = cf.get(0) else {
+                return Err(super::exposed_methods::npe());
+            };
+            let Object::String(world) =
+                KahluaTableImpl::rawget(&t, &Object::str("world")).map_err(Fail::Lua)?
+            else {
+                return Err(super::exposed_methods::npe());
+            };
+            let mut game = s.state.game.borrow_mut();
+            game.set_game_mode("Tutorial");
+            game.game_map = crate::se::krka::kahlua::vm::object::rstr(&world);
+            Ok(0)
+        },
         // zombie.Lua.LuaManager.GlobalObject.doChallenge(challenge): Core.setGameMode(challenge.gameMode) (and
         // addZombieOnCellLoad), Core.challengeId = challenge.id, Core.lastStand, setChallenge(true),
         // IsoWorld.setMap(challenge.world), IsoWorld.setWorld(Integer.toString(Rand.Next(100000000))) (setWorld trims)
@@ -625,7 +641,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             s.state
                 .game
                 .borrow_mut()
-                .set_game_mode(&string_arg_nn(cf, 1)?);
+                .set_game_mode(&super::exposed_methods::mode_arg(cf, 1)?);
             Ok(0)
         },
         ("zombie.iso.IsoWorld", "getGameMode") => |s, _, cf, n| {
@@ -669,6 +685,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let v = s.state.game.borrow().game_map.clone();
             ret_str(cf, Some(&v))
+        },
+        ("zombie.modding.ActiveMods", "clear") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(
+                cf,
+                ActiveModsObject,
+                this,
+                match &mut *this.0.borrow_mut() {
+                    ModsRef::Listed(i) => s.state.active_mods.borrow_mut().get_mut(*i).clear(),
+                    ModsRef::Own(a) => a.clear(),
+                }
+            );
+            Ok(0)
         },
         ("zombie.modding.ActiveMods", "copyFrom") => |s, _, cf, n| {
             want_args(n, true, 1)?;

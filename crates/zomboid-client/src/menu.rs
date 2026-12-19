@@ -125,6 +125,8 @@ struct App {
     /// The cursor in frame pixels and the button states (winit's left, right, middle, back, forward)
     cursor: (i32, i32),
     buttons: [bool; 8],
+    pending: PointerEdges,
+    unfocused: bool,
     /// The keys held, as LWJGL key codes
     keys: std::collections::BTreeSet<usize>,
     start: std::time::Instant,
@@ -221,8 +223,12 @@ impl App {
             }
             self.buttons[0] = true;
         }
-        self.session
-            .mouse(self.cursor.0, self.cursor.1, self.buttons, now);
+        let (pos, down) = self
+            .pending
+            .0
+            .pop_front()
+            .unwrap_or((self.cursor, self.buttons));
+        self.session.mouse(pos.0, pos.1, down, now);
         self.session
             .keyboard(&self.keys.iter().copied().collect::<Vec<_>>());
         drop(
@@ -382,6 +388,26 @@ impl App {
                 l.resize_frame(size);
             }
         }
+    }
+}
+
+// winit can deliver a press and release between two UIManager.update calls.
+// Replay each edge with its own coordinates, not the cursor at redraw time.
+#[derive(Default)]
+struct PointerEdges(std::collections::VecDeque<((i32, i32), [bool; 8])>);
+
+impl PointerEdges {
+    fn push(&mut self, pos: (i32, i32), buttons: &mut [bool; 8], i: usize, down: bool) {
+        if buttons[i] != down {
+            buttons[i] = down;
+            self.0.push_back((pos, *buttons));
+        }
+    }
+    fn blur(&mut self, buttons: &mut [bool; 8]) {
+        self.0.clear();
+        buttons.fill(false);
+        // A release outside avoids activating the button under the old cursor.
+        self.0.push_back(((-1, -1), *buttons));
     }
 }
 
@@ -558,6 +584,17 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Focused(focused) => {
+                self.unfocused = !focused;
+                if !focused {
+                    self.keys.clear();
+                    self.cursor = (-1, -1);
+                    self.pending.blur(&mut self.buttons);
+                } else if let Some(l) = &self.live {
+                    l.window.request_redraw();
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.cursor = (-1, -1),
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(l) = &self.live {
                     let sz = l.window.inner_size();
@@ -577,9 +614,12 @@ impl ApplicationHandler for App {
                     B::Forward => 4,
                     B::Other(n) => usize::from(n).min(7),
                 };
-                self.buttons[i] = state.is_pressed();
+                if !self.unfocused {
+                    self.pending
+                        .push(self.cursor, &mut self.buttons, i, state.is_pressed());
+                }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, .. } if !self.unfocused => {
                 if let winit::keyboard::PhysicalKey::Code(c) = event.physical_key {
                     let k =
                         zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(c));
@@ -592,7 +632,7 @@ impl ApplicationHandler for App {
                     }
                 }
             }
-            WindowEvent::Resized(sz) => {
+            WindowEvent::Resized(sz) if sz.width != 0 && sz.height != 0 => {
                 // RenderThread's displayWidth / displayHeight (Display.getWidth after the window's resize)
                 self.display_size = (sz.width.max(1), sz.height.max(1));
                 if let Some(l) = &mut self.live {
@@ -610,6 +650,11 @@ impl ApplicationHandler for App {
                         return;
                     }
                 };
+                // Core.quitToDesktop is requested by the Lua confirmation dialog.
+                if self.session.lm.statics.state.close_requested.get() {
+                    el.exit();
+                    return;
+                }
                 // the loading screen was clicked through: the world scene takes over this window (`Flow`)
                 if self.session.world_start.is_some() {
                     return;
@@ -976,6 +1021,8 @@ pub fn run(
             live: None,
             cursor: (0, 0),
             buttons: [false; 8],
+            pending: PointerEdges::default(),
+            unfocused: false,
             keys: Default::default(),
             start: std::time::Instant::now(),
             frame_times: FrameTimes::default(),
@@ -1306,5 +1353,36 @@ impl FrameTimes {
             );
             *self = FrameTimes::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::PointerEdges;
+
+    #[test]
+    fn quick_click_survives_one_event_batch() {
+        let mut pending = PointerEdges::default();
+        let mut buttons = [false; 8];
+        pending.push((32, 18), &mut buttons, 0, true);
+        pending.push((32, 18), &mut buttons, 0, true);
+        pending.push((34, 19), &mut buttons, 0, false);
+        let (xy, down) = pending.0.pop_front().unwrap();
+        assert_eq!(xy, (32, 18));
+        assert!(down[0]);
+        assert_eq!(pending.0.pop_front(), Some(((34, 19), [false; 8])));
+        assert!(pending.0.is_empty());
+    }
+
+    #[test]
+    fn focus_loss_cancels_pending_clicks() {
+        let mut pending = PointerEdges::default();
+        let mut buttons = [false; 8];
+        pending.push((100, 80), &mut buttons, 0, true);
+        pending.push((100, 80), &mut buttons, 1, true);
+        pending.blur(&mut buttons);
+        assert_eq!(buttons, [false; 8]);
+        assert_eq!(pending.0.pop_front(), Some(((-1, -1), [false; 8])));
+        assert!(pending.0.is_empty());
     }
 }

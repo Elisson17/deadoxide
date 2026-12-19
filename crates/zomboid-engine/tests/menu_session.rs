@@ -174,6 +174,11 @@ fn clicking_continue_reaches_the_loading_screen() {
         s.mouse(x, y, buttons, 6000 + 100 * i as i64);
         s.frame(true).expect("click");
     }
+    // 42.23 requests confirmation when continuing a version 249 world.
+    s.run_lua(
+        "local m = assert(MainScreen.instance.checkSavefileModal) assert(m.yes) m:onClick(m.yes)",
+    )
+    .expect("accept conversion in the isolated test save");
     for _ in 0..4 {
         s.frame(false).expect("queue, then loading");
     }
@@ -297,26 +302,28 @@ fn continue_reads_a_save_the_game_wrote() {
     assert!(!s.loading.game.unexpected_error);
     let w = &s.world_load;
     assert_eq!(w.world.saved_world_version, 249);
-    // nothing threw. The save measured on 2026-12-08: the real game's console.txt on Continue had these lines, in
-    // this order, between SandboxOptions.load and OnLoadedMapZones (Basements.mergeRoomsOntoMetaCell, then
-    // IsoMetaGrid.load's DebugType.General.error, then the zone loads' DebugLog.log)
+    // 42.23, Windows save version 249. MapMetaProbe on the installed jar reports the following
+    // ordered diagnostics. Hash all invalid room/building lines (LF-joined, no trailing LF).
     if real.ends_with("2026-11-28_18-31-51") {
+        use sha2::{Digest, Sha256};
+        assert_eq!(w.logged.len(), 530);
         assert_eq!(
-            w.logged,
-            [
-                "duplicate RoomDef.metaID for room at 10707,9484,0",
-                "invalid room metaID #231 in cell 25,33 while reading map_meta.bin",
-                "invalid room metaID #327914 in cell 25,33 while reading map_meta.bin",
-                "invalid room metaID #327911 in cell 25,33 while reading map_meta.bin",
-                "invalid room metaID #655594 in cell 25,33 while reading map_meta.bin",
-                "loading 5632 zones from map_zone.bin",
-                "loading 121 zones from map_animals.bin",
-            ]
+            w.logged[0],
+            "duplicate RoomDef.metaID for room at 10707,9484,0"
         );
+        let diagnostics = w.logged[1..528].join("\n");
+        assert_eq!(
+            format!("{:x}", Sha256::digest(diagnostics.as_bytes())),
+            "095d5e39b007afc0c429763cd40cb4278af012e49d73481890e160df9f962e8e"
+        );
+        assert_eq!(w.logged[528], "loading 5632 zones from map_zone.bin");
+        assert_eq!(w.logged[529], "loading 121 zones from map_animals.bin");
     }
 
-    // map_sand.bin: SandboxOptions.instance writes back the same bytes the game wrote
-    let sand = std::fs::read(save.join("map_sand.bin")).expect("map_sand.bin");
+    // SandboxOptions.save in 42.23 writes version 253 even when loading a 249 save.
+    let mut sand = std::fs::read(save.join("map_sand.bin")).expect("map_sand.bin");
+    assert_eq!(&sand[..4], b"SAND");
+    sand[4..8].copy_from_slice(&253i32.to_be_bytes());
     let options =
         s.lm.statics
             .state
@@ -772,7 +779,7 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
     for pressed in [false, true, false, false] {
         let mut buttons = [false; 8];
         buttons[0] = pressed;
-        // NEXT, as measured in the 1280×720 MenuScreensProbe, after the profession screen is visible.
+        // NEXT, as measured in the 1280Ãƒâ€”720 MenuScreensProbe, after the profession screen is visible.
         session.mouse(1228, 698, buttons, now);
         session.frame(true).expect("profession NEXT input");
         now += 1100;
