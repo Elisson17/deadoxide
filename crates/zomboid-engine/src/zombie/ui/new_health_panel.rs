@@ -123,6 +123,8 @@ pub struct HudButton {
     pub notclicked_alpha: f32,
     pub clickedalpha: f32,
     pub activate_sound_name: &'static str,
+    /// The object is a SpeedControls.SCButton (its own render, a 3-pixel border)
+    pub sc_button: bool,
     pub element: UIElement,
 }
 
@@ -158,6 +160,7 @@ impl HudButton {
             notclicked_alpha: 0.85,
             clickedalpha: 1.0,
             activate_sound_name: "UIActivateButton",
+            sc_button: false,
             element,
         }
     }

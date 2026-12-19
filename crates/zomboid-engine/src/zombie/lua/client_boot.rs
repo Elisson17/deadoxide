@@ -808,6 +808,11 @@ impl MenuSession {
         Ok(self.sprites())
     }
 
+    /// zombie.ui.UIManager.resize's SpeedControls part, after the host's Clock.resize: see `speed_controls_resize`.
+    pub fn resize_speed_controls(&self, clock_visible: bool, clock_y: f64, clock_height: f64) {
+        speed_controls_resize(&self.lm.statics, clock_visible, clock_y, clock_height, true);
+    }
+
     /// UIManager.init makes the SpeedControls with the in-game UI: from here setGameSpeed and isGamePaused work.
     pub fn make_speed_controls(&self) {
         super::exposed_ui::ui_manager(&self.lm.statics)
@@ -1090,4 +1095,35 @@ impl Frame for MenuSession {
             .map_err(|e| format!("UIManager.render: {e:?}"))
     }
     fn end_frame_ui(&mut self) {}
+}
+
+/// zombie.ui.UIManager.resize, the SpeedControls part (one player): x = screen width - width - 10; y = the clock's y
+/// when the clock is hidden, else below it (y + height + 10); visible = `visibleAllUi && !allPlayersDead`.
+pub fn speed_controls_resize(
+    s: &Rc<super::exposer::JavaStatics>,
+    clock_visible: bool,
+    clock_y: f64,
+    clock_height: f64,
+    player_alive: bool,
+) {
+    let (sw, _) = super::exposed_methods::core_size(s);
+    let (c, visible_all) = {
+        let ui = super::exposed_ui::ui_manager(s).borrow();
+        (ui.speed_controls.clone(), ui.visible_all_ui)
+    };
+    let Some(e) = c
+        .as_ref()
+        .and_then(crate::zombie::ui::ui_element::ui_element)
+    else {
+        return;
+    };
+    let mut m = e.0.borrow_mut();
+    // `getScreenWidth() - speedControls.width - 10.0F`: int - float - float
+    m.x = f64::from(sw as f32 - m.width - 10.0);
+    m.y = if clock_visible {
+        clock_y + clock_height + 10.0
+    } else {
+        clock_y
+    };
+    m.visible = visible_all && player_alive;
 }

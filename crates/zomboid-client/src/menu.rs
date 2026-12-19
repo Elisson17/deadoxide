@@ -283,8 +283,10 @@ impl App {
             },
             None => ClockState::default(),
         };
-        // UIManager.resize: clock.setX(screenWidth - 166 or - 91)
+        // UIManager.resize: clock.setX(screenWidth - 166 or - 91), then the SpeedControls below a visible clock
         clock.x = f64::from(W as i32 - if size == 2 { 166 } else { 91 });
+        self.session
+            .resize_speed_controls(clock.state.visible, clock.y, clock.height);
         let env = ClockEnv {
             option_clock_size: size,
             option_clock_24_hour: self.session.core_option_bool("optionClock24Hour"),

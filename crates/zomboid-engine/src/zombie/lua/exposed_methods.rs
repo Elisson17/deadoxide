@@ -1294,6 +1294,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_survival_guide::instance_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_speed_controls::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {
         return Some(f);
     }

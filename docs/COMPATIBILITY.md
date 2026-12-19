@@ -786,6 +786,53 @@ was already proven by the `ingame` oracle (every call redirected).
   suite passed before the last formatting edits; rustfmt, clippy, the tests and the `ingame` oracle were not re-run
   after them.
 
+### The real HUD from OnCreatePlayer (2026-12-19, branch `feat/menus-hud`)
+
+Goal of the slice: menus and HUD only from the ported Java and the installed Lua, the upstream imitation removed after.
+Measured with the headless scratch `ocp_scratch` on a copy of `profile/Saves/Sandbox/2026-11-28_18-31-51` (1280x720,
+loading screen clicked through, 60 in-game frames): before this slice OnCreatePlayer stopped at `IsoPlayer.isFemale`
+and the session drew 98 sprites; now OnCreatePlayer runs to its end, OnLoad has no error, and the frame queues 1909
+sprites (character window, health panel, equipped-item sidebar, hotbar, inventory and loot pages, vehicle dashboard,
+designation-zone panel, survival guide window, speed buttons). No pixel or sprite oracle covers this yet: UNKNOWN
+against the original (see "not done" below).
+
+- PORTED, literal (commits d010555, 0c2a3c3, e263966, 688c500, bcdfcaa and the SpeedControls commit after them):
+  `zombie.ui.NewWindow`, `NewHealthPanel`, `UI_BodyPart`, `HUDButton` (render, onMouseDown/Move/MoveOutside/Up),
+  `RadialMenu`, `VehicleGauge`, `SpeedControls` and `SpeedControls.SCButton` (constructor, ButtonClicked,
+  SetCorrectIconStates, SetCurrentGameSpeed, stepForward, render, update, mouse), `UIManager.init`'s SpeedControls
+  and `UIManager.resize`'s SpeedControls placement (below the host's Clock); `characters.Safety`;
+  `core.SurvivalGuideEntry` (the 96 registered entries in registration order, getText with getKeyName);
+  `iso.areas.DesignationZoneAnimal.getAllZones`; the Lua-facing getters the HUD reads on BodyDamage, BodyPart,
+  BodyPartType, IsoPlayer (getBodyDamage, getSafety, getModData, is*HandItem, hasTrait, isAsleep, the designation
+  zone and offSetX/YUI fields), WornItems, InventoryItem attachments, SandboxOptions, PZMath, Color.interp, Core.
+- PLACEHOLDER (labelled in the code): object identity of `getBodyParts`, `getAttachmentsProvided`,
+  `SurvivalGuideEntry.getAll`/`getKeys` (a new list per call); `RadialMenu.getSliceIndexFromJoypad` -1 (no joypad);
+  the HUDButton activate sound is not played (the session's sound manager is the dummy one); `getModData` is read from
+  the save and not written back.
+- NOT PORTED (each errors or is absent when reached): MoodlesUI, ObjectTooltip, UIDebugConsole and the
+  ActionProgressBars of `UIManager.init` (the Clock is still drawn by the host after the UI list, not inside it);
+  `PlayerCamera` and so `screenToIsoX/Y`, `isoToScreenX/Y` (DiggingUtil's OnTick fails each tick);
+  `ErosionMain.getInstance` (DebugDemoTime's OnGameStart) and `IsoSpriteManager.instance` (CustomTileProps'
+  OnGameStart): world systems, outside this slice; `IsoGridSquare.getLightLevel` (left to the lighting work);
+  `Safety.isToggleAllowed`/`toggleSafety`; the MP-only paths (getServerOptions, admin button).
+- UNKNOWN: MoodlesUI keeps its rows in a `HashMap<MoodleType, ...>` and MoodleType has no `hashCode`, so the original's
+  moodle order on screen follows identity hashes and may differ between JVM runs; a port must pick an order and an
+  oracle must compare the set, not the order.
+- Not done, and why: the upstream HUD (`zomboid-ui`, `hud_bridge`/LiveHud, `zomboid-game`, `inventory_panel`,
+  `desktop_inventory`, `lua_inventory`, `lua_ui_renderer`, engine `ui_runtime`) is NOT removed. The real HUD above
+  runs in the menu session, whose IsoPlayer is the saved player, while the client simulates a separate DesktopPlayer:
+  the session's moodles, health and inventory do not follow play, and LiveHud also carries the gameplay sounds and
+  the game speed the client reads. Removing it now leaves the game without a live HUD; it needs the session's player
+  and the simulated player to be one object first. No HUD oracle case exists yet either (a Java probe that runs
+  OnCreatePlayer headless and prints UIManager's sprite list).
+- Checked 2026-12-19 in the worktree after the SpeedControls commit (Windows 11): `sh tools/oracle.sh` menudraw 463,
+  menuinput 155, menuload 3774, xui 98089, clock 283, luaclient 146691 lines identical; luaexpose re-measured;
+  `cargo check -p zomboid-client` clean. luagame differs in 9 `BootstrapConnectPopup` layout values by one ULP
+  (`d4078c00000000000` against `...001`) and in the worktree's own path (the golden holds for the main folder only):
+  the original itself printed `...001` in the main checkout's run at 12:45 and `...000` in this one, while the port
+  prints `...001` in both, so the flip is the original's run-to-run variation, not this branch (cause UNKNOWN).
+  menuscreens and menucharacter were not run: their scripts and golden are being fixed for 42.23 in the main session.
+
 ### Where the HUD port stopped (2026-12-09)
 
 Goal: 100% of the menus, HUD and UI. Method: run the headless measurement, port the blocker the real Lua hits,

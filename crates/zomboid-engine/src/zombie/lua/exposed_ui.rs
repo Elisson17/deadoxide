@@ -470,9 +470,10 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             Ok(0)
         },
         // UIManager.speedControls: null until the in-game UI is made (UIManager.init), which the menu never does
-        ("zombie.ui.UIManager", "getSpeedControls") => |_, _, cf, n| {
+        ("zombie.ui.UIManager", "getSpeedControls") => |s, _, cf, n| {
             static_args(n, 0)?;
-            ret(cf, Object::Nil)
+            let c = ui_manager(s).borrow().speed_controls.clone();
+            ret(cf, c.map_or(Object::Nil, Object::Userdata))
         },
         // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
         ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
@@ -563,6 +564,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         && class != "zombie.ui.NewHealthPanel"
         && class != "zombie.ui.RadialMenu"
         && class != "zombie.ui.VehicleGauge"
+        && class != "zombie.ui.SpeedControls"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -1828,6 +1830,18 @@ pub fn render(
         render_element(s, thread, u)?;
         return super::exposed_vehicle_gauge::render_own(s, u);
     }
+    // SpeedControls.render: UIElement.render, then the tutorial check and SetCorrectIconStates
+    if u.as_any()
+        .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
+    {
+        return super::exposed_speed_controls::render(s, thread, u);
+    }
+    // HUDButton.render (SCButton.render)
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_render(s, thread, u);
+    }
     // NewHealthPanel.render replaces UIElement.render (it draws its body parts itself)
     if u.as_any()
         .is::<crate::zombie::ui::new_health_panel::NewHealthPanelObject>()
@@ -1838,7 +1852,7 @@ pub fn render(
 }
 
 /// zombie.ui.UIElement.render, the body every element shares (see `render`).
-fn render_element(
+pub(super) fn render_element(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,

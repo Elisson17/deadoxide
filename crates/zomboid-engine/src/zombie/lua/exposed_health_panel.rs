@@ -199,7 +199,7 @@ fn draw_texture(s: &Rc<JavaStatics>, e: &UIElementObject, tex: &Tex, x: f64, y: 
 /// zombie.ui.UIElement.DrawTextureScaled(Texture, double x, y, width, height, double alpha): a visible element
 /// draws it at its absolute position plus the scroll, no on-screen test.
 #[allow(clippy::too_many_arguments)]
-fn draw_texture_scaled(
+pub(super) fn draw_texture_scaled(
     s: &Rc<JavaStatics>,
     e: &UIElementObject,
     tex: Option<&TextureRef>,

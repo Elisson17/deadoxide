@@ -44,6 +44,8 @@ pub struct UIManager {
     pub visible_all_ui: bool,
     /// `speedControls`' state: the part of zombie.ui.SpeedControls that setGameSpeed and GameTime.isGamePaused touch
     pub speed: SpeedControlsState,
+    /// `speedControls` (UIManager.init makes it; null before)
+    pub speed_controls: Option<Rc<dyn Userdata>>,
 }
 
 /// zombie.ui.SpeedControls' fields `currentSpeed`, `speedBeforePause`, `multiBeforePause` (the buttons are not ported:
@@ -120,6 +122,7 @@ impl Default for UIManager {
             stencil_level: 0,
             visible_all_ui: true,
             speed: SpeedControlsState::default(),
+            speed_controls: None,
             player_inventory_ui: None,
             player_loot_ui: None,
             player_inventory_tooltip: None,
