@@ -1,8 +1,33 @@
-## 42.23.0 migration in progress (Windows x86-64, 2026-12-15)
+## 42.23.0 migration (Windows x86-64, 2026-12-15 to 2026-12-19)
 
 Steam build 27379912, jar pinned by `reference.lock.json`. Earlier measurements below refer to their original
-builds. The initial 42.23 run had 118 matches and 62 failures. The list below records individual reruns of
-`sh tools/oracle.sh <case>` against the installed jar. It is not a full-suite result. Linux parity is UNKNOWN.
+builds. The initial 42.23 run had 118 matches and 62 failures. Linux parity is UNKNOWN.
+
+Full suite, 2026-12-19 (`sh tools/oracle.sh`, every case, main checkout at 74b0d05, Windows 11, JDK 27 probes):
+178 OK, 3 FAIL. The three, rechecked one by one:
+- `fdlibm`: the known HotSpot intrinsic difference (below); not a port error.
+- `msstartup`: pz-dump could not delete the scratch `version_ok/Logs` folder the Java side had just made (`os error
+  145`, the folder delete-pending; the antivirus is the likely holder). Rerun alone: `OK msstartup: 123 lines identical`.
+- `luagame`: 9 lines in NewGameScreen.calcViewDimensions (`previewHeight` 396.0 against 396.00000000000006):
+  `PZMath.clamp(previewHeight, 0, height * 0.6)` reached the float overload in that JVM run, the port takes the double
+  one. Not deterministic: the same case on the same JDK 27 matched (339,739 lines) in the worldmap worktree the same day,
+  and the probe run by hand on the game's own JRE (`jre64`, Zulu 25.0.5.1, `java.library.path` = the game folder) gave
+  396.00000000000006, the port's value (its only other difference is the scratch folder's name in a label). The
+  real game runs on that JRE, so the port keeps the double overload; which overload MultiLuaJavaInvoker picks remains
+  JVM-run dependent (see the note at `PZMath.clamp` in `exposed_boot.rs`).
+- The previously divergent `invbytes inventory loot pathfind pathfindnative radio texturepacks zonetriangles` all match
+  in this run; `radio` got its first Windows golden and `fmodstrings`' golden was refreshed (42.23 output, still
+  byte-identical between Java and Rust).
+- Coverage gap found on the way: the 42.23 main menu is denser (labels 42 px apart: TUTORIAL 338, SOLO 380,
+  MULTIPLAYER 422, HOST 464, OPTIONS 522, MODS 564, CREDITS 606, QUIT 664 at 1280 x 720, no save), while
+  `tests/menuscreens_script.txt` and `menucharacter_script.txt` still click the 42.21 positions (SOLO 433, CREDITS 655,
+  MODS 605, OPTIONS 553). The cases still match, Java and Rust agree, but under 42.23 the scripts visit other screens
+  than their comments say (433 is MULTIPLAYER now). Moving the clicks to the 42.23 positions keeps Java and Rust
+  identical to frame 136 and then differs (Java 300 / 237 draws, the port fewer) on a screen the headless dump cannot
+  name (its textures are null). UNKNOWN which screen; the scripts were left at the 42.21 positions. `menucharacter`
+  (opt-in diagnostic, no golden) differs from frame 0 as before (4 more draws in the port, then the multiplayer click).
+
+The list below records individual reruns made during the migration, before that full run.
 
 - Byte-identical on the inputs in `tools/oracle.d/` during migration (before the final regression run):
   `basements bink cellload cellload-edge choosegameinfo chunksave climate cutawaymask dictionaryscripts erosionini`,
