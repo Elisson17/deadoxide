@@ -135,6 +135,7 @@ cases! {
     worlddictionary,
     worldgen,
     worldinit,
+    worldmapview,
     xui,
     zombie,
     zombieai,

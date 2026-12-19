@@ -95,6 +95,9 @@ impl ImageCache {
 
     /// The PNG bytes of a TextureID path: the file, or the page inside its pack.
     fn png_bytes(root: &std::path::Path, path: &str) -> Option<Vec<u8>> {
+        if path.starts_with("@zip@/") {
+            return zomboid_engine::zombie::world_map::image_pyramid::zip_texture_bytes(path);
+        }
         let Some(rest) = path.strip_prefix("@pack@/") else {
             return std::fs::read(path).ok();
         };
@@ -251,6 +254,39 @@ struct OpData {
     v0: f32,
     v2: f32,
     col0: i32,
+    /// An untextured draw that is not a one-colour axis-aligned rectangle (the world map's drop shadow, a rotated
+    /// line): its four corners and their colours, drawn as the triangles 0-1-3 and 1-2-3.
+    quad: Option<[[f32; 6]; 4]>,
+}
+
+/// The corners of an untextured TextureDraw that is not a one-colour rectangle from its top left.
+fn general_quad(
+    d: &zomboid_engine::zombie::core::textures::texture_draw::TextureDraw,
+) -> Option<[[f32; 6]; 4]> {
+    let rect =
+        d.x0 == d.x3 && d.x1 == d.x2 && d.y0 == d.y1 && d.y2 == d.y3 && d.x1 > d.x0 && d.y2 > d.y0;
+    if d.tex.is_some() || (rect && d.single_col) {
+        return None;
+    }
+    let c = |col: i32| {
+        let col = col as u32;
+        [
+            (col & 0xff) as f32 / 255.0,
+            (col >> 8 & 0xff) as f32 / 255.0,
+            (col >> 16 & 0xff) as f32 / 255.0,
+            (col >> 24 & 0xff) as f32 / 255.0,
+        ]
+    };
+    let v = |x: f32, y: f32, col: i32| {
+        let [r, g, b, a] = c(col);
+        [x, y, r, g, b, a]
+    };
+    Some([
+        v(d.x0, d.y0, d.col0),
+        v(d.x1, d.y1, d.col1),
+        v(d.x2, d.y2, d.col2),
+        v(d.x3, d.y3, d.col3),
+    ])
 }
 
 /// The draws over an empty image: the colour they leave (premultiplied, over black) and, per pixel, the fraction of
@@ -323,6 +359,9 @@ fn draw_in_bands(
                     v0: d.v0,
                     v2: d.v2,
                     col0: d.col0,
+                    quad: (d.r#type == Type::GlDraw)
+                        .then(|| general_quad(d))
+                        .flatten(),
                 },
                 img,
                 skip: path.is_some() && img.is_none(),
@@ -426,6 +465,70 @@ fn draw_band(
             _ if is_src => sa,
             _ => 1.0 - sa,
         };
+        // one fragment: the per-fragment tests in GL's order (alpha test, then stencil test with its op), then the
+        // blend into the frame
+        let mut fragment = |px: usize, py: usize, c: [f32; 4]| {
+            if gl.alpha_test && !compare(gl.alpha_func.0, c[3], gl.alpha_func.1) {
+                return;
+            }
+            let si = (py - rows.start) * width + px;
+            if gl.stencil_test && !gl.stencil_pass(&mut stencil[si]) {
+                return;
+            }
+            let k = si * 3;
+            let (fs, fd) = if blend {
+                (factor(src, c[3], true), factor(dst, c[3], false))
+            } else {
+                (1.0, 0.0)
+            };
+            let mut wrote = false;
+            for i in 0..3 {
+                if gl.color_mask[i] {
+                    fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
+                    wrote = true;
+                }
+            }
+            if wrote {
+                under[si] *= fd;
+            }
+        };
+        if let Some(q) = d.quad {
+            // the triangles 0-1-3 and 1-2-3, pixel centres inside (either winding), colours interpolated
+            for t in [[q[0], q[1], q[3]], [q[1], q[2], q[3]]] {
+                let area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+                    - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]);
+                if area == 0.0 || !area.is_finite() {
+                    continue;
+                }
+                let xs = t.map(|v| v[0]);
+                let ys = t.map(|v| v[1]);
+                let lo = |a: [f32; 3]| a[0].min(a[1]).min(a[2]);
+                let hi = |a: [f32; 3]| a[0].max(a[1]).max(a[2]);
+                let px0 = (lo(xs).floor().max(0.0) as usize).min(width);
+                let px1 = (hi(xs).ceil().max(0.0) as usize).min(width);
+                let py0 = (lo(ys).floor().max(0.0) as usize).max(rows.start);
+                let py1 = (hi(ys).ceil().max(0.0) as usize).min(rows.end);
+                for py in py0..py1 {
+                    for px in px0..px1 {
+                        let (x, y) = (px as f32 + 0.5, py as f32 + 0.5);
+                        let w0 =
+                            ((t[1][0] - x) * (t[2][1] - y) - (t[2][0] - x) * (t[1][1] - y)) / area;
+                        let w1 =
+                            ((t[2][0] - x) * (t[0][1] - y) - (t[0][0] - x) * (t[2][1] - y)) / area;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                            continue;
+                        }
+                        let mut c = [0f32; 4];
+                        for (i, ci) in c.iter_mut().enumerate() {
+                            *ci = w0 * t[0][2 + i] + w1 * t[1][2 + i] + w2 * t[2][2 + i];
+                        }
+                        fragment(px, py, c);
+                    }
+                }
+            }
+            continue;
+        }
         let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
         if qw <= 0.0 || qh <= 0.0 || op.skip {
             continue;
@@ -453,30 +556,7 @@ fn draw_band(
                         c[i] *= f32::from(t[i]) / 255.0;
                     }
                 }
-                // the per-fragment tests in GL's order: alpha test, then stencil test (with its op)
-                if gl.alpha_test && !compare(gl.alpha_func.0, c[3], gl.alpha_func.1) {
-                    continue;
-                }
-                let si = (py - rows.start) * width + px;
-                if gl.stencil_test && !gl.stencil_pass(&mut stencil[si]) {
-                    continue;
-                }
-                let k = si * 3;
-                let (fs, fd) = if blend {
-                    (factor(src, c[3], true), factor(dst, c[3], false))
-                } else {
-                    (1.0, 0.0)
-                };
-                let mut wrote = false;
-                for i in 0..3 {
-                    if gl.color_mask[i] {
-                        fb[k + i] = (c[i] * fs + fb[k + i] * fd).min(1.0);
-                        wrote = true;
-                    }
-                }
-                if wrote {
-                    under[si] *= fd;
-                }
+                fragment(px, py, c);
             }
         }
     }
@@ -591,16 +671,25 @@ mod layer_tests {
     use zomboid_engine::zombie::core::textures::texture_draw::TextureDraw;
 
     /// An untextured quad (x0..x1, y0..y2) with the vertex colour ABGR.
+    /// A one-colour rectangle as SpriteRenderer.render makes it: four corners from the top left, clockwise.
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32, abgr: u32) -> TextureDraw {
         TextureDraw {
             r#type: Type::GlDraw,
             x0,
             x1,
+            x2: x1,
+            x3: x0,
             y0,
+            y1: y0,
             y2: y1,
+            y3: y1,
             u1: 1.0,
             v2: 1.0,
             col0: abgr as i32,
+            col1: abgr as i32,
+            col2: abgr as i32,
+            col3: abgr as i32,
+            single_col: true,
             ..Default::default()
         }
     }
@@ -660,6 +749,35 @@ mod layer_tests {
                 } else {
                     [0; 3]
                 };
+                assert_eq!(p, expected, "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_triangle_covers_the_pixel_centres_inside_it() {
+        // the world map's drop-shadow triangle: corners (0,0) (8,0) (0,8), the last one repeated as the quad's fourth
+        let (w, h) = (8, 8);
+        let mut cache = ImageCache::default();
+        let red = 0xff_00_00_ffu32 as i32;
+        let tri = TextureDraw {
+            r#type: Type::GlDraw,
+            x1: 8.0,
+            y2: 8.0,
+            y3: 8.0,
+            col0: red,
+            col1: red,
+            col2: red,
+            col3: red,
+            single_col: true,
+            ..Default::default()
+        };
+        let rgba = rasterize(&state(vec![tri]), w, h, &mut cache);
+        for y in 0..h {
+            for x in 0..w {
+                let inside = (x as f32 + 0.5) + (y as f32 + 0.5) <= 8.0;
+                let p = &rgba[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                let expected: [u8; 3] = if inside { [255, 0, 0] } else { [0; 3] };
                 assert_eq!(p, expected, "pixel ({x}, {y})");
             }
         }

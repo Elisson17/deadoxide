@@ -39,14 +39,15 @@ pub fn run_menu(
     session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
     session.frame(true).map_err(|e| anyhow::anyhow!(e))?;
     // MapSpawnSelect.recalculateMapSize: the original lays the map panel out only when it has data or
-    // image pyramids to display (MapUtils.initDirectoryMapData / addImagePyramid in fillList).
+    // image pyramids to display (MapUtils.initDirectoryMapData / addImagePyramid in fillList); Muldraugh's regions
+    // show its spawnSelectImagePyramid.zip.
     lua(
         &mut session,
         "spawn map panel",
         "local s = MapSpawnSelect.instance
          assert(s.mapPanel:hasSomethingToDisplay(), 'map panel has no data or pyramid')
-         assert(s.mapPanel.width > 0 and s.rsImage and s.rsImage.texture,
-             'missing region image '..tostring(s.rsRegion)..' width='..tostring(s.mapPanel.width))",
+         assert(s.mapPanel.width > 0, 'map panel width='..tostring(s.mapPanel.width))
+         assert(s.mapPanel.mapAPI:getImagesCount() > 0, 'no image pyramid')",
     )?;
     lua(
         &mut session,

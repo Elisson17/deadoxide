@@ -1801,11 +1801,12 @@ fn render_element(
     u: &Rc<dyn Userdata>,
 ) -> Result<(), Fail> {
     let e = ui_element(u).ok_or_else(npe)?;
-    // UIWorldMap.render: the map layer is unsupported, but an empty panel must not abort its parent menu.
-    if u.as_any()
-        .is::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
+    // UIWorldMap.render draws the map, then runs UIElement.render (`super.render()`), the body below
+    if let Some(m) = u
+        .as_any()
+        .downcast_ref::<crate::zombie::world_map::ui_world_map::UIWorldMapObject>()
     {
-        return Ok(());
+        world_map_render(s, u, m)?;
     }
     let (enabled, visible, y, height, table, parent) = {
         let m = e.0.borrow();
@@ -1868,6 +1869,185 @@ fn render_element(
                 sprites.menu_avatars.push(avatar);
             }
         }
+    }
+    Ok(())
+}
+
+/// A GL quad (drawn whatever its winding) as the UI's TextureDraw corners: an axis-aligned one as its rectangle from
+/// the top left (the UI renderers draw a rectangle only that way round), any other as it is.
+fn gl_quad(q: [f32; 8]) -> [f32; 8] {
+    let [x0, y0, x1, y1, x2, y2, x3, y3] = q;
+    let rect = (x0 == x3 && x1 == x2 && y0 == y1 && y2 == y3)
+        || (x0 == x1 && x2 == x3 && y0 == y3 && y1 == y2);
+    if !rect {
+        return q;
+    }
+    let (l, r) = (x0.min(x2), x0.max(x2));
+    let (t, b) = (y0.min(y2), y0.max(y2));
+    [l, t, r, t, r, b, l, b]
+}
+
+/// zombie.worldMap.UIWorldMap.render, its part before `super.render()`: a visible map its parent does not cut off
+/// (`maxDrawHeight`) sets its stencil to its rectangle clamped to the parents, fills itself with its `color`, gives the
+/// renderer its place, updates the view (UIManager.getMillisSinceLastRender, System.currentTimeMillis) and draws
+/// (WorldMapRenderer.render: the Drawer, here between WorldMapImages.startFrame and endFrame as the render thread
+/// does, after GameWindow's WorldMapImages.checkLoadingQueue of the frame), then clears and repaints the stencil.
+/// Not reached by the spawn map (their options are off or it has none): markers, players, street labels, debug
+/// overlays.
+fn world_map_render(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+    m: &crate::zombie::world_map::ui_world_map::UIWorldMapObject,
+) -> Result<(), Fail> {
+    use crate::zombie::world_map::world_map_renderer::{Drawer, MapDraw};
+    let e = &m.element;
+    let (visible, y, width, height, parent) = {
+        let b = e.0.borrow();
+        (b.visible, b.y, b.width, b.height, b.parent())
+    };
+    if !visible {
+        return Ok(());
+    }
+    if let Some(p) = parent.as_ref().and_then(ui_element) {
+        let mdh = p.0.borrow().max_draw_height;
+        if mdh != -1 && f64::from(mdh) <= y {
+            return Ok(());
+        }
+    }
+    let abs_x = f64::from(ue::get_absolute_x(e) as i32);
+    let abs_y = f64::from(ue::get_absolute_y(e) as i32);
+    let (w, h) = (f64::from(width), f64::from(height));
+    let sx1 = ue::clamp_to_parent_x(e, abs_x);
+    let sx2 = ue::clamp_to_parent_x(e, abs_x + w);
+    let sy1 = ue::clamp_to_parent_y(e, abs_y);
+    let sy2 = ue::clamp_to_parent_y(e, abs_y + h);
+    let do_stencil = m.map.borrow().do_stencil;
+    if do_stencil {
+        let (x1, x2) = (f64::from(sx1 as i32), f64::from(sx2 as i32));
+        let (y1, y2) = (f64::from(sy1 as i32), f64::from(sy2 as i32));
+        set_stencil_rect(s, u, [x1 - abs_x, y1 - abs_y, x2 - x1, y2 - y1])?;
+    }
+    // UIWorldMap.color
+    let color = [0.858_823_54f32, 0.843_137_26, 0.752_941_2, 1.0];
+    draw_texture_scaled_col(s, u, None, [0.0, 0.0, w, h], color.map(f64::from))?;
+    let ms = ui_manager(s).borrow().ui_render_interval_ms as f64;
+    let now = s.platform.current_time_millis.get();
+    let mut map = m.map.borrow_mut();
+    let bounds = map.bounds;
+    map.renderer
+        .set_map(abs_x as i32, abs_y as i32, width as i32, height as i32);
+    map.renderer.update_view(&bounds, ms, now);
+    // WorldMapRenderer.render -> Drawer.init, Drawer.renderInternal (no data: the image pyramids, the areas
+    // outside the bounds, the world bounds)
+    let mut drawer = Drawer::default();
+    {
+        let mut cache = s.state.world_map_images.borrow_mut();
+        cache.check_loading_queue();
+        cache.start_frame();
+        drawer.init(&map.renderer, &bounds, color);
+        let images = map.images.clone();
+        for path in images.iter().rev() {
+            if let Some(im) = cache.get_mut(path) {
+                drawer.render_image_pyramid(&map.renderer, &bounds, im);
+            }
+        }
+        cache.end_frame();
+    }
+    drawer.paint_areas_outside_bounds(&map.renderer, &bounds);
+    if map.renderer.get_boolean("WorldBounds") {
+        drawer.render_world_bounds(&map.renderer, &bounds);
+    }
+    drop(map);
+    {
+        let (ox, oy) = (abs_x as f32, abs_y as f32);
+        let mut sr_ref = s.state.sprite_renderer.borrow_mut();
+        let sr = sr_ref.populating.get_active_state();
+        for d in &drawer.draws {
+            match d {
+                MapDraw::Tile {
+                    texture,
+                    xy,
+                    uv,
+                    rgba,
+                    ..
+                } => {
+                    let tex = Rc::new(RefCell::new(
+                        crate::zombie::core::textures::texture::Texture::from_texture_id(
+                            texture, 256, 256,
+                        ),
+                    ));
+                    let [r, g, b, a] = *rgba;
+                    sr.render_uv(
+                        Some(&tex),
+                        ox + xy[0][0],
+                        oy + xy[0][1],
+                        xy[2][0] - xy[0][0],
+                        xy[2][1] - xy[0][1],
+                        r,
+                        g,
+                        b,
+                        a,
+                        [
+                            uv[0][0], uv[0][1], uv[1][0], uv[1][1], uv[2][0], uv[2][1], uv[3][0],
+                            uv[3][1],
+                        ],
+                    );
+                }
+                MapDraw::Quad { xy, rgba } => sr.render_quad_colors(
+                    gl_quad([
+                        ox + xy[0][0],
+                        oy + xy[0][1],
+                        ox + xy[1][0],
+                        oy + xy[1][1],
+                        ox + xy[2][0],
+                        oy + xy[2][1],
+                        ox + xy[3][0],
+                        oy + xy[3][1],
+                    ]),
+                    *rgba,
+                ),
+                MapDraw::Triangle { xy, rgba } => sr.render_quad_colors(
+                    [
+                        ox + xy[0][0],
+                        oy + xy[0][1],
+                        ox + xy[1][0],
+                        oy + xy[1][1],
+                        ox + xy[2][0],
+                        oy + xy[2][1],
+                        ox + xy[2][0],
+                        oy + xy[2][1],
+                    ],
+                    [rgba[0], rgba[1], rgba[2], rgba[2]],
+                ),
+                // a GL line `width` pixels wide: the quad around the segment, half the width each side
+                MapDraw::Line { xy, width, rgba } => {
+                    let [x1, y1] = [ox + xy[0][0], oy + xy[0][1]];
+                    let [x2, y2] = [ox + xy[1][0], oy + xy[1][1]];
+                    let (dx, dy) = (x2 - x1, y2 - y1);
+                    let len = (dx * dx + dy * dy).sqrt();
+                    if len > 0.0 {
+                        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+                        sr.render_quad_colors(
+                            gl_quad([
+                                x1 + nx,
+                                y1 + ny,
+                                x2 + nx,
+                                y2 + ny,
+                                x2 - nx,
+                                y2 - ny,
+                                x1 - nx,
+                                y1 - ny,
+                            ]),
+                            [*rgba; 4],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if do_stencil {
+        clear_stencil_rect(s);
+        repaint_stencil_rect(s, u, [0.0, 0.0, w, h])?;
     }
     Ok(())
 }

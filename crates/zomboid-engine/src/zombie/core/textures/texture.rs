@@ -304,6 +304,33 @@ impl Texture {
         }
     }
 
+    /// A texture over a whole TextureID that is already loaded, as the world map's VBORenderer binds one
+    /// (`setTextureID` of an image pyramid tile, zombie.worldMap.ImagePyramid.PyramidTexture.getTextureID): ready, its
+    /// UVs the whole power-of-two image.
+    pub fn from_texture_id(path: &str, width: i32, height: i32) -> Texture {
+        Texture {
+            name: path.to_string(),
+            width,
+            height,
+            split_x: -1,
+            split_y: -1,
+            split_w: 0,
+            split_h: 0,
+            offset_x: 0,
+            offset_y: 0,
+            width_orig: width,
+            height_orig: height,
+            data_path: path.to_string(),
+            ready: true,
+            x_start: 0.0,
+            y_start: 0.0,
+            x_end: 1.0,
+            y_end: 1.0,
+            width_hw: width,
+            height_hw: height,
+        }
+    }
+
     /// The same constructor for a file: no size until it is read.
     fn from_file(path: &str) -> Texture {
         Texture {

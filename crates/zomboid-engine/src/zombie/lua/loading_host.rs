@@ -30,8 +30,6 @@ pub struct Loading {
     pub not_ported: BTreeSet<String>,
     /// SoundManager.instance's music state (setMusicState)
     pub sound: crate::zombie::audio::sound_manager::SoundManager,
-    /// WorldMapImages.s_filenameToImages
-    pub world_map_images: crate::zombie::world_map::world_map_images::WorldMapImagesCache,
     /// WorldMapVisited.instance
     pub world_map_visited: Option<crate::zombie::world_map::world_map_visited::WorldMapVisited>,
     /// ChunkMapFilenames.instance
@@ -357,7 +355,7 @@ impl GameLoadingHost for MenuSession {
 
     // world and assets
     fn world_map_images_reset(&mut self) -> Result<(), String> {
-        self.loading.world_map_images.reset();
+        self.lm.statics.state.world_map_images.borrow_mut().reset();
         Ok(())
     }
     fn world_map_visited_reset(&mut self) -> Result<(), String> {
