@@ -161,9 +161,29 @@ fn playerneeds_matches_original() {
     check("playerneeds", &[]);
 }
 
+/// The colour half of the lighting library (tools/oracle.d/1720-lightingcolor.sh: the same save, window and files).
 #[test]
 fn lightingcolor_matches_original() {
-    check("lightingcolor", &[]);
+    let Some(save) = profile_save() else {
+        eprintln!("SKIPPED lightingcolor: the isolated profile's save is not present");
+        return;
+    };
+    let tests = format!("{}/../../tests", env!("CARGO_MANIFEST_DIR"));
+    check(
+        "lightingcolor",
+        &[
+            &save,
+            "8036",
+            "11561",
+            "19",
+            "0",
+            "0",
+            "77",
+            "62",
+            &format!("{tests}/cutaway_walk.txt"),
+            &format!("{tests}/lighting_color_scenarios.txt"),
+        ],
+    );
 }
 
 /// The explored-area memory of the lighting library over a walk that turns away (tools/oracle.sh lightingmemory).
@@ -1191,7 +1211,12 @@ fn new_game_save_writers_match_original() {
 /// zombie.world.DictionaryData.parseInfoLoadList over the installed vanilla scripts.
 #[test]
 fn new_game_script_item_dictionary_matches_original() {
-    check("dictionaryscripts", &[&oracle_scratch("dictionaryscripts")]);
+    // a fresh folder, as tools/oracle.sh's game_case: WorldDictionary.init appends to an existing
+    // WorldDictionaryLog.lua, so a reused folder grows the log on every run (the output prints no path)
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pz-oracle-dictionaryscripts");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).expect("scratch dir");
+    check("dictionaryscripts", &[&scratch.to_string_lossy()]);
 }
 
 /// The radio of a world (`ZomboidRadio.Init`/`Load`/`Save`/`update`, the script manager, channels, scripts, broadcasts,
