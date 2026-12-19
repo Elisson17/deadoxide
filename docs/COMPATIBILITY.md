@@ -825,6 +825,21 @@ against the original (see "not done" below).
   the game speed the client reads. Removing it now leaves the game without a live HUD; it needs the session's player
   and the simulated player to be one object first. No HUD oracle case exists yet either (a Java probe that runs
   OnCreatePlayer headless and prints UIManager's sprite list).
+- One IsoPlayer (2026-12-19, after the SpeedControls commit): the client's simulated player (`LocalPlayer`, the port
+  of IsoPlayer.update) owns the character's state, and the menu session's `players[0]` takes it over once per frame
+  before the session's UIManager.update and render (`lua::session_player`: Stats, BodyDamage, CharacterTraits, Xp,
+  Moodles, position, direction, asleep, sneaking; the current square from the new position through the
+  setCurrentSquareFromPosition search, now one function shared with the load). The world scene publishes the state
+  after its update (`session_ui::set_player`), the menu session applies it before its frame, so the UI reads the
+  player its last update left, as in the original's frame. Tested: `menu_session`'s
+  `the_session_player_follows_the_simulated_player` (real save: after the sync the Lua reads the new getX/getY, the
+  current square's getX/getY/getZ, getOverallBodyHealth 42 and ENDURANCE 0.25), 8/8 pass; `ingame` 3324 and
+  `menuload` 3774 lines identical after the shared search. Not run in the window yet (no interactive check).
+  NOT PORTED: a Lua write to one of those fields is replaced by the simulated player's value next frame (the
+  simulation does not read the session's object back); the inventory is still two models (the session's
+  ItemContainer from the save, the simulation's PlayerInventory), so the Lua inventory pages show the saved items;
+  the current square is null once the player walks out of the chunks the session loaded (the session's cell does not
+  stream). The upstream HUD stays until MoodlesUI is ported and the inventory is one model.
 - Checked 2026-12-19 in the worktree after the SpeedControls commit (Windows 11): `sh tools/oracle.sh` menudraw 463,
   menuinput 155, menuload 3774, xui 98089, clock 283, luaclient 146691 lines identical; luaexpose re-measured;
   `cargo check -p zomboid-client` clean. luagame differs in 9 `BootstrapConnectPopup` layout values by one ULP

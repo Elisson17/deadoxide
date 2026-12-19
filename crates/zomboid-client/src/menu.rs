@@ -208,6 +208,12 @@ impl App {
         self.session.keyboard(&keys);
         // UIManager.init's SpeedControls exist in the game
         self.session.make_speed_controls();
+        // IsoPlayer.update ran in the world scene: the session's players[0] takes over its state
+        if let Some(live) = crate::session_ui::player() {
+            if let Err(e) = self.session.sync_player(&live) {
+                eprintln!("ingame: players[0] from the simulated player: {e}");
+            }
+        }
         drop(
             self.session
                 .frame(do_tick)

@@ -4805,6 +4805,12 @@ impl ApplicationHandler for App {
                                 l.session_paused = paused;
                             }
                         }
+                        // the game's one IsoPlayer: the session's Lua UI reads this player's state next frame
+                        session_ui::set_player(self.real_player.as_ref().map(|p| {
+                            zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
+                                &p.controller.player,
+                            )
+                        }));
                         session_ui::set_status(hud_bridge::ingame_status(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),

@@ -61,8 +61,11 @@ pub struct IsoPlayerObject {
     pub selected_zone_for_highlight: std::cell::Cell<Option<f64>>,
     pub selected_zones_for_highlight: RefCell<Vec<f64>>,
     pub off_set_ui: std::cell::Cell<(i32, i32)>,
-    pub parts:
-        RefCell<std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>>,
+    /// IsoGameCharacter.moodles: the simulated player's (`session_player`), None before the first frame in game
+    pub moodles: RefCell<Option<crate::zombie::characters::moodles::moodles::Moodles>>,
+    pub parts: RefCell<
+        std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>,
+    >,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -196,6 +199,7 @@ impl IsoPlayerObject {
             selected_zone_for_highlight: std::cell::Cell::new(None),
             selected_zones_for_highlight: RefCell::new(Vec::new()),
             off_set_ui: std::cell::Cell::new((0, 0)),
+            moodles: RefCell::new(None),
         })
     }
 
@@ -422,11 +426,19 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // IsoPlayer.getOffSetXUI / setOffSetXUI / getOffSetYUI / setOffSetYUI: `offSetXUi` / `offSetYUi`
         "getOffSetXUI" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            player!(cf, p, super::exposed_methods::ret_int(cf, p.off_set_ui.get().0))
+            player!(
+                cf,
+                p,
+                super::exposed_methods::ret_int(cf, p.off_set_ui.get().0)
+            )
         },
         "getOffSetYUI" => |_, _, cf, n| {
             want_args(n, true, 0)?;
-            player!(cf, p, super::exposed_methods::ret_int(cf, p.off_set_ui.get().1))
+            player!(
+                cf,
+                p,
+                super::exposed_methods::ret_int(cf, p.off_set_ui.get().1)
+            )
         },
         "setOffSetXUI" => |_, _, cf, n| {
             want_args(n, true, 1)?;
@@ -980,6 +992,16 @@ fn with_world<R>(
     f(&CellSquares(&cell.chunk_map[0], &g.chunks), &t.sprites)
 }
 
+/// The receiver square's (x, y, z).
+fn square_xyz(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
+    let u = square_arg(cf, 0)?;
+    let q = u
+        .as_any()
+        .downcast_ref::<GridSquareObject>()
+        .ok_or_else(npe)?;
+    Ok((q.x, q.y, q.z))
+}
+
 /// The square object at argument `i`.
 fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
     match cf.get(i) {
@@ -994,6 +1016,22 @@ fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
 
 fn square_method(name: &str) -> Option<Imp> {
     Some(match name {
+        // IsoGridSquare.getX / getY / getZ: the square's int coordinates
+        "getX" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.0;
+            super::exposed_methods::ret_int(cf, v)
+        },
+        "getY" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.1;
+            super::exposed_methods::ret_int(cf, v)
+        },
+        "getZ" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.2;
+            super::exposed_methods::ret_int(cf, v)
+        },
         // IsoGridSquare.canReachTo: same square, else adjacent on the level with no blocked window or door, wall or
         // stair top between (IsoGridSquare::can_reach_to)
         "canReachTo" => |s, _, cf, n| {

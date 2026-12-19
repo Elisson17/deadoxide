@@ -306,3 +306,18 @@ pub fn with_input<R>(f: impl FnOnce(&mut SessionInput) -> R) -> Option<R> {
 pub fn input() -> SessionInput {
     with_input(|i| i.clone()).unwrap_or_default()
 }
+
+/// The simulated player's state as the world scene left it after its last update (None without a player): the menu
+/// session's IsoPlayer takes it over before its next frame (zomboid_engine::zombie::lua::session_player).
+static PLAYER: Mutex<Option<zomboid_engine::zombie::lua::session_player::SimulatedPlayerState>> =
+    Mutex::new(None);
+
+pub fn set_player(p: Option<zomboid_engine::zombie::lua::session_player::SimulatedPlayerState>) {
+    if let Ok(mut g) = PLAYER.lock() {
+        *g = p;
+    }
+}
+
+pub fn player() -> Option<zomboid_engine::zombie::lua::session_player::SimulatedPlayerState> {
+    PLAYER.lock().ok().and_then(|g| g.clone())
+}

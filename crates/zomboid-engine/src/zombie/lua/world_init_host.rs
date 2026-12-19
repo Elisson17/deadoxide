@@ -1050,29 +1050,12 @@ impl WorldInitHost for Session<'_> {
             "characters.IsoPlayer.setCurrentSquareFromPosition" => {
                 let g = self.load.grid.clone();
                 let g = g.borrow();
-                if let (Some(p), Some(cell)) = (self.load.player0.as_ref(), g.cell.as_ref()) {
+                if let Some(p) = self.load.player0.as_ref() {
                     let (x, y, z) = {
                         let m = &p.player.borrow().character.moving;
                         (m.x, m.y, m.z)
                     };
-                    let (xi, yi) = (fastfloor(x), fastfloor(y));
-                    let map = &cell.chunk_map[0];
-                    let at = |z: i32| -> Result<Option<(i32, i32, i32)>, String> {
-                        Ok(map
-                            .cell_grid_square(&g.chunks, xi, yi, z)?
-                            .map(|s| (s.x, s.y, s.z)))
-                    };
-                    let mut current = at(fastfloor(z))?;
-                    if current.is_none() {
-                        let mut n = fastfloor(z);
-                        while n >= 0 {
-                            current = at(n)?;
-                            if current.is_some() {
-                                break;
-                            }
-                            n -= 1;
-                        }
-                    }
+                    let current = square_from_position(&g, x, y, z)?;
                     let state = &self.s.lm.statics.state;
                     let square = |(x, y, z)| super::exposed_player::square_object(state, x, y, z);
                     p.set_current(current.map(square));
@@ -1287,4 +1270,37 @@ pub(super) fn process_all_load_grid_square(s: &mut MenuSession, num_players: i32
     grid.borrow_mut().cell = cell;
     grid.borrow_mut().chunks = st;
     s.world_load = load;
+}
+
+/// zombie.characters.IsoPlayer.setCurrentSquareFromPosition's search, player 0: the cell's square at the position's
+/// floor, else the first one below it (down to 0); None (null) when the loaded chunks hold none. None also without a
+/// cell.
+pub(super) fn square_from_position(
+    g: &WorldGrid,
+    x: f32,
+    y: f32,
+    z: f32,
+) -> Result<Option<(i32, i32, i32)>, String> {
+    let Some(cell) = g.cell.as_ref() else {
+        return Ok(None);
+    };
+    let (xi, yi) = (fastfloor(x), fastfloor(y));
+    let map = &cell.chunk_map[0];
+    let at = |z: i32| -> Result<Option<(i32, i32, i32)>, String> {
+        Ok(map
+            .cell_grid_square(&g.chunks, xi, yi, z)?
+            .map(|s| (s.x, s.y, s.z)))
+    };
+    let mut current = at(fastfloor(z))?;
+    if current.is_none() {
+        let mut n = fastfloor(z);
+        while n >= 0 {
+            current = at(n)?;
+            if current.is_some() {
+                break;
+            }
+            n -= 1;
+        }
+    }
+    Ok(current)
 }

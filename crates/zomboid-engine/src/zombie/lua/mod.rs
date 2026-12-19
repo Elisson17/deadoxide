@@ -43,6 +43,7 @@ pub mod lua_event_manager;
 pub mod lua_events_table;
 pub mod lua_manager;
 pub mod map_objects;
+pub mod session_player;
 mod saved_character;
 pub mod ui_input;
 pub mod ui_runtime;
