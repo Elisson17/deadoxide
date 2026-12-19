@@ -195,6 +195,20 @@ impl GenericSpriteRenderState {
         }
     }
 
+    /// The world map Drawer's untextured VBORenderer quads and triangles (WorldMapRenderer.Drawer draws through
+    /// its own GL calls on the render thread; here as one TextureDraw each, in the UI's order): four corners (top
+    /// left, top right, bottom right, bottom left; a triangle repeats its last corner), one colour each.
+    pub fn render_quad_colors(&mut self, xy: [f32; 8], cols: [[f32; 4]; 4]) {
+        self.check_sprite_slots();
+        let n = self.num_sprites;
+        self.sprite[n].reset();
+        let c = cols.map(|[r, g, b, a]| color_to_abgr(r, g, b, a));
+        let [x0, y0, x1, y1, x2, y2, x3, y3] = xy;
+        self.sprite[n].create(None, x0, y0, x1, y1, x2, y2, x3, y3, c[0], c[1], c[2], c[3]);
+        self.style[n] = self.default_style;
+        self.num_sprites += 1;
+    }
+
     /// zombie.core.sprite.GenericSpriteRenderState.glEnable
     pub fn gl_enable(&mut self, a: i32) {
         self.check_sprite_slots();

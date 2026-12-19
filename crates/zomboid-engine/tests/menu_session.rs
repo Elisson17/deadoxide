@@ -894,6 +894,44 @@ fn profession_next_queues_avatar_and_appearance_controls_update_it() {
     assert_eq!(styled.clothing.len(), undressed.clothing.len() + 1);
 }
 
+/// WornItems.setItem: the installed BodyLocations.lua makes LongSkirt exclusive with Pants, so wearing a long skirt
+/// through the descriptor (as CharacterCreationMain's clothing combos do) takes the trousers off; the same location
+/// replaces its item.
+#[test]
+fn a_long_skirt_takes_the_trousers_off_the_descriptor() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    if !root.join("media/lua").is_dir() {
+        eprintln!("skipped: no game install; set PZ_ROOT");
+        return;
+    }
+    let cache = std::env::temp_dir().join(format!("pz-worn-exclusive-{}", std::process::id()));
+    std::fs::create_dir_all(&cache).expect("cache dir");
+    let mut session = MenuSession::boot(&root, &cache.to_string_lossy(), 0, false).expect("boot");
+    session.states.states = vec![MenuState::MainScreen];
+    session.states.loop_to_state = 0;
+    for frame in 0..60 {
+        session.mouse(0, 0, [false; 8], frame * 100);
+        session.frame(true).expect("main-menu frame");
+    }
+    session
+        .run_lua(
+            "local desc = MainScreen.instance.desc
+             local function loc(id) return ItemBodyLocation.get(ResourceLocation.of(id)) end
+             desc:setWornItem(loc('base:pants'), instanceItem('Base.Trousers_Denim'))
+             assert(desc:getWornItem(loc('base:pants')) ~= nil, 'trousers worn')
+             desc:setWornItem(loc('base:longskirt'), instanceItem('Base.Skirt_Long'))
+             assert(desc:getWornItem(loc('base:pants')) == nil, 'the long skirt left the trousers on')
+             assert(desc:getWornItem(loc('base:longskirt')) ~= nil, 'skirt worn')
+             desc:setWornItem(loc('base:longskirt'), nil)
+             assert(desc:getWornItem(loc('base:longskirt')) == nil, 'skirt removed')",
+        )
+        .expect("worn items follow BodyLocations.lua's exclusions");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 /// A stock single-player start runs the installed region and character screens and enters its selected world.
 #[test]
 fn new_game_enters_rosewood_with_the_customized_character() {

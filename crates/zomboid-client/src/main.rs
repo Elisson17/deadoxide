@@ -1639,6 +1639,7 @@ impl Gfx {
                     viewport: size,
                     ambient: cam.ambient,
                     square_depth: Some(world_depth::square_depth(center, [p.x, p.y, p.z])),
+                    ui_camera: None,
                 },
                 Some(depth),
                 pose,
@@ -1686,6 +1687,7 @@ impl Gfx {
                         viewport: size,
                         ambient: cam.ambient,
                         square_depth: None,
+                        ui_camera: None,
                     },
                     center,
                 )?;

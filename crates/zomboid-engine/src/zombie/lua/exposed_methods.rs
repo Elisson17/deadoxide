@@ -46,6 +46,8 @@ pub type MenuClothingAssets = (
 /// The Java state behind the exposed classes (statics in the original).
 #[derive(Default)]
 pub struct State {
+    /// zombie.worldMap.WorldMapImages.s_filenameToImages
+    pub world_map_images: RefCell<crate::zombie::world_map::world_map_images::WorldMapImagesCache>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
     /// SoundManager.pauseSoundAndMusic during the main menu's shutdown.

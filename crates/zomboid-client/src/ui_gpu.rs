@@ -586,6 +586,44 @@ impl UiGpu {
                     }
                 }
                 Type::GlDraw => {
+                    // an untextured draw that is not a one-colour rectangle from its top left (the world map's drop
+                    // shadow, a rotated line): its own corners and colours, the triangles 0-1-3 and 1-2-3
+                    let rect = d.x0 == d.x3
+                        && d.x1 == d.x2
+                        && d.y0 == d.y1
+                        && d.y2 == d.y3
+                        && d.x1 > d.x0
+                        && d.y2 > d.y0;
+                    if d.tex.is_none() && !(rect && d.single_col) {
+                        let alpha = if gl.alpha_test {
+                            gl.alpha_func
+                        } else {
+                            (519, 0.0)
+                        };
+                        let afunc = (alpha.0 - 512).clamp(0, 7) as u32;
+                        let corner = |x: f32, y: f32, c: i32| Vertex {
+                            pos: ndc(x, y),
+                            uv: [0.0, 0.0],
+                            col: (c as u32).to_le_bytes(),
+                            afunc,
+                            aref: alpha.1,
+                        };
+                        let p = [
+                            corner(d.x0, d.y0, d.col0),
+                            corner(d.x1, d.y1, d.col1),
+                            corner(d.x2, d.y2, d.col2),
+                            corner(d.x3, d.y3, d.col3),
+                        ];
+                        let first = verts.len() as u32;
+                        verts.extend_from_slice(&[p[0], p[1], p[3], p[1], p[2], p[3]]);
+                        calls.push(Call {
+                            first,
+                            key: gl.key(),
+                            tex: TexRef::White,
+                            reference: gl.func[1].clamp(0, 255) as u32,
+                        });
+                        continue;
+                    }
                     let (qw, qh) = (d.x1 - d.x0, d.y2 - d.y0);
                     if qw <= 0.0 || qh <= 0.0 {
                         continue;

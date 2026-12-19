@@ -1,6 +1,6 @@
-//! zombie.worldMap.UIWorldMap: the UIElement that shows the world map (the spawn selection screen's map), with the
-//! part of its WorldMapRenderer the Lua reaches: the renderer's boolean options. Not ported: the map data
-//! (WorldMap), the style, markers, symbols, the view (zoom, centre, matrices) and the rendering.
+//! zombie.worldMap.UIWorldMap: the UIElement that shows the world map (the spawn selection screen's map), with its
+//! WorldMap (data and image names, bounds), the WorldMapRenderer's boolean options and view (world_map_renderer.rs),
+//! and the UIWorldMapV1/V3 view API. Not ported: the map data's contents, the style, markers and symbols.
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -75,6 +75,8 @@ const BOOLEAN_OPTIONS: [(&str, bool); 49] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldMapRenderer {
     pub options: Vec<WorldMapBooleanOption>,
+    /// The view (world_map_renderer.rs)
+    pub view: super::world_map_renderer::WorldMapView,
 }
 
 impl Default for WorldMapRenderer {
@@ -90,6 +92,7 @@ impl Default for WorldMapRenderer {
                     value: d,
                 })
                 .collect(),
+            view: super::world_map_renderer::WorldMapView::default(),
         }
     }
 }
@@ -127,6 +130,8 @@ pub struct UIWorldMap {
     pub last_data_in_directory: Vec<String>,
     /// zombie.worldMap.WorldMap.images: the absolute path of each WorldMapImages added, in order.
     pub images: Vec<String>,
+    /// zombie.worldMap.WorldMap's minX, minY, maxX, maxY
+    pub bounds: super::world_map_renderer::WorldMapBounds,
 }
 
 impl UIWorldMap {
@@ -186,8 +191,233 @@ impl UIWorldMap {
                 data: Vec::new(),
                 last_data_in_directory: Vec::new(),
                 images: Vec::new(),
+                bounds: Default::default(),
             },
         )
+    }
+}
+
+/// The UI element's place: `getAbsoluteX/Y().intValue()` and `getWidth/Height()` (the API's setMap arguments).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiRect {
+    pub abs_x: f64,
+    pub abs_y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// zombie.worldMap.UIWorldMapV1 / V3: the view part of the API object (`this.worldMap`, `this.renderer` are the
+/// map's). `isDataLoaded` is false: the map data is not parsed (PLACEHOLDER).
+impl UIWorldMap {
+    fn has_data(&self) -> bool {
+        !self.data.is_empty()
+    }
+    fn has_images(&self) -> bool {
+        !self.images.is_empty()
+    }
+    fn set_map_from(&mut self, ui: UiRect) {
+        self.renderer.set_map(
+            ui.abs_x as i32,
+            ui.abs_y as i32,
+            ui.width as i32,
+            ui.height as i32,
+        );
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.setBoundsInSquares
+    pub fn api_set_bounds_in_squares(
+        &mut self,
+        min_x: i32,
+        min_y: i32,
+        max_x: i32,
+        max_y: i32,
+        ui: UiRect,
+    ) {
+        let b = &self.bounds;
+        let changed = min_x != b.min_x || min_y != b.min_y || max_x != b.max_x || max_y != b.max_y;
+        self.bounds = super::world_map_renderer::WorldMapBounds {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        };
+        if !self.renderer.view.has_map && ui.width > 0.0 {
+            self.set_map_from(ui);
+        }
+        if changed && (self.has_data() || self.has_images()) {
+            self.api_reset_view();
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.resetView
+    pub fn api_reset_view(&mut self) {
+        if self.has_images() && self.renderer.view.has_map {
+            let b = self.bounds;
+            self.renderer.reset_view(&b);
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.centerOn
+    pub fn api_center_on(&mut self, world_x: f32, world_y: f32) {
+        if self.has_data() || self.has_images() {
+            self.renderer.center_on(world_x, world_y);
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.moveView
+    pub fn api_move_view(&mut self, dx: f32, dy: f32) {
+        if self.has_data() || self.has_images() {
+            self.renderer.move_view(dx as i32, dy as i32);
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.zoomAt: `renderer.zoomAt((int) uiX, (int) uiY, -((int) delta))`
+    pub fn api_zoom_at(&mut self, ui_x: f32, ui_y: f32, delta: f32) {
+        if self.has_data() || self.has_images() {
+            let b = self.bounds;
+            self.renderer
+                .zoom_at(&b, ui_x as i32, ui_y as i32, (delta as i32).wrapping_neg());
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.setZoom
+    pub fn api_set_zoom(&mut self, zoom: f32) {
+        let b = self.bounds;
+        self.renderer.set_zoom(&b, zoom);
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.getBaseZoom
+    pub fn api_get_base_zoom(&self) -> f32 {
+        self.renderer.get_base_zoom(&self.bounds)
+    }
+
+    /// zombie.worldMap.UIWorldMapV3.transitionTo (`now_ms`: System.currentTimeMillis)
+    pub fn api_transition_to(&mut self, world_x: f32, world_y: f32, zoom_f: f32, now_ms: i64) {
+        if self.has_images() && self.renderer.view.has_map {
+            let b = self.bounds;
+            self.renderer
+                .transition_to(&b, world_x, world_y, zoom_f, now_ms);
+        }
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.getZoomF: the displayed zoom
+    pub fn api_get_zoom_f(&self) -> f32 {
+        self.renderer.view.display_zoom_f
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.getWorldScale
+    pub fn api_get_world_scale(&self) -> f32 {
+        self.renderer
+            .get_world_scale(self.renderer.view.display_zoom_f)
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.uiToWorldX(uiX, uiY)
+    pub fn api_ui_to_world_x(&self, ui_x: f32, ui_y: f32) -> f32 {
+        if !self.has_data() && !self.has_images() {
+            return 0.0;
+        }
+        let v = &self.renderer.view;
+        self.renderer.ui_to_world_x(
+            ui_x,
+            ui_y,
+            v.display_zoom_f,
+            v.center_world_x,
+            &v.model_view_projection,
+        )
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.uiToWorldY(uiX, uiY) (it passes centerWorldY for both centres; only Y is read)
+    pub fn api_ui_to_world_y(&self, ui_x: f32, ui_y: f32) -> f32 {
+        if !self.has_data() && !self.has_images() {
+            return 0.0;
+        }
+        let v = &self.renderer.view;
+        self.renderer.ui_to_world_y(
+            ui_x,
+            ui_y,
+            v.display_zoom_f,
+            v.center_world_y,
+            &v.model_view_projection,
+        )
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.uiToWorldX(uiX, uiY, zoomF, centerWorldX, centerWorldY)
+    pub fn api_ui_to_world_x5(&self, ui_x: f32, ui_y: f32, zoom_f: f32, cx: f32) -> f32 {
+        let v = &self.renderer.view;
+        self.renderer
+            .ui_to_world_x(ui_x, ui_y, zoom_f, cx, &v.model_view_projection)
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.uiToWorldY(uiX, uiY, zoomF, centerWorldX, centerWorldY)
+    pub fn api_ui_to_world_y5(&self, ui_x: f32, ui_y: f32, zoom_f: f32, cy: f32) -> f32 {
+        let v = &self.renderer.view;
+        self.renderer
+            .ui_to_world_y(ui_x, ui_y, zoom_f, cy, &v.model_view_projection)
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.worldToUIX(worldX, worldY)
+    pub fn api_world_to_ui_x(&self, world_x: f32, world_y: f32) -> f32 {
+        if !self.has_data() && !self.has_images() {
+            return 0.0;
+        }
+        let v = &self.renderer.view;
+        self.renderer.world_to_ui_x(
+            world_x,
+            world_y,
+            v.display_zoom_f,
+            v.center_world_x,
+            v.center_world_y,
+            &v.model_view_projection,
+        )
+    }
+
+    /// zombie.worldMap.UIWorldMapV1.worldToUIY(worldX, worldY)
+    pub fn api_world_to_ui_y(&self, world_x: f32, world_y: f32) -> f32 {
+        if !self.has_data() && !self.has_images() {
+            return 0.0;
+        }
+        let v = &self.renderer.view;
+        self.renderer.world_to_ui_y(
+            world_x,
+            world_y,
+            v.display_zoom_f,
+            v.center_world_x,
+            v.center_world_y,
+            &v.model_view_projection,
+        )
+    }
+
+    /// zombie.worldMap.WorldMap.getWorldMapImagesByFileName: the first added images whose path equals the name,
+    /// case ignored.
+    pub fn get_world_map_images_by_file_name(&self, absolute_path: &str) -> Option<&str> {
+        if string_utils::is_null_or_whitespace(Some(absolute_path)) {
+            return None;
+        }
+        self.images
+            .iter()
+            .find(|i| crate::java::equals_ignore_case(absolute_path, i))
+            .map(String::as_str)
+    }
+
+    /// zombie.worldMap.UIWorldMapV3.addImagePyramid (after the `media/` lookup): the images are added; the first
+    /// images of a map with bounds give the renderer its map and reset the view.
+    pub fn api_add_image_pyramid(
+        &mut self,
+        abs: &str,
+        cache: &mut super::world_map_images::WorldMapImagesCache,
+        exists: bool,
+        ui: UiRect,
+    ) {
+        let had_images = self.has_images();
+        if !string_utils::is_null_or_whitespace(Some(abs))
+            && cache.get_or_create_with_file_name(abs, exists).is_some()
+        {
+            self.add_images_file(abs, exists);
+        }
+        if !had_images && self.bounds.get_width_in_squares() > 1 && ui.width > 0.0 {
+            self.set_map_from(ui);
+            self.api_reset_view();
+        }
     }
 }
 

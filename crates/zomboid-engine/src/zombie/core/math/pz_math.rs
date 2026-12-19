@@ -135,6 +135,15 @@ pub fn floor(val: f32) -> f32 {
     fastfloor(val) as f32
 }
 
+/// zombie.core.math.PZMath.ceil (float): `(int)(val + 0.9999999F)` for val >= 0, else `(int)(val - 1.0E-7F)`.
+pub fn ceil(val: f32) -> f32 {
+    if val >= 0.0 {
+        (val + 0.999_999_9_f32) as i32 as f32
+    } else {
+        (val - 1.0E-7_f32) as i32 as f32
+    }
+}
+
 /// zombie.core.math.PZMath.frac.
 pub fn frac(val: f32) -> f32 {
     val - floor(val)
