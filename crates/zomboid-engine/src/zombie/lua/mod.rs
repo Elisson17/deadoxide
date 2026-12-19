@@ -15,6 +15,7 @@ pub mod exposed_game;
 pub mod exposed_game_time;
 pub mod exposed_health_panel;
 pub mod exposed_radial_menu;
+pub mod exposed_survival_guide;
 pub mod exposed_vehicle_gauge;
 pub mod exposed_inventory_item;
 pub mod exposed_io;

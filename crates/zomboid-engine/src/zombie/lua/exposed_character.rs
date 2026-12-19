@@ -76,7 +76,7 @@ fn owner(cf: &FrameRef, class: &str) -> Result<Rc<IsoPlayerObject>, Fail> {
 }
 
 /// The registry location of a CharacterTrait argument (null: NullPointerException, as the map lookups unbox null).
-fn trait_arg(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
+pub(super) fn trait_arg(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
     match cf.get(i) {
         Object::Userdata(u) if u.class().name == CHARACTER_TRAIT => {
             let o = u.as_any().downcast_ref::<JavaObject>().ok_or_else(npe)?;

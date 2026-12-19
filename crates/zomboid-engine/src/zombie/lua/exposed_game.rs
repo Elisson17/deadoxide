@@ -978,14 +978,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ))),
             })
         },
-        // isUnstableScriptNameSpam: `return false`; getFirstYear: `return 1993`
+        // isUnstableScriptNameSpam: `return false`
         ("zombie.SandboxOptions", "isUnstableScriptNameSpam") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_sandbox_options(cf, |_| super::exposed_methods::ret_bool(cf, false))
-        },
-        ("zombie.SandboxOptions", "getFirstYear") => |_, _, cf, n| {
-            want_args(n, true, 0)?;
-            with_sandbox_options(cf, |_| super::exposed_methods::ret_int(cf, 1993))
         },
         // getElecShutModifier / getTimeSinceApo: `elecShutModifier.getValue()` / `timeSinceApo.getValue()` (an
         // integer and an enum option)

@@ -343,6 +343,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
             })
         },
+        // IsoGameCharacter.hasTrait(CharacterTrait): `characterTraits.get(trait)`; hasTrait(CharacterTrait...)
+        // with more arguments: any of them
+        "hasTrait" => |_, _, cf, n| {
+            if n < 2 {
+                want_args(n, true, 1)?;
+            }
+            // every argument is converted before the call
+            let traits = (1..n)
+                .map(|i| super::exposed_character::trait_arg(cf, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            player!(cf, p, {
+                let v = {
+                    let player = p.player.borrow();
+                    traits.iter().any(|t| player.character.traits.get(t))
+                };
+                ret_bool(cf, v)
+            })
+        },
         // IsoGameCharacter.isAsleep: `asleep`
         "isAsleep" => |_, _, cf, n| {
             want_args(n, true, 0)?;
