@@ -47,7 +47,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 246] = [
+pub static JAVA_CLASSES: [JavaClass; 254] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -296,10 +296,18 @@ pub static JAVA_CLASSES: [JavaClass; 246] = [
     JavaClass { name: "zombie.ai.states.ClimbDownState", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.Lua.GameFile", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.ai.states.ForceOpenState", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.traits.CharacterTraits", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.BodyDamage", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.BodyPart", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.Fitness", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.BodyDamage.Nutrition", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.IsoGameCharacter$XP", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.Safety", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.Moodles.Moodles", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 213] = [
+pub static CLASSES: [Exposed; 221] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1790,6 +1798,62 @@ pub static CLASSES: [Exposed; 213] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("instance", S::Method(1))],
         methods: &[],
+    },
+    Exposed {
+        class: 246,
+        global: Some("CharacterTraits"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("ObeseStrengthPenalty", S::Object(124, "")), ("OverweightStrengthPenalty", S::Object(124, "")), ("AllThumbsStrengthPenalty", S::Object(124, "")), ("DextrousStrengthBonus", S::Object(124, "")), ("BurglarStrengthBonus", S::Object(124, "")), ("GymnastStrengthBonus", S::Object(124, "")), ("ObeseClimbingPenalty", S::Object(126, "")), ("OverweightClimbingPenalty", S::Object(126, "")), ("ClumsyClimbingPenaltyDivisor", S::Object(126, "")), ("AwkwardGlovesClimbingPenaltyDivisor", S::Object(126, "")), ("RegularGlovesClimbingBonus", S::Object(126, "")), ("PerkClimbingBonusMultiplier", S::Object(126, "")), ("EnduranceClimbingPenaltyMultiplier", S::Object(126, "")), ("DrunkClimbingPenaltyMultiplier", S::Object(126, "")), ("HeavyLoadClimbingPenaltyMultiplier", S::Object(126, "")), ("PainClimbingPenaltyMultiplier", S::Object(126, "")), ("AllThumbsClimbingPenalty", S::Object(126, "")), ("DextrousClimbingBonus", S::Object(126, "")), ("BurglarClimbingBonus", S::Object(126, "")), ("GymnastClimbingBonus", S::Object(126, "")), ("HealthReductionMultiplierModerate", S::Object(126, "")), ("HealthReductionMultiplierSevere", S::Object(126, "")), ("BASE_DETECTION_RANGE", S::Object(126, "")), ("FATIGUE_THRESHOLD", S::Object(126, "")), ("FATIGUE_SCALE", S::Object(126, "")), ("HARD_OF_HEARING_RANGE_PENALTY", S::Object(126, "")), ("DEAF_DETECTION_RANGE", S::Object(126, "")), ("KEEN_HEARING_RANGE_BONUS", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("remove", 1), ("load", 1), ("add", 1), ("get", 1), ("set", 1), ("write", 1), ("save", 1), ("read", 1), ("getTraitDamageDealtReductionModifier", 1), ("getTraitEnduranceLossModifier", 1), ("getTraitWeatherPenaltyModifier", 1), ("getKnownTraits", 1), ("getTraits", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 247,
+        global: Some("BodyDamage"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("getSicknessFromCorpsesRate", S::Method(1)), ("damageFromSpikedArmor", S::Method(1)), ("InfectionLevelToZombify", S::Object(126, "")), ("new", S::Method(1))],
+        methods: &[("load", 1), ("save", 1), ("IsSneezingCoughing", 1), ("setCurrentNumZombiesVisible", 1), ("setHealthReductionFromSevereBadMoodles", 1), ("getGeneralWoundInfectionLevel", 1), ("setInfectionMortalityDuration", 1), ("setSeverlyReducedHealthAddition", 1), ("getHealthReductionFromSevereBadMoodles", 1), ("getInfectionMortalityDuration", 1), ("setBoredomDecreaseFromReading", 1), ("getStandardPainReductionWhenWell", 1), ("setStandardPainReductionWhenWell", 1), ("getBoredomDecreaseFromReading", 1), ("getSeverlyReducedHealthAddition", 1), ("setStandardHealthFromFoodTime", 1), ("getCurrentNumZombiesVisible", 1), ("getStandardHealthFromFoodTime", 1), ("getNumPartsBleeding", 1), ("getOverallBodyHealth", 1), ("getThermoregulator", 1), ("getNumPartsBitten", 1), ("getNumPartsScratched", 1), ("IsFakeInfected", 2), ("AddRandomDamageFromZombie", 1), ("setOverallBodyHealth", 1), ("setPainReduction", 1), ("getPainReduction", 1), ("getColdReduction", 1), ("setColdReduction", 1), ("setHealthFromFoodTimer", 1), ("JustDrankBoozeFluid", 1), ("JustAteFood", 3), ("getHealthFromFoodTimer", 1), ("getBodyPart", 1), ("ReduceGeneralHealth", 1), ("getBodyParts", 1), ("JustReadSomething", 1), ("AddDamage", 2), ("setBodyPartsLastState", 1), ("doBodyPartsHaveInjuries", 1), ("areBodyPartsBleeding", 1), ("doesBodyPartHaveInjury", 1), ("DamageFromAnimal", 1), ("RestoreToFullHealth", 1), ("getParentChar", 1), ("SetCauterized", 2), ("DisableFakeInfection", 1), ("IsBleedingStemmed", 2), ("IsCauterized", 2), ("SetBleedingStemmed", 2), ("getColdStrength", 1), ("setWasDraggingCorpse", 1), ("setIsOnFire", 1), ("ReducePanic", 1), ("JustDrankBooze", 1), ("isReduceFakeInfection", 1), ("isIsFakeInfected", 1), ("getPanicReductionValue", 1), ("setReduceFakeInfection", 1), ("getSneezeCoughActive", 1), ("setSneezeCoughActive", 1), ("getNastyColdSneezeTimerMin", 1), ("getNastyColdSneezeTimerMax", 1), ("setTimeToSneezeOrCough", 1), ("calculateOverallHealth", 1), ("loadMainFields", 1), ("getSneezeCoughDelay", 1), ("getColdSneezeTimerMin", 1), ("saveMainFields", 1), ("getTimeToSneezeOrCough", 1), ("setHasACold", 1), ("getPanicIncreaseValueFrame", 1), ("getOldNumZombiesVisible", 1), ("setOldNumZombiesVisible", 1), ("IncreasePanic", 1), ("getDrunkIncreaseValue", 1), ("getWasDraggingCorpse", 1), ("getMildColdSneezeTimerMin", 1), ("getColdSneezeTimerMax", 1), ("getMildColdSneezeTimerMax", 1), ("getCatchACold", 1), ("setSneezeCoughTime", 1), ("setColdStrength", 1), ("getSmokerSneezeTimerMin", 1), ("getSmokerSneezeTimerMax", 1), ("isBurntToDeath", 1), ("setCatchACold", 1), ("getPainReductionFromMeds", 1), ("SetScratched", 2), ("getInitialBitePain", 1), ("pickMortalityDuration", 1), ("UpdateDiscomfort", 1), ("getReducedHealthAddition", 1), ("getHealthFromFood", 1), ("UpdateDraggingCorpse", 1), ("setBurntToDeath", 1), ("setInfectionTime", 1), ("GetBaseCorpseSickness", 1), ("UpdateStrength", 1), ("TriggerSneezeCough", 1), ("getSneezeCoughTime", 1), ("getDamageModCount", 1), ("getStandardHealthAddition", 1), ("getDrunkReductionValue", 1), ("UpdateWetness", 1), ("getInfectionGrowthRate", 1), ("AddGeneralHealth", 1), ("setIsFakeInfected", 1), ("isBodyPartBleeding", 1), ("getColdProgressionRate", 1), ("getInitialThumpPain", 1), ("setDamageModCount", 1), ("UpdatePanicState", 1), ("UpdateBoredom", 1), ("getSleepingHealthAddition", 1), ("applyDamageFromWeapon", 1), ("getInitialScratchPain", 1), ("setInfected", 1), ("getInfectionTime", 1), ("IsScratched", 2), ("DrawUntexturedQuad", 1), ("SetBleeding", 2), ("IsDeepWounded", 1), ("getApparentInfectionLevel", 1), ("SetScratchedFromWeapon", 1), ("ShowDebugInfo", 1), ("JustTookPill", 1), ("SetBandaged", 1), ("JustTookPainMeds", 1), ("IncreasePanicFloat", 1), ("WasBurntToDeath", 1), ("getBodyPartsLastState", 1), ("getBodyPartHealth", 2), ("getBodyPartName", 2), ("isNeckBleeding", 1), ("setNastyColdSneezeTimerMax", 1), ("setColdSneezeTimerMax", 1), ("decreaseBodyWetness", 1), ("setDrunkIncreaseValue", 1), ("setColdProgressionRate", 1), ("setNastyColdSneezeTimerMin", 1), ("UseBandageOnMostNeededPart", 1), ("setContinualPainIncrease", 1), ("setPanicReductionValue", 1), ("AddRandomDamage", 1), ("getRemotePainLevel", 1), ("setInitialWoundPain", 1), ("setRemotePainLevel", 1), ("increaseBodyWetness", 1), ("setStandardHealthAddition", 1), ("getContinualPainIncrease", 1), ("setMildColdSneezeTimerMin", 1), ("setSneezeCoughDelay", 1), ("setColdSneezeTimerMin", 1), ("getColdDamageStage", 1), ("setInfectionGrowthRate", 1), ("setMildColdSneezeTimerMax", 1), ("setColdDamageStage", 1), ("setReducedHealthAddition", 1), ("setHealthFromFood", 1), ("setPainReductionFromMeds", 1), ("setInitialThumpPain", 1), ("setInitialBitePain", 1), ("setInitialScratchPain", 1), ("setSleepingHealthAddition", 1), ("getInitialWoundPain", 1), ("setPanicIncreaseValue", 1), ("setDrunkReductionValue", 1), ("splatBloodFloorBig", 1), ("HasInjury", 1), ("IsInfected", 3), ("Update", 1), ("getHealth", 1), ("OnFire", 1), ("addStiffness", 2), ("DamageFromWeapon", 1), ("isHasACold", 1), ("UpdateCold", 1), ("SetCut", 1), ("isInfected", 1), ("IsOnFire", 1), ("isIsOnFire", 1), ("SetBitten", 3), ("IsBandaged", 2), ("isInf", 1), ("setInf", 1), ("IsCut", 1), ("IsStitched", 2), ("IsBleeding", 2), ("IsWounded", 2), ("SetWounded", 2), ("IsBitten", 2), ("getPanicIncreaseValue", 1), ("setScratchedWindow", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 248,
+        global: Some("BodyPart"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getType", 1), ("getIndex", 1), ("sync", 2), ("getBandageNeededDamageLevel", 1), ("ReduceHealth", 1), ("getBurnSpeedModifier", 1), ("getBurnTime", 1), ("getStitchTime", 1), ("getDeepWoundSpeedModifier", 1), ("getBiteTime", 1), ("deepWounded", 1), ("getAdditionalPain", 2), ("getScratchSpeedModifier", 1), ("getCutSpeedModifier", 1), ("getDeepWoundTime", 1), ("getScratchTime", 1), ("getFractureTime", 1), ("getSplintFactor", 1), ("IsFakeInfected", 1), ("bitten", 1), ("scratched", 1), ("generateDeepWound", 1), ("setStiffness", 1), ("generateFractureNew", 1), ("setScratched", 1), ("AddDamage", 1), ("isCut", 1), ("setCut", 2), ("setCutTime", 1), ("generateFracture", 1), ("getBleedingTime", 1), ("setBleedingTime", 1), ("generateDeepShardWound", 1), ("isDeepWounded", 1), ("setScratchTime", 1), ("RestoreToFullHealth", 1), ("setBandageLife", 1), ("getBandageLife", 1), ("setBiteTime", 1), ("setInfectedWound", 1), ("getAlcoholLevel", 1), ("setFractureTime", 1), ("setBurnTime", 1), ("getGarlicFactor", 1), ("setAlcoholLevel", 1), ("setGarlicFactor", 1), ("setBleeding", 1), ("getStiffness", 1), ("generateZombieInfection", 1), ("setBandageType", 1), ("setGetSplintXp", 1), ("setPlantainFactor", 1), ("getComfreyFactor", 1), ("manipulatingUsername", 1), ("isInfectedWound", 1), ("setHaveGlass", 1), ("setGetStitchXp", 1), ("getParentChar", 1), ("getWoundInfectionLevel", 1), ("setHaveBullet", 1), ("getLastTimeBurnWash", 1), ("getPlantainFactor", 1), ("setNeedBurnWash", 1), ("setLastTimeBurnWash", 1), ("setBandaged", 2), ("setGetBandageXp", 1), ("setWoundInfectionLevel", 1), ("isNeedBurnWash", 1), ("getDistToCore", 1), ("getSkinSurface", 1), ("setSplintFactor", 1), ("setComfreyFactor", 1), ("setStitchTime", 1), ("generateBleeding", 1), ("setStitched", 1), ("setDeepWoundTime", 1), ("setDeepWounded", 1), ("SetScratchedWeapon", 1), ("getInnerTemperature", 1), ("setManipulatingUsername", 1), ("SetCauterized", 1), ("isGetStitchXp", 1), ("SetInfected", 1), ("getBandageType", 1), ("DisableFakeInfection", 1), ("setCutSpeedModifier", 1), ("getThermalNode", 1), ("damageFromFirearm", 1), ("getSplintItem", 1), ("SetFakeInfected", 1), ("isGetBandageXp", 1), ("SetScratchedWindow", 1), ("setScratchSpeedModifier", 1), ("isGetSplintXp", 1), ("DamageUpdate", 1), ("IsBleedingStemmed", 1), ("IsCauterized", 1), ("getSkinTemperature", 1), ("setDeepWoundSpeedModifier", 1), ("setBurnSpeedModifier", 1), ("SetBleedingStemmed", 1), ("getDamageScaler", 1), ("isBandageDirty", 1), ("setSplintItem", 1), ("setBurned", 1), ("bandaged", 1), ("haveBullet", 1), ("HasInjury", 1), ("haveGlass", 1), ("getPain", 1), ("isSplint", 1), ("getCutTime", 1), ("IsInfected", 1), ("getHealth", 1), ("isBurnt", 1), ("addStiffness", 1), ("hasDirtyClothing", 1), ("hasBloodyClothing", 1), ("syncWrite", 1), ("bleeding", 1), ("stitched", 1), ("getWetness", 1), ("SetHealth", 1), ("setWetness", 1), ("AddHealth", 1), ("SetBitten", 2), ("setSplint", 1), ("setAdditionalPain", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 249,
+        global: Some("Fitness"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("load", 1), ("getParent", 1), ("init", 1), ("save", 1), ("setParent", 1), ("getCurrentExeStiffnessTimer", 1), ("initRegularityMapProfession", 1), ("getRegularityMap", 1), ("resetValues", 1), ("incFutureStiffness", 1), ("setRegularityMap", 1), ("exerciseRepeat", 1), ("getRegularity", 1), ("setCurrentExercise", 1), ("incRegularity", 1), ("reduceEndurance", 1), ("getCurrentExeStiffnessInc", 1), ("removeStiffnessValue", 1), ("onGoingStiffness", 1), ("getCurrentExe", 1), ("incStats", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 250,
+        global: Some("Nutrition"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("load", 1), ("save", 1), ("applyWeightFromTraits", 1), ("setCalories", 1), ("getCalories", 1), ("getCarbohydrates", 1), ("setCarbohydrates", 1), ("setProteins", 1), ("getProteins", 1), ("canAddFitnessXp", 1), ("getWeight", 1), ("setWeight", 1), ("getLipids", 1), ("setLipids", 1), ("setIncWeight", 1), ("setDecWeight", 1), ("applyTraitFromWeight", 1), ("characterHaveWeightTrouble", 1), ("setIncWeightLot", 1), ("isDecWeight", 1), ("isIncWeightLot", 1), ("isIncWeight", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 251,
+        global: Some("XP"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("load", 1), ("save", 1), ("getMultiplier", 1), ("setLevel", 1), ("getLevel", 1), ("addXpMultiplier", 1), ("setXPToLevel", 1), ("AddXP", 6), ("getXP", 1), ("AddXPNoMultiplier", 1), ("AddXPHaloText", 1), ("getMultiplierMap", 1), ("getPerkBoost", 1), ("setPerkBoost", 1), ("setTotalXP", 1), ("getTotalXp", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 252,
+        global: Some("Safety"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(2))],
+        methods: &[("load", 1), ("isEnabled", 1), ("save", 1), ("copyFrom", 1), ("getDescription", 1), ("getCharacter", 1), ("setLast", 1), ("setEnabled", 1), ("getToggle", 1), ("isLast", 1), ("setToggle", 1), ("setCooldown", 1), ("toggleSafety", 1), ("isToggleAllowed", 1), ("getCooldown", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 253,
+        global: Some("Moodles"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("NeutralMoodleType", S::Object(124, "")), ("GoodMoodleType", S::Object(124, "")), ("BadMoodleType", S::Object(124, "")), ("new", S::Method(1))],
+        methods: &[("isMaxMoodleLevel", 1), ("getMoodleLevel", 1), ("Update", 1), ("UI_RefreshNeeded", 1), ("setMoodlesStateChanged", 1), ("getMoodleDescriptionString", 1), ("getMoodleDisplayString", 1), ("getGoodBadNeutral", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

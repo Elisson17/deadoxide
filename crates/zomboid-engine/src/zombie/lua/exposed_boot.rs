@@ -1336,14 +1336,24 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     })
 }
 
-/// Runs `f` on a SurvivorDesc receiver.
-fn with_desc<T>(cf: &FrameRef, f: impl FnOnce(&mut SurvivorDesc) -> T) -> Result<T, Fail> {
-    Ok(with_this!(
-        cf,
-        SurvivorDescObject,
-        d,
-        f(&mut d.0.borrow_mut())
-    ))
+/// Runs `f` on a SurvivorDesc receiver: a descriptor of its own, or a character's `descriptor`
+/// (exposed_character::PartObject).
+pub(super) fn with_desc<T>(
+    cf: &FrameRef,
+    f: impl FnOnce(&mut SurvivorDesc) -> T,
+) -> Result<T, Fail> {
+    if let Object::Userdata(u) = cf.get(0) {
+        if let Some(d) = u.as_any().downcast_ref::<SurvivorDescObject>() {
+            return Ok(f(&mut d.0.borrow_mut()));
+        }
+        if let Some(r) = super::exposed_character::with_descriptor(&u, f) {
+            return r;
+        }
+    }
+    // the receiver check's own error (a receiver of another type)
+    Err(super::exposed_methods::this::<SurvivorDescObject>(cf)
+        .err()
+        .unwrap_or_else(npe))
 }
 
 /// A SurvivorDesc setter's String argument. The port's fields are not nullable: null is not ported.

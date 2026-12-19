@@ -18,6 +18,9 @@ use crate::zombie::lua::exposer::class_named;
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimatedModel {
     pub outfit_name: Option<String>,
+    /// `female` / `zombie`: set with the outfit name (setOutfitName)
+    pub female: bool,
+    pub zombie: bool,
     pub state: Option<String>,
     /// `angle` (a Vector2)
     pub angle: (f32, f32),
@@ -30,6 +33,8 @@ impl Default for AnimatedModel {
     fn default() -> Self {
         AnimatedModel {
             outfit_name: None,
+            female: false,
+            zombie: false,
             state: None,
             angle: (0.0, 0.0),
             isometric: true,

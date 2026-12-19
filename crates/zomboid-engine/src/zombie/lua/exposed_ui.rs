@@ -1389,6 +1389,19 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             with_model(cf, |m| m.animated_model.state = v)?;
             Ok(0)
         },
+        // UI3DModel.setOutfitName(String, boolean, boolean): AnimatedModel.setOutfitName, `outfitName`, `female`
+        // and `zombie` (the model is made from them when it is drawn)
+        "setOutfitName" => |_, _, cf, n| {
+            want_args(n, true, 3)?;
+            let name = string_arg(cf, 1)?;
+            let (female, zombie) = (boolean_arg(cf, 2)?, boolean_arg(cf, 3)?);
+            with_model(cf, |m| {
+                m.animated_model.outfit_name = name;
+                m.animated_model.female = female;
+                m.animated_model.zombie = zombie;
+            })?;
+            Ok(0)
+        },
         "getState" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_model(cf, |m| m.animated_model.state.clone())?;

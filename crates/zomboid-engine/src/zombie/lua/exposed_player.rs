@@ -50,6 +50,10 @@ pub struct IsoPlayerObject {
     pub max_weight: i32,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
+    /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
+    /// (exposed_character), keyed by Java class
+    pub parts:
+        RefCell<std::collections::HashMap<&'static str, Rc<super::exposed_character::PartObject>>>,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -177,6 +181,7 @@ impl IsoPlayerObject {
             is_aiming: false,
             max_weight: 8,
             worn: RefCell::new(None),
+            parts: RefCell::new(std::collections::HashMap::new()),
         })
     }
 
@@ -296,6 +301,41 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 cf,
                 p,
                 ret_bool(cf, has_trait(p, &["Inventive", "Inventive_prof"]))
+            )
+        },
+        // IsoGameCharacter.isFemale: `getCharacterGender() == CharacterGender.FEMALE`, where getCharacterGender is
+        // FEMALE without a descriptor and the descriptor's `characterGender` otherwise (SurvivorDesc.load reads it
+        // as the saved `female` int)
+        "isFemale" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let female = p
+                    .player
+                    .borrow()
+                    .character
+                    .descriptor
+                    .as_ref()
+                    .is_none_or(|d| d.female);
+                ret_bool(cf, female)
+            })
+        },
+        // IsoGameCharacter.getDescriptor: `descriptor` (one object; IsoPlayer.load reads it, null never on a player)
+        "getDescriptor" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                if p.player.borrow().character.descriptor.is_none() {
+                    return ret(cf, Object::Nil);
+                }
+                super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
+            })
+        },
+        // IsoGameCharacter.getCharacterTraits: `characterTraits` (one object)
+        "getCharacterTraits" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::CHARACTER_TRAITS)
             )
         },
         // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when

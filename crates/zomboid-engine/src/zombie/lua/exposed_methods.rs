@@ -1110,6 +1110,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_character::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1255,6 +1258,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_player::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_character::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {

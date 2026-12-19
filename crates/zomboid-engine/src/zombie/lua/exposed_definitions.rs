@@ -86,7 +86,7 @@ fn definition(s: &Rc<JavaStatics>, profession: bool, index: usize) -> Object {
 }
 
 /// The registry constant of `class` at location `l`, the object the exposer published for its static field.
-fn registry_constant(s: &Rc<JavaStatics>, class: &str, l: &ResourceLocation) -> Object {
+pub(super) fn registry_constant(s: &Rc<JavaStatics>, class: &str, l: &ResourceLocation) -> Object {
     use super::exposed_table::{CLASSES, JAVA_CLASSES};
     for e in CLASSES.iter() {
         if JAVA_CLASSES[usize::from(e.class)].name != class {
@@ -279,17 +279,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.characters.SurvivorDesc.getCharacterProfession: a new descriptor is unemployed.
         return Some(|s, _, cf, n| {
             want_args(n, true, 0)?;
-            let value =
-                super::exposed_methods::this::<super::exposed_boot::SurvivorDescObject>(cf)?;
-            let desc = value
-                .as_any()
-                .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
-                .ok_or_else(npe)?;
-            let desc = desc.0.borrow();
-            let profession = if desc.profession.is_empty() {
+            let profession = super::exposed_boot::with_desc(cf, |d| d.profession.clone())?;
+            let profession = if profession.is_empty() {
                 s.field(PROFESSION, "UNEMPLOYED")
             } else {
-                ResourceLocation::of(&desc.profession)
+                ResourceLocation::of(&profession)
                     .ok()
                     .map_or(Object::Nil, |location| {
                         registry_constant(s, PROFESSION, &location)
