@@ -50,6 +50,22 @@ pub struct IsoPlayerObject {
     pub max_weight: i32,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
+    /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
+    /// (exposed_character), keyed by Java class
+    /// IsoObject.table as the live Lua table (made from the saved one, or new, by the first getModData). Saving
+    /// it back into `moving.table` is not ported (the session does not save the player yet).
+    pub mod_data: RefCell<Option<crate::se::krka::kahlua::vm::object::TableRef>>,
+    /// IsoPlayer.seeDesignationZone (false), selectedZoneForHighlight (null), selectedZonesForHighlight (empty),
+    /// offSetXUi / offSetYUi (0): fields the save does not hold
+    pub see_designation_zone: std::cell::Cell<bool>,
+    pub selected_zone_for_highlight: std::cell::Cell<Option<f64>>,
+    pub selected_zones_for_highlight: RefCell<Vec<f64>>,
+    pub off_set_ui: std::cell::Cell<(i32, i32)>,
+    /// IsoGameCharacter.moodles: the simulated player's (`session_player`), None before the first frame in game
+    pub moodles: RefCell<Option<crate::zombie::characters::moodles::moodles::Moodles>>,
+    pub parts: RefCell<
+        std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>,
+    >,
 }
 
 /// A player's zombie.inventory.ItemContainer (`IsoGameCharacter.inventory`) as a Lua value.
@@ -177,6 +193,13 @@ impl IsoPlayerObject {
             is_aiming: false,
             max_weight: 8,
             worn: RefCell::new(None),
+            parts: RefCell::new(std::collections::HashMap::new()),
+            mod_data: RefCell::new(None),
+            see_designation_zone: std::cell::Cell::new(false),
+            selected_zone_for_highlight: std::cell::Cell::new(None),
+            selected_zones_for_highlight: RefCell::new(Vec::new()),
+            off_set_ui: std::cell::Cell::new((0, 0)),
+            moodles: RefCell::new(None),
         })
     }
 
@@ -298,6 +321,212 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, has_trait(p, &["Inventive", "Inventive_prof"]))
             )
         },
+        // IsoGameCharacter.isFemale: `getCharacterGender() == CharacterGender.FEMALE`, where getCharacterGender is
+        // FEMALE without a descriptor and the descriptor's `characterGender` otherwise (SurvivorDesc.load reads it
+        // as the saved `female` int)
+        "isFemale" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let female = p
+                    .player
+                    .borrow()
+                    .character
+                    .descriptor
+                    .as_ref()
+                    .is_none_or(|d| d.female);
+                ret_bool(cf, female)
+            })
+        },
+        // IsoGameCharacter.getDescriptor: `descriptor` (one object; IsoPlayer.load reads it, null never on a player)
+        "getDescriptor" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                if p.player.borrow().character.descriptor.is_none() {
+                    return ret(cf, Object::Nil);
+                }
+                super::exposed_character::part(cf, p, super::exposed_character::SURVIVOR_DESC)
+            })
+        },
+        // IsoGameCharacter.hasTrait(CharacterTrait): `characterTraits.get(trait)`; hasTrait(CharacterTrait...)
+        // with more arguments: any of them
+        "hasTrait" => |_, _, cf, n| {
+            if n < 2 {
+                want_args(n, true, 1)?;
+            }
+            // every argument is converted before the call
+            let traits = (1..n)
+                .map(|i| super::exposed_character::trait_arg(cf, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            player!(cf, p, {
+                let v = {
+                    let player = p.player.borrow();
+                    traits.iter().any(|t| player.character.traits.get(t))
+                };
+                ret_bool(cf, v)
+            })
+        },
+        // IsoGameCharacter.isAsleep: `asleep`
+        "isAsleep" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.player.borrow().character.asleep;
+                ret_bool(cf, v)
+            })
+        },
+        // IsoPlayer.isSeeDesignationZone / setSeeDesignationZone: `seeDesignationZone`
+        "isSeeDesignationZone" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.see_designation_zone.get()))
+        },
+        "setSeeDesignationZone" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::bool_arg(cf, 1)?;
+            player!(cf, p, {
+                p.see_designation_zone.set(v);
+                Ok(0)
+            })
+        },
+        // IsoPlayer.addSelectedZoneForHighlight(Double): added unless `contains` (Double.equals: the bits)
+        "addSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = nullable_double(cf, 1)?;
+            player!(cf, p, {
+                let mut l = p.selected_zones_for_highlight.borrow_mut();
+                // a null id: ArrayList.contains(null) is false for a list of Doubles, then null is added; the
+                // port keeps Doubles only
+                let v = v.ok_or_else(npe)?;
+                if !l.iter().any(|d| d.to_bits() == v.to_bits()) {
+                    l.push(v);
+                }
+                Ok(0)
+            })
+        },
+        "resetSelectedZonesForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                p.selected_zones_for_highlight.borrow_mut().clear();
+                Ok(0)
+            })
+        },
+        "setSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = nullable_double(cf, 1)?;
+            player!(cf, p, {
+                p.selected_zone_for_highlight.set(v);
+                Ok(0)
+            })
+        },
+        "getSelectedZoneForHighlight" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let v = p.selected_zone_for_highlight.get();
+                ret(cf, v.map_or(Object::Nil, Object::Number))
+            })
+        },
+        // IsoPlayer.getOffSetXUI / setOffSetXUI / getOffSetYUI / setOffSetYUI: `offSetXUi` / `offSetYUi`
+        "getOffSetXUI" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_methods::ret_int(cf, p.off_set_ui.get().0)
+            )
+        },
+        "getOffSetYUI" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_methods::ret_int(cf, p.off_set_ui.get().1)
+            )
+        },
+        "setOffSetXUI" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            player!(cf, p, {
+                let (_, y) = p.off_set_ui.get();
+                p.off_set_ui.set((v, y));
+                Ok(0)
+            })
+        },
+        "setOffSetYUI" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = super::exposed_methods::int_arg(cf, 1)?;
+            player!(cf, p, {
+                let (x, _) = p.off_set_ui.get();
+                p.off_set_ui.set((x, v));
+                Ok(0)
+            })
+        },
+        // IsoObject.getModData: `table`, a new table when there is none (the saved one, loaded with the player)
+        "getModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let t = p
+                    .mod_data
+                    .borrow_mut()
+                    .get_or_insert_with(|| {
+                        p.player
+                            .borrow()
+                            .character
+                            .moving
+                            .table
+                            .as_ref()
+                            .map_or_else(
+                                crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                                |t| t.to_live(),
+                            )
+                    })
+                    .clone();
+                ret(cf, Object::Table(t))
+            })
+        },
+        // IsoObject.hasModData: `table != null && !table.isEmpty()`
+        "hasModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, {
+                let live = p.mod_data.borrow().clone();
+                let v = match live {
+                    Some(t) => !t.borrow().is_empty(),
+                    None => p
+                        .player
+                        .borrow()
+                        .character
+                        .moving
+                        .table
+                        .as_ref()
+                        .is_some_and(|t| !t.entries.is_empty()),
+                };
+                ret_bool(cf, v)
+            })
+        },
+        // IsoGameCharacter.getSafety: `safety` (one object)
+        "getSafety" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::SAFETY)
+            )
+        },
+        // IsoGameCharacter.getBodyDamage: `bodyDamage` (one object)
+        "getBodyDamage" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::BODY_DAMAGE)
+            )
+        },
+        // IsoGameCharacter.getCharacterTraits: `characterTraits` (one object)
+        "getCharacterTraits" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(
+                cf,
+                p,
+                super::exposed_character::part(cf, p, super::exposed_character::CHARACTER_TRAITS)
+            )
+        },
         // IsoGameCharacter.getVehicle: `vehicle`, null after IsoPlayer.load (a saved vehicle seat is restored when
         // the vehicle loads, NOT PORTED)
         "getVehicle" => |_, _, cf, n| {
@@ -344,6 +573,29 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "getSecondaryHandItem" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             player!(cf, p, hand_item(cf, p, false))
+        },
+        // IsoGameCharacter.isHandItem: isPrimaryHandItem || isSecondaryHandItem; those: `item != null &&
+        // getXHandItem() == item` (the same object)
+        "isHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, true)? || is_hand_item(cf, p, false)?;
+                ret_bool(cf, v)
+            })
+        },
+        "isPrimaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, true)?;
+                ret_bool(cf, v)
+            })
+        },
+        "isSecondaryHandItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player!(cf, p, {
+                let v = is_hand_item(cf, p, false)?;
+                ret_bool(cf, v)
+            })
         },
         // IsoGameCharacter.isEquipped: isEquippedClothing (`wornItems.contains`) or isHandItem
         "isEquipped" => |_, _, cf, n| {
@@ -534,6 +786,29 @@ fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::expose
     ret(cf, o)
 }
 
+/// IsoGameCharacter.isPrimaryHandItem / isSecondaryHandItem of argument 1: `item != null && hand == item`.
+fn is_hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> Result<bool, Fail> {
+    let Object::Userdata(item) = cf.get(1) else {
+        return Ok(false);
+    };
+    let saved = {
+        let c = &p.player.borrow().character;
+        if primary {
+            c.left_hand
+        } else {
+            c.right_hand
+        }
+    };
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
+    Ok(matches!(
+        super::exposed_inventory_item::saved_item_object(&owner, saved)?,
+        Object::Userdata(h) if Rc::ptr_eq(&h, &item)
+    ))
+}
+
 /// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.
 pub(super) fn equipped_ids(p: &IsoPlayer) -> Vec<i32> {
     let c = &p.character;
@@ -717,6 +992,16 @@ fn with_world<R>(
     f(&CellSquares(&cell.chunk_map[0], &g.chunks), &t.sprites)
 }
 
+/// The receiver square's (x, y, z).
+fn square_xyz(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
+    let u = square_arg(cf, 0)?;
+    let q = u
+        .as_any()
+        .downcast_ref::<GridSquareObject>()
+        .ok_or_else(npe)?;
+    Ok((q.x, q.y, q.z))
+}
+
 /// The square object at argument `i`.
 fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
     match cf.get(i) {
@@ -731,6 +1016,22 @@ fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
 
 fn square_method(name: &str) -> Option<Imp> {
     Some(match name {
+        // IsoGridSquare.getX / getY / getZ: the square's int coordinates
+        "getX" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.0;
+            super::exposed_methods::ret_int(cf, v)
+        },
+        "getY" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.1;
+            super::exposed_methods::ret_int(cf, v)
+        },
+        "getZ" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = square_xyz(cf)?.2;
+            super::exposed_methods::ret_int(cf, v)
+        },
         // IsoGridSquare.canReachTo: same square, else adjacent on the level with no blocked window or door, wall or
         // stair top between (IsoGridSquare::can_reach_to)
         "canReachTo" => |s, _, cf, n| {
@@ -931,4 +1232,13 @@ pub fn cell_object() -> Object {
 /// The Lua object of players[0], made by `IsoCell.LoadPlayer`.
 pub fn object(p: &Rc<IsoPlayerObject>) -> Object {
     Object::Userdata(p.clone())
+}
+
+/// A Double parameter: null for nil.
+fn nullable_double(cf: &FrameRef, i: i32) -> Result<Option<f64>, Fail> {
+    match cf.get(i) {
+        Object::Nil => Ok(None),
+        Object::Number(d) => Ok(Some(d)),
+        o => Err(super::exposed_methods::type_error("Double", &o)),
+    }
 }

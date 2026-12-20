@@ -44,6 +44,23 @@ fn same_key(a: &LuaValue, b: &LuaValue) -> bool {
 }
 
 impl KahluaTable {
+    /// The live table this saved one is (KahluaTableImpl.load fills a live table directly; here the saved form
+    /// is read first and becomes live when the Lua first reaches it): every entry rawset in the saved order, a
+    /// nested table as its own live table.
+    pub fn to_live(&self) -> TableRef {
+        let t = KahluaTableImpl::new_ref();
+        let obj = |v: &LuaValue| match v {
+            LuaValue::String(s) => Object::str(s),
+            LuaValue::Number(d) => Object::Number(*d),
+            LuaValue::Boolean(b) => Object::Boolean(*b),
+            LuaValue::Table(t) => Object::Table(t.to_live()),
+        };
+        for (k, v) in &self.entries {
+            KahluaTableImpl::rawset(&t, obj(k), obj(v));
+        }
+        t
+    }
+
     /// se.krka.kahlua.j2se.KahluaTableImpl.rawset for a non-nil value.
     pub fn rawset(&mut self, key: LuaValue, value: LuaValue) {
         match self.entries.iter_mut().find(|(k, _)| same_key(k, &key)) {

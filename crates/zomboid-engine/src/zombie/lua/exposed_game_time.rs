@@ -32,6 +32,15 @@ pub fn make_singleton(class: &str) -> Option<Object> {
     (class == GAME_TIME).then(|| ud(Rc::new(GameTimeObject::default())))
 }
 
+/// Runs `f` on `GameTime.instance`'s state.
+fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
+    if let Object::Userdata(u) = instance(s) {
+        if let Some(g) = u.as_any().downcast_ref::<GameTimeObject>() {
+            f(&mut g.0.borrow_mut());
+        }
+    }
+}
+
 fn instance(s: &Rc<JavaStatics>) -> Object {
     super::exposed_methods::singleton(s, class_named(GAME_TIME))
 }
@@ -44,10 +53,28 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
-        // LuaManager.GlobalObject.isGamePaused: the front-end has no speed controls/game session yet.
-        "isGamePaused" => |_, _, cf, n| {
+        // LuaManager.GlobalObject.isGamePaused: GameTime.isGamePaused, the speed controls' state
+        "isGamePaused" => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            ret(cf, Object::Boolean(false))
+            let p = super::exposed_ui::ui_manager(s).borrow().speed.is_game_paused();
+            ret(cf, Object::Boolean(p))
+        },
+        // LuaManager.GlobalObject.setGameSpeed: `UIManager.getSpeedControls().SetCurrentGameSpeed(newSpeed)`, nothing
+        // without speed controls
+        "setGameSpeed" => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let speed = super::exposed_methods::int_arg(cf, 0)?;
+            let m = {
+                let mut ui = super::exposed_ui::ui_manager(s).borrow_mut();
+                if !ui.speed.exists {
+                    return Ok(0);
+                }
+                ui.speed.set_current_game_speed(speed);
+                ui.speed.multiplier
+            };
+            // GameTime.instance.setMultiplier
+            with_game_time(s, |g| g.multiplier = m);
+            Ok(0)
         },
         _ => return None,
     })
@@ -61,10 +88,11 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
-        // zombie.GameTime.isGamePaused: front-end state before SpeedControls exists.
-        (GAME_TIME, "isGamePaused") => |_, _, cf, n| {
+        // zombie.GameTime.isGamePaused: `speedControls != null && getCurrentGameSpeed() == 0`
+        (GAME_TIME, "isGamePaused") => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            ret(cf, Object::Boolean(false))
+            let p = super::exposed_ui::ui_manager(s).borrow().speed.is_game_paused();
+            ret(cf, Object::Boolean(p))
         },
         // zombie.gameStates.MainScreenState.getInstance: `instance`, set at the end of MainScreenState.enter
         ("zombie.gameStates.MainScreenState", "getInstance") => |s, _, cf, n| {

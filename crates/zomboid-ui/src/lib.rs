@@ -351,10 +351,9 @@ mod tests {
         assert!(dl.rect_quad_count() > 20);
         assert!(dl.glyph_quad_count() > 50);
 
-        // Watch widget text: time, date, temp, speed
-        assert!(dl.texts.iter().any(|t| t == "09:30"));
-        assert!(dl.texts.iter().any(|t| t == "09/07"));
-        assert!(dl.texts.iter().any(|t| t == "22.4°C"));
+        // The clock is zombie.ui.Clock (drawn by the client, oracle `clock`): this list carries no clock text, only the
+        // speed strip (PLACEHOLDER for SpeedControls)
+        assert!(!dl.texts.iter().any(|t| t == "09:30" || t == "09/07" || t == "22.4°C"));
         assert!(dl.texts.iter().any(|t| t == ">>"));
 
         // Moodle badges & tags
@@ -599,38 +598,6 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
                 item_index: 0,
             }] if from_container == "crate_1" && to_container == "player"
         ));
-
-        // 6. Pause menu overlay intercepts clicks and supports Resume / Save / Quit
-        state.show_main_menu = true;
-        snap.paused = true;
-        let dl_menu = build_hud(vp, &snap, &state);
-        assert!(dl_menu.texts.iter().any(|t| t == "RESUME"));
-        assert!(dl_menu.texts.iter().any(|t| t == "OPTIONS"));
-        assert!(dl_menu.texts.iter().any(|t| t == "SAVE"));
-        assert!(dl_menu.texts.iter().any(|t| t == "QUIT TO DESKTOP"));
-        assert!(dl_menu.texts.iter().any(|t| t == "42.23.0"));
-        assert!(dl_menu.texts.iter().any(|t| t == "REPORT BUG"));
-
-        // Clicking behind modal (on HP button) is blocked while menu is open
-        assert_eq!(hit_test(vp, &snap, &state, hx, hy), UiHitAction::None);
-
-        let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
-        let (sav_x, sav_y) = menu.save.center();
-        assert_eq!(
-            hit_test(vp, &snap, &state, sav_x, sav_y),
-            UiHitAction::MenuSave
-        );
-        let (q_x, q_y) = menu.quit.center();
-        assert_eq!(hit_test(vp, &snap, &state, q_x, q_y), UiHitAction::MenuQuit);
-
-        let (res_x, res_y) = menu.resume.center();
-        let (act, cmds) = handle_click_with_action(vp, &snap, &mut state, res_x, res_y, false);
-        assert_eq!(act, UiHitAction::MenuResume);
-        assert!(!state.show_main_menu);
-        assert!(matches!(
-            cmds.as_slice(),
-            [GameCommand::SetSpeed { speed: 1 }]
-        ));
     }
 
     #[test]
@@ -708,15 +675,8 @@ char id=66 x=26 y=20 width=12 height=16 xoffset=1 yoffset=6 xadvance=13 page=0 c
         assert!(dl_craft.texts.iter().any(|t| t == "CRAFTING"));
         assert!(dl_craft.texts.iter().any(|t| t == "RipClothing"));
 
-        // Pause menu -> OPTIONS -> MainOptions -> BACK
-        state.show_main_menu = true;
-        let menu = hud::pause_menu_layout(vp.0 as f32, vp.1 as f32);
-        let (ox, oy) = menu.options.center();
-        assert_eq!(
-            handle_click_with_action(vp, &snap, &mut state, ox, oy, false).0,
-            UiHitAction::MenuOptions
-        );
-        assert!(state.show_options);
+        // (the pause menu is the original MainScreen.lua now; only the options screen's own back button is tested)
+        state.show_options = true;
         let dl_opt = build_hud(vp, &snap, &state);
         assert!(dl_opt.texts.iter().any(|t| t == "AUDIO"));
         assert!(dl_opt.texts.iter().any(|t| t == "Master Volume"));

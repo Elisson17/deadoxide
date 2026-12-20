@@ -329,6 +329,7 @@ live_or_ported!(
         "isModalVisible",
         "isShowPausedMessage",
         "setShowPausedMessage",
+        "setVisibleAllUI",
         "setPlayerInventory",
         "setPlayerInventoryTooltip",
     ]
@@ -455,6 +456,13 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             ui_manager(s).borrow_mut().remove_element(&el);
             Ok(0)
         },
+        // zombie.ui.UIManager.setVisibleAllUI: `visibleAllUi = visible`
+        ("zombie.ui.UIManager", "setVisibleAllUI") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let b = boolean_arg(cf, 0)?;
+            ui_manager(s).borrow_mut().visible_all_ui = b;
+            Ok(0)
+        },
         ("zombie.ui.UIManager", "setShowPausedMessage") => |s, _, cf, n| {
             static_args(n, 1)?;
             let b = boolean_arg(cf, 0)?;
@@ -462,9 +470,10 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             Ok(0)
         },
         // UIManager.speedControls: null until the in-game UI is made (UIManager.init), which the menu never does
-        ("zombie.ui.UIManager", "getSpeedControls") => |_, _, cf, n| {
+        ("zombie.ui.UIManager", "getSpeedControls") => |s, _, cf, n| {
             static_args(n, 0)?;
-            ret(cf, Object::Nil)
+            let c = ui_manager(s).borrow().speed_controls.clone();
+            ret(cf, c.map_or(Object::Nil, Object::Userdata))
         },
         // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
         ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
@@ -552,6 +561,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         }
     }
     if class != "zombie.ui.UIElement"
+        && class != "zombie.ui.NewHealthPanel"
+        && class != "zombie.ui.RadialMenu"
+        && class != "zombie.ui.VehicleGauge"
+        && class != "zombie.ui.SpeedControls"
         && class != "zombie.ui.UI3DModel"
         && class != "zombie.ui.UITextBox2"
         && class != "zombie.worldMap.UIWorldMap"
@@ -1381,6 +1394,19 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             with_model(cf, |m| m.animated_model.state = v)?;
             Ok(0)
         },
+        // UI3DModel.setOutfitName(String, boolean, boolean): AnimatedModel.setOutfitName, `outfitName`, `female`
+        // and `zombie` (the model is made from them when it is drawn)
+        "setOutfitName" => |_, _, cf, n| {
+            want_args(n, true, 3)?;
+            let name = string_arg(cf, 1)?;
+            let (female, zombie) = (boolean_arg(cf, 2)?, boolean_arg(cf, 3)?);
+            with_model(cf, |m| {
+                m.animated_model.outfit_name = name;
+                m.animated_model.female = female;
+                m.animated_model.zombie = zombie;
+            })?;
+            Ok(0)
+        },
         "getState" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_model(cf, |m| m.animated_model.state.clone())?;
@@ -1540,7 +1566,7 @@ fn with_text_manager(
 
 /// zombie.ui.UIElement.DrawTextureScaledCol: a visible element queues `renderi` at its absolute position plus the
 /// scroll (ints), unless the top is above the screen by more than the height or below 4096.
-fn draw_texture_scaled_col(
+pub(super) fn draw_texture_scaled_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1653,7 +1679,7 @@ fn draw_sub_texture_rgba(
 /// zombie.ui.UIElement.DrawTextureScaledAspect: a visible element with a texture fits it in the box keeping the
 /// aspect (the ratio against getWidthOrig/getHeightOrig, the size from getWidth/getHeight, centred), then queues
 /// `renderi` at the absolute position plus the scroll (ints), without DrawTextureScaledCol's on-screen test.
-fn draw_texture_scaled_aspect(
+pub(super) fn draw_texture_scaled_aspect(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1707,7 +1733,7 @@ fn draw_texture_scaled_aspect(
 
 /// zombie.ui.UIElement.DrawTextureCol: like DrawTextureScaledCol at the texture's offset and size (getWidth and
 /// getHeight, which read a file texture's size when it is not loaded); a null texture is 0 by 0.
-fn draw_texture_col(
+pub(super) fn draw_texture_col(
     s: &Rc<JavaStatics>,
     u: &Rc<dyn Userdata>,
     tex: Option<crate::zombie::core::textures::texture::TextureRef>,
@@ -1791,11 +1817,42 @@ pub fn render(
     if u.as_any().is::<UITextBox2Object>() {
         return text_box2_render(s, thread, u);
     }
+    // RadialMenu.render replaces UIElement.render
+    if u.as_any()
+        .is::<crate::zombie::ui::radial_menu::RadialMenuObject>()
+    {
+        return super::exposed_radial_menu::render(s, u);
+    }
+    // VehicleGauge.render: UIElement.render (`super.render()`), then the dial and the needle
+    if u.as_any()
+        .is::<crate::zombie::ui::vehicle_gauge::VehicleGaugeObject>()
+    {
+        render_element(s, thread, u)?;
+        return super::exposed_vehicle_gauge::render_own(s, u);
+    }
+    // SpeedControls.render: UIElement.render, then the tutorial check and SetCorrectIconStates
+    if u.as_any()
+        .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
+    {
+        return super::exposed_speed_controls::render(s, thread, u);
+    }
+    // HUDButton.render (SCButton.render)
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_render(s, thread, u);
+    }
+    // NewHealthPanel.render replaces UIElement.render (it draws its body parts itself)
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::NewHealthPanelObject>()
+    {
+        return super::exposed_health_panel::render(s, u);
+    }
     render_element(s, thread, u)
 }
 
 /// zombie.ui.UIElement.render, the body every element shares (see `render`).
-fn render_element(
+pub(super) fn render_element(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,

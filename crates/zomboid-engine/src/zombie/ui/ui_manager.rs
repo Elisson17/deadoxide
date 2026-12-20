@@ -40,6 +40,68 @@ pub struct UIManager {
     /// `playerInventoryTooltip`, `playerLootTooltip` (setPlayerInventoryTooltip)
     pub player_inventory_tooltip: Option<Rc<dyn Userdata>>,
     pub player_loot_tooltip: Option<Rc<dyn Userdata>>,
+    /// `visibleAllUi` (setVisibleAllUI; `UIManager.init` sets it true)
+    pub visible_all_ui: bool,
+    /// `speedControls`' state: the part of zombie.ui.SpeedControls that setGameSpeed and GameTime.isGamePaused touch
+    pub speed: SpeedControlsState,
+    /// `speedControls` (UIManager.init makes it; null before)
+    pub speed_controls: Option<Rc<dyn Userdata>>,
+}
+
+/// zombie.ui.SpeedControls' fields `currentSpeed`, `speedBeforePause`, `multiBeforePause` (the buttons are not ported:
+/// PLACEHOLDER, the HUD's speed strip is the imitation). `exists` is `UIManager.getSpeedControls() != null`: the host
+/// sets it once the in-game UI is made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedControlsState {
+    pub exists: bool,
+    pub current_speed: i32,
+    pub speed_before_pause: i32,
+    pub multi_before_pause: f32,
+    /// `GameTime.instance.multiplier` as SetCurrentGameSpeed leaves it
+    pub multiplier: f32,
+    /// The music state SetCurrentGameSpeed asked SoundManager for (the host applies it)
+    pub pending_music_state: Option<&'static str>,
+}
+
+impl Default for SpeedControlsState {
+    fn default() -> Self {
+        SpeedControlsState {
+            exists: false,
+            current_speed: 1,
+            speed_before_pause: 1,
+            multi_before_pause: 1.0,
+            multiplier: 1.0,
+            pending_music_state: None,
+        }
+    }
+}
+
+impl SpeedControlsState {
+    /// zombie.ui.SpeedControls.SetCurrentGameSpeed (SetCorrectIconStates only moves the buttons: not ported).
+    /// zombie.Lua.LuaManager.GlobalObject.setGameSpeed does nothing while there are no speed controls.
+    pub fn set_current_game_speed(&mut self, new_speed: i32) {
+        let mut new_speed = new_speed;
+        if self.current_speed > 0 && new_speed == 0 {
+            self.pending_music_state = Some("PauseMenu");
+        } else if self.current_speed == 0 && new_speed > 0 {
+            self.pending_music_state = Some("InGame");
+        }
+        self.multiplier = 1.0;
+        if new_speed == 0 {
+            self.speed_before_pause = self.current_speed;
+            self.multi_before_pause = self.multiplier;
+        }
+        if new_speed == 5 {
+            new_speed = self.speed_before_pause;
+            self.multiplier = self.multi_before_pause;
+        }
+        self.current_speed = new_speed;
+    }
+
+    /// zombie.GameTime.isGamePaused (single player): `speedControls != null && getCurrentGameSpeed() == 0`
+    pub fn is_game_paused(&self) -> bool {
+        self.exists && self.current_speed == 0
+    }
 }
 
 impl Default for UIManager {
@@ -58,6 +120,9 @@ impl Default for UIManager {
             transition_clock: Default::default(),
             to_top: Vec::new(),
             stencil_level: 0,
+            visible_all_ui: true,
+            speed: SpeedControlsState::default(),
+            speed_controls: None,
             player_inventory_ui: None,
             player_loot_ui: None,
             player_inventory_tooltip: None,

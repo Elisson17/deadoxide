@@ -789,6 +789,68 @@ was already proven by the `ingame` oracle (every call redirected).
   suite passed before the last formatting edits; rustfmt, clippy, the tests and the `ingame` oracle were not re-run
   after them.
 
+### The real HUD from OnCreatePlayer (2026-12-19, branch `feat/menus-hud`)
+
+Goal of the slice: menus and HUD only from the ported Java and the installed Lua, the upstream imitation removed after.
+Measured with the headless scratch `ocp_scratch` on a copy of `profile/Saves/Sandbox/2026-11-28_18-31-51` (1280x720,
+loading screen clicked through, 60 in-game frames): before this slice OnCreatePlayer stopped at `IsoPlayer.isFemale`
+and the session drew 98 sprites; now OnCreatePlayer runs to its end, OnLoad has no error, and the frame queues 1909
+sprites (character window, health panel, equipped-item sidebar, hotbar, inventory and loot pages, vehicle dashboard,
+designation-zone panel, survival guide window, speed buttons). No pixel or sprite oracle covers this yet: UNKNOWN
+against the original (see "not done" below).
+
+- PORTED, literal (commits d010555, 0c2a3c3, e263966, 688c500, bcdfcaa and the SpeedControls commit after them):
+  `zombie.ui.NewWindow`, `NewHealthPanel`, `UI_BodyPart`, `HUDButton` (render, onMouseDown/Move/MoveOutside/Up),
+  `RadialMenu`, `VehicleGauge`, `SpeedControls` and `SpeedControls.SCButton` (constructor, ButtonClicked,
+  SetCorrectIconStates, SetCurrentGameSpeed, stepForward, render, update, mouse), `UIManager.init`'s SpeedControls
+  and `UIManager.resize`'s SpeedControls placement (below the host's Clock); `characters.Safety`;
+  `core.SurvivalGuideEntry` (the 96 registered entries in registration order, getText with getKeyName);
+  `iso.areas.DesignationZoneAnimal.getAllZones`; the Lua-facing getters the HUD reads on BodyDamage, BodyPart,
+  BodyPartType, IsoPlayer (getBodyDamage, getSafety, getModData, is*HandItem, hasTrait, isAsleep, the designation
+  zone and offSetX/YUI fields), WornItems, InventoryItem attachments, SandboxOptions, PZMath, Color.interp, Core.
+- PLACEHOLDER (labelled in the code): object identity of `getBodyParts`, `getAttachmentsProvided`,
+  `SurvivalGuideEntry.getAll`/`getKeys` (a new list per call); `RadialMenu.getSliceIndexFromJoypad` -1 (no joypad);
+  the HUDButton activate sound is not played (the session's sound manager is the dummy one); `getModData` is read from
+  the save and not written back.
+- NOT PORTED (each errors or is absent when reached): MoodlesUI, ObjectTooltip, UIDebugConsole and the
+  ActionProgressBars of `UIManager.init` (the Clock is still drawn by the host after the UI list, not inside it);
+  `PlayerCamera` and so `screenToIsoX/Y`, `isoToScreenX/Y` (DiggingUtil's OnTick fails each tick);
+  `ErosionMain.getInstance` (DebugDemoTime's OnGameStart) and `IsoSpriteManager.instance` (CustomTileProps'
+  OnGameStart): world systems, outside this slice; `IsoGridSquare.getLightLevel` (left to the lighting work);
+  `Safety.isToggleAllowed`/`toggleSafety`; the MP-only paths (getServerOptions, admin button).
+- UNKNOWN: MoodlesUI keeps its rows in a `HashMap<MoodleType, ...>` and MoodleType has no `hashCode`, so the original's
+  moodle order on screen follows identity hashes and may differ between JVM runs; a port must pick an order and an
+  oracle must compare the set, not the order.
+- Not done, and why: the upstream HUD (`zomboid-ui`, `hud_bridge`/LiveHud, `zomboid-game`, `inventory_panel`,
+  `desktop_inventory`, `lua_inventory`, `lua_ui_renderer`, engine `ui_runtime`) is NOT removed. The real HUD above
+  runs in the menu session, whose IsoPlayer is the saved player, while the client simulates a separate DesktopPlayer:
+  the session's moodles, health and inventory do not follow play, and LiveHud also carries the gameplay sounds and
+  the game speed the client reads. Removing it now leaves the game without a live HUD; it needs the session's player
+  and the simulated player to be one object first. No HUD oracle case exists yet either (a Java probe that runs
+  OnCreatePlayer headless and prints UIManager's sprite list).
+- One IsoPlayer (2026-12-19, after the SpeedControls commit): the client's simulated player (`LocalPlayer`, the port
+  of IsoPlayer.update) owns the character's state, and the menu session's `players[0]` takes it over once per frame
+  before the session's UIManager.update and render (`lua::session_player`: Stats, BodyDamage, CharacterTraits, Xp,
+  Moodles, position, direction, asleep, sneaking; the current square from the new position through the
+  setCurrentSquareFromPosition search, now one function shared with the load). The world scene publishes the state
+  after its update (`session_ui::set_player`), the menu session applies it before its frame, so the UI reads the
+  player its last update left, as in the original's frame. Tested: `menu_session`'s
+  `the_session_player_follows_the_simulated_player` (real save: after the sync the Lua reads the new getX/getY, the
+  current square's getX/getY/getZ, getOverallBodyHealth 42 and ENDURANCE 0.25), 8/8 pass; `ingame` 3324 and
+  `menuload` 3774 lines identical after the shared search. Not run in the window yet (no interactive check).
+  NOT PORTED: a Lua write to one of those fields is replaced by the simulated player's value next frame (the
+  simulation does not read the session's object back); the inventory is still two models (the session's
+  ItemContainer from the save, the simulation's PlayerInventory), so the Lua inventory pages show the saved items;
+  the current square is null once the player walks out of the chunks the session loaded (the session's cell does not
+  stream). The upstream HUD stays until MoodlesUI is ported and the inventory is one model.
+- Checked 2026-12-19 in the worktree after the SpeedControls commit (Windows 11): `sh tools/oracle.sh` menudraw 463,
+  menuinput 155, menuload 3774, xui 98089, clock 283, luaclient 146691 lines identical; luaexpose re-measured;
+  `cargo check -p zomboid-client` clean. luagame differs in 9 `BootstrapConnectPopup` layout values by one ULP
+  (`d4078c00000000000` against `...001`) and in the worktree's own path (the golden holds for the main folder only):
+  the original itself printed `...001` in the main checkout's run at 12:45 and `...000` in this one, while the port
+  prints `...001` in both, so the flip is the original's run-to-run variation, not this branch (cause UNKNOWN).
+  menuscreens and menucharacter were not run: their scripts and golden are being fixed for 42.23 in the main session.
+
 ### Where the HUD port stopped (2026-12-09)
 
 Goal: 100% of the menus, HUD and UI. Method: run the headless measurement, port the blocker the real Lua hits,
@@ -3163,3 +3225,39 @@ disjoint, else `Err`; the worn slots of the live equipment together with outfit 
 so the file holds the starting items from the start. `zomboid-client .. --new-game-trace`: `NEW GAME ... clothing=5`, then after Continue
 `CONTINUE ... clothing=5 worn=5` (before this change `clothing=0 worn=0`). Not done: the rest of `WorldDictionary.init` (sprite and context-menu script registers, readable and log
 files; 115,385 of the original's 121,521 bytes) remains UNKNOWN/NOT PORTED.
+
+## In-game UI pieces (branch feat/ingame-ui, 2026-12-14)
+
+The imitations of the original's in-game UI are being replaced by the original's own code. State:
+
+- **Mouse cursor**: `zombie.input.Mouse.initCustomCursor` / `renderCursorTexture` ported in `crates/zomboid-client/src/cursor.rs`.
+  `media/ui/cursor_white.png` is the window's cursor (winit `CustomCursor`, hotspot 1,1, as `Cursor`'s `flipImages`
+  hotspot), so the OS arrow is gone; `lockCursorToWindow` hides the OS cursor, confines it (`Display.updateMouseCursor`
+  GLFW modes) and draws the same image in software. UNKNOWN / not proven: the image's orientation and colours against the
+  original (a native cursor has no oracle); `blankCursor` is loaded by the original and never used.
+- **Clock**: `zombie.ui.Clock` ported literally (`zombie/ui/clock.rs`: render, renderDisplay, digits, date, temperature).
+  `sh tools/oracle.sh clock` (probe `ClockDrawProbe`): `OK clock: 283 lines identical`, run 2026-12-14 00:06-00:10, before
+  the game updated to 42.23 (golden `tests/golden/engine/clock.windows.sha256` is that 42.21 hash). It covers nine clock
+  states: sizes 1/2, 12/24 h, digital and analogue, alarm set/ringing, with and without `clockPlayer` temperature.
+  Not covered: `Clock.resize`'s search for the worn watch (the host does it: `hud_bridge::ingame_status`, worn
+  AlarmClock/AlarmClockClothing in the player's equipment), `onMouseDown`, `ClimateManager` (PLACEHOLDER: the outdoor
+  `getTemperature()`, not `getAirTemperatureForCharacter`'s room and vehicle branches). The clock appears only with a
+  worn watch (the old always-on widget was wrong). Drawn on the GPU UI path (`ui_gpu.rs`, transparent layer) on the
+  `--menu` path, and by `clock_overlay.rs` on the direct `--save` path (default clock options there: PLACEHOLDER).
+- **Pause menu**: the imitation (`draw_pause_menu`, `pause_menu_layout`, its hit-testing, and the invented SAVE button) is
+  deleted. ESC and the mouse now reach the original `MainScreen.lua` (`ToggleEscapeMenu`, `ISUIHandler.setVisibleAllUI`)
+  through the menu session in the world phase (`session_ui::SessionInput`). Ported for it from 42.21:
+  `UIManager.setVisibleAllUI`, `LuaManager.setGameSpeed`, `GameTime.isGamePaused` and the state of
+  `SpeedControls.SetCurrentGameSpeed` (speed, speed before pause, music state PauseMenu/InGame; the buttons are not
+  ported: the HUD's speed strip stays PLACEHOLDER). Only on the `--menu`/Continue path: the direct `--save` path has no
+  menu session, so ESC does nothing there. Not run against the original yet (no oracle for this flow).
+- **Left rail** (`ISEquippedItem.lua`): NOT done. `draw_left_rail` and its hit-testing in `zomboid-ui` are still the
+  imitation. Needs the Lua UI runtime of the inventory (`getPlayerInventory`, `getPlayerLoot`, `getPlayerInfoPanel`) plus
+  `IsoGameCharacter.getSafety`, `getMoveableMode`, `getOptionSidebarSize` and others ported.
+- Tests changed because they encoded the imitation: `zomboid-ui` `lib.rs` `hud_renders_watch_moodles_hotbar_and_left_rail`
+  (no longer expects the clock text "09:30"/"09/07"/"22.4°C"), the pause-menu block of the HUD click test (RESUME/OPTIONS/
+  SAVE/QUIT TO DESKTOP, the hidden "QUIT" marker, `pause_menu_layout` hit-tests) is removed, and the options test opens the
+  options screen directly instead of through the pause menu.
+- 42.21 vs 42.23 (diff of the decompiled Java): `Clock`, `Mouse`, `SpeedControls` (except a Tutorial check) identical;
+  `UIElement`, `UIManager` differ only in code the port does not use (`LastStand` checks, `addFirst`); `GameTime`,
+  `Core` changed elsewhere (not in the methods used).

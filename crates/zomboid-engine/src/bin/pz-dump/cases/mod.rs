@@ -33,6 +33,7 @@ cases! {
     chunkrest,
     chunksave,
     climate,
+    clock,
     clothingitems,
     collide,
     cutaway,

@@ -296,6 +296,8 @@ pub struct IsoGameCharacter {
     pub read_print_media: BTreeSet<String>,
     pub last_animal_pet: i64,
     pub cheats: PlayerCheats,
+    /// `safety` (`new Safety(this)`; only a network packet loads it)
+    pub safety: super::safety::Safety,
 }
 
 /// zombie.characters.IsoGameCharacter as its constructor leaves it, for the fields a zombie's construction and idle
@@ -532,6 +534,7 @@ impl IsoGameCharacter {
             read_print_media: BTreeSet::new(),
             last_animal_pet: 0,
             cheats: PlayerCheats::default(),
+            safety: super::safety::Safety::new(),
         };
         for _ in 0..b.get_int()? {
             let full_type = read_string(b)?;

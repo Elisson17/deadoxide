@@ -5649,6 +5649,88 @@ pub enum MenuFrame {
         script: &'static [(i32, i32, bool, usize, bool)],
         last_dump: bool,
     },
+    /// ClockDrawProbe: zombie.ui.Clock.render for the probe's scenarios
+    Clock,
+}
+
+/// ClockDrawProbe's scenarios: size, 24 h, date format, celsius, time of day, day, month, digital, alarm set,
+/// ringing, a clock player, the air temperature.
+#[allow(clippy::type_complexity)]
+const CLOCK_SCENARIOS: [(i32, bool, i32, bool, f32, i32, i32, bool, bool, bool, bool, f32); 9] = [
+    (2, false, 1, true, 9.5, 12, 6, false, false, false, false, 0.0),
+    (2, false, 2, true, 15.75, 0, 0, true, true, false, false, 0.0),
+    (1, true, 1, true, 0.25, 30, 11, true, false, true, false, 0.0),
+    (1, false, 1, true, 12.0, 4, 1, false, false, false, false, 0.0),
+    (2, false, 1, true, 13.99, 5, 2, true, false, false, true, -3.5),
+    (2, true, 2, false, 23.5, 8, 9, true, true, false, true, 21.3),
+    (1, false, 1, false, 6.2, 17, 3, true, false, false, true, 35.0),
+    (1, false, 1, true, 18.0, 27, 7, true, false, false, true, 104.2),
+    (2, false, 1, true, 10.0, 1, 1, true, false, false, false, 0.0),
+];
+
+/// ClockDrawProbe: the Rust zombie::ui::clock::Clock for each scenario, the TextureDraws it queued.
+fn clock_scenarios(lm: &zomboid_engine::zombie::lua::lua_manager::LuaManager) -> Result<String, String> {
+    use zomboid_engine::zombie::ui::clock::{Clock, ClockEnv, ClockState, ClockTextures};
+    let client = lm.statics.state.client.borrow();
+    let c = client.as_ref().ok_or("no client startup")?;
+    let mut textures = c.textures.borrow_mut();
+    // the textures the clock asks for, loaded before the frame (ClockDrawProbe does the same by hand)
+    for f in [
+        "ClockLargeBackground", "ClockSmallBackground", "ClockDivideLarge", "ClockDivideMedium", "DateDivideMedium",
+        "DateDivideSmall", "ClockDigitsMediumMinus", "ClockDigitsSmallMinus", "ClockDigitsMediumDot",
+        "ClockDigitsSmallDot", "ClockDigitsMediumC", "ClockDigitsSmallC", "ClockDigitsMediumF", "ClockDigitsSmallF",
+        "ClockDigitsMediumE", "ClockDigitsSmallE", "ClockAmLarge", "ClockAmMedium", "ClockPmLarge", "ClockPmMedium",
+        "ClockAlarmLargeSet", "ClockAlarmMediumSet", "ClockAlarmLargeSound", "ClockAlarmMediumSound",
+    ] {
+        let _ = textures.get_shared_texture(&c.fs, Some(&format!("media/ui/ClockAssets/{f}.png")));
+    }
+    for sz in ["Large", "Medium", "Small"] {
+        for d in 0..10 {
+            let _ = textures
+                .get_shared_texture(&c.fs, Some(&format!("media/ui/ClockAssets/ClockDigits{sz}{d}.png")));
+        }
+    }
+    textures.finish_loading();
+    let mut sb = String::new();
+    for (n, &(size, h24, fmt, celsius, time, day, month, digital, set, ringing, player, air)) in
+        CLOCK_SCENARIOS.iter().enumerate()
+    {
+        let env = ClockEnv {
+            option_clock_size: size,
+            option_clock_24_hour: h24,
+            option_clock_format: fmt,
+            option_temperature_celsius: celsius,
+            time_of_day: time,
+            day,
+            month,
+            air_temperature: air,
+        };
+        let mut clock = Clock::for_screen(1280, size);
+        clock.state = ClockState {
+            visible: true,
+            digital,
+            is_alarm_set: set,
+            is_alarm_ringing: ringing,
+            has_clock_player: player,
+        };
+        let (from_ui, from_main) = {
+            let sr = lm.statics.state.sprite_renderer.borrow();
+            (sr.populating.state_ui.num_sprites, sr.populating.main.num_sprites)
+        };
+        {
+            let mut sr = lm.statics.state.sprite_renderer.borrow_mut();
+            let mut tx = ClockTextures {
+                textures: &mut textures,
+                fs: &c.fs,
+            };
+            clock.render(&env, &mut tx, &mut sr);
+        }
+        let _ = writeln!(sb, "SCENARIO {n}");
+        let sr = lm.statics.state.sprite_renderer.borrow();
+        menudraw_dump_from(&mut sb, "ui", &sr.populating.state_ui, false, from_ui);
+        menudraw_dump_from(&mut sb, "main", &sr.populating.main, false, from_main);
+    }
+    Ok(sb)
 }
 
 /// MenuDrawProbe.dump: one line per queued TextureDraw.
@@ -5658,7 +5740,18 @@ pub fn menudraw_dump(
     s: &zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState,
     ready: bool,
 ) {
-    for i in 0..s.num_sprites {
+    menudraw_dump_from(sb, list, s, ready, 0);
+}
+
+/// `menudraw_dump` from the sprite `from` on (ClockDrawProbe prints what each scenario added).
+pub fn menudraw_dump_from(
+    sb: &mut String,
+    list: &str,
+    s: &zomboid_engine::zombie::core::sprite_renderer::GenericSpriteRenderState,
+    ready: bool,
+    from: usize,
+) {
+    for i in from..s.num_sprites {
         let d = &s.sprite[i];
         let name = d
             .tex
@@ -6091,6 +6184,9 @@ pub fn luaload_after(
             menudraw_dump(&mut sb, "main", &sr.populating.main, false);
         }
         return Ok(sb);
+    }
+    if let Some(MenuFrame::Clock) = frame {
+        return clock_scenarios(&lm);
     }
     if let Some(MenuFrame::Draw { ready }) = frame {
         if ready {

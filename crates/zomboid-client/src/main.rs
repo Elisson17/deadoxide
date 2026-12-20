@@ -25,6 +25,8 @@ mod player_melee_trace;
 mod player_scene;
 mod player_shove_trace;
 mod saved_player_keys;
+mod clock_overlay;
+mod cursor;
 mod session_ui;
 mod ui_gpu;
 mod zombie_outfit_visual;
@@ -2294,8 +2296,11 @@ struct Live {
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
     /// The menu session's UI over the scene (`--menu`)
     session_ui_layer: Option<session_ui::SessionUiLayer>,
+    /// Mouse.renderCursorTexture (with the option lockCursorToWindow)
+    soft_cursor: Option<cursor::SoftCursor>,
     live_hud: Option<hud_bridge::LiveHud>,
     live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    session_paused: bool,
     /// `IsoWorld.isHydroPowerOn()` of the loaded world
     power_grid: bool,
     climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
@@ -3083,7 +3088,12 @@ impl ApplicationHandler for App {
                 w.set_title("zomboid-rs");
                 w
             }
-            None => Arc::new(el.create_window(attrs).unwrap()),
+            None => {
+                let w = Arc::new(el.create_window(attrs).unwrap());
+                // GameWindow.init: Mouse.initCustomCursor
+                cursor::init_custom_cursor(el, &w, &self.root);
+                w
+            }
         };
         start_phase("App::resumed: entry");
         while self.pending_player.is_some() {
@@ -3279,6 +3289,7 @@ impl ApplicationHandler for App {
             .session_ui
             .as_ref()
             .map(|_| session_ui::SessionUiLayer::new(&gfx.device, format));
+        let soft_cursor = cursor::SoftCursor::new(&gfx.device, &gfx.queue, format, &self.root);
         self.live = Some(Live {
             window,
             surface,
@@ -3290,8 +3301,10 @@ impl ApplicationHandler for App {
             lua_inventory,
             lua_ui_renderer,
             session_ui_layer,
+            soft_cursor,
             live_hud,
             live_climate,
+            session_paused: false,
             power_grid,
             climate_rng,
             cursor: [0.0; 2],
@@ -3306,6 +3319,58 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         let Some(l) = &mut self.live else { return };
+        // The window's devices go to the session's Lua UI (Mouse.update, GameKeyboard.update); while its in-game menu
+        // (MainScreen, UIManager.visibleAllUi false) is open the game does not see them.
+        let window_size = l.window.inner_size();
+        let menu_open = session_ui::with_input(|i| {
+            i.window = (window_size.width, window_size.height);
+            match &ev {
+                WindowEvent::CursorMoved { position, .. } => i.cursor_px = (position.x, position.y),
+                WindowEvent::MouseInput { button, state, .. } => {
+                    let b = match button {
+                        MouseButton::Left => 0,
+                        MouseButton::Right => 1,
+                        MouseButton::Middle => 2,
+                        MouseButton::Back => 3,
+                        MouseButton::Forward => 4,
+                        MouseButton::Other(n) => usize::from(*n).min(7),
+                    };
+                    i.buttons[b] = state.is_pressed();
+                }
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if let PhysicalKey::Code(c) = event.physical_key {
+                        let k = zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(
+                            menu::glfw_key(c),
+                        );
+                        if k > 0 {
+                            if event.state.is_pressed() {
+                                i.keys.insert(k as usize);
+                            } else {
+                                i.keys.remove(&(k as usize));
+                            }
+                        }
+                    }
+                }
+                WindowEvent::Focused(false) => {
+                    i.buttons = [false; 8];
+                    i.keys.clear();
+                }
+                _ => {}
+            }
+            i.menu_open
+        })
+        .unwrap_or(false);
+        if menu_open
+            && matches!(
+                ev,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            return;
+        }
         match ev {
             WindowEvent::CloseRequested => {
                 if self.native_export.is_some()
@@ -3462,15 +3527,6 @@ impl ApplicationHandler for App {
                                             (m.x, m.y, m.z.floor() as i32)
                                         });
                                     hud.dispatch_sound(pos, "UI/Click", pos, 0.8);
-                                    return;
-                                }
-                                let inv_open = self
-                                    .real_player
-                                    .as_ref()
-                                    .is_some_and(|p| p.inventory_ui.open);
-                                if k == KeyCode::Escape && !inv_open {
-                                    hud.state.show_main_menu = !hud.state.show_main_menu;
-                                    hud.paused = hud.state.show_main_menu;
                                     return;
                                 }
                             }
@@ -3755,10 +3811,6 @@ impl ApplicationHandler for App {
                             button == MouseButton::Right,
                             delegate_lua,
                         );
-                        if action == zomboid_ui::input::UiHitAction::MenuQuit {
-                            el.exit();
-                            return;
-                        }
                         if action == zomboid_ui::input::UiHitAction::ToggleMap {
                             let pos = self.real_player.as_ref().map_or((0.0, 0.0, 0), |p| {
                                 let m = &p.controller.player.base.moving;
@@ -4953,14 +5005,49 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
-                        if let Some(ui) = &l.lua_inventory {
-                            l.window.set_cursor_visible(ui.display_cursor());
+                        // Display.updateMouseCursor: Mouse.isCursorVisible (Core.displayCursor, GameWindow.logic)
+                        let cursor_visible = l
+                            .lua_inventory
+                            .as_ref()
+                            .is_none_or(|ui| ui.display_cursor());
+                        let soft_cursor_on = cursor::update_mouse_cursor(&l.window, cursor_visible);
+                        // UIManager.render's Clock reads the game time, the climate and the worn watch
+                        // GameTime.isGamePaused as the session's Lua left it (MainScreen's setGameSpeed(0))
+                        if let Some(hud) = &mut l.live_hud {
+                            let paused = session_ui::input().paused;
+                            if paused != l.session_paused {
+                                hud.paused = paused;
+                                l.session_paused = paused;
+                            }
                         }
+                        // the game's one IsoPlayer: the session's Lua UI reads this player's state next frame
+                        session_ui::set_player(self.real_player.as_ref().map(|p| {
+                            zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(
+                                &p.controller.player,
+                            )
+                        }));
+                        session_ui::set_status(hud_bridge::ingame_status(
+                            self.real_player.as_ref(),
+                            self.world.clock.as_ref(),
+                            l.live_climate.as_ref(),
+                        ));
                         // IngameState.render: UIManager.render after IsoWorld.render
                         if let (Some(layer), Some(slot)) =
                             (&mut l.session_ui_layer, &self.session_ui)
                         {
                             layer.draw(&l.gfx.device, &l.gfx.queue, &view, slot);
+                        }
+                        // Core.EndFrameUI: Mouse.renderCursorTexture
+                        if soft_cursor_on {
+                            if let Some(c) = &l.soft_cursor {
+                                c.draw(
+                                    &l.gfx.device,
+                                    &l.gfx.queue,
+                                    &view,
+                                    size,
+                                    (l.cursor[0] as i32, l.cursor[1] as i32),
+                                );
+                            }
                         }
                         profile.ui = frame_profile::ms(ui_start);
                         if let Some((dir, first, count)) = &self.capture {

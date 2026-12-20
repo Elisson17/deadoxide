@@ -59,6 +59,8 @@ struct Live {
     samp: wgpu::Sampler,
     /// The UI renderer that draws each menu frame into `tex`
     ui: crate::ui_gpu::UiGpu,
+    /// Mouse.renderCursorTexture (with the option lockCursorToWindow)
+    soft_cursor: Option<crate::cursor::SoftCursor>,
 }
 
 /// `--gpu` with `--shot`: the frame drawn by the GPU UI renderer on a device of its own and read back, to compare
@@ -120,6 +122,14 @@ impl Live {
 
 struct App {
     session: MenuSession,
+    /// The game folder (media/ui/cursor_white.png)
+    root: std::path::PathBuf,
+    /// zombie.ui.Clock, UIManager.init's `new Clock(offscreenWidth - 166 or - 91, 10)`, made once the world is up
+    ingame_clock: Option<zomboid_engine::zombie::ui::clock::Clock>,
+    /// The target the GPU UI renderer draws the world's UI layer into (W x H)
+    layer_tex: Option<wgpu::Texture>,
+    /// The cursor in window pixels (the software cursor's place)
+    cursor_px: (i32, i32),
     cache: ImageCache,
     live: Option<Live>,
     /// The cursor in frame pixels and the button states (winit's left, right, middle, back, forward)
@@ -176,9 +186,34 @@ impl App {
         if do_tick {
             self.last_tick_ms = now;
         }
-        self.session
-            .mouse(self.cursor.0, self.cursor.1, [false; 8], now);
-        self.session.keyboard(&[]);
+        // the world window's devices (session_ui::SessionInput), as Mouse.update / GameKeyboard.update read them
+        let inp = crate::session_ui::input();
+        let cursor = (
+            (inp.cursor_px.0 * f64::from(W) / f64::from(inp.window.0.max(1))) as i32,
+            (inp.cursor_px.1 * f64::from(H) / f64::from(inp.window.1.max(1))) as i32,
+        );
+        self.session.mouse(cursor.0, cursor.1, inp.buttons, now);
+        let mut keys: Vec<usize> = inp.keys.iter().copied().collect();
+        // diagnostic for shots without a keyboard: ZOMBOID_ESC_AT_MS=<ms since the start> holds ESC for 300 ms
+        if let Some(at) = std::env::var("ZOMBOID_ESC_AT_MS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            if now >= at && now < at + 300 {
+                keys.push(zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(
+                    winit::keyboard::KeyCode::Escape,
+                )) as usize);
+            }
+        }
+        self.session.keyboard(&keys);
+        // UIManager.init's SpeedControls exist in the game
+        self.session.make_speed_controls();
+        // IsoPlayer.update ran in the world scene: the session's players[0] takes over its state
+        if let Some(live) = crate::session_ui::player() {
+            if let Err(e) = self.session.sync_player(&live) {
+                eprintln!("ingame: players[0] from the simulated player: {e}");
+            }
+        }
         drop(
             self.session
                 .frame(do_tick)
@@ -194,18 +229,83 @@ impl App {
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
+        // what MainScreen's ToggleEscapeMenu left: UIManager.visibleAllUi and the game speed
+        let (visible_all_ui, paused) = self.session.ui_flags();
+        crate::session_ui::with_input(|i| {
+            i.menu_open = !visible_all_ui;
+            i.paused = paused;
+        });
+        self.render_ingame_clock();
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
         if draws == self.last_ui.as_slice() {
             return Ok(None);
         }
         self.last_ui = draws.to_vec();
+        // the GPU UI renderer into a transparent layer (the UI FBO over the world), read back for the world's layer;
+        // the CPU reference only without a window (shots)
+        if let Some(l) = self.live.as_mut() {
+            let size = (W, H);
+            if self.layer_tex.is_none() {
+                self.layer_tex = Some(crate::ui_gpu::target(&l.device, size));
+            }
+            if let Some(tex) = self.layer_tex.as_ref() {
+                let view = tex.create_view(&Default::default());
+                l.ui.transparent = true;
+                l.ui.render(&l.device, &l.queue, &view, size, &sprites, &mut self.cache, &[]);
+                l.ui.transparent = false;
+                return Ok(Some(crate::ui_gpu::read_back(&l.device, &l.queue, tex, size)?));
+            }
+        }
         Ok(Some(rasterize_layer(
             &sprites,
             W as usize,
             H as usize,
             &mut self.cache,
         )))
+    }
+
+    /// UIManager.render's Clock: `UIManager.init` makes it when the player exists (`new Clock(offscreenWidth - 166, 10)`
+    /// for the clock size 2, `- 91` else), `Clock.resize` sets what the worn watch gives (the world scene's status),
+    /// then `Clock.render` queues its sprites after the session's own.
+    fn render_ingame_clock(&mut self) {
+        use zomboid_engine::zombie::ui::clock::{Clock, ClockEnv, ClockState};
+        let status = crate::session_ui::status();
+        if !status.valid {
+            return;
+        }
+        let size = self.session.core_option_int("optionClockSize");
+        let clock = self
+            .ingame_clock
+            .get_or_insert_with(|| Clock::for_screen(W as i32, size));
+        // Clock.resize: the worn clock sets visible (UIManager.visibleAllUi), digital, the alarm and clockPlayer
+        clock.state = match status.worn_clock {
+            Some(w) => ClockState {
+                visible: status.ui_visible,
+                digital: w.digital,
+                is_alarm_set: w.alarm_set,
+                is_alarm_ringing: w.ringing,
+                has_clock_player: true,
+            },
+            None => ClockState::default(),
+        };
+        // UIManager.resize: clock.setX(screenWidth - 166 or - 91), then the SpeedControls below a visible clock
+        clock.x = f64::from(W as i32 - if size == 2 { 166 } else { 91 });
+        self.session
+            .resize_speed_controls(clock.state.visible, clock.y, clock.height);
+        let env = ClockEnv {
+            option_clock_size: size,
+            option_clock_24_hour: self.session.core_option_bool("optionClock24Hour"),
+            option_clock_format: self.session.core_option_int("optionClockFormat"),
+            option_temperature_celsius: self
+                .session
+                .core_option_bool("optionTemperatureDisplayCelsius"),
+            time_of_day: status.time_of_day,
+            day: status.day,
+            month: status.month,
+            air_temperature: status.air_temperature,
+        };
+        self.session.render_clock(clock, &env);
     }
 
     /// One port frame as RGBA8: Mouse.update with this window's input, then the frame (a UI tick every 100 ms, as
@@ -433,6 +533,8 @@ impl ApplicationHandler for App {
         let attrs = crate::display::window_attributes(req, monitor.as_ref(), desktop)
             .with_title("zomboid-rs: main menu (port)");
         let window = Arc::new(el.create_window(attrs).expect("window"));
+        // GameWindow.init: Mouse.initCustomCursor
+        crate::cursor::init_custom_cursor(el, &window, &self.root);
         // Core.init: `Core.width = Display.getWidth(); Core.height = Display.getHeight()`
         let taken = window.inner_size();
         let (w, h) = (taken.width.max(1), taken.height.max(1));
@@ -564,6 +666,7 @@ impl ApplicationHandler for App {
             multiview_mask: None,
             cache: None,
         });
+        let soft_cursor = crate::cursor::SoftCursor::new(&device, &queue, format, &self.root);
         self.live = Some(Live {
             window,
             surface,
@@ -578,6 +681,7 @@ impl ApplicationHandler for App {
             bgl,
             samp,
             ui,
+            soft_cursor,
         });
     }
 
@@ -598,6 +702,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(l) = &self.live {
                     let sz = l.window.inner_size();
+                    self.cursor_px = (position.x as i32, position.y as i32);
                     self.cursor = (
                         (position.x * f64::from(self.size.0) / f64::from(sz.width.max(1))) as i32,
                         (position.y * f64::from(self.size.1) / f64::from(sz.height.max(1))) as i32,
@@ -687,6 +792,21 @@ impl ApplicationHandler for App {
                             pass.draw(0..4, 0..1);
                         }
                         l.queue.submit([enc.finish()]);
+                        // Display.updateMouseCursor, then Core.EndFrameUI: Mouse.renderCursorTexture (lockCursorToWindow)
+                        crate::cursor::set_lock_to_window(
+                            self.session.core_option_bool("optionLockCursorToWindow"),
+                        );
+                        if crate::cursor::update_mouse_cursor(&l.window, true) {
+                            if let Some(c) = &l.soft_cursor {
+                                c.draw(
+                                    &l.device,
+                                    &l.queue,
+                                    &view,
+                                    (l.config.width, l.config.height),
+                                    self.cursor_px,
+                                );
+                            }
+                        }
                         l.queue.present(f);
                     }
                     T::Outdated | T::Lost => l.surface.configure(&l.device, &l.config),
@@ -819,6 +939,9 @@ impl ApplicationHandler for Flow<'_, '_> {
         if let Some(w) = &mut self.world {
             if matches!(ev, WindowEvent::RedrawRequested) {
                 let t = std::time::Instant::now();
+                crate::cursor::set_lock_to_window(
+                    menu.session.core_option_bool("optionLockCursorToWindow"),
+                );
                 match menu.tick() {
                     Ok(None) => {}
                     Ok(Some(rgba)) => {
@@ -1017,6 +1140,10 @@ pub fn run(
         session.main_screen_state.video_hold = video_frame;
         let mut app = App {
             session,
+            root: root.to_path_buf(),
+            ingame_clock: None,
+            layer_tex: None,
+            cursor_px: (0, 0),
             cache: ImageCache::with_root(root),
             live: None,
             cursor: (0, 0),
@@ -1174,7 +1301,7 @@ pub fn run(
 
 /// winit's physical key as the GLFW key code a GLFW window reports for it (GLFW_KEY_*, US layout positions; -1:
 /// GLFW_KEY_UNKNOWN). The game then maps it with org.lwjglx.input.KeyCodes.toLwjglKey.
-fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
+pub(crate) fn glfw_key(c: winit::keyboard::KeyCode) -> i32 {
     use winit::keyboard::KeyCode as K;
     let letters = [
         K::KeyA,

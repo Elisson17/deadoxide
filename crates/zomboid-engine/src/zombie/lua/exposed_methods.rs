@@ -207,6 +207,8 @@ pub struct CoreObject {
     pub mp_text_color: RefCell<Option<Rc<ColorInfo>>>,
     /// `isAzerty` (false).
     pub is_azerty: std::cell::Cell<bool>,
+    /// Core.isSelectingAll (false)
+    pub is_selecting_all: std::cell::Cell<bool>,
     /// `iPerfSkybox` (1), `perfReflections` (true) and `iPerfPuddles` (0): what the options file held at load.
     pub i_perf_skybox: std::cell::Cell<i32>,
     pub perf_reflections: std::cell::Cell<bool>,
@@ -292,6 +294,7 @@ impl CoreObject {
             no_target_color: Rc::new(ColorInfo::new(1.0, 1.0, 1.0, 1.0)),
             mp_text_color: RefCell::new(None),
             is_azerty: std::cell::Cell::new(false),
+            is_selecting_all: std::cell::Cell::new(false),
             i_perf_skybox: std::cell::Cell::new(1),
             perf_reflections: std::cell::Cell::new(true),
             i_perf_puddles: std::cell::Cell::new(0),
@@ -762,7 +765,8 @@ pub fn global(name: &str) -> Option<Imp> {
             ret(cf, ud(o))
         },
         "getCore" => |s, _, cf, _| ret(cf, ud(core(s))),
-        "getDebug" => |s, _, cf, _| ret_bool(cf, s.debug),
+        // getDebug / isDebugEnabled: `Core.debug`
+        "getDebug" | "isDebugEnabled" => |s, _, cf, _| ret_bool(cf, s.debug),
         // isMultiplayer: `GameClient.client || GameServer.server`, both false in this single-player state
         // isSteamRunningOnSteamDeck: `SteamUtils.isSteamModeEnabled() ? ... : false`; the port runs without Steam
         "isClient" | "isServer" | "isCoopHost" | "isMultiplayer" | "isSteamRunningOnSteamDeck" => {
@@ -1110,6 +1114,24 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_character::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_health_panel::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_radial_menu::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_vehicle_gauge::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_designation_zone::static_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_survival_guide::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_item_container::static_method(class, name) {
         return Some(f);
     }
@@ -1255,6 +1277,24 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_player::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_character::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_health_panel::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_radial_menu::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_vehicle_gauge::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_survival_guide::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_speed_controls::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_world_map::instance_method(class, name) {

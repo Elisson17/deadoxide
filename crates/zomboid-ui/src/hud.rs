@@ -114,32 +114,6 @@ pub fn loot_item_rect(row: usize) -> UiRect {
     UiRect::new(loot_panel_x() + 4.0, ry - 1.0, INV_PANEL_W - 8.0, INV_ROW_H)
 }
 
-/// Pause / main menu overlay item rectangles (1:1 `MainScreen.lua:543-625` left-aligned layout).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PauseMenuLayout {
-    pub modal: UiRect,
-    pub resume: UiRect,
-    pub options: UiRect,
-    pub save: UiRect,
-    pub quit: UiRect,
-}
-
-/// Compute 1:1 `MainScreen.lua` in-game pause menu item rectangles for viewport `(vw, vh)`.
-pub fn pause_menu_layout(vw: f32, vh: f32) -> PauseMenuLayout {
-    let bx = 72.0;
-    let bw = 260.0;
-    let bh = 36.0;
-    let by0 = 196.0;
-    let step = 48.0;
-    PauseMenuLayout {
-        modal: UiRect::new(0.0, 0.0, vw, vh),
-        resume: UiRect::new(bx, by0, bw, bh),
-        options: UiRect::new(bx, by0 + step, bw, bh),
-        save: UiRect::new(bx, by0 + 2.0 * step, bw, bh),
-        quit: UiRect::new(bx, by0 + 3.0 * step, bw, bh),
-    }
-}
-
 /// One instanced 2D UI primitive (solid/rounded rect, border ring, font glyph, or RGBA sprite).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -384,8 +358,6 @@ const PANEL_HEADER_BG: [f32; 4] = [0.13, 0.14, 0.16, 0.94];
 const PANEL_BORDER: [f32; 4] = [0.36, 0.38, 0.40, 0.90];
 const TEXT_PRIMARY: [f32; 4] = [0.92, 0.93, 0.90, 1.0];
 const TEXT_MUTED: [f32; 4] = [0.64, 0.67, 0.66, 1.0];
-const WATCH_BG: [f32; 4] = [0.05, 0.07, 0.06, 0.92];
-const WATCH_BEZEL: [f32; 4] = [0.42, 0.44, 0.42, 0.95];
 const WATCH_LED: [f32; 4] = [0.58, 0.92, 0.54, 1.0];
 const WATCH_AMBER: [f32; 4] = [0.95, 0.78, 0.34, 1.0];
 const BAR_TRACK: [f32; 4] = [0.14, 0.15, 0.17, 0.95];
@@ -437,17 +409,12 @@ pub fn build_hud_with_assets(
         return dl;
     }
 
-    if state.show_main_menu {
-        draw_pause_menu(&mut dl, vw, vh, assets);
-        return dl;
-    }
-
     if state.show_worldmap {
         draw_worldmap_fullscreen(&mut dl, vw, vh, snap, state, assets);
         return dl;
     }
 
-    draw_watch_widget(&mut dl, vw, snap, assets);
+    draw_speed_strip(&mut dl, vw, snap, assets);
     draw_moodle_badges(&mut dl, vw, &snap.player.moodles, assets);
     draw_bottom_hotbar(&mut dl, vw, vh, snap, assets);
     draw_left_rail(&mut dl, state, assets);
@@ -524,81 +491,18 @@ pub fn speed_indicator(paused: bool, speed: u8) -> &'static str {
     }
 }
 
-fn draw_watch_widget(
+fn draw_speed_strip(
     dl: &mut HudDrawList,
     vw: f32,
     snap: &GameSnapshot,
     assets: Option<&UiAssets>,
 ) {
     let w = WATCH_W;
-    let h = WATCH_H;
     let x = vw - w - WATCH_MARGIN;
-    let y = WATCH_MARGIN;
 
-    // Outer watch case + metallic bezel
-    dl.push_rect(x, y, w, h, WATCH_BG, 6.0);
-    dl.push_border(x, y, w, h, WATCH_BEZEL, 6.0, 2.0);
-    // Inner LCD inset
-    dl.push_rect(
-        x + 6.0,
-        y + 6.0,
-        w - 12.0,
-        34.0,
-        [0.09, 0.13, 0.10, 0.95],
-        3.0,
-    );
-
-    let tod = snap.time.time_of_day.rem_euclid(24.0);
-    let hour = tod.floor() as i32;
-    let minute = ((tod - hour as f32) * 60.0).floor() as i32;
-    let time_str = format!("{hour:02}:{minute:02}");
-    let date_str = format!("{:02}/{:02}", snap.time.day.max(1), snap.time.month.max(1));
-    let temp_str = format!("{:.1}°C", snap.climate.temperature_c);
+    // The clock itself is zombie.ui.Clock (the ported class, drawn by the client); only the speed strip below
+    // (SpeedControls, not ported yet: PLACEHOLDER) stays here.
     let spd_str = speed_indicator(snap.paused, snap.speed);
-
-    // Big digital clock: use real PZ ClockDigitsLarge0..9.png + ClockDivideLarge.png when loaded
-    let drew_clock_sprites = if let Some(a) = assets {
-        let h1 = ((hour / 10).rem_euclid(10)) as u8;
-        let h2 = (hour.rem_euclid(10)) as u8;
-        let m1 = ((minute / 10).rem_euclid(10)) as u8;
-        let m2 = (minute.rem_euclid(10)) as u8;
-        if let (Some(d0), Some(d1), Some(col), Some(d2), Some(d3)) = (
-            a.clock_digit(h1),
-            a.clock_digit(h2),
-            a.clock_colon(),
-            a.clock_digit(m1),
-            a.clock_digit(m2),
-        ) {
-            dl.texts.push(time_str.clone());
-            let digit_h = 24.0;
-            let digit_w = 13.0;
-            let colon_w = 7.0;
-            let dy = y + 11.0;
-            let mut cx = x + 12.0;
-            dl.push_sprite(cx, dy, digit_w, digit_h, d0.uv, WATCH_LED);
-            cx += digit_w + 2.0;
-            dl.push_sprite(cx, dy, digit_w, digit_h, d1.uv, WATCH_LED);
-            cx += digit_w + 2.0;
-            dl.push_sprite(cx, dy, colon_w, digit_h, col.uv, WATCH_LED);
-            cx += colon_w + 2.0;
-            dl.push_sprite(cx, dy, digit_w, digit_h, d2.uv, WATCH_LED);
-            cx += digit_w + 2.0;
-            dl.push_sprite(cx, dy, digit_w, digit_h, d3.uv, WATCH_LED);
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-
-    if !drew_clock_sprites {
-        dl.push_text_styled(x + 12.0, y + 11.0, &time_str, 3.0, WATCH_LED, assets);
-    }
-
-    // Date & temp stacked on right inside LCD
-    dl.push_text_right_styled(x + w - 12.0, y + 10.0, &date_str, 1.5, WATCH_LED, assets);
-    dl.push_text_right_styled(x + w - 12.0, y + 25.0, &temp_str, 1.5, WATCH_AMBER, assets);
 
     // Bottom speed control strip
     let strip = watch_speed_rect(vw);
@@ -2799,28 +2703,6 @@ fn draw_mainscreen_branding(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Opti
         TEXT_MUTED,
         assets,
     );
-}
-
-/// 1:1 Project Zomboid `MainScreen.lua:543-625` in-game pause menu (`inGame = true`).
-fn draw_pause_menu(dl: &mut HudDrawList, vw: f32, vh: f32, assets: Option<&UiAssets>) {
-    // Full-screen dim backdrop over the live paused world (no centered box!)
-    dl.push_rect(0.0, 0.0, vw, vh, [0.0, 0.0, 0.0, 0.72], 0.0);
-
-    draw_mainscreen_branding(dl, vw, vh, assets);
-
-    let layout = pause_menu_layout(vw, vh);
-    let items: [(UiRect, &str, [f32; 4]); 4] = [
-        (layout.resume, "RESUME", [1.0, 1.0, 1.0, 1.0]),
-        (layout.options, "OPTIONS", [0.88, 0.88, 0.88, 0.95]),
-        (layout.save, "SAVE", [0.88, 0.88, 0.88, 0.95]),
-        (layout.quit, "QUIT TO DESKTOP", [0.88, 0.88, 0.88, 0.95]),
-    ];
-
-    for (rect, label, col) in items {
-        dl.push_text_styled(rect.x, rect.y + 4.0, label, 2.4, col, assets);
-    }
-    // Keep logical "QUIT" marker for compatibility with tests expecting it alongside "QUIT TO DESKTOP"
-    dl.texts.push("QUIT".into());
 }
 
 /// 1:1 Project Zomboid `MainScreen.lua` title screen (`inGame = false`) with real `Title.png`.

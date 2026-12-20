@@ -869,6 +869,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             with_texture(s, cf, Texture::get_height)
         },
+        // Texture.getOffsetX / getOffsetY: the `offsetX` / `offsetY` fields (no load)
+        ("zombie.core.textures.Texture", "getOffsetX") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, TextureObject, t, {
+                let v = t.0.borrow().offset_x as f32;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
+        ("zombie.core.textures.Texture", "getOffsetY") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, TextureObject, t, {
+                let v = t.0.borrow().offset_y as f32;
+                super::exposed_methods::ret_float(cf, v)
+            })
+        },
         ("zombie.core.textures.Texture", "getWidthOrig") => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_texture(s, cf, Texture::get_width_orig)
@@ -962,6 +977,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     "no AllClothesUnlocked option",
                 ))),
             })
+        },
+        // isUnstableScriptNameSpam: `return false`
+        ("zombie.SandboxOptions", "isUnstableScriptNameSpam") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |_| super::exposed_methods::ret_bool(cf, false))
+        },
+        // getElecShutModifier / getTimeSinceApo: `elecShutModifier.getValue()` / `timeSinceApo.getValue()` (an
+        // integer and an enum option)
+        ("zombie.SandboxOptions", "getElecShutModifier") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("ElecShutModifier"), "ElecShutModifier"))
+        },
+        ("zombie.SandboxOptions", "getTimeSinceApo") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_sandbox_options(cf, |o| sandbox_int(cf, o.get("TimeSinceApo"), "TimeSinceApo"))
         },
         // loadGameFile(preset) on the receiver (SandboxOptions.instance or one of `SandboxOptions.new()`)
         ("zombie.SandboxOptions", "loadGameFile") => |s, t, cf, n| {
@@ -1621,4 +1651,12 @@ fn performance_method(name: &str) -> Option<Imp> {
         },
         _ => return None,
     })
+}
+
+/// An integer or enum sandbox option's value as the Lua return.
+fn sandbox_int(cf: &FrameRef, v: Option<&SandboxValue>, name: &str) -> Ret {
+    match v {
+        Some(SandboxValue::Integer(i)) => super::exposed_methods::ret_int(cf, *i),
+        _ => Err(Fail::Lua(Throwable::runtime(format!("no {name} option")))),
+    }
 }

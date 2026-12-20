@@ -233,18 +233,9 @@ fn real_save(root: &Path) -> Option<std::path::PathBuf> {
     saves.into_iter().next()
 }
 
-#[test]
-fn continue_reads_a_save_the_game_wrote() {
-    let root = std::env::var_os("PZ_ROOT").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
-        std::path::PathBuf::from,
-    );
-    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
-        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
-        return;
-    };
-    // a copy of the files the load reads, so the real save is never touched
-    let cache = std::env::temp_dir().join(format!("pz-real-save-{}", std::process::id()));
+/// A copy of the files the load reads (the real save is never touched) in `cache/Saves/Sandbox/R`, and the
+/// `latestSave.ini` that names it.
+fn copy_real_save(real: &Path, cache: &Path) {
     let save = cache.join("Saves/Sandbox/R");
     std::fs::create_dir_all(&save).expect("save dir");
     for name in [
@@ -287,6 +278,22 @@ fn continue_reads_a_save_the_game_wrote() {
         }
     }
     std::fs::write(cache.join("latestSave.ini"), "R\nSandbox\n").expect("latestSave.ini");
+}
+
+#[test]
+fn continue_reads_a_save_the_game_wrote() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    // a copy of the files the load reads, so the real save is never touched
+    let cache = std::env::temp_dir().join(format!("pz-real-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let save = cache.join("Saves/Sandbox/R");
 
     let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
     // what the menu's Continue sets before it starts the load (Core.gameMode, Core.gameSaveWorld)
@@ -1075,4 +1082,67 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     );
     drop(session);
     let _ = std::fs::remove_dir_all(cache);
+}
+
+/// The game's one IsoPlayer: after the save loads, the session's players[0] takes over the simulated player's state
+/// (`session_player`), and the Lua the HUD runs reads it: position and current square, body health, stats.
+#[test]
+fn the_session_player_follows_the_simulated_player() {
+    use zomboid_engine::zombie::characters::stats::CharacterStat;
+    use zomboid_engine::zombie::lua::session_player::SimulatedPlayerState;
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-sync-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..4 {
+        s.frame(false).expect("queue, then loading");
+    }
+    // the simulated player: the saved one, one tile east, hurt and tired
+    let mut live = {
+        let p = s.world_load.player0.clone().expect("players[0]");
+        let ip = p.player.borrow();
+        let c = &ip.character;
+        SimulatedPlayerState {
+            stats: c.stats.clone(),
+            body_damage: c.body_damage.clone(),
+            traits: c.traits.clone(),
+            xp: c.xp.clone(),
+            moodles: Default::default(),
+            position: (c.moving.x + 1.0, c.moving.y, c.moving.z),
+            dir: c.moving.dir,
+            asleep: c.asleep,
+            sneaking: c.sneaking,
+        }
+    };
+    live.body_damage.overall_body_health = 42.0;
+    live.stats.set(CharacterStat::Endurance, 0.25);
+    let (x, y, z) = live.position;
+    s.sync_player(&live).expect("sync");
+    s.run_lua(&format!(
+        "local p = getSpecificPlayer(0) assert(p:getX() == {:?} and p:getY() == {:?}, p:getX()) \
+         assert(p:getBodyDamage():getOverallBodyHealth() == 42) \
+         assert(p:getStats():get(CharacterStat.ENDURANCE) == 0.25) \
+         local sq = p:getCurrentSquare() assert(sq and sq:getX() == {} and sq:getY() == {} and sq:getZ() == {}, \
+         tostring(sq))",
+        f64::from(x),
+        f64::from(y),
+        x.floor() as i32,
+        y.floor() as i32,
+        z.floor() as i32
+    ))
+    .expect("the session's IsoPlayer as the Lua reads it");
+    let _ = std::fs::remove_dir_all(&cache);
 }

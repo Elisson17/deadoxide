@@ -484,6 +484,53 @@ impl MenuSession {
         Ok(())
     }
 
+    /// Core.getInstance()'s object (None without a client's startup)
+    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> Option<R> {
+        match super::exposed_methods::singleton(
+            &self.lm.statics,
+            super::exposer::class_named("zombie.core.Core"),
+        ) {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_methods::CoreObject>()
+                .map(|c| f(&mut c.options.borrow_mut())),
+            _ => None,
+        }
+    }
+
+    /// A boolean Core option (`Core.getInstance().getOptionLockCursorToWindow()` and its kind) as it stands now.
+    pub fn core_option_bool(&self, field: &str) -> bool {
+        self.core_options(|o| matches!(o.get(field), Opt::Bool(x) if x.value))
+            .unwrap_or(false)
+    }
+
+    /// An integer Core option (`getOptionClockSize`, `getOptionClockFormat`) as it stands now.
+    pub fn core_option_int(&self, field: &str) -> i32 {
+        self.core_options(|o| match o.get(field) {
+            Opt::Int(x) => x.value,
+            _ => 0,
+        })
+        .unwrap_or(0)
+    }
+
+    /// zombie.ui.Clock.render into the frame's sprite list (UIManager.render draws the Clock after the UI elements):
+    /// the client's textures and file system are the ones the Lua UI uses.
+    pub fn render_clock(
+        &mut self,
+        clock: &mut crate::zombie::ui::clock::Clock,
+        env: &crate::zombie::ui::clock::ClockEnv,
+    ) {
+        let Some(client) = self.lm.statics.state.client.borrow().clone() else {
+            return;
+        };
+        let mut textures = client.textures.borrow_mut();
+        let mut tx = crate::zombie::ui::clock::ClockTextures {
+            textures: &mut textures,
+            fs: &client.fs,
+        };
+        clock.render(env, &mut tx, &mut self.lm.statics.state.sprite_renderer.borrow_mut());
+    }
+
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element
     /// (loaded with TextureID.useFiltering), OnMainMenuEnter, `instance`. Left out: `GameClient.client = false` (the
     /// port has no GameClient) and the music state (SoundManager is the DummySoundManager, which does nothing).
@@ -742,6 +789,15 @@ impl MenuSession {
             self.start_loading();
         }
         self.with_states(|m, s| m.update(s))?;
+        // SpeedControls.SetCurrentGameSpeed's SoundManager.setMusicState
+        let music = super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .pending_music_state
+            .take();
+        if let Some(state) = music {
+            self.loading.sound.set_music_state(state);
+        }
         self.lm
             .statics
             .state
@@ -750,6 +806,25 @@ impl MenuSession {
             .pre_populating();
         self.with_states(|m, s| m.render(s))?;
         Ok(self.sprites())
+    }
+
+    /// zombie.ui.UIManager.resize's SpeedControls part, after the host's Clock.resize: see `speed_controls_resize`.
+    pub fn resize_speed_controls(&self, clock_visible: bool, clock_y: f64, clock_height: f64) {
+        speed_controls_resize(&self.lm.statics, clock_visible, clock_y, clock_height, true);
+    }
+
+    /// UIManager.init makes the SpeedControls with the in-game UI: from here setGameSpeed and isGamePaused work.
+    pub fn make_speed_controls(&self) {
+        super::exposed_ui::ui_manager(&self.lm.statics)
+            .borrow_mut()
+            .speed
+            .exists = true;
+    }
+
+    /// `UIManager.visibleAllUi` and GameTime.isGamePaused (what the game's Lua left, for the world scene).
+    pub fn ui_flags(&self) -> (bool, bool) {
+        let ui = super::exposed_ui::ui_manager(&self.lm.statics).borrow();
+        (ui.visible_all_ui, ui.speed.is_game_paused())
     }
 
     /// The sprites the last frame queued (the main list).
@@ -1020,4 +1095,35 @@ impl Frame for MenuSession {
             .map_err(|e| format!("UIManager.render: {e:?}"))
     }
     fn end_frame_ui(&mut self) {}
+}
+
+/// zombie.ui.UIManager.resize, the SpeedControls part (one player): x = screen width - width - 10; y = the clock's y
+/// when the clock is hidden, else below it (y + height + 10); visible = `visibleAllUi && !allPlayersDead`.
+pub fn speed_controls_resize(
+    s: &Rc<super::exposer::JavaStatics>,
+    clock_visible: bool,
+    clock_y: f64,
+    clock_height: f64,
+    player_alive: bool,
+) {
+    let (sw, _) = super::exposed_methods::core_size(s);
+    let (c, visible_all) = {
+        let ui = super::exposed_ui::ui_manager(s).borrow();
+        (ui.speed_controls.clone(), ui.visible_all_ui)
+    };
+    let Some(e) = c
+        .as_ref()
+        .and_then(crate::zombie::ui::ui_element::ui_element)
+    else {
+        return;
+    };
+    let mut m = e.0.borrow_mut();
+    // `getScreenWidth() - speedControls.width - 10.0F`: int - float - float
+    m.x = f64::from(sw as f32 - m.width - 10.0);
+    m.y = if clock_visible {
+        clock_y + clock_height + 10.0
+    } else {
+        clock_y
+    };
+    m.visible = visible_all && player_alive;
 }

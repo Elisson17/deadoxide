@@ -135,6 +135,12 @@ pub fn on_mouse_down(
     x: f64,
     y: f64,
 ) -> Result<bool, Fail> {
+    // HUDButton.onMouseDown replaces UIElement's
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_on_mouse_down(u);
+    }
     let e = el(u)?;
     let now = s.state.mouse.borrow().now_ms;
     let table = e.0.borrow().table.clone();
@@ -313,11 +319,18 @@ fn on_mouse_double_click(
 
 /// zombie.ui.UIElement.onMouseUp
 pub fn on_mouse_up(
+    s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,
     x: f64,
     y: f64,
 ) -> Result<bool, Fail> {
+    // HUDButton.onMouseUp replaces UIElement's
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_on_mouse_up(s, u);
+    }
     let e = el(u)?;
     let (parent, mdh, visible, xs, ys, consume, table) = {
         let m = e.0.borrow();
@@ -358,7 +371,7 @@ pub fn on_mouse_up(
         };
         let (lx, ly) = (x - f64::from(cx as i32), y - f64::from(cy as i32));
         if !force_outside && (x >= cx && y >= cy && x < cx + cw && y < cy + ch || cap) {
-            if on_mouse_up(thread, &c, lx, ly)? {
+            if on_mouse_up(s, thread, &c, lx, ly)? {
                 force_outside = true;
             }
         } else {
@@ -494,6 +507,28 @@ pub fn on_mouse_move(
     dx: f64,
     dy: f64,
 ) -> Result<bool, Fail> {
+    // the Java overrides: HUDButton's replaces UIElement's; SpeedControls' wraps it
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_on_mouse_move(u);
+    }
+    if u.as_any()
+        .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
+    {
+        return super::exposed_speed_controls::on_mouse_move(s, thread, u, dx, dy);
+    }
+    on_mouse_move_element(s, thread, u, dx, dy)
+}
+
+/// zombie.ui.UIElement.onMouseMove's own body (see `on_mouse_move`).
+pub(super) fn on_mouse_move_element(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    dx: f64,
+    dy: f64,
+) -> Result<bool, Fail> {
     let (mx, my) = {
         let m = s.state.mouse.borrow();
         (f64::from(m.x), f64::from(m.y))
@@ -553,7 +588,7 @@ pub fn on_mouse_move(
         let (ax, ay) = (ue::get_absolute_x(ce), ue::get_absolute_y(ce));
         let over = mx >= ax && my >= ay && mx < ax + cw && my < ay + ch;
         if !over && !cap {
-            on_mouse_move_outside(thread, &c, dx, dy)?;
+            on_mouse_move_outside(s, thread, &c, dx, dy)?;
         } else if (!consumed || cap) && on_mouse_move(s, thread, &c, dx, dy)? {
             consumed = true;
         }
@@ -563,6 +598,28 @@ pub fn on_mouse_move(
 
 /// zombie.ui.UIElement.onMouseMoveOutside: the table's handler, then every visible child (last first).
 pub fn on_mouse_move_outside(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    dx: f64,
+    dy: f64,
+) -> Result<(), Fail> {
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::HudButtonObject>()
+    {
+        return super::exposed_speed_controls::hud_button_on_mouse_move_outside(u);
+    }
+    if u.as_any()
+        .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
+    {
+        return super::exposed_speed_controls::on_mouse_move_outside(s, thread, u, dx, dy);
+    }
+    on_mouse_move_outside_element(s, thread, u, dx, dy)
+}
+
+/// zombie.ui.UIElement.onMouseMoveOutside's own body (see `on_mouse_move_outside`).
+pub(super) fn on_mouse_move_outside_element(
+    s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
     u: &Rc<dyn Userdata>,
     dx: f64,
@@ -585,7 +642,7 @@ pub fn on_mouse_move_outside(
             continue;
         };
         if el(&c)?.0.borrow().visible {
-            on_mouse_move_outside(thread, &c, dx, dy)?;
+            on_mouse_move_outside(s, thread, &c, dx, dy)?;
         }
     }
     Ok(())
@@ -604,6 +661,31 @@ pub fn update(
     {
         return super::exposed_ui::text_box_update(s, thread, u, None);
     }
+    if u.as_any()
+        .is::<crate::zombie::ui::new_health_panel::NewHealthPanelObject>()
+    {
+        return super::exposed_health_panel::update(u, || update_element(s, thread, u, do_tick));
+    }
+    if u.as_any()
+        .is::<crate::zombie::ui::radial_menu::RadialMenuObject>()
+    {
+        return super::exposed_radial_menu::update(u);
+    }
+    if u.as_any()
+        .is::<crate::zombie::ui::speed_controls::SpeedControlsObject>()
+    {
+        return super::exposed_speed_controls::update(s, thread, u, do_tick);
+    }
+    update_element(s, thread, u, do_tick)
+}
+
+/// zombie.ui.UIElement.update's own body (see `update`).
+pub(super) fn update_element(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    u: &Rc<dyn Userdata>,
+    do_tick: bool,
+) -> Result<(), Fail> {
     let e = el(u)?;
     if !e.0.borrow().enabled {
         return Ok(());
@@ -744,7 +826,7 @@ pub fn ui_manager_update(
                 (0, true) => on_mouse_down_outside(thread, u, lx, ly)?,
                 (0, false) => on_mouse_up_outside(thread, u, lx, ly)?,
                 (1, true) => consumed = on_mouse_down(s, thread, u, lx, ly)?,
-                (1, false) => consumed = on_mouse_up(thread, u, lx, ly)?,
+                (1, false) => consumed = on_mouse_up(s, thread, u, lx, ly)?,
                 _ => {}
             }
         }
@@ -806,7 +888,7 @@ pub fn ui_manager_update(
             };
             let _ = (ux, uy);
             if !over && !cap {
-                on_mouse_move_outside(thread, u, dx, dy)?;
+                on_mouse_move_outside(s, thread, u, dx, dy)?;
             } else if !consumed_move && on_mouse_move(s, thread, u, dx, dy)? {
                 consumed_move = true;
             }

@@ -118,6 +118,7 @@ impl IsoPlayer {
                 read_print_media: BTreeSet::new(),
                 last_animal_pet: 0,
                 cheats: PlayerCheats::default(),
+                safety: super::safety::Safety::new(),
             },
             hours_survived: 0.0,
             zombie_kills: 0,
