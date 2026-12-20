@@ -30,6 +30,7 @@ cases! {
     choosegameinfo,
     chunkcontainers,
     chunkload,
+    chunkloot,
     chunkobjects,
     chunkrest,
     chunksave,
