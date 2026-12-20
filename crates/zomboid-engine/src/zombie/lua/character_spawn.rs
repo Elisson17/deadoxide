@@ -45,7 +45,7 @@ pub struct SelectedWorn {
 pub(super) struct CharacterSpawn {
     pub world: Option<String>,
     pub position: [Option<i32>; 3],
-    descriptor: Option<Rc<dyn Userdata>>,
+    pub(super) descriptor: Option<Rc<dyn Userdata>>,
     traits: Option<Rc<ArrayListObject>>,
     pub selected: Option<SelectedCharacter>,
 }

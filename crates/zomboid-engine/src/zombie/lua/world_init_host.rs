@@ -64,6 +64,9 @@ pub struct WorldStart {
     pub y: f32,
     pub z: f32,
     pub character: Option<super::character_spawn::SelectedCharacter>,
+    /// `SandboxOptions.instance.save(SliceY.SliceBuffer)` for a new game: what GameWindow.save writes to
+    /// `map_sand.bin` right after `map_ver.bin` (None when the world came from a save, which has its own file)
+    pub sandbox_bin: Option<Vec<u8>>,
 }
 
 /// `WorldLoad::chunk_tables`: loaded at the first chunk job, shared with the Lua state.
@@ -103,6 +106,9 @@ pub struct WorldLoad {
     /// IsoPlayer.players[0] as `IsoCell.LoadPlayer` loaded it (PlayerDB.loadLocalPlayer), or None. IsoWorldInit's own
     /// `players[0]` stays the oracle probe's view (its LoadPlayer is a redirected call that makes no player).
     pub player0: Option<std::rc::Rc<super::exposed_player::IsoPlayerObject>>,
+    /// The square of IsoWorld.init's last `currentCell.getGridSquare(x, y, z)` (single player, no saved player): where
+    /// `new IsoPlayer(cell, getLuaPlayerDesc(), sq.getX(), sq.getY(), sq.getZ())` puts the new player
+    pub spawn_square: Option<(i32, i32, i32)>,
     /// IsoChunkMap's statics `init` and `LoadPlayerForInfo` write (`worldXa`, `worldYa`, `worldZa`, `mpWorldXa`, ...)
     pub chunk_map: HashMap<String, i32>,
     /// IsoChunkMap.SWorldX[0] / SWorldY[0] after `LoadPlayerForInfo`
@@ -161,6 +167,7 @@ impl Default for WorldLoad {
             map_animals: None,
             player: None,
             player0: None,
+            spawn_square: None,
             chunk_map: HashMap::new(),
             s_world: None,
             logged: Vec::new(),
@@ -1045,6 +1052,50 @@ impl WorldInitHost for Session<'_> {
                     return Ok(());
                 }
             }
+            // IsoWorld.init: `player = new IsoPlayer(currentCell, getLuaPlayerDesc(), sq.getX(), sq.getY(), sq.getZ())`,
+            // then `IsoPlayer.players[0] = player; IsoPlayer.setInstance(player)` (the labels that follow). The
+            // descriptor is a copy of the creation screen's SurvivorDesc; the visual is left default (PLACEHOLDER: the
+            // client dresses its own simulated player, and the session's players[0] takes that player's state each
+            // frame, session_player.rs).
+            "new characters.IsoPlayer" => {
+                let desc = self
+                    .s
+                    .lm
+                    .statics
+                    .state
+                    .character_spawn
+                    .borrow()
+                    .descriptor
+                    .as_ref()
+                    .and_then(|d| {
+                        d.as_any()
+                            .downcast_ref::<super::exposed_boot::SurvivorDescObject>()
+                            .map(|d| d.0.borrow().clone())
+                    });
+                let (Some(desc), Some((x, y, z))) = (desc, self.load.spawn_square) else {
+                    return Err("IsoWorld.init: new IsoPlayer without a descriptor or a square".into());
+                };
+                let player = IsoPlayer::new_local(
+                    x as f32,
+                    y as f32,
+                    z as f32,
+                    desc,
+                    Default::default(),
+                );
+                let now = self.s.lm.statics.platform.current_time_millis.get();
+                self.load.player0 = Some(super::exposed_player::IsoPlayerObject::new(player, now));
+                return Ok(());
+            }
+            "characters.IsoPlayer.setDir(SE)" | "characters.IsoPlayer.sqlId=1" => return Ok(()),
+            "characters.IsoPlayer.setInstance(_)" => {
+                if let Some(o) = self.load.player0.as_ref() {
+                    let lua = super::exposed_player::object(o);
+                    let state = &self.s.lm.statics.state;
+                    *state.iso_player_instance.borrow_mut() = Some(lua.clone());
+                    state.iso_players.borrow_mut()[0] = Some(lua);
+                }
+                return Ok(());
+            }
             // IsoMovingObject.setCurrentSquareFromPosition on IsoPlayer.instance: the cell's square at the player's
             // position, else the first one below it down to level 0
             "characters.IsoPlayer.setCurrentSquareFromPosition" => {
@@ -1124,6 +1175,15 @@ impl WorldInitHost for Session<'_> {
         match base(label) {
             // IsoPlayer.assumedPlayer: no player made yet, so 0
             "characters.IsoPlayer.getPlayerIndex" => Ok(0),
+            // the spawn square's getX / getY / getZ (IsoWorld.init's `sqx`)
+            "iso.IsoGridSquare.getX" | "iso.IsoGridSquare.getY" | "iso.IsoGridSquare.getZ" => {
+                let (x, y, z) = self.load.spawn_square.unwrap_or_default();
+                Ok(match label.as_bytes().last() {
+                    Some(b'X') => x,
+                    Some(b'Y') => y,
+                    _ => z,
+                })
+            }
             "iso.IsoWorld.getLuaPosX" | "iso.IsoWorld.getLuaPosY" | "iso.IsoWorld.getLuaPosZ" => {
                 let axis = match label.as_bytes().last() {
                     Some(b'X') => 0,
@@ -1171,8 +1231,38 @@ impl WorldInitHost for Session<'_> {
             // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
             "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
-            // IsoPlayer.instance: set by IsoCell.LoadPlayer (PlayerDB.loadLocalPlayer)
+            // IsoPlayer.instance: set by IsoCell.LoadPlayer (PlayerDB.loadLocalPlayer) or IsoWorld.init's new player
             "characters.IsoPlayer.getInstance" => return Ok(self.load.player0.is_some()),
+            // IsoWorld.init, single player without a saved player: the spawn square. PLACEHOLDER: always present (the
+            // session's cell does not stream the chunks around the spawn yet, so its grid cannot answer; the original
+            // throws "can't create player" for a null square, which would stop every new game here)
+            "iso.IsoCell.getGridSquare" => {
+                let args = label
+                    .find('(')
+                    .map(|i| &label[i + 1..label.len() - 1])
+                    .unwrap_or_default();
+                let v: Vec<i32> = args
+                    .split(',')
+                    .filter_map(|a| a.trim().parse().ok())
+                    .collect();
+                if let [x, y, z] = v[..] {
+                    self.load.spawn_square = Some((x, y, z));
+                    return Ok(true);
+                }
+                self.s.not_ported(base(label));
+            }
+            // IsoWorld.getLuaPlayerDesc: the SurvivorDesc the creation screen gave setLuaPlayerDesc
+            "iso.IsoWorld.getLuaPlayerDesc" => {
+                return Ok(self
+                    .s
+                    .lm
+                    .statics
+                    .state
+                    .character_spawn
+                    .borrow()
+                    .descriptor
+                    .is_some())
+            }
             m => self.s.not_ported(m),
         }
         Ok(false)

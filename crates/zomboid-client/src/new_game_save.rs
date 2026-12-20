@@ -31,6 +31,7 @@ pub fn write_initial(
     position: (f32, f32, f32),
     game_map: &str,
     game_time: &GameTime,
+    sandbox_bin: Option<&[u8]>,
 ) -> Result<(), String> {
     if save_dir.join("players.db").is_file() {
         return Ok(());
@@ -46,6 +47,14 @@ pub fn write_initial(
     let dictionary = init_new_game(save_dir, scripts, save_world, &time)?;
     std::fs::write(save_dir.join("map_ver.bin"), write_map_ver(Some(game_map)))
         .map_err(|e| e.to_string())?;
+    // GameWindow.save: `map_sand.bin` (SandboxOptions.instance.save) right after `map_ver.bin`. The client reads its
+    // day length for the world clock (and so the climate and the lighting) and MainScreen's Continue its options.
+    // Without the session's SandboxOptions instance, the defaults (PLACEHOLDER: the original always has the instance).
+    let sandbox = sandbox_bin.map_or_else(
+        || zomboid_engine::zombie::sandbox_options::SandboxOptions::new().save(),
+        <[u8]>::to_vec,
+    );
+    std::fs::write(save_dir.join("map_sand.bin"), sandbox).map_err(|e| e.to_string())?;
     let mut meta = ByteBufferWriter::new();
     world
         .meta_grid

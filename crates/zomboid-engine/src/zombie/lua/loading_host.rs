@@ -806,9 +806,33 @@ impl GameLoadingHost for MenuSession {
     // mods and sandbox: exit's
     fn check_missing_mods(&mut self) {}
     fn check_missing_maps(&mut self) {}
-    fn set_loaded_mods(&mut self) {}
-    fn write_mods_file(&mut self, _path: &str) {
-        self.not_ported("gameStates.ChooseGameInfo.writeModsFile");
+    /// zombie.modding.ActiveMods.setLoadedMods(ActiveMods.getById("currentGame"))
+    fn set_loaded_mods(&mut self) {
+        let mut all = self.lm.statics.state.active_mods.borrow_mut();
+        if let Ok(i) = all.get_by_id("currentGame") {
+            all.set_loaded_mods(i);
+        }
+    }
+    /// zombie.modding.ActiveModsFile.write(path, ActiveMods.getById("currentGame")): the save's `mods.txt`, which
+    /// MainScreen.checkSaveFile reads through getSaveInfo (`saveInfo.activeMods`) when Continue is clicked. Written
+    /// although this host's `no_save` is true: that flag stands in for the stubbed save directory set-up, while the
+    /// client writes the save itself (`new_game_save.rs`), as the original does with `Core.isNoSave()` false. The save
+    /// folder is created first in case the client has not written it yet. checkMissingMods / checkMissingMaps
+    /// before it are still no-ops (PLACEHOLDER: right for the vanilla game, which has no mods).
+    fn write_mods_file(&mut self, path: &str) {
+        let list = {
+            let mut all = self.lm.statics.state.active_mods.borrow_mut();
+            match all.get_by_id("currentGame") {
+                Ok(i) => all.get(i).clone(),
+                Err(_) => return,
+            }
+        };
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if !crate::zombie::modding::active_mods_file::write(path, &list) {
+            self.not_ported(&format!("modding.ActiveModsFile.write failed: {path}"));
+        }
     }
     fn sandbox_options(&self) -> Vec<(String, String)> {
         Vec::new()

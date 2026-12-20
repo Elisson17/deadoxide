@@ -5217,6 +5217,7 @@ fn run_main_with_character(
                 (start.x, start.y, start.z),
                 &start.game_map,
                 &start.game_time,
+                start.sandbox_bin.as_deref(),
             )
             .map_err(anyhow::Error::msg)?;
         }
@@ -5295,6 +5296,7 @@ fn run_main_with_character(
                     (start.x, start.y, start.z),
                     &start.game_map,
                     &start.game_time,
+                    start.sandbox_bin.as_deref(),
                 )
                 .map_err(anyhow::Error::msg)?;
             }

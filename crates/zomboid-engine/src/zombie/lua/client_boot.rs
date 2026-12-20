@@ -420,6 +420,7 @@ impl MenuSession {
             y: p.y,
             z: p.z,
             character: None,
+            sandbox_bin: None,
         })
     }
 
@@ -1024,6 +1025,7 @@ impl GameStates<MenuState> for MenuSession {
                             y: p.y,
                             z: p.z,
                             character: None,
+                            sandbox_bin: None,
                         });
                     } else {
                         use super::super::game_states::game_loading_state::GameLoadingHost;
@@ -1031,6 +1033,14 @@ impl GameStates<MenuState> for MenuSession {
                             std::path::PathBuf::from(GameLoadingHost::current_save_dir(self));
                         let game_map = self.lm.statics.state.game.borrow().game_map.clone();
                         let game_time = self.game_time();
+                        let sandbox_bin = self
+                            .lm
+                            .statics
+                            .state
+                            .sandbox_options
+                            .borrow()
+                            .as_ref()
+                            .map(|o| o.0.borrow().save());
                         let mut pending = self.lm.statics.state.character_spawn.borrow_mut();
                         if let ([Some(x), Some(y), Some(z)], Some(character)) =
                             (pending.position, pending.selected.take())
@@ -1043,6 +1053,7 @@ impl GameStates<MenuState> for MenuSession {
                                 y: y as f32 + 0.5,
                                 z: z as f32,
                                 character: Some(character),
+                                sandbox_bin,
                             });
                             pending.world = None;
                         }

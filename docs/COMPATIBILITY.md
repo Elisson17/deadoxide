@@ -789,6 +789,25 @@ was already proven by the `ingame` oracle (every call redirected).
   suite passed before the last formatting edits; rustfmt, clippy, the tests and the `ingame` oracle were not re-run
   after them.
 
+### A new game from the menu: its save files and its player (2026-12-19)
+
+Found by the user's run (`--menu`, Solo → new Apocalypse game, then Continue on it): Continue did nothing, the world had
+no lighting and ESC / the Lua HUD had no player. Three gaps of the port's new game, fixed:
+- Continue: the new save had no `mods.txt`, so `MainScreen.checkSaveFile` failed in `getMissingMods` (`saveInfo.activeMods`
+  nil: "attempted index: getMods of non-table: null", reproduced headless on a copy of the save). `GameLoadingState.exit`'s
+  `ActiveModsFile.write(getFileNameInCurrentSave("mods.txt"), ActiveMods.getById("currentGame"))` and
+  `ActiveMods.setLoadedMods` are now done by the session host (`loading_host.rs`); `checkMissingMods`/`checkMissingMaps`
+  stay no-ops (PLACEHOLDER, right for the vanilla game).
+- Lighting: the client's world clock needs `map_t.bin` and `map_sand.bin` (its day length); the new game wrote no
+  `map_sand.bin`, so no clock, no climate, no light. `new_game_save::write_initial` now writes it after `map_ver.bin`, as
+  `GameWindow.save` does, from `SandboxOptions.instance.save` of the session (`WorldStart::sandbox_bin`).
+- The player: IsoWorld.init's `new IsoPlayer(currentCell, getLuaPlayerDesc(), sq.getX(), sq.getY(), sq.getZ())`,
+  `players[0] = player`, `setInstance` are now answered by the session host (`world_init_host.rs`), so OnCreatePlayer gets
+  a player. PLACEHOLDER: the spawn square is taken as present (the session's cell does not stream there yet) and the new
+  player's visual is left default (the client's simulated player is dressed; `session_player.rs` copies its state).
+Not re-measured against the original: whether ESC and the HUD now work in the window (the user tests next). Oracles after
+the change: ingame 3324, menuload 3774, gameloading 4052, worldinit 9222 lines identical; `menu_session` 8/8.
+
 ### The real HUD from OnCreatePlayer (2026-12-19, branch `feat/menus-hud`)
 
 Goal of the slice: menus and HUD only from the ported Java and the installed Lua, the upstream imitation removed after.
