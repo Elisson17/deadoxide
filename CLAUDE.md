@@ -17,6 +17,9 @@ to the old copy on `E:`. Goldens that print a repo path (`luagame`: the probe's 
   ported literally: they are game behaviour, not platform support.
 - **Never commit the game's files**: `media/`, `projectzomboid.jar`, the Java text in `decompiled/`, the `profile/` folder, or oracle dumps (`target/oracle/`); only their sha256 goes in `tests/golden/engine/`.
 - **Method since 2026-11-12 (user's decision): port the decompiled Java directly**, class by class, into `crates/zomboid-engine` (`sh tools/decompile.sh` → `./decompiled`, git-ignored). Keep algorithms, operation order, int/float widths and RNG draws literal; restructure only ownership (handles instead of object references, explicit values instead of singletons). Then prove it: a Java probe runs the ORIGINAL class headless, `pz-dump` prints the Rust state in the same format, `sh tools/oracle.sh` must report them byte-identical.
+- **Fidelity before short code** (user's decision, 2026-12-20): in `crates/zomboid-engine`, never simplify, merge or drop anything the original does,
+  even when it looks useless (a discarded RNG draw, a repeated check, a bug). "Smallest change" rules such as the Ponytail plugin's apply only outside
+  the port: `zomboid-client`, tools, scripts, site, launcher.
 - **Isolate runs from real player data**: the game always starts with `-cachedir=<repo>/profile`. Ask before launching it (window focus); capture the client area only; kill only by exact PID. See the `zomboid-oracle` skill.
 - **No claim without an oracle diff.** "Matches" needs a command you ran and the conditions it covers (zoom, floor, time of day, position). Write UNKNOWN when unmeasured; correct wrong notes in place.
 - **Screenshots go to `screenshots/`.**
