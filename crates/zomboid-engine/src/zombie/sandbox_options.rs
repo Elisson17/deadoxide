@@ -156,6 +156,56 @@ impl SandboxOptions {
         }
     }
 
+    /// zombie.SandboxOptions.getCurrentRatIndex: `world_age_days_since_begin` is
+    /// `GameTime.getInstance().getWorldAgeDaysSinceBegin()` (the original truncates it to int).
+    pub fn get_current_rat_index(&self, world_age_days_since_begin: f64) -> i32 {
+        let max_rat = self.get_int("MaximumRatIndex").unwrap_or(0);
+        let days_until_max = self.get_int("DaysUntilMaximumRatIndex").unwrap_or(0);
+        if max_rat <= 0 {
+            0
+        } else if days_until_max <= 0 {
+            max_rat
+        } else {
+            let mut days = world_age_days_since_begin as i32;
+            if days <= 0 {
+                days = 1;
+            }
+            if days > days_until_max {
+                days = days_until_max;
+            }
+            let mut current_rat_factor = max_rat.wrapping_mul(days) / days_until_max;
+            if current_rat_factor <= 0 {
+                current_rat_factor = 1;
+            }
+            current_rat_factor
+        }
+    }
+
+    /// zombie.SandboxOptions.getCurrentLootedChance(IsoGridSquare) with a null square (`getCurrentLootedChance()`):
+    /// the square's region and "Rich" zombie type factors do not apply.
+    pub fn get_current_looted_chance(&self, world_age_days_since_begin: f64) -> i32 {
+        let max_looted = self.get_int("MaximumLooted").unwrap_or(0);
+        let days_until_max = self.get_int("DaysUntilMaximumLooted").unwrap_or(0);
+        if max_looted <= 0 {
+            0
+        } else if days_until_max <= 0 {
+            max_looted
+        } else {
+            let mut days = world_age_days_since_begin as i32;
+            if days <= 0 {
+                days = 1;
+            }
+            if days > days_until_max {
+                days = days_until_max;
+            }
+            let mut current_looted_chance = max_looted.wrapping_mul(days) / days_until_max;
+            if current_looted_chance <= 0 {
+                current_looted_chance = 1;
+            }
+            current_looted_chance
+        }
+    }
+
     pub fn defs(&self) -> &'static [Def] {
         &OPTIONS
     }

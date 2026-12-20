@@ -110,6 +110,7 @@ cases! {
     player_window_injury,
     player_window_lock,
     radio,
+    randomizedworld,
     recipes,
     sandbox,
     saveinfo,

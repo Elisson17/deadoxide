@@ -216,6 +216,16 @@ fn footstep_matches_original() {
     check("footstep", &[]);
 }
 
+/// The zombie.randomizedWorld stories (tools/oracle.d/1810-randomizedworld.sh).
+#[test]
+fn randomizedworld_matches_original() {
+    let tests = format!("{}/../../tests", env!("CARGO_MANIFEST_DIR"));
+    check(
+        "randomizedworld",
+        &[&format!("{tests}/randomized_world_scenarios.txt")],
+    );
+}
+
 #[test]
 fn newgamedress_matches_original() {
     // the port reads the worn visuals the original probe wrote into its scratch folder

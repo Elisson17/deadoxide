@@ -25,7 +25,7 @@ const PREFERRED_ZONE_TYPES: [&str; 8] = [
 ];
 
 /// zombie.iso.zones.Zone. Strings are `None` where the original holds null (an index missing from the save's string
-/// map). The zone-story picks are not ported.
+/// map). The zone-story pick is `randomized_world::zone_story`'s.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Zone {
     pub name: Option<String>,
@@ -57,6 +57,13 @@ pub struct Zone {
     pub total_area: f32,
     /// zombie.iso.zones.Zone.triangulateFailed
     pub triangulate_failed: bool,
+    /// zombie.iso.zones.Zone.pickedXForZoneStory
+    pub picked_x_for_zone_story: i32,
+    /// zombie.iso.zones.Zone.pickedYForZoneStory
+    pub picked_y_for_zone_story: i32,
+    /// zombie.iso.zones.Zone.pickedRzStory: an index into IsoWorld's randomizedZoneList (the story objects live
+    /// there, `randomized_world::RandomizedWorldRegistry::randomized_zone_list`).
+    pub picked_rz_story: Option<usize>,
 }
 
 /// org.joml.Vector2f.length(float, float): `(float) Math.sqrt(x * x + y * y)`, the sum in float.
