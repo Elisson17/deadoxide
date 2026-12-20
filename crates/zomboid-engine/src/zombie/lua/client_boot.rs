@@ -227,6 +227,7 @@ impl MenuSession {
         preview: bool,
         display: Option<DisplayModes>,
     ) -> Result<MenuSession, String> {
+        crate::zombie::core::core::publish_integrity_report();
         let modes = display;
         let display = modes
             .as_ref()

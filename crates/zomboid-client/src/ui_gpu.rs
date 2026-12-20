@@ -77,7 +77,7 @@ struct Vertex {
 struct Key {
     /// GL_BLEND on: the colour factors
     blend: Option<(wgpu::BlendFactor, wgpu::BlendFactor)>,
-    /// glColorMask's red, green, blue (alpha is never written: the frame stays opaque)
+    /// glColorMask's red, green, blue; alpha only for a transparent layer (an opaque frame stays opaque)
     write: u32,
     /// GL_STENCIL_TEST on: compare, sfail op, zpass op, read mask; and the stencil write mask (applies to the ops)
     stencil: Option<(
@@ -441,7 +441,17 @@ impl UiGpu {
                             dst_factor: dst,
                             operation: wgpu::BlendOperation::Add,
                         },
-                        alpha: wgpu::BlendComponent::REPLACE,
+                        // a layer's coverage (`1 - what shows through`): what is under it is kept by the colour's
+                        // destination factor, as glBlendFuncSeparate(770, 771, 1, 771) of UIFBOStyle does
+                        alpha: wgpu::BlendComponent {
+                            src_factor: if dst == wgpu::BlendFactor::One {
+                                wgpu::BlendFactor::Zero
+                            } else {
+                                wgpu::BlendFactor::One
+                            },
+                            dst_factor: dst,
+                            operation: wgpu::BlendOperation::Add,
+                        },
                     }),
                     write_mask: wgpu::ColorWrites::from_bits_truncate(key.write),
                 })],
@@ -690,6 +700,12 @@ impl UiGpu {
                 })
             })
             .collect();
+        // the layer keeps its coverage in alpha; without it the composition over the world would only add light
+        if self.transparent {
+            for c in calls.iter_mut().filter(|c| c.key.write != 0) {
+                c.key.write |= wgpu::ColorWrites::ALPHA.bits();
+            }
+        }
         for c in &calls {
             self.pipeline(device, c.key);
         }
@@ -736,10 +752,10 @@ impl UiGpu {
                             wgpu::LoadOp::Load
                         } else {
                             wgpu::LoadOp::Clear(if self.transparent {
-                            wgpu::Color::TRANSPARENT
-                        } else {
-                            wgpu::Color::BLACK
-                        })
+                                wgpu::Color::TRANSPARENT
+                            } else {
+                                wgpu::Color::BLACK
+                            })
                         },
                         store: wgpu::StoreOp::Store,
                     },

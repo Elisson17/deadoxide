@@ -471,6 +471,18 @@ pub fn human_visual_method(name: &str) -> Option<Imp> {
             let v = with_visual(s, cf, |v, _, _, _| Ok(v.skin_texture))?;
             ret_int(cf, v)
         },
+        // clear: every field of the visual but its outfit (no blood, dirt or holes on the menu's descriptor)
+        "clear" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_visual(s, cf, |v, _, _, _| {
+                *v = LiveHumanVisual {
+                    outfit: v.outfit.take(),
+                    ..Default::default()
+                };
+                Ok(())
+            })?;
+            Ok(0)
+        },
         "setSkinTextureIndex" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let i = super::exposed_methods::int_arg(cf, 1)?;

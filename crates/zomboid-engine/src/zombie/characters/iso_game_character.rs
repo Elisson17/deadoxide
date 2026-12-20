@@ -259,6 +259,8 @@ pub struct IsoGameCharacter {
     pub inventory: ItemContainer,
     /// `savedInventoryItems` (= `inventory.includingObsoleteItems`): `None` where an item could not be created.
     pub saved_items: Vec<Option<InventoryItem>>,
+    /// The bytes `inventory.load` read (not in the original): a save that cannot write every live item keeps them.
+    pub saved_inventory: Vec<u8>,
     pub asleep: bool,
     pub force_wake_up_time: f32,
     pub stats: Stats,
@@ -484,7 +486,9 @@ impl IsoGameCharacter {
         };
         let visual = HumanVisual::load(b)?;
         let mut inventory = ItemContainer::default();
+        let inventory_at = b.position();
         let saved_items = inventory.load(b, world_version, factory)?;
+        let saved_inventory = b.array()[inventory_at..b.position()].to_vec();
         let asleep = b.get()? != 0;
         let force_wake_up_time = b.get_float()?;
         let stats = Stats::load(b)?;
@@ -504,6 +508,7 @@ impl IsoGameCharacter {
             visual,
             inventory,
             saved_items,
+            saved_inventory,
             asleep,
             force_wake_up_time,
             stats,

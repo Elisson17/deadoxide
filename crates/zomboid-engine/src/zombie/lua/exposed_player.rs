@@ -49,8 +49,11 @@ pub struct IsoPlayerObject {
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning() and isSprinting(): the simulated player's
     /// (`session_player`), all false before the first frame in game, as the fields start
     pub motion: std::cell::Cell<(bool, bool, bool)>,
-    /// IsoGameCharacter.maxWeight: the field's 8 (BodyDamage.Update recomputes it every tick: NOT PORTED)
-    pub max_weight: i32,
+    /// IsoPlayer.invPageDirty
+    pub inv_page_dirty: std::cell::Cell<bool>,
+    /// IsoGameCharacter.maxWeight: the field's 8 until the simulated player's BodyDamage.Update sets it
+    /// (`session_player`)
+    pub max_weight: std::cell::Cell<i32>,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
     pub worn: RefCell<Option<Rc<super::exposed_inventory_item::WornItemsObject>>>,
     /// The objects the character's fields hold (CharacterTraits, BodyDamage, XP, ...) as Lua values, one per field
@@ -195,7 +198,8 @@ impl IsoPlayerObject {
             attack_anim_throw_timer: now_ms,
             is_aiming: false,
             motion: std::cell::Cell::new((false, false, false)),
-            max_weight: 8,
+            inv_page_dirty: std::cell::Cell::new(false),
+            max_weight: std::cell::Cell::new(8),
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
             mod_data: RefCell::new(None),
@@ -613,6 +617,47 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             player!(cf, p, ret(cf, Object::Userdata(p.inventory.clone())))
         },
+        // IsoPlayer.isInvPageDirty / setInvPageDirty: `invPageDirty`
+        "isInvPageDirty" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.inv_page_dirty.get()))
+        },
+        "setInvPageDirty" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = matches!(cf.get(1), Object::Boolean(true));
+            player!(cf, p, {
+                p.inv_page_dirty.set(b);
+                Ok(0)
+            })
+        },
+        "isKnownPoison" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = super::exposed_inventory_item::is_known_poison(s, cf, 1)?;
+            ret_bool(cf, b)
+        },
+        // IsoGameCharacter.hasReadMap: false unless the item is a MapItem. PLACEHOLDER: false for a map too
+        "hasReadMap" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            super::exposed_inventory_item::item_arg(cf, 1)?;
+            ret_bool(cf, false)
+        },
+        // IsoGameCharacter.isPrintMediaRead: `readPrintMedia.contains(mediaId)`
+        "isPrintMediaRead" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let id = match cf.get(1) {
+                Object::String(s) => String::from_utf16_lossy(&s),
+                _ => return ret_bool(cf, false),
+            };
+            player!(cf, p, {
+                let b = p.player.borrow().character.read_print_media.contains(&id);
+                ret_bool(cf, b)
+            })
+        },
+        // IsoGameCharacter.getMaxWeight: `maxWeight`
+        "getMaxWeight" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_int(cf, p.max_weight.get()))
+        },
         // IsoMovingObject.getCurrentSquare: `current`; getSquare: `current`, else `square`, which only the update
         // writes (null in the session, which runs no IsoPlayer.update yet)
         "getCurrentSquare" | "getSquare" => |_, _, cf, n| {
@@ -871,7 +916,7 @@ fn contents_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32,
 }
 
 /// ItemContainer.getContentsWeight: the sum of the items' getUnequippedWeight, in order.
-fn container_contents_weight(scripts: &ScriptManager, c: &ItemContainer) -> Result<f32, String> {
+pub(super) fn container_contents_weight(scripts: &ScriptManager, c: &ItemContainer) -> Result<f32, String> {
     let mut total = 0.0f32;
     for item in &c.items {
         total += actual_weight(scripts, item)? + contents_weight(scripts, item)?;
@@ -924,14 +969,13 @@ fn inventory_method(name: &str) -> Option<Imp> {
         // player session), else IsoGameCharacter.getInventoryWeight
         "getCapacityWeight" => |s, _, cf, n| {
             want_args(n, true, 0)?;
-            // another container's (a survivor's) is NOT PORTED
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let inv = u
-                .as_any()
-                .downcast_ref::<PlayerInventoryObject>()
-                .ok_or_else(|| not_ported("zombie.inventory.ItemContainer.getCapacityWeight"))?;
+            let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() else {
+                let w = super::exposed_item_container::plain_capacity_weight(s, cf)?;
+                return super::exposed_methods::ret_float(cf, w);
+            };
             let owner = inv.owner.upgrade().ok_or_else(npe)?;
             let client = s.state.client.borrow().clone();
             let shared = client

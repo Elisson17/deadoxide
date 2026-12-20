@@ -18,7 +18,7 @@ use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_container::ItemContainer;
-use crate::zombie::inventory::item_picker_roll::{has_tag, script_complex};
+use crate::zombie::inventory::item_picker_roll::{has_tag, script_complex, script_int, script_str};
 use crate::zombie::inventory::types::clothing::ClothingSave;
 use crate::zombie::scripting::item::{Item, Value};
 
@@ -385,6 +385,58 @@ fn texture(
     Ok(textures.get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")))
 }
 
+/// zombie.characters.IsoGameCharacter.isKnownPoison(InventoryItem). PLACEHOLDER: false for a Food with poison power (the
+/// herbalist recipe, the Cooking level and `addedPoisonBy` are not read).
+pub(super) fn is_known_poison(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Result<bool, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let u = item_arg(cf, i)?;
+    let o = u
+        .as_any()
+        .downcast_ref::<LoadedItemObject>()
+        .ok_or_else(npe)?;
+    let p = o.owner.upgrade().ok_or_else(npe)?;
+    let player = p.player.borrow();
+    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
+    let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+    Ok(!has_tag(script, "base:nodetect") && has_tag(script, "base:showpoison"))
+}
+
+/// What UIElement.DrawItemIcon draws of item `u`: `getTex()` and its colour, white under a colour mask. PLACEHOLDER: the
+/// colour mask and the fluid mask over the icon are not drawn.
+pub(super) fn item_icon(
+    s: &Rc<JavaStatics>,
+    u: &Rc<dyn Userdata>,
+) -> Result<(Option<TextureRef>, [f64; 3]), Fail> {
+    let o = u
+        .as_any()
+        .downcast_ref::<LoadedItemObject>()
+        .ok_or_else(|| not_ported("UIElement.DrawItemIcon of this item"))?;
+    let client = s
+        .state
+        .client
+        .borrow()
+        .clone()
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let shared = client
+        .shared
+        .get()
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let p = o.owner.upgrade().ok_or_else(npe)?;
+    let player = p.player.borrow();
+    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
+    let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+    let col = if script_complex(script, "iconcolormask").is_some() {
+        [1.0; 3]
+    } else {
+        [item.col[0], item.col[1], item.col[2]].map(f64::from)
+    };
+    Ok((texture(s, item, u.class().name)?, col))
+}
+
 /// InventoryItem.getName(null) for what the save and the script decide: the name (`name`, else `originalName`, the
 /// script's translated display name), prefixed "Broken" or "Worn" through IGUI_ClothingNaming. A fluid container, a
 /// remote control link, a vehicle part type, blood (Clothing, HandWeapon, a bag with a BloodLocation), sharpness, an
@@ -743,6 +795,117 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     .map_or(i.full_type.clone(), |(_, t)| t.into()))
             })?;
             ret_str(cf, Some(&t))
+        },
+        // GameEntity.getFluidContainer: the FluidContainer component. PLACEHOLDER: null for an item that has one too
+        // (component 2 of the save, not loaded), so a bottle shows no fluid.
+        "getFluidContainer" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret(cf, Object::Nil)
+        },
+        // InventoryItem.isBroken / isFavorite: `broken`, `favorite`
+        "isBroken" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = with_item(cf, |i, _| Ok(i.broken.unwrap_or(false)))?;
+            ret_bool(cf, b)
+        },
+        "isFavorite" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = with_item(cf, |i, _| Ok(i.favorite))?;
+            ret_bool(cf, b)
+        },
+        // InventoryItem.IsLiterature: Literature's override is true
+        "IsLiterature" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = with_item(cf, |i, _| Ok(i.item_type == ItemType::Literature))?;
+            ret_bool(cf, b)
+        },
+        // InventoryItem.hasModData: `table != null && !table.isEmpty()`
+        "hasModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let b = with_item(cf, |i, _| {
+                Ok(i.table.as_ref().is_some_and(|t| !t.entries.is_empty()))
+            })?;
+            ret_bool(cf, b)
+        },
+        // InventoryItem.getModData. PLACEHOLDER: a copy of the saved table, so what the Lua writes in it is lost
+        "getModData" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = with_item(cf, |i, _| {
+                Ok(i.table.as_ref().map_or_else(
+                    crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl::new_ref,
+                    |t| t.to_live(),
+                ))
+            })?;
+            ret(cf, Object::Table(t))
+        },
+        // Literature.getSkillTrained / getMaxLevelTrained (`lvlSkillTrained + numLevelsTrained - 1`), the script's
+        "getSkillTrained" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = with_script(s, cf, |_, i| {
+                Ok(script_str(i, "skillTrained").unwrap_or_default().to_string())
+            })?;
+            ret_str(cf, Some(&t))
+        },
+        "getMaxLevelTrained" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script(s, cf, |_, i| {
+                Ok(script_int(i, "lvlSkillTrained") + script_int(i, "numLevelsTrained") - 1)
+            })?;
+            ret_int(cf, v)
+        },
+        "getNumberOfPages" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_item(cf, |i, _| match &i.kind {
+                ItemKind::Literature(l) => Ok(l.number_of_pages),
+                _ => Err(not_ported("getNumberOfPages of an item that is no Literature")),
+            })?;
+            ret_int(cf, v)
+        },
+        // Literature.getLearnedRecipes. PLACEHOLDER: always null, so a read magazine shows no tick
+        "getLearnedRecipes" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret(cf, Object::Nil)
+        },
+        // InventoryItem.hasBeenSeen / hasBeenHeard: false without recorded media. PLACEHOLDER: false with it too
+        // (RecordedMedia.hasListenedToAll)
+        "hasBeenSeen" | "hasBeenHeard" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret_bool(cf, false)
+        },
+        // InventoryItem.isNoRecipes / isFavouriteRecipeInput. PLACEHOLDER: false (no recipe preference is kept yet)
+        // isUnwanted reads the player's mod data: PLACEHOLDER false too
+        "isNoRecipes" | "isFavouriteRecipeInput" | "isUnwanted" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret_bool(cf, false)
+        },
+        // Clothing.updateWetness. PLACEHOLDER: nothing (the world scene's own inventory dries the clothes)
+        "updateWetness" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            Ok(0)
+        },
+        // InventoryItem.getItemHeat / getInvHeat (`1 - itemHeat`) / getMeltingTime: the unsaved fields' defaults
+        // (InventoryItem.update, which warms an item, does not run in the session)
+        "getItemHeat" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret_float(cf, 1.0)
+        },
+        // getJobDelta: `jobDelta`, moved only by timed actions, which the session does not run
+        "getInvHeat" | "getMeltingTime" | "getJobDelta" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret_float(cf, 0.0)
+        },
+        // InventoryItem.getWorldItem: `worldItem`, null for an item in an inventory
+        "getWorldItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
+            ret(cf, Object::Nil)
         },
         "getID" => |_, _, cf, n| {
             want_args(n, true, 0)?;

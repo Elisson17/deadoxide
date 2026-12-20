@@ -3472,3 +3472,80 @@ NOT PORTED:
 - `AddWorldInventoryItem` for corpses, generators, animals and fluid items: refused.
 - "Continue" does not fill chunks: the ones at the edge that were saved unfilled, or new ones, stay without loot.
 - What the player takes from or puts into a container is not written back to the chunk by this slice.
+
+## Differences seen against the original's screens (main, 2026-12-20, Windows)
+
+From the user's screenshots of both games. `rustversion` (through `mlua`) had a build script this machine would not run
+("Acesso negado"); the client no longer depends on `zomboid-lua`, whose Lua state was empty in play. Gone with it: the
+diagnostic options `--lua-script`, `--fishing-data` and `--rng-seed`; the crate keeps its fishing code and tests.
+
+- Random button of the customization screen: `SurvivorDesc.getExtras`, `HumanVisual.clear`
+  (`the_random_button_makes_other_characters`). The list `getExtras` gives is a copy (PLACEHOLDER).
+- Language option: `Language.name()` was shadowed by the enums' `name`; `Translator.setLanguage` ported. APPLY changes the
+  translator and options.ini (`the_options_screen_changes_the_language`). In the main menu `Core.DelayResetLua` now makes a
+  fresh session and triggers OnResetLua; not seen in the window yet. In a game it is still only stored.
+- Version text: "integrity=pending" only until a report is published; the client's session takes the report as clean
+  (PLACEHOLDER: nothing is verified).
+- Roofs: the levels above the player were cut at the player's level. `CutawayFrame::hidden` now lists the squares
+  `shouldRenderBuildingSquare` rejects, and `hidden_objects` the fascias and raised floors; the client draws every level
+  but those (client). Ported for it: `IsoObject.isFascia`, `getFasciaAttachedSquare`, `shouldHideFascia` (no oracle case).
+  `roofs_are_drawn_from_the_street_and_left_out_inside_the_house`.
+- UI over the world: the GPU layer never wrote its alpha, so it was added to the world: the pause menu's half black rectangle
+  and the windows' backgrounds had no effect. The layer now keeps its coverage (client).
+- Inventory, loot window and hotbar: the items were loaded; the drawing stopped at the first method not ported. All of them
+  draw without an error (`inventory_windows_draw_and_the_pause_menu_dims_the_world`). A new character's weight is 1.105; the
+  original's window showed 1.11. PLACEHOLDER answers: fluid containers (null), colour and fluid masks of an icon, recipe stars,
+  ticks of read magazines, maps and media, poison known through Herbalist or Cooking, item mod data (a copy). The session still
+  shows the inventory as it was loaded: what the world's own inventory changes later is not copied to it.
+- Memory, measured with the build of 12:25: the world alone (`--continue-trace`) peaks at 2239 MB of private memory, the menu
+  alone at 997 MB; the user saw 4.4 GB in game. What fills them is UNKNOWN; nothing was reduced.
+- `luagame`: the Java side differed by 1 ulp in 9 values of BootstrapConnectPopup; the port's output still has the golden hash.
+
+### Side-by-side captures of one save (reported by another session, 2026-12-20, Windows)
+
+Reported, not re-checked here: 42.23.0, 1920x1080, PTBR, default zoom, Sandbox save 2026-11-28_18-31-51, Continue. The port was the
+12:25 build of 2c2aa24, so without the changes above. Not covered: walking, the street, a new game, 2560x1440.
+
+- Addressed above, not yet seen in the window: the neighbour's missing roof, the undimmed pause menu, the empty inventory
+  window, "integrity=pending". The white strip at the house's roof edge may be the fascias (hypothesis).
+- Open: doors and the window near the player are opaque (translucent in the original); pictures and the TV on a cut wall are
+  drawn; a black object near the feet, about (928,597), cause UNKNOWN; street light falls in blocks; no power lines; no
+  TV speech over the world; a click at (560,10) does not expand the inventory window; the hotbar frame is at x 960, 193 px wide
+  (849 and 221 in the original); the survival guide lacks topics and its video and has a transparent background; the
+  character sheet lacks name, profession and portrait; "Semente:" is empty in the pause menu.
+- The pause menu's logo fades in in the original too: not a difference.
+- Memory: working set 3669 MB (5679 private) against the original's 5127 MB with ZGC. Inconclusive.
+
+Second report of the same session (same build; walking in the street and a new game), not re-checked here:
+
+- ESC > "Sair" ends the whole process with no dialog (the original confirms, then returns to the main menu); after walking and
+  leaving, players.db still held the old position (8036.5,11577.5; the original wrote 8028.77,11577.13).
+- Addressed above, not yet seen in the window: upper floors and roofs from the street, the washed-out UI over light ground,
+  the Random button.
+- Open: power lines and pole tops; the shadow under the character; the edge of the darkness in blocks; the video of the mode
+  screen; the town photo of the spawn screen; the save name in UTC instead of local time; clothing names in English; more than
+  10 s without answering after "click to start"; a new character's hotbar with 1 slot (3 in the original);
+  `getClimateManager` not ported (OnCreatePlayer).
+- Walking speed about 5% lower in one measurement with 0.5 s captures: not enough to call it a difference.
+- Correction: "Semente:" is empty only in the loaded save, not in a new game.
+
+Causes found by reading the code (nothing changed yet, not run):
+
+- "SAIR" in a game calls `Core.quit` (MainScreen.lua, internal EXIT). In the original it sets `Core.exiting`, and
+  IngameState saves the players and the world, triggers OnPostSave and goes on to the next state. The port's `Core.quit` is a
+  PLACEHOLDER that asks the window to close. That Lua branch has no dialog; the one it has is for QUIT_TO_DESKTOP, the option
+  below it. The reported dialog on "Sair" is therefore unexplained.
+- After "Continue" the player is never written: `App::persist_new_game` returns at once unless the game is a new one, so
+  position and everything else in players.db stay as they were loaded. Only changed chunks are saved (`App::exiting`).
+
+Done after that (2026-12-20):
+
+- QUIT in a game: `Core.exiting`, the scene saves, OnPostSave, then a fresh menu session in the same window (`Flow::reboot`).
+  Run on a copy of a port save: the menu was back after about 5 s; private memory went from 5.4 GB to 2.1 GB.
+- A continued game saves its player on exit (`write_continued_player`): position, stats, body, traits, experience, nutrition
+  and fitness. The saved row opened again at the new position. The inventory keeps the bytes it was loaded with, so what was
+  taken or dropped is NOT saved; neither is the world's time. Saves of another version and dead players are refused.
+- `a_loaded_player_saves_back_to_the_same_bytes`: two rows 42.23 wrote (copied to `profile/Saves253`) come back with the same
+  bytes, except for the order of the experience map (`HashMap<Perk, Float>`; `Perk` has no hashCode).
+- Seen in captures of the window at 2560x1440: inventory 1.11 / 12, "Ground 0 / 50", 3 hotbar slots, dark window backgrounds,
+  roofs from the street, the version text. The pause menu itself was not captured.

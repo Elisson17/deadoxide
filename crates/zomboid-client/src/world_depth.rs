@@ -404,6 +404,11 @@ fn cut_object<'a>(
         .get(&(m.0, m.1, m.2, info.object))
         .map(|c| (c, info.sprite_index > 0))
 }
+/// The frame leaves this sprite out: its square is hidden, or its object is (`CutawayFrame::hidden`, `hidden_objects`).
+fn hides(frame: &CutawayFrame, info: &StaticRenderInfo, m: (i32, i32, i32, i32)) -> bool {
+    frame.hidden.contains(&(m.0, m.1, m.2))
+        || frame.hidden_objects.contains(&(m.0, m.1, m.2, info.object))
+}
 fn array_view(t: &wgpu::Texture) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -1240,6 +1245,9 @@ impl WorldDepth {
                 }
                 let v = &source.instance;
                 let m = source.square;
+                if hides(&self.cut_frame, &source.info, m) {
+                    continue;
+                }
                 let kind = &source.depth_kind;
                 let info = source.info.clone();
                 let PageSpriteBinding {
@@ -1690,6 +1698,9 @@ impl WorldDepth {
                 .zip(&scene.depth_kind)
                 .zip(info)
                 .flat_map(|(((v, m), kind), info)| {
+                    if hides(cut_frame, &info, *m) {
+                        return Vec::new();
+                    }
                     let mode = match kind {
                         SpriteDepthKind::Tree => 2,
                         SpriteDepthKind::WorldItem => 3,

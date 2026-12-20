@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::fbo_render_levels::{x_to_screen, y_to_screen, FboRenderLevels};
 use crate::zombie::core::math::pz_math::fastfloor;
+use crate::zombie::core::properties::fascia_edge::FasciaEdge;
 use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::iso::iso_cell::IsoCell;
@@ -270,6 +271,73 @@ impl Env<'_> {
         self.meta
             .building(self.meta.iso_buildings[b].def)
             .is_entirely_empty_outside()
+    }
+
+    /// zombie.iso.IsoGridSquare.getWallExcludingObject (is there one)
+    fn has_wall_excluding(&self, s: &IsoGridSquare, north: bool, exclude: Option<usize>) -> bool {
+        s.objects.iter().enumerate().any(|(i, o)| {
+            let Some(sprite) = o.sprite.filter(|_| Some(i) != exclude) else {
+                return false;
+            };
+            let sprite = self.sm.sprite(sprite);
+            !o.is_wall_se(self.sm)
+                && if north {
+                    sprite.cut_n || sprite.properties.has(F::WallN)
+                } else {
+                    sprite.cut_w || sprite.properties.has(F::WallW)
+                }
+        })
+    }
+
+    /// zombie.iso.IsoObject.isFascia
+    pub fn is_fascia(&self, square: Sq, object: usize) -> bool {
+        let Some(sq) = self.sq_at(square) else {
+            return false;
+        };
+        let Some(sprite) = sq.objects.get(object).and_then(|o| o.sprite) else {
+            return false;
+        };
+        let (x, y, z) = square;
+        let me = Some(object);
+        match self.sm.sprite(sprite).fascia_edge {
+            None => false,
+            Some(FasciaEdge::North) => !self.has_wall_excluding(sq, true, me),
+            Some(FasciaEdge::West) => !self.has_wall_excluding(sq, false, me),
+            Some(FasciaEdge::South) => self
+                .sq(x, y + 1, z)
+                .is_some_and(|s| !self.has_wall_excluding(s, true, None)),
+            Some(FasciaEdge::East) => self
+                .sq(x + 1, y, z)
+                .is_some_and(|s| !self.has_wall_excluding(s, false, None)),
+            Some(_) => true,
+        }
+    }
+
+    /// zombie.iso.IsoObject.getFasciaAttachedSquare
+    fn fascia_attached_square(&self, square: Sq, object: usize) -> Option<Sq> {
+        let sprite = self.sq_at(square)?.objects.get(object)?.sprite?;
+        let sprite = self.sm.sprite(sprite);
+        let reversible =
+            sprite.properties.get(self.alias, "FasciaEdgeReversible") == Some("true");
+        let (dx, dy, reversible) = match sprite.fascia_edge? {
+            FasciaEdge::North => (0, -1, reversible),
+            FasciaEdge::South => (0, 1, false),
+            FasciaEdge::East => (1, 0, false),
+            FasciaEdge::West => (-1, 0, reversible),
+            FasciaEdge::NorthEastCorner => (1, -1, false),
+            FasciaEdge::SouthEastCorner => (1, 1, false),
+            FasciaEdge::SouthWestCorner => (-1, 1, false),
+            FasciaEdge::NorthWestCorner => (-1, -1, false),
+            FasciaEdge::NorthAndWest
+            | FasciaEdge::NorthAndEast
+            | FasciaEdge::SouthAndEast
+            | FasciaEdge::SouthAndWest => (0, 0, false),
+        };
+        let at = |dx, dy| {
+            self.sq(square.0 + dx, square.1 + dy, square.2 + 1)
+                .map(|s| (s.x, s.y, s.z))
+        };
+        at(dx, dy).or_else(|| if reversible { at(0, 0) } else { None })
     }
 
     /// zombie.iso.IsoGridSquare.associatedBuilding (what `IsoChunk.setSquare` stored)
@@ -2205,6 +2273,18 @@ impl FboRenderCutaways {
             }
         }
         true
+    }
+
+    /// zombie.iso.fboRenderChunk.FBORenderCell.shouldHideFascia of an object for which `Env::is_fascia` holds
+    pub fn should_hide_fascia(
+        &mut self,
+        env: &Env,
+        player_index: usize,
+        square: Sq,
+        object: usize,
+    ) -> bool {
+        env.fascia_attached_square(square, object)
+            .is_some_and(|s| !self.should_render_building_square(env, player_index, s))
     }
 
     /// zombie.iso.fboRenderChunk.FBORenderCutaways.IsCollapsibleBuildingSquare

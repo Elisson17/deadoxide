@@ -546,6 +546,32 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let language = client.translator.borrow_mut().get_language();
             ret(cf, language_object(s, &language))
         },
+        // Translator.setLanguage(Language); the int overload (an index into the list) for a number
+        ("zombie.core.Translator", "setLanguage") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let client = s.state.client.borrow().clone().ok_or_else(|| {
+                Fail::Lua(Throwable::runtime(
+                    "not ported: zombie.core.Translator.setLanguage".to_string(),
+                ))
+            })?;
+            let language = match cf.get(0) {
+                Object::Number(id) => {
+                    return client
+                        .translator
+                        .borrow_mut()
+                        .set_language_id(id as i32)
+                        .map(|()| 0)
+                        .map_err(|e| Fail::Lua(Throwable::runtime(e)))
+                }
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<LanguageObject>()
+                    .map(|l| l.0.clone()),
+                _ => None,
+            };
+            client.translator.borrow_mut().set_language(language);
+            Ok(0)
+        },
         // ---- SystemDisabler ----
         ("zombie.SystemDisabler", "setDoCharacterStats") => |s, _, cf, n| {
             want_args(n, false, 1)?;

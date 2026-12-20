@@ -145,3 +145,33 @@ fn inside_the_sw_room_its_south_and_east_walls_are_cut() {
         "the north-west room is not the player's"
     );
 }
+
+/// What is drawn over the player (FBORenderCell.shouldRenderBuildingSquare). From the street far from the save's house
+/// every square over the ground floor is drawn (the roofs are on); with the player in the south-west room, the squares
+/// over that house are left out. Not an oracle comparison: the rule's port is proven by the `cutaway` case.
+#[test]
+fn roofs_are_drawn_from_the_street_and_left_out_inside_the_house() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    let over_house = |x: f32, y: f32| {
+        let mut view = CutawayView::new();
+        let player = CutawayPlayer {
+            x,
+            y,
+            z: 0.0,
+            forward: (0.0, -1.0),
+        };
+        view.update(&scene, player, 1_000_000);
+        view.frame()
+            .hidden
+            .iter()
+            .filter(|s| (8034..=8040).contains(&s.0) && (11554..=11563).contains(&s.1))
+            .count()
+    };
+    assert_eq!(over_house(8020.5, 11575.5), 0, "from the street");
+    assert!(over_house(8036.52, 11561.73) > 0, "inside the house");
+}

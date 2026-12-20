@@ -297,6 +297,15 @@ pub struct SessionInput {
 
 static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
 
+/// The game was left for the main menu: the next one starts with none of its player, input or status.
+pub fn reset() {
+    set_player(None);
+    with_input(|i| *i = SessionInput::default());
+    if let Ok(mut status) = STATUS.lock() {
+        status.valid = false;
+    }
+}
+
 /// Edits the shared input state.
 pub fn with_input<R>(f: impl FnOnce(&mut SessionInput) -> R) -> Option<R> {
     let mut g = INPUT.lock().ok()?;

@@ -1135,7 +1135,8 @@ fn escape_opens_and_closes_the_pause_menu() {
     assert_eq!(press(&mut s, &[1]), (false, true), "the pause menu");
     assert_eq!(press(&mut s, &[1]), (true, false), "back in the game");
     s.run_lua("getCore():quit()").expect("quit");
-    assert!(s.lm.statics.state.close_requested.get());
+    assert!(s.lm.statics.state.exiting.get(), "back to the menu");
+    assert!(!s.lm.statics.state.close_requested.get(), "not the desktop");
     let _ = std::fs::remove_dir_all(&cache);
 }
 
@@ -1177,6 +1178,7 @@ fn the_session_player_follows_the_simulated_player() {
             position: (c.moving.x + 1.0, c.moving.y, c.moving.z),
             dir: c.moving.dir,
             asleep: c.asleep,
+            max_weight: 12,
             sneaking: c.sneaking,
             player_moving: true,
             running: true,
@@ -1189,7 +1191,7 @@ fn the_session_player_follows_the_simulated_player() {
     s.sync_player(&live).expect("sync");
     s.run_lua(&format!(
         "local p = getSpecificPlayer(0) assert(p:getX() == {:?} and p:getY() == {:?}, p:getX()) \
-         assert(p:getBodyDamage():getOverallBodyHealth() == 42) \
+         assert(p:getBodyDamage():getOverallBodyHealth() == 42 and p:getMaxWeight() == 12) \
          assert(p:getStats():get(CharacterStat.ENDURANCE) == 0.25) \
          assert(p:isPlayerMoving() and p:isRunning() and not p:isSprinting()) \
          local sq = p:getCurrentSquare() assert(sq and sq:getX() == {} and sq:getY() == {} and sq:getZ() == {}, \
@@ -1210,5 +1212,145 @@ fn the_session_player_follows_the_simulated_player() {
          c:setDrag(nil, 0) assert(c:getDrag(0) == nil and c:getDrag(7) == nil)",
     )
     .expect("the dragged item");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// A menu session on MainScreen after 60 frames, with the given empty user folder.
+fn main_menu(root: &Path, cache: &Path) -> MenuSession {
+    std::fs::create_dir_all(cache).expect("cache dir");
+    let mut s = MenuSession::boot(root, &cache.to_string_lossy(), 0, false).expect("boot");
+    s.enable_avatar_previews();
+    s.states.states = vec![MenuState::MainScreen];
+    s.states.loop_to_state = 0;
+    for f in 0..60 {
+        s.mouse(0, 0, [false; 8], f * 100);
+        s.frame(true).expect("menu");
+    }
+    s
+}
+
+/// The customization screen's Random button (CharacterCreationMain:onRandomCharacter) runs to its end and gives
+/// other characters.
+#[test]
+fn the_random_button_makes_other_characters() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    if !root.join("media/lua").is_dir() {
+        eprintln!("skipped: no game install");
+        return;
+    }
+    let cache = std::env::temp_dir().join(format!("pz-random-{}", std::process::id()));
+    let mut s = main_menu(&root, &cache);
+    for lua in [
+        "local solo = MainScreen.instance.soloScreen; solo:setVisible(true); solo:onItemClick(solo.panels[1],0,0); solo:clickPlay()",
+        "local m=MapSpawnSelect.instance; m.listbox.selected=1; m:onOptionMouseDown(m.nextButton,0,0)",
+        "local p=MainScreen.instance.charCreationProfession; p:onOptionMouseDown(p.playButton,0,0)",
+    ] {
+        s.run_lua(lua).expect(lua);
+        s.frame(true).expect("screen");
+    }
+    let mut looks = std::collections::BTreeSet::new();
+    for _ in 0..8 {
+        s.run_lua(
+            "local c=MainScreen.instance.charCreationMain; c:onOptionMouseDown(c.randomButton,0,0)",
+        )
+        .expect("random");
+        s.frame(true).expect("frame");
+        let a = s.menu_avatars().pop().expect("preview");
+        looks.insert(format!("{:?} {:?} {:?}", a.female, a.hair, a.skin_texture));
+    }
+    assert!(looks.len() > 4, "{looks:?}");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// The options screen shows the language in use and APPLY changes it, in the translator and in options.ini.
+#[test]
+fn the_options_screen_changes_the_language() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    if !root.join("media/lua").is_dir() {
+        eprintln!("skipped: no game install");
+        return;
+    }
+    let cache = std::env::temp_dir().join(format!("pz-language-{}", std::process::id()));
+    let mut s = main_menu(&root, &cache);
+    for lua in [
+        "MainScreen.instance.mainOptions:toUI()",
+        "for _,o in ipairs(MainOptions.instance.gameOptions.options) do if o.name=='language' then TestLanguage=o.control end end",
+        "assert(TestLanguage.options[TestLanguage.selected] == 'English')",
+        "local l=Translator.getAvailableLanguage(); for i=0,l:size()-1 do if l:get(i):name()=='PTBR' then TestLanguage:select(l:get(i):text()) end end",
+        "MainOptions.instance:apply(false)",
+        "assert(Translator.getLanguage():name() == 'PTBR')",
+        // the original's version text has no note about an integrity report once there is one
+        "assert(not string.find(getCore():getVersion(), 'integrity'))",
+    ] {
+        s.run_lua(lua).expect(lua);
+    }
+    let ini = std::fs::read_to_string(cache.join("options.ini")).expect("options.ini");
+    assert!(ini.lines().any(|l| l == "language=PTBR"), "{ini}");
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// In a game the inventory window, the loot window and the hotbar draw without an error, and the pause menu dims the
+/// world: MainScreen's black rectangle of half opacity over the whole screen.
+#[test]
+fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-windows-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    let left = [true, false, false, false, false, false, false, false];
+    s.mouse(0, 0, left, 100);
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    let mut press = |s: &mut MenuSession, keys: &[usize]| {
+        for held in [keys, &[]] {
+            for i in 0..6 {
+                t += 33;
+                s.make_speed_controls();
+                s.mouse(1, 1, [false; 8], t);
+                s.keyboard(held);
+                s.frame(i % 3 == 0).expect("in game");
+            }
+        }
+    };
+    press(&mut s, &[]);
+    for lua in [
+        "assert(getPlayer():getInventory():getItems():size() > 0)",
+        "getPlayerInventory(0).isCollapsed=false; getPlayerInventory(0):prerender()",
+        "getPlayerInventory(0).inventoryPane:prerender()",
+        "getPlayerLoot(0).isCollapsed=false; getPlayerLoot(0):prerender()",
+        "getPlayerLoot(0).inventoryPane:prerender()",
+        "getPlayerHotbar(0):prerender(); getPlayerHotbar(0):render()",
+    ] {
+        s.run_lua(lua).expect(lua);
+    }
+    press(&mut s, &[1]);
+    press(&mut s, &[1]);
+    assert_eq!(s.ui_flags(), (false, true), "the pause menu");
+    let sprites = s.sprites();
+    let (w, h) = (1280.0, 720.0);
+    assert!(
+        sprites.sprite[..sprites.num_sprites].iter().any(|d| {
+            d.r#type == zomboid_engine::zombie::core::textures::texture_draw::Type::GlDraw
+                && d.tex.is_none()
+                && d.x1 - d.x0 == w
+                && d.y2 - d.y0 == h
+                && d.col0 as u32 == 0x7f00_0000
+        }),
+        "the dimming rectangle"
+    );
+    drop(sprites);
     let _ = std::fs::remove_dir_all(&cache);
 }

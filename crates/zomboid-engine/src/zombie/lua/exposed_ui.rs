@@ -1279,6 +1279,22 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             )?;
             Ok(0)
         },
+        // DrawItemIcon(InventoryItem, double x, y, alpha, width, height): see `item_icon`
+        "DrawItemIcon" => |s, _, cf, n| {
+            want_args(n, true, 6)?;
+            let item = match cf.get(1) {
+                Object::Nil => return Ok(0),
+                Object::Userdata(u) => u,
+                o => return Err(type_error("zombie.inventory.InventoryItem", &o)),
+            };
+            let v: Vec<f64> = (2..7)
+                .map(|i| double_arg(cf, i))
+                .collect::<Result<_, _>>()?;
+            let u = me(cf)?;
+            let (tex, [r, g, b]) = super::exposed_inventory_item::item_icon(s, &item)?;
+            draw_texture_scaled_aspect(s, &u, tex, [v[0], v[1], v[3], v[4]], [r, g, b, v[2]])?;
+            Ok(0)
+        },
         // DrawTextureColor(Texture, double x, y, r, g, b, a): DrawTextureCol with tempcol
         "DrawTextureColor" => |s, _, cf, n| {
             want_args(n, true, 7)?;

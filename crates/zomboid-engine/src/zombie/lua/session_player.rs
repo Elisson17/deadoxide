@@ -28,6 +28,8 @@ pub struct SimulatedPlayerState {
     pub position: (f32, f32, f32),
     pub dir: i32,
     pub asleep: bool,
+    /// IsoGameCharacter.maxWeight
+    pub max_weight: i32,
     pub sneaking: bool,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning and isSprinting as they answer after the update
     pub player_moving: bool,
@@ -48,6 +50,7 @@ impl SimulatedPlayerState {
             position: (m.x, m.y, m.z),
             dir: m.dir,
             asleep: p.asleep,
+            max_weight: p.max_weight,
             sneaking: p.sneaking,
             player_moving: p.player_moving,
             running: p.is_running(),
@@ -79,6 +82,7 @@ impl MenuSession {
             c.sneaking = live.sneaking;
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
+        p.max_weight.set(live.max_weight);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));
         let (x, y, z) = live.position;

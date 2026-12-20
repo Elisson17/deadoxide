@@ -1899,6 +1899,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_desc(cf, |d| d.female = v)?;
             Ok(0)
         },
+        // getExtras: `this.extra`. PLACEHOLDER: a copy of the list (the original's is live); its one Lua caller,
+        // CharacterCreationMain:onRandomCharacter, clears it, and nothing fills it before a game.
+        ("zombie.characters.SurvivorDesc", "getExtras") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_desc(cf, |d| d.extra.clone())?;
+            let items = v.iter().map(|e| Object::str(e)).collect();
+            ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(items)))))
+        },
         ("zombie.characters.SurvivorDesc", "getID") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_desc(cf, |d| d.id)?;
@@ -2264,12 +2272,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             s.state.close_requested.set(true);
             Ok(0)
         },
-        // zombie.core.Core.quit in a game (IsoPlayer.getInstance() != null): `exiting = true`, after which IngameState
-        // saves and returns to the main menu. PLACEHOLDER: the client cannot go back to the menu yet, so it saves and
-        // closes as quitToDesktop does.
-        ("zombie.core.Core", "quit") => |s, _, _, n| {
+        // zombie.core.Core.quit in a game (IsoPlayer.getInstance() != null) and exitToMenu: `exiting = true`, after which
+        // IngameState saves and the main menu comes back (the client's menu flow). quit without a player ends the
+        // process in the original; no menu script calls it there.
+        ("zombie.core.Core", "quit" | "exitToMenu") => |s, _, _, n| {
             want_args(n, true, 0)?;
-            s.state.close_requested.set(true);
+            s.state.exiting.set(true);
             Ok(0)
         },
         ("zombie.core.Core", "getBulletVersion") => |_, _, cf, n| {

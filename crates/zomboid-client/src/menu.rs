@@ -164,6 +164,8 @@ struct App {
     /// The primary monitor and its desktop mode (Display.init)
     monitor: Option<winit::monitor::MonitorHandle>,
     desktop: DisplayMode,
+    /// The window to draw in instead of making one (the menu back after a game)
+    adopt_window: Option<Arc<Window>>,
 }
 
 impl App {
@@ -204,9 +206,11 @@ impl App {
             .and_then(|v| v.parse::<i64>().ok())
         {
             if now >= at && now < at + 300 {
-                keys.push(zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(
-                    winit::keyboard::KeyCode::Escape,
-                )) as usize);
+                keys.push(
+                    zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(glfw_key(
+                        winit::keyboard::KeyCode::Escape,
+                    )) as usize,
+                );
             }
         }
         self.session.keyboard(&keys);
@@ -545,7 +549,10 @@ impl ApplicationHandler for App {
         });
         let attrs = crate::display::window_attributes(req, monitor.as_ref(), desktop)
             .with_title("zomboid-rs: main menu (port)");
-        let window = Arc::new(el.create_window(attrs).expect("window"));
+        let window = self
+            .adopt_window
+            .take()
+            .unwrap_or_else(|| Arc::new(el.create_window(attrs).expect("window")));
         // GameWindow.init: Mouse.initCustomCursor
         crate::cursor::init_custom_cursor(el, &window, &self.root);
         // Core.init: `Core.width = Display.getWidth(); Core.height = Display.getHeight()`
@@ -891,7 +898,9 @@ pub fn report_click_to_first_frame() {
 struct Flow<'a, 'b> {
     /// the menu, once `boot` made it in the first `resumed` (where the primary monitor is known)
     menu: Option<App>,
-    boot: Option<Box<MenuBoot<'a>>>,
+    boot: Box<MenuBoot<'a>>,
+    /// the window the world scene draws in, for the menu that comes back
+    window: Option<Arc<Window>>,
     /// `--no-preload` not given: the world scene loads under the loading screen
     preload: bool,
     world: Option<Box<dyn ApplicationHandler>>,
@@ -899,6 +908,8 @@ struct Flow<'a, 'b> {
     build: &'a mut WorldBuilder<'b>,
     /// The session's IngameState errors already printed
     printed: usize,
+    /// Dev flag `--auto-quit <n>`: the pause menu's QUIT at session frame n of the first game
+    auto_quit: Option<u32>,
     /// The session frames under the scene and their time, printed every 300
     ticks: u32,
     tick_time: std::time::Duration,
@@ -916,7 +927,55 @@ struct Flow<'a, 'b> {
 }
 
 /// Boots the menu session at the desktop display mode's size (GameWindow.InitDisplay, then the startup and Lua).
-type MenuBoot<'a> = dyn FnOnce(DisplayModes) -> anyhow::Result<App> + 'a;
+/// `again`: not the first start, so straight to the main screen, without the start's dev flags.
+type MenuBoot<'a> = dyn Fn(DisplayModes, bool) -> anyhow::Result<App> + 'a;
+
+impl Flow<'_, '_> {
+    /// A fresh menu session on the main screen in the window in use: after a game (IngameState.exit, then MainScreenState)
+    /// and for `Core.ResetLua`, whose `OnResetLua` gets `reason`.
+    fn reboot(&mut self, el: &ActiveEventLoop, window: Arc<Window>, reason: Option<String>) {
+        self.world = None;
+        self.menu = None;
+        self.prefetched = false;
+        self.printed = 0;
+        self.ticks = 0;
+        self.tick_time = Default::default();
+        self.loading_frames = 0;
+        self.longest_frame = Default::default();
+        self.last_redraw = None;
+        if let Ok(mut slot) = self.ui.lock() {
+            *slot = None;
+        }
+        crate::session_ui::reset();
+        let monitor = window.current_monitor();
+        let booted = (self.boot)(crate::display::display_modes(monitor.as_ref()), true).and_then(
+            |mut app| {
+                app.session.client_assets_loading = self.preload;
+                window.set_title("zomboid-rs: main menu (port)");
+                app.adopt_window = Some(window.clone());
+                app.resumed(el);
+                if let Some(reason) = reason {
+                    // MainScreen is made by the state's first frame
+                    app.frame()?;
+                    app.session
+                        .run_lua(&format!("triggerEvent('OnResetLua', {reason:?})"))
+                        .map_err(|e| anyhow::anyhow!("OnResetLua: {e}"))?;
+                }
+                Ok(app)
+            },
+        );
+        match booted {
+            Ok(app) => {
+                self.menu = Some(app);
+                window.request_redraw();
+            }
+            Err(e) => {
+                eprintln!("menu: {e}");
+                el.exit();
+            }
+        }
+    }
+}
 
 impl ApplicationHandler for Flow<'_, '_> {
     fn exiting(&mut self, el: &ActiveEventLoop) {
@@ -927,20 +986,18 @@ impl ApplicationHandler for Flow<'_, '_> {
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.menu.is_none() {
-            if let Some(boot) = self.boot.take() {
-                let monitor = el
-                    .primary_monitor()
-                    .or_else(|| el.available_monitors().next());
-                match boot(crate::display::display_modes(monitor.as_ref())) {
-                    Ok(mut app) => {
-                        app.session.client_assets_loading = self.preload;
-                        self.menu = Some(app);
-                    }
-                    Err(e) => {
-                        eprintln!("menu: {e}");
-                        el.exit();
-                        return;
-                    }
+            let monitor = el
+                .primary_monitor()
+                .or_else(|| el.available_monitors().next());
+            match (self.boot)(crate::display::display_modes(monitor.as_ref()), false) {
+                Ok(mut app) => {
+                    app.session.client_assets_loading = self.preload;
+                    self.menu = Some(app);
+                }
+                Err(e) => {
+                    eprintln!("menu: {e}");
+                    el.exit();
+                    return;
                 }
             }
         }
@@ -1000,6 +1057,25 @@ impl ApplicationHandler for Flow<'_, '_> {
             if menu.session.lm.statics.state.close_requested.replace(false) {
                 w.window_event(el, id, WindowEvent::CloseRequested);
             }
+            if self.auto_quit == Some(self.ticks) {
+                self.auto_quit = None;
+                menu.session.lm.statics.state.exiting.set(true);
+            }
+            // IngameState.updateInternal with Core.exiting: the players and the world are saved, OnPostSave, then the menu
+            if menu.session.lm.statics.state.exiting.replace(false) {
+                crate::TO_MENU.set(true);
+                w.window_event(el, id, WindowEvent::CloseRequested);
+                // still set: the scene kept the session (a rejected save)
+                if !crate::TO_MENU.replace(false) {
+                    w.exiting(el);
+                    if let Err(e) = menu.session.run_lua("triggerEvent('OnPostSave')") {
+                        eprintln!("ingame: OnPostSave: {e}");
+                    }
+                    if let Some(window) = self.window.take() {
+                        self.reboot(el, window, None);
+                    }
+                }
+            }
             return;
         }
         let redraw = matches!(ev, WindowEvent::RedrawRequested);
@@ -1012,6 +1088,17 @@ impl ApplicationHandler for Flow<'_, '_> {
             self.loading_frames += 1;
         }
         menu.window_event(el, id, ev);
+        // Core.DelayResetLua (the options screen after a language change): Core.CheckDelayResetLua's reset, here a fresh
+        // session; its mod list ("default") is the one a session starts with
+        if redraw && !menu.session.loading_screen_up() {
+            let core = menu.session.lm.statics.state.core.borrow().clone();
+            let reset = core.and_then(|c| c.delay_reset_lua.take());
+            if let (Some((_, reason)), Some(live)) = (reset, &menu.live) {
+                let window = live.window.clone();
+                self.reboot(el, window, Some(reason.unwrap_or_default()));
+                return;
+            }
+        }
         if !self.prefetched {
             if let Some(start) = menu.session.world_prefetch_start() {
                 self.prefetched = true;
@@ -1068,6 +1155,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             return;
         };
         let window = live.window.clone();
+        self.window = Some(window.clone());
         let Live {
             surface,
             instance,
@@ -1151,8 +1239,8 @@ pub fn run(
     // The session boots with GameWindow.InitDisplay first (`desktop`: the primary monitor's mode, known in the window's
     // `resumed`; a shot takes the headless 1280 x 720)
     let boot_args = args.clone();
-    let boot = move |display: DisplayModes| -> anyhow::Result<App> {
-        let args = boot_args;
+    let boot = move |display: DisplayModes, again: bool| -> anyhow::Result<App> {
+        let args = boot_args.clone();
         let desktop = display.desktop;
         let session =
             MenuSession::boot_with_display(root, cache_dir, clock_ms, preview, Some(display))
@@ -1169,13 +1257,19 @@ pub fn run(
             .iter()
             .position(|a| a == "--menu-save")
             .and_then(|i| args.get(i + 1))
+            .filter(|_| !again)
             .cloned();
+        if again {
+            session.states.states =
+                vec![zomboid_engine::zombie::lua::client_boot::MenuState::MainScreen];
+            session.states.loop_to_state = 0;
+        }
         if let Some(name) = &menu_save {
             let mut game = session.lm.statics.state.game.borrow_mut();
             game.game_mode = "Sandbox".into();
             game.game_save_world = name.clone();
         }
-        if loading || menu_save.is_some() {
+        if (loading && !again) || menu_save.is_some() {
             session.start_loading();
         }
         session.main_screen_state.video_hold = video_frame;
@@ -1201,11 +1295,12 @@ pub fn run(
             last_ui: Vec::new(),
             avatar_previews: MenuAvatarSystem::new(root),
             avatar_preview_error_reported: false,
-            auto_click: args.iter().any(|a| a == "--auto-click"),
+            auto_click: !again && args.iter().any(|a| a == "--auto-click"),
             size: (W, H),
             display_size: (W, H),
             monitor: None,
             desktop,
+            adopt_window: None,
         };
         if let Some(req) = app.session.display {
             app.size = (req.width.max(1) as u32, req.height.max(1) as u32);
@@ -1215,7 +1310,7 @@ pub fn run(
     };
     if let Some(out) = shot {
         // GameWindow.InitDisplay with no monitor: the headless 1280 x 720 desktop; the frame at Core's size
-        let mut app = boot(DisplayModes {
+        let display = DisplayModes {
             desktop: DisplayMode {
                 width: W as i32,
                 height: H as i32,
@@ -1223,7 +1318,8 @@ pub fn run(
                 freq: 60,
             },
             modes: Vec::new(),
-        })?;
+        };
+        let mut app = boot(display, false)?;
         if args.iter().any(|a| a == "--gpu") {
             app.gpu_shot = Some(HeadlessUi::new(app.size)?);
         }
@@ -1321,7 +1417,12 @@ pub fn run(
     el.set_control_flow(ControlFlow::Poll);
     let mut flow = Flow {
         menu: None,
-        boot: Some(Box::new(boot)),
+        boot: Box::new(boot),
+        window: None,
+        auto_quit: args
+            .iter()
+            .position(|a| a == "--auto-quit")
+            .and_then(|i| args.get(i + 1)?.parse().ok()),
         world: None,
         prepare,
         build,

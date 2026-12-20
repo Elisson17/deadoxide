@@ -50,6 +50,8 @@ pub struct State {
     pub world_map_images: RefCell<crate::zombie::world_map::world_map_images::WorldMapImagesCache>,
     /// zombie.GameWindow.closeRequested, set by Core.quitToDesktop.
     pub close_requested: std::cell::Cell<bool>,
+    /// zombie.core.Core.exiting, set by Core.quit in a game and by Core.exitToMenu.
+    pub exiting: std::cell::Cell<bool>,
     /// SoundManager.pauseSoundAndMusic during the main menu's shutdown.
     pub menu_audio_paused: std::cell::Cell<bool>,
     /// The installed clothing registry and decals used by main-menu `instanceItem` choices.
@@ -1054,6 +1056,8 @@ fn common_instance_method(class: &str, name: &str) -> Option<Imp> {
         || class == "zombie.input.KeybindId"
         || class == "zombie.scripting.objects.ItemKey";
     Some(match name {
+        // a plain class with a `name()` of its own, not an enum (zombie.core.Language)
+        "name" if class == "zombie.core.Language" => return None,
         "name" => |_, _, cf, _| match cf.get(0) {
             Object::Userdata(u) => match u.as_any().downcast_ref::<JavaEnum>() {
                 Some(e) => ret_str(cf, Some(e.name)),

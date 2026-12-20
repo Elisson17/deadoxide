@@ -88,6 +88,7 @@ impl IsoPlayer {
                     ..ItemContainer::default()
                 },
                 saved_items: Vec::new(),
+                saved_inventory: Vec::new(),
                 asleep: false,
                 force_wake_up_time: -1.0,
                 stats: Stats::default(),
@@ -146,6 +147,26 @@ impl IsoPlayer {
     /// inventory. Nonempty starting inventories require the live inventory arena's item writer.
     pub fn save(&self, dictionary: &DictionaryData) -> Result<Vec<u8>, String> {
         self.save_with(dictionary, None)
+    }
+
+    /// The inventory as it was loaded, for `save_with`: the container's own bytes and the indexes into it.
+    pub fn loaded_inventory_blob(
+        &self,
+    ) -> crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob {
+        let c = &self.character;
+        let index = |hand: Option<usize>| hand.map_or(-1, |i| i as i32);
+        crate::zombie::inventory::runtime::dress_up::PlayerInventoryBlob {
+            container: c.saved_inventory.clone(),
+            left_hand: index(c.left_hand),
+            right_hand: index(c.right_hand),
+            worn: self
+                .worn_items
+                .iter()
+                .map(|(location, i)| (location.to_string(), *i as i16))
+                .collect(),
+            primary: index(c.left_hand) as i16,
+            secondary: index(c.right_hand) as i16,
+        }
     }
 
     /// `save` with the inventory of a live arena (`player_inventory_blob`): its container, hand indexes and the worn

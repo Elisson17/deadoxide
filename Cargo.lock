@@ -7799,7 +7799,6 @@ dependencies = [
  "zomboid-content",
  "zomboid-engine",
  "zomboid-game",
- "zomboid-lua",
  "zomboid-scene",
  "zomboid-ui",
 ]

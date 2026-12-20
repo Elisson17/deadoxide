@@ -209,6 +209,9 @@ struct PreparingWorld {
 }
 
 thread_local! {
+    /// Set by the menu's flow while it asks the world scene to save and leave for the main menu; the scene clears it
+    /// once it has saved.
+    pub(crate) static TO_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PREPARING: std::cell::RefCell<Option<PreparingWorld>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1734,7 +1737,18 @@ impl Gfx {
         let cam = cam.player_camera(size);
         let p = sample.map_or_else(|| player.position(), |s| s.position);
         let z = p.z.floor() as i32;
-        let max_z = self.min_level.saturating_add(cam.max_level as i32);
+        // FBORenderCell.renderInternal: every level up to the map's highest, and the player's alone below ground; what
+        // hides the player is left out square by square (`CutawayFrame::hidden`)
+        let max_z = if z >= 0
+            && self
+                .world_depth
+                .as_ref()
+                .is_some_and(|d| d.cutaway_enabled())
+        {
+            i32::MAX
+        } else {
+            self.min_level.saturating_add(cam.max_level as i32)
+        };
         let center = [p.x, p.y];
         // The wall cutaway of FBORenderCell.renderTilesInternal for player 0, before the chunks are drawn. The frame clock is
         // the client's own (System.currentTimeMillis of the original); the forward vector is the model's heading.
@@ -2665,7 +2679,6 @@ struct App {
     real_player: Option<DesktopPlayer>,
     player_failed: bool,
     diagnostic_inventory: bool,
-    lua: zomboid_lua::events::EventRuntime,
     acc: f32,
     keys: std::collections::HashSet<KeyCode>,
     drag: Option<(f64, f64)>,
@@ -2875,6 +2888,28 @@ impl App {
             &state.world.meta_grid,
             player,
         )
+    }
+
+    /// A game continued from the menu saves its player on exit; `--save` runs (diagnostics) leave the save alone.
+    fn persist_continued_game(&self) {
+        if self.new_game_save || self.session_ui.is_none() {
+            return;
+        }
+        if let (Some(dir), Some(player), Some(state)) = (
+            self.save_dir.as_deref(),
+            self.real_player.as_ref(),
+            self.scene.state.as_ref(),
+        ) {
+            match new_game_save::write_continued_player(
+                &self.root,
+                dir,
+                &state.world.scripts,
+                player,
+            ) {
+                Ok(()) => log::info!("saved the player"),
+                Err(e) => log::error!("the player was not saved: {e}"),
+            }
+        }
     }
 
     /// The first part of `resumed` after the world renderer: its scene options and the character and UI renderers.
@@ -3444,7 +3479,11 @@ impl ApplicationHandler for App {
                     log::error!("new-game save rejected: {e}");
                     return;
                 }
-                el.exit();
+                self.persist_continued_game();
+                // Core.quit: the menu's flow takes the window back instead of leaving the loop
+                if !TO_MENU.take() {
+                    el.exit();
+                }
             }
             WindowEvent::Focused(false) => {
                 self.keys.clear();
@@ -4711,14 +4750,7 @@ impl ApplicationHandler for App {
                         };
                     }
                     let world_lua_start = std::time::Instant::now();
-                    if let Err(error) = advance_world(
-                        &mut self.world,
-                        &self.scene.collision,
-                        (0.0, 0.0),
-                        &self.lua,
-                    ) {
-                        log::error!("Lua event dispatch failed: {error}");
-                    }
+                    self.world.step(&self.scene.collision, (0.0, 0.0));
                     if self.profiler.is_some() {
                         profile.world_lua_ms += frame_profile::ms(world_lua_start);
                     }
@@ -6225,99 +6257,10 @@ fn run_main_with_character(
     if let (Some(time), Some(day)) = (&saved_time, &saved_day) {
         world.clock = sim::GameClock::from_save(time, day);
         if world.clock.is_some() {
-            println!("clock: experimental normal speed; Lua event dispatch enabled; weather and speed controls not connected");
+            println!("clock: experimental normal speed; weather and speed controls not connected");
         } else {
             eprintln!("save clock unavailable: unsupported date");
         }
-    }
-    let lua = zomboid_lua::events::EventRuntime::new()
-        .map_err(|e| anyhow::anyhow!("Lua initialization: {e}"))?;
-    // An existing save can provide the original persistent fishing trash seed.
-    // No fish-school generation or seed updates are implied by this limited API.
-    let fishing_path = if let Some(i) = a.iter().position(|s| s == "--fishing-data") {
-        Some(std::path::PathBuf::from(a.get(i + 1).ok_or_else(|| {
-            anyhow::anyhow!("--fishing-data requires a path")
-        })?))
-    } else if let Some(i) = a.iter().position(|s| s == "--save") {
-        let path = std::path::Path::new(&a[i + 1]);
-        let directory = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        let candidate = directory.join("fishingData.bin");
-        candidate.is_file().then_some(candidate)
-    } else {
-        None
-    };
-    if let Some(path) = fishing_path {
-        let saved_fishing = zomboid_lua::fishing::read_fishing_save(&path)?;
-        lua.install_fishing_save(&saved_fishing)
-            .map_err(|e| anyhow::anyhow!("fishing Lua API: {e}"))?;
-        println!("fishing: loaded saved seeds and chum; fish abundance and other fishing APIs incomplete");
-    }
-    if let Some(i) = a.iter().position(|s| s == "--save") {
-        let path = std::path::Path::new(&a[i + 1]);
-        let directory = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        let zone_path = directory.join("map_zone.bin");
-        let sand_path = directory.join("map_sand.bin");
-        if zone_path.is_file() && sand_path.is_file() {
-            let load = || -> anyhow::Result<zomboid_lua::fishing::FishPopulation> {
-                let zones = zomboid_content::fishing_zones::parse_fishing_zones(&std::fs::read(
-                    &zone_path,
-                )?)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-                let abundance =
-                    zomboid_content::sandbox::parse_fish_abundance(&std::fs::read(&sand_path)?)
-                        .map_err(|e| anyhow::anyhow!("{e}"))?;
-                Ok(zomboid_lua::fishing::FishPopulation {
-                    abundance,
-                    zones: zones.zones,
-                })
-            };
-            match load() {
-                Ok(population) => match lua.set_fishing_population(population) {
-                    Ok(()) => println!("fishing: loaded saved fish abundance and rectangle zones"),
-                    Err(e) => eprintln!("fishing population unavailable: {e}"),
-                },
-                Err(e) => eprintln!("fishing population unavailable: {e}"),
-            }
-        }
-    }
-    if let Some(i) = a.iter().position(|s| s == "--rng-seed") {
-        let value = a
-            .get(i + 1)
-            .ok_or_else(|| anyhow::anyhow!("--rng-seed requires eight hexadecimal digits"))?;
-        if value.len() != 8 {
-            anyhow::bail!("--rng-seed requires eight hexadecimal digits");
-        }
-        let seed = u32::from_str_radix(value, 16)?;
-        let rule = zomboid_content::rng::load_rule(&root)?;
-        lua.set_fishing_rng(zomboid_content::rng::CellularRng::new(
-            seed.to_be_bytes(),
-            rule,
-        ))
-        .map_err(|e| anyhow::anyhow!("fishing RNG: {e}"))?;
-        println!(
-            "fishing: controlled RNG seed installed; global game RNG integration is incomplete"
-        );
-    }
-    lua.update_fishing_time(
-        world
-            .clock
-            .as_ref()
-            .and_then(|clock| clock.calendar_minutes(&chrono::Local)),
-    );
-    if let Some(i) = a.iter().position(|s| s == "--lua-script") {
-        let path = a
-            .get(i + 1)
-            .ok_or_else(|| anyhow::anyhow!("--lua-script requires a path"))?;
-        lua.load_file(std::path::Path::new(path))
-            .map_err(|e| anyhow::anyhow!("Lua script {path}: {e}"))?;
     }
     if a.iter().any(|s| s == "--window-work-trace") {
         use desktop_player::WindowMenuAction as A;
@@ -8475,7 +8418,7 @@ fn run_main_with_character(
             .parse()?;
         let trace_events = a.iter().any(|arg| arg == "--trace-clock-events");
         for _ in 0..ticks {
-            advance_world(&mut world, &scene.collision, (0.0, 0.0), &lua)?;
+            world.step(&scene.collision, (0.0, 0.0));
             if trace_events {
                 for event in &world.clock_events {
                     println!("clock event tick={} name={}", world.tick, event.name());
@@ -8793,7 +8736,6 @@ fn run_main_with_character(
         pending_player,
         player_failed: false,
         diagnostic_inventory: a.iter().any(|s| s == "--diagnostic-inventory"),
-        lua,
         acc: 0.0,
         // `--hold-keys WD`: those keys held from the start (a diagnostic of the moving scene, as `--capture-frames`)
         keys: a
@@ -8866,31 +8808,6 @@ fn run_main_with_character(
     Ok(())
 }
 
-/// Dispatch each step immediately; later steps overwrite the world's signal buffer.
-fn advance_world(
-    world: &mut World,
-    collision: &sim::Collision,
-    input: (f32, f32),
-    lua: &zomboid_lua::events::EventRuntime,
-) -> anyhow::Result<()> {
-    world.step(collision, input);
-    lua.update_fishing_time(
-        world
-            .clock
-            .as_ref()
-            .and_then(|clock| clock.calendar_minutes(&chrono::Local)),
-    );
-    for event in &world.clock_events {
-        for error in lua
-            .dispatch(event.name())
-            .map_err(|e| anyhow::anyhow!("Lua event {}: {e}", event.name()))?
-        {
-            log::error!("Lua event {} callback: {}", error.event, error.message);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod event_integration_tests {
     use super::*;
@@ -8953,104 +8870,6 @@ mod event_integration_tests {
             KeyCode::ControlRight,
             M::CONTROL
         ));
-    }
-
-    #[test]
-    fn lua_chum_tracks_world_clock_and_expires() -> anyhow::Result<()> {
-        let collision = sim::Collision::default();
-        let mut world = World::new(
-            1,
-            Player {
-                x: 0.5,
-                y: 0.5,
-                z: 0,
-            },
-            &collision,
-            0,
-            0,
-        );
-        world.clock = Some(sim::GameClock {
-            time: 10.0,
-            year: 1993,
-            month: 6,
-            day: 8,
-            minutes_per_day: 90.0,
-            effective_multiplier: 1.6,
-            nights_survived: 0,
-        });
-        let lua = zomboid_lua::events::EventRuntime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
-        lua.install_fishing_save(&zomboid_lua::fishing::FishingSave {
-            seed: 1,
-            trash_seed: 2,
-            chum: vec![],
-        })
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        lua.update_fishing_time(
-            world
-                .clock
-                .as_ref()
-                .and_then(|c| c.calendar_minutes(&chrono::Local)),
-        );
-        lua.run_source(
-            "FishSchoolManager.getInstance():addChum(100,100,200)",
-            "chum",
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        world.clock.as_mut().unwrap().time = 11.0;
-        advance_world(&mut world, &collision, (0.0, 0.0), &lua)?;
-        assert_eq!(lua.fishing_chum_contribution(100, 100), Some(9));
-        world.clock.as_mut().unwrap().time = 15.0;
-        advance_world(&mut world, &collision, (0.0, 0.0), &lua)?;
-        assert_eq!(lua.fishing_chum_contribution(100, 100), Some(15));
-        world.clock.as_mut().unwrap().time = 15.016667;
-        advance_world(&mut world, &collision, (0.0, 0.0), &lua)?;
-        assert_eq!(lua.fishing_chum_contribution(100, 100), Some(0));
-        Ok(())
-    }
-
-    #[test]
-    fn dispatches_each_step_in_original_order() -> anyhow::Result<()> {
-        let collision = sim::Collision::default();
-        let mut world = World::new(
-            1,
-            Player {
-                x: 0.5,
-                y: 0.5,
-                z: 0,
-            },
-            &collision,
-            0,
-            0,
-        );
-        world.clock = Some(sim::GameClock {
-            time: 23.99998,
-            year: 1993,
-            month: 6,
-            day: 8,
-            minutes_per_day: 90.0,
-            effective_multiplier: 1.6,
-            nights_survived: 0,
-        });
-        let lua = zomboid_lua::events::EventRuntime::new().map_err(|e| anyhow::anyhow!("{e}"))?;
-        lua.run_source("trace=''; for _, n in ipairs({'EveryDays','EveryHours','EveryTenMinutes','EveryOneMinute'}) do Events[n].Add(function() trace=trace..n..'|' end) end", "test").map_err(|e| anyhow::anyhow!("{e}"))?;
-        advance_world(&mut world, &collision, (0.0, 0.0), &lua)?;
-        advance_world(&mut world, &collision, (0.0, 0.0), &lua)?;
-        let actual = lua
-            .eval_string("return trace")
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let line = include_str!("../../../tests/golden/clock_events.txt")
-            .lines()
-            .find(|l| l.starts_with("EVENT 23.99998@0="))
-            .expect("midnight oracle");
-        let events = line
-            .split_once('=')
-            .unwrap()
-            .1
-            .splitn(3, ',')
-            .nth(2)
-            .unwrap();
-        assert_eq!(actual, format!("{events}|"));
-        Ok(())
     }
 }
 

@@ -5,6 +5,7 @@ use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
+use zomboid_engine::zombie::iso::chunk_save::WORLD_VERSION;
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::map_meta::MapMeta;
 use zomboid_engine::zombie::iso::weather::climate_manager::ClimateManager;
@@ -159,6 +160,51 @@ fn apply_start_settings(time: &mut GameTime, sandbox: &[u8]) -> Result<(), Strin
     Ok(())
 }
 
+fn copy_live_state(player: &mut IsoPlayer, live: &DesktopPlayer) {
+    let position = live.position();
+    player.character.moving.x = position.x;
+    player.character.moving.y = position.y;
+    player.character.moving.z = position.z;
+    player.character.stats = live.controller.player.stats.clone();
+    player.character.body_damage = live.controller.player.body_damage.clone();
+    player.character.traits = live.controller.player.traits.clone();
+    player.character.xp = live.controller.player.xp.clone();
+    player.nutrition = live.controller.player.nutrition;
+    player.fitness = live.controller.player.fitness.clone();
+}
+
+/// The same save for a player loaded by Continue: position and character state. The inventory keeps the bytes it was
+/// loaded with, because the live one leaves out the items the port cannot make.
+/// shortcut: items taken or dropped are not saved, until the live inventory holds every item.
+pub fn write_continued_player(
+    root: &Path,
+    save_dir: &Path,
+    scripts: &ScriptManager,
+    live: &DesktopPlayer,
+) -> Result<(), String> {
+    let db = save_dir.join("players.db");
+    let mut row = player_db::load_local_players(&db)?
+        .into_iter()
+        .find(|row| row.sql_id == 1)
+        .ok_or("local player missing")?;
+    if row.world_version != WORLD_VERSION {
+        return Err(format!("the save is of version {}", row.world_version));
+    }
+    if live.controller.player.is_dead() {
+        return Err("saving a dead player is not ported".into());
+    }
+    let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
+    copy_live_state(&mut player, live);
+    let dictionary = DictionaryData::load_from_byte_buffer(
+        &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
+    )?;
+    let inventory = player.loaded_inventory_blob();
+    let position = live.position();
+    (row.x, row.y, row.z) = (position.x, position.y, position.z);
+    row.data = player.save_with(&dictionary, Some(&inventory))?;
+    player_db::update_local_player(&db, &row)
+}
+
 /// zombie.savefile.PlayerDB.savePlayer / SQLPlayerStore.update: save the local player's current
 /// position, ported character state and inventory (the outfit and the live items) on a controlled exit. World-state
 /// changes remain PLACEHOLDER.
@@ -177,15 +223,7 @@ pub fn write_player(
         .ok_or("new-game local player missing")?;
     let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
     drop_misfiled_clothes(&mut player.character.visual);
-    player.character.moving.x = position.x;
-    player.character.moving.y = position.y;
-    player.character.moving.z = position.z;
-    player.character.stats = live.controller.player.stats.clone();
-    player.character.body_damage = live.controller.player.body_damage.clone();
-    player.character.traits = live.controller.player.traits.clone();
-    player.character.xp = live.controller.player.xp.clone();
-    player.nutrition = live.controller.player.nutrition;
-    player.fitness = live.controller.player.fitness.clone();
+    copy_live_state(&mut player, live);
     let dictionary = DictionaryData::load_from_byte_buffer(
         &std::fs::read(save_dir.join("WorldDictionary.bin")).map_err(|e| e.to_string())?,
     )?;

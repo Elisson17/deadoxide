@@ -139,6 +139,19 @@ impl Userdata for BagContainerObject {
     }
 }
 
+/// ItemContainer.getCapacityWeight of a container whose parent is no character: getContentsWeight
+pub(super) fn plain_capacity_weight(s: &Rc<super::exposer::JavaStatics>, cf: &FrameRef) -> Result<f32, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    with_container(cf, |c, _| {
+        super::exposed_player::container_contents_weight(&shared.scripts, c)
+    })?
+    .map_err(|e| not_ported(&e))
+}
+
 /// Runs `f` on the receiver's ItemContainer (a Lua-made one, a player's inventory or a bag's inner container) and
 /// what owns it.
 fn with_container<R>(
@@ -165,7 +178,7 @@ fn with_container<R>(
     let mut p = owner.player.borrow_mut();
     Ok(f(
         &mut p.character.inventory,
-        Owner::Character(owner.max_weight),
+        Owner::Character(owner.max_weight.get()),
     ))
 }
 
@@ -237,6 +250,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let b = with_container(cf, |c, _| c.explored)?;
             ret_bool(cf, b)
+        },
+        // ItemContainer.isOccupiedVehicleSeat: false with `vehiclePart` null, as in every container of the session
+        "isOccupiedVehicleSeat" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_container(cf, |_, _| ())?;
+            ret_bool(cf, false)
         },
         "getType" => |_, _, cf, n| {
             want_args(n, true, 0)?;

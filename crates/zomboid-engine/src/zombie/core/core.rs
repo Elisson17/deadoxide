@@ -32,13 +32,27 @@ pub fn get_game_and_build_version() -> String {
     GAME_VERSION.to_owned()
 }
 
-/// zombie.core.Core.getVersion: `getGameAndBuildVersion() + " " + getGitRevisionString()`.
+thread_local! {
+    /// `IntegrityReport.current() != null`
+    static INTEGRITY_PUBLISHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// zombie.core.IntegrityReport.collectInBackground, which MainScreenState starts: the report is published. PLACEHOLDER:
+/// the verification of the jar, the class path and the agents is not ported (the port runs none of them); the
+/// report is taken as the original game's, whose summary is empty.
+pub fn publish_integrity_report() {
+    INTEGRITY_PUBLISHED.set(true);
+}
+
+/// zombie.core.Core.getVersion: `getVersionNumber() + " " + getGitRevisionString()`, then
+/// `IntegrityReport.currentSummary()` when it is not empty ("integrity=pending" before a report is published).
 pub fn get_version() -> String {
-    // IntegrityReport.currentSummary() before publication of a report. Verification is not ported.
-    format!(
-        "{} {GIT_REVISION} integrity=pending",
-        get_game_and_build_version()
-    )
+    let version = format!("{} {GIT_REVISION}", get_game_and_build_version());
+    if INTEGRITY_PUBLISHED.get() {
+        version
+    } else {
+        version + " integrity=pending"
+    }
 }
 
 /// zombie.core.Core.getBulletVersion: `Bullet.getPZBulletVersion()`, a native of the game's libPZBullet. MEASURED

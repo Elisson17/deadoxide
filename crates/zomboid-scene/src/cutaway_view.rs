@@ -13,7 +13,7 @@
 //! light of the player's square and of the one in front, which the cone reads, is PLACEHOLDER too (the day light) until
 //! the per-square colour of the library is ported. The `cutaway` oracle itself keeps `NothingVisible` (the headless
 //! server has no lighting).
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use zomboid_engine::zombie::characters::moodles::moodles::Moodles;
@@ -96,6 +96,12 @@ pub struct CutawayFrame {
     pub flagged: BTreeMap<Sq, i32>,
     /// (x, y, z, object index in the square) -> its passes
     pub objects: BTreeMap<(i32, i32, i32, u32), CutObject>,
+    /// squares above the player that are not drawn (`FBORenderCell.shouldRenderSquare` is false: the floors over the player
+    /// of a building that hides them, the orphan structures over them); every other level is drawn
+    pub hidden: BTreeSet<Sq>,
+    /// objects of drawn squares that are not drawn: the fascias of hidden squares (`shouldHideFascia`) and the raised
+    /// floors of the player's level in such a building (`shouldHideElevatedFloor`)
+    pub hidden_objects: BTreeSet<(i32, i32, i32, u32)>,
 }
 
 impl CutawayFrame {
@@ -113,6 +119,16 @@ impl CutawayFrame {
                 out.push(chunk(k.0, k.1));
             }
         }
+        out.extend(
+            self.hidden
+                .symmetric_difference(&other.hidden)
+                .map(|k| chunk(k.0, k.1)),
+        );
+        out.extend(
+            self.hidden_objects
+                .symmetric_difference(&other.hidden_objects)
+                .map(|k| chunk(k.0, k.1)),
+        );
         out.sort_unstable();
         out.dedup();
         out
@@ -1000,6 +1016,46 @@ impl CutawayView {
 
         let mut next = CutawayFrame::default();
         let mut flagged_squares: Vec<Sq> = Vec::new();
+        // what FBORenderCell does not draw of the levels from the player's up (below ground only the player's level and
+        // the ones under it are drawn at all)
+        if fz >= 0 {
+            let mut above: Vec<(Sq, Vec<usize>, usize)> = Vec::new();
+            for &i in p.handles.values() {
+                let c = &e.st.chunks[i];
+                for z in fz.max(c.get_min_level())..=c.get_max_level() {
+                    for q in c.get_squares_for_level(z).iter().flatten() {
+                        let fascias = q
+                            .objects
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, o)| {
+                                o.sprite.is_some_and(|s| sm.sprite(s).fascia_edge.is_some())
+                            })
+                            .map(|(k, _)| k)
+                            .collect();
+                        above.push(((q.x, q.y, q.z), fascias, q.objects.len()));
+                    }
+                }
+            }
+            for (s, fascias, objects) in above {
+                if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
+                    next.hidden.insert(s);
+                    continue;
+                }
+                if s.2 == fz {
+                    for k in 0..objects {
+                        if p.cut.should_hide_elevated_floor(&e, 0, s, k) {
+                            next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
+                        }
+                    }
+                }
+                for k in fascias {
+                    if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
+                        next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
+                    }
+                }
+            }
+        }
         for &i in &on_screen {
             let (zmin, zmax) = (
                 e.st.chunks[i].get_min_level(),
