@@ -3212,18 +3212,39 @@ can differ from a given Java run. The oracle prints `picked=?` there on both sid
 UNKNOWN (not covered by the oracle): `isValid` with a water square in the zone, and `isValidForStory` spawning a picked story
 when its chunks are loaded (the probe's cell has no chunk; spawning would run an unported `randomizeZoneStory`).
 
+Story selection, ported later on the same branch (`building_story.rs`, `vehicle_story.rs`, `chunk_hooks.rs`; oracle
+`sh tools/oracle.sh storyselect` → `OK   storyselect: 2176 lines identical`, Windows, 2026-12-19). `StorySelectProbe` runs
+inside the booted original server (`server_case`, `GameServer.server` true) with a java agent (`StoryTraceAgent`, ClassFile
+API) that turns the four story bodies into no-ops and records which ran. The chance maps are swapped for LinkedHashMaps so
+the pick is exact. The world is fake: Unsafe-made ServerMap cells and IsoChunks with no square, the scenario's isNewChunk
+and water flag, dummy players, StashSystem and SpawnPoints lists. Over `tests/story_select_scenarios.txt`:
+- every RB / RBBasic / RDS `isValid(def, false|true)` (63 stories) and the debugLine it leaves, on 43 real BuildingDefs of
+  Muldraugh (the meta grid as IsoMetaGrid.Create builds it), with and without a stash building and a spawn building;
+- `RandomizedBuildingBase.ChunkLoaded` on 18 buildings: no player on a server, new / old / partly streamed chunks,
+  SurvivorHouseChance 1/2/3/6/7, a 30-day world, the trace of the bodies it calls, `seen`, the draw count, rbMap;
+- `RBBasic.addRandomDeadSurvivorStory` / `initRDSMap` (10 calls: totals, maps, the unique stories, MaximumRatIndex 0, a 60-day world);
+- `IsoChunk.canAddRandomCarCrash` and `RandomizedVehicleStoryBase.doRandomStory` on 27 Nav / TownZone zones (rectangles
+  across and along the chunk, polylines, water, hourLastSeen, haveConstruction, VehicleStoryChance 1/2/3/6/7, a 30-day
+  world): result, the spawn data (story, float bits of x, y, direction, AABB), totals, maps, draws, every story's
+  `isValid` and its debugLine / horizontalZone / zoneWidth.
+
+Measured: `IsoChunk.canAddRandomCarCrash` is false on all 27 zones. That is the game's arithmetic, not a gap in the
+scenarios: it needs an overlap of at least 10 x 5 tiles between the zone and the chunk, and a 42.x chunk is 8 x 8 tiles.
+Only the Lua debug command calls it (`LuaManager.java:10201`). `AddVehicles` calls `addRandomCarCrash` directly for every
+zone of the meta chunk (`IsoChunk.java:1814`).
+
+UNKNOWN (the probe's chunks have no square): the square-dependent branches of `isValid`. These are the RB/RDS checks on
+zombie types, on rural squares and on squares existing (RBDorm, `isRural` true), and the vehicle `isValid` floor scan
+(FootstepMaterial and sprite names around the chunk centre). With a null floor the original throws an NPE; the port
+skips the story instead. The port's `getCurrentLootedChance` drops the square argument. `ChunkLoaded`'s DebugLog line
+"too large" is ported but not printed.
+
 NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
-- The callers. `IsoChunk.doLoadGridsquare` is not ported (`world_init_host.rs:313` reports it), and it is what calls
-  `randomizeBuildingsEtc` → `RandomizedBuildingBase.ChunkLoaded`, `AddZombieZoneStory` → `isValidForStory` (ported, unhooked),
-  `AddRanchAnimals` → `RandomizedRanchBase.checkRanchStory`, and `AddVehicles` → `addRandomCarCrash` →
-  `RandomizedVehicleStoryBase.doRandomStory`. `ItemPickerJava` and `RoomDef` read only `maximumRoomCount` (ported const).
-- Building selection, `RandomizedBuildingBase.ChunkLoaded`: needs `BuildingDef.seen / isFullyStreamedIn / isAnyChunkNewlyLoaded`,
-  `RoomDef.explored`, `SpawnPoints.isSpawnBuilding`, `StashSystem.isStashBuilding` (`core/stash/stash_system.rs` exists), and the
-  `isValid` override of 33 of the 34 RB classes and 14 of the 32 RDS (rooms, room names, building size, zone checks). RBBasic's
-  `initRDSMap` / `addRandomDeadSurvivorStory` and the table stories wait on the same.
-- Vehicle selection, `RandomizedVehicleStoryBase.doRandomStory` / `isValid` / `initSpawnDataForChunk`: needs the chunk's vehicles
-  and water squares, `getSpawnPoint`, the floor's FootstepMaterial and sprite names around the chunk centre, and
-  `IsoChunk.setRandomVehicleStoryToSpawnLater` (absent). RVSPoliceBlockadeShooting overrides `isValid`.
+- Hooking the ported selection into chunk loading. `IsoChunk.doLoadGridsquare` is not ported (`world_init_host.rs:313`),
+  and the Rust chunk loader makes no `ItemContainer` (`iso/cell_loader.rs:611`: `createContainersFromSpriteProperties` is
+  not ported). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
+  AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash. They have no caller yet.
+  `IsoChunk.setRandomVehicleStoryToSpawnLater` is absent.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
   `population_spawn.rs:231`), corpses (`createCorpse` / `IsoDeadBody` from a zombie: only the saved fields exist,
@@ -3232,4 +3253,24 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   `ItemPickerJava`: `inventory/item_picker_roll.rs` fills containers, `addItemOnGround` is absent), tile objects (`addTileObject`
   with `IsoObject` placement and `RecalcProperties`), blood (`addBloodSplat`, `addTrailOfBlood`), barricades, burning
   (`RBBurnt*`), the clutter lists (static, filled by Lua through `getXClutter()`; the Lua side is not hooked) and the stash system.
-- `randomizedRanch` (`RandomizedRanchBase.checkRanchStory`, `RanchZoneDefinitions`): animals; constructors only.
+  Mapped on 2026-12-19 (139 bodies: 43 randomizeBuilding, 32 randomizeDeadSurvivor, 41 randomizeZoneStory, 23 vehicle
+  spawners). None can run on what the Rust world has today. Even the shortest bodies (RBCafe / RBOffice →
+  `RBBasic.doCafeStuff/doOfficeStuff`, RBTrashed → `trashHouse`, RDSRatInfested / RDSRatWar → `ratRoom`, RDSResourceGarage
+  → `IsoRoom.spawnRandomWorkstation`) walk the building's squares and fill or empty their containers. A map-made
+  `IsoObject` has no container (`iso/iso_object.rs:337`, `iso/cell_loader.rs:611`), and `IsoGridSquare.AddWorldInventoryItem`
+  / `ItemSpawner.spawnItem` are absent. In order of how many bodies wait on them: items on the ground or in containers
+  (about 80 %), zombies (`VirtualZombieManager.createRealZombieAlways`; `IsoZombie::new` at `characters/iso_zombie.rs:619`
+  exists, the outfit dressing does not) and corpses (`createRandomDeadBody`; `IsoDeadBody` has only its saved fields,
+  `iso/objects/iso_dead_body.rs:12`), vehicles (`BaseVehicle` creation; `vehicles/base_vehicle.rs:105` only loads), then
+  tile objects (`IsoObject.getNew` from a sprite name; `IsoGridSquare.AddTileObject` exists at `iso/server_map.rs:92`),
+  fires (IsoFireplace / IsoBarbecue / IsoFireManager), animals (IsoAnimal), blood (`IsoChunk.addBloodSplat`) and
+  `cleanAreaForStory`. Pieces that exist and a body port would reuse: `create_item` (`inventory/runtime/world.rs:343`),
+  `fill_container_type` (`inventory/item_picker_roll.rs:494`), `attach_weapon_part` (`inventory/runtime/world.rs:865`),
+  `add_barricade` (`characters/iso_zombie_thump.rs:184`), `get_aabb` / `get_spawn_point` (`vehicle_story.rs`).
+  `RandomizedVehicleStoryBase.callVehicleStorySpawner` (`++angleRadians`, a float `+= PI/2`: check `javap -c`) and
+  `IsoChunk.AddCorpses` (`-= 1.5F` printed as `--`) are not ported. The CLAUDE.md float trap applies when they are.
+- `randomizedRanch` (`RandomizedRanchBase.checkRanchStory`, `RanchZoneDefinitions`): constructors only. `checkRanchStory`
+  needs `DesignationZoneAnimal` (the animal zones: `getAllDZones`, absent) and `Zone.isFullyStreamed`, and
+  `randomizeRanch` creates `IsoAnimal`s (an enum variant in `iso/catalog.rs` only). `RanchZoneDefinitions.loadDefinitions` /
+  `getRandomDef` (a Lua table and `Rand`) and `doRandomRanch`'s AnimalRanchChance switch could be ported alone. There is
+  nothing to hook them to until the animal zones exist.

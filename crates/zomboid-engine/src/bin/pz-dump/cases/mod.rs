@@ -120,6 +120,7 @@ cases! {
     sounds,
     specialcollide,
     stairs,
+    storyselect,
     texturepacks,
     tiledefs,
     tilenames,
