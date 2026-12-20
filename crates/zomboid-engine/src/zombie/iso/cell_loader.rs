@@ -444,7 +444,16 @@ pub fn do_tile_object_creation<R: JavaRandom>(
                         *fuel_amount_minutes = ctx.rand.next(1201);
                     }
                 }
+                let default_type = match kind {
+                    ObjectKind::IsoBarbecue { .. } => Some("barbecue"),
+                    ObjectKind::IsoFireplace => Some("fireplace"),
+                    _ => None,
+                };
                 obj = simple(ctx, sq, kind);
+                if let (Some(i), Some(t)) = (obj, default_type) {
+                    let at = (sq.x, sq.y, sq.z);
+                    sq.objects[i].create_heater_container(ctx.sprites, alias, at, t)?;
+                }
             } else if ty == T::jukebox {
                 let i = simple(ctx, sq, ObjectKind::IsoJukebox);
                 if let Some(i) = i {
@@ -608,7 +617,8 @@ pub fn do_tile_object_creation<R: JavaRandom>(
 
     if let Some(i) = obj {
         sq.objects[i].tile = Some(name.to_string());
-        // createContainersFromSpriteProperties (ItemContainer) is not ported yet.
+        let at = (sq.x, sq.y, sq.z);
+        sq.objects[i].create_containers_from_sprite_properties(ctx.sprites, alias, at)?;
         // A curtain or door whose shown sprite is missing would throw in the original here.
         let s = sq.objects[i]
             .sprite

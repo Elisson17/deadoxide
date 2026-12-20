@@ -28,6 +28,7 @@ cases! {
     body,
     cellload,
     choosegameinfo,
+    chunkcontainers,
     chunkload,
     chunkobjects,
     chunkrest,

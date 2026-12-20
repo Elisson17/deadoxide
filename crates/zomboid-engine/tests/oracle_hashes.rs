@@ -358,6 +358,11 @@ fn metagrid_matches_original() {
 }
 
 #[test]
+fn chunkcontainers_match_original() {
+    check("chunkcontainers", &["1024", "1456", "1039", "1471"]);
+}
+
+#[test]
 fn chunkobjects_match_original() {
     check("chunkobjects", &["1036", "1460", "1039", "1463"]);
 }

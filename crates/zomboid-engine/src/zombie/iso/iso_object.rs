@@ -2,8 +2,11 @@ use super::chunk_save::ObjectSave;
 use super::sprite::iso_sprite_manager::{IsoSpriteManager, SpriteRef};
 use super::sprite_details::iso_flag_type::IsoFlagType;
 use super::sprite_details::iso_object_type::IsoObjectType;
+use crate::java;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTable;
+use crate::zombie::core::properties::iso_property_type as pt;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
+use crate::zombie::inventory::item_picker_roll::{LootContainer, LootSquare};
 
 /// zombie.iso.objects.IsoDoor: the fields set when the map loader creates a door.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,6 +335,15 @@ impl ObjectKind {
     }
 }
 
+/// The initial `ItemContainer.capacity`.
+const ITEM_CONTAINER_CAPACITY: i32 = 50;
+
+/// `Integer.parseInt` of a capacity property.
+fn parse_capacity(v: &str) -> Result<i32, String> {
+    java::parse_int(v)
+        .ok_or_else(|| format!("java.lang.NumberFormatException: For input string: \"{v}\""))
+}
+
 /// zombie.iso.IsoObject: an object standing on a square. Owned by its `IsoGridSquare`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoObject {
@@ -354,6 +366,9 @@ pub struct IsoObject {
     pub name: Option<String>,
     /// What a save loaded for this object beyond the fields above (`None` for objects the map loader made).
     pub save: Option<Box<ObjectSave>>,
+    /// zombie.iso.IsoObject.container, then `secondaryContainers`, of an object the map loader made (a saved object's
+    /// are in `save`). Empty: `container == null`, which has no secondary container either.
+    pub containers: Vec<LootContainer>,
 }
 
 impl IsoObject {
@@ -372,8 +387,109 @@ impl IsoObject {
             special: false,
             name: None,
             save: None,
+            containers: Vec::new(),
         }
     }
+
+    /// zombie.iso.IsoObject.createContainersFromSpriteProperties: the container the sprite's `container`,
+    /// `ContainerCapacity` and `ContainerPosition` describe and the `Freezer` one next to it (or instead of it).
+    /// Nothing for an object that has a container, loaded or made. IsoFeedingTrough (slave troughs get none) and
+    /// IsoStackedWasherDryer (its override adds a washer and a dryer) are not made by CellLoader: NOT PORTED.
+    pub fn create_containers_from_sprite_properties(
+        &mut self,
+        sm: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+        square: (i32, i32, i32),
+    ) -> Result<(), String> {
+        let Some(sprite) = self.sprite else {
+            return Ok(());
+        };
+        if !self.containers.is_empty()
+            || self.save.as_ref().is_some_and(|s| !s.containers.is_empty())
+        {
+            return Ok(());
+        }
+        let p = &sm.sprite(sprite).properties;
+        let container_type = p.get(alias, pt::CONTAINER);
+        if matches!(
+            container_type,
+            Some("fruitbusha" | "fruitbushb" | "fruitbushc" | "fruitbushd" | "fruitbushe" | "corn")
+        ) {
+            return Ok(());
+        }
+        let new = |name: &str, capacity| {
+            let (x, y, z) = square;
+            LootContainer::new(
+                name,
+                capacity,
+                Some(LootSquare {
+                    x,
+                    y,
+                    z,
+                    room: None,
+                }),
+            )
+        };
+        if p.has(IsoFlagType::container) {
+            // `new ItemContainer(null, ..)` of a flag without a value is not modelled (the type is read by every use)
+            let mut c = new(
+                container_type.ok_or("java.lang.NullPointerException: container type")?,
+                ITEM_CONTAINER_CAPACITY,
+            );
+            self.outline_on_mouseover = true;
+            if let Some(v) = p.get(alias, pt::CONTAINER_CAPACITY) {
+                c.capacity = parse_capacity(v)?;
+            }
+            c.container_position = p.get(alias, pt::CONTAINER_POSITION).map(str::to_string);
+            self.containers.push(c);
+        }
+        if p.has_str(alias, "Freezer") {
+            let mut freezer = new("freezer", 15);
+            if let Some(v) = p.get(alias, "FreezerCapacity") {
+                freezer.capacity = parse_capacity(v)?;
+            }
+            freezer.freezer_position = p.get(alias, "FreezerPosition").map(str::to_string);
+            self.containers.push(freezer);
+        }
+        Ok(())
+    }
+
+    /// The container the constructors of zombie.iso.objects.IsoBarbecue and IsoFireplace make when the sprite has a
+    /// `ContainerCapacity`: of the sprite's `container` type, else of `default_type`.
+    pub fn create_heater_container(
+        &mut self,
+        sm: &IsoSpriteManager,
+        alias: &TilePropertyAliasMap,
+        square: (i32, i32, i32),
+        default_type: &str,
+    ) -> Result<(), String> {
+        let Some(sprite) = self.sprite else {
+            return Ok(());
+        };
+        let p = &sm.sprite(sprite).properties;
+        let Some(capacity) = p.get(alias, pt::CONTAINER_CAPACITY) else {
+            return Ok(());
+        };
+        let name = if p.has(IsoFlagType::container) {
+            p.get(alias, pt::CONTAINER)
+                .ok_or("java.lang.NullPointerException: container type")?
+        } else {
+            default_type
+        };
+        let (x, y, z) = square;
+        self.containers.push(LootContainer::new(
+            name,
+            parse_capacity(capacity)?,
+            Some(LootSquare {
+                x,
+                y,
+                z,
+                room: None,
+            }),
+        ));
+        Ok(())
+    }
+
     /// zombie.iso.objects.IsoDoor.ToggleDoorSilent: flips a door between open and closed and shows the matching
     /// sprite. No effect on other objects. Barricades are not modelled. The caller recalculates the square afterwards.
     pub fn toggle_door_silent(&mut self) -> bool {
