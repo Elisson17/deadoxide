@@ -353,7 +353,7 @@ fn loot_scenario(
     moveables: &mut std::collections::HashSet<usize>,
 ) -> Result<(), String> {
     use zomboid_engine::zombie::inventory::item_picker_roll::{
-        LootBuilding, LootContainer, LootRoller, LootRoom, LootSquare,
+        LootBuilding, LootContainer, LootRoller, LootRoom, LootRoomRef, LootSquare,
     };
     let p: Vec<&str> = spec.split(':').collect();
     if p.len() < 4 {
@@ -421,8 +421,13 @@ fn loot_scenario(
                 let ri = bld.iter().position(|n| *n == room).unwrap_or(0);
                 roller.buildings.push(building);
                 square = Some(LootSquare {
-                    building: roller.buildings.len() - 1,
-                    room: ri,
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                    room: Some(LootRoomRef {
+                        building: roller.buildings.len() - 1,
+                        room: ri,
+                    }),
                 });
             }
             c = LootContainer::new(type_name, capacity, square);

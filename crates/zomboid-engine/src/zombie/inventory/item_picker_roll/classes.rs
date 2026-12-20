@@ -4,7 +4,7 @@
 use super::*;
 
 /// What an `IAlarmClock` keeps that the oracle reads: `alarmHour`, `alarmMinutes` and `alarmSet`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlarmState {
     pub hour: i32,
     pub minute: i32,

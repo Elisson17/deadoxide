@@ -60,15 +60,25 @@ pub struct LootBuilding {
     pub rooms: Vec<LootRoom>,
 }
 
-/// The square a container stands on: its building and room (indexes into `LootRoller::buildings`).
-#[derive(Clone, Copy, Debug)]
+/// The square a container stands on (`ItemContainer.sourceGrid`): its world position and, when the square has an
+/// IsoRoom, that room's building and room (indexes into `LootRoller::buildings`; `None`: `getRoom() == null`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LootSquare {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub room: Option<LootRoomRef>,
+}
+
+/// A room of `LootRoller::buildings`: the building, then the room in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LootRoomRef {
     pub building: usize,
     pub room: usize,
 }
 
 /// An InventoryItem as far as the roll reads or changes it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LootItem {
     /// Index of the item script.
     pub script: usize,
@@ -111,8 +121,12 @@ pub struct LootItem {
 }
 
 /// An ItemContainer: the type, the capacity set on it, its items and the square it was made for (`sourceGrid`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LootContainer {
+    /// ItemContainer.containerPosition (`setContainerPosition`, the sprite's `ContainerPosition`).
+    pub container_position: Option<String>,
+    /// ItemContainer.freezerPosition (`setFreezerPosition`, the sprite's `FreezerPosition`).
+    pub freezer_position: Option<String>,
     pub type_name: String,
     pub capacity: i32,
     pub items: Vec<LootItem>,
@@ -138,6 +152,8 @@ impl LootContainer {
             items: Vec::new(),
             square,
             in_bag: false,
+            container_position: None,
+            freezer_position: None,
             dead_body: None,
             max_item_size: 0.0,
             accept_item_function: None,
@@ -402,8 +418,10 @@ impl<'a> LootRoller<'a> {
         Ok(loc.namespace == "base" && NO_GENERIC[..41].contains(&loc.path.as_str()))
     }
 
-    fn room_name(&self, sq: LootSquare) -> &str {
-        &self.buildings[sq.building].rooms[sq.room].name
+    /// `square.getRoom().getName()`; `None`: the square has no room.
+    fn room_name(&self, sq: LootSquare) -> Option<&str> {
+        let r = sq.room?;
+        Some(&self.buildings[r.building].rooms[r.room].name)
     }
 
     /// ItemPickerJava.fillContainer (ItemPickInfo.GetPickInfo keeps no state a draw depends on). The
@@ -416,8 +434,11 @@ impl<'a> LootRoller<'a> {
             return self.fill_zombie_container(container);
         }
         let picker = self.picker;
-        let room_name = self.room_name(sq).to_string();
         let mut room_dist: Option<&ItemPickerRoom> = picker.rooms.get("all");
+        // no room: `roomName = "all"`, and the "all" room's own table even if a room type were called that
+        let Some(room_name) = self.room_name(sq).map(str::to_string) else {
+            return self.fill_container_type_internal(room_dist, container, "all");
+        };
         if let Some(room_dist2) = picker.rooms.get(&room_name) {
             let mut name = room_name.clone();
             let mut container_dist = room_dist2.containers.get(&container.type_name);
@@ -442,7 +463,7 @@ impl<'a> LootRoller<'a> {
                 }
             }
         } else {
-            self.fill_container_type_internal(room_dist, container, &room_name_or_all(&room_name))?;
+            self.fill_container_type_internal(room_dist, container, &room_name)?;
         }
         Ok(())
     }
@@ -613,7 +634,7 @@ impl<'a> LootRoller<'a> {
         let Some(sq) = container.square else {
             return Ok(());
         };
-        let room = true;
+        let room = sq.room;
         let mut forced = JMap::default();
         let mut normal = JMap::default();
         for pi in procedural_items {
@@ -624,22 +645,23 @@ impl<'a> LootRoller<'a> {
             } else {
                 pi.weight_chance
             };
-            {
-                let spawned = &mut self.buildings[sq.building].rooms[sq.room].procedural_spawned;
-                if !spawned.contains_key(&name) {
-                    spawned.insert(name.clone(), 0);
-                }
-            }
-            let rooms_number = self.buildings[sq.building].rooms.len();
-            if pi.force_for_items.is_some() && room && rooms_number <= 500 {
+            // `alreadySpawnedStuff`: the room's map (null without a room)
+            let spawned = room.map(|r| {
+                *self.buildings[r.building].rooms[r.room]
+                    .procedural_spawned
+                    .entry(name.clone())
+                    .or_insert(0)
+            });
+            let rooms_number = room.map(|r| self.buildings[r.building].rooms.len());
+            if pi.force_for_items.is_some() && rooms_number.is_some_and(|n| n <= 500) {
                 // x..x2 and y..y2 of the room's RoomDef are empty: nothing found
             } else if pi.force_for_tiles.is_some() {
                 // the square has no objects
             } else if pi.force_for_zones.is_none() {
-                if let (Some(rooms), true) = (&pi.force_for_rooms, room) {
+                if let (Some(rooms), Some(r)) = (&pi.force_for_rooms, room) {
                     for want in rooms {
                         // IsoBuilding.getRandomRoom(String): draws only when a room of that name exists
-                        let n = self.buildings[sq.building]
+                        let n = self.buildings[r.building]
                             .rooms
                             .iter()
                             .filter(|r| r.name == *want)
@@ -660,10 +682,9 @@ impl<'a> LootRoller<'a> {
                 && pi.force_for_tiles.is_none()
                 && pi.force_for_rooms.is_none()
             {
-                let spawned = self.buildings[sq.building].rooms[sq.room].procedural_spawned[&name];
-                if room && min == 1 && spawned == 0 {
+                if min == 1 && spawned == Some(0) {
                     forced.put(&name, weight_chance);
-                } else if !room || spawned < max {
+                } else if spawned.is_none_or(|s| s < max) {
                     normal.put(&name, weight_chance);
                 }
             }
@@ -695,12 +716,14 @@ impl<'a> LootRoller<'a> {
                     room_dist,
                     false,
                 )?;
-                let spawned = &mut self.buildings[sq.building].rooms[sq.room].procedural_spawned;
-                let cur = spawned
-                    .get(&name)
-                    .copied()
-                    .ok_or("java.lang.NullPointerException")?;
-                spawned.insert(name, cur + 1);
+                if let Some(r) = room {
+                    let spawned = &mut self.buildings[r.building].rooms[r.room].procedural_spawned;
+                    let cur = spawned
+                        .get(&name)
+                        .copied()
+                        .ok_or("java.lang.NullPointerException")?;
+                    spawned.insert(name, cur + 1);
+                }
             }
         }
         Ok(())
@@ -1603,7 +1626,7 @@ impl<'a> LootRoller<'a> {
                     is_shop = self
                         .picker
                         .rooms
-                        .get(self.room_name(sq))
+                        .get(self.room_name(sq).unwrap_or_default())
                         .is_some_and(|r| r.is_shop);
                 }
             }
@@ -2319,7 +2342,9 @@ impl<'a> LootRoller<'a> {
         let Some(sq) = container.square else {
             return false;
         };
-        let room_name = self.room_name(sq);
+        let Some(room_name) = self.room_name(sq) else {
+            return false;
+        };
         // IsoGridSquare.isShop -> IsoRoom.isShop
         if self.picker.rooms.get(room_name).is_some_and(|r| r.is_shop) {
             return true;
@@ -2341,8 +2366,4 @@ impl<'a> LootRoller<'a> {
         }
         false
     }
-}
-
-fn room_name_or_all(room_name: &str) -> String {
-    room_name.to_string()
 }

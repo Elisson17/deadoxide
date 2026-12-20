@@ -5,7 +5,7 @@ use super::*;
 /// What a `HandWeapon` keeps that the rolls read: `containsClip` and `roundChambered`, and its `attachments` (part
 /// type and the part's `getWeightModifier()`, in the order the `HashMap` was filled: removals and puts move an
 /// entry to the end of its bucket).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WeaponState {
     pub contains_clip: bool,
     pub round_chambered: bool,

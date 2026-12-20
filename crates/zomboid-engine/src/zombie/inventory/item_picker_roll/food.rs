@@ -4,7 +4,7 @@
 use super::*;
 
 /// The fields of a `Food` the roll touches (an `InventoryItem` with `ItemType.FOOD` made by `Item.InstanceItem`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FoodState {
     /// `InventoryItem.age` (days).
     pub age: f32,
