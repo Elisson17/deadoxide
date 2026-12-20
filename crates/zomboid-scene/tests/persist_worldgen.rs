@@ -57,6 +57,13 @@ fn new_world(name: &str) -> Option<(PathBuf, PathBuf)> {
     Some((root, save))
 }
 
+/// Another program (an antivirus) can hold a folder that was just deleted: not a failure of what is tested here.
+fn remove(save: &Path) {
+    if let Err(e) = std::fs::remove_dir_all(save) {
+        eprintln!("left behind: {}: {e}", save.display());
+    }
+}
+
 /// Whether the door of a target is open.
 fn is_open(scene: &Scene, door: DoorTarget) -> bool {
     let state = scene.state.as_ref().expect("state");
@@ -92,7 +99,7 @@ fn a_door_opened_in_a_new_world_is_saved() {
     let refused = again.door_in_direction(door.approach(), door.direction);
     assert!(refused.is_err(), "{refused:?}");
     drop(again);
-    std::fs::remove_dir_all(&save).expect("remove the temporary save");
+    remove(&save);
 }
 
 /// Every container in the loaded chunks: (square, object, container) -> its saved bytes.
@@ -166,7 +173,7 @@ fn the_loot_of_a_new_world_is_saved() {
     assert_eq!(scene.save_changed_chunks(true).expect("save"), 9);
     drop(scene);
     assert_eq!(containers(&load(&root, &save)), made);
-    std::fs::remove_dir_all(&save).expect("remove the temporary save");
+    remove(&save);
 }
 
 /// The desktop's way: the foreground makes the first window, then a worker reads it back and owns the world.
@@ -226,5 +233,5 @@ fn the_worker_of_a_new_world_fills_and_saves_it() {
     let again = load(&root, &save);
     assert!(is_open(&again, door));
     assert_eq!(containers(&again), made);
-    std::fs::remove_dir_all(&save).expect("remove the temporary save");
+    remove(&save);
 }
