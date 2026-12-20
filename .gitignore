@@ -2,6 +2,8 @@
 target/
 # isolated game profile: saves, logs, caches of the real game. Never commit.
 profile/
+# the port's own profile (its saves and options)
+profile-port/
 tests/out/
 # the game's own files and anything derived from its decompiled code
 media/
