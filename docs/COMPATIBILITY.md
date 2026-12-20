@@ -808,6 +808,20 @@ no lighting and ESC / the Lua HUD had no player. Three gaps of the port's new ga
 Not re-measured against the original: whether ESC and the HUD now work in the window (the user tests next). Oracles after
 the change: ingame 3324, menuload 3774, gameloading 4052, worldinit 9222 lines identical; `menu_session` 8/8.
 
+### Continue on a port-made save: the clothes (2026-12-20, Windows)
+
+- The window closed on Continue with `unsupported body damage color choice Skirt_Long`. The new-game writer put the worn clothes
+  in `HumanVisual.bodyVisuals` (in the original: wounds, bandages, stubble) and the outfit compositor refused a body visual with a
+  colour of its own. New games now write that list empty (`addBodyVisualFromItemType`, the menu's stubble, is NOT PORTED); the
+  clothes are saved as worn inventory items on exit.
+- `zombie_outfit_visual::body_visual` applies tint and hue as `ModelInstanceTextureCreator.addClothingItem` does. A body visual with
+  a model is NOT PORTED: it is left out with a warning. Saves already made lose the misfiled entries (no module in the item type)
+  when read.
+- Checked: `--continue-trace` now builds the scene's player and fails on any clothing left out. It reproduced the crash on a copy of the
+  save; after the fix three port-made saves and `--new-game-trace` pass, all with worn=5. The window itself: UNKNOWN.
+- UNKNOWN: a new game whose client dies before the controlled exit has no worn items in `players.db`.
+- `IsoGridSquare.getLightLevel` (foraging overlay, OnCreatePlayer) is NOT PORTED: the session has no square lighting yet.
+
 ### The HUD and the pause menu in the window (2026-12-20, Windows)
 
 From the user's run of a new game at 2560x1440 (HUD twice as large and cut, upstream HUD under it, ESC closing the client):

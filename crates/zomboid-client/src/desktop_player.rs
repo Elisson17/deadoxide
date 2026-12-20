@@ -128,6 +128,8 @@ pub struct DesktopPlayer {
     saved_inventory_db: Option<PathBuf>,
     saved_hand_protection: Option<[bool; 2]>,
     saved_worn_protection: Option<bool>,
+    /// The body and worn visuals the outfit compositor left out, with the reason.
+    pub outfit_omitted: Vec<String>,
     door_metal_job: Option<DoorMetalJob>,
     door_context_job: Option<DoorContextJob>,
     pending_metal: Option<zomboid_scene::scene::metal_barricade::MetalBarricadeAction>,
@@ -212,12 +214,14 @@ impl DesktopPlayer {
             .ok_or("missing engine world")?
             .world
             .scripts;
-        let loaded = zomboid_engine::zombie::characters::iso_player::player_db::load_saved_player(
-            root,
-            &db,
-            i32::try_from(row.id).map_err(|e| e.to_string())?,
-            scripts,
-        )?;
+        let mut loaded =
+            zomboid_engine::zombie::characters::iso_player::player_db::load_saved_player(
+                root,
+                &db,
+                i32::try_from(row.id).map_err(|e| e.to_string())?,
+                scripts,
+            )?;
+        crate::new_game_save::drop_misfiled_clothes(&mut loaded.character.visual);
         let (character, worn) = SelectedCharacter::from_saved_player(root, &loaded, scripts)?;
         Self::with_appearance(
             root,
@@ -296,7 +300,8 @@ impl DesktopPlayer {
         }
         let skin_name = character.map_or("MaleBody01", |c| c.skin_texture.as_str());
         let mut texture = load_body_texture(root, skin_name)?;
-        let body_visuals = character
+        // the new character's clothes, for its first look
+        let new_clothes = character
             .filter(|_| saved.is_none())
             .map(|c| {
                 c.clothing
@@ -391,7 +396,6 @@ impl DesktopPlayer {
                     natural_beard_color: color(desc.human_visual.natural_beard_color),
                     body_hair: desc.human_visual.body_hair,
                     non_attached_hair: desc.human_visual.non_attached_hair.clone(),
-                    body_visuals: body_visuals.clone(),
                     ..Default::default()
                 })
             },
@@ -424,6 +428,7 @@ impl DesktopPlayer {
             player.initialize_neutral_perks()?;
         }
         let mut appearance_visuals = Vec::new();
+        let mut outfit_omitted = Vec::new();
         if let Some(character) = character {
             let mut outfits = ZombieOutfitVisualLoader::new(root)?;
             let outfit = if let Some((saved, worn)) = saved {
@@ -431,11 +436,12 @@ impl DesktopPlayer {
                 human.skin_texture_name = Some(skin_name.to_owned());
                 outfits.load_with_human(female, &human, worn, render_skinning)?
             } else {
-                outfits.load(female, skin_name, &body_visuals, render_skinning)?
+                outfits.load(female, skin_name, &new_clothes, render_skinning)?
             };
             for omitted in &outfit.omitted {
                 log::warn!("avatar clothing skipped: {omitted}");
             }
+            outfit_omitted.clone_from(&outfit.omitted);
             texture = (outfit.rgba, outfit.size.0, outfit.size.1);
             appearance_visuals.extend(outfit.equipment);
             let features = EquipmentAssetLoader::new(root, female)?;
@@ -565,6 +571,7 @@ impl DesktopPlayer {
             saved_inventory_db: None,
             saved_hand_protection: None,
             saved_worn_protection: None,
+            outfit_omitted,
             door_metal_job: None,
             door_context_job: None,
             pending_metal: None,

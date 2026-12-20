@@ -419,6 +419,23 @@ fn selected(textures: &[String], index: i32) -> Result<&str, String> {
             )
         })
 }
+/// ItemVisual.getTint / getHue(ClothingItem) of a resolved visual: white and 0 unless the asset allows its own.
+fn item_colors(clothing: &ClothingItem, item: &ItemVisual) -> Result<([i32; 3], f32), String> {
+    let tint = if clothing.allow_random_tint {
+        item.tint.ok_or("outfit tint not resolved")?
+    } else {
+        [255; 3]
+    };
+    let hue = if clothing.allow_random_hue {
+        if !item.hue.is_finite() {
+            return Err("outfit hue not resolved".into());
+        }
+        item.hue
+    } else {
+        0.0
+    };
+    Ok((tint, hue))
+}
 fn model_name(clothing: &ClothingItem, female: bool) -> Option<&str> {
     let name = if female {
         &clothing.female_model
@@ -673,19 +690,7 @@ impl ZombieOutfitVisualLoader {
             selected(&clothing.base_textures, item.base_texture)?
         };
         let mut texture = (*self.texture(&format!("media/textures/{texture_name}.png"))?).clone();
-        let tint = if clothing.allow_random_tint {
-            item.tint.ok_or("outfit tint not resolved")?
-        } else {
-            [255; 3]
-        };
-        let hue = if clothing.allow_random_hue {
-            if !item.hue.is_finite() {
-                return Err("outfit hue not resolved".into());
-            }
-            item.hue
-        } else {
-            0.0
-        };
+        let (tint, hue) = item_colors(clothing, item)?;
         colorize(&mut texture, tint, hue);
         if let Some(decal) = item.decal.as_deref().filter(|d| !d.is_empty()) {
             // Missing optional prints must not remove the underlying garment.
@@ -735,6 +740,26 @@ impl ZombieOutfitVisualLoader {
             geometry,
         })
     }
+    /// ModelInstanceTextureCreator.addClothingItem for one of HumanVisual's body visuals: the base texture with the
+    /// visual's tint and hue, its blood, dirt and holes. One with a model is NOT PORTED (the original draws the
+    /// model AnimatedModel adds for it).
+    fn body_visual(&mut self, item: &ItemVisual, female: bool) -> Result<Rgba, String> {
+        let clothing = self.clothing(&item.clothing_item_name)?;
+        if model_name(&clothing, female).is_some() {
+            return Err("a body visual with a model".into());
+        }
+        let texture = selected(&clothing.base_textures, item.base_texture)?;
+        let mut source = (*self.texture(&format!("media/textures/{texture}.png"))?).clone();
+        let (tint, hue) = item_colors(&clothing, item)?;
+        colorize(&mut source, tint, hue);
+        self.stains(
+            &mut source,
+            &item.blood.unwrap_or([0; 18]),
+            &item.dirt.unwrap_or([0; 18]),
+        )?;
+        self.holes(&mut source, &item.holes.unwrap_or([0; 18]).map(|v| v != 0))?;
+        Ok(source)
+    }
     /// ModelInstanceTextureCreator.init/render: resolve outside-in visibility,
     /// then composite the resulting layers from the skin to the outside.
     fn compose(
@@ -769,36 +794,21 @@ impl ZombieOutfitVisualLoader {
         // ModelInstanceTextureCreator.init supplies body visuals as layers
         // closest to the skin, before the ordinary worn garments. Keeping
         // this inside the skin compositor prevents wounds crossing clothes.
+        let mut omitted = Vec::new();
         if let Some(human) = human {
             for item in human.body_visuals.iter().rev() {
-                let clothing = self.clothing(&item.clothing_item_name)?;
-                if model_name(&clothing, female).is_some() {
-                    return Err(format!(
-                        "unsupported model-backed body visual {}",
-                        item.clothing_item_name
-                    ));
+                match self.body_visual(item, female) {
+                    Ok(source) => blend(&mut skin, &source, None),
+                    Err(e) => omitted.push(format!(
+                        "body visual {} ({}): {e}",
+                        item.full_type, item.clothing_item_name
+                    )),
                 }
-                if clothing.allow_random_hue || clothing.allow_random_tint {
-                    return Err(format!(
-                        "unsupported body damage color choice {}",
-                        item.clothing_item_name
-                    ));
-                }
-                let texture = selected(&clothing.base_textures, item.base_texture)?;
-                let mut source = (*self.texture(&format!("media/textures/{texture}.png"))?).clone();
-                self.stains(
-                    &mut source,
-                    &item.blood.unwrap_or([0; 18]),
-                    &item.dirt.unwrap_or([0; 18]),
-                )?;
-                self.holes(&mut source, &item.holes.unwrap_or([0; 18]).map(|v| v != 0))?;
-                blend(&mut skin, &source, None);
             }
         }
         let mut mask = BodyMask::all();
         let mut underlay = MASKS_FOLDER_DEFAULT.to_owned();
         let mut layers = Vec::new();
-        let mut omitted = Vec::new();
         let mut body_holes = [false; 18];
         for item in items.iter().rev() {
             let result = (|| {
@@ -1263,6 +1273,21 @@ mod tests {
         });
         let covered_damaged = loader.load_with_human(false, &human, &[tshirt], skinning)?;
         let covered_difference = difference(&covered.rgba, &covered_damaged.rgba);
+        // a body visual whose asset has its own colour (Skirt_Long: base texture, random tint) composes with it
+        let mut skirt = |tint: [i32; 3]| {
+            human.body_visuals = vec![ItemVisual {
+                full_type: "Base.Skirt_Long".into(),
+                clothing_item_name: "Skirt_Long".into(),
+                base_texture: 0,
+                tint: Some(tint),
+                ..Default::default()
+            }];
+            loader.load_with_human(true, &human, &[], skinning)
+        };
+        let (white, red) = (skirt([255; 3])?, skirt([255, 0, 0])?);
+        if !white.omitted.is_empty() || difference(&white.rgba, &red.rgba) == 0 {
+            return Err(format!("tinted body visual: {:?}", white.omitted));
+        }
         if covered_difference >= bare_difference {
             return Err(format!("original opaque shirt did not cover skin wound: naked {bare_difference}, clothed {covered_difference}"));
         }

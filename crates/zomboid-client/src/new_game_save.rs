@@ -4,7 +4,6 @@ use std::path::Path;
 use zomboid_engine::java_nio::ByteBufferWriter;
 use zomboid_engine::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
 use zomboid_engine::zombie::core::skinnedmodel::visual::human_visual::HumanVisual;
-use zomboid_engine::zombie::core::skinnedmodel::visual::item_visual::ItemVisual;
 use zomboid_engine::zombie::game_time::{CorePoisonous, GameTime};
 use zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid;
 use zomboid_engine::zombie::iso::map_meta::MapMeta;
@@ -91,18 +90,9 @@ pub fn write_initial(
         beard_model: live.beard_model.clone(),
         body_hair: live.body_hair,
         non_attached_hair: live.non_attached_hair.clone(),
-        body_visuals: selected
-            .clothing
-            .iter()
-            .map(|item| ItemVisual {
-                full_type: item.asset.clone(),
-                clothing_item_name: item.asset.clone(),
-                tint: Some(item.tint.map(i32::from)),
-                texture_choice: item.texture_choice.map_or(-1, |v| v as i32),
-                base_texture: item.base_texture.map_or(-1, |v| v as i32),
-                ..ItemVisual::default()
-            })
-            .collect(),
+        // The worn clothes are inventory items (`write_player`), never body visuals. The menu's stubble, which
+        // addBodyVisualFromItemType would put here, is NOT PORTED.
+        body_visuals: Vec::new(),
         ..HumanVisual::default()
     };
     let mut player = IsoPlayer::new_local(position.0, position.1, position.2, desc, visual);
@@ -127,6 +117,14 @@ pub fn write_initial(
         },
     )?;
     Ok(())
+}
+
+/// Saves the port made up to 2026-12-20 list the new character's clothes among HumanVisual.bodyVisuals, by clothing
+/// asset. The original writes a body visual's full item type (`Base.F_Hair_Stubble`), so one without a module is ours.
+pub fn drop_misfiled_clothes(visual: &mut HumanVisual) {
+    visual
+        .body_visuals
+        .retain(|item| item.full_type.contains('.'));
 }
 
 /// zombie.SandboxOptions.applySettings, then zombie.GameTime.init for a new game: the start date, the day length and
@@ -178,6 +176,7 @@ pub fn write_player(
         .find(|row| row.sql_id == 1)
         .ok_or("new-game local player missing")?;
     let mut player = player_db::load_saved_player(root, &db, 1, scripts)?;
+    drop_misfiled_clothes(&mut player.character.visual);
     player.character.moving.x = position.x;
     player.character.moving.y = position.y;
     player.character.moving.z = position.z;

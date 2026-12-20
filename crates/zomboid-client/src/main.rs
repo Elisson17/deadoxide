@@ -7191,6 +7191,19 @@ fn run_main_with_character(
                 && (world.player.z as f32 - player.character.moving.z).abs() < 0.001,
             "Continue position differs from IsoPlayer.save"
         );
+        // The scene's player itself, as the window makes it: the saved visuals and worn clothes must compose.
+        let clothes = DesktopPlayer::from_world(
+            &root,
+            &scene,
+            world.player,
+            world.clock.as_ref(),
+            None,
+            saved.as_ref().zip(Some(dir)),
+        )
+        .map_err(anyhow::Error::msg)?
+        .outfit_omitted
+        .clone();
+        anyhow::ensure!(clothes.is_empty(), "Continue leaves out {clothes:?}");
         println!(
             "CONTINUE name={} {} female={} profession={} traits={} skin={} hair={:?} clothing={} worn={} x={:.6} y={:.6} z={:.6}",
             desc.forename,
