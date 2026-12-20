@@ -36,6 +36,8 @@ pub struct IsoGridSquare {
     pub save: Option<Box<SquareSave>>,
     /// zombie.iso.IsoGridSquare.erosion (`getErosionData` makes it on first use): the erosion state of the square.
     pub erosion: Option<Box<crate::zombie::erosion::erosion_data::Square>>,
+    /// zombie.iso.IsoGridSquare.overlayDone of a square made from the map (a saved one has it in `save`).
+    pub overlay_done: bool,
     /// zombie.iso.IsoGridSquare.propertiesDirty: `RecalcPropertiesIfNeeded` rebuilds the properties only when set.
     pub properties_dirty: bool,
     /// `chunk == null || chunk.loaded` of the original, which `RecalcProperties` copies into `propertiesDirty`:
@@ -74,12 +76,26 @@ impl IsoGridSquare {
             objects: Vec::new(),
             save: None,
             erosion: None,
+            overlay_done: false,
             properties_dirty: true,
             chunk_loaded: true,
             hoppable_edges: 0,
             player_cutaway_flags: [0; 4],
             player_cutaway_flag_lock_until_times: [0; 4],
             target_player_cutaway_flags: [0; 4],
+        }
+    }
+
+    /// zombie.iso.IsoGridSquare.isOverlayDone
+    pub fn is_overlay_done(&self) -> bool {
+        self.overlay_done || self.save.as_ref().is_some_and(|s| s.overlay_done)
+    }
+
+    /// zombie.iso.IsoGridSquare.setOverlayDone
+    pub fn set_overlay_done(&mut self, done: bool) {
+        self.overlay_done = done;
+        if let Some(s) = &mut self.save {
+            s.overlay_done = done;
         }
     }
 

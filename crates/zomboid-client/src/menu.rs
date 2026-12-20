@@ -919,6 +919,12 @@ struct Flow<'a, 'b> {
 type MenuBoot<'a> = dyn FnOnce(DisplayModes) -> anyhow::Result<App> + 'a;
 
 impl ApplicationHandler for Flow<'_, '_> {
+    fn exiting(&mut self, el: &ActiveEventLoop) {
+        if let Some(w) = &mut self.world {
+            w.exiting(el);
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.menu.is_none() {
             if let Some(boot) = self.boot.take() {

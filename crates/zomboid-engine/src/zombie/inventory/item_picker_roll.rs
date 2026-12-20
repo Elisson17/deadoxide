@@ -14,7 +14,7 @@ use super::inventory_item::ItemType;
 use super::item_picker_java::{
     ItemPickerContainer, ItemPickerJava, ItemPickerRoom, ProceduralItem,
 };
-use crate::java::{self, Random};
+use crate::java::{self, JavaRandom, Random};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
 use crate::zombie::game_window::ClientStartup;
 use crate::zombie::sandbox_options::{SandboxOptions, Value as SoValue};
@@ -25,12 +25,16 @@ mod classes;
 mod clothing;
 pub(crate) mod firearm;
 mod food;
+pub mod native;
+pub mod tables;
+pub mod world;
 pub use classes::AlarmState;
 pub use firearm::WeaponState;
 pub use food::FoodState;
+pub use world::{LootMedia, LootParent, LootSurroundings, LootWorld, MoveableSprite};
 
 /// The generator the rolls draw from (`Rand.rand`, a `RandStandard` in the game; a seeded `java.util.Random` here).
-pub type LootRand = RandAbstract<Random>;
+pub type LootRand<R = Random> = RandAbstract<R>;
 
 pub(crate) fn unported(msg: impl std::fmt::Display) -> String {
     format!("not ported: {msg}")
@@ -58,17 +62,36 @@ pub struct LootRoom {
 #[derive(Clone, Debug, Default)]
 pub struct LootBuilding {
     pub rooms: Vec<LootRoom>,
+    /// `getDef()`: what the rolls read and change of the BuildingDef (`None`: the headless building has none).
+    pub def: Option<LootBuildingDef>,
 }
 
-/// The square a container stands on: its building and room (indexes into `LootRoller::buildings`).
-#[derive(Clone, Copy, Debug)]
+/// The key state of a BuildingDef: `getKeyId()` and `keySpawned`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LootBuildingDef {
+    pub key_id: i32,
+    pub key_spawned: i32,
+}
+
+/// The square a container stands on (`ItemContainer.sourceGrid`): its world position and, when the square has an
+/// IsoRoom, that room's building and room (indexes into `LootRoller::buildings`; `None`: `getRoom() == null`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LootSquare {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub room: Option<LootRoomRef>,
+}
+
+/// A room of `LootRoller::buildings`: the building, then the room in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LootRoomRef {
     pub building: usize,
     pub room: usize,
 }
 
 /// An InventoryItem as far as the roll reads or changes it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LootItem {
     /// Index of the item script.
     pub script: usize,
@@ -108,11 +131,17 @@ pub struct LootItem {
     pub key_id: i32,
     pub radio_channel: Option<i32>,
     pub alarm: Option<AlarmState>,
+    /// `recordedMediaIndex` (`setRecordedMediaData`): an index of `RecordedMedia.indexes`.
+    pub media_index: Option<i16>,
 }
 
 /// An ItemContainer: the type, the capacity set on it, its items and the square it was made for (`sourceGrid`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LootContainer {
+    /// ItemContainer.containerPosition (`setContainerPosition`, the sprite's `ContainerPosition`).
+    pub container_position: Option<String>,
+    /// ItemContainer.freezerPosition (`setFreezerPosition`, the sprite's `FreezerPosition`).
+    pub freezer_position: Option<String>,
     pub type_name: String,
     pub capacity: i32,
     pub items: Vec<LootItem>,
@@ -138,6 +167,8 @@ impl LootContainer {
             items: Vec::new(),
             square,
             in_bag: false,
+            container_position: None,
+            freezer_position: None,
             dead_body: None,
             max_item_size: 0.0,
             accept_item_function: None,
@@ -308,30 +339,34 @@ pub(crate) fn script_actual_weight(item: &Item) -> f32 {
 
 /// The state a roll runs on: the scripts and tables the ported game loaded, a generator and the buildings of the
 /// squares containers stand on.
-pub struct LootRoller<'a> {
+pub struct LootRoller<'a, R: JavaRandom = Random> {
     pub startup: &'a ClientStartup,
     pub picker: &'a ItemPickerJava,
     pub sandbox: &'a SandboxOptions,
     pub stash: &'a StashInfo,
-    pub rand: LootRand,
+    pub rand: LootRand<R>,
     pub buildings: Vec<LootBuilding>,
     /// `Core.getOptionReloadDifficulty()` (option `reloadDifficulty`, default 2).
     pub reload_difficulty: i32,
     /// The Moveable scripts instanced so far: `Item.InstanceItem` writes the instance's weight back into the script
     /// (`this.actualWeight = moveable.getActualWeight()`), which the next `tryAddItemToContainer` reads. The
     /// original's scripts keep that for the whole process, so a caller running several scenarios hands the set on.
-    pub moveables_instanced: HashSet<usize>,
+    pub moveables_instanced: HashMap<usize, f32>,
     /// The `GameTime` the rolls read the world age from (the standalone one: 9:00, no night survived).
     pub game_time: crate::zombie::game_time::GameTime,
+    /// What the running game registered for the rolls (empty: the headless state).
+    pub world: LootWorld,
+    /// The loaded world around the container being filled (empty: the headless state).
+    pub around: LootSurroundings,
 }
 
-impl<'a> LootRoller<'a> {
+impl<'a, R: JavaRandom> LootRoller<'a, R> {
     pub fn new(
         startup: &'a ClientStartup,
         picker: &'a ItemPickerJava,
         sandbox: &'a SandboxOptions,
         stash: &'a StashInfo,
-        rand: LootRand,
+        rand: LootRand<R>,
     ) -> Self {
         LootRoller {
             startup,
@@ -341,8 +376,10 @@ impl<'a> LootRoller<'a> {
             rand,
             buildings: Vec::new(),
             reload_difficulty: 2,
-            moveables_instanced: HashSet::new(),
+            moveables_instanced: HashMap::new(),
             game_time: crate::zombie::game_time::GameTime::default(),
+            world: LootWorld::default(),
+            around: LootSurroundings::default(),
         }
     }
 
@@ -402,8 +439,10 @@ impl<'a> LootRoller<'a> {
         Ok(loc.namespace == "base" && NO_GENERIC[..41].contains(&loc.path.as_str()))
     }
 
-    fn room_name(&self, sq: LootSquare) -> &str {
-        &self.buildings[sq.building].rooms[sq.room].name
+    /// `square.getRoom().getName()`; `None`: the square has no room.
+    fn room_name(&self, sq: LootSquare) -> Option<&str> {
+        let r = sq.room?;
+        Some(&self.buildings[r.building].rooms[r.room].name)
     }
 
     /// ItemPickerJava.fillContainer (ItemPickInfo.GetPickInfo keeps no state a draw depends on). The
@@ -416,8 +455,11 @@ impl<'a> LootRoller<'a> {
             return self.fill_zombie_container(container);
         }
         let picker = self.picker;
-        let room_name = self.room_name(sq).to_string();
         let mut room_dist: Option<&ItemPickerRoom> = picker.rooms.get("all");
+        // no room: `roomName = "all"`, and the "all" room's own table even if a room type were called that
+        let Some(room_name) = self.room_name(sq).map(str::to_string) else {
+            return self.fill_container_type_internal(room_dist, container, "all");
+        };
         if let Some(room_dist2) = picker.rooms.get(&room_name) {
             let mut name = room_name.clone();
             let mut container_dist = room_dist2.containers.get(&container.type_name);
@@ -442,7 +484,7 @@ impl<'a> LootRoller<'a> {
                 }
             }
         } else {
-            self.fill_container_type_internal(room_dist, container, &room_name_or_all(&room_name))?;
+            self.fill_container_type_internal(room_dist, container, &room_name)?;
         }
         Ok(())
     }
@@ -527,12 +569,6 @@ impl<'a> LootRoller<'a> {
         Ok(())
     }
 
-    /// ItemPickerJava.getZombieDensityFactor. Headless there is no player and no meta chunk under a square (the meta
-    /// grid is empty), so the density is `Math.min(0, cap) * ZombiePopLootEffect` = 0.
-    fn zombie_density_factor(&self) -> f32 {
-        0.0
-    }
-
     /// ItemPickerJava.rollItem / rollItemInternal
     fn roll_item_internal(
         &mut self,
@@ -544,7 +580,7 @@ impl<'a> LootRoller<'a> {
         let Some(dist) = container_dist else {
             return Ok(());
         };
-        let zombie_density = self.zombie_density_factor();
+        let zombie_density = self.zombie_density_factor(dist, false);
         if dist.procedural {
             self.roll_procedural_item_internal(
                 dist.procedural_items.as_deref().unwrap_or(&[]),
@@ -600,9 +636,9 @@ impl<'a> LootRoller<'a> {
         None
     }
 
-    /// ItemPickerJava.rollProceduralItem / rollProceduralItemInternal. The headless square has no objects, zones or
-    /// room bounds, so `forceForItems`/`forceForTiles`/`forceForZones` find nothing to force (a `forceForItems`
-    /// entry still takes its branch, which skips the tile, zone and room checks).
+    /// ItemPickerJava.rollProceduralItem / rollProceduralItemInternal. `forceForItems`, `forceForTiles` and
+    /// `forceForZones` read `around`; a headless square has no objects, zones or room bounds, so they find nothing (a
+    /// `forceForItems` entry still takes its branch, which skips the tile, zone and room checks).
     fn roll_procedural_item_internal(
         &mut self,
         procedural_items: &[ProceduralItem],
@@ -613,7 +649,7 @@ impl<'a> LootRoller<'a> {
         let Some(sq) = container.square else {
             return Ok(());
         };
-        let room = true;
+        let room = sq.room;
         let mut forced = JMap::default();
         let mut normal = JMap::default();
         for pi in procedural_items {
@@ -624,22 +660,32 @@ impl<'a> LootRoller<'a> {
             } else {
                 pi.weight_chance
             };
+            // `alreadySpawnedStuff`: the room's map (null without a room)
+            let spawned = room.map(|r| {
+                *self.buildings[r.building].rooms[r.room]
+                    .procedural_spawned
+                    .entry(name.clone())
+                    .or_insert(0)
+            });
+            let rooms_number = room.map(|r| self.buildings[r.building].rooms.len());
+            let names = |sprites: &[String], want: &[String]| sprites.iter().any(|s| want.contains(s));
+            if let (Some(want), true) = (&pi.force_for_items, rooms_number.is_some_and(|n| n <= 500))
             {
-                let spawned = &mut self.buildings[sq.building].rooms[sq.room].procedural_spawned;
-                if !spawned.contains_key(&name) {
-                    spawned.insert(name.clone(), 0);
+                // every square of x..x2, y..y2 of the room's RoomDef on the container's level
+                if names(&self.around.room_sprites, want) {
+                    forced.clear();
+                    forced.put(&name, -1);
                 }
-            }
-            let rooms_number = self.buildings[sq.building].rooms.len();
-            if pi.force_for_items.is_some() && room && rooms_number <= 500 {
-                // x..x2 and y..y2 of the room's RoomDef are empty: nothing found
-            } else if pi.force_for_tiles.is_some() {
-                // the square has no objects
+            } else if let Some(want) = &pi.force_for_tiles {
+                if names(&self.around.square_sprites, want) {
+                    forced.clear();
+                    forced.put(&name, -1);
+                }
             } else if pi.force_for_zones.is_none() {
-                if let (Some(rooms), true) = (&pi.force_for_rooms, room) {
+                if let (Some(rooms), Some(r)) = (&pi.force_for_rooms, room) {
                     for want in rooms {
                         // IsoBuilding.getRandomRoom(String): draws only when a room of that name exists
-                        let n = self.buildings[sq.building]
+                        let n = self.buildings[r.building]
                             .rooms
                             .iter()
                             .filter(|r| r.name == *want)
@@ -652,18 +698,23 @@ impl<'a> LootRoller<'a> {
                         }
                     }
                 }
-            } else {
-                // IsoMetaGrid.getZonesAt: no meta chunk, no zones
+            } else if let Some(want) = &pi.force_for_zones {
+                let is = |n: &Option<String>| n.as_ref().is_some_and(|n| want.contains(n));
+                if spawned.is_none_or(|s| s < max)
+                    && self.around.zones.iter().any(|(t, n)| is(t) || is(n))
+                {
+                    forced.clear();
+                    forced.put(&name, -1);
+                }
             }
             if pi.force_for_items.is_none()
                 && pi.force_for_zones.is_none()
                 && pi.force_for_tiles.is_none()
                 && pi.force_for_rooms.is_none()
             {
-                let spawned = self.buildings[sq.building].rooms[sq.room].procedural_spawned[&name];
-                if room && min == 1 && spawned == 0 {
+                if min == 1 && spawned == Some(0) {
                     forced.put(&name, weight_chance);
-                } else if !room || spawned < max {
+                } else if spawned.is_none_or(|s| s < max) {
                     normal.put(&name, weight_chance);
                 }
             }
@@ -695,12 +746,14 @@ impl<'a> LootRoller<'a> {
                     room_dist,
                     false,
                 )?;
-                let spawned = &mut self.buildings[sq.building].rooms[sq.room].procedural_spawned;
-                let cur = spawned
-                    .get(&name)
-                    .copied()
-                    .ok_or("java.lang.NullPointerException")?;
-                spawned.insert(name, cur + 1);
+                if let Some(r) = room {
+                    let spawned = &mut self.buildings[r.building].rooms[r.room].procedural_spawned;
+                    let cur = spawned
+                        .get(&name)
+                        .copied()
+                        .ok_or("java.lang.NullPointerException")?;
+                    spawned.insert(name, cur + 1);
+                }
             }
         }
         Ok(())
@@ -880,7 +933,6 @@ impl<'a> LootRoller<'a> {
         &self,
         item_name: &str,
         chance: f32,
-        container: &LootContainer,
         zombie_density: f32,
         is_junk: bool,
     ) -> Result<f32, String> {
@@ -910,21 +962,24 @@ impl<'a> LootRoller<'a> {
             }
         }
         let base_chance = chance * multiplier;
-        // getAdjustedZombieDensity: 0 for junk and for items that ignore the density; the density itself is 0 here
-        let _ = zombie_density;
-        let zombie_density = 0.0f32;
-        let over_time = if container.square.is_some() {
-            // SandboxOptions.getCurrentLootMultiplier(square): 1 - diminished percentage / 100
-            1.0f32 - self.diminished_loot_percentage()? as f32 / 100.0f32
-        } else {
-            1.0f32 - self.diminished_loot_percentage()? as f32 / 100.0f32
+        // getAdjustedZombieDensity: 0 for junk and for items that ignore the density
+        let ignores = match script {
+            Some(i) => world::ignore_zombie_density(self.script(i)?)?,
+            None => false,
         };
+        let zombie_density = if !is_junk && !ignores {
+            zombie_density
+        } else {
+            0.0
+        };
+        // SandboxOptions.getCurrentLootMultiplier(square): 1 - diminished percentage / 100, with or without a square
+        let over_time = 1.0f32 - self.diminished_loot_percentage()? as f32 / 100.0f32;
         Ok((base_chance * 100.0f32 * loot_modifier + zombie_density) * over_time)
     }
 
     /// SandboxOptions.getCurrentDiminishedLootPercentage(square). The world age is the roller's `GameTime`'s (the
-    /// standalone one: 9:00, no night survived); a square's region is "General" (no zones headless), which is not null, so `RuralLooted`
-    /// does not apply.
+    /// standalone one: 9:00, no night survived); a square's region is never null (`getSquareRegion` falls back to
+    /// "General"; a `Region` zone without a name is not modelled), so `RuralLooted` does not apply.
     fn diminished_loot_percentage(&self) -> Result<i32, String> {
         let get = |n: &str| {
             self.sandbox
@@ -1067,8 +1122,8 @@ impl<'a> LootRoller<'a> {
         }
     }
 
-    /// ItemContainer.isItemAllowed for a container with no parent object: the bag's `OnlyAcceptCategory` and its
-    /// `AcceptItemFunction`. The five accept functions of `media/lua/server/Items/AcceptItemFunction.lua` that the
+    /// ItemContainer.isItemAllowed: the bag's `OnlyAcceptCategory` and its `AcceptItemFunction`, then what the object
+    /// the container belongs to accepts (`around.parent`; not asked for a bag, which has no parent). The five accept functions of `media/lua/server/Items/AcceptItemFunction.lua` that the
     /// scripts name are evaluated natively (stand-ins for the Lua; the oracle runs the real ones); any other name
     /// is not ported.
     fn is_item_allowed(&self, container: &LootContainer, item: &LootItem) -> Result<bool, String> {
@@ -1104,6 +1159,9 @@ impl<'a> LootRoller<'a> {
                 return Ok(false);
             }
         }
+        if !container.in_bag && !self.parent_allows(item)? {
+            return Ok(false);
+        }
         // isInvalidClothingRackItem
         let invalid_clothing_rack_item = container.type_name == "clothingrack"
             && !is_clothing(item.class)
@@ -1127,11 +1185,11 @@ impl<'a> LootRoller<'a> {
             return Ok(None);
         }
         let script = self.script(si)?;
-        let script_weight = if self.moveables_instanced.contains(&si) {
-            1.0
-        } else {
-            script_actual_weight(script)
-        };
+        let script_weight = self
+            .moveables_instanced
+            .get(&si)
+            .copied()
+            .unwrap_or_else(|| script_actual_weight(script));
         let total_weight = script_weight * script_int(script, "count") as f32;
         if !self.has_room_for(container_at(root, path), total_weight)? {
             return Ok(None);
@@ -1194,29 +1252,10 @@ impl<'a> LootRoller<'a> {
             }
         }
         // `item.setAutoAge()` (twice in the original: the second changes nothing)
-        let outermost = root.type_name.clone();
+        let outermost = self.age_type(root);
         let target = container_at_mut(root, path);
         self.item_set_auto_age(&mut target.items[idx], &outermost)?;
         Ok(Some(idx))
-    }
-
-    /// ItemPickerJava.onCreateRegion(item, getSquareRegion(square)) and RecipeCodeHelper.nameNewspaper: a paper of
-    /// the region's list (`Rand.Next(list)`), then an issue (`Rand.Next(issues)`; a `NewspaperNew` item takes the
-    /// last issue after drawing). A square's region is "General" without zones (headless); the item's new name and
-    /// `printMedia` mod data are not compared.
-    fn on_create_region(&mut self) {
-        // ItemGenerationConstants.REGIONAL_PAPERS["General"]: KNOX_KNEWS (6 issues), KENTUCKY_HERALD (5 issues)
-        const GENERAL: [i32; 2] = [6, 5];
-        let paper = self.rand.next(GENERAL.len() as i32);
-        self.rand.next(GENERAL[paper as usize]);
-    }
-
-    /// `ZomboidRadio.getInstance().getRecordedMedia().getRandomFromCategory(cat)` in the standalone state: nothing
-    /// registered the media (`RecordedMedia.init` and the Lua `OnInitRecordedMedia` run in a game's world load), so
-    /// `categorizedMap.containsKey(cat)` is false for every category and the call returns null without a draw.
-    /// UNKNOWN: the tables a running game has (CDs, Retail-VHS and Home-VHS draw from them).
-    fn recorded_media_random(_cat: &str) -> Option<i32> {
-        None
     }
 
     /// The `getSpawnWith()` step of `doRollItemInternal` / `rollContainerItemInternal`:
@@ -1359,13 +1398,16 @@ impl<'a> LootRoller<'a> {
             key_id,
             radio_channel,
             alarm,
+            media_index: None,
         };
         if class == ItemType::Moveable {
-            // `ReadFromWorldSprite` finds no sprite headless (`IsoSpriteManager.namedMap` is empty): the instance keeps
-            // `actualWeight` 1.0 and the script takes it over. UNKNOWN: the weight a running game reads from the
-            // sprite's `PickUpWeight`.
-            item.actual_weight = 1.0;
-            self.moveables_instanced.insert(si);
+            // the instance's `actualWeight` is 1.0 until a sprite of the running game gives its `PickUpWeight`; the
+            // script takes it over
+            item.actual_weight = self.read_from_world_sprite(script).unwrap_or(1.0);
+            self.moveables_instanced.insert(si, item.actual_weight);
+        }
+        if class == ItemType::Radio {
+            self.read_from_world_sprite(script);
         }
         if class == ItemType::Container {
             // Item.InstanceItem: `new InventoryContainer` (its ItemContainer's type is the script name), then
@@ -1455,6 +1497,7 @@ impl<'a> LootRoller<'a> {
                 self.rand.next(max_index);
             }
         }
+        self.initialise_item(script, class)?;
         // createItemInternal
         if empty_fluid && item.fluid_amount.is_some() {
             item.fluid_amount = Some((0.0, 0.0));
@@ -1603,7 +1646,7 @@ impl<'a> LootRoller<'a> {
                     is_shop = self
                         .picker
                         .rooms
-                        .get(self.room_name(sq))
+                        .get(self.room_name(sq).unwrap_or_default())
                         .is_some_and(|r| r.is_shop);
                 }
             }
@@ -1635,7 +1678,6 @@ impl<'a> LootRoller<'a> {
                 let chance = self.actual_spawn_chance(
                     &item.item_name,
                     item.chance,
-                    container,
                     zombie_density,
                     is_junk,
                 )?;
@@ -1654,29 +1696,21 @@ impl<'a> LootRoller<'a> {
                         // checkStashItem(spawnItem, containerDist): a MapItem never gets here
                         self.check_stash_item(&container.items[idx], dist.stash_chance)?;
                     }
-                    // the freezer: Food.isFreezing needs `isPowered()`, false without a parent object
+                    self.freeze_in_freezer(container, idx);
                     // `container.Remove(spawnItem)` of a key that stays unclaimed or of a NeverEmpty bag that stayed
                     // empty: the original goes on with the item, so it leaves the container after its remaining steps
                     let mut remove_bag = false;
                     if class == ItemType::Key {
-                        remove_bag = self.spawned_key_removed(
-                            script,
-                            &full_type,
-                            corpse,
-                            &mut container.items[idx],
-                        );
+                        remove_bag =
+                            self.spawned_key_removed(script, &full_type, corpse, container, &[], idx)?;
                     }
                     if let Some(cat) = script_str(script, "recordedMediaCat") {
-                        if Self::recorded_media_random(cat).is_some() {
-                            return Err(unported("recorded media data"));
+                        if !self.set_recorded_media(container, &[], idx, cat)? {
+                            return Ok(());
                         }
-                        // no media: `container.Remove(spawnItem)`; for "Home-VHS" the "Retail-VHS" fallback finds
-                        // none either; both end the roll
-                        container.items.remove(idx);
-                        return Ok(());
                     }
                     if !dist.no_auto_age {
-                        let outermost = container.type_name.clone();
+                        let outermost = self.age_type(container);
                         self.item_set_auto_age(&mut container.items[idx], &outermost)?;
                     }
                     if !is_trash && self.picker.weapon_upgrade_map.contains_key(&type_name) {
@@ -1748,7 +1782,7 @@ impl<'a> LootRoller<'a> {
                         && (dist.cook_food || dist.can_burn)
                         && script_complex(script, "replaceoncooked").is_none()
                     {
-                        let outermost = container.type_name.clone();
+                        let outermost = self.age_type(container);
                         self.cook_spawned_food(
                             &mut container.items[idx],
                             dist.can_burn,
@@ -1967,8 +2001,7 @@ impl<'a> LootRoller<'a> {
         let Some(dist) = dist else {
             return Ok(());
         };
-        // ItemPickerJava.getZombieDensityFactor(containerDist, container): no meta chunk, so 0
-        let zombie_density = self.zombie_density_factor();
+        let zombie_density = self.zombie_density_factor(dist, true);
         let rolls_multiplier = match self.sandbox.get("RollsMultiplier") {
             Some(SoValue::Double(d)) => *d,
             _ => 1.0,
@@ -1990,16 +2023,12 @@ impl<'a> LootRoller<'a> {
                     }
                 }
                 let draw = self.rand.next(10000);
-                let chance = {
-                    let inner = container_at(root, bag);
-                    self.actual_spawn_chance(
-                        &item.item_name,
-                        item.chance,
-                        inner,
-                        zombie_density,
-                        is_junk,
-                    )?
-                };
+                let chance = self.actual_spawn_chance(
+                    &item.item_name,
+                    item.chance,
+                    zombie_density,
+                    is_junk,
+                )?;
                 if (draw as f32) >= chance {
                     continue;
                 }
@@ -2057,21 +2086,13 @@ impl<'a> LootRoller<'a> {
                     container_at_mut(root, bag).items[idx].fluid_amount = Some((0.0, 0.0));
                 }
                 if class == ItemType::Key {
-                    remove_bag = self.spawned_key_removed(
-                        script,
-                        &full_type,
-                        false,
-                        &mut container_at_mut(root, bag).items[idx],
-                    );
+                    remove_bag =
+                        self.spawned_key_removed(script, &full_type, false, root, bag, idx)?;
                 }
                 if let Some(cat) = script_str(script, "recordedMediaCat") {
-                    if Self::recorded_media_random(cat).is_some() {
-                        return Err(unported("recorded media data"));
+                    if !self.set_recorded_media(root, bag, idx, cat)? {
+                        return Ok(());
                     }
-                    // no media: `container.Remove(spawnItem)`; for "Home-VHS" the "Retail-VHS" fallback finds
-                    // none either; both end the roll
-                    container_at_mut(root, bag).items.remove(idx);
-                    return Ok(());
                 }
                 if class == ItemType::Container {
                     if let Some(bags) = dist.bags.as_deref() {
@@ -2086,7 +2107,7 @@ impl<'a> LootRoller<'a> {
                 }
                 // `if (!container.getType().equals("freezer")) setAutoAge()`: a bag's container is never a freezer;
                 // the food's outermost container is the one the bag lies in
-                let outermost = root.type_name.clone();
+                let outermost = self.age_type(root);
                 self.item_set_auto_age(&mut container_at_mut(root, bag).items[idx], &outermost)?;
                 if dist.is_trash {
                     self.trash_item(&mut container_at_mut(root, bag).items[idx])?;
@@ -2319,7 +2340,9 @@ impl<'a> LootRoller<'a> {
         let Some(sq) = container.square else {
             return false;
         };
-        let room_name = self.room_name(sq);
+        let Some(room_name) = self.room_name(sq) else {
+            return false;
+        };
         // IsoGridSquare.isShop -> IsoRoom.isShop
         if self.picker.rooms.get(room_name).is_some_and(|r| r.is_shop) {
             return true;
@@ -2341,8 +2364,4 @@ impl<'a> LootRoller<'a> {
         }
         false
     }
-}
-
-fn room_name_or_all(room_name: &str) -> String {
-    room_name.to_string()
 }

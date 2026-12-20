@@ -1189,6 +1189,7 @@ fn load_region_from_save_internal(
         parking_order: VecDeque::new(),
         dirty: worldgen_dirty,
         pending_save: HashSet::new(),
+            own_chunks: generated_chunks,
     });
     let chunk_index = chunks
         .iter()
@@ -1357,6 +1358,9 @@ struct WorldStreamState {
     // Fresh generated chunks cannot be persisted until their neighbour handshakes
     // finish. Keep them in memory if they leave a partially loaded window.
     pending_save: HashSet<(i32, i32)>,
+    // `--persist-worldgen`: the chunks this session made. Only these are written again after a change; a chunk read
+    // from the save can hold object state the writer does not know.
+    own_chunks: HashSet<(i32, i32)>,
 }
 
 /// IsoChunk.update mutates the same blending and attachment flags that IsoChunk.Save
@@ -1753,6 +1757,8 @@ pub struct StreamSnapshot {
     pub loaded_from_save: usize,
     /// Authoritative in-memory edits, including those to parked chunks.
     pub dirty_chunks: HashSet<(i32, i32)>,
+    /// `--persist-worldgen`: the chunks this session made (`WorldStreamState::own_chunks`).
+    own_chunks: HashSet<(i32, i32)>,
     construction_flags: Vec<usize>,
 }
 
@@ -2202,6 +2208,11 @@ impl Scene {
                 .as_ref()
                 .map(|s| s.dirty.clone())
                 .unwrap_or_default(),
+            own_chunks: state
+                .stream
+                .as_ref()
+                .map(|s| s.own_chunks.clone())
+                .unwrap_or_default(),
             construction_flags: state
                 .stream
                 .as_ref()
@@ -2372,6 +2383,7 @@ impl Scene {
         // their object state on that fallback path.
         if let Some(stream) = state.stream.as_mut() {
             stream.dirty.extend(snapshot.dirty_chunks.iter().copied());
+            stream.own_chunks.extend(snapshot.own_chunks);
             for chunk in parked {
                 stream.park(chunk);
             }
@@ -2821,6 +2833,7 @@ impl Scene {
             }
             self.stream_touched.extend(affected.iter().copied());
             if stream.persist_worldgen {
+                stream.own_chunks.extend(generated.iter().copied());
                 stream.pending_save.extend(generated);
                 // Do not commit new files while a window is still being filled.
                 // Additional blending/attachment handshakes can change earlier chunks.
@@ -2852,6 +2865,7 @@ impl Scene {
                         IsoChunk::save_bytes_to_disk(&sv.dir, wx, wy, &data)
                             .map_err(|e| anyhow!("stream save {wx},{wy}: {e}"))?;
                         stream.pending_save.remove(&(wx, wy));
+                        stream.dirty.remove(&(wx, wy));
                     }
                 }
             }
@@ -3032,6 +3046,124 @@ impl Scene {
             self.pending_atlas_delta = AtlasDelta::default();
         }
         result
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Scene {
+    /// Fills the containers of the chunks this session made (`--persist-worldgen`) whose eight neighbours are loaded.
+    /// They then differ from their files: `save_changed_chunks` writes them. Returns how many chunks were done.
+    pub fn fill_new_chunks(
+        &mut self,
+        loot: &mut crate::new_chunk_loot::NewChunkLoot,
+        clock: &zomboid_engine::zombie::game_time::GameTime,
+        player: (f32, f32),
+    ) -> Result<usize> {
+        use zomboid_engine::zombie::inventory::runtime::world::Scripts;
+        let Some(st) = self.state.as_mut() else {
+            return Ok(0);
+        };
+        let Some(stream) = st.stream.as_mut().filter(|s| s.persist_worldgen) else {
+            return Ok(0);
+        };
+        let Some(sv) = stream.save.as_ref() else {
+            return Ok(0);
+        };
+        let around = |(wx, wy): (i32, i32)| {
+            (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (wx + dx, wy + dy)))
+        };
+        let mut ready: Vec<_> = st
+            .chunks
+            .iter()
+            .map(|c| (c.wx, c.wy))
+            .filter(|k| stream.own_chunks.contains(k) && !loot.filled.contains(k))
+            .filter(|k| {
+                around(*k).all(|n| {
+                    st.chunk_index.contains_key(&n) || !st.world.meta_grid.is_valid_chunk(n.0, n.1)
+                })
+            })
+            .collect();
+        if ready.is_empty() {
+            return Ok(0);
+        }
+        ready.sort_unstable();
+        let factory = InventoryItemFactory::new(
+            &sv.dictionary,
+            &sv.scripts,
+            sv.recorded_media.clone(),
+            &sv.recorded_media_lua,
+        );
+        let batch = crate::new_chunk_loot::Batch {
+            chunks: &mut st.chunks,
+            sprites: &st.world.sprites,
+            alias: &st.world.alias,
+            meta_grid: &mut st.world.meta_grid,
+            rand: &mut stream.rand,
+            scripts: &Scripts::from_dictionary(&sv.scripts, &sv.dictionary),
+            factory: &factory,
+            clock,
+            player,
+        };
+        loot.fill(batch, &ready)?;
+        stream.dirty.extend(ready.iter().copied());
+        self.stream_touched.extend(ready.iter().copied());
+        Ok(ready.len())
+    }
+}
+
+impl Scene {
+    /// `--persist-worldgen`: the chunks this session made so far.
+    pub fn own_chunks(&self) -> HashSet<(i32, i32)> {
+        let stream = self.state.as_ref().and_then(|s| s.stream.as_ref());
+        stream.map(|s| s.own_chunks.clone()).unwrap_or_default()
+    }
+
+    /// Takes over the chunks another scene of the same session made and wrote (the foreground's first window, which the
+    /// World Streamer reads back from the save).
+    pub fn adopt_own_chunks(&mut self, chunks: HashSet<(i32, i32)>) {
+        if let Some(s) = self.state.as_mut().and_then(|s| s.stream.as_mut()) {
+            s.own_chunks.extend(chunks);
+        }
+    }
+
+    /// zombie.iso.IsoChunk.Save for what the player changed: with `--persist-worldgen`, writes again every chunk this
+    /// session made that has changed since it was written. The game saves a chunk when it leaves the map and all of them
+    /// when the world is left; `leaving` also writes the changed chunks whose neighbours never loaded (their blending
+    /// flags are in the file, the next load goes on from them). Returns how many were written.
+    pub fn save_changed_chunks(&mut self, leaving: bool) -> Result<usize> {
+        let Some(st) = self.state.as_mut() else {
+            return Ok(0);
+        };
+        let Some(stream) = st.stream.as_mut().filter(|s| s.persist_worldgen) else {
+            return Ok(0);
+        };
+        let Some(sv) = stream.save.as_ref() else {
+            return Ok(0);
+        };
+        let mut keys: Vec<_> = stream
+            .dirty
+            .iter()
+            .filter(|k| stream.own_chunks.contains(k))
+            .filter(|k| leaving || !stream.pending_save.contains(k))
+            .copied()
+            .collect();
+        keys.sort_unstable();
+        let mut written = 0;
+        for (wx, wy) in keys {
+            let resident = st.chunks.iter().find(|c| (c.wx, c.wy) == (wx, wy));
+            let Some(chunk) = resident.or_else(|| stream.parked.get(&(wx, wy))) else {
+                continue;
+            };
+            let data = chunk
+                .save_to_buffer(&st.world.sprites, Some(&sv.dictionary))
+                .map_err(|e| anyhow!("serialize changed chunk {wx},{wy}: {e}"))?;
+            IsoChunk::rewrite_own_chunk(&sv.dir, wx, wy, &data)
+                .map_err(|e| anyhow!("save changed chunk {wx},{wy}: {e}"))?;
+            stream.dirty.remove(&(wx, wy));
+            stream.pending_save.remove(&(wx, wy));
+            written += 1;
+        }
+        Ok(written)
     }
 }
 
@@ -3672,6 +3804,16 @@ fn window_context_edge(
     C::None
 }
 
+/// Whether the chunks within `reach` tiles of a square can be changed: always in memory; with `--persist-worldgen` only
+/// the chunks this session made, which `Scene::save_changed_chunks` writes again.
+fn can_change_chunks(st: &SceneState, square: (i32, i32, i32), reach: i32) -> bool {
+    let Some(stream) = st.stream.as_ref().filter(|s| s.persist_worldgen) else {
+        return true;
+    };
+    let chunks = |v: i32| (v - reach).div_euclid(8)..=(v + reach).div_euclid(8);
+    chunks(square.0).all(|wx| chunks(square.1).all(|wy| stream.own_chunks.contains(&(wx, wy))))
+}
+
 /// zombie.iso.objects.IsoDoor.ToggleDoorActual/isDoorObstructed: ordinary
 /// single-door interaction for a local player, with actual inventory keys.
 fn checked_door(
@@ -3684,9 +3826,9 @@ fn checked_door(
 ) -> std::result::Result<DoorTarget, String> {
     use IsoFlagType as F;
     let reject = |why: &str| format!("unsupported door {square:?} object {index}: {why}");
-    if st.stream.as_ref().is_some_and(|s| s.persist_worldgen) {
+    if !can_change_chunks(st, square, 0) {
         return Err(reject(
-            "persistent world generation is outside in-memory mutation scope",
+            "a chunk read from the save is not written back by --persist-worldgen",
         ));
     }
     let end = (
@@ -4083,9 +4225,9 @@ fn checked_window_geometry(
     use IsoDirections as D;
     use IsoFlagType as F;
     let reject = |why: &str| format!("unsupported window {square:?} object {index}: {why}");
-    if rope_top.is_none() && st.stream.as_ref().is_some_and(|s| s.persist_worldgen) {
+    if rope_top.is_none() && !can_change_chunks(st, square, 0) {
         return Err(reject(
-            "persistent world generation is outside in-memory mutation scope",
+            "a chunk read from the save is not written back by --persist-worldgen",
         ));
     }
     let end = (
@@ -5535,6 +5677,10 @@ impl Scene {
         }
         let st = self.state.as_mut().ok_or("player world unavailable")?;
         let (x, y, z) = target.square;
+        // a door of several squares (4 at most in a row) can stand on two chunks
+        if (target.double_door || target.garage) && !can_change_chunks(st, target.square, 4) {
+            return Err("a part of the door stands on a chunk that is not written back".into());
+        }
         if target.double_door && target.outcome == DoorOutcome::Toggle {
             let group = double_door::resolve_group(st, target.square, target.object_index)?;
             let touched = double_door::toggle_group(st, &group)?;
@@ -9576,6 +9722,7 @@ mod world_stream_unit_tests {
             parking_order: VecDeque::new(),
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
+            own_chunks: HashSet::new(),
         };
         stream.dirty.insert((0, 0));
         for x in 0..300 {
@@ -11729,6 +11876,7 @@ mod low_fence_tests {
             parking_order: VecDeque::new(),
             dirty: HashSet::new(),
             pending_save: HashSet::new(),
+            own_chunks: HashSet::new(),
         });
         scene
     }

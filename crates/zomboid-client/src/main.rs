@@ -3076,6 +3076,23 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    /// IngameState.exit saves the world's chunks: with `--persist-worldgen`, the ones the player changed.
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // the worker owns the chunks when there is one
+        let saved = match &mut self.async_stream {
+            Some(worker) => worker.save_changed_chunks(),
+            None => self
+                .scene
+                .save_changed_chunks(true)
+                .map_err(|e| format!("{e:#}")),
+        };
+        match saved {
+            Ok(0) => {}
+            Ok(n) => log::info!("saved {n} changed chunks"),
+            Err(e) => log::error!("saving the changed chunks: {e}"),
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
             return;
@@ -4717,6 +4734,12 @@ impl ApplicationHandler for App {
                     if let Err(e) = worker.request(self.world.player.x, self.world.player.y) {
                         log::error!("stream request: {e}");
                     }
+                    if self.world.clock.is_some() {
+                        let clock = DesktopPlayer::inventory_clock(self.world.clock.as_ref());
+                        if let Err(e) = worker.set_clock(&clock) {
+                            log::error!("stream clock: {e}");
+                        }
+                    }
                 }
                 // Java's render-context queue has a soft time budget. Keep
                 // the FIFO snapshot unpublished until its CPU depth data and
@@ -4825,6 +4848,11 @@ impl ApplicationHandler for App {
                             profile.depth += frame_profile::ms(t);
                             profile.commits += 1;
                             instances_dirty = true;
+                            if report.unloaded > 0 {
+                                if let Err(e) = self.scene.save_changed_chunks(false) {
+                                    log::error!("{e:#}");
+                                }
+                            }
                         }
                         Ok(None) => {}
                         Err(e) => log::error!("synchronous stream fallback: {e}"),
@@ -8480,15 +8508,29 @@ fn run_main_with_character(
     // When persisting new chunks, finish the foreground's initial save writes
     // before starting the second loader. Two writers must never race on map/*.bin.
     if streaming && persist_worldgen && !a.iter().any(|s| s == "--no-async-stream") {
+        let save = save_dir
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("missing --save directory"))?;
+        let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+        if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
+            sandbox.load(&bytes).map_err(anyhow::Error::msg)?;
+        }
+        let cache_dir = a.iter().position(|s| s == "--cachedir");
+        let cache_dir = cache_dir.and_then(|i| a.get(i + 1)).cloned();
         async_stream = Some(
-            AsyncWorldStreamer::spawn_with_metadata(
+            AsyncWorldStreamer::spawn_new_world(
                 root.clone(),
-                save_dir.clone(),
+                save.clone(),
                 stream_player,
                 stream_radius,
-                persist_worldgen,
                 decoded_pages.clone(),
                 world_metadata.clone(),
+                zomboid_scene::async_stream::NewWorld {
+                    own_chunks: scene.own_chunks(),
+                    sandbox,
+                    clock: DesktopPlayer::inventory_clock(world.clock.as_ref()),
+                    cache_dir: cache_dir.unwrap_or_else(|| save.to_string_lossy().into_owned()),
+                },
             )
             .map_err(anyhow::Error::msg)?,
         );

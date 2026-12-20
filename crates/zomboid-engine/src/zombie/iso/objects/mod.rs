@@ -1,1 +1,2 @@
 pub mod iso_dead_body;
+pub mod iso_world_inventory_object;

@@ -9,19 +9,22 @@
 //! No GPU resources or game window handles cross this channel. The render-side
 //! scene remains fully usable for movement, doors and collision while jobs run.
 
+use crate::new_chunk_loot::NewChunkLoot;
 use crate::scene::metal_barricade::{DoorMetalTarget, MetalBarricadeMutation};
 use crate::scene::{
     load_streaming_with_menu, DoorTarget, FloorGlassTarget, MenuWorld, Scene, StreamReport,
     StreamSnapshot, StreamSnapshotCache, WindowTarget,
 };
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::thread;
 use zomboid_content::atlas::SharedDecodedPages;
 use zomboid_engine::zombie::characters::iso_zombie_thump::LiveThumpBatch;
+use zomboid_engine::zombie::game_time::GameTime;
 use zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata;
 use zomboid_engine::zombie::iso::streaming_window::ChunkWindow;
+use zomboid_engine::zombie::sandbox_options::SandboxOptions;
 
 enum Command {
     Move {
@@ -58,6 +61,13 @@ enum Command {
     Priority {
         wx: i32,
         wy: i32,
+    },
+    /// The game's time, for the loot of the chunks made from now on.
+    Clock {
+        clock: Box<GameTime>,
+    },
+    SaveChanged {
+        reply: Sender<Result<usize, String>>,
     },
     ExportNative {
         request: crate::scene::NativeInteractionExport,
@@ -105,6 +115,16 @@ pub enum Completion {
     Failed(String),
 }
 
+/// A world this session makes and writes (`--persist-worldgen`): what its worker needs beside the save.
+pub struct NewWorld {
+    /// The chunks the foreground made and wrote before the worker started (`Scene::own_chunks`).
+    pub own_chunks: HashSet<(i32, i32)>,
+    pub sandbox: SandboxOptions,
+    pub clock: GameTime,
+    /// The folder the game's Lua is told is its cache directory.
+    pub cache_dir: String,
+}
+
 // Bound the expensive prepared snapshots, not authoritative mutations or
 // atlas deltas. The worker may hold one more completion while publishing.
 const COMPLETION_BACKLOG: usize = 4;
@@ -127,6 +147,7 @@ pub struct AsyncWorldStreamer {
     last_position: (f32, f32),
     last_urgent: Option<(i32, i32)>,
     pending: VecDeque<Completion>,
+    last_clock_hour: Option<i64>,
 }
 
 impl AsyncWorldStreamer {
@@ -187,6 +208,54 @@ impl AsyncWorldStreamer {
         metadata: Option<SharedWorldMetadata>,
         menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
     ) -> Result<Self, String> {
+        Self::spawn_inner(
+            root,
+            save,
+            player,
+            radius,
+            persist_worldgen,
+            shared,
+            metadata,
+            menu_grid,
+            None,
+        )
+    }
+
+    /// A worker that makes and writes the chunks of a new world, fills their containers and keeps what changes in them.
+    pub fn spawn_new_world(
+        root: PathBuf,
+        save: PathBuf,
+        player: (f32, f32),
+        radius: i32,
+        shared: Option<SharedDecodedPages>,
+        metadata: Option<SharedWorldMetadata>,
+        new_world: NewWorld,
+    ) -> Result<Self, String> {
+        Self::spawn_inner(
+            root,
+            Some(save),
+            player,
+            radius,
+            true,
+            shared,
+            metadata,
+            None,
+            Some(new_world),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_inner(
+        root: PathBuf,
+        save: Option<PathBuf>,
+        player: (f32, f32),
+        radius: i32,
+        persist_worldgen: bool,
+        shared: Option<SharedDecodedPages>,
+        metadata: Option<SharedWorldMetadata>,
+        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+        new_world: Option<NewWorld>,
+    ) -> Result<Self, String> {
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
         let (sender, request_rx) = mpsc::channel();
         // Keep FIFO authoritative results, but stop the worker at publish
@@ -206,6 +275,7 @@ impl AsyncWorldStreamer {
                     shared,
                     metadata,
                     menu_grid,
+                    new_world,
                 )
             })
             .map_err(|e| format!("starting World Streamer: {e}"))?;
@@ -216,6 +286,7 @@ impl AsyncWorldStreamer {
             last_position: player,
             last_urgent: None,
             pending: VecDeque::new(),
+            last_clock_hour: None,
         })
     }
 
@@ -456,6 +527,28 @@ impl AsyncWorldStreamer {
         }
     }
 
+    /// Tells the worker the game's time, once per game hour.
+    pub fn set_clock(&mut self, clock: &GameTime) -> Result<(), String> {
+        let hour = clock.get_world_age_hours() as i64;
+        if self.last_clock_hour == Some(hour) {
+            return Ok(());
+        }
+        self.last_clock_hour = Some(hour);
+        let clock = Box::new(clock.clone());
+        self.sender
+            .send(Command::Clock { clock })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Close-time barrier: the worker writes every changed chunk of its own (`Scene::save_changed_chunks`).
+    pub fn save_changed_chunks(&mut self) -> Result<usize, String> {
+        let (reply, rx) = mpsc::channel();
+        self.sender
+            .send(Command::SaveChanged { reply })
+            .map_err(|e| e.to_string())?;
+        self.wait_for_count(&rx)
+    }
+
     /// Close-time barrier: export from the authoritative worker after earlier mutations.
     /// Drain its bounded publication channel while awaiting the reply.
     pub fn export_native_interactions(
@@ -466,6 +559,11 @@ impl AsyncWorldStreamer {
         self.sender
             .send(Command::ExportNative { request, reply })
             .map_err(|e| e.to_string())?;
+        self.wait_for_count(&rx)
+    }
+
+    /// Waits for a reply while taking the completions the worker may be blocked on.
+    fn wait_for_count(&mut self, rx: &Receiver<Result<usize, String>>) -> Result<usize, String> {
         loop {
             match rx.try_recv() {
                 Ok(result) => return result,
@@ -652,6 +750,16 @@ fn handle_command(
             let _ = reply.send(result);
             true
         }
+        // `run_worker` keeps the clock of the loot
+        Command::Clock { .. } => true,
+        Command::SaveChanged { reply } => {
+            let _ = reply.send(
+                scene
+                    .save_changed_chunks(true)
+                    .map_err(|e| format!("{e:#}")),
+            );
+            true
+        }
         Command::ExportNative { request, reply } => {
             let _ = reply.send(scene.export_native_interactions(request));
             true
@@ -739,6 +847,59 @@ fn handle_command(
     }
 }
 
+/// The loot of a new world's chunks, on the worker that owns them.
+struct Filler {
+    /// `None` when the distribution tables could not be made: the containers stay away, the world still runs.
+    loot: Option<NewChunkLoot>,
+    clock: GameTime,
+}
+
+impl Filler {
+    fn new(root: &std::path::Path, scene: &mut Scene, w: NewWorld) -> Self {
+        scene.adopt_own_chunks(w.own_chunks);
+        let started = std::time::Instant::now();
+        let loot = match NewChunkLoot::load(root, &w.cache_dir, w.sandbox) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                log::error!("loot tables: {e:#}");
+                None
+            }
+        };
+        log::info!("loot tables in {:.2}s", started.elapsed().as_secs_f64());
+        Filler {
+            loot,
+            clock: w.clock,
+        }
+    }
+
+    /// Whether a chunk changed.
+    fn fill(&mut self, scene: &mut Scene, player: (f32, f32)) -> bool {
+        let Some(loot) = &mut self.loot else {
+            return false;
+        };
+        let started = std::time::Instant::now();
+        match scene.fill_new_chunks(loot, &self.clock, player) {
+            Ok(0) => false,
+            Ok(n) => {
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                log::debug!("loot of {n} chunks in {ms:.1}ms");
+                true
+            }
+            Err(e) => {
+                log::error!("loot: {e:#}");
+                self.loot = None;
+                false
+            }
+        }
+    }
+
+    fn save(&self, scene: &mut Scene) {
+        if let Err(e) = scene.save_changed_chunks(false) {
+            log::error!("{e:#}");
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
 fn run_worker(
     root: PathBuf,
@@ -751,6 +912,7 @@ fn run_worker(
     shared: Option<SharedDecodedPages>,
     metadata: Option<SharedWorldMetadata>,
     menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    new_world: Option<NewWorld>,
 ) {
     let menu = menu_grid.map(|meta_grid| MenuWorld {
         scripts: None,
@@ -798,6 +960,22 @@ fn run_worker(
         return;
     }
 
+    let mut filler = new_world.map(|w| Filler::new(&root, &mut scene, w));
+    if let Some(f) = &mut filler {
+        if f.fill(&mut scene, player) {
+            f.save(&mut scene);
+            if !publish(
+                &mut scene,
+                &mut cache,
+                &completions,
+                StreamReport::default(),
+                false,
+            ) {
+                return;
+            }
+        }
+    }
+
     let mut target: Option<(f32, f32)> = None;
     let mut previous = player;
     let mut priority = None;
@@ -806,6 +984,9 @@ fn run_worker(
             let Ok(cmd) = requests.recv() else {
                 return;
             };
+            if let (Some(f), Command::Clock { clock }) = (&mut filler, &cmd) {
+                f.clock = (**clock).clone();
+            }
             if !handle_command(
                 &mut scene,
                 &mut cache,
@@ -821,6 +1002,9 @@ fn run_worker(
         // Preserve door events and the latest movement request. Old destinations
         // are abandoned at batch boundaries rather than filling an unbounded job queue.
         while let Ok(cmd) = requests.try_recv() {
+            if let (Some(f), Command::Clock { clock }) = (&mut filler, &cmd) {
+                f.clock = (**clock).clone();
+            }
             if !handle_command(
                 &mut scene,
                 &mut cache,
@@ -845,6 +1029,12 @@ fn run_worker(
             Ok(Some(report)) => {
                 if priority.is_some_and(|(wx, wy)| scene.stream_chunk_resident(wx, wy)) {
                     priority = None;
+                }
+                if let Some(f) = &mut filler {
+                    f.fill(&mut scene, (x, y));
+                    if report.unloaded > 0 {
+                        f.save(&mut scene);
+                    }
                 }
                 log::debug!(
                     "World Streamer prepared {} chunks in {:.1}ms",
@@ -903,6 +1093,7 @@ mod scheduling_tests {
             last_position: (0.0, 0.0),
             last_urgent: None,
             pending: VecDeque::new(),
+            last_clock_hour: None,
         };
         for n in 0..COMPLETION_BACKLOG {
             tx.try_send(Completion::Failed(n.to_string())).ok().unwrap();

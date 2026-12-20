@@ -20,6 +20,7 @@ pub mod global_objects;
 pub mod input;
 pub mod inventory;
 pub mod iso;
+pub mod load_gridsquare_performance_workaround;
 pub mod lua;
 pub mod map_groups;
 pub mod modding;

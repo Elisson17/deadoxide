@@ -3395,10 +3395,9 @@ skips the story instead. The port's `getCurrentLootedChance` drops the square ar
 "too large" is ported but not printed.
 
 NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
-- Hooking the ported selection into chunk loading. `IsoChunk.doLoadGridsquare` is not ported (`world_init_host.rs:313`),
-  and the Rust chunk loader makes no `ItemContainer` (`iso/cell_loader.rs:611`: `createContainersFromSpriteProperties` is
-  not ported). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
-  AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash. They have no caller yet.
+- UPDATE 2026-12-20: the selection now has a caller for the chunks of a new game (`iso/do_load_gridsquare.rs`, next
+  section). `chunk_hooks.rs` has the three tails of doLoadGridsquare: randomizeBuildingsEtc → ChunkLoaded,
+  AddZombieZoneStory → isValidForStory, AddVehicles' gate → addRandomCarCrash.
   `IsoChunk.setRandomVehicleStoryToSpawnLater` is absent.
 - What every story does (`randomizeBuilding`, `randomizeDeadSurvivor`, `randomizeZoneStory`, `randomizeVehicleStory` and the
   RandomizedWorldBase helpers): zombies (`VirtualZombieManager.createRealZombieAlways`, only a note at
@@ -3411,9 +3410,9 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   Mapped on 2026-12-19 (139 bodies: 43 randomizeBuilding, 32 randomizeDeadSurvivor, 41 randomizeZoneStory, 23 vehicle
   spawners). None can run on what the Rust world has today. Even the shortest bodies (RBCafe / RBOffice →
   `RBBasic.doCafeStuff/doOfficeStuff`, RBTrashed → `trashHouse`, RDSRatInfested / RDSRatWar → `ratRoom`, RDSResourceGarage
-  → `IsoRoom.spawnRandomWorkstation`) walk the building's squares and fill or empty their containers. A map-made
-  `IsoObject` has no container (`iso/iso_object.rs:337`, `iso/cell_loader.rs:611`), and `IsoGridSquare.AddWorldInventoryItem`
-  / `ItemSpawner.spawnItem` are absent. In order of how many bodies wait on them: items on the ground or in containers
+  → `IsoRoom.spawnRandomWorkstation`) walk the building's squares and fill or empty their containers. Map-made
+  objects have containers and `IsoGridSquare.AddWorldInventoryItem` exists since 2026-12-20 (next section);
+  `ItemSpawner.spawnItem` is absent. In order of how many bodies wait on them: items on the ground or in containers
   (about 80 %), zombies (`VirtualZombieManager.createRealZombieAlways`; `IsoZombie::new` at `characters/iso_zombie.rs:619`
   exists, the outfit dressing does not) and corpses (`createRandomDeadBody`; `IsoDeadBody` has only its saved fields,
   `iso/objects/iso_dead_body.rs:12`), vehicles (`BaseVehicle` creation; `vehicles/base_vehicle.rs:105` only loads), then
@@ -3429,3 +3428,47 @@ NOT PORTED, and what blocks it (Rust state of each dependency at 2026-12-19):
   `randomizeRanch` creates `IsoAnimal`s (an enum variant in `iso/catalog.rs` only). `RanchZoneDefinitions.loadDefinitions` /
   `getRandomDef` (a Lua table and `Rand`) and `doRandomRanch`'s AnimalRanchChance switch could be ported alone. There is
   nothing to hook them to until the animal zones exist.
+
+## Containers of the map, their loot and items on the ground (feat/chunk-containers, 2026-12-20, Windows)
+
+Oracles (original classes in the booted dedicated server against `pz-dump`, chunks of Muldraugh for the first two):
+
+| Case | What it runs | Result |
+|---|---|---|
+| `chunkcontainers` (1830) | `IsoObject.createContainersFromSpriteProperties`, the IsoBarbecue / IsoFireplace constructors | `OK   chunkcontainers: 648 lines identical` |
+| `chunkloot` (1840) | `LoadGridsquarePerformanceWorkaround.LoadGridsquare` → `ItemPickerJava` on 256 real chunks | `OK   chunkloot: 2650 lines identical` |
+| `worlditem` (1850) | `IsoGridSquare.AddWorldInventoryItem`, the 22 calls of `tests/world_item_cases.txt` | `OK   worlditem: 22 lines identical` |
+| `loot` (existing) | the loot rolls, again after the changes | `OK   loot: 340291 lines identical` |
+
+`iso/do_load_gridsquare.rs` runs the story selection and then the loot, in the order of `IsoChunk.doLoadGridsquare`. Each half
+has its oracle (`storyselect`, `chunkloot`). UNKNOWN, not compared: what `StoryView` answers from real squares, and the
+`Rand` draws of the whole method in one go.
+
+New worlds (`--persist-worldgen`, what "New game" runs with): `zomboid-scene/src/new_chunk_loot.rs` fills a chunk made by
+the session once its eight neighbours are loaded, on the World Streamer's thread when there is one. The containers are kept
+as the bytes of `ItemContainer.save`. `cargo test --release -p zomboid-scene --test persist_worldgen` (3 passed): a door
+opened in a new world is open after a reload; nine chunks got 24 containers with 65 items and the same bytes after a reload
+(tables 3.4 s, rolls 67 ms); the same through the worker. These tests compare the port with itself, not with the original.
+
+Doors of map-generated objects: they were refused under `--persist-worldgen` because nothing wrote a chunk again after its
+first save. Now the chunks the session made accept changes and are written again when they leave the map and at exit
+(`IsoChunk::rewrite_own_chunk`). A chunk read from a save is still refused, and its file is never overwritten.
+
+The desktop client's side (the inventory UI showing these containers, saving at exit) compiles and its tests pass on the
+merged code (86), with `--new-game-trace` and `--continue-trace`. No check looks into a container or opens a door in the
+window: UNKNOWN.
+
+NOT PORTED:
+- Story bodies. The picked stories are only listed (`ChunkStories::not_run`).
+- The rest of doLoadGridsquare: vehicles, ranch animals, grass regrowth, survivors, corpses and blood, the objects'
+  `addToWorld`, the map object hooks, `StashSystem.doBuildingStash`, indoor zombies, Lua events.
+  `ChunkLoadHost::do_load_gridsquare` in `lua/world_init_host.rs` still says so.
+- Container and tile overlay sprites (`updateOverlaySprite`).
+- Items the live runtime cannot make are left out of the containers, with a list in `NewChunkLoot::skipped`: items with fluid
+  components (bottles, also `Base.Rake`), radios and other classes. A player finds fewer items than in the original.
+- What `OnCreate` writes on an item (names, mod data; the draws are made), car keys and key names, fish sizes, weapon
+  attachments on the live item, the dirt and blood of clothing, the channels of radio presets, stash maps.
+- A freezer stays unexplored and empty (the game fills it from the Lua UI).
+- `AddWorldInventoryItem` for corpses, generators, animals and fluid items: refused.
+- "Continue" does not fill chunks: the ones at the edge that were saved unfilled, or new ones, stay without loot.
+- What the player takes from or puts into a container is not written back to the chunk by this slice.

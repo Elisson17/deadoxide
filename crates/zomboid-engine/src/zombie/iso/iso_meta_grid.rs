@@ -895,6 +895,14 @@ impl IsoMetaGrid {
         )
     }
 
+    /// zombie.iso.IsoMetaGrid.getZonesAt: the zones of the square's meta chunk that contain it, in its order.
+    pub fn get_zones_at(&mut self, x: i32, y: i32, z: i32) -> Vec<ZoneRef> {
+        let chunk = self.get_chunk_data_from_tile(x, y);
+        let mut zones = chunk.map_or_else(Vec::new, |c| c.zones().to_vec());
+        zones.retain(|r| self.zones[r.0 as usize].contains(x, y, z));
+        zones
+    }
+
     /// zombie.iso.IsoMetaGrid.getRoomAt
     pub fn get_room_at(&self, x: i32, y: i32, z: i32) -> Option<RoomRef> {
         self.get_chunk_data_from_tile(x, y)?

@@ -4,20 +4,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::java;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::inventory::item_picker_roll::tables::LootTables;
 
 /// LootProbe on the port: the client's startup and the Lua state as luagame builds them, LoadDirBase of shared and
 /// server, IsoWorld.init's distribution merge events, `ItemPickerJava.Parse` and `InitSandboxLootSettings`, then the
 /// tables printed as LootProbe prints them.
 pub fn loot(root: &Path, cache_dir: &str, scenarios: &[String]) -> Result<String, String> {
-    use std::rc::Rc;
-    use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
-    use zomboid_engine::se::krka::kahlua::vm::object::Object;
-    use zomboid_engine::zombie::game_window::ClientStartup;
     use zomboid_engine::zombie::inventory::item_picker_java::{
-        ItemPickerContainer, ItemPickerJava, ItemPickerRoom,
+        ItemPickerContainer, ItemPickerRoom,
     };
-    use zomboid_engine::zombie::inventory::item_picker_roll::StashInfo;
-    use zomboid_engine::zombie::lua::lua_manager::LuaManager;
 
     fn esc(s: Option<&str>) -> String {
         let Some(s) = s else {
@@ -153,42 +148,13 @@ pub fn loot(root: &Path, cache_dir: &str, scenarios: &[String]) -> Result<String
         }
     }
 
-    let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
-    let mut lm =
-        LuaManager::init_after(root, Some(Rc::new(startup))).map_err(|e| format!("init: {e:?}"))?;
-    *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
-    zomboid_engine::zombie::lua::exposed_game::init_shared(&lm.statics)
-        .map_err(|e| format!("initShared: {e}"))?;
-    for dir in ["shared", "server"] {
-        lm.load_dir_base(dir)
-            .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
-    }
-    for e in [
-        "OnPreDistributionMerge",
-        "OnDistributionMerge",
-        "OnPostDistributionMerge",
-    ] {
-        lm.events
-            .trigger_event(e, &lm.env, &mut lm.thread, &[])
-            .map_err(|e| format!("event: {e:?}"))?;
-    }
-    let startup = lm
-        .statics
-        .state
-        .client
-        .borrow()
-        .clone()
-        .ok_or("no client startup")?;
-    let mut picker = ItemPickerJava::default();
-    picker
-        .parse(&lm.env, &startup)
-        .map_err(|e| format!("ItemPickerJava.Parse: {e:?}"))?;
-    let so = zomboid_engine::zombie::lua::exposed_methods::sandbox_options_instance(
-        &lm.statics,
-        &mut lm.thread,
-    )
-    .map_err(|e| format!("SandboxOptions.instance: {e:?}"))?;
-    picker.init_sandbox_loot_settings(&so.0.borrow());
+    let LootTables {
+        startup,
+        picker,
+        sandbox: so,
+        stash,
+        ..
+    } = LootTables::load(root, cache_dir)?;
 
     let mut out = String::new();
     let m = &picker.modifiers;
@@ -290,42 +256,10 @@ pub fn loot(root: &Path, cache_dir: &str, scenarios: &[String]) -> Result<String
         let _ = writeln!(out, "CANSPAWNITEM {s}");
     }
 
-    // StashSystem.initAllStashes: one possible stash building per `StashDescriptions` entry
-    let mut stash = StashInfo::default();
-    if let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("StashDescriptions"))
-        .map_err(|e| format!("StashDescriptions: {e:?}"))?
-    {
-        for (_, v) in KahluaTableImpl::iterate_snapshot(&t) {
-            if let Object::Table(d) = v {
-                stash.possible += 1;
-                if let Some(item) = KahluaTableImpl::rawget_str(&d, "item")
-                    .map_err(|e| format!("stash item: {e:?}"))?
-                {
-                    stash.items.insert(item);
-                }
-            }
-        }
-    }
     let sandbox = so.0.borrow();
     eprintln!("LOOT sandbox MaximumDiminishedLoot={:?} DaysUntil={:?} Zombies={:?} AnnotatedMapChance={:?}", sandbox.get("MaximumDiminishedLoot"), sandbox.get("DaysUntilMaximumDiminishedLoot"), sandbox.get("Zombies"), sandbox.get("AnnotatedMapChance"));
-    // MapDefinitions.definitions: the `LootMaps.Init` keys of the Lua environment (the client Lua defines them)
-    let mut map_definitions: Vec<String> = Vec::new();
-    if let Object::Table(lm_table) = KahluaTableImpl::rawget(&lm.env, &Object::str("LootMaps"))
-        .map_err(|e| format!("LootMaps: {e:?}"))?
-    {
-        if let Object::Table(init) = KahluaTableImpl::rawget(&lm_table, &Object::str("Init"))
-            .map_err(|e| format!("LootMaps.Init: {e:?}"))?
-        {
-            for (k, _) in KahluaTableImpl::iterate_snapshot(&init) {
-                if let Object::String(_) = k {
-                    map_definitions.push(k.java_to_string());
-                }
-            }
-        }
-    }
-    stash.map_definitions = map_definitions;
     // the Moveable scripts instanced so far persist over the scenarios of one run (the original's scripts do)
-    let mut moveables = std::collections::HashSet::new();
+    let mut moveables = std::collections::HashMap::new();
     for spec in scenarios {
         loot_scenario(
             &mut out,
@@ -350,10 +284,10 @@ fn loot_scenario(
     picker: &zomboid_engine::zombie::inventory::item_picker_java::ItemPickerJava,
     sandbox: &zomboid_engine::zombie::sandbox_options::SandboxOptions,
     stash: &zomboid_engine::zombie::inventory::item_picker_roll::StashInfo,
-    moveables: &mut std::collections::HashSet<usize>,
+    moveables: &mut std::collections::HashMap<usize, f32>,
 ) -> Result<(), String> {
     use zomboid_engine::zombie::inventory::item_picker_roll::{
-        LootBuilding, LootContainer, LootRoller, LootRoom, LootSquare,
+        LootBuilding, LootContainer, LootRoller, LootRoom, LootRoomRef, LootSquare,
     };
     let p: Vec<&str> = spec.split(':').collect();
     if p.len() < 4 {
@@ -410,6 +344,7 @@ fn loot_scenario(
         } else {
             if square.is_none() || !same {
                 let building = LootBuilding {
+                    def: None,
                     rooms: bld
                         .iter()
                         .map(|n| LootRoom {
@@ -421,8 +356,13 @@ fn loot_scenario(
                 let ri = bld.iter().position(|n| *n == room).unwrap_or(0);
                 roller.buildings.push(building);
                 square = Some(LootSquare {
-                    building: roller.buildings.len() - 1,
-                    room: ri,
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                    room: Some(LootRoomRef {
+                        building: roller.buildings.len() - 1,
+                        room: ri,
+                    }),
                 });
             }
             c = LootContainer::new(type_name, capacity, square);

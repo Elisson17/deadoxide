@@ -358,6 +358,38 @@ fn metagrid_matches_original() {
 }
 
 #[test]
+fn chunkcontainers_match_original() {
+    check("chunkcontainers", &["1024", "1456", "1039", "1471"]);
+}
+
+#[test]
+fn chunkloot_match_original() {
+    check(
+        "chunkloot",
+        &[
+            "1024",
+            "1456",
+            "1039",
+            "1471",
+            "777",
+            "Region,Louisville,8192,11648,64,64",
+            "Region,MarchRidge,8256,11648,64,64",
+            "Region,Muldraugh,8192,11712,64,32",
+            "Rich,Rich,8192,11648,48,128",
+            "TrailerPark,TrailerPark,8256,11648,64,60",
+            "Poor,Poor,8256,11712,64,64",
+        ],
+    );
+}
+
+/// IsoGridSquare.AddWorldInventoryItem (tools/oracle.d/1850-worlditem.sh).
+#[test]
+fn worlditem_matches_original() {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests");
+    check("worlditem", &[&format!("{tests}/world_item_cases.txt")]);
+}
+
+#[test]
 fn chunkobjects_match_original() {
     check("chunkobjects", &["1036", "1460", "1039", "1463"]);
 }
