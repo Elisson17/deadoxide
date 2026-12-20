@@ -226,6 +226,16 @@ fn randomizedworld_matches_original() {
     );
 }
 
+/// The zombie.randomizedWorld story selection (tools/oracle.d/1820-storyselect.sh).
+#[test]
+fn storyselect_matches_original() {
+    let tests = format!("{}/../../tests", env!("CARGO_MANIFEST_DIR"));
+    check(
+        "storyselect",
+        &[&format!("{tests}/story_select_scenarios.txt")],
+    );
+}
+
 #[test]
 fn newgamedress_matches_original() {
     // the port reads the worn visuals the original probe wrote into its scratch folder

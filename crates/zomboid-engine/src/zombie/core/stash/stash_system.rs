@@ -43,4 +43,16 @@ impl StashSystem {
         }
         Ok(s)
     }
+
+    /// zombie.core.stash.StashSystem.isStashBuilding: a stash of possibleStashes, then of buildingsToDo, lies strictly
+    /// inside the building's bounds.
+    pub fn is_stash_building(&self, def: &crate::zombie::iso::building_def::BuildingDef) -> bool {
+        let inside = |s: &StashBuilding| {
+            s.building_x > def.x
+                && s.building_x < def.x2
+                && s.building_y > def.y
+                && s.building_y < def.y2
+        };
+        self.possible_stashes.iter().any(inside) || self.buildings_to_do.iter().any(inside)
+    }
 }
