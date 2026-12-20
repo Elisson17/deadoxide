@@ -1052,12 +1052,7 @@ impl IsoChunk {
         }
         let temp = dir.join(format!("{wy}.bin.deadoxide-tmp-{}", std::process::id()));
         let written = (|| -> Result<(), String> {
-            let mut file =
-                fs::File::create_new(&temp).map_err(|e| format!("{}: {e}", temp.display()))?;
-            file.write_all(data)
-                .map_err(|e| format!("{}: {e}", temp.display()))?;
-            file.sync_all()
-                .map_err(|e| format!("{}: {e}", temp.display()))?;
+            Self::write_temp(&temp, data)?;
             // Do not clobber an existing file even if it appeared while serialization ran.
             fs::hard_link(&temp, &path)
                 .map_err(|e| format!("{} -> {}: {e}", temp.display(), path.display()))?;
@@ -1067,6 +1062,31 @@ impl IsoChunk {
             let _ = fs::remove_file(&temp);
         }
         written
+    }
+
+    /// IsoChunk.SafeWrite of a chunk that was written before: replaces its file. Only for a chunk the running session
+    /// made itself; `save_bytes_to_disk` keeps refusing everything else.
+    pub fn rewrite_own_chunk(save_dir: &Path, wx: i32, wy: i32, data: &[u8]) -> Result<(), String> {
+        let dir = save_dir.join("map").join(wx.to_string());
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = dir.join(format!("{wy}.bin"));
+        let temp = dir.join(format!("{wy}.bin.deadoxide-tmp-{}", std::process::id()));
+        let written = Self::write_temp(&temp, data).and_then(|()| {
+            fs::rename(&temp, &path)
+                .map_err(|e| format!("{} -> {}: {e}", temp.display(), path.display()))
+        });
+        if written.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        written
+    }
+
+    fn write_temp(temp: &Path, data: &[u8]) -> Result<(), String> {
+        let mut file =
+            fs::File::create_new(temp).map_err(|e| format!("{}: {e}", temp.display()))?;
+        file.write_all(data)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("{}: {e}", temp.display()))
     }
 }
 
