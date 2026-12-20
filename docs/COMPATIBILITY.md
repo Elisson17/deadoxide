@@ -808,6 +808,30 @@ no lighting and ESC / the Lua HUD had no player. Three gaps of the port's new ga
 Not re-measured against the original: whether ESC and the HUD now work in the window (the user tests next). Oracles after
 the change: ingame 3324, menuload 3774, gameloading 4052, worldinit 9222 lines identical; `menu_session` 8/8.
 
+### The HUD and the pause menu in the window (2026-12-20, Windows)
+
+From the user's run of a new game at 2560x1440 (HUD twice as large and cut, upstream HUD under it, ESC closing the client):
+
+- The session lays its UI out at Core's size, but the world's UI layer was a fixed 1280x720 crop stretched to the window (mouse
+  included). It is now drawn at Core's size, on the menu window's device (the CPU reference drew it before).
+- Windows open on a first game: `profile/Lua/layout.ini`, written by the real game at 2560x1440, has charinfowindow at 300,100
+  `visible=true`, inventory0 at 427,0 853x480 and loot0 at 1280,0: the places the port's session gives them.
+- ESC: the client's development shortcut (save and close) took it. In a game from the menu it is now only the session's. Ported for
+  ToggleEscapeMenu: `IsoCell.getDrag`/`setDrag`; `GameSounds` is exposed (from the luaexpose measurement) with
+  `fix3DListenerPosition` only (PLACEHOLDER: the client's listener does not move). `Core.quit` in a game is PLACEHOLDER: it saves and
+  closes the client (the return to the main menu is NOT PORTED). Test: `menu_session`'s `escape_opens_and_closes_the_pause_menu`.
+- `IsoPlayer.isPlayerMoving`, `IsoGameCharacter.isRunning`/`isSprinting` follow the simulated player: OnCreatePlayer had stopped in
+  forageSystem on the first one.
+- `zomboid_content::sandbox` refused world version 253, so a port-made save had no day length, no world clock and no lighting: fixed
+  (same layout as 249; DayLength 28-30 from the 42.23 Java). The start date now follows `SandboxOptions.applySettings` and
+  `GameTime.init` (1993-07-09 09:00 by default; it was the class's 2012-08-23). The helicopter's draws are NOT PORTED (0).
+- A save without `recorded_media.bin` loads its player (RecordedMedia.load's empty list). Writing the file is NOT PORTED.
+- The upstream HUD is neither drawn nor clicked when the session's HUD runs; LiveHud still carries sounds and the speed. No moodle
+  icons until MoodlesUI is ported.
+- Checked: `--new-game-trace` (new game, save, Continue: same character, clothing=5 worn=5); ingame 3324, menuload 3774, gameloading
+  4052, worldinit 9222, luaclient 146691, menudraw 463, menuinput 155 lines identical. The window itself: UNKNOWN (not looked at yet).
+- Still failing in game: `screenToIsoX` (an OnTick handler), and OnGameStart's `ErosionMain` and `IsoSpriteManager`.
+
 ### The real HUD from OnCreatePlayer (2026-12-19, branch `feat/menus-hud`)
 
 Goal of the slice: menus and HUD only from the ported Java and the installed Lua, the upstream imitation removed after.

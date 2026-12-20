@@ -46,6 +46,9 @@ pub struct IsoPlayerObject {
     /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
     /// until IsoPlayer.update and the animation states set them, which the session does not run
     pub is_aiming: bool,
+    /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning() and isSprinting(): the simulated player's
+    /// (`session_player`), all false before the first frame in game, as the fields start
+    pub motion: std::cell::Cell<(bool, bool, bool)>,
     /// IsoGameCharacter.maxWeight: the field's 8 (BodyDamage.Update recomputes it every tick: NOT PORTED)
     pub max_weight: i32,
     /// IsoGameCharacter.wornItems as a Lua value (one object), made by the first getWornItems
@@ -191,6 +194,7 @@ impl IsoPlayerObject {
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
             is_aiming: false,
+            motion: std::cell::Cell::new((false, false, false)),
             max_weight: 8,
             worn: RefCell::new(None),
             parts: RefCell::new(std::collections::HashMap::new()),
@@ -682,6 +686,21 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ret_bool(cf, sneaking)
             })
         },
+        // IsoPlayer.isPlayerMoving: `isPlayerMoving`
+        "isPlayerMoving" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.motion.get().0))
+        },
+        // IsoGameCharacter.isRunning: false at an ENDURANCE moodle of 3 or more, else `running`
+        "isRunning" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.motion.get().1))
+        },
+        // IsoGameCharacter.isSprinting: `sprinting && canSprint()`
+        "isSprinting" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player!(cf, p, ret_bool(cf, p.motion.get().2))
+        },
         "isLocalPlayer" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let me = me(cf)?;
@@ -960,6 +979,64 @@ fn cell_method(name: &str) -> Option<Imp> {
                 return ret(cf, Object::Nil);
             }
             ret(cf, Object::Userdata(square_object(&s.state, x, y, z)))
+        },
+        // IsoCell.getDrag: `drag[player]`, null outside 0..4
+        "getDrag" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let player = super::exposed_methods::int_arg(cf, 1)?;
+            let drag = usize::try_from(player)
+                .ok()
+                .and_then(|p| s.state.iso_cell_drag.borrow().get(p).cloned().flatten());
+            ret(cf, drag.map_or(Object::Nil, Object::Table))
+        },
+        // IsoCell.setDrag: the SetDragItem event, then for another table than the dragged one the old table's
+        // `deactivate(old)`, the new table in `drag[player]` and its `player` field
+        "setDrag" => |s, thread, cf, n| {
+            use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+            want_args(n, true, 2)?;
+            let item = match cf.get(1) {
+                Object::Nil => None,
+                Object::Table(t) => Some(t),
+                o => return Err(super::exposed_methods::type_error("KahluaTable", &o)),
+            };
+            let player = super::exposed_methods::int_arg(cf, 2)?;
+            let env = s.env()?;
+            s.events.trigger_event(
+                "SetDragItem",
+                &env,
+                thread,
+                &[
+                    item.clone().map_or(Object::Nil, Object::Table),
+                    Object::Number(f64::from(player)),
+                ],
+            )?;
+            let Some(p) = usize::try_from(player).ok().filter(|p| *p < 4) else {
+                return Ok(0);
+            };
+            let previous = s.state.iso_cell_drag.borrow()[p].clone();
+            let same = match (&previous, &item) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                if let Some(old) = previous {
+                    let f = KahluaTableImpl::rawget(&old, &Object::str("deactivate"))?;
+                    if matches!(f, Object::Function(_) | Object::Closure(_)) {
+                        // LuaCaller.pcallvoid: the function's own error does not stop setDrag
+                        let _ = thread.pcall_args(&f, &[Object::Table(old)])?;
+                    }
+                }
+                s.state.iso_cell_drag.borrow_mut()[p].clone_from(&item);
+                if let Some(t) = item {
+                    KahluaTableImpl::rawset(
+                        &t,
+                        Object::str("player"),
+                        Object::Number(f64::from(player)),
+                    );
+                }
+            }
+            Ok(0)
         },
         _ => return None,
     })

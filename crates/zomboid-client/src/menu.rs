@@ -126,8 +126,9 @@ struct App {
     root: std::path::PathBuf,
     /// zombie.ui.Clock, UIManager.init's `new Clock(offscreenWidth - 166 or - 91, 10)`, made once the world is up
     ingame_clock: Option<zomboid_engine::zombie::ui::clock::Clock>,
-    /// The target the GPU UI renderer draws the world's UI layer into (W x H)
-    layer_tex: Option<wgpu::Texture>,
+    /// The menu window's device and UI renderer, kept once the world scene has the window: they draw the world's UI
+    /// layer at Core's size
+    world_ui: Option<HeadlessUi>,
     /// The cursor in window pixels (the software cursor's place)
     cursor_px: (i32, i32),
     cache: ImageCache,
@@ -188,9 +189,12 @@ impl App {
         }
         // the world window's devices (session_ui::SessionInput), as Mouse.update / GameKeyboard.update read them
         let inp = crate::session_ui::input();
+        if inp.window.0 > 0 && inp.window.1 > 0 {
+            self.display_size = inp.window;
+        }
         let cursor = (
-            (inp.cursor_px.0 * f64::from(W) / f64::from(inp.window.0.max(1))) as i32,
-            (inp.cursor_px.1 * f64::from(H) / f64::from(inp.window.1.max(1))) as i32,
+            (inp.cursor_px.0 * f64::from(self.size.0) / f64::from(inp.window.0.max(1))) as i32,
+            (inp.cursor_px.1 * f64::from(self.size.1) / f64::from(inp.window.1.max(1))) as i32,
         );
         self.session.mouse(cursor.0, cursor.1, inp.buttons, now);
         let mut keys: Vec<usize> = inp.keys.iter().copied().collect();
@@ -229,6 +233,8 @@ impl App {
         for e in self.session.boot_errors.drain(..) {
             eprintln!("ingame (not ported yet): {e}");
         }
+        // GameWindow.frameStep after logic(): Core.setScreenSize at the display's size
+        self.display_step();
         // what MainScreen's ToggleEscapeMenu left: UIManager.visibleAllUi and the game speed
         let (visible_all_ui, paused) = self.session.ui_flags();
         crate::session_ui::with_input(|i| {
@@ -244,23 +250,30 @@ impl App {
         self.last_ui = draws.to_vec();
         // the GPU UI renderer into a transparent layer (the UI FBO over the world), read back for the world's layer;
         // the CPU reference only without a window (shots)
-        if let Some(l) = self.live.as_mut() {
-            let size = (W, H);
-            if self.layer_tex.is_none() {
-                self.layer_tex = Some(crate::ui_gpu::target(&l.device, size));
+        if let Some(g) = self.world_ui.as_mut() {
+            if g.size != self.size {
+                g.tex = crate::ui_gpu::target(&g.device, self.size);
+                g.size = self.size;
             }
-            if let Some(tex) = self.layer_tex.as_ref() {
-                let view = tex.create_view(&Default::default());
-                l.ui.transparent = true;
-                l.ui.render(&l.device, &l.queue, &view, size, &sprites, &mut self.cache, &[]);
-                l.ui.transparent = false;
-                return Ok(Some(crate::ui_gpu::read_back(&l.device, &l.queue, tex, size)?));
-            }
+            let view = g.tex.create_view(&Default::default());
+            g.ui.transparent = true;
+            g.ui.render(
+                &g.device,
+                &g.queue,
+                &view,
+                self.size,
+                &sprites,
+                &mut self.cache,
+                &[],
+            );
+            return Ok(Some(crate::ui_gpu::read_back(
+                &g.device, &g.queue, &g.tex, self.size,
+            )?));
         }
         Ok(Some(rasterize_layer(
             &sprites,
-            W as usize,
-            H as usize,
+            self.size.0 as usize,
+            self.size.1 as usize,
             &mut self.cache,
         )))
     }
@@ -277,7 +290,7 @@ impl App {
         let size = self.session.core_option_int("optionClockSize");
         let clock = self
             .ingame_clock
-            .get_or_insert_with(|| Clock::for_screen(W as i32, size));
+            .get_or_insert_with(|| Clock::for_screen(self.size.0 as i32, size));
         // Clock.resize: the worn clock sets visible (UIManager.visibleAllUi), digital, the alarm and clockPlayer
         clock.state = match status.worn_clock {
             Some(w) => ClockState {
@@ -290,7 +303,7 @@ impl App {
             None => ClockState::default(),
         };
         // UIManager.resize: clock.setX(screenWidth - 166 or - 91), then the SpeedControls below a visible clock
-        clock.x = f64::from(W as i32 - if size == 2 { 166 } else { 91 });
+        clock.x = f64::from(self.size.0 as i32 - if size == 2 { 166 } else { 91 });
         self.session
             .resize_speed_controls(clock.state.visible, clock.y, clock.height);
         let env = ClockEnv {
@@ -949,8 +962,8 @@ impl ApplicationHandler for Flow<'_, '_> {
                             let serial = slot.as_ref().map_or(0, |f| f.serial + 1);
                             *slot = Some(SessionUiFrame {
                                 serial,
-                                width: W,
-                                height: H,
+                                width: menu.size.0,
+                                height: menu.size.1,
                                 rgba,
                             });
                         }
@@ -976,6 +989,11 @@ impl ApplicationHandler for Flow<'_, '_> {
                 }
             }
             w.window_event(el, id, ev);
+            // GameWindow.closeRequested (the pause menu's quit): the scene saves and leaves the loop as for the window's
+            // close button; when it keeps the session (a rejected save) the request is dropped
+            if menu.session.lm.statics.state.close_requested.replace(false) {
+                w.window_event(el, id, WindowEvent::CloseRequested);
+            }
             return;
         }
         let redraw = matches!(ev, WindowEvent::RedrawRequested);
@@ -1044,7 +1062,24 @@ impl ApplicationHandler for Flow<'_, '_> {
             return;
         };
         let window = live.window.clone();
-        drop(live);
+        let Live {
+            surface,
+            instance,
+            device,
+            queue,
+            ui,
+            ..
+        } = live;
+        drop(surface);
+        let tex = crate::ui_gpu::target(&device, menu.size);
+        menu.world_ui = Some(HeadlessUi {
+            device,
+            queue,
+            ui,
+            tex,
+            size: menu.size,
+            _instance: instance,
+        });
         CLICK_AT.with(|c| c.set(Some(std::time::Instant::now())));
         crate::start_phase("click handled by the menu session (world_start set)");
         if std::env::args().any(|a| a == "--start-phases") {
@@ -1142,7 +1177,7 @@ pub fn run(
             session,
             root: root.to_path_buf(),
             ingame_clock: None,
-            layer_tex: None,
+            world_ui: None,
             cursor_px: (0, 0),
             cache: ImageCache::with_root(root),
             live: None,

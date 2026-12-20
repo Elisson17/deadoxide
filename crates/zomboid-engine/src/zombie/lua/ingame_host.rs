@@ -34,7 +34,6 @@ pub struct IngameFrame {
 }
 
 /// The core screen size the UI and the fader use (Core.width / height with no options.ini).
-const SCREEN: (i32, i32) = (1280, 720);
 
 /// GameStateMachine's `enter` of the IngameState: `new IngameState()` and `enter`.
 pub(super) fn enter(s: &mut MenuSession) -> Result<(), String> {
@@ -227,12 +226,13 @@ impl IngameHost for MenuSession {
     }
 
     fn render_fader(&mut self, alpha: f32) {
+        let (width, height) = super::exposed_methods::core_size(&self.lm.statics);
         self.lm
             .statics
             .state
             .sprite_renderer
             .borrow_mut()
-            .renderi(None, 0, 0, SCREEN.0, SCREEN.1, 0.0, 0.0, 0.0, alpha);
+            .renderi(None, 0, 0, width, height, 0.0, 0.0, 0.0, alpha);
     }
 
     fn ui_elements(&mut self) -> Vec<UiElement> {

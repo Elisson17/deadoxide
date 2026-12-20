@@ -793,7 +793,16 @@ impl Session<'_> {
                 .ok_or_else(|| format!("no {name} in the save"))
         };
         let dictionary = DictionaryData::load_from_byte_buffer(&read("WorldDictionary.bin")?)?;
-        let recorded_media = RecordedMedia::load(&read("recorded_media.bin")?)?;
+        // RecordedMedia.load: no file leaves the index list empty (and logs it for a world that is not new)
+        let recorded_media = match self.read_save_file("recorded_media.bin") {
+            Some(data) => RecordedMedia::load(&data)?,
+            None => {
+                self.load
+                    .logged
+                    .push("RecordedMedia data file is missing from world folder.".into());
+                RecordedMedia::default()
+            }
+        };
         let lua = root.join("media/lua/shared/RecordedMedia/recorded_media.lua");
         let recorded_media_lua = crate::vfs::read(&lua)
             .map_err(|e| format!("{}: {e}", lua.display()))
@@ -865,6 +874,7 @@ impl Session<'_> {
         self.load.grid.borrow_mut().cell = Some(r?);
         // `new IsoCell(...)` sets IsoCell.instance; IsoWorld.init makes it currentCell
         *self.s.lm.statics.state.iso_cell.borrow_mut() = Some(super::exposed_player::cell_object());
+        *self.s.lm.statics.state.iso_cell_drag.borrow_mut() = Default::default();
         *self.s.lm.statics.state.world_grid.borrow_mut() = Some(self.load.grid.clone());
         *self.s.lm.statics.state.world_tables.borrow_mut() = Some(self.load.chunk_tables.clone());
         Ok(true)

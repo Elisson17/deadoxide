@@ -29,6 +29,10 @@ pub struct SimulatedPlayerState {
     pub dir: i32,
     pub asleep: bool,
     pub sneaking: bool,
+    /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning and isSprinting as they answer after the update
+    pub player_moving: bool,
+    pub running: bool,
+    pub sprinting: bool,
 }
 
 impl SimulatedPlayerState {
@@ -45,6 +49,9 @@ impl SimulatedPlayerState {
             dir: m.dir,
             asleep: p.asleep,
             sneaking: p.sneaking,
+            player_moving: p.player_moving,
+            running: p.is_running(),
+            sprinting: p.is_sprinting(),
         }
     }
 }
@@ -72,6 +79,8 @@ impl MenuSession {
             c.sneaking = live.sneaking;
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
+        p.motion
+            .set((live.player_moving, live.running, live.sprinting));
         let (x, y, z) = live.position;
         let current = {
             let g = self.world_load.grid.borrow();

@@ -3369,6 +3369,11 @@ impl ApplicationHandler for App {
                     | WindowEvent::CursorMoved { .. }
             )
         {
+            // the key and button releases that follow go to the menu: nothing stays held in the world
+            self.keys.clear();
+            l.world_attack.clear();
+            l.world_aim_button = false;
+            l.world_right_down = None;
             return;
         }
         match ev {
@@ -3503,7 +3508,8 @@ impl ApplicationHandler for App {
                                 let _ = ui.close_window_menu();
                             }
                         }
-                        if !event.repeat {
+                        // the upstream HUD's own keys, only without the game's real HUD (the menu session's)
+                        if !event.repeat && self.session_ui.is_none() {
                             if let Some(hud) = &mut l.live_hud {
                                 if k == KeyCode::KeyH {
                                     hud.state.show_health = !hud.state.show_health;
@@ -3723,6 +3729,8 @@ impl ApplicationHandler for App {
                         self.keys.insert(k);
                         let top = self.scene.level_ranges.len() - 2;
                         match k {
+                            // a game started from the menu: ESC is the session's (MainScreen's ToggleEscapeMenu)
+                            KeyCode::Escape if self.session_ui.is_some() => {}
                             KeyCode::Escape => {
                                 if let Err(e) = self.persist_new_game() {
                                     log::error!("new-game save rejected: {e}");
@@ -3795,7 +3803,11 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed
                     && matches!(button, MouseButton::Left | MouseButton::Right)
                 {
-                    if let Some(hud) = &mut l.live_hud {
+                    if let Some(hud) = l
+                        .live_hud
+                        .as_mut()
+                        .filter(|_| self.session_ui.is_none())
+                    {
                         let size = (l.config.width, l.config.height);
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
@@ -4940,6 +4952,13 @@ impl ApplicationHandler for App {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);
                             }
+                        }
+                        // the upstream HUD is drawn only without the game's real HUD (the menu session's layer)
+                        if let Some(hud) = l
+                            .live_hud
+                            .as_mut()
+                            .filter(|_| self.session_ui.is_none())
+                        {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),

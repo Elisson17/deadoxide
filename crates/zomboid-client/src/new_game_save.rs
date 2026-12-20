@@ -54,12 +54,14 @@ pub fn write_initial(
         || zomboid_engine::zombie::sandbox_options::SandboxOptions::new().save(),
         <[u8]>::to_vec,
     );
-    std::fs::write(save_dir.join("map_sand.bin"), sandbox).map_err(|e| e.to_string())?;
+    std::fs::write(save_dir.join("map_sand.bin"), &sandbox).map_err(|e| e.to_string())?;
     let mut meta = ByteBufferWriter::new();
     world
         .meta_grid
         .save_single_player(&MapMeta::default(), &mut meta)?;
     std::fs::write(save_dir.join("map_meta.bin"), meta.bytes()).map_err(|e| e.to_string())?;
+    let mut game_time = game_time.clone();
+    apply_start_settings(&mut game_time, &sandbox)?;
     let climate = ClimateManager::default();
     std::fs::write(
         save_dir.join("map_t.bin"),
@@ -124,6 +126,38 @@ pub fn write_initial(
             data,
         },
     )?;
+    Ok(())
+}
+
+/// zombie.SandboxOptions.applySettings, then zombie.GameTime.init for a new game: the start date, the day length and
+/// the start time of day from the sandbox options. The helicopter's day and times (three draws of the world's Rand)
+/// are NOT PORTED here: they stay 0.
+fn apply_start_settings(time: &mut GameTime, sandbox: &[u8]) -> Result<(), String> {
+    let mut options = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+    options.load(sandbox)?;
+    let int = |name: &str| {
+        options
+            .get_int(name)
+            .ok_or_else(|| format!("sandbox option {name} missing"))
+    };
+    // getFirstYear() is 1993
+    time.year = 1993 + int("StartYear")? - 1;
+    time.month = int("StartMonth")? - 1;
+    time.day = int("StartDay")? - 1;
+    let day = u8::try_from(int("DayLength")?).map_err(|e| e.to_string())?;
+    time.minutes_per_day = zomboid_content::sandbox::day_length_minutes(day)
+        .ok_or("unsupported DayLength value")? as f32;
+    time.time_of_day = match int("StartTime")? {
+        1 => 7.0,
+        3 => 12.0,
+        4 => 14.0,
+        5 => 17.0,
+        6 => 21.0,
+        7 => 0.0,
+        8 => 2.0,
+        9 => 5.0,
+        _ => 9.0,
+    };
     Ok(())
 }
 

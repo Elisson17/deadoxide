@@ -41,13 +41,15 @@
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
+//! HAND-SPLICED (2026-12-20): zombie.GameSounds (java class 260) from the Windows luaexpose measurement, via
+//! tools/lua_expose_classes.d/pause-menu.txt, for MainScreen:onEnterFromGame / onReturnToGame.
 
 use super::exposer::{Exposed, Static as S};
 use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 260] = [
+pub static JAVA_CLASSES: [JavaClass; 261] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -310,10 +312,11 @@ pub static JAVA_CLASSES: [JavaClass; 260] = [
     JavaClass { name: "zombie.iso.areas.DesignationZoneAnimal", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.core.SurvivalGuideEntry", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.ui.SpeedControls", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.GameSounds", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 227] = [
+pub static CLASSES: [Exposed; 228] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -1902,6 +1905,13 @@ pub static CLASSES: [Exposed; 227] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("PauseSpeed", S::Object(124, "")), ("PlaySpeed", S::Object(124, "")), ("FastForwardSpeed", S::Object(124, "")), ("FasterForwardSpeed", S::Object(124, "")), ("WaitSpeed", S::Object(124, "")), ("new", S::Method(1))],
         methods: &[("update", 1), ("Pause", 1), ("getCurrentGameSpeed", 1), ("SetCurrentGameSpeed", 1), ("render", 1), ("stepForward", 1), ("SetCorrectIconStates", 1), ("isPaused", 1), ("onMouseMove", 1), ("onMouseMoveOutside", 1), ("ButtonClicked", 1), ("toString", 1), ("getParent", 2), ("isEnabled", 1), ("getTable", 1), ("setParent", 1), ("setHeight", 1), ("getWidth", 1), ("setWidth", 1), ("setTable", 1), ("setEnabled", 1), ("getUIName", 1), ("isForceCursorVisible", 1), ("setX", 1), ("setY", 1), ("getHeight", 1), ("isVisible", 1), ("DrawTexture_FlippedXIgnoreOffset", 1), ("DrawTexturePercentageBottomUp", 1), ("getX", 1), ("getY", 1), ("backMost", 1), ("getYScroll", 1), ("setXScroll", 1), ("onMouseUp", 1), ("getXScroll", 1), ("AddChild", 1), ("DrawText", 4), ("DrawLine", 1), ("onResize", 1), ("setYScroll", 1), ("setUIName", 1), ("BringToTop", 1), ("setCapture", 1), ("onresize", 1), ("EndOutline", 1), ("bringToTop", 1), ("isWantExtraMouseEvents", 1), ("setWantKeyEvents", 1), ("setForceCursorVisible", 1), ("StartOutline", 1), ("setWantExtraMouseEvents", 1), ("isIgnoreLossControl", 1), ("isFollowGameWorld", 1), ("isDefaultDraw", 1), ("setRenderThisPlayerOnly", 1), ("isPointOver", 1), ("getMaxDrawHeight", 1), ("DrawTexture", 2), ("onConsumeMouseButtonDown", 1), ("onMouseButtonUpOutside", 1), ("isOverElement", 1), ("onConsumeMouseButtonUp", 1), ("onMouseButtonDownOutside", 1), ("onConsumeMouseWheel", 1), ("isAlwaysOnTop", 1), ("onConsumeKeyRelease", 1), ("onConsumeKeyRepeat", 1), ("isMouseOver", 1), ("onConsumeMouseMove", 1), ("onConsumeKeyPress", 1), ("onExtendMouseMoveOutside", 1), ("isWantKeyEvents", 1), ("isModalVisible", 1), ("onKeyRepeat", 1), ("onKeyRelease", 1), ("DrawTextureCol", 1), ("getAbsoluteX", 1), ("DrawTextRight", 2), ("getAbsoluteY", 1), ("DrawTextureColor", 1), ("DrawTextureScaledColor", 1), ("DrawTextureScaledAspect", 1), ("onRightMouseUp", 1), ("DrawTextureScaledCol", 2), ("DrawTextureIconMask", 1), ("getScrollWithParent", 1), ("DrawSubTextureRGBA", 1), ("DrawTextureIcon", 1), ("setClickedValue", 1), ("DrawTextureAngle", 2), ("onMouseDown", 1), ("onMouseWheel", 1), ("getXScrolled", 1), ("onMouseButtonDown", 1), ("onRightMouseDown", 1), ("getScrollChildren", 1), ("getControls", 1), ("getYScrolled", 1), ("onMouseUpOutside", 1), ("DrawTextureScaledUniform", 1), ("setControls", 1), ("DrawPolygon", 1), ("ClearChildren", 1), ("DrawTextUntrimmed", 1), ("DrawScriptItemIcon", 1), ("clearMaxDrawHeight", 1), ("drawTextWithBackground", 1), ("DrawItemIcon", 1), ("isReallyVisible", 1), ("DrawTextureTiled", 1), ("DrawTextureScaledAspect2", 1), ("RemoveChild", 1), ("clampToParentY", 1), ("DrawTextureTiledX", 1), ("DrawTextureTiledYOffset", 1), ("DrawTextCentre", 2), ("isKeyConsumed", 1), ("DrawTextureIgnoreOffset", 1), ("DrawUVSliceTexture", 1), ("setScrollChildren", 1), ("DrawTextureScaledAspect3", 1), ("setScrollWithParent", 1), ("setRenderClippedChildren", 1), ("getClickedValue", 1), ("RemoveControl", 1), ("setIgnoreLossControl", 1), ("setDefaultDraw", 1), ("clampToParentX", 1), ("setFollowGameWorld", 1), ("getRenderThisPlayerOnly", 1), ("DrawTextureScaled", 1), ("DrawTexturePercentage", 1), ("setScrollHeight", 1), ("DrawTextureTiledY", 1), ("DrawTexture_FlippedX", 1), ("suspendStencil", 1), ("resumeStencil", 1), ("setStencilRect", 1), ("setMaxDrawHeight", 1), ("setConsumeMouseEvents", 1), ("repaintStencilRect", 1), ("setAlwaysOnTop", 1), ("getScrollHeight", 1), ("isConsumeMouseEvents", 1), ("setAnchorTop", 1), ("ignoreWidthChange", 1), ("setHeightSilent", 1), ("setWidthOnly", 1), ("isAnchorTop", 1), ("ignoreHeightChange", 1), ("isAnchorBottom", 1), ("setAnchorBottom", 1), ("clearStencilRect", 1), ("isAnchorLeft", 1), ("isAnchorRight", 1), ("setStencilCircle", 1), ("setHeightOnly", 1), ("setAnchorLeft", 1), ("setAnchorRight", 1), ("getPlayerContext", 1), ("setWidthSilent", 1), ("setPlayerContext", 1), ("isBackMost", 1), ("isCapture", 1), ("onKeyPress", 1), ("setVisible", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 260,
+        global: Some("GameSounds"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("isKnownSound", S::Method(1)), ("Reset", S::Method(1)), ("getSound", S::Method(1)), ("addSound", S::Method(1)), ("getOrCreateSound", S::Method(1)), ("previewSound", S::Method(1)), ("OnReloadSound", S::Method(1)), ("stopPreview", S::Method(1)), ("getSoundsInCategory", S::Method(1)), ("isPreviewPlaying", S::Method(1)), ("fix3DListenerPosition", S::Method(1)), ("loadINI", S::Method(1)), ("saveINI", S::Method(1)), ("ScriptsLoaded", S::Method(1)), ("getCategories", S::Method(1)), ("VERSION", S::Object(124, "")), ("soundIsPaused", S::Bool(false)), ("VCA_VOLUME", S::Bool(true)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

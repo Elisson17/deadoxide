@@ -71,6 +71,8 @@ pub struct State {
     pub iso_player_instance: RefCell<Option<Object>>,
     /// IsoWorld.instance.currentCell (= IsoCell.instance), the Lua object of the cell IsoWorld.init loaded.
     pub iso_cell: RefCell<Option<Object>>,
+    /// IsoCell.drag of that cell: each player's dragged building item (a Lua table), null until setDrag
+    pub iso_cell_drag: RefCell<[Option<crate::se::krka::kahlua::vm::object::TableRef>; 4]>,
     /// The loaded cell's chunks and chunk maps (set with `iso_cell`), and the IsoGridSquare object of each square
     /// handed to Lua (one per square, as Lua compares them by identity)
     pub world_grid: RefCell<Option<Rc<RefCell<super::world_init_host::WorldGrid>>>>,

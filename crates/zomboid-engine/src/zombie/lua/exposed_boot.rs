@@ -1001,6 +1001,14 @@ pub(super) fn resource_location_id(cf: &FrameRef, i: i32) -> Result<String, Fail
 /// The static methods this module owns.
 pub fn static_method(class: &str, name: &str) -> Option<Imp> {
     Some(match (class, name) {
+        // zombie.GameSounds.fix3DListenerPosition: nothing with `Core.soundDisabled`, as in this session (its sound
+        // manager is the DummySoundManager). PLACEHOLDER: the client's own sound keeps its listener at the player
+        // while the pause menu shows, where the original moves it to the origin.
+        ("zombie.GameSounds", "fix3DListenerPosition") => |_, _, cf, n| {
+            static_args(n, 1)?;
+            super::exposed_methods::bool_arg(cf, 0)?;
+            Ok(0)
+        },
         // IsoPlayer.getPlayers: `new ArrayList<>(Arrays.asList(players))`, the four slots (null where no player)
         ("zombie.characters.IsoPlayer", "getPlayers") => |s, _, cf, n| {
             want_args(n, false, 0)?;
@@ -2252,6 +2260,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         },
         // zombie.core.Core.quitToDesktop: GameWindow closes at the host event loop boundary.
         ("zombie.core.Core", "quitToDesktop") => |s, _, _, n| {
+            want_args(n, true, 0)?;
+            s.state.close_requested.set(true);
+            Ok(0)
+        },
+        // zombie.core.Core.quit in a game (IsoPlayer.getInstance() != null): `exiting = true`, after which IngameState
+        // saves and returns to the main menu. PLACEHOLDER: the client cannot go back to the menu yet, so it saves and
+        // closes as quitToDesktop does.
+        ("zombie.core.Core", "quit") => |s, _, _, n| {
             want_args(n, true, 0)?;
             s.state.close_requested.set(true);
             Ok(0)

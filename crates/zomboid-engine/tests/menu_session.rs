@@ -1086,6 +1086,59 @@ fn new_game_enters_rosewood_with_the_customized_character() {
 
 /// The game's one IsoPlayer: after the save loads, the session's players[0] takes over the simulated player's state
 /// (`session_player`), and the Lua the HUD runs reads it: position and current square, body health, stats.
+/// ESC in a game: the first press closes the survival guide a first game opens, the next opens MainScreen over the
+/// paused game, the next returns to it; its quit asks the window to close. (The player of a save without
+/// recorded_media.bin, as the port's own new games write, loads too.)
+#[test]
+fn escape_opens_and_closes_the_pause_menu() {
+    let root = std::env::var_os("PZ_ROOT").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let Some(real) = real_save(&root).filter(|_| root.join("media/lua").is_dir()) else {
+        eprintln!("skipped: no game install or no save of the real game in profile/Saves/Sandbox");
+        return;
+    };
+    let cache = std::env::temp_dir().join(format!("pz-esc-save-{}", std::process::id()));
+    copy_real_save(&real, &cache);
+    let _ = std::fs::remove_file(cache.join("Saves/Sandbox/R/recorded_media.bin"));
+    let mut s = MenuSession::boot(&root, &cache.to_string_lossy(), 0, true).expect("boot");
+    {
+        let mut game = s.lm.statics.state.game.borrow_mut();
+        game.game_mode = "Sandbox".into();
+        game.game_save_world = "R".into();
+    }
+    s.start_loading();
+    for _ in 0..2104 {
+        s.frame(false).expect("loading");
+    }
+    assert!(s.world_load.player0.is_some(), "players[0] loaded");
+    let left = [true, false, false, false, false, false, false, false];
+    s.mouse(0, 0, left, 100);
+    s.frame(false).expect("click to start");
+    let mut t = 200;
+    let mut press = |s: &mut MenuSession, keys: &[usize]| {
+        for held in [keys, &[]] {
+            for i in 0..6 {
+                t += 33;
+                s.make_speed_controls();
+                s.mouse(1, 1, [false; 8], t);
+                s.keyboard(held);
+                s.frame(i % 3 == 0).expect("in game");
+            }
+        }
+        s.ui_flags()
+    };
+    press(&mut s, &[]);
+    // the survival guide (SurvivalGuide.OnGameStart pauses the game while it shows)
+    assert_eq!(press(&mut s, &[1]), (true, false), "the guide closed");
+    assert_eq!(press(&mut s, &[1]), (false, true), "the pause menu");
+    assert_eq!(press(&mut s, &[1]), (true, false), "back in the game");
+    s.run_lua("getCore():quit()").expect("quit");
+    assert!(s.lm.statics.state.close_requested.get());
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 #[test]
 fn the_session_player_follows_the_simulated_player() {
     use zomboid_engine::zombie::characters::stats::CharacterStat;
@@ -1125,6 +1178,9 @@ fn the_session_player_follows_the_simulated_player() {
             dir: c.moving.dir,
             asleep: c.asleep,
             sneaking: c.sneaking,
+            player_moving: true,
+            running: true,
+            sprinting: false,
         }
     };
     live.body_damage.overall_body_health = 42.0;
@@ -1135,6 +1191,7 @@ fn the_session_player_follows_the_simulated_player() {
         "local p = getSpecificPlayer(0) assert(p:getX() == {:?} and p:getY() == {:?}, p:getX()) \
          assert(p:getBodyDamage():getOverallBodyHealth() == 42) \
          assert(p:getStats():get(CharacterStat.ENDURANCE) == 0.25) \
+         assert(p:isPlayerMoving() and p:isRunning() and not p:isSprinting()) \
          local sq = p:getCurrentSquare() assert(sq and sq:getX() == {} and sq:getY() == {} and sq:getZ() == {}, \
          tostring(sq))",
         f64::from(x),
@@ -1144,5 +1201,14 @@ fn the_session_player_follows_the_simulated_player() {
         z.floor() as i32
     ))
     .expect("the session's IsoPlayer as the Lua reads it");
+    // IsoCell.setDrag / getDrag: the previous table's deactivate, the new table's player
+    s.run_lua(
+        "local off = 0 local a = {deactivate = function() off = off + 1 end} local b = {} \
+         local c = getCell() assert(c:getDrag(0) == nil) \
+         c:setDrag(a, 0) assert(c:getDrag(0) == a and a.player == 0 and off == 0) \
+         c:setDrag(b, 0) assert(c:getDrag(0) == b and off == 1) \
+         c:setDrag(nil, 0) assert(c:getDrag(0) == nil and c:getDrag(7) == nil)",
+    )
+    .expect("the dragged item");
     let _ = std::fs::remove_dir_all(&cache);
 }
