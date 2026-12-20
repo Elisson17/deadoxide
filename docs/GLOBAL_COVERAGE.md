@@ -4,7 +4,7 @@
 
 ## Resultado e interpretação
 
-**Índice global conservador de implementação executável: 64,5 / 200 = 32,25% (aproximadamente 32%).** Revisão parcial de 2026-12-13 (abaixo): mudaram os domínios 15 (2,5), 18 (1), 19 (1,5) e 50 (1,5), com a iluminação, o som, o jogo novo e o carregamento integrados nesta data. A revisão parcial de 2026-12-07 dava 61 / 200 = 30,5% (só o domínio 50 mudou). A auditoria de 2026-12-03 dava 60,5 / 200 = 30,25%. A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
+**Índice global conservador de implementação executável: 67,5 / 200 = 33,75% (aproximadamente 34%).** Revisão parcial de 2026-12-20 (abaixo): mudaram os domínios 10 (0,5), 16 (2), 19 (2), 32 (1) e 50 (2). A revisão parcial de 2026-12-13 dava 64,5 pontos (32%): mudaram os domínios 15 (2,5), 18 (1), 19 (1,5) e 50 (1,5), com a iluminação, o som, o jogo novo e o carregamento integrados nesta data. A revisão parcial de 2026-12-07 dava 61 / 200 = 30,5% (só o domínio 50 mudou). A auditoria de 2026-12-03 dava 60,5 / 200 = 30,25%. A revisão de 2026-12-01 foi 50,5 / 200 = 25,25%; o avanço é de 10 pontos nos mesmos 50 domínios, não uma mudança do denominador. São 50 domínios de funcionalidades, avaliados de zero a quatro e com o mesmo peso. Esse índice é uma **estimativa manual de cobertura**, não uma medição exata de porcentagem de métodos do original, conformidade de todos os comportamentos, quantidade de trabalho restante ou probabilidade de rodar uma sessão completa. A precisão da divisão é aritmética, **não** uma margem de erro científica; pequenas diferenças entre índices externos e esta auditoria são irrelevantes sem metodologia idêntica.
 
 Escala: **0** = nenhum fluxo jogável integrado; **0,5** = infraestrutura/dado/oráculo verificado mas essencialmente isolado, ou integração vestigial; **1** = fluxo jogável pequeno, incompleto; **2** = subfluxo controlado de ponta a ponta com regressões; **3** = fluxo principal já jogável e confrontado com original, ainda não completo; **4** = paridade funcional daquela área amplamente verificada, sem lacunas importantes. Meios pontos registram casos intermediários. Se há código de dados sem gameplay, o escore fica no máximo 0,5. Não foi atribuída nota 4 a nenhuma área.
 
@@ -21,16 +21,16 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 7 | Colisão, geometria e obstáculos residentes | 2 | `iso/iso_grid_square.rs`, `scene/context_path.rs`, mover; regressões reais e veículos estáticos; física/dinâmica incompletas |
 | 8 | Mutação física de objetos do mundo | 1,5 | Portas, janelas, móveis e barricadas com worker/stream/save; muitos objetos e ações especiais faltam |
 | 9 | Clima, tempestades e meteorologia em execução | 0 | `iso/weather/` e `map_t.bin` portam dados/formulações; ciclo meteorológico visual e gameplay não integrado |
-| 10 | Eventos aleatórios, histórias e mundo emergente | 0 | `randomizedWorld` e população de eventos não possuem loop equivalente jogável |
+| 10 | Eventos aleatórios, histórias e mundo emergente | 0,5 | Revisão de 2026-12-20: a escolha das histórias (`randomizedworld`, `storyselect`) confere com o original; nenhuma história é executada no mundo |
 | 11 | Renderização de sprites e câmera isométrica | 2,5 | `client/main.rs`, `shader.wgsl`, cena e fontes reais; paridade visual exata não demonstrada |
 | 12 | Profundidade GPU, páginas e FBO de chunks | 2,5 | `world_fbo.rs`, `gpu_pages.rs`, `world_depth.rs`; traces GPU reais; cutaways/água/iluminação diferem |
 | 13 | Importação de modelos e animações originais | 1,5 | `native/assimp/` e animações originais; oráculos de arquivos e uso do Human; não equivale à composição geral na cena |
 | 14 | Renderização de personagens e roupas visuais | 2 | `character_renderer.rs`, `equipment_visual.rs`, `desktop_zombies.rs`; composição real de máscaras, texturas e malhas de roupas com teste GPU de oito outfits; cabelo/barba e todos os tecidos/efeitos faltam |
 | 15 | Iluminação dinâmica, sombras, telhados e cutaways | 2,5 | Revisão de 2026-12-13: corte de paredes (`cutaway`, `cutawaymask`), visibilidade e cor por quadrado de `Lighting64.dll` (`lightingvis`, `lightingcolor` com céu, postes e luzes de cômodo), memória do que já foi visto com o byte salvo (`lightingmemory`), sombra do cone `VisibilityPolygon2` e shader de luz por vértice no cliente; lanterna, faróis, gerador, fogo, luzes temporárias e escurecimento de personagens ainda faltam; a sombra do cone não tem oráculo de pixels |
-| 16 | UI de gameplay, inventário, menus e HUD | 1,5 | `client/lua_inventory.rs`, `lua/ui_runtime.rs`; painéis e menus limitados do Lua original, ações cronometradas/tooltip; HUD, crafting, telas gerais e adaptação completa da API ausentes |
+| 16 | UI de gameplay, inventário, menus e HUD | 2 | Revisão de 2026-12-20: o HUD de `OnCreatePlayer`/`OnGameStart`, o relógio (`clock`), o menu de pausa e as janelas de inventário, chão e atalhos do Lua original desenham sobre o mundo; o inventário dessas janelas é o do carregamento, sem acompanhar o mundo. Antes: `client/lua_inventory.rs`, `lua/ui_runtime.rs`; painéis e menus limitados do Lua original, ações cronometradas/tooltip; HUD, crafting, telas gerais e adaptação completa da API ausentes |
 | 17 | Entrada, opções e controle | 1,5 | Keyboard/mouse, WASD, aim/context e janela; remapeamento, gamepad e bloqueios completos faltam |
 | 18 | Música, FMOD, som espacial e ruído do mundo | 1 | Revisão de 2026-12-13: FMOD 2.03.09 do próprio jogo carregado pelo cliente (fork NPC-Studio do libfmod): música do menu e passos com material do piso (`footstep`) gravados pelo writer WAV do FMOD; o usuário não ouviu a música numa execução normal (em investigação); emitters espaciais gerais, sons de zumbis, ambiente e mixagem completos ainda faltam |
-| 19 | Criação, identidade, profissão e personagem | 1,5 | Revisão de 2026-12-13: criação de personagem pelo Lua original até o mundo, `SpawnItems.OnNewGame`, XP de profissão/traits e lista de mapas (`playerstart`); gravação do jogo novo portada por partes (`newgamesave`: map_ver, WorldDictionary, players.db, map_meta, map_t, componentes do personagem, roupas), mas o jogo novo ainda não é continuável |
+| 19 | Criação, identidade, profissão e personagem | 2 | Revisão de 2026-12-20: o personagem novo nasce vestido e com itens (`newgamedress`), o jogo novo é gravado e continuável; o botão Aleatório funciona em teste automático, ainda não visto na janela. Revisão de 2026-12-13: criação de personagem pelo Lua original até o mundo, `SpawnItems.OnNewGame`, XP de profissão/traits e lista de mapas (`playerstart`); gravação do jogo novo portada por partes (`newgamesave`: map_ver, WorldDictionary, players.db, map_meta, map_t, componentes do personagem, roupas) |
 | 20 | Ciclo de player, componentes e estados | 2 | `player_runtime.rs`, `player_controller.rs` e `desktop_player.rs`; pre/update/post, estados de mira, movimentação, combate e ferimento reais em sessões limitadas; ECS, callbacks e ciclo geral ainda parciais |
 | 21 | Movimento, animação, sneak, mira e queda | 3 | WASD, Shift/Alt, aim/strafe, root motion, colisão, queda e ataques animados usando Human e AnimSets originais; testes de controle e mapa; grande parte dos estados/ramificações do jogo continua pendente |
 | 22 | Contexto, portas, janelas e travessias | 2,5 | `player_window.rs`, contexto de portas, locks, chaves, barricadas, travessias e aproximação real com cancelamento/validação; cobertura parcial, não todos os móveis, veículos ou estados especiais |
@@ -43,7 +43,7 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 29 | Scripts de itens, classes e registries | 2 | `scripting/item.rs`, `inventory/runtime/item.rs`; scripts e subclasses selecionadas; muitas classes originais não instanciáveis |
 | 30 | Inventário, containers e transferências | 2 | `desktop_inventory.rs`, `runtime/container.rs`, `inventory_timed.rs`; Lua original, transferências cronometradas, bolsas limitadas e munição/magazine admitidos; loot, drop geral e classes amplas faltam |
 | 31 | Comer, beber, preparar e cozinhar | 1 | `player_consumption.rs`, `player_drink.rs`; comidas/bebidas admitidas; cozinha, deterioração, preparos e recipientes faltam |
-| 32 | Loot original, geração e distribuição de itens | 0 | scripts e tabelas são carregados; geração/rolagem original completa de loot no mundo não integrada |
+| 32 | Loot original, geração e distribuição de itens | 1 | Revisão de 2026-12-20: os contêineres do mapa de um mundo novo são enchidos como no original (`chunkcontainers`, `chunkloot`, `worlditem`); faltam itens com fluidos, rádios, freezers e os chunks sem loot de um jogo continuado |
 | 33 | Receitas, crafting e fabricação | 0 | parsers originais de CraftRecipe/TimedAction; execução genérica, consumo e produção em entidades não integrados |
 | 34 | Construção e desmonte de estruturas | 1,5 | janelas/portas/barricadas de madeira/metal verificadas, consumo/XP/save; sistema geral de construção ausente |
 | 35 | Eletricidade, água, aparelhos, fogo e sistemas de entidades | 0 | `entity/components/` e parsers parciais, sem loop geral demonstrado de aparelhos/infraestrutura |
@@ -61,19 +61,19 @@ Uma classe Rust, um carregador de asset, um método citado em comentário, um te
 | 47 | Persistência de player, equipamentos e inventário | 2 | `client/saved_player_keys.rs`, runtime item/save: player v249, mãos, acessórios, chaves, bolsas e frames de seis armas/cinco magazines aceitos pelo Java original; roupas arbitrárias, estados e entidades não admitidos preservados opacos |
 | 48 | Multiplayer, rede, chat, servidor e administração | 0 | `zombie/network/` é essencialmente suporte/serialização isolado; nenhum multiplayer operacional equivalente |
 | 49 | Configuração, sandbox, traduções e modding | 0,5 | partes de Translator, Config e Lua; extensibilidade/mods live não compatíveis em geral |
-| 50 | Ciclo da aplicação, menus gerais e mapa UI | 1,5 | Revisão de 2026-12-13: `zomboid-client --menu`: logos, termos e menu principal com o Lua original; "Continuar" monta o mundo durante a tela de carregamento e o clique chega ao mundo em ~0,1 s (`gameloading`, `loadingqueue`); jogo novo jogável; tela de opções quebrada (desenho e aplicar), termos repetidos a cada abertura, resolução e animação do carregamento em correção |
+| 50 | Ciclo da aplicação, menus gerais e mapa UI | 2 | Revisão de 2026-12-20: opções, resolução, tela cheia e termos corrigidos; "Sair" salva e volta ao menu principal; a rolagem das opções e o mapa em jogo ainda não. Revisão de 2026-12-13: `zomboid-client --menu`: logos, termos e menu principal com o Lua original; "Continuar" monta o mundo durante a tela de carregamento e o clique chega ao mundo em ~0,1 s (`gameloading`, `loadingqueue`); jogo novo jogável |
 
 ## Agregação, sem extrapolar os números
 
 | Família | Áreas | Pontos | Índice interno |
 |---|---:|---:|---:|
-| Mundo, mapas e ambiente | 1–10 | 14,5 / 40 | 36,25% |
-| Renderização, UI e áudio | 11–18 | 15 / 32 | 46,88% |
-| Personagem e sobrevivência | 19–28 | 14 / 40 | 35% |
-| Itens, crafting e construção | 29–35 | 6,5 / 28 | 23,21% |
+| Mundo, mapas e ambiente | 1–10 | 15 / 40 | 37,5% |
+| Renderização, UI e áudio | 11–18 | 15,5 / 32 | 48,44% |
+| Personagem e sobrevivência | 19–28 | 14,5 / 40 | 36,25% |
+| Itens, crafting e construção | 29–35 | 7,5 / 28 | 26,79% |
 | Agentes e atividades do mundo | 36–43 | 4,5 / 32 | 14,06% |
-| Lua, persistência, rede e plataforma | 44–50 | 10 / 28 | 35,71% |
-| **Total de 50 domínios** | **1–50** | **64,5 / 200** | **32,25%** |
+| Lua, persistência, rede e plataforma | 44–50 | 10,5 / 28 | 37,5% |
+| **Total de 50 domínios** | **1–50** | **67,5 / 200** | **33,75%** |
 
 São pesos iguais **por domínio funcional**; é impossível inferir a proporção de linhas de código, horas faltantes ou valor percebido pelo jogador desse índice. Um resultado 30,5% **não** autoriza dizer que 30% das interações do jogo são idênticas ao original. Se o requisito for contar **somente** funções inteiras que não tenham lacuna significativa de paridade, nenhum dos 50 domínios atualmente atinge a nota 4, portanto a porcentagem de sistemas *certificados integralmente completos* é zero. O projeto possui muitas partes reais funcionando, mas ainda é um port incompleto.
 
@@ -83,6 +83,10 @@ São pesos iguais **por domínio funcional**; é impossível inferir a proporç�
 - `docs/CLASS_LEDGER.md` registra na sua **última geração** **660/3.432 classes tocadas (19,23%)** e **2.670/46.318 nomes de métodos citados em comentários Rust (5,76%)** (2026-12-07). É um **snapshot de rastreabilidade**, não uma medição corrente de métodos implementados ou de equivalência. Portes novos ainda não retratados no ledger não devem ser implicitamente classificados como ausentes.
 - Os **48/104 (46,2%)** de `docs/PLAYER_COVERAGE.md` referem-se apenas a **26 áreas do personagem local**, com escala e escopo diferentes; não são porcentagem global. O valor do painel ponderado do site usa pesos e critérios diferentes; não deve ser confundido com o índice global de 50 domínios.
 - Oráculos Java/Rust que reproduzem bytes (por exemplo tiles, Lua, modelos, propriedades, saves) demonstram **equivalência nos cenários medidos**, não cobertura de todos os branches nem integração jogável. Há oráculos diferenciais e testes registrados nas revisões anteriores, mas alguns hashes históricos continuam discrepantes em condições documentadas. A última rodada publicada de combate relatou 245 testes comuns de engine e 51 de client, além de fixtures específicas; esses resultados não foram reexecutados nesta atualização de estatísticas.
+
+## Revisão parcial de 2026-12-20
+
+Estado `d892b3f`, Windows, jogo 42.23. Reavaliados só os domínios que os commits desde `e73db2b` tocaram. Subiram 10, 16, 19, 32 e 50. Ficaram iguais: 15 (a luz dos personagens e os telhados entraram, mas a borda da escuridão em blocos e a sombra do personagem diferem do original), 45 (faltam APIs que o início do jogo chama, como `getClimateManager`), 46 (o que se tira de um contêiner não é gravado) e 47 (o "Continuar" grava posição e estado, não os itens). No painel do site: renderização 57%, gameplay 28%, saves 42%. Os demais domínios não foram reavaliados.
 
 ## Revisão parcial de 2026-12-07
 
