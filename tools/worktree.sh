@@ -21,8 +21,19 @@ case "$1" in
     # .gitignore lists `decompiled/` and `profile/` (directories); a symlink needs its own exclude entry
     exclude="$(git rev-parse --git-common-dir)/info/exclude"
     for e in /decompiled /profile; do grep -qx "$e" "$exclude" 2>/dev/null || echo "$e" >> "$exclude"; done
-    ln -s "$main/decompiled" "$dir/decompiled"
-    ln -s "$main/profile" "$dir/profile"
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*)
+        for link in decompiled profile; do
+          if [ -d "$main/$link" ]; then
+            cmd //c mklink /J "$(cygpath -w "$dir/$link")" "$(cygpath -w "$main/$link")" >/dev/null
+          fi
+        done
+        ;;
+      *)
+        ln -s "$main/decompiled" "$dir/decompiled"
+        ln -s "$main/profile" "$dir/profile"
+        ;;
+    esac
     mkdir -p "$dir/target/oracle"
     # luaexpose.txt is the measurement tools/gen_lua_expose.py reads; it is produced by `sh tools/oracle.sh luaexpose`
     [ -f target/oracle/luaexpose.txt ] && cp target/oracle/luaexpose.txt "$dir/target/oracle/"

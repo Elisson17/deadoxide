@@ -128,23 +128,47 @@ pub fn canonical_path(abs: &str) -> Option<String> {
     Some(collapse(abs))
 }
 
+/// True for a Windows drive-prefixed path (`C:` / `C:/...`).
+fn is_windows_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
 /// The `collapse` of `JDK_Canonicalize`: `.` names dropped, a `..` name drops itself and the name before it.
 fn collapse(path: &str) -> String {
+    let win_drive = is_windows_drive(path);
     let mut names: Vec<&str> = Vec::new();
     for n in path.split('/').filter(|n| !n.is_empty()) {
         match n {
             "." => {}
             ".." => {
-                names.pop();
+                if !win_drive || names.len() > 1 {
+                    names.pop();
+                }
             }
             n => names.push(n),
         }
     }
-    format!("/{}", names.join("/"))
+    if win_drive {
+        if names.len() == 1 {
+            format!("{}/", names[0])
+        } else {
+            names.join("/")
+        }
+    } else {
+        format!("/{}", names.join("/"))
+    }
 }
 
 fn slashes(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
+    let s = p.to_string_lossy().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/UNC/") {
+        format!("//{rest}")
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        s
+    }
 }
 
 /// java.io.File.listFiles: the entries of `dir` in the order the file system lists them; `None` when `dir` is not a
@@ -234,7 +258,7 @@ impl ZomboidFileSystem {
 
     /// java.io.File.getAbsolutePath with the working directory at the game folder.
     fn absolute(&self, normalized: &str) -> String {
-        if normalized.starts_with('/') {
+        if normalized.starts_with('/') || is_windows_drive(normalized) {
             normalized.to_string()
         } else if normalized.is_empty() {
             self.base.clone()
@@ -806,14 +830,16 @@ fn search_folders(fo: &Path, load_list: &mut Vec<String>) {
 
 /// java.net.URI.normalize of a path: `.` segments dropped, `seg/..` pairs folded (a leading `..` stays).
 fn normalize_uri_path(path: &str) -> String {
-    let absolute = path.starts_with('/');
+    let leading_slash = path.starts_with('/');
+    let win_drive = is_windows_drive(path);
+    let absolute = leading_slash || win_drive;
     let trailing = path.ends_with('/');
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
-                if matches!(out.last(), Some(s) if *s != "..") {
+                if matches!(out.last(), Some(s) if *s != "..") && (!win_drive || out.len() > 1) {
                     out.pop();
                 } else if !absolute {
                     out.push("..");
@@ -823,7 +849,7 @@ fn normalize_uri_path(path: &str) -> String {
         }
     }
     let mut r = String::new();
-    if absolute {
+    if leading_slash {
         r.push('/');
     }
     r.push_str(&out.join("/"));
@@ -835,11 +861,21 @@ fn normalize_uri_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_uri_path;
+    use std::path::Path;
+
+    use super::{collapse, normalize_uri_path, slashes};
 
     #[test]
     fn uri_normalize_folds_dot_segments() {
         assert_eq!(normalize_uri_path("/a/b/./c/../../d.xml"), "/a/d.xml");
         assert_eq!(normalize_uri_path("/a/b/"), "/a/b/");
+        assert_eq!(normalize_uri_path("c:/a/b/./c/../../d.xml"), "c:/a/d.xml");
+    }
+
+    #[test]
+    fn windows_verbatim_and_drive_paths_stay_rooted() {
+        assert_eq!(slashes(Path::new(r"\\?\C:\Game\media")), "C:/Game/media");
+        assert_eq!(collapse("C:/Game/a/../b"), "C:/Game/b");
+        assert_eq!(collapse("C:/../../Game"), "C:/Game");
     }
 }

@@ -7,13 +7,15 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 fn game_root() -> Option<PathBuf> {
-    let root = std::env::var_os("PZ_ROOT")
+    let env_root = std::env::var_os("PZ_ROOT").or_else(|| std::env::var_os("PZ_GAME_ROOT"));
+    let root = env_root
+        .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
-    if std::env::var_os("PZ_ROOT").is_some() {
+    if env_root.is_some() {
         assert!(
             root.join("media/newtiledefinitions.tiles").is_file(),
-            "invalid PZ_ROOT: {}",
+            "invalid PZ_ROOT/PZ_GAME_ROOT: {}",
             root.display()
         );
     }
@@ -242,27 +244,31 @@ fn stairs_match_original() {
 
 #[test]
 fn sandbox_matches_original() {
-    let save = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../profile/Saves/Sandbox/2026-11-07_22-34-13/map_sand.bin"
-    );
-    if !std::path::Path::new(save).exists() {
+    let Some(save) = profile_save() else {
         eprintln!("SKIPPED sandbox: the isolated profile's save is not present");
         return;
+    };
+    let sand = format!("{save}/map_sand.bin");
+    if !std::path::Path::new(&sand).exists() {
+        eprintln!("SKIPPED sandbox: {sand} is not present");
+        return;
     }
-    check("sandbox", &[save]);
+    check("sandbox", &[&sand]);
 }
 
 /// The isolated profile's save the save-loading oracles read (not committed; skipped when absent).
 fn profile_save() -> Option<String> {
-    let save = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../profile/Saves/Sandbox/2026-11-07_22-34-13"
-    );
-    std::path::Path::new(save)
+    let save = std::env::var("PZ_PROFILE_SAVE").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../profile/Saves/Sandbox/2026-11-07_22-34-13"
+        )
+        .to_string()
+    });
+    std::path::Path::new(&save)
         .join("map")
         .exists()
-        .then(|| save.to_string())
+        .then_some(save)
 }
 
 #[test]
@@ -1365,13 +1371,14 @@ fn loot_matches_original() {
     // tables (and the loot scenarios rolled over them); a fresh scratch cache dir, as luagame's
     let scratch = std::env::temp_dir().join("pz-oracle-hashes-loot");
     let _ = std::fs::remove_dir_all(&scratch);
-    let scenarios = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/loot_scenarios.txt"),
-    )
-    .expect("tests/loot_scenarios.txt");
-    let mut args = vec![scratch.to_str().expect("utf-8 path")];
-    args.extend(scenarios.split_whitespace());
-    check("loot", &args);
+    let scenarios = format!(
+        "@{}",
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/loot_scenarios.txt")
+            .to_str()
+            .expect("utf-8 path")
+    );
+    check("loot", &[scratch.to_str().expect("utf-8 path"), &scenarios]);
     let _ = std::fs::remove_dir_all(&scratch);
 }
 

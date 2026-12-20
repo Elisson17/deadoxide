@@ -1,0 +1,4 @@
+# Oracle case files and shell scripts require exact LF bytes on Windows checkouts.
+tests/**/*.txt text eol=lf
+tests/golden/** text eol=lf
+tools/*.sh text eol=lf

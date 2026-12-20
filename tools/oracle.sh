@@ -11,31 +11,65 @@ if [ -x "$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo" ]; 
 else
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
-ROOT=$(cd "${PZ_ROOT:-..}" && pwd) || exit 2
-HERE=$(pwd)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WIN=1; CP_SEP=";" ;;
+  *) IS_WIN=0; CP_SEP=":" ;;
+esac
+npath() {
+  if [ "$IS_WIN" = 1 ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    sha256sum "$1" | cut -d' ' -f1 | sed 's/^\\//'
+  fi
+}
+ROOT=$(npath "$(cd "${PZ_ROOT:-${PZ_GAME_ROOT:-..}}" && pwd)") || exit 2
+HERE=$(npath "$(pwd)")
+SAVE=$(npath "${PZ_PROFILE_SAVE:-$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13}")
+# Prefer a JDK 25+ javac/java (needed for --release 25 probes and the 42.21.0 jar).
+JAVAC=${JAVAC:-javac}
+JAVA=${JAVA:-java}
+if [ "$IS_WIN" = 1 ] && ! "$JAVAC" --release 25 -version >/dev/null 2>&1; then
+  for d in "/c/Program Files/Eclipse Adoptium"/jdk-25*/bin "/c/Program Files/Java"/jdk-25*/bin "/c/Program Files/Microsoft"/jdk-25*/bin; do
+    if [ -x "$d/javac.exe" ] && [ -x "$d/java.exe" ]; then
+      JAVAC="$d/javac.exe"; JAVA="$d/java.exe"; break
+    fi
+  done
+fi
+LF='
+'
+run_java() {
+  if [ "$IS_WIN" = 1 ]; then
+    "$JAVA" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 "-Dline.separator=$LF" "$@"
+  else
+    "$JAVA" "$@"
+  fi
+}
 mkdir -p target/oracle target/original-probe tests/golden/engine
 cargo build -q --release -p zomboid-engine || exit 1
 fail=0
 # JDK 26+ recognizes this option; JDK 25 rejects it. Preserve the opt-in
 # where available without preventing the older runtime from starting probes.
 java_with_final_field_mutation() {
-  if java --enable-final-field-mutation=ALL-UNNAMED -version >/dev/null 2>&1; then
-    java --enable-final-field-mutation=ALL-UNNAMED "$@"
+  if "$JAVA" --enable-final-field-mutation=ALL-UNNAMED -version >/dev/null 2>&1; then
+    run_java --enable-final-field-mutation=ALL-UNNAMED "$@"
   else
-    java "$@"
+    run_java "$@"
   fi
 }
 # case <name> <ProbeClass> [probe args...]   (pz-dump gets: <name> <root> [args...])
 run_case() {
   name=$1; probe=$2; shift 2
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && run_java -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (java probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -43,21 +77,30 @@ run_case() {
 }
 # jre_case <name> <ProbeClass> [probe args...]: like run_case, on the game's own bundled JRE (the JDK library
 # behaviour the game really has: UTF-8 decoding, Double.parseDouble), the probe compiled for it.
-if [ -z "${PZ_JRE:-}" ] && [ -x "$ROOT/jre64/bin/java" ]; then
-  PZ_JRE="$ROOT/jre64/bin/java"
+if [ -z "${PZ_JRE:-}" ]; then
+  if [ "$IS_WIN" = 1 ] && [ -x "$ROOT/jre64/bin/java.exe" ]; then
+    PZ_JRE="$ROOT/jre64/bin/java.exe"
+  elif [ -x "$ROOT/jre64/bin/java" ]; then
+    PZ_JRE="$ROOT/jre64/bin/java"
+  fi
 fi
 PZ_JRE=${PZ_JRE:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-$( [ "$(uname -m)" = arm64 ] && echo aarch64 || echo x86_64 )/Contents/Home/bin/java"}
 jre_case() {
   name=$1; probe=$2; shift 2
   [ -x "$PZ_JRE" ] || { echo "FAIL $name: no game JRE at $PZ_JRE (set PZ_JRE)"; fail=1; return; }
-  javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && "$PZ_JRE" -cp "$HERE/target/original-probe-jre:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  if [ "$IS_WIN" = 1 ]; then
+    run_jre() { "$PZ_JRE" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 "-Dline.separator=$LF" "$@"; }
+  else
+    run_jre() { "$PZ_JRE" "$@"; }
+  fi
+  (cd "$ROOT" && run_jre -cp "$HERE/target/original-probe-jre${CP_SEP}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (java probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -65,26 +108,29 @@ jre_case() {
 }
 # server_case <name> <ProbeClass> [args...]: the probe runs INSIDE the fully booted original (ServerHarness.java): a
 # headless dedicated server from the pinned jar, natives for this OS from $PZ_NATIVES, fresh scratch cache dir, fixed seed.
-# Prefer the native libraries beside the player's game jar (Linux/GOG installs),
+# Prefer the native libraries beside the player's game jar (Linux/GOG/Windows installs),
 # while preserving the macOS bundle fallback and explicit environment overrides.
 if [ -z "${PZ_NATIVES:-}" ]; then
   if [ -d "$ROOT/natives" ]; then
     PZ_NATIVES="$ROOT/natives"
+  elif [ "$IS_WIN" = 1 ]; then
+    PZ_NATIVES="$ROOT"
   else
     PZ_NATIVES="$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/Java"
   fi
 fi
+PZ_NATIVES=$(npath "$PZ_NATIVES")
 server_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { echo "FAIL $name (server probe): Java stack trace and recent logs:"; tail -n 40 "target/oracle/$name.java.err"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -93,22 +139,32 @@ server_case() {
 # server_case_x86 <name> <ProbeClass> [args...]: like server_case, on the game's bundled x86_64 JRE with the x86_64 slice
 # of its natives (under Rosetta on an arm64 Mac). The port follows the x86-64 build of `libjassimp`: on arm64 some
 # rotation keys of the animation clips are one ulp off, which a turning zombie passes on to its look angle.
-if [ -z "${PZ_JRE_X86:-}" ] && [ "$(uname -m)" = x86_64 ] && [ -x "$ROOT/jre64/bin/java" ]; then
-  PZ_JRE_X86="$ROOT/jre64/bin/java"
+if [ -z "${PZ_JRE_X86:-}" ]; then
+  if [ "$IS_WIN" = 1 ] && [ -x "$ROOT/jre64/bin/java.exe" ]; then
+    PZ_JRE_X86="$ROOT/jre64/bin/java.exe"
+  elif [ "$(uname -m)" = x86_64 ] && [ -x "$ROOT/jre64/bin/java" ]; then
+    PZ_JRE_X86="$ROOT/jre64/bin/java"
+  fi
 fi
 PZ_JRE_X86=${PZ_JRE_X86:-"$HOME/Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents/PlugIns/jre-x86_64/Contents/Home/bin/java"}
 server_case_x86() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] && [ -x "$PZ_JRE_X86" ] || { echo "FAIL $name: no natives or x86_64 JRE (set PZ_NATIVES, PZ_JRE_X86)"; fail=1; return; }
-  emu=""; [ "$(uname -m)" = arm64 ] && emu="arch -x86_64"
-  javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-x86 tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-x86 tests/original_probe/ServerHarness.java "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  (cd "$ROOT" && $emu "$PZ_JRE_X86" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-x86:projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  if [ "$(uname -m)" = arm64 ]; then
+    run_x86() { arch -x86_64 "$PZ_JRE_X86" "$@"; }
+  elif [ "$IS_WIN" = 1 ]; then
+    run_x86() { "$PZ_JRE_X86" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 "-Dline.separator=$LF" "$@"; }
+  else
+    run_x86() { "$PZ_JRE_X86" "$@"; }
+  fi
+  (cd "$ROOT" && run_x86 -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-x86${CP_SEP}projectzomboid.jar" "$probe" "$HERE/target/oracle/pz-oracle-$name" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { grep -n 'ORACLE\|Exception' target/oracle/$name.java.err | tail -5; echo "FAIL $name (server probe, x86_64)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -120,15 +176,15 @@ server_case_x86() {
 game_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (game probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -137,10 +193,10 @@ game_case() {
 # game_measure <name> <ProbeClass> [args...]: a game probe whose output is input data for a generator (no Rust side).
 game_measure() {
   name=$1; probe=$2; shift 2
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
   scratch="$HERE/target/oracle/pz-oracle-$name"; rm -rf "$scratch"
-  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" "$probe" "$scratch" "$@" >"$HERE/target/oracle/$name.txt" 2>"$HERE/target/oracle/$name.err") \
     || { tail -5 target/oracle/$name.err; echo "FAIL $name (game probe)"; fail=1; return; }
   echo "MEASURED $name: target/oracle/$name.txt ($(wc -l <target/oracle/$name.txt | tr -d ' ') lines)"
 }
@@ -151,15 +207,21 @@ ai_case() {
   name=$1; probe=$2; shift 2
   [ -d "$PZ_NATIVES" ] || { echo "FAIL $name: no natives in $PZ_NATIVES (set PZ_NATIVES)"; fail=1; return; }
   [ -x "$PZ_JRE_X86" ] || { echo "FAIL $name: no x86-64 JRE at $PZ_JRE_X86 (set PZ_JRE_X86)"; fail=1; return; }
-  javac -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
+  "$JAVAC" -nowarn --release 25 -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -sourcepath tests/original_probe -d target/original-probe-jre "tests/original_probe/$probe.java" 2>target/oracle/$name.javac \
     || { cat target/oracle/$name.javac; echo "FAIL $name (javac)"; fail=1; return; }
-  if [ "$(uname -m)" = arm64 ]; then run_x86() { arch -x86_64 "$PZ_JRE_X86" "$@"; }; else run_x86() { "$PZ_JRE_X86" "$@"; }; fi
-  (cd "$ROOT" && run_x86 --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-jre:projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
+  if [ "$(uname -m)" = arm64 ]; then
+    run_x86() { arch -x86_64 "$PZ_JRE_X86" "$@"; }
+  elif [ "$IS_WIN" = 1 ]; then
+    run_x86() { "$PZ_JRE_X86" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 "-Dline.separator=$LF" "$@"; }
+  else
+    run_x86() { "$PZ_JRE_X86" "$@"; }
+  fi
+  (cd "$ROOT" && run_x86 --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe-jre${CP_SEP}projectzomboid.jar" "$probe" "$@" >"$HERE/target/oracle/$name.java.txt" 2>"$HERE/target/oracle/$name.java.err") \
     || { tail -5 target/oracle/$name.java.err; echo "FAIL $name (assimp probe)"; fail=1; return; }
   ./target/release/pz-dump "$name" "$ROOT" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
-    shasum -a 256 target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.sha256
+    sha256_of target/oracle/$name.java.txt >tests/golden/engine/$name.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"
   else
     echo "FAIL $name: first differences:"; diff target/oracle/$name.java.txt target/oracle/$name.rust.txt | head -6; fail=1
@@ -170,9 +232,9 @@ sel() { [ "$want" = all ] || [ "$want" = "$1" ]; }
 sel tiledefs && run_case tiledefs TileDefsProbe
 # every media/fonts/**/*.fnt (and media/*.fnt) through AngelCodeFont, and TextManager.Init per language and font size
 sel fonts && game_case fonts FontsProbe
-sel sandbox && run_case sandbox SandboxProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/map_sand.bin"
+sel sandbox && run_case sandbox SandboxProbe "$SAVE/map_sand.bin"
 sel lotheaders && run_case lotheaders LotHeadersProbe "Muldraugh, KY"
-sel worlddictionary && run_case worlddictionary WorldDictionaryProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/WorldDictionary.bin"
+sel worlddictionary && run_case worlddictionary WorldDictionaryProbe "$SAVE/WorldDictionary.bin"
 sel lotpack && run_case lotpack LotPackProbe "Muldraugh, KY" 30 43 34 47
 # the whole map (4.2 GB of lotpacks, minutes): sh tools/oracle.sh lotpack-all
 [ "$want" = lotpack-all ] && run_case lotpack LotPackProbe "Muldraugh, KY" 0 0 99 99
@@ -186,19 +248,19 @@ sel entitysprites && server_case entitysprites EntitySpritesProbe
 sel specialcollide && server_case specialcollide SpecialCollideProbe 129 182
 sel basements && server_case basements BasementsProbe 30 43 34 47
 # every chunk of the isolated profile's save, loaded by the original server and by the port
-sel chunksave && server_case chunksave ChunkSaveProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel chunksave && server_case chunksave ChunkSaveProbe "$SAVE"
 # the save's basements (map_basements.bin, seeded into the server's save) and map_meta.bin, read by IsoMetaGrid.load
-sel mapmeta && server_case mapmeta MapMetaProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel mapmeta && server_case mapmeta MapMetaProbe "$SAVE"
 # the save's zones (map_zone.bin) read by IsoMetaGrid.loadZone into the booted world's meta grid
-sel mapzone && server_case mapzone MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel mapzone && server_case mapzone MapZoneProbe "$SAVE"
 # the same plus the outline of every wide polyline zone (native ClipperOffset + the Clipper64 union, ported Clipper2)
-sel zoneoutlines && server_case zoneoutlines MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" outlines
+sel zoneoutlines && server_case zoneoutlines MapZoneProbe "$SAVE" outlines
 # the same plus Zone.getTotalArea of every zone: the native Clipper union and earcut triangles of polygons and outlines
-sel zonetriangles && server_case zonetriangles MapZoneProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" triangles
+sel zonetriangles && server_case zonetriangles MapZoneProbe "$SAVE" triangles
 # the save's metagrid/metacell_*.bin (IsoMetaCell.load) and map_animals.bin (IsoMetaGrid.loadAnimalZones)
-sel animalzones && server_case animalzones AnimalZonesProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel animalzones && server_case animalzones AnimalZonesProbe "$SAVE"
 # the save's map_t.bin (GameTime.load with ClimateManager.load) as a single-player game reads it
-sel gametime && server_case gametime GameTimeProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel gametime && server_case gametime GameTimeProbe "$SAVE"
 # the original ClimateManager (with ClimateValues, ClimateForecaster, WeatherPeriod, ThunderStorm) stepped over simulated days
 # inside the booted dedicated server; scenarios seed:year:month:day:hour:days[:options]: a summer week; spring storms with
 # running thunder clouds; a winter blizzard; a tropical storm; then the sandbox options (Rain, ClimateCycle, FogCycle,
@@ -458,9 +520,9 @@ sel pathfindnative && server_case pathfindnative PathProbe \
   "psearch:1033:1457:1038:1462:100:8:player:native" "psearch:1033:1457:1038:1462:150:21:zombie:sq:native" \
   "psearch:1033:1457:1038:1462:150:22:player:sq:native" "psearch:1033:1457:1038:1462:100:23:crawler:sq:native"
 # the save's global_mod_data.bin (GlobalModData.load) and iTrack.bin (InstanceTracker.load, exported as text and CSV)
-sel moddata && server_case moddata ModDataProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel moddata && server_case moddata ModDataProbe "$SAVE"
 # the outfits of media/clothing/clothing.xml (OutfitManager) and PersistentOutfits with the save's z_outfits.bin
-sel outfits && server_case outfits OutfitsProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel outfits && server_case outfits OutfitsProbe "$SAVE"
 # media/fileGuidTable.xml and every clothing item file through OutfitManager.getClothingItem
 sel clothingitems && server_case clothingitems ClothingItemsProbe
 sel outfitrandom && server_case outfitrandom OutfitRandomProbe
@@ -533,7 +595,7 @@ sel luaboot && game_case luaboot LuaBootProbe shared client
 sel luagame && game_case luagame LuaGameProbe shared client
 # the original ItemPickerJava on the game's own distribution Lua (shared + server, the distribution merge events, then
 # Parse and InitSandboxLootSettings): the parsed tables sorted by key
-sel loot && game_case loot LootProbe $(cat "$HERE/tests/loot_scenarios.txt")
+sel loot && game_case loot LootProbe "@$HERE/tests/loot_scenarios.txt"
 # measurement only (no Rust side): what the original LuaManager.init exposes, the input of tools/gen_lua_expose.py
 [ "$want" = luaexpose ] && game_measure luaexpose LuaExposeProbe
 sel doortoggle && { cp tests/golden/engine/specialcollide.sha256 target/oracle/sc.keep 2>/dev/null; server_case specialcollide SpecialCollideProbe 129 182 toggle; mv tests/golden/engine/specialcollide.sha256 tests/golden/engine/doortoggle.sha256 2>/dev/null; cp target/oracle/sc.keep tests/golden/engine/specialcollide.sha256 2>/dev/null; }
@@ -543,8 +605,8 @@ sel stairs && server_case stairs StairsProbe 126 181
 # mover: a character walked over two staircases; the Rust side is the scene crate's example, not pz-dump.
 mover_case() {
   args="8118.5 11615.5 0 -0.1 45 8077.5 11612.5 -0.1 0 45"
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverProbe.java 2>target/oracle/mover.javac || { echo "FAIL mover (javac)"; fail=1; return; }
-  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverProbe.java 2>target/oracle/mover.javac || { echo "FAIL mover (javac)"; fail=1; return; }
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" MoverProbe "$HERE/target/oracle/pz-oracle-mover" 126 181 $args >"$HERE/target/oracle/mover.java.txt" 2>"$HERE/target/oracle/mover.java.err") || { echo "FAIL mover (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_walk -- "$ROOT" 31 45 $args >target/oracle/mover.rust.txt 2>target/oracle/mover.rust.err || { echo "FAIL mover (rust)"; fail=1; return; }
   if cmp -s target/oracle/mover.java.txt target/oracle/mover.rust.txt; then
     cp target/oracle/mover.java.txt tests/golden/mover_stairs.txt
@@ -557,8 +619,8 @@ sel mover && mover_case
 # movercollide: objects pushed against the walls, doors and furniture of the spawn house (and up a staircase).
 movercollide_case() {
   cell=$1; rc=$2; shift 2
-  javac -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverCollideProbe.java 2>target/oracle/mc.javac || { echo "FAIL movercollide (javac)"; fail=1; return; }
-  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe:projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
+  "$JAVAC" -nowarn -encoding UTF-8 -cp "$ROOT/projectzomboid.jar" -d target/original-probe tests/original_probe/ServerHarness.java tests/original_probe/MoverCollideProbe.java 2>target/oracle/mc.javac || { echo "FAIL movercollide (javac)"; fail=1; return; }
+  (cd "$ROOT" && java_with_final_field_mutation -Djava.awt.headless=true -Djava.library.path="$PZ_NATIVES" -Xmx4g -cp "$HERE/target/original-probe${CP_SEP}projectzomboid.jar" MoverCollideProbe "$HERE/target/oracle/pz-oracle-mc" $cell "$@" >"$HERE/target/oracle/mc.java.txt" 2>"$HERE/target/oracle/mc.java.err") || { echo "FAIL movercollide (server probe)"; fail=1; return; }
   cargo run -q --release -p zomboid-scene --example mover_collide -- "$ROOT" $rc "$@" >target/oracle/mc.rust.txt 2>target/oracle/mc.rust.err || { echo "FAIL movercollide (rust)"; fail=1; return; }
   if cmp -s target/oracle/mc.java.txt target/oracle/mc.rust.txt; then
     cp target/oracle/mc.java.txt "tests/golden/mover_collide_$(echo $rc | tr ' ' '_').txt"
@@ -587,22 +649,22 @@ sel sounds && server_case sounds SoundsProbe "$HERE/tests/sounds_cases.txt" "$HE
 # Global object systems (gos_*.bin): the player's five real files, a file the ORIGINAL writer makes and hand-made broken
 # ones; the second argument is the folder the probe (re)writes those crafted files into (tests/gos_crafted, our own
 # data, committed) for the Rust side to read
-sel gos && server_case gos GosProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/gos_crafted"
+sel gos && server_case gos GosProbe "$SAVE" "$HERE/tests/gos_crafted"
 # Small world-level files (map_worldgen.bin, map_symbols.bin, statistics.bin, metadata.bin): the real files, the ones the
 # ORIGINAL writers make, hand-made broken ones and the writer file cut at every length (tests/savemeta_crafted)
-sel savemeta && server_case savemeta SaveMetaProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/savemeta_crafted"
+sel savemeta && server_case savemeta SaveMetaProbe "$SAVE" "$HERE/tests/savemeta_crafted"
 # map_visited.bin (WorldMapVisited): the real file, the original's mutators and writer, and hand-made files of the current
 # and the legacy formats (tests/visited_cases.txt); args: the commands, then the save folder for the real file
-sel visited && server_case visited VisitedProbe "$HERE/tests/visited_cases.txt" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel visited && server_case visited VisitedProbe "$HERE/tests/visited_cases.txt" "$SAVE"
 # isoregiondata/datachunk_*.bin and RegionHeader.bin (the saved part of IsoRegions): IsoRegionWorker.loadSaveMap on the real folder
 # and on the scenario folders of tests/isoregion_crafted (the ORIGINAL writer's files and hand-made ones, written by the probe)
-sel isoregion && server_case isoregion IsoRegionProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/isoregion_crafted"
+sel isoregion && server_case isoregion IsoRegionProbe "$SAVE" "$HERE/tests/isoregion_crafted"
 # erosion.ini (ErosionConfig.readFile/writeFile): the real file and the hand-made ones of tests/erosionini_crafted
-sel erosionini && server_case erosionini ErosionIniProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/erosionini_crafted"
+sel erosionini && server_case erosionini ErosionIniProbe "$SAVE" "$HERE/tests/erosionini_crafted"
 # map_t.bin's GMTM header and map_ver.bin (IsoWorld.readWorldVersion, GameWindow.ReadString(DataInputStream)): the real files and the pairs the probe writes to tests/mapver_crafted
-sel mapver && server_case mapver MapVerProbe "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" "$HERE/tests/mapver_crafted"
+sel mapver && server_case mapver MapVerProbe "$SAVE" "$HERE/tests/mapver_crafted"
 # The radio (ZomboidRadio, RadioScriptManager, RadioChannel/Script/BroadCast/Line, RadioData.xml, RADIO_SAVE.txt, RadioTranslationData): the commands of tests/radio_cases.txt on the original and on the port; crafted files are in tests/radio_crafted, the 4th argument is the player's own save (its RADIO_SAVE.txt is read as @real)
-sel radio && server_case radio RadioProbe "$HERE/tests/radio_cases.txt" "$HERE/tests/radio_crafted" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13"
+sel radio && server_case radio RadioProbe "$HERE/tests/radio_cases.txt" "$HERE/tests/radio_crafted" "$SAVE"
 # 3D models and animation clips (E59). The `.txt` models of media/models and the `.txt` animations of media/animsold through
 # ModelLoader.loadTxt (pure Java) in several (static, reverse, skinnedTo) combinations: format, vertex floats, element
 # indices, bones, matrices, clips, keyframes and the per-bone tables, section digests (full dumps: TxtModelsProbe full <file>)
@@ -650,8 +712,8 @@ sel inventory && server_case inventory InventoryProbe "$HERE/tests/inventory_cas
 # and player loaders find in the isolated profile's save (`pz-dump invcorpus` writes them as rawitem/rawcont cases; nothing of the save
 # is committed), loaded by the original and by the port, their state printed, and saved again (equal to the game's bytes or not)
 if sel invbytes; then
-  if [ -f "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13/players.db" ] \
-     && ./target/release/pz-dump invcorpus "$ROOT" "$HERE/profile/Saves/Sandbox/2026-11-07_22-34-13" >target/oracle/invbytes.cases 2>target/oracle/invbytes.corpus.err; then
+  if [ -f "$SAVE/players.db" ] \
+     && ./target/release/pz-dump invcorpus "$ROOT" "$SAVE" >target/oracle/invbytes.cases 2>target/oracle/invbytes.corpus.err; then
     server_case invbytes InventoryProbe "$HERE/target/oracle/invbytes.cases"
   else
     echo "FAIL invbytes: no corpus (the isolated profile's save, or pz-dump invcorpus)"; fail=1

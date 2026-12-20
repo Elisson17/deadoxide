@@ -14997,15 +14997,30 @@ pub fn loot(root: &Path, cache_dir: &str, scenarios: &[String]) -> Result<String
     // the Moveable scripts instanced so far persist over the scenarios of one run (the original's scripts do)
     let mut moveables = std::collections::HashSet::new();
     for spec in scenarios {
-        loot_scenario(
-            &mut out,
-            spec,
-            &startup,
-            &picker,
-            &sandbox,
-            &stash,
-            &mut moveables,
-        )?;
+        if let Some(path) = spec.strip_prefix('@') {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            for item in text.split_whitespace() {
+                loot_scenario(
+                    &mut out,
+                    item,
+                    &startup,
+                    &picker,
+                    &sandbox,
+                    &stash,
+                    &mut moveables,
+                )?;
+            }
+        } else {
+            loot_scenario(
+                &mut out,
+                spec,
+                &startup,
+                &picker,
+                &sandbox,
+                &stash,
+                &mut moveables,
+            )?;
+        }
     }
     Ok(out)
 }
