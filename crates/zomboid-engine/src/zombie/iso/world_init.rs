@@ -9,6 +9,7 @@
 use crate::java;
 use crate::java_nio::{read_string_stream, ByteBuffer};
 use crate::zombie::core::math::pz_math::fastfloor;
+use crate::zombie::randomized_world::{RandomizedWorldRegistry, StoryList};
 
 /// zombie.iso.IsoWorld.LUA_CHECKSUM_TIMEOUT_MS: `TimeUnit.SECONDS.toMillis(60L)`.
 pub const LUA_CHECKSUM_TIMEOUT_MS: i64 = 60_000;
@@ -58,6 +59,8 @@ pub struct IsoWorldInit {
     pub randomized_building_list: Vec<String>,
     pub randomized_vehicle_story_list: Vec<String>,
     pub randomized_zone_list: Vec<String>,
+    /// The story objects of those lists, IsoWorld.rbBasic / randomizedWorldBase and the story bases' statics.
+    pub randomized_world: RandomizedWorldRegistry,
     pub hydro_power_on: bool,
     /// currentCell is not null.
     pub current_cell: bool,
@@ -78,6 +81,7 @@ impl Default for IsoWorldInit {
             randomized_building_list: Vec::new(),
             randomized_vehicle_story_list: Vec::new(),
             randomized_zone_list: Vec::new(),
+            randomized_world: RandomizedWorldRegistry::new(),
             hydro_power_on: false,
             current_cell: false,
             saved_world_version: -1,
@@ -88,6 +92,15 @@ impl Default for IsoWorldInit {
             s_world_y: [0; PLAYERS],
         }
     }
+}
+
+/// The story classes zombie.iso.IsoWorld.init adds to each of its three lists, in its order.
+pub fn randomized_story_classes() -> [(StoryList, &'static [&'static str]); 3] {
+    [
+        (StoryList::Building, &BUILDINGS[..]),
+        (StoryList::Vehicle, &VEHICLE_STORIES[..]),
+        (StoryList::Zone, &ZONE_STORIES[..]),
+    ]
 }
 
 const BUILDINGS: [&str; 31] = [
@@ -324,19 +337,22 @@ impl IsoWorldInit {
     pub fn init(&mut self, h: &mut impl WorldInitHost) -> Result<(), String> {
         let was_client = client(h)?;
         if !h.flag("core.Core.tutorial")? {
-            for (list, package, names) in [
+            for (list, kind, package, names) in [
                 (
                     &mut self.randomized_building_list,
+                    StoryList::Building,
                     "randomizedBuilding",
                     &BUILDINGS[..],
                 ),
                 (
                     &mut self.randomized_vehicle_story_list,
+                    StoryList::Vehicle,
                     "randomizedVehicleStory",
                     &VEHICLE_STORIES[..],
                 ),
                 (
                     &mut self.randomized_zone_list,
+                    StoryList::Zone,
                     "randomizedZoneStory",
                     &ZONE_STORIES[..],
                 ),
@@ -344,12 +360,16 @@ impl IsoWorldInit {
                 for name in names {
                     let class = format!("randomizedWorld.{package}.{name}");
                     h.call(&format!("new {class}"))?;
+                    // the object itself (`randomized_world::constructors`)
+                    self.randomized_world.add(kind, name)?;
                     list.push(class);
                 }
             }
         }
 
         h.list("randomizedWorld.randomizedBuilding.RBBasic.getUniqueRDSSpawned")?;
+        // RBBasic.getUniqueRDSSpawned().clear()
+        self.randomized_world.unique_rds_spawned.clear();
         if !client(h)? && !server(h)? {
             h.call("network.BodyDamageSync.instance=null")?;
         } else {

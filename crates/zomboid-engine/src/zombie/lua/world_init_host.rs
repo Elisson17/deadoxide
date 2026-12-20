@@ -1099,6 +1099,10 @@ impl WorldInitHost for Session<'_> {
                 return Ok(());
             }
         }
+        // the story objects: IsoWorldInit builds them itself (`randomized_world::RandomizedWorldRegistry::add`)
+        if label.starts_with("new randomizedWorld.") {
+            return Ok(());
+        }
         // writes, constructors and the rest: not ported (statics the port keeps elsewhere are not written back)
         let member = if label.starts_with("new ") {
             label
@@ -1195,6 +1199,10 @@ impl WorldInitHost for Session<'_> {
         Ok(false)
     }
     fn list(&mut self, label: &str) -> Result<(), String> {
+        // RBBasic.getUniqueRDSSpawned().clear(): IsoWorldInit clears its registry's list itself
+        if base(label) == "randomizedWorld.randomizedBuilding.RBBasic.getUniqueRDSSpawned" {
+            return Ok(());
+        }
         self.s.not_ported(base(label));
         Ok(())
     }
