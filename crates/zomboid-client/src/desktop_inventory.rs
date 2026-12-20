@@ -248,16 +248,7 @@ impl DesktopInventory {
                     }
                     continue;
                 }
-                let version = scene
-                    .state
-                    .as_ref()
-                    .and_then(|s| {
-                        s.chunks.iter().find(|c| {
-                            c.wx == key.square.0.div_euclid(8) && c.wy == key.square.1.div_euclid(8)
-                        })
-                    })
-                    .and_then(|c| c.save.as_ref())
-                    .map(|s| s.world_version);
+                let version = chunk_version(scene, key.square);
                 let mut native_baseline = None;
                 let readonly_fallback = self.readonly_fallback;
                 let result = if version == Some(WORLD_VERSION) {
@@ -328,17 +319,7 @@ impl DesktopInventory {
                     if !self.loaded_floor_keys.insert(floor_item.key) {
                         continue;
                     }
-                    let version = scene
-                        .state
-                        .as_ref()
-                        .and_then(|s| {
-                            s.chunks.iter().find(|c| {
-                                c.wx == floor_item.key.square.0.div_euclid(8)
-                                    && c.wy == floor_item.key.square.1.div_euclid(8)
-                            })
-                        })
-                        .and_then(|c| c.save.as_ref())
-                        .map(|s| s.world_version);
+                    let version = chunk_version(scene, floor_item.key.square);
                     if version != Some(WORLD_VERSION) {
                         continue;
                     }
@@ -1497,6 +1478,20 @@ impl DesktopInventory {
         }
         lines
     }
+}
+
+/// The version the containers and floor items of a square's chunk are in: the file's for a chunk read from the save, the
+/// current one for a chunk this session made. `None` when the chunk is not loaded.
+fn chunk_version(scene: &Scene, square: (i32, i32, i32)) -> Option<i32> {
+    let at = (square.0.div_euclid(8), square.1.div_euclid(8));
+    let mut chunks = scene.state.as_ref()?.chunks.iter();
+    let chunk = chunks.find(|c| (c.wx, c.wy) == at)?;
+    Some(
+        chunk
+            .save
+            .as_ref()
+            .map_or(WORLD_VERSION, |s| s.world_version),
+    )
 }
 
 /// A throwaway copy of the caller's generator state. Rejected imports never
