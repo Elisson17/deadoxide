@@ -325,7 +325,7 @@ fn visual_text(v: &Visual) -> String {
 }
 
 /// ZomboidGlobals.Load of the real defines.lua: `equippedOrWornEncumbranceMultiplier`.
-fn equipped_multiplier(root: &Path) -> Result<f64, String> {
+pub(crate) fn equipped_multiplier(root: &Path) -> Result<f64, String> {
     let mut lm = LuaManager::init(root).map_err(|e| format!("lua: {e:?}"))?;
     let defines = root.join("media/lua/shared/defines.lua");
     run_lua(

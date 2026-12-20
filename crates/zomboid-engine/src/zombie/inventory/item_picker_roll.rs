@@ -25,6 +25,8 @@ mod classes;
 mod clothing;
 pub(crate) mod firearm;
 mod food;
+pub mod native;
+pub mod tables;
 pub mod world;
 pub use classes::AlarmState;
 pub use firearm::WeaponState;

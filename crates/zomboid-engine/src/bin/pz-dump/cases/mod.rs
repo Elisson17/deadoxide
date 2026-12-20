@@ -140,6 +140,7 @@ cases! {
     wgvoronoi,
     worlddictionary,
     worldgen,
+    worlditem,
     worldinit,
     worldmapview,
     xui,

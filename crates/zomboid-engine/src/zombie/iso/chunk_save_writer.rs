@@ -97,6 +97,48 @@ pub fn native_door_record(
     Ok(w.bytes().to_vec())
 }
 
+/// zombie.iso.objects.IsoWorldInventoryObject.save: an item on the ground.
+pub fn native_world_item_record(
+    obj: &IsoObject,
+    sprites: &IsoSpriteManager,
+) -> Result<Vec<u8>, String> {
+    if !matches!(obj.kind, ObjectKind::IsoWorldInventoryObject) {
+        return Err("native ground item record requires an IsoWorldInventoryObject".into());
+    }
+    let mut w = ByteBufferWriter::new();
+    write_object(&mut w, obj, sprites, None, -1)?;
+    Ok(w.bytes().to_vec())
+}
+
+/// zombie.iso.objects.IsoWorldInventoryObject.save (its own format, without IsoObject.save).
+fn write_world_item(w: &mut ByteBufferWriter, obj: &IsoObject) -> Result<(), String> {
+    let saved = obj.save.as_deref();
+    let Some(ClassSave::WorldInventory(i)) = saved.map(|s| &s.class) else {
+        return Err("a ground object without its item".into());
+    };
+    if i.raw_item.is_empty() {
+        return Err("a ground item without its saved bytes".into());
+    }
+    if saved.is_some_and(|s| !s.components.is_empty()) {
+        return Err("cannot persist a ground item with entity components".into());
+    }
+    w.put(1);
+    w.put(6);
+    for v in [i.xoff, i.yoff, i.zoff, i.offset_x, i.offset_y] {
+        w.put_float(v);
+    }
+    w.put_bytes(&i.raw_item);
+    w.put_double(i.drop_time);
+    let mut bits = BitHeaderWrite::alloc_write(HeaderSize::Byte, w);
+    if i.ignore_remove_sandbox {
+        bits.add_flags(1);
+    }
+    if i.extended_placement {
+        bits.add_flags(4);
+    }
+    bits.write(w)
+}
+
 fn write_object(
     w: &mut ByteBufferWriter,
     obj: &IsoObject,
@@ -126,6 +168,9 @@ fn write_object(
             );
         }
         return Ok(());
+    }
+    if matches!(obj.kind, ObjectKind::IsoWorldInventoryObject) {
+        return write_world_item(w, obj);
     }
     // IsoObject.factoryGetClassID; classes absent from the Rust load path are deliberately rejected.
     let id = match obj.kind {
@@ -819,7 +864,7 @@ fn write_square(
             write_object(w, obj, sprites, dictionary, sq.room_id)?;
         }
     }
-    if s.overlay_done {
+    if sq.is_overlay_done() {
         head.add_flags(16);
     }
     if sq.have_roof {

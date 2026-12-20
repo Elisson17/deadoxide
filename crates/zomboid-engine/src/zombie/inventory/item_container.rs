@@ -2,6 +2,7 @@
 use super::compress_identical_items;
 use super::inventory_item::{InventoryItem, ItemFactory};
 use crate::java_nio::{read_string, write_string, ByteBuffer, ByteBufferWriter};
+use crate::zombie::iso::chunk_save::WORLD_VERSION;
 
 /// zombie.inventory.ItemContainer, the loaded part.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,6 +89,17 @@ impl ItemContainer {
         output.put(i8::from(self.has_been_looted));
         output.put_int(self.capacity);
         Ok(())
+    }
+
+    /// A container from the bytes `save` wrote, with nothing left over.
+    pub fn from_saved_bytes(raw: &[u8], factory: &dyn ItemFactory) -> Result<Self, String> {
+        let mut c = ItemContainer::default();
+        let mut b = ByteBuffer::wrap(raw);
+        c.load(&mut b, WORLD_VERSION, factory)?;
+        if b.remaining() != 0 {
+            return Err("bytes after the container".into());
+        }
+        Ok(c)
     }
 
     /// zombie.inventory.ItemContainer.load: also returns `savedItems` (with the uncreatable ones as `None`), which

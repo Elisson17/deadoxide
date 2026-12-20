@@ -249,7 +249,7 @@ impl<R: JavaRandom> LootRoller<'_, R> {
     }
 
     /// `GameTime.getWorldAgeDaysSinceBegin` of the roller's `GameTime`.
-    pub(crate) fn world_age_days(&self) -> Result<f64, String> {
+    pub fn world_age_days(&self) -> Result<f64, String> {
         let since_apo = self
             .sandbox
             .get_int("TimeSinceApo")

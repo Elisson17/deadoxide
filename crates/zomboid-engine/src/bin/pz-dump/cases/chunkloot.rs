@@ -1,13 +1,13 @@
 //! pz-dump chunkloot: pairs with ChunkLootProbe.java (the loot of the map's containers when a chunk joins the world).
 
 use super::chunkcontainers::{chunk_range, plain_meta_grid};
-use super::loot::LootLua;
 use crate::common::load_tile_definitions;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use zomboid_engine::java;
 use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::inventory::item_picker_roll::tables::LootTables;
 use zomboid_engine::zombie::inventory::item_picker_roll::{LootContainer, LootRoller, StashInfo};
 use zomboid_engine::zombie::iso::cell_loader::{self, LoadContext};
 use zomboid_engine::zombie::iso::iso_chunk::IsoChunk;
@@ -53,7 +53,7 @@ fn parse_zone(s: &str) -> Result<Zone, String> {
 fn chunkloot(root: &Path, scratch: &str, args: &[String]) -> Result<String, String> {
     let r = chunk_range(&args[..4])?;
     let seed: i64 = args[4].parse().map_err(|_| "seed")?;
-    let lua = LootLua::load(root, scratch)?;
+    let lua = LootTables::load(root, scratch)?;
     let (mut sm, alias, mut defs) = load_tile_definitions(root)?;
     sm.add_sprite("media/ui/missing-tile.png");
     defs.loaded_tile_definitions(&mut sm, &alias, &|_| false)?;

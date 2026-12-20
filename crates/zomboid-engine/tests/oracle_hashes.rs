@@ -382,6 +382,13 @@ fn chunkloot_match_original() {
     );
 }
 
+/// IsoGridSquare.AddWorldInventoryItem (tools/oracle.d/1850-worlditem.sh).
+#[test]
+fn worlditem_matches_original() {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests");
+    check("worlditem", &[&format!("{tests}/world_item_cases.txt")]);
+}
+
 #[test]
 fn chunkobjects_match_original() {
     check("chunkobjects", &["1036", "1460", "1039", "1463"]);
