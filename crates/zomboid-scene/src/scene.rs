@@ -1839,19 +1839,14 @@ impl Scene {
         snapshot: &StreamSnapshot,
     ) -> std::result::Result<Vec<(String, SpriteDepthKind)>, String> {
         let atlas = snapshot.atlas.as_ref().unwrap_or(&self.atlas);
-        let mut names: HashMap<_, &str> = atlas
-            .sprites
-            .iter()
-            .map(|(name, s)| ((s.layer, s.ax, s.ay), name.as_str()))
-            .collect();
-        if let Some(delta) = &snapshot.atlas_delta {
-            names.extend(
-                delta
-                    .sprites
-                    .iter()
-                    .map(|(name, s)| ((s.layer, s.ax, s.ay), name.as_str())),
-            );
-        }
+        // the names of the placements `used` holds; the atlas has many times more
+        let names = |used: &dyn Fn(&(u32, u32, u32)) -> bool| -> HashMap<_, &str> {
+            let delta = snapshot.atlas_delta.iter().flat_map(|d| &d.sprites);
+            (atlas.sprites.iter().chain(delta.map(|(name, s)| (name, s))))
+                .map(|(name, s)| ((s.layer, s.ax, s.ay), name.as_str()))
+                .filter(|(placement, _)| used(placement))
+                .collect()
+        };
         // A normal streaming scene already has one usage summary per chunk.
         // Merge the FIFO head's replacements with the retained summaries,
         // choosing the first global painter occurrence for every placement.
@@ -1886,6 +1881,7 @@ impl Scene {
                     *entry = *usage;
                 }
             }
+            let names = names(&|placement| first.contains_key(placement));
             let mut usage: Vec<_> = first.into_values().collect();
             usage.sort_unstable_by_key(|u| u.identity.painter_order());
             return usage
@@ -1901,6 +1897,7 @@ impl Scene {
                 })
                 .collect();
         }
+        let names = names(&|_| true);
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for (instance, kind) in self.prospective_depth_instances(snapshot) {
@@ -2269,13 +2266,20 @@ impl Scene {
         }
         if let Some(t) = snapshot.iso_tables.take() {
             let g = &mut state.world.meta_grid;
-            g.room_defs = t.room_defs;
-            g.building_defs = t.building_defs;
-            g.buildings = t.buildings;
-            g.iso_rooms = t.iso_rooms;
-            g.iso_buildings = t.iso_buildings;
-            g.iso_room_by_id = t.iso_room_by_id;
-            g.iso_building_by_id = t.iso_building_by_id;
+            let old = IsoTables {
+                room_defs: std::mem::replace(&mut g.room_defs, t.room_defs),
+                building_defs: std::mem::replace(&mut g.building_defs, t.building_defs),
+                buildings: std::mem::replace(&mut g.buildings, t.buildings),
+                iso_rooms: std::mem::replace(&mut g.iso_rooms, t.iso_rooms),
+                iso_buildings: std::mem::replace(&mut g.iso_buildings, t.iso_buildings),
+                iso_room_by_id: std::mem::replace(&mut g.iso_room_by_id, t.iso_room_by_id),
+                iso_building_by_id: std::mem::replace(
+                    &mut g.iso_building_by_id,
+                    t.iso_building_by_id,
+                ),
+            };
+            // freeing them takes 8-10 ms; without threads (wasm) the failed spawn frees them here
+            let _ = std::thread::Builder::new().spawn(move || drop(old));
         }
         let mut sprite_map = HashMap::new();
         for (remote, name) in snapshot.sprite_names {

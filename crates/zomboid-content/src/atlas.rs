@@ -350,11 +350,43 @@ pub fn pack_order(file_name: &str) -> (usize, String) {
 /// residency. The pack offset identifies the original shared TextureID page,
 /// even if two page names collide. See TexturePackDevice.Page.pngStart and
 /// Texture.java's pack/page asset dependency.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Eq)]
 pub struct PageId {
     pack: Arc<Path>,
     start: usize,
     end: usize,
+}
+
+// The ids of one pack share its path: comparing or hashing the path itself, component by component, took milliseconds of a
+// frame that publishes a chunk.
+impl PartialEq for PageId {
+    fn eq(&self, o: &Self) -> bool {
+        (self.start, self.end) == (o.start, o.end)
+            && (Arc::ptr_eq(&self.pack, &o.pack) || self.pack == o.pack)
+    }
+}
+
+impl Ord for PageId {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        let pack = if Arc::ptr_eq(&self.pack, &o.pack) {
+            std::cmp::Ordering::Equal
+        } else {
+            self.pack.cmp(&o.pack)
+        };
+        pack.then_with(|| (self.start, self.end).cmp(&(o.start, o.end)))
+    }
+}
+
+impl PartialOrd for PageId {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl std::hash::Hash for PageId {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (self.start, self.end).hash(h);
+    }
 }
 
 #[derive(Clone, Debug)]

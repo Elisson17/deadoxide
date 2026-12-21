@@ -190,6 +190,12 @@ pub struct WorldDepth {
     chunk_usage: HashMap<(i32, i32), ChunkUsage>,
     depth_usage_index: DepthUsageIndex,
     page_remap: HashMap<Placement, PageSpriteBinding>,
+    /// the names of the resident placements, kept between publications: finding one scans the whole atlas
+    placement_names: HashMap<Placement, String>,
+    /// the names the staged snapshot draws, which its publication then need not look for
+    staged_names: Vec<String>,
+    /// the last `sync_placements` succeeded, so only a change of the scene asks for another
+    placements_synced: bool,
     format: wgpu::TextureFormat,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -202,6 +208,16 @@ pub struct WorldDepth {
 }
 
 type Placement = (u32, u32, u32);
+
+/// What `sync_placements` did, for the trace line.
+#[derive(Default)]
+struct PlacementSync {
+    commit_ms: f64,
+    parent_ms: f64,
+    remap_ms: f64,
+    added: usize,
+    reused: usize,
+}
 type ChunkKey = (i32, i32);
 struct PageSpriteBinding {
     handle: PageHandle,
@@ -612,6 +628,9 @@ impl WorldDepth {
             chunk_usage: HashMap::new(),
             depth_usage_index: DepthUsageIndex::default(),
             page_remap: HashMap::new(),
+            placement_names: HashMap::new(),
+            staged_names: Vec::new(),
+            placements_synced: false,
             format,
             uniform,
             sampler,
@@ -646,6 +665,7 @@ impl WorldDepth {
             self.chunk_usage.clear();
             self.depth_usage_index.0.clear();
             self.page_remap.clear();
+            self.placements_synced = false;
         }
     }
     pub fn set_fbo_high_res(&mut self, enabled: bool) {
@@ -681,6 +701,7 @@ impl WorldDepth {
         self.chunk_usage.clear();
         self.depth_usage_index.0.clear();
         self.page_remap.clear();
+        self.placements_synced = false;
         self.seams_uploaded = false;
         self.seam_assets = if enabled {
             Some(SeamAssets::load(root)?)
@@ -874,6 +895,7 @@ impl WorldDepth {
         };
         let names = scene.prospective_sprite_depths(snapshot)?;
         let requests = Self::page_requests(pages, &names)?;
+        self.staged_names = names.into_iter().map(|(name, _)| name).collect();
         pages.prepare(device, queue, &requests)
     }
     /// Continue the exact request staged by the FIFO head without scanning
@@ -888,58 +910,49 @@ impl WorldDepth {
             .map_or(Ok(true), |pages| pages.prepare_pending(device, queue))
     }
 
-    fn sync_page_scene(
+    /// The page, parent map and UV binding of every sprite placement the scene draws; adds to `dirty` the chunks that draw
+    /// one that changed.
+    fn sync_placements(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &Scene,
-    ) -> Result<(), String> {
-        let timing = std::time::Instant::now();
-        let chunks = scene.fbo_chunks_cached(&self.static_flags, &mut self.render_info_cache)?;
-        let (hits, misses) = self.render_info_cache.last_counts();
-        let (updated, removed) = self.render_info_cache.last_changed_chunks();
-        let mut dirty: HashSet<ChunkKey> = updated.iter().chain(removed).copied().collect();
-        // chunks whose cut walls changed since their tiles were built (cutaway_view.rs)
-        dirty.extend(self.cut_dirty.iter().copied());
+        chunks: &[std::sync::Arc<FboRenderChunk>],
+        dirty: &mut HashSet<ChunkKey>,
+    ) -> Result<PlacementSync, String> {
         let atlas = &scene.atlas;
-        for key in removed {
-            if let Some(usage) = self.chunk_usage.remove(key) {
-                self.depth_usage_index.remove(&usage.depth_usage);
-            }
-        }
-        for chunk in &chunks {
-            if dirty.contains(&chunk.key) || !self.chunk_usage.contains_key(&chunk.key) {
-                let usage = ChunkUsage::from_chunk(chunk, atlas.width, atlas.height);
-                if let Some(old) = self.chunk_usage.insert(chunk.key, usage) {
-                    self.depth_usage_index.remove(&old.depth_usage);
-                }
-                self.depth_usage_index.add(&chunk.depth_usage);
-                dirty.insert(chunk.key);
-            }
-        }
-        log::trace!("FBO classification squares: {hits} cached, {misses} classified");
-        let classify_ms = timing.elapsed().as_secs_f64() * 1000.;
         let timing = std::time::Instant::now();
         // The index only changes for updated/removed chunks, while its
         // first entry retains the same global painter fallback precedence.
         let first = &self.depth_usage_index.0;
-        let names_by_key: HashMap<_, _> = atlas
-            .sprites
-            .iter()
-            .filter_map(|(name, s)| {
+        self.placement_names.retain(|key, name| {
+            first.contains_key(key) && atlas.sprites.get(name).map(sprite_key) == Some(*key)
+        });
+        for name in self.staged_names.drain(..) {
+            if let Some(key) = atlas.sprites.get(&name).map(sprite_key) {
+                if first.contains_key(&key) {
+                    self.placement_names.entry(key).or_insert(name);
+                }
+            }
+        }
+        if self.placement_names.len() < first.len() {
+            for (name, s) in &atlas.sprites {
                 let key = sprite_key(s);
-                first.contains_key(&key).then_some((key, name))
-            })
-            .collect();
+                if first.contains_key(&key) && !self.placement_names.contains_key(&key) {
+                    self.placement_names.insert(key, name.clone());
+                }
+            }
+        }
+        let names_by_key = &self.placement_names;
         let names = first
             .iter()
             .map(|(key, uses)| {
                 let kind = *uses.first_key_value().ok_or("empty depth usage entry")?.1;
                 Ok((
-                    (*names_by_key
+                    names_by_key
                         .get(key)
-                        .ok_or("unknown resident sprite placement")?)
-                    .clone(),
+                        .ok_or("unknown resident sprite placement")?
+                        .clone(),
                     kind,
                 ))
             })
@@ -982,7 +995,7 @@ impl WorldDepth {
                 .get(&child)
                 .filter(|name| assigned(name).is_some())
             {
-                parent_names.insert((*name).clone());
+                parent_names.insert(name.clone());
             }
         }
         let mut parent_names: Vec<_> = parent_names.into_iter().collect();
@@ -1177,7 +1190,7 @@ impl WorldDepth {
             changed_placements.insert(key);
         }
         if !changed_placements.is_empty() || !changed_parents.is_empty() {
-            for chunk in &chunks {
+            for chunk in chunks {
                 if dirty.contains(&chunk.key) {
                     continue;
                 }
@@ -1197,6 +1210,58 @@ impl WorldDepth {
                 }
             }
         }
+        Ok(PlacementSync {
+            commit_ms,
+            parent_ms,
+            remap_ms: timing.elapsed().as_secs_f64() * 1000.,
+            added: added.len(),
+            reused,
+        })
+    }
+
+    fn sync_page_scene(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+    ) -> Result<(), String> {
+        let timing = std::time::Instant::now();
+        let chunks = scene.fbo_chunks_cached(&self.static_flags, &mut self.render_info_cache)?;
+        let (hits, misses) = self.render_info_cache.last_counts();
+        let (updated, removed) = self.render_info_cache.last_changed_chunks();
+        let mut dirty: HashSet<ChunkKey> = updated.iter().chain(removed).copied().collect();
+        let mut scene_changed = !dirty.is_empty();
+        let atlas = &scene.atlas;
+        for key in removed {
+            if let Some(usage) = self.chunk_usage.remove(key) {
+                self.depth_usage_index.remove(&usage.depth_usage);
+            }
+        }
+        for chunk in &chunks {
+            if dirty.contains(&chunk.key) || !self.chunk_usage.contains_key(&chunk.key) {
+                let usage = ChunkUsage::from_chunk(chunk, atlas.width, atlas.height);
+                if let Some(old) = self.chunk_usage.insert(chunk.key, usage) {
+                    self.depth_usage_index.remove(&old.depth_usage);
+                }
+                self.depth_usage_index.add(&chunk.depth_usage);
+                dirty.insert(chunk.key);
+                scene_changed = true;
+            }
+        }
+        log::trace!("FBO classification squares: {hits} cached, {misses} classified");
+        // chunks whose cut walls changed since their tiles were built (cutaway_view.rs): the same sprites
+        dirty.extend(self.cut_dirty.iter().copied());
+        let classify_ms = timing.elapsed().as_secs_f64() * 1000.;
+        // a cutaway or light refresh of an unchanged scene keeps every placement
+        let sync = if self.cut_refresh && !scene_changed && self.placements_synced {
+            PlacementSync::default()
+        } else {
+            self.placements_synced = false;
+            let sync = self.sync_placements(device, queue, scene, &chunks, &mut dirty)?;
+            self.placements_synced = true;
+            sync
+        };
+        let timing = std::time::Instant::now();
         // Only joined roof sprites are duplicated across chunk boundaries.
         // Invalidation is one hop: duplicates contain base sprite data,
         // never another anchor's recursively expanded geometry.
@@ -1374,7 +1439,7 @@ impl WorldDepth {
                 .roof_joins
                 .extend(refs.iter().filter_map(|id| indices.get(id).copied()));
         }
-        let remap_ms = timing.elapsed().as_secs_f64() * 1000.;
+        let remap_ms = sync.remap_ms + timing.elapsed().as_secs_f64() * 1000.;
         let timing = std::time::Instant::now();
         let fbo = self
             .fbo
@@ -1382,7 +1447,7 @@ impl WorldDepth {
         fbo.set_high_res(self.fbo_high_res);
         let count = tiles.len();
         fbo.sync_chunks(device, queue, tiles, &dirty);
-        log::trace!("FBO sync classification={classify_ms:.2}ms commit={commit_ms:.2}ms parent={parent_ms:.2}ms remap={remap_ms:.2}ms geometry={:.2}ms parent_slots={} parent_uploaded={} dirty_chunks={} rebuilt_sprites={} source_sprites={} total_sprites={} remap_reused={reused}",timing.elapsed().as_secs_f64()*1000.,self.parent_slots.len(),added.len(),dirty.len(),rebuilt,count,scene.instances.len());
+        log::trace!("FBO sync classification={classify_ms:.2}ms commit={:.2}ms parent={:.2}ms remap={remap_ms:.2}ms geometry={:.2}ms parent_slots={} parent_uploaded={} dirty_chunks={} rebuilt_sprites={} source_sprites={} total_sprites={} remap_reused={}",sync.commit_ms,sync.parent_ms,timing.elapsed().as_secs_f64()*1000.,self.parent_slots.len(),sync.added,dirty.len(),rebuilt,count,scene.instances.len(),sync.reused);
         self.bind = None;
         self.bound_color = None;
         self.maps = None;

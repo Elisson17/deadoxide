@@ -2423,6 +2423,7 @@ impl StreamPublication {
                 }
                 Completion::Failed(e) => return Err(e.clone()),
             };
+            let mut staged_now = false;
             let depth_ready = match gfx.world_depth.as_mut() {
                 Some(depth) => {
                     let t = std::time::Instant::now();
@@ -2437,6 +2438,7 @@ impl StreamPublication {
                                 scene,
                             )?;
                             self.page_stage_started = true;
+                            staged_now = true;
                             ready
                         }
                     } else {
@@ -2476,6 +2478,10 @@ impl StreamPublication {
             // The old scene and its graphics remain coherent until the
             // actual color and depth data for this snapshot are available.
             if !depth_ready || !color_ready {
+                break;
+            }
+            // staging took this frame's budget: publish on the next one
+            if staged_now && frame_profile::ms(started) >= self.budget_ms {
                 break;
             }
             if let Some(Completion::Prepared(snapshot)) = self.pending.pop_front() {

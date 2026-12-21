@@ -175,3 +175,41 @@ fn roofs_are_drawn_from_the_street_and_left_out_inside_the_house() {
     assert_eq!(over_house(8020.5, 11575.5), 0, "from the street");
     assert!(over_house(8036.52, 11561.73) > 0, "inside the house");
 }
+
+/// A window made from the chunks of the previous one (the walk crosses three chunks) equals one
+/// made from nothing at every step.
+#[test]
+fn a_window_reached_by_walking_equals_one_made_from_nothing() {
+    let (root, save) = paths();
+    if !save.join("map_ver.bin").is_file() || !root.join("media").is_dir() {
+        eprintln!("skipped: no game install or save");
+        return;
+    }
+    let scene = scene::load_region_from_save(&root, Some(&save), 31, 45, 31, 45).expect("scene");
+    // reuse is off for revision 0: without this the test would compare two fresh windows
+    assert_ne!(scene.fbo_chunk_revision(8036 / 8, 11561 / 8), 0);
+    let at = |x: f32| CutawayPlayer {
+        x,
+        y: 11561.73,
+        z: 0.0,
+        forward: (0.0, -1.0),
+    };
+    let mut walked = CutawayView::new();
+    let mut control = CutawayView::new();
+    for (i, x) in [8012.52, 8020.52, 8028.52, 8036.52, 8036.52]
+        .into_iter()
+        .enumerate()
+    {
+        for view in [&mut walked, &mut control] {
+            view.set_sky_light(Some(0x80_80_80));
+            view.update(&scene, at(x), 1_000_000 + i as i64 * 10_000);
+        }
+        assert_eq!(walked.frame(), control.frame(), "x {x}");
+        let light = control.light_map().expect("light");
+        assert!(!light.is_empty());
+        assert!(walked.light_map() == Some(light), "light at x {x}");
+        // drops the window and what was kept of its chunks, not the squares seen
+        control.set_lighting_thread(None).expect("no thread");
+    }
+    assert!(!walked.frame().flagged.is_empty());
+}

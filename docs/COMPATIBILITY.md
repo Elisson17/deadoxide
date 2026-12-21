@@ -3596,7 +3596,32 @@ Memory and load time did not change (working set in game 1290/1275 and 1334/1258
 - The squares above the player for the wall cutaway are listed once per window of chunks, not each frame.
 - UNKNOWN: why earlier runs of one build gave 14 ms on one occasion and 32 ms on others; frame times outside these 300 frames,
   with zombies, on slower machines, and the original's on this save.
-- Open: spikes of 11-14 ms (p95) in the world's part while walking, when the window of chunks changes; the menu decodes its background video
-  on the main thread (11-16 ms per frame), the original one frame ahead on another.
+- Open: the menu decodes its background video on the main thread (11-16 ms per frame), the original one frame ahead on another.
+- Spikes while walking: next section (the "11-14 ms" first written here came from a walk that ended at a wall and was too low).
 - Checks: 19 oracle cases identical (Lua VM, menus, `luagame`, cutaway, items, new game);
   `--shot` of a house with its roof hidden and of its lit room byte-identical (standing still; moving frames were not compared).
+
+### Spikes while walking (2026-12-21, Windows, branch feat/memory)
+
+11cb9c2 against the change below, LTO builds, same save and machine, 165 Hz with vsync. CPU time of the world's part of the moving frames
+of the first 14 tiles, without the first 40 frames in game. West: two runs each, order before, after, after, before. South: one each.
+
+| | west before | west after | south before | south after |
+|---|---|---|---|---|
+| median | 6.5 / 5.8 ms | 6.5 / 7.0 ms | 5.7 ms | 3.3 ms |
+| mean | 9.8 / 9.6 ms | 6.6 / 7.1 ms | 8.4 ms | 3.8 ms |
+| p95 | 31.7 / 29.2 ms | 9.6 / 11.5 ms | 30.9 ms | 8.3 ms |
+| worst | 57.5 / 52.7 ms | 14.8 / 14.0 ms | 53.0 ms | 13.0 ms |
+| frames over 16.7 ms | 27 / 22 of 191 | 0 / 0 of 198 | 18 of 230 | 0 of 240 |
+
+- Each published chunk remade the 9x9 window: 81 chunks copied, their walls and light squares recomputed. Now only the chunks whose
+  revision or set of neighbours changed (`cutaway_view.rs`: `prepare`, `ChunkSource`).
+- Publishing, making the window and handing the light its squares fall on successive frames in the live game: the cutaway and the light
+  can follow a new chunk one frame later. `--shot` and the tests, without the lighting thread, do it all in one frame.
+- `PageId` compared and hashed the pack's path; scans of every atlas name per publication are gone
+  (`placement_names`, `staged_names`); a cutaway or light refresh no longer resolves the placements again.
+- The replaced room and building tables are freed on another thread (8-10 ms).
+- Checks: during a walk, reused chunks, walls and light squares equal to recomputed ones at every change; the test
+  `a_window_reached_by_walking_equals_one_made_from_nothing`; `--shot` full and lit room byte-identical. No engine file changed.
+- Open: the first frames in game still take 57-76 ms; a frame that publishes a chunk still misses one or two 165 Hz refreshes.
+- UNKNOWN: with zombies, in a vehicle, on slower machines, and the original's own spikes on this save.
