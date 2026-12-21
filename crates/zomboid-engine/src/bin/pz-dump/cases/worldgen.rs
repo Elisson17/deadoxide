@@ -451,7 +451,7 @@ impl BiomeMapFixture {
         path: &std::path::Path,
     ) {
         let relative = format!("media/maps/{map}/maps/biomemap_{cell_x}_{cell_y}.png").to_lowercase();
-        fs.active_file_map.insert(relative, path.to_string_lossy().replace('\\', "/"));
+        std::sync::Arc::make_mut(&mut fs.active_file_map).insert(relative, path.to_string_lossy().replace('\\', "/"));
     }
 
     fn write_raster(
@@ -747,7 +747,7 @@ pub fn mapchunk(root: &Path) -> Result<String, String> {
     let fixture = MapChunkFixture::new()?;
     let filename = fixture.path(BASE_X / 32, BASE_Y / 32);
     fixture.write_raster(&filename, &pixels)?;
-    fs.active_file_map.insert(
+    std::sync::Arc::make_mut(&mut fs.active_file_map).insert(
         format!("media/maps/{MAP_NAME}/maps/biomemap_{}_{}.png", BASE_X / 32, BASE_Y / 32),
         filename.to_string_lossy().replace('\\', "/"),
     );

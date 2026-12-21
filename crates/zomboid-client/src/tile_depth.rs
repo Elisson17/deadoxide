@@ -78,7 +78,8 @@ impl CropKey {
 }
 
 struct Sheet {
-    pixels: Vec<u8>,
+    /// Blue (the depth) and alpha of each pixel.
+    pixels: Vec<[u8; 2]>,
     width: usize,
     height: usize,
 }
@@ -406,9 +407,13 @@ impl DepthAtlas {
                     let (rgba, w, h) =
                         decode_png(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
                     // Alpha distinguishes missing depth from a valid zero.
-                    // Keep sheet as RGBA until per-tile upload conversion.
                     Some(Sheet {
-                        pixels: rgba,
+                        pixels: rgba
+                            .as_chunks()
+                            .0
+                            .iter()
+                            .map(|[_, _, depth, alpha]| [*depth, *alpha])
+                            .collect(),
                         width: w as usize,
                         height: h as usize,
                     })
@@ -417,7 +422,7 @@ impl DepthAtlas {
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             };
             if let Some(s) = sheet.as_ref() {
-                self.sheet_bytes += s.pixels.capacity();
+                self.sheet_bytes += s.pixels.capacity() * 2;
             } else if self.sheets.len() >= 4096 {
                 if let Some(key) = self
                     .sheets
@@ -430,7 +435,7 @@ impl DepthAtlas {
             }
             self.sheets.insert(name.to_owned(), sheet);
         }
-        // Keep only three decoded RGBA sheets resident. Missing-sheet entries
+        // Keep only three decoded sheets resident. Missing-sheet entries
         // are tiny and retained, and tile/crop bytes remain reusable across repacks.
         if self.sheets.get(name).is_some_and(Option::is_some) {
             self.sheet_order.retain(|s| s != name);
@@ -447,7 +452,7 @@ impl DepthAtlas {
                 break;
             };
             if let Some(Some(sheet)) = self.sheets.remove(&old) {
-                self.sheet_bytes -= sheet.pixels.capacity();
+                self.sheet_bytes -= sheet.pixels.capacity() * 2;
                 self.sheet_evictions += 1;
             }
         }
@@ -496,12 +501,12 @@ fn extract(s: &Sheet, name: &str, index: usize) -> Option<Vec<u8>> {
     let mut valid = false;
     for y in 0..TILE_H {
         for x in 0..TILE_W {
-            let i = ((top + y) * s.width + left + x) * 4;
-            if s.pixels[i + 3] == 0 {
+            let [depth, alpha] = s.pixels[(top + y) * s.width + left + x];
+            if alpha == 0 {
                 continue;
             }
             valid = true;
-            let mut p = f32::from(s.pixels[i + 2]) / 255.;
+            let mut p = f32::from(depth) / 255.;
             if y < 64 && !name.starts_with("roofs_") {
                 // TileGeometryUtils.calcMatricesForSquare/normalizedDepthOnPlane
                 // for the horizontal plane Y=2.44949: algebraically independent
@@ -552,10 +557,10 @@ mod tests {
         let mut s = Sheet {
             width: 128,
             height: 256,
-            pixels: vec![0; 128 * 256 * 4],
+            pixels: vec![[0; 2]; 128 * 256],
         };
-        s.pixels[3] = 255;
-        s.pixels[(64 * 128) * 4 + 3] = 255;
+        s.pixels[0][1] = 255;
+        s.pixels[64 * 128][1] = 255;
         let p = extract(&s, "furniture", 0).unwrap();
         assert!(p[0] > 120);
         assert_eq!(p[1], 0);

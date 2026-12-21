@@ -303,19 +303,23 @@ fn double_key_bits(d: f64) -> u64 {
 
 impl PartialEq for Key {
     fn eq(&self, other: &Key) -> bool {
-        match (&self.0, &other.0) {
+        self.0.key_eq(&other.0)
+    }
+}
+
+impl Object {
+    /// `Object.equals` as a table key (see `Key`).
+    pub(crate) fn key_eq(&self, other: &Object) -> bool {
+        match (self, other) {
             (Object::Number(a), Object::Number(b)) => double_key_bits(*a) == double_key_bits(*b),
             (Object::String(a), Object::String(b)) => a[..] == b[..],
             (a, b) => a.same(b),
         }
     }
-}
 
-impl Eq for Key {}
-
-impl Hash for Key {
-    fn hash<H: Hasher>(&self, h: &mut H) {
-        match &self.0 {
+    /// `hashCode` as a table key (see `Key`): equal keys give equal values.
+    pub(crate) fn key_hash<H: Hasher>(&self, h: &mut H) {
+        match self {
             Object::Nil => 0u8.hash(h),
             Object::Boolean(b) => b.hash(h),
             Object::Number(d) => double_key_bits(*d).hash(h),
@@ -326,6 +330,14 @@ impl Hash for Key {
             Object::Coroutine(c) => (Rc::as_ptr(c) as *const u8 as usize).hash(h),
             Object::Userdata(u) => (Rc::as_ptr(u) as *const u8 as usize).hash(h),
         }
+    }
+}
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.0.key_hash(h);
     }
 }
 

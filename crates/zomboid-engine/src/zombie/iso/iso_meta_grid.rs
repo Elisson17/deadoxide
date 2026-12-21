@@ -107,14 +107,16 @@ impl IsoMetaGrid {
     /// or zone state.
     pub(crate) fn share_static_headers(
         &mut self,
-        cache: &mut HashMap<(usize, i32, i32), Weak<LotHeader>>,
+        cache: &mut HashMap<(Arc<str>, i32, i32), Weak<LotHeader>>,
     ) -> (usize, usize, usize) {
         let (mut count, mut bytes, mut mismatches) = (0, 0, 0);
         for map in &mut self.map_files {
+            // not the priority: the menu's load lists the map groups' folders before this one, a scene only its own
+            let dir: Arc<str> = map.map_directory_name.as_str().into();
             for header in map.info_headers.values_mut() {
-                let key = (map.priority, header.cell_x, header.cell_y);
+                let key = (dir.clone(), header.cell_x, header.cell_y);
                 if let Some(existing) = cache.get(&key).and_then(Weak::upgrade) {
-                    if existing.as_ref() == header.as_ref() {
+                    if existing.same_cell(header) {
                         if !Arc::ptr_eq(&existing, header) {
                             count += 1;
                             bytes += header.allocated_payload_bytes();

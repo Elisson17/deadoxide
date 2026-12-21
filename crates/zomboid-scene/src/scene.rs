@@ -279,7 +279,9 @@ impl Scene {
     /// Enable after the complete initial color texture has been uploaded.
     /// Subsequent deltas are uploaded by the caller before publication.
     pub fn enable_gpu_atlas_deltas(&mut self) {
-        self.stream_alpha.get_or_insert_with(StreamAlpha::default);
+        if self.stream_alpha.is_none() || !self.atlas.rgba.is_empty() {
+            self.stream_alpha = Some(StreamAlpha::take_pixels(&mut self.atlas));
+        }
     }
 
     pub fn atlas_alpha_hit(&self, layer: u32, x: u32, y: u32) -> bool {
@@ -1201,7 +1203,7 @@ fn load_region_from_save_internal(
         parking_order: VecDeque::new(),
         dirty: worldgen_dirty,
         pending_save: HashSet::new(),
-            own_chunks: generated_chunks,
+        own_chunks: generated_chunks,
     });
     let chunk_index = chunks
         .iter()
@@ -2190,8 +2192,14 @@ impl Scene {
             .filter_map(|key| self.presentations.get(&key).map(|part| (key, part.clone())))
             .collect();
         // Stable UV coordinates mean an atlas extension only transfers the new
-        // rectangles. The full RGBA array crosses the channel once at startup.
-        let atlas = initial.then(|| self.atlas.clone());
+        // rectangles. The full RGBA array crosses the channel once at startup, and the worker does not read it again.
+        let atlas = initial.then(|| {
+            let rgba = std::mem::take(&mut self.atlas.rgba);
+            Atlas {
+                rgba,
+                ..self.atlas.clone()
+            }
+        });
         let atlas_delta = if initial {
             self.pending_atlas_delta = AtlasDelta::default();
             None

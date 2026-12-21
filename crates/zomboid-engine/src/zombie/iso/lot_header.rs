@@ -26,6 +26,33 @@ pub struct LotHeader {
 }
 
 impl LotHeader {
+    /// The same cell read twice. `absolute_file_path` only serves the reading: the menu's load spells the game folder as
+    /// `\\?\C:\...`, the world scene's does not.
+    pub(crate) fn same_cell(&self, other: &Self) -> bool {
+        let Self {
+            cell_x,
+            cell_y,
+            width,
+            height,
+            min_level,
+            max_level,
+            version,
+            fixed2x,
+            tiles_used,
+            zombie_intensity,
+            file_name,
+            absolute_file_path: _,
+            adjacent_cells,
+        } = self;
+        (cell_x, cell_y, width, height)
+            == (&other.cell_x, &other.cell_y, &other.width, &other.height)
+            && (min_level, max_level) == (&other.min_level, &other.max_level)
+            && (version, fixed2x) == (&other.version, &other.fixed2x)
+            && (file_name, adjacent_cells) == (&other.file_name, &other.adjacent_cells)
+            && tiles_used == &other.tiles_used
+            && zombie_intensity == &other.zombie_intensity
+    }
+
     /// Allocated header payload, excluding allocator and Arc bookkeeping.
     /// Includes Vec/String spare capacity; suitable for comparing duplicates.
     pub fn allocated_payload_bytes(&self) -> usize {

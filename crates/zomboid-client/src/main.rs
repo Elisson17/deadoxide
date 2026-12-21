@@ -37,6 +37,7 @@ use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 mod byte_cache;
 mod fbo_trace;
 mod frame_profile;
+mod gpu_instance;
 mod gpu_pages;
 mod gpu_profile;
 mod hud_bridge;
@@ -2040,7 +2041,7 @@ fn screenshot(
     out: &str,
     fbo: bool,
 ) -> anyhow::Result<()> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = gpu_instance::new(None);
     let (_a, device, queue) = init_device(&instance, None, false)?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut gfx = Gfx::new(
@@ -2540,7 +2541,7 @@ fn stream_benchmark(
     fbo: bool,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(frames >= 60, "stream benchmark requires at least 60 frames");
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = gpu_instance::new(None);
     let (adapter, device, queue) = init_device(&instance, None, false)?;
     println!("STREAM BENCHMARK GPU {}", adapter.get_info().name);
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -3172,7 +3173,7 @@ impl ApplicationHandler for App {
         let prepared = self.prepared_gpu.take();
         let instance = match &prepared {
             Some(p) => p.instance.clone(),
-            None => wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+            None => gpu_instance::new(Some(&window)),
         };
         let surface = instance.create_surface(window.clone()).unwrap();
         let (adapter, device, queue) = match &prepared {

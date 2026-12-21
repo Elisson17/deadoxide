@@ -7,12 +7,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::zombie::zomboid_file_system::ZomboidFileSystem;
 
 /// zombie.core.textures.TexturePackPage.SubTextureInfo
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SubTextureInfo {
     pub x: i32,
     pub y: i32,
@@ -22,19 +22,22 @@ pub struct SubTextureInfo {
     pub oy: i32,
     pub fx: i32,
     pub fy: i32,
-    pub name: String,
+    pub name: Rc<str>,
 }
 
 /// zombie.fileSystem.FileSystem.SubTexture: a sub-texture and the pack and page it is on.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SubTexture {
-    pub pack_name: String,
-    pub page_name: String,
+    pub pack_name: Rc<str>,
+    pub page_name: Rc<str>,
     pub info: SubTextureInfo,
     /// The page image's size (its PNG's IHDR), what the page's TextureID has once loaded; 0 when unreadable
     pub page_width: i32,
     pub page_height: i32,
 }
+
+/// Sub-textures by name.
+pub type SubTextures = HashMap<Rc<str>, Rc<SubTexture>>;
 
 /// The width and height of a PNG's IHDR chunk from its first 24 bytes (0 by 0 when it is not one).
 fn png_header_size(b: &[u8; 24]) -> (i32, i32) {
@@ -113,10 +116,7 @@ impl<R: Read + Seek> PackReader<R> {
 /// zombie.fileSystem.TexturePackDevice.initMetaData then getSubTextureInfo: the sub-textures of the pack file
 /// `filename`, by name (a later page's sub-texture of the same name replaces an earlier one, as in `submap`). An
 /// IOException (a missing file, a bad version) is `Err`, which the original logs, leaving the pack empty.
-pub fn texture_pack_sub_textures(
-    pack_name: &str,
-    filename: &Path,
-) -> Result<HashMap<String, SubTexture>, String> {
+pub fn texture_pack_sub_textures(pack_name: &str, filename: &Path) -> Result<SubTextures, String> {
     let file = std::fs::File::open(filename).map_err(|e| e.to_string())?;
     let mut input = PackReader {
         input: BufReader::new(file),
@@ -140,16 +140,17 @@ pub fn texture_pack_sub_textures(
             .map_err(|e| e.to_string())?;
         0
     };
-    let mut submap: HashMap<String, SubTexture> = HashMap::new();
+    let pack_name: Rc<str> = pack_name.into();
+    let mut submap = SubTextures::new();
     let count = input.read_int()?;
     for _ in 0..count {
         // readPage
-        let page_name = input.read_string()?;
+        let page_name: Rc<str> = input.read_string()?.into();
         let num_entries = input.read_int()?;
         let _has_alpha = input.read_int()? != 0;
         let mut sub = Vec::new();
         for _ in 0..num_entries {
-            let name = input.read_string()?;
+            let name = input.read_string()?.into();
             let a = input.read_int()?;
             let b = input.read_int()?;
             let c = input.read_int()?;
@@ -202,13 +203,13 @@ pub fn texture_pack_sub_textures(
         for info in sub {
             submap.insert(
                 info.name.clone(),
-                SubTexture {
-                    pack_name: pack_name.to_string(),
+                Rc::new(SubTexture {
+                    pack_name: pack_name.clone(),
                     page_name: page_name.clone(),
                     info,
                     page_width,
                     page_height,
-                },
+                }),
             );
         }
     }
@@ -282,7 +283,7 @@ impl Texture {
     /// zombie.core.textures.Texture.<init>(AssetPath, AssetManager, TextureAssetParams) for a pack sub-texture.
     fn from_sub_texture(sub: &SubTexture) -> Texture {
         Texture {
-            name: sub.info.name.clone(),
+            name: sub.info.name.to_string(),
             width: sub.info.w,
             height: sub.info.h,
             split_x: sub.info.x,
@@ -401,7 +402,25 @@ impl Texture {
 
 /// A pack GameWindow.LoadTexturePack mounted (GameWindow.TexturePack, no mod).
 struct TexturePack {
-    textures: HashMap<String, SubTexture>,
+    textures: Rc<SubTextures>,
+}
+
+thread_local! {
+    /// The packs' indexes some Lua state of this thread holds: the menu's and the inventory's read the same packs.
+    static MOUNTED: RefCell<Vec<Weak<SubTextures>>> = RefCell::default();
+}
+
+/// `read`, or the equal index another state already holds.
+fn mounted(read: SubTextures) -> Rc<SubTextures> {
+    MOUNTED.with_borrow_mut(|held| {
+        held.retain(|w| w.strong_count() > 0);
+        let same = held.iter().filter_map(Weak::upgrade).find(|h| **h == read);
+        same.unwrap_or_else(|| {
+            let read = Rc::new(read);
+            held.push(Rc::downgrade(&read));
+            read
+        })
+    })
 }
 
 /// Texture's and GameWindow's static texture state.
@@ -413,7 +432,7 @@ pub struct Textures {
     /// The pack pages' image sizes, by TextureID path ("@pack@/<pack>/<page>")
     page_sizes: HashMap<String, (i32, i32)>,
     /// GameWindow.texturePackTextures
-    pub texture_pack_textures: HashMap<String, SubTexture>,
+    pub texture_pack_textures: SubTextures,
     /// Texture.s_sharedTextureTable
     shared: HashMap<String, TextureRef>,
     /// Texture.nullTextures
@@ -569,7 +588,9 @@ impl Textures {
                 (s.page_width, s.page_height),
             );
         }
-        self.texture_packs.push(TexturePack { textures });
+        self.texture_packs.push(TexturePack {
+            textures: mounted(textures),
+        });
     }
 
     /// zombie.GameWindow.setTexturePackLookup: every pack's sub-textures, the first pack loaded winning a name; then
@@ -577,7 +598,7 @@ impl Textures {
     pub fn set_texture_pack_lookup(&mut self) {
         self.texture_pack_textures.clear();
         for p in self.texture_packs.iter().rev() {
-            for (k, v) in &p.textures {
+            for (k, v) in p.textures.iter() {
                 self.texture_pack_textures.insert(k.clone(), v.clone());
             }
         }
@@ -646,7 +667,7 @@ impl Textures {
             let subname = subname[subname.rfind('/').map_or(0, |i| i + 1)..].to_string();
             // TexturePackPage.getTexture(subname): the old pack pages' subTextureMap, empty (every pack goes through
             // FileSystem.mountTexturePack)
-            if let Some(sub) = self.texture_pack_textures.get(&subname).cloned() {
+            if let Some(sub) = self.texture_pack_textures.get(subname.as_str()).cloned() {
                 let t = self.load_sub_texture(&sub);
                 self.shared.insert(name.to_string(), t.clone());
                 return Some(t);

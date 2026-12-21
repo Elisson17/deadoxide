@@ -3498,7 +3498,7 @@ diagnostic options `--lua-script`, `--fishing-data` and `--rng-seed`; the crate 
   ticks of read magazines, maps and media, poison known through Herbalist or Cooking, item mod data (a copy). The session still
   shows the inventory as it was loaded: what the world's own inventory changes later is not copied to it.
 - Memory, measured with the build of 12:25: the world alone (`--continue-trace`) peaks at 2239 MB of private memory, the menu
-  alone at 997 MB; the user saw 4.4 GB in game. What fills them is UNKNOWN; nothing was reduced.
+  alone at 997 MB; the user saw 4.4 GB in game. What filled them and what was reduced: "Memory of the client", 2026-12-21.
 - `luagame`: the Java side differed by 1 ulp in 9 values of BootstrapConnectPopup; the port's output still has the golden hash.
 
 ### Side-by-side captures of one save (reported by another session, 2026-12-20, Windows)
@@ -3549,3 +3549,29 @@ Done after that (2026-12-20):
   bytes, except for the order of the experience map (`HashMap<Perk, Float>`; `Perk` has no hashCode).
 - Seen in captures of the window at 2560x1440: inventory 1.11 / 12, "Ground 0 / 50", 3 hotbar slots, dark window backgrounds,
   roofs from the street, the version text. The pause menu itself was not captured.
+
+### Memory of the client (2026-12-21, Windows, branch feat/memory)
+
+Original build d892b3f against this branch: a copy of Sandbox save 2026-12-20_15-51-26, 2560x1440, Continue, `--hold-keys D` (the
+player stops at a wall after 8 tiles), `--mute`, RX 9070 XT (Vulkan). Two runs of each, in opposite orders; MB, the higher of the two.
+
+| Moment | working set before | after | private before | after |
+|---|---|---|---|---|
+| loading, peak | 3320 | 1486 | 4787 | 2591 |
+| in game, peak | 3609 | 1285 | 5414 | 2773 |
+| in game, steady | 3578 | 1250 | 5378 | 2753 |
+| menu after QUIT | 1682 | 548 | 2053 | 639 |
+
+"game loading took" 19 s before, 14 s after. Mean session frame 32.6 ms before, 32.0 ms after; an earlier run of the day gave 13.7 and
+13.9 ms, cause of the difference UNKNOWN (both builds alike). Slowest logged frame: 55.1 and 38.1 ms before, 52.5 and 50.3 ms after.
+
+- What filled it: finished Lua states were never freed (cycles of `Rc`), and each world and Lua state had its own scripts, map headers,
+  sprites, file map and texture index. Now they are freed (`LuaManager::release`) or shared when equal. Compiled Lua chunks are shared too.
+- The atlas keeps one bit of alpha per pixel once its pixels are on the GPU; decoded pages 64 MB in game; a Lua table has no hash index
+  up to 8 entries; depth sheets keep two channels; only the Vulkan driver is loaded when it serves the window.
+- The original (read, not measured) has one Lua environment (`LuaManager.env`), one `IsoWorld` and one GL context, and drops the pixels
+  once uploaded (`TextureID.generateHwId`). The port still has two Lua states, three worlds and two GPU devices in game.
+- About 1.2 GB of the private memory goes only with the menu's and the world's GPU devices: taken to be video memory, not proven.
+- UNKNOWN: the original's memory on this save; long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
+- Checks: 47 oracle cases identical; `luagame` differed once in 9 values of BootstrapConnectPopup on the Java side (the port's output
+  did not change) and was identical when repeated.

@@ -956,7 +956,7 @@ pub struct SharedWorldMetadata(Arc<Mutex<SharedWorldMetadataInner>>);
 
 #[derive(Default)]
 struct SharedWorldMetadataInner {
-    headers: HashMap<(usize, i32, i32), Weak<super::lot_header::LotHeader>>,
+    headers: HashMap<(Arc<str>, i32, i32), Weak<super::lot_header::LotHeader>>,
     tile_definitions: Weak<TileDefinitions>,
     sprites: Vec<Weak<crate::zombie::iso::sprite::iso_sprite::IsoSprite>>,
     stats: SharedWorldMetadataStats,

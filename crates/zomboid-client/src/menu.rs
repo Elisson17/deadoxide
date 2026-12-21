@@ -76,7 +76,7 @@ struct HeadlessUi {
 
 impl HeadlessUi {
     fn new(size: (u32, u32)) -> anyhow::Result<HeadlessUi> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu_instance::new(None);
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
         let (device, queue) =
@@ -573,7 +573,7 @@ impl ApplicationHandler for App {
             req.borderless
         );
         let (fw, fh) = self.size;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = crate::gpu_instance::new(Some(&window));
         let surface = instance.create_surface(window.clone()).expect("surface");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),

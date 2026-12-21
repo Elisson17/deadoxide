@@ -10,12 +10,29 @@
 //! file watchers, `loadModPackFiles`/`loadModTileDefs`, the client's translation-only mods, `ActiveModsFile.write`.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::core::translator::Translator;
 use super::file_guid_table::FileGuidTable;
 use super::game_states::choose_game_info::{ChooseGameInfo, Mod};
 use super::modding::active_mods::{ActiveModsError, ActiveModsState};
 use crate::java;
+
+/// `value`, or the equal one another instance still holds: the port has a ZomboidFileSystem per Lua state and world, all
+/// over the same ~47000 files.
+fn shared<T: PartialEq>(held: &Mutex<Vec<Weak<T>>>, value: T) -> Arc<T> {
+    let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
+    held.retain(|w| w.strong_count() > 0);
+    if let Some(same) = held.iter().filter_map(Weak::upgrade).find(|s| **s == value) {
+        return same;
+    }
+    let value = Arc::new(value);
+    held.push(Arc::downgrade(&value));
+    value
+}
+
+static FILE_MAPS: Mutex<Vec<Weak<HashMap<String, String>>>> = Mutex::new(Vec::new());
+static ABSOLUTE_PATHS: Mutex<Vec<Weak<HashSet<String>>>> = Mutex::new(Vec::new());
 
 /// zombie.ZomboidFileSystem as far as the ported loaders use it.
 pub struct ZomboidFileSystem {
@@ -26,9 +43,9 @@ pub struct ZomboidFileSystem {
     /// `activeFileMap`: lower-case path relative to the game folder ("media/fonts/en/fonts.txt") → absolute path with
     /// the file's own letter case (every file under `media`, and the directories under `media/maps/` with a trailing
     /// separator; then the loaded mods' files, relative to their common or version folder).
-    pub active_file_map: HashMap<String, String>,
+    pub active_file_map: Arc<HashMap<String, String>>,
     /// `allAbsolutePaths`: every value put into `activeFileMap`.
-    all_absolute_paths: HashSet<String>,
+    all_absolute_paths: Arc<HashSet<String>>,
     /// `fileGuidTable` (`getFileGuidTable` loads it on first use; here at `init`). `None` where it failed to load.
     file_guid_table: Option<FileGuidTable>,
     /// `cacheDir` (`setCacheDir`, the `-cachedir=` option). `None` until set: the original then picks
@@ -196,8 +213,8 @@ impl ZomboidFileSystem {
         let mut fs = ZomboidFileSystem {
             base_lower_uri: uri_path(&base.to_lowercase()),
             base,
-            active_file_map: HashMap::new(),
-            all_absolute_paths: HashSet::new(),
+            active_file_map: Default::default(),
+            all_absolute_paths: Default::default(),
             file_guid_table: FileGuidTable::load_game(&canonical).ok(),
             cache_dir: None,
             mod_id_to_dir: HashMap::new(),
@@ -211,6 +228,8 @@ impl ZomboidFileSystem {
         let media = canonical.join("media");
         let media_is_dir = media.is_dir();
         search_folders(&media, media_is_dir, &mut load_list);
+        let mut active_file_map = HashMap::new();
+        let mut all_absolute_paths = HashSet::new();
         // each entry's isDirectory as the walk read it (the original asks the disk again in getRelativeFile and
         // here: the same answer, ~3 stats per file fewer over ~49000 files)
         for (entry, is_dir) in load_list {
@@ -220,9 +239,11 @@ impl ZomboidFileSystem {
             if is_dir {
                 abs.push(java::FILE_SEPARATOR_CHAR);
             }
-            fs.active_file_map.insert(rel.to_lowercase(), abs.clone());
-            fs.all_absolute_paths.insert(abs);
+            active_file_map.insert(rel.to_lowercase(), abs.clone());
+            all_absolute_paths.insert(abs);
         }
+        fs.active_file_map = shared(&FILE_MAPS, active_file_map);
+        fs.all_absolute_paths = shared(&ABSOLUTE_PATHS, all_absolute_paths);
         Ok(fs)
     }
 
@@ -253,8 +274,8 @@ impl ZomboidFileSystem {
     /// `ActiveMods.Reset()`. The `Mod` objects go too, so `ChooseGameInfo.Reset()` belongs with it (the game calls
     /// both). `init` must run again before the file map is used.
     pub fn reset(&mut self, active_mods: &mut ActiveModsState) {
-        self.active_file_map.clear();
-        self.all_absolute_paths.clear();
+        self.active_file_map = Default::default();
+        self.all_absolute_paths = Default::default();
         self.mod_id_to_dir.clear();
         self.mod_dir_to_mod.clear();
         self.mod_infos.clear();
@@ -738,8 +759,8 @@ impl ZomboidFileSystem {
                     .to_lowercase();
                 // DebugType.Mod.println("mod \"<id>\" overrides <rel>") for a known path other than mod.info/poster.png
                 let abs_path = self.absolute_native(&entry);
-                self.active_file_map.insert(rel, abs_path.clone());
-                self.all_absolute_paths.insert(abs_path);
+                Arc::make_mut(&mut self.active_file_map).insert(rel, abs_path.clone());
+                Arc::make_mut(&mut self.all_absolute_paths).insert(abs_path);
             }
         }
     }
