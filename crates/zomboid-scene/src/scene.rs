@@ -6,6 +6,7 @@ use crate::sim::{
 use anyhow::{anyhow, Result};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 use zomboid_content::atlas::{
     build_atlas_and_catalog_from_shared, build_atlas_from, pack_order, Atlas, AtlasDelta,
     AtlasPatch, SharedDecodedPages, StreamAlpha, TextureCatalog,
@@ -427,7 +428,7 @@ pub fn load_region(root: &Path, x0: i32, y0: i32, x1: i32, y1: i32) -> Result<Sc
 struct SaveFiles {
     dir: std::path::PathBuf,
     dictionary: DictionaryData,
-    scripts: ScriptManager,
+    scripts: Arc<ScriptManager>,
     recorded_media: RecordedMedia,
     recorded_media_lua: String,
     construction_zones: std::result::Result<Option<construction_zones::ConstructionZones>, String>,
@@ -438,7 +439,7 @@ struct SaveFiles {
 }
 
 impl SaveFiles {
-    fn open(root: &Path, dir: &Path) -> Result<Self> {
+    fn open(root: &Path, dir: &Path, scripts: Arc<ScriptManager>) -> Result<Self> {
         let native_baseline = native_transaction::scan(dir);
         let zone_path = dir.join("map_zone.bin");
         let construction_zones = if zone_path.is_file() {
@@ -466,7 +467,7 @@ impl SaveFiles {
         Ok(SaveFiles {
             dir: dir.to_path_buf(),
             dictionary,
-            scripts: ScriptManager::load(root).map_err(|e| anyhow!(e))?,
+            scripts,
             recorded_media,
             recorded_media_lua: String::from_utf8_lossy(&lua).into_owned(),
             native_baseline,
@@ -587,11 +588,10 @@ pub fn load_streaming_with_metadata(
 }
 
 /// What the menu session's world load already made of the world the scene opens (`MenuSession::world_for_scene`):
-/// IsoWorld.metaGrid, and ScriptManager.instance for a load on the menu's thread (its Translator is `Rc`, so the
-/// World Streamer thread loads its own: None). The scene's IsoWorld.init then skips the meta grid's steps.
+/// IsoWorld.metaGrid, and ScriptManager.instance (None: the scene loads its own). The scene's IsoWorld.init then skips the meta grid's steps.
 #[derive(Clone)]
 pub struct MenuWorld {
-    pub scripts: Option<zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
+    pub scripts: Option<Arc<ScriptManager>>,
     pub meta_grid: zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
 }
 
@@ -680,6 +680,7 @@ fn make_worldgen(
     bounds: (i32, i32, i32, i32),
     sprites: &zomboid_engine::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager,
     alias: &zomboid_engine::zombie::core::tile_property_alias_map::TilePropertyAliasMap,
+    scripts: Arc<ScriptManager>,
 ) -> Result<WorldGenRuntime> {
     let stage = std::time::Instant::now();
     let runtime = WorldGenRuntime::from_game(
@@ -690,6 +691,7 @@ fn make_worldgen(
         bounds,
         sprites,
         alias,
+        Some(scripts),
     )
     .map_err(|e| anyhow!("initialising WorldGen: {e}"))?;
     log::info!(
@@ -762,7 +764,14 @@ fn load_region_from_save_internal(
     menu: Option<MenuWorld>,
 ) -> Result<Scene> {
     let stage = std::time::Instant::now();
-    let mut save = save.map(|d| SaveFiles::open(root, d)).transpose()?;
+    // ScriptManager.instance: one for the save's readers and the world
+    let scripts = match menu.as_ref().and_then(|m| m.scripts.clone()) {
+        Some(s) => s,
+        None => Arc::new(ScriptManager::load(root).map_err(|e| anyhow!(e))?),
+    };
+    let mut save = save
+        .map(|d| SaveFiles::open(root, d, scripts.clone()))
+        .transpose()?;
     if persist_worldgen && save.is_none() {
         return Err(anyhow!(
             "persisting WorldGen requires an existing save directory"
@@ -807,7 +816,8 @@ fn load_region_from_save_internal(
     let menu = menu.filter(|_| saved_basements.is_some());
     let from_menu = menu.is_some();
     let mut world = if let Some(m) = menu {
-        IsoWorld::from_loaded(root, m.scripts, m.meta_grid, &|_| true).map_err(|e| anyhow!(e))?
+        IsoWorld::from_loaded(root, Some(scripts), m.meta_grid, &|_| true)
+            .map_err(|e| anyhow!(e))?
     } else {
         IsoWorld::init_with_worldgen_bounds(
             root,
@@ -821,6 +831,7 @@ fn load_region_from_save_internal(
                 params.max_x_cell,
                 params.max_y_cell,
             ),
+            Some(scripts),
             &mut rand,
         )
         .map_err(|e| anyhow!(e))?
@@ -881,6 +892,7 @@ fn load_region_from_save_internal(
             worldgen_bounds,
             &world.sprites,
             &world.alias,
+            world.scripts.clone(),
         )?)
     } else {
         None

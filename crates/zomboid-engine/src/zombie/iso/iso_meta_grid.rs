@@ -1,5 +1,5 @@
 //! zombie.iso.IsoMetaGrid: the world's meta data. So far: map folders, cell headers, rooms and buildings.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Weak};
 
@@ -77,6 +77,8 @@ pub struct IsoMetaGrid {
     grid: Vec<Option<Box<IsoMetaCell>>>,
     /// zombie.iso.IsoLot.MapFiles, in priority order.
     pub map_files: Vec<MapFiles>,
+    /// The tile names read so far by the running load, which its headers share.
+    tile_names: HashSet<Arc<str>>,
     pub room_defs: Vec<RoomDef>,
     pub building_defs: Vec<BuildingDef>,
     /// zombie.iso.IsoMetaGrid.buildings
@@ -381,6 +383,7 @@ impl IsoMetaGrid {
                 }
             }
         }
+        self.tile_names = HashSet::new();
         errors
     }
 
@@ -452,7 +455,16 @@ impl IsoMetaGrid {
         for _ in 0..tilecount {
             let s = iso_lot::read_string(&mut input)
                 .ok_or("java.lang.NullPointerException: tile name")?;
-            info.tiles_used.push(java::trim(&s).to_string());
+            let s = java::trim(&s);
+            let name = match self.tile_names.get(s) {
+                Some(name) => name.clone(),
+                None => {
+                    let name: Arc<str> = s.into();
+                    self.tile_names.insert(name.clone());
+                    name
+                }
+            };
+            info.tiles_used.push(name);
         }
         if info.version == 0 {
             input.read();

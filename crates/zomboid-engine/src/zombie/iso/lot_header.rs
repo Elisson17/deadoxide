@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 /// zombie.iso.LotHeader.LOTHEADER_MAGIC
 pub const LOTHEADER_MAGIC: &[u8; 4] = b"LOTH";
 /// zombie.iso.LotHeader.LOTPACK_MAGIC
@@ -14,7 +16,8 @@ pub struct LotHeader {
     pub max_level: i32,
     pub version: i32,
     pub fixed2x: bool,
-    pub tiles_used: Vec<String>,
+    /// One allocation per name: the map's headers list the same tiles over and over (`IsoMetaGrid::load_cell`).
+    pub tiles_used: Vec<Arc<str>>,
     zombie_intensity: Vec<u8>,
     pub file_name: String,
     pub absolute_file_path: std::path::PathBuf,
@@ -27,8 +30,7 @@ impl LotHeader {
     /// Includes Vec/String spare capacity; suitable for comparing duplicates.
     pub fn allocated_payload_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
-            + self.tiles_used.capacity() * std::mem::size_of::<String>()
-            + self.tiles_used.iter().map(String::capacity).sum::<usize>()
+            + self.tiles_used.capacity() * std::mem::size_of::<Arc<str>>()
             + self.zombie_intensity.capacity()
             + self.file_name.capacity()
             + self.absolute_file_path.capacity()

@@ -256,7 +256,7 @@ mod tests {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../target/oracle/vehicle-door-probe")
             });
-        let save = SaveFiles::open(&root, &dir.join("fixture-save"))?;
+        let save = SaveFiles::open(&root, &dir.join("fixture-save"), crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap()))?;
         let factory = InventoryItemFactory::new(
             &save.dictionary,
             &save.scripts,
@@ -383,7 +383,7 @@ mod tests {
     fn real_saved_vehicle_geometry() {
         let root = std::path::PathBuf::from(std::env::var("DEADOXIDE_GAME_ROOT").unwrap());
         let dir = std::path::PathBuf::from(std::env::var("DEADOXIDE_VEHICLE_SAVE").unwrap());
-        let save = SaveFiles::open(&root, &dir).unwrap();
+        let save = SaveFiles::open(&root, &dir, crate::scene::Arc::new(crate::scene::ScriptManager::load(&root).unwrap())).unwrap();
         let geometry = VehicleObstruction::load(&save, [0.0, 0.0]).unwrap();
         assert!(
             !geometry.chunks.is_empty(),

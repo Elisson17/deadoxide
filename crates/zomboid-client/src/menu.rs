@@ -83,6 +83,7 @@ impl HeadlessUi {
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
                 required_limits: adapter.limits(),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
                 ..Default::default()
             }))?;
         let ui = crate::ui_gpu::UiGpu::new(&device, &queue);
@@ -582,6 +583,7 @@ impl ApplicationHandler for App {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
             required_limits: adapter.limits(),
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .expect("device");
@@ -863,7 +865,7 @@ pub type WorldPreparer<'a> = dyn FnMut(
 /// What the menu session's load made of the world (`MenuSession::world_for_scene`): ScriptManager.instance and
 /// IsoWorld.metaGrid.
 pub type LoadedWorld = (
-    zomboid_engine::zombie::scripting::script_manager::ScriptManager,
+    Arc<zomboid_engine::zombie::scripting::script_manager::ScriptManager>,
     zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid,
 );
 
@@ -1103,7 +1105,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             if let Some(start) = menu.session.world_prefetch_start() {
                 self.prefetched = true;
                 let loaded = menu.session.world_for_scene();
-                crate::prefetch_world(&self.root, &start, loaded);
+                crate::prefetch_world(&self.root, &start, &mut menu.session.world_load, loaded);
             }
         }
         if self.prefetched {

@@ -38,6 +38,9 @@ pub struct ClientStartup {
     pub text_manager: RefCell<Option<TextManager>>,
     /// Texture's and GameWindow's texture statics (the packs' index, the shared table): empty until initShared.
     pub textures: RefCell<Textures>,
+    /// The scripts another startup of this process already loaded, for initShared to take instead of loading them again
+    /// (unset: it loads them).
+    pub loaded_scripts: OnceCell<std::sync::Arc<ScriptManager>>,
     /// What initShared leaves (unset before it runs).
     pub shared: OnceCell<Shared>,
     /// Rand (RandStandard.INSTANCE) and RandLua.INSTANCE, seeded again by initShared.
@@ -51,8 +54,9 @@ pub struct ClientStartup {
 pub struct Shared {
     /// PerkFactory.init's perks.
     pub perks: PerkFactory,
-    /// ScriptManager.instance after `Load()` (the ported part).
-    pub scripts: ScriptManager,
+    /// ScriptManager.instance after `Load()` (the ported part). One instance: the world scene and the World Streamer
+    /// hold this one too.
+    pub scripts: std::sync::Arc<ScriptManager>,
     /// The item collection's lookup data (`scripts.item_index()`).
     pub item_index: BucketIndex,
     /// The index in `scripts.items` of each item's full type.
@@ -163,6 +167,7 @@ impl ClientStartup {
             translator: RefCell::new(translator),
             text_manager: RefCell::new(Some(tm)),
             textures: RefCell::new(Textures::new(root)),
+            loaded_scripts: OnceCell::new(),
             shared: OnceCell::new(),
             // MainScreenState.main's init; drawn from only after initShared seeds them again
             rand_standard: RefCell::new(RandAbstract::new(CellularAutomatonRng::new(
@@ -197,7 +202,10 @@ impl ClientStartup {
         }
         let mut translator = self.translator.borrow_mut();
         let perks = PerkFactory::init(&mut translator)?;
-        let scripts = ScriptManager::load(&self.root)?;
+        let scripts = match self.loaded_scripts.get() {
+            Some(s) => s.clone(),
+            None => std::sync::Arc::new(ScriptManager::load(&self.root)?),
+        };
         let traits = CharacterTraitDefinitions::load(
             &scripts.bucket_scripts("character_trait_definition"),
             registries.character_trait,

@@ -324,6 +324,16 @@ impl KahluaTableImpl {
         self.index.clear();
     }
 
+    /// Not in the original: moves the table's keys, values and metatable to `out` and leaves it empty
+    /// (`vm::release`).
+    pub(crate) fn take_references(&mut self, out: &mut Vec<Object>) {
+        self.index = HashMap::new();
+        for (k, v) in std::mem::take(&mut self.entries).into_iter().flatten() {
+            out.extend([k, v]);
+        }
+        out.extend(self.metatable.take().map(Object::Table));
+    }
+
     /// `delegate.keySet().toArray()`: the keys in iteration order.
     pub fn keys(&self) -> Vec<Object> {
         self.entries

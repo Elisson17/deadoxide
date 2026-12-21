@@ -239,7 +239,8 @@ impl SharedDecodedPages {
             .cache
             .stats
     }
-    fn set_budget(&self, budget: usize) {
+    /// Changes the resident budget; pages over it are let go at once.
+    pub fn set_budget(&self, budget: usize) {
         self.state
             .0
             .lock()

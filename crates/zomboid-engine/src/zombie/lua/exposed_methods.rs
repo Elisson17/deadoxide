@@ -132,7 +132,7 @@ pub struct State {
     /// `Translator.availableLanguage`, the list `getAvailableLanguage` returns.
     pub language_objects: RefCell<
         Vec<(
-            Rc<crate::zombie::core::language::Language>,
+            std::sync::Arc<crate::zombie::core::language::Language>,
             Rc<super::exposed_game::LanguageObject>,
         )>,
     >,

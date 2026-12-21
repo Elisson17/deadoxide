@@ -181,7 +181,7 @@ pub fn get_translator_credits(game_root: &Path, languages: &Languages) -> Transl
         let Some(language) = languages.get_by_name(Some(&file_name)) else {
             continue;
         };
-        if std::rc::Rc::ptr_eq(&language, &default) {
+        if std::sync::Arc::ptr_eq(&language, &default) {
             continue;
         }
         match get_translator_credits_list(game_root, &language.name) {

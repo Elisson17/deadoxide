@@ -942,7 +942,8 @@ pub struct IsoWorld {
     pub alias: TilePropertyAliasMap,
     pub tile_definitions: Arc<TileDefinitions>,
     pub meta_grid: crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
-    pub scripts: crate::zombie::scripting::script_manager::ScriptManager,
+    /// ScriptManager.instance, never changed after `ScriptManager.Load`.
+    pub scripts: Arc<crate::zombie::scripting::script_manager::ScriptManager>,
     /// Problems the original would log and continue past.
     pub log: Vec<String>,
 }
@@ -957,6 +958,7 @@ pub struct SharedWorldMetadata(Arc<Mutex<SharedWorldMetadataInner>>);
 struct SharedWorldMetadataInner {
     headers: HashMap<(usize, i32, i32), Weak<super::lot_header::LotHeader>>,
     tile_definitions: Weak<TileDefinitions>,
+    sprites: Vec<Weak<crate::zombie::iso::sprite::iso_sprite::IsoSprite>>,
     stats: SharedWorldMetadataStats,
 }
 
@@ -973,6 +975,18 @@ pub struct SharedWorldMetadataStats {
 }
 
 impl SharedWorldMetadata {
+    /// Offers the headers and sprites of the menu session's load to the worlds that `IsoWorld::share_metadata` joins
+    /// later.
+    pub fn offer_menu(&self, load: &mut crate::zombie::lua::world_init_host::WorldLoad) {
+        let mut cache = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(grid) = &mut load.meta_grid {
+            grid.share_static_headers(&mut cache.headers);
+        }
+        if let Some(Ok(tables)) = load.chunk_tables.borrow_mut().as_mut() {
+            tables.sprites.share_sprites(&mut cache.sprites);
+        }
+    }
+
     pub fn stats(&self) -> SharedWorldMetadataStats {
         self.0.lock().unwrap_or_else(|p| p.into_inner()).stats
     }
@@ -980,15 +994,16 @@ impl SharedWorldMetadata {
 
 impl IsoWorld {
     /// Share only finalized static data between independently initialized
-    /// worlds. Sprites can be added/changed during generation, ScriptManager
-    /// owns non-Send translator state, and metagrid rooms/buildings/zones
-    /// are mutable. All those remain local to the originating world.
+    /// worlds, and the sprites that are equal (one a world changes later becomes
+    /// its own again). Metagrid rooms/buildings/zones are mutable: they remain
+    /// local to the originating world.
     pub fn share_metadata(&mut self, shared: &SharedWorldMetadata) {
         let mut cache = shared.0.lock().unwrap_or_else(|p| p.into_inner());
         let (count, bytes, mismatches) = self.meta_grid.share_static_headers(&mut cache.headers);
         cache.stats.shared_header_count += count;
         cache.stats.shared_header_bytes += bytes;
         cache.stats.header_mismatches += mismatches;
+        self.sprites.share_sprites(&mut cache.sprites);
         if let Some(existing) = cache.tile_definitions.upgrade() {
             if existing.as_ref() == self.tile_definitions.as_ref() {
                 if !Arc::ptr_eq(&existing, &self.tile_definitions) {
@@ -1023,6 +1038,7 @@ impl IsoWorld {
             alarm,
             world_seed,
             (-250, -250, 250, 250),
+            None,
             rand,
         )
     }
@@ -1064,13 +1080,13 @@ impl IsoWorld {
     /// (`load_tile_definition_tables`), the meta grid's steps do not.
     pub fn from_loaded(
         root: &std::path::Path,
-        scripts: Option<crate::zombie::scripting::script_manager::ScriptManager>,
+        scripts: Option<Arc<crate::zombie::scripting::script_manager::ScriptManager>>,
         meta_grid: crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
         has_texture: &dyn Fn(&str) -> bool,
     ) -> Result<Self, String> {
         let scripts = match scripts {
             Some(s) => s,
-            None => crate::zombie::scripting::script_manager::ScriptManager::load(root)?,
+            None => Arc::new(crate::zombie::scripting::script_manager::ScriptManager::load(root)?),
         };
         let (sprites, alias, tile_definitions, log) =
             Self::load_tile_definition_tables(root, &scripts, has_texture)?;
@@ -1149,7 +1165,9 @@ impl IsoWorld {
         Ok((sprites, alias, tile_definitions, log))
     }
 
-    /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams.
+    /// zombie.iso.IsoMetaGrid.CreateStep1: extend authored map bounds with saved WorldGenParams. `scripts`:
+    /// ScriptManager.instance when `ScriptManager.Load` already ran, else (None) it runs here.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn init_with_worldgen_bounds<R: crate::java::JavaRandom>(
         root: &std::path::Path,
         game_map: &str,
@@ -1157,6 +1175,7 @@ impl IsoWorld {
         alarm: &crate::zombie::iso::iso_meta_grid::AlarmSettings,
         world_seed: Option<i64>,
         world_gen_bounds: (i32, i32, i32, i32),
+        scripts: Option<Arc<crate::zombie::scripting::script_manager::ScriptManager>>,
         rand: &mut crate::zombie::core::random::rand_abstract::RandAbstract<R>,
     ) -> Result<Self, String> {
         use crate::zombie::iso::iso_meta_grid::IsoMetaGrid;
@@ -1181,7 +1200,10 @@ impl IsoWorld {
         }
         tile_definitions.set_custom_property_values()?;
         // ScriptManager.Load runs before the world loads; entity names become the values of "EntityScriptName".
-        let scripts = crate::zombie::scripting::script_manager::ScriptManager::load(root)?;
+        let scripts = match scripts {
+            Some(s) => s,
+            None => Arc::new(crate::zombie::scripting::script_manager::ScriptManager::load(root)?),
+        };
         let entity_names: Vec<String> = scripts.entities.iter().map(|e| e.name.clone()).collect();
         tile_definitions.generate_tile_property_lookup_tables(&mut alias, &entity_names);
         for (f, n, data) in &files {
@@ -1251,7 +1273,7 @@ mod shared_metadata_tests {
         let mut grid = IsoMetaGrid::default();
         let mut map = MapFiles::new("fixture", Path::new("fixture"), 0);
         let mut header = LotHeader::new(0, 0);
-        header.tiles_used.push(tile.to_owned());
+        header.tiles_used.push(tile.into());
         header.set_zombie_intensity(1, intensity);
         map.info_headers
             .insert("0_0.lotheader".into(), Arc::new(header));

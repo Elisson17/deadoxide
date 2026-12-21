@@ -2,6 +2,8 @@
 //! `zomboid-client <root> --menu [--cachedir <dir>] [--shot out.png] [--preview] [--loading]` (see menu.rs; `--preview` lets
 //! the main menu open with the sub-screens not ported yet left empty, not the original's behaviour).
 mod character_renderer;
+mod clock_overlay;
+mod cursor;
 mod desktop_climate;
 mod desktop_inventory;
 mod desktop_player;
@@ -25,8 +27,6 @@ mod player_melee_trace;
 mod player_scene;
 mod player_shove_trace;
 mod saved_player_keys;
-mod clock_overlay;
-mod cursor;
 mod session_ui;
 mod ui_gpu;
 mod zombie_outfit_visual;
@@ -101,6 +101,11 @@ thread_local! {
     static PREFETCH: std::cell::RefCell<Option<PrefetchedStreamer>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The decoded texture pages kept while the world loads (the World Streamer's atlas and the GPU pages read the same
+/// ones), and once it is on screen (a chunk's new pages, of 8 to 16 MiB each, are read twice within moments).
+const DECODED_PAGES_LOADING: usize = 256 << 20;
+const DECODED_PAGES_IN_GAME: usize = 64 << 20;
+
 /// GameLoadingState's world load runs on its own thread in the original, so the world's chunks are being streamed
 /// by the time "click to start" shows. Here the menu session's load is on the main thread and the scene is built
 /// after the click, so the World Streamer worker (the slow, `Send` part: IsoWorld.init, WorldGen, atlas) is started
@@ -109,14 +114,17 @@ thread_local! {
 fn prefetch_world(
     root: &std::path::Path,
     start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    menu_load: &mut zomboid_engine::zombie::lua::world_init_host::WorldLoad,
     loaded: Option<menu::LoadedWorld>,
 ) {
     if std::env::args().any(|a| a == "--no-prefetch") {
         return;
     }
     let player = (start.x, start.y);
-    let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024);
+    let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(DECODED_PAGES_LOADING);
     let world_metadata = zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default();
+    // the menu session keeps its world under the scene's: they share the map headers and the sprites
+    world_metadata.offer_menu(menu_load);
     start_phase("prefetch: spawning World Streamer worker");
     match AsyncWorldStreamer::spawn_with_menu(
         root.to_path_buf(),
@@ -126,7 +134,10 @@ fn prefetch_world(
         false,
         Some(decoded_pages.clone()),
         Some(world_metadata.clone()),
-        loaded.map(|(_, grid)| grid),
+        loaded.map(|(scripts, meta_grid)| scene::MenuWorld {
+            scripts: Some(scripts),
+            meta_grid,
+        }),
     ) {
         Ok(streamer) => PREFETCH.with(|p| {
             *p.borrow_mut() = Some(PrefetchedStreamer {
@@ -2004,6 +2015,8 @@ fn init_device(
         },
         // the GPU's own limits (as the original's GL context): UI power-of-two textures pass 8192
         required_limits: adapter.limits(),
+        // wgpu's default reserves 128-256 MiB blocks per device, mostly empty here
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     }))?;
     Ok((adapter, device, queue))
@@ -2986,10 +2999,11 @@ impl App {
                         p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
                         let snapshot =
                             p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
-                        let mut ui = lua_inventory::LuaInventory::new(
+                        let mut ui = lua_inventory::LuaInventory::with_scripts(
                             &self.root,
                             (width, height),
                             snapshot,
+                            self.scene.state.as_ref().map(|s| s.world.scripts.clone()),
                         )?;
                         let commands = ui.draw_commands((width, height))?;
                         renderer.prewarm(&gfx.device, &gfx.queue, &commands)?;
@@ -3660,12 +3674,17 @@ impl ApplicationHandler for App {
                                                 if let Some(ui) = &mut l.lua_inventory {
                                                     ui.refresh(snapshot)?;
                                                 } else {
-                                                    l.lua_inventory =
-                                                        Some(lua_inventory::LuaInventory::new(
+                                                    l.lua_inventory = Some(
+                                                        lua_inventory::LuaInventory::with_scripts(
                                                             &self.root,
                                                             (l.config.width, l.config.height),
                                                             snapshot,
-                                                        )?);
+                                                            self.scene
+                                                                .state
+                                                                .as_ref()
+                                                                .map(|s| s.world.scripts.clone()),
+                                                        )?,
+                                                    );
                                                 }
                                                 if let Some(ui) = &l.lua_inventory {
                                                     ui.set_modifiers(
@@ -3859,11 +3878,7 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed
                     && matches!(button, MouseButton::Left | MouseButton::Right)
                 {
-                    if let Some(hud) = l
-                        .live_hud
-                        .as_mut()
-                        .filter(|_| self.session_ui.is_none())
-                    {
+                    if let Some(hud) = l.live_hud.as_mut().filter(|_| self.session_ui.is_none()) {
                         let size = (l.config.width, l.config.height);
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
@@ -3927,9 +3942,17 @@ impl ApplicationHandler for App {
                                     {
                                         if let Some(ui) = &mut l.lua_inventory {
                                             let _ = ui.refresh(snapshot);
-                                        } else if let Ok(ui) = lua_inventory::LuaInventory::new(
-                                            &self.root, size, snapshot,
-                                        ) {
+                                        } else if let Ok(ui) =
+                                            lua_inventory::LuaInventory::with_scripts(
+                                                &self.root,
+                                                size,
+                                                snapshot,
+                                                self.scene
+                                                    .state
+                                                    .as_ref()
+                                                    .map(|s| s.world.scripts.clone()),
+                                            )
+                                        {
                                             l.lua_inventory = Some(ui);
                                         }
                                     }
@@ -5014,10 +5037,7 @@ impl ApplicationHandler for App {
                             }
                         }
                         // the upstream HUD is drawn only without the game's real HUD (the menu session's layer)
-                        if let Some(hud) = l
-                            .live_hud
-                            .as_mut()
-                            .filter(|_| self.session_ui.is_none())
+                        if let Some(hud) = l.live_hud.as_mut().filter(|_| self.session_ui.is_none())
                         {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
@@ -5164,6 +5184,10 @@ impl ApplicationHandler for App {
                         if self.presented == 1 {
                             start_phase("first world frame presented");
                             menu::report_click_to_first_frame();
+                            // the load is over: its pages are on the GPU, only what walking adds is decoded now
+                            if let Some(pages) = self.scene.shared_decoded_pages() {
+                                pages.set_budget(DECODED_PAGES_IN_GAME);
+                            }
                         }
                         let present_start = std::time::Instant::now();
                         l.gfx.queue.present(f);
@@ -5670,7 +5694,8 @@ fn run_main_with_character(
             Some(f.world_metadata.clone()),
         ),
         None => (
-            streaming.then(|| zomboid_content::atlas::SharedDecodedPages::new(256 * 1024 * 1024)),
+            streaming
+                .then(|| zomboid_content::atlas::SharedDecodedPages::new(DECODED_PAGES_LOADING)),
             streaming.then(zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default),
         ),
     };
@@ -5713,7 +5738,7 @@ fn run_main_with_character(
                 persist_worldgen,
                 decoded_pages.clone(),
                 world_metadata.clone(),
-                menu_world.as_ref().map(|m| m.meta_grid.clone()),
+                menu_world.clone(),
             )
             .map_err(anyhow::Error::msg)?,
         })

@@ -126,6 +126,35 @@ impl JavaStatics {
         })
     }
 
+    /// Not in the original: takes the Lua objects and the heavy Java state these statics hold (`LuaManager::release`).
+    pub(super) fn take_references(&self, out: &mut Vec<Object>) {
+        let st = &self.state;
+        out.extend(self.fields.take().into_values());
+        out.extend(self.singletons.take().into_values());
+        out.extend(st.clutter.take().into_values());
+        out.push(self.main_screen_state.take());
+        out.extend(st.iso_players.take().into_iter().flatten());
+        out.extend(st.iso_player_instance.take());
+        out.extend(st.iso_cell.take());
+        out.extend(
+            st.iso_cell_drag
+                .take()
+                .into_iter()
+                .flatten()
+                .map(Object::Table),
+        );
+        for e in self.events.event_list.borrow().iter() {
+            out.extend(e.callbacks.take().into_iter().map(Object::Closure));
+        }
+        st.squares.take();
+        st.items.take();
+        st.textures.take();
+        st.ui_manager.take();
+        st.world_grid.take();
+        st.world_tables.take();
+        st.client.take();
+    }
+
     /// LuaManager.env
     pub fn env(&self) -> R<TableRef> {
         self.env

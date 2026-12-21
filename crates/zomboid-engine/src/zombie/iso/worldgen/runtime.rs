@@ -6,6 +6,7 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::java::JavaRandom;
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
@@ -19,6 +20,7 @@ use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::lua::exposed_game;
 use crate::zombie::lua::lua_manager::LuaManager;
 use crate::zombie::sandbox_options::SandboxOptions;
+use crate::zombie::scripting::script_manager::ScriptManager;
 
 use super::attachments::AttachmentsHandler;
 use super::blending::Blending;
@@ -41,7 +43,9 @@ pub struct WorldGenRuntime {
 impl WorldGenRuntime {
     /// IsoWorld's WorldGenChunk / BiomeMap / AttachmentsHandler initialization, using the
     /// original Lua `worldgen` and `biome_map_config` globals and the selected game's map.
-    /// Call only after tile definitions have been loaded into `sprites`.
+    /// Call only after tile definitions have been loaded into `sprites`. `scripts`: ScriptManager.instance when it is
+    /// loaded already.
+    #[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
     pub fn from_game(
         root: &Path,
         map_names: &str,
@@ -50,10 +54,14 @@ impl WorldGenRuntime {
         meta_bounds: (i32, i32, i32, i32),
         sprites: &IsoSpriteManager,
         alias: &TilePropertyAliasMap,
+        scripts: Option<Arc<ScriptManager>>,
     ) -> Result<Self, String> {
         let startup = Rc::new(
             ClientStartup::init(root).map_err(|e| format!("WorldGen client startup: {e}"))?,
         );
+        if let Some(s) = scripts {
+            let _ = startup.loaded_scripts.set(s);
+        }
         let mut lua = LuaManager::init_after(root, Some(Rc::clone(&startup)))
             .map_err(|e| format!("WorldGen LuaManager: {e:?}"))?;
         exposed_game::init_shared(&lua.statics).map_err(|e| format!("WorldGen initShared: {e}"))?;
@@ -76,6 +84,7 @@ impl WorldGenRuntime {
         )?;
         let mut attachments = AttachmentsHandler::new();
         attachments.load_attachments(sprites, alias)?;
+        lua.release();
         Ok(Self {
             generator,
             biome_map,

@@ -498,6 +498,7 @@ pub mod player_db {
             .borrow_mut()
             .get_group("Human")
             .map_err(|e| format!("{e:?}"))?;
+        lua.release();
         player.resolve_worn_items(&group)?;
         Ok(player)
     }

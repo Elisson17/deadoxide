@@ -10,6 +10,7 @@ use zomboid_engine::zombie::{
         lua_manager::LuaManager,
         ui_runtime::{self, DrawCommand, MouseEvent},
     },
+    scripting::script_manager::ScriptManager,
 };
 use zomboid_scene::{
     scene::{DoorTarget, FloorGlassTarget, Scene, WindowTarget},
@@ -78,6 +79,12 @@ fn inventory_rects(width: u32, height: u32) -> [InventoryRect; 2] {
     ]
 }
 
+impl Drop for LuaInventory {
+    fn drop(&mut self) {
+        self.manager.release();
+    }
+}
+
 impl LuaInventory {
     pub fn set_modifiers(&self, shift: bool, ctrl: bool, alt: bool) {
         self.ui.set_modifiers(shift, ctrl, alt);
@@ -90,7 +97,20 @@ impl LuaInventory {
         viewport: (u32, u32),
         snapshot: InventorySnapshot,
     ) -> Result<Self, String> {
+        Self::with_scripts(root, viewport, snapshot, None)
+    }
+
+    /// `new` over the scripts the scene already loaded.
+    pub fn with_scripts(
+        root: &Path,
+        viewport: (u32, u32),
+        snapshot: InventorySnapshot,
+        scripts: Option<std::sync::Arc<ScriptManager>>,
+    ) -> Result<Self, String> {
         let startup = Rc::new(ClientStartup::init(root)?);
+        if let Some(s) = scripts {
+            let _ = startup.loaded_scripts.set(s);
+        }
         let mut manager = LuaManager::init_after(root, Some(startup)).map_err(lua_error)?;
         exposed_game::init_shared(&manager.statics)?;
         ui_runtime::set_viewport(&manager, viewport.0, viewport.1);

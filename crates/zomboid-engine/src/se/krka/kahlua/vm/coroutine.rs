@@ -46,6 +46,12 @@ impl UpValue {
             Some(c) => c.borrow_mut().stack_set(self.index, o),
         }
     }
+
+    /// Not in the original: the value moved out, and the coroutine let go (`vm::release`).
+    pub(crate) fn take(&mut self) -> Object {
+        self.coroutine = None;
+        std::mem::take(&mut self.value)
+    }
 }
 
 /// se.krka.kahlua.vm.LuaCallFrame: the fields of one pooled frame object.
@@ -97,6 +103,21 @@ impl Coroutine {
             parent: None,
             has_thread,
         }))
+    }
+
+    /// Not in the original: moves what the stacks hold to `out` and leaves the coroutine empty (`vm::release`).
+    pub(crate) fn take_references(&mut self, out: &mut Vec<Object>) {
+        out.append(&mut self.object_stack);
+        out.extend(self.environment.take().map(Object::Table));
+        out.extend(self.parent.take().map(Object::Coroutine));
+        for f in std::mem::take(&mut self.call_frame_stack) {
+            out.extend(f.closure.map(Object::Closure));
+        }
+        for u in std::mem::take(&mut self.live_upvalues) {
+            if let Ok(mut u) = u.try_borrow_mut() {
+                out.push(u.take());
+            }
+        }
     }
 
     pub fn stack_get(&self, i: i32) -> Object {

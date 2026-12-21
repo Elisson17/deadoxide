@@ -109,6 +109,7 @@ impl ZomboidGlobals {
         globals
             .load(&lm.env)
             .map_err(|e| format!("ZomboidGlobals.Load: {e:?}"))?;
+        lm.release();
         Ok(globals)
     }
 

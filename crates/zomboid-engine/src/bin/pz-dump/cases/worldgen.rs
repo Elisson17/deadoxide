@@ -1162,7 +1162,7 @@ pub fn fullworld(root: &Path) -> Result<String, String> {
     params.set_seed_string("DeadOxideOracle");
     let mut runtime = WorldGenRuntime::from_game(
         root, "Muldraugh, KY", params, &sandbox, bounds,
-        &world.sprites, &world.alias,
+        &world.sprites, &world.alias, None,
     )?;
     // WgPrefabsProbe.injectPrefab: identical tile refs and static-module bounds.
     let mut schematic = JavaHashMap::default();

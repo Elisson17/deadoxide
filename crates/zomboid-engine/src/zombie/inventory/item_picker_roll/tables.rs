@@ -20,12 +20,12 @@ impl LootTables {
     /// `ItemPickerJava.Parse` and `InitSandboxLootSettings` (with the default sandbox options: a world with others calls
     /// `picker.init_sandbox_loot_settings` again).
     pub fn load(root: &Path, cache_dir: &str) -> Result<LootTables, String> {
-        use std::rc::Rc;
         use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
         use crate::se::krka::kahlua::vm::object::Object;
         use crate::zombie::game_window::ClientStartup;
         use crate::zombie::inventory::item_picker_java::ItemPickerJava;
         use crate::zombie::lua::lua_manager::LuaManager;
+        use std::rc::Rc;
 
         let startup = ClientStartup::init(root).map_err(|e| format!("startup: {e}"))?;
         let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
@@ -122,6 +122,7 @@ impl LootTables {
                 .map_err(|e| format!("MainCreationMethods.lua: {e}"))?;
         let f = SurvivorFactory::from_main_creation_methods(&lua, &mut |k| Ok(k.to_string()))?;
         let names = [&f.female_forenames, &f.male_forenames, &f.surnames].map(|l| l.len() as i32);
+        lm.release();
         Ok(LootTables {
             startup,
             picker,

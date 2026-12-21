@@ -195,8 +195,7 @@ impl AsyncWorldStreamer {
         )
     }
 
-    /// `spawn_with_metadata` whose world starts from the menu session's meta grid (`scene::MenuWorld`; the
-    /// ScriptManager cannot cross threads, the worker loads its own).
+    /// `spawn_with_metadata` whose world starts from the menu session's scripts and meta grid (`scene::MenuWorld`).
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_menu(
         root: PathBuf,
@@ -206,7 +205,7 @@ impl AsyncWorldStreamer {
         persist_worldgen: bool,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
-        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+        menu: Option<MenuWorld>,
     ) -> Result<Self, String> {
         Self::spawn_inner(
             root,
@@ -216,7 +215,7 @@ impl AsyncWorldStreamer {
             persist_worldgen,
             shared,
             metadata,
-            menu_grid,
+            menu,
             None,
         )
     }
@@ -253,7 +252,7 @@ impl AsyncWorldStreamer {
         persist_worldgen: bool,
         shared: Option<SharedDecodedPages>,
         metadata: Option<SharedWorldMetadata>,
-        menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+        menu: Option<MenuWorld>,
         new_world: Option<NewWorld>,
     ) -> Result<Self, String> {
         let window = ChunkWindow::for_player(player.0, player.1, radius)?;
@@ -274,7 +273,7 @@ impl AsyncWorldStreamer {
                     completion_tx,
                     shared,
                     metadata,
-                    menu_grid,
+                    menu,
                     new_world,
                 )
             })
@@ -911,13 +910,9 @@ fn run_worker(
     completions: SyncSender<Completion>,
     shared: Option<SharedDecodedPages>,
     metadata: Option<SharedWorldMetadata>,
-    menu_grid: Option<zomboid_engine::zombie::iso::iso_meta_grid::IsoMetaGrid>,
+    menu: Option<MenuWorld>,
     new_world: Option<NewWorld>,
 ) {
-    let menu = menu_grid.map(|meta_grid| MenuWorld {
-        scripts: None,
-        meta_grid,
-    });
     // The original WorldStreamer keeps a persistent loader and RNG. Do not move the
     // Rc-backed WorldGenRuntime through a channel or reinitialize it per job.
     let started = std::time::Instant::now();

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 use crate::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
 
@@ -15,7 +16,8 @@ pub struct GridRef(pub u32);
 /// zombie.iso.sprite.IsoSpriteManager: sprites by name and by numeric id. `IsoSpriteManager.instance` is a value here.
 #[derive(Clone, Debug)]
 pub struct IsoSpriteManager {
-    sprites: Vec<IsoSprite>,
+    /// Shared with the equal sprites of this process's other worlds (`share_sprites`); a change copies the sprite first.
+    sprites: Vec<Arc<IsoSprite>>,
     grids: Vec<IsoSpriteGrid>,
     pub named_map: HashMap<String, SpriteRef>,
     pub int_map: HashMap<i32, SpriteRef>,
@@ -48,14 +50,29 @@ impl IsoSpriteManager {
     }
 
     fn alloc(&mut self, s: IsoSprite) -> SpriteRef {
-        self.sprites.push(s);
+        self.sprites.push(Arc::new(s));
         SpriteRef(self.sprites.len() as u32 - 1)
     }
     pub fn sprite(&self, r: SpriteRef) -> &IsoSprite {
         &self.sprites[r.0 as usize]
     }
     pub fn sprite_mut(&mut self, r: SpriteRef) -> &mut IsoSprite {
-        &mut self.sprites[r.0 as usize]
+        Arc::make_mut(&mut self.sprites[r.0 as usize])
+    }
+    /// Not in the original: the tile definitions give every world loaded in this process the same sprites at the same
+    /// places. Takes the ones of `known` that equal this manager's, and adds the places `known` lacks.
+    pub(crate) fn share_sprites(&mut self, known: &mut Vec<Weak<IsoSprite>>) {
+        for (i, s) in self.sprites.iter_mut().enumerate() {
+            match known.get(i).map(Weak::upgrade) {
+                Some(Some(k)) => {
+                    if !Arc::ptr_eq(&k, s) && k == *s {
+                        *s = k;
+                    }
+                }
+                Some(None) => known[i] = Arc::downgrade(s),
+                None => known.push(Arc::downgrade(s)),
+            }
+        }
     }
     pub fn add_grid(&mut self, g: IsoSpriteGrid) -> GridRef {
         self.grids.push(g);
@@ -111,5 +128,27 @@ impl IsoSpriteManager {
         self.sprite_mut(r).id = id;
         self.int_map.insert(id, r);
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_sprites_are_shared_and_a_changed_one_stays_with_its_world() {
+        let world = || {
+            let mut m = IsoSpriteManager::new();
+            let r = m.add_sprite("floors_01_0");
+            (m, r)
+        };
+        let (mut a, r) = world();
+        let (mut b, _) = world();
+        let mut known = Vec::new();
+        a.share_sprites(&mut known);
+        b.share_sprites(&mut known);
+        assert!(std::ptr::eq(a.sprite(r), b.sprite(r)));
+        b.sprite_mut(r).solidfloor = true;
+        assert!(b.sprite(r).solidfloor && !a.sprite(r).solidfloor);
     }
 }

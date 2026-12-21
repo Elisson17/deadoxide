@@ -18,12 +18,12 @@ fn tilenames(root: &Path, dir: &str) -> Result<String, String> {
         }
         headers += 1;
     })?;
-    let mut used: Vec<String> = used.into_iter().collect();
+    let mut used: Vec<std::sync::Arc<str>> = used.into_iter().collect();
     used.sort_by(|a, b| java::string_compare_to(a, b));
     let mut sb = String::new();
     let mut found = 0;
     for t in &used {
-        let f = sm.named_map.contains_key(t);
+        let f = sm.named_map.contains_key(&**t);
         if f {
             found += 1;
         }

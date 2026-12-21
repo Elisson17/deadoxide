@@ -103,6 +103,11 @@ pub struct KahluaThread {
 }
 
 impl KahluaThread {
+    /// Not in the original: the thread's coroutines, for `vm::release`.
+    pub(crate) fn coroutines(&self) -> [Object; 2] {
+        [&self.root_coroutine, &self.current_coroutine].map(|c| Object::Coroutine(c.clone()))
+    }
+
     /// se.krka.kahlua.vm.KahluaThread.<init>(Platform, KahluaTable)
     pub fn new(platform: Rc<J2SEPlatform>, environment: TableRef) -> KahluaThread {
         let root = Coroutine::new(Some(environment), true);

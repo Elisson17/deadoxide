@@ -100,6 +100,12 @@ pub struct MenuSession {
     pub(super) slept_ms: i64,
 }
 
+impl Drop for MenuSession {
+    fn drop(&mut self) {
+        self.lm.release();
+    }
+}
+
 /// GameWindow.InitDisplay's outcome before LuaManager.init: Core's options, PerformanceSettings, what the startup reads
 /// of them and what Core.init asks of the display.
 struct InitDisplay {
@@ -189,12 +195,12 @@ pub struct DisplayRequest {
 impl MenuSession {
     /// What the window client's world scene takes over from this load instead of making it again: ScriptManager.instance
     /// and IsoWorld.metaGrid as the load left them (CreateStep1/2 over the session's `Rand`, the save's basements,
-    /// `map_meta.bin`, zones, metacells, and the rooms and buildings its World Streamer chunk loads made). Copies: the
-    /// IngameState under the scene keeps its own. None before GameWindow.initShared or CreateStep1.
+    /// `map_meta.bin`, zones, metacells, and the rooms and buildings its World Streamer chunk loads made). The scripts are
+    /// the same instance; the grid is a copy: the IngameState under the scene keeps its own. None before GameWindow.initShared or CreateStep1.
     pub fn world_for_scene(
         &self,
     ) -> Option<(
-        crate::zombie::scripting::script_manager::ScriptManager,
+        std::sync::Arc<crate::zombie::scripting::script_manager::ScriptManager>,
         crate::zombie::iso::iso_meta_grid::IsoMetaGrid,
     )> {
         let grid = self.world_load.meta_grid.clone()?;
@@ -530,7 +536,11 @@ impl MenuSession {
             textures: &mut textures,
             fs: &client.fs,
         };
-        clock.render(env, &mut tx, &mut self.lm.statics.state.sprite_renderer.borrow_mut());
+        clock.render(
+            env,
+            &mut tx,
+            &mut self.lm.statics.state.sprite_renderer.borrow_mut(),
+        );
     }
 
     /// zombie.gameStates.MainScreenState.enter: video effects off under 8 GiB, the fields and the PZ_Logo element

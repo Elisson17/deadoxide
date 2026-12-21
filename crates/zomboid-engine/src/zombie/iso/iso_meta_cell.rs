@@ -15,6 +15,7 @@ pub struct IsoMetaCell {
     /// zombie.iso.IsoMetaCell.info, as the priority index of the map folder whose header created the cell
     /// (`info.mapFiles.priority`); `None` for a cell without a header (made by `getCellOrCreate` for a zone).
     pub info_priority: Option<usize>,
+    /// The 32x32 chunks, or empty while none was made (most cells: the map's 4065 hold few of theirs).
     chunk_map: Vec<Option<IsoMetaChunk>>,
     /// zombie.iso.IsoMetaCell.roomList: a room's position here is the index part of its id.
     pub room_list: Vec<RoomRef>,
@@ -36,7 +37,7 @@ impl IsoMetaCell {
             wx,
             wy,
             info_priority,
-            chunk_map: vec![None; 1024],
+            chunk_map: Vec::new(),
             room_list: Vec::new(),
             rooms: HashMap::new(),
             room_by_meta_id: HashMap::new(),
@@ -56,17 +57,19 @@ impl IsoMetaCell {
     }
     /// zombie.iso.IsoMetaCell.hasChunk
     pub fn has_chunk(&self, x: i32, y: i32) -> bool {
-        (0..32).contains(&x)
-            && (0..32).contains(&y)
-            && self.chunk_map[(y * 32 + x) as usize].is_some()
+        (0..32).contains(&x) && (0..32).contains(&y) && self.chunk((y * 32 + x) as usize).is_some()
     }
     /// The chunk if it exists; `getChunk` of the original also creates it (see `IsoMetaGrid::get_chunk_data`).
     pub fn chunk(&self, i: usize) -> Option<&IsoMetaChunk> {
-        self.chunk_map[i].as_ref()
+        assert!(i < 1024);
+        self.chunk_map.get(i)?.as_ref()
     }
     /// zombie.iso.IsoMetaCell.getChunk (int): created on first use with `intensity`, the value of
     /// `LotHeader.getZombieIntensityForChunk` (negative means none, stored as 0).
     pub fn get_chunk(&mut self, i: usize, intensity: impl FnOnce() -> i32) -> &mut IsoMetaChunk {
+        if self.chunk_map.is_empty() {
+            self.chunk_map = vec![None; 1024];
+        }
         self.chunk_map[i].get_or_insert_with(|| {
             let mut c = IsoMetaChunk::default();
             let v = intensity();
@@ -76,8 +79,8 @@ impl IsoMetaCell {
     }
     /// zombie.iso.IsoMetaCell.clearChunk: drops the chunk when it holds neither rooms nor zones.
     pub fn clear_chunk(&mut self, i: usize) {
-        if self.chunk_map[i]
-            .as_ref()
+        if self
+            .chunk(i)
             .is_some_and(|c| c.get_rooms_size() == 0 && c.get_zones_size() == 0)
         {
             self.chunk_map[i] = None;
@@ -85,7 +88,8 @@ impl IsoMetaCell {
     }
     /// The chunk if it exists, for changes that must not create it.
     pub fn chunk_mut(&mut self, i: usize) -> Option<&mut IsoMetaChunk> {
-        self.chunk_map[i].as_mut()
+        assert!(i < 1024);
+        self.chunk_map.get_mut(i)?.as_mut()
     }
     /// zombie.iso.IsoMetaCell.addZone: registers the zone in every chunk of THIS cell (origin `cell_x`, `cell_y` in
     /// squares) that its shape intersects. The chunk range is clamped to the cell; the lower bounds to
