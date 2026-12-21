@@ -21,7 +21,9 @@ use winit::{
     window::{Window, WindowId},
 };
 use zomboid_engine::zombie::core::display_mode::DisplayMode;
-use zomboid_engine::zombie::lua::client_boot::{DisplayModes, DisplayRequest, MenuSession};
+use zomboid_engine::zombie::lua::client_boot::{
+    DisplayModes, DisplayRequest, MenuBoot as MenuBootSteps, MenuSession,
+};
 
 use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache};
 
@@ -893,6 +895,9 @@ struct Flow<'a, 'b> {
     /// the menu, once `boot` made it in the first `resumed` (where the primary monitor is known)
     menu: Option<App>,
     boot: Box<MenuBoot<'a>>,
+    /// The menu session that comes back after a game, booted one part per event-loop turn (`reboot`)
+    rebooting: Option<Reboot>,
+    boot_steps: Box<dyn Fn(DisplayModes) -> MenuBootSteps + 'a>,
     /// the window the world scene draws in, for the menu that comes back
     window: Option<Arc<Window>>,
     /// `--no-preload` not given: the world scene loads under the loading screen
@@ -923,15 +928,27 @@ struct Flow<'a, 'b> {
 }
 
 /// Boots the menu session at the desktop display mode's size (GameWindow.InitDisplay, then the startup and Lua).
-/// `again`: not the first start, so straight to the main screen, without the start's dev flags.
-type MenuBoot<'a> = dyn Fn(DisplayModes, bool) -> anyhow::Result<App> + 'a;
+/// `again`: not the first start, so straight to the main screen, without the start's dev flags. A session given is
+/// one `MenuBootSteps` already booted for those modes.
+type MenuBoot<'a> = dyn Fn(DisplayModes, bool, Option<MenuSession>) -> anyhow::Result<App> + 'a;
+
+/// A menu session being booted for the window in use (`Flow::reboot`)
+struct Reboot {
+    /// the game's world scene and menu session, dropped one per turn before the boot's parts
+    old_world: Option<Box<dyn ApplicationHandler>>,
+    old_menu: Option<App>,
+    steps: MenuBootSteps,
+    modes: DisplayModes,
+    window: Arc<Window>,
+    reason: Option<String>,
+}
 
 impl Flow<'_, '_> {
     /// A fresh menu session on the main screen in the window in use: after a game (IngameState.exit, then MainScreenState)
     /// and for `Core.ResetLua`, whose `OnResetLua` gets `reason`.
-    fn reboot(&mut self, el: &ActiveEventLoop, window: Arc<Window>, reason: Option<String>) {
-        self.world = None;
-        self.menu = None;
+    fn reboot(&mut self, window: Arc<Window>, reason: Option<String>) {
+        let old_world = self.world.take();
+        let old_menu = self.menu.take();
         self.prefetched = false;
         self.printed = 0;
         self.ticks = 0;
@@ -944,22 +961,58 @@ impl Flow<'_, '_> {
         }
         crate::session_ui::reset();
         let monitor = window.current_monitor();
-        let booted = (self.boot)(crate::display::display_modes(monitor.as_ref()), true).and_then(
-            |mut app| {
-                app.session.client_assets_loading = self.preload;
-                window.set_title("zomboid-rs: main menu (port)");
-                app.adopt_window = Some(window.clone());
-                app.resumed(el);
-                if let Some(reason) = reason {
-                    // MainScreen is made by the state's first frame
-                    app.frame()?;
-                    app.session
-                        .run_lua(&format!("triggerEvent('OnResetLua', {reason:?})"))
-                        .map_err(|e| anyhow::anyhow!("OnResetLua: {e}"))?;
-                }
-                Ok(app)
-            },
-        );
+        let modes = crate::display::display_modes(monitor.as_ref());
+        // the boot's parts run one per event-loop turn (`reboot_step`), so the window keeps answering the system
+        self.rebooting = Some(Reboot {
+            old_world,
+            old_menu,
+            steps: (self.boot_steps)(modes.clone()),
+            modes,
+            window,
+            reason,
+        });
+    }
+
+    /// One part of the boot `reboot` started; the menu takes the window once it is booted.
+    fn reboot_step(&mut self, el: &ActiveEventLoop) {
+        let Some(r) = &mut self.rebooting else {
+            return;
+        };
+        if r.old_world.take().is_some() || r.old_menu.take().is_some() {
+            return;
+        }
+        let session = match r.steps.step() {
+            Ok(None) => return,
+            Ok(Some(session)) => session,
+            Err(e) => {
+                eprintln!("menu: {e}");
+                el.exit();
+                return;
+            }
+        };
+        let Some(Reboot {
+            modes,
+            window,
+            reason,
+            ..
+        }) = self.rebooting.take()
+        else {
+            return;
+        };
+        let booted = (self.boot)(modes, true, Some(session)).and_then(|mut app| {
+            app.session.client_assets_loading = self.preload;
+            window.set_title("zomboid-rs: main menu (port)");
+            app.adopt_window = Some(window.clone());
+            app.resumed(el);
+            if let Some(reason) = reason {
+                // MainScreen is made by the state's first frame
+                app.frame()?;
+                app.session
+                    .run_lua(&format!("triggerEvent('OnResetLua', {reason:?})"))
+                    .map_err(|e| anyhow::anyhow!("OnResetLua: {e}"))?;
+            }
+            Ok(app)
+        });
         match booted {
             Ok(app) => {
                 self.menu = Some(app);
@@ -974,6 +1027,10 @@ impl Flow<'_, '_> {
 }
 
 impl ApplicationHandler for Flow<'_, '_> {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        self.reboot_step(el);
+    }
+
     fn exiting(&mut self, el: &ActiveEventLoop) {
         if let Some(w) = &mut self.world {
             w.exiting(el);
@@ -985,7 +1042,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             let monitor = el
                 .primary_monitor()
                 .or_else(|| el.available_monitors().next());
-            match (self.boot)(crate::display::display_modes(monitor.as_ref()), false) {
+            match (self.boot)(crate::display::display_modes(monitor.as_ref()), false, None) {
                 Ok(mut app) => {
                     app.session.client_assets_loading = self.preload;
                     self.menu = Some(app);
@@ -1068,7 +1125,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                         eprintln!("ingame: OnPostSave: {e}");
                     }
                     if let Some(window) = self.window.take() {
-                        self.reboot(el, window, None);
+                        self.reboot(window, None);
                     }
                 }
             }
@@ -1091,7 +1148,7 @@ impl ApplicationHandler for Flow<'_, '_> {
             let reset = core.and_then(|c| c.delay_reset_lua.take());
             if let (Some((_, reason)), Some(live)) = (reset, &menu.live) {
                 let window = live.window.clone();
-                self.reboot(el, window, Some(reason.unwrap_or_default()));
+                self.reboot(window, Some(reason.unwrap_or_default()));
                 return;
             }
         }
@@ -1236,12 +1293,22 @@ pub fn run(
     // The session boots with GameWindow.InitDisplay first (`desktop`: the primary monitor's mode, known in the window's
     // `resumed`; a shot takes the headless 1280 x 720)
     let boot_args = args.clone();
-    let boot = move |display: DisplayModes, again: bool| -> anyhow::Result<App> {
+    let boot_steps = move |display: DisplayModes| {
+        MenuBootSteps::new(root, cache_dir, clock_ms, preview, Some(display))
+    };
+    let boot = move |display: DisplayModes,
+                     again: bool,
+                     booted: Option<MenuSession>|
+          -> anyhow::Result<App> {
         let args = boot_args.clone();
         let desktop = display.desktop;
-        let session =
-            MenuSession::boot_with_display(root, cache_dir, clock_ms, preview, Some(display))
-                .map_err(|e| anyhow::anyhow!(e))?;
+        let session = match booted {
+            Some(session) => session,
+            None => {
+                MenuSession::boot_with_display(root, cache_dir, clock_ms, preview, Some(display))
+                    .map_err(|e| anyhow::anyhow!(e))?
+            }
+        };
         for e in &session.boot_errors {
             eprintln!("boot (not ported yet): {e}");
         }
@@ -1316,7 +1383,7 @@ pub fn run(
             },
             modes: Vec::new(),
         };
-        let mut app = boot(display, false)?;
+        let mut app = boot(display, false, None)?;
         if args.iter().any(|a| a == "--gpu") {
             app.gpu_shot = Some(HeadlessUi::new(app.size)?);
         }
@@ -1415,6 +1482,8 @@ pub fn run(
     let mut flow = Flow {
         menu: None,
         boot: Box::new(boot),
+        boot_steps: Box::new(boot_steps),
+        rebooting: None,
         window: None,
         auto_quit: args
             .iter()

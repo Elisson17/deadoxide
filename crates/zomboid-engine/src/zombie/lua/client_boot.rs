@@ -233,40 +233,23 @@ impl MenuSession {
         preview: bool,
         display: Option<DisplayModes>,
     ) -> Result<MenuSession, String> {
-        crate::zombie::core::core::publish_integrity_report();
-        let modes = display;
-        let display = modes
-            .as_ref()
-            .map(|m| init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height)));
-        let startup = match &display {
-            Some(d) => ClientStartup::init_with(root, &d.startup),
-            None => ClientStartup::init(root),
-        }
-        .map_err(|e| format!("startup: {e}"))?;
-        let mut lm = LuaManager::init_after(root, Some(Rc::new(startup)))
-            .map_err(|e| format!("init: {e:?}"))?;
-        lm.platform.current_time_millis.set(clock_ms);
-        *lm.statics.cache_dir.borrow_mut() = Some(cache_dir.to_string());
-        let mut display_errors = Vec::new();
-        let display_request = display.map(|d| {
-            let core = super::exposed_methods::core(&lm.statics);
-            *core.options.borrow_mut() = d.options;
-            core.width.set(d.request.width);
-            core.height.set(d.request.height);
-            if let Some(m) = modes {
-                core.display.desktop.set(m.desktop);
-                *core.display.modes.borrow_mut() = m.modes;
+        let mut boot = MenuBoot::new(root, cache_dir, clock_ms, preview, display);
+        loop {
+            if let Some(session) = boot.step()? {
+                return Ok(session);
             }
-            core.display.current.set(d.request);
-            *lm.statics.state.performance_settings.borrow_mut() = d.performance;
-            display_errors = d.log;
-            d.request
-        });
-        super::exposed_game::init_shared(&lm.statics).map_err(|e| format!("initShared: {e}"))?;
-        for dir in ["shared", "client"] {
-            lm.load_dir_base(dir)
-                .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
         }
+    }
+
+    /// The end of `boot_with_display`, once LuaManager.init has loaded the shared and client Lua.
+    fn boot_finish(
+        lm: LuaManager,
+        root: &Path,
+        clock_ms: i64,
+        preview: bool,
+        display_request: Option<DisplayRequest>,
+        display_errors: Vec<String>,
+    ) -> Result<MenuSession, String> {
         let tos = Rc::new(TermsOfServiceStateObject::default());
         let mut s = MenuSession {
             lm,
@@ -1148,4 +1131,114 @@ pub fn speed_controls_resize(
         clock_y
     };
     m.visible = visible_all && player_alive;
+}
+
+/// `MenuSession::boot_with_display` cut between its slow calls, so a window can draw and answer the system between
+/// them (the return to the main menu after a game); the same calls in the same order.
+pub struct MenuBoot {
+    root: std::path::PathBuf,
+    cache_dir: String,
+    clock_ms: i64,
+    preview: bool,
+    modes: Option<DisplayModes>,
+    display: Option<InitDisplay>,
+    startup: Option<ClientStartup>,
+    lm: Option<LuaManager>,
+    display_request: Option<DisplayRequest>,
+    display_errors: Vec<String>,
+    next: u8,
+}
+
+impl MenuBoot {
+    pub fn new(
+        root: &Path,
+        cache_dir: &str,
+        clock_ms: i64,
+        preview: bool,
+        display: Option<DisplayModes>,
+    ) -> Self {
+        MenuBoot {
+            root: root.to_path_buf(),
+            cache_dir: cache_dir.to_string(),
+            clock_ms,
+            preview,
+            modes: display,
+            display: None,
+            startup: None,
+            lm: None,
+            display_request: None,
+            display_errors: Vec::new(),
+            next: 0,
+        }
+    }
+
+    /// One part of `boot_with_display`; the session once the last part has run.
+    pub fn step(&mut self) -> Result<Option<MenuSession>, String> {
+        let root = self.root.as_path();
+        let stage = self.next;
+        self.next += 1;
+        match stage {
+            0 => {
+                crate::zombie::core::core::publish_integrity_report();
+                let cache_dir = self.cache_dir.as_str();
+                self.display = self.modes.as_ref().map(|m| {
+                    init_display(Path::new(cache_dir), (m.desktop.width, m.desktop.height))
+                });
+                let startup = match &self.display {
+                    Some(d) => ClientStartup::init_with(root, &d.startup),
+                    None => ClientStartup::init(root),
+                }
+                .map_err(|e| format!("startup: {e}"))?;
+                self.startup = Some(startup);
+            }
+            1 => {
+                let startup = self.startup.take().ok_or("startup: not made")?;
+                let lm = LuaManager::init_after(root, Some(Rc::new(startup)))
+                    .map_err(|e| format!("init: {e:?}"))?;
+                lm.platform.current_time_millis.set(self.clock_ms);
+                *lm.statics.cache_dir.borrow_mut() = Some(self.cache_dir.clone());
+                self.lm = Some(lm);
+            }
+            2 => {
+                let lm = self.lm.as_ref().ok_or("init: not made")?;
+                let modes = self.modes.take();
+                let display_errors = &mut self.display_errors;
+                self.display_request = self.display.take().map(|d| {
+                    let core = super::exposed_methods::core(&lm.statics);
+                    *core.options.borrow_mut() = d.options;
+                    core.width.set(d.request.width);
+                    core.height.set(d.request.height);
+                    if let Some(m) = modes {
+                        core.display.desktop.set(m.desktop);
+                        *core.display.modes.borrow_mut() = m.modes;
+                    }
+                    core.display.current.set(d.request);
+                    *lm.statics.state.performance_settings.borrow_mut() = d.performance;
+                    *display_errors = d.log;
+                    d.request
+                });
+                super::exposed_game::init_shared(&lm.statics)
+                    .map_err(|e| format!("initShared: {e}"))?;
+            }
+            3 | 4 => {
+                let lm = self.lm.as_mut().ok_or("init: not made")?;
+                let dir = if stage == 3 { "shared" } else { "client" };
+                lm.load_dir_base(dir)
+                    .map_err(|e| format!("LoadDirBase {dir}: {e:?}"))?;
+            }
+            _ => {
+                let lm = self.lm.take().ok_or("init: not made")?;
+                return MenuSession::boot_finish(
+                    lm,
+                    root,
+                    self.clock_ms,
+                    self.preview,
+                    self.display_request.take(),
+                    std::mem::take(&mut self.display_errors),
+                )
+                .map(Some);
+            }
+        }
+        Ok(None)
+    }
 }

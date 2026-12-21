@@ -3676,6 +3676,32 @@ impl ApplicationHandler for App {
                 // Core.quit: the menu's flow takes the window back instead of leaving the loop
                 if !TO_MENU.take() {
                     el.exit();
+                    return;
+                }
+                // IngameState.exit's ScreenFader ends on black, which stays while the menu's Lua boots
+                let Some(l) = &self.live else { return };
+                use wgpu::CurrentSurfaceTexture as T;
+                if let T::Success(f) | T::Suboptimal(f) = l.surface.get_current_texture() {
+                    let view = f.texture.create_view(&Default::default());
+                    let mut enc = l.gfx.device.create_command_encoder(&Default::default());
+                    enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("to menu: black"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    l.gfx.queue.submit([enc.finish()]);
+                    l.gfx.queue.present(f);
                 }
             }
             WindowEvent::Focused(false) => {

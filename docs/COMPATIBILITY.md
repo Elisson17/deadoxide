@@ -3650,6 +3650,24 @@ The runs click by themselves as soon as the screen allows it.
 - The first movement clips are imported on another thread. The session UI's texture is shared with the world, not read back.
 - Checks: animclips, animscene, bonepose, maskedpose, adjustedpose, humanpose, animsets, gameloading, ingame, luaboot identical;
   the 370 clips imported ahead equal those imported on request; `--shot` full and lit room byte-identical; walking times unchanged.
-- Open: leaving to the menu still blocks 3.7 s (Continue save) to 4.8 s (new game, unoptimised build). The inventory preload of a new game
-  still fails on `UIElement.DrawItemIcon` (not ported), as before.
+- Open: the inventory preload of a new game still fails on `UIElement.DrawItemIcon` (not ported), as before.
 - UNKNOWN: slower machines, where the 1.8 s blocks grow; the original's own times.
+
+### Leaving to the menu (2026-12-21, Windows, branch feat/memory)
+
+The original's `IngameState.exit` fades to black, then resets and re-inits Lua (`LuaManager.init`) before the main screen; the port boots
+a fresh menu session the same way. That boot (`MenuSession::boot_with_display`) ran in one window event: 3.6 s, so the window
+answered nothing for 4.1-4.8 s with the last game frame frozen on screen. Now `MenuBoot` runs the same calls in the same order in six
+parts (startup, LuaManager.init, initShared, the shared Lua, the client Lua, the rest), one per event-loop turn, after the old world
+and the old session are dropped on their own turns; the scene presents a black frame after saving. Non-LTO builds, muted, one run each:
+
+| | Continue before | Continue after | new game after |
+|---|---|---|---|
+| longest block while leaving | 4.1 s | 0.86 s | 0.86 s (the save alone 0.73 s) |
+| quit to menu shown | 4.2 s | 4.2 s | 4.6 s |
+| on screen meanwhile | the last game frame | black | black |
+
+- Checks: client, scene and engine tests pass but the two path-dependent goldens (`luagame`, `msstartup`); `tests/menu_session.rs`
+  boots through the parts. No oracle case boots the menu session.
+- Open: the fade itself (`ScreenFader`) is not drawn; the total time is unchanged (the parts take as long as before).
+- UNKNOWN: slower machines; the original's own exit time.
