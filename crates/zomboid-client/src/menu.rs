@@ -900,6 +900,8 @@ struct Flow<'a, 'b> {
     world: Option<Box<dyn ApplicationHandler>>,
     prepare: &'a mut WorldPreparer<'b>,
     build: &'a mut WorldBuilder<'b>,
+    /// `-cachedir`
+    cache_dir: String,
     /// The session's IngameState errors already printed
     printed: usize,
     /// Dev flag `--auto-quit <n>`: the pause menu's QUIT at session frame n of the first game
@@ -1097,7 +1099,8 @@ impl ApplicationHandler for Flow<'_, '_> {
             if let Some(start) = menu.session.world_prefetch_start() {
                 self.prefetched = true;
                 let loaded = menu.session.world_for_scene();
-                crate::prefetch_world(&self.root, &start, &mut menu.session.world_load, loaded);
+                let load = &mut menu.session.world_load;
+                crate::prefetch_world(&self.root, &start, load, loaded, &self.cache_dir);
             }
         }
         if self.prefetched {
@@ -1136,7 +1139,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                         }
                     }
                 }
-                // a new game: its character is only chosen, the scene is made after the click
+                // the load made no player: the click reports it
                 _ => menu.session.client_assets_loading = false,
             }
         }
@@ -1426,6 +1429,7 @@ pub fn run(
         ui: Default::default(),
         root: root.to_path_buf(),
         prefetched: false,
+        cache_dir: cache_dir.to_owned(),
         last_redraw: None,
         longest_frame: Default::default(),
         loading_frames: 0,

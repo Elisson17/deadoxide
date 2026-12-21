@@ -37,7 +37,8 @@ use crate::zombie::{
             advancedanimation::{
                 advanced_animator::{self, AdvancedAnimator, AnimatorOwner, Env},
                 anim_event::{AnimEvent, AnimEventKind},
-                animation_set::{AnimationSet, AnimationSets},
+                anim_node_asset_manager::AnimNodeAssetManager,
+                animation_set::AnimationSet,
                 animation_variable_reference::AnimationVariableReference,
                 animation_variable_source::{AnimationVariableSlot, SlotValue},
                 i_animation_variable_source::IAnimationVariableSource,
@@ -74,10 +75,22 @@ pub struct PlayerLocomotionAssets {
 
 impl PlayerLocomotionAssets {
     pub fn load(fs: &ZomboidFileSystem) -> Result<Self, String> {
+        Self::load_with_set(fs, Self::load_animation_set(fs)?)
+    }
+
+    /// `media/AnimSets/player`: half of what `load` takes, in plain data another thread can make.
+    pub fn load_animation_set(fs: &ZomboidFileSystem) -> Result<AnimationSet, String> {
+        AnimationSet::load("player", fs, &mut AnimNodeAssetManager::default())
+    }
+
+    /// `load` over the `load_animation_set` of the same files.
+    pub fn load_with_set(
+        fs: &ZomboidFileSystem,
+        animation_set: AnimationSet,
+    ) -> Result<Self, String> {
         let mut groups = ActionGroups::default();
         let action_group = groups.get_action_group_rc(fs, "player");
-        let mut sets = AnimationSets::default();
-        let animation_set = sets.get_animation_set_rc(fs, "player", false)?;
+        let animation_set = Rc::new(animation_set);
         let (clips, _) = AnimationClips::load_with_keyframes(fs, "Human")?;
         let (motion_scale, rotation_scale) = advanced_animator::load_defaults(fs)?;
         for name in [

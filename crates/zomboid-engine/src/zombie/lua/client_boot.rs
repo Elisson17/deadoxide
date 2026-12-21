@@ -408,17 +408,19 @@ impl MenuSession {
         self.states.force_next_state(Some(MenuState::LoadingQueue));
     }
 
-    /// Where the loaded save's world opens, once the loading screen's IsoWorld.init read the player (the
+    /// Where the world opens, once the loading screen's IsoWorld.init read the player or placed the new one (the
     /// GameLoadingThread is then at `assetLock2` or done) and before the click that ends it: what `world_start` will
-    /// hold, so the client can load the world scene on it while the loading screen is still up. None for a new game
-    /// (its character is only chosen) and once the click made `world_start`.
+    /// hold, so the client can load the world scene on it while the loading screen is still up. None once the click
+    /// made `world_start`.
     pub fn world_prefetch_start(&self) -> Option<super::world_init_host::WorldStart> {
         use super::super::game_states::game_loading_state::GameLoadingHost;
         let game = &self.loading.game;
         if self.world_start.is_some() || !(game.player_created || game.loader_parked) {
             return None;
         }
-        let p = self.world_load.player.as_ref()?;
+        let Some(p) = self.world_load.player.as_ref() else {
+            return self.new_game_start();
+        };
         Some(super::world_init_host::WorldStart {
             save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
             game_map: self.lm.statics.state.game.borrow().game_map.clone(),
@@ -428,6 +430,27 @@ impl MenuSession {
             z: p.z,
             character: None,
             sandbox_bin: None,
+        })
+    }
+
+    /// `WorldStart` of the character the menu made, on the square OnInitWorld chose.
+    fn new_game_start(&self) -> Option<super::world_init_host::WorldStart> {
+        use super::super::game_states::game_loading_state::GameLoadingHost;
+        let state = &self.lm.statics.state;
+        let pending = state.character_spawn.borrow();
+        let [Some(x), Some(y), Some(z)] = pending.position else {
+            return None;
+        };
+        let character = pending.selected.clone()?;
+        Some(super::world_init_host::WorldStart {
+            save_dir: std::path::PathBuf::from(GameLoadingHost::current_save_dir(self)),
+            game_map: state.game.borrow().game_map.clone(),
+            game_time: self.game_time(),
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            z: z as f32,
+            character: Some(character),
+            sandbox_bin: (state.sandbox_options.borrow().as_ref()).map(|o| o.0.borrow().save()),
         })
     }
 
@@ -1039,33 +1062,10 @@ impl GameStates<MenuState> for MenuSession {
                             sandbox_bin: None,
                         });
                     } else {
-                        use super::super::game_states::game_loading_state::GameLoadingHost;
-                        let save_dir =
-                            std::path::PathBuf::from(GameLoadingHost::current_save_dir(self));
-                        let game_map = self.lm.statics.state.game.borrow().game_map.clone();
-                        let game_time = self.game_time();
-                        let sandbox_bin = self
-                            .lm
-                            .statics
-                            .state
-                            .sandbox_options
-                            .borrow()
-                            .as_ref()
-                            .map(|o| o.0.borrow().save());
+                        self.world_start = self.new_game_start();
                         let mut pending = self.lm.statics.state.character_spawn.borrow_mut();
-                        if let ([Some(x), Some(y), Some(z)], Some(character)) =
-                            (pending.position, pending.selected.take())
-                        {
-                            self.world_start = Some(super::world_init_host::WorldStart {
-                                save_dir,
-                                game_map,
-                                game_time,
-                                x: x as f32 + 0.5,
-                                y: y as f32 + 0.5,
-                                z: z as f32,
-                                character: Some(character),
-                                sandbox_bin,
-                            });
+                        pending.selected = None;
+                        if self.world_start.is_some() {
                             pending.world = None;
                         }
                     }

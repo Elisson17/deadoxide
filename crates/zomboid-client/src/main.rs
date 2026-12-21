@@ -117,6 +117,7 @@ fn prefetch_world(
     start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
     menu_load: &mut zomboid_engine::zombie::lua::world_init_host::WorldLoad,
     loaded: Option<menu::LoadedWorld>,
+    cache_dir: &str,
 ) {
     if std::env::args().any(|a| a == "--no-prefetch") {
         return;
@@ -124,21 +125,28 @@ fn prefetch_world(
     let player = (start.x, start.y);
     let decoded_pages = zomboid_content::atlas::SharedDecodedPages::new(DECODED_PAGES_LOADING);
     let world_metadata = zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata::default();
+    let menu_world = loaded.map(|(scripts, meta_grid)| scene::MenuWorld {
+        scripts: Some(scripts),
+        meta_grid,
+    });
+    // GameLoadingState.run: a new game's GameWindow.save comes before "click to start"; the worker reads that save
+    if let Some(Err(e)) = menu_world.as_ref().map(|w| write_new_game(start, w)) {
+        log::warn!("World Streamer prefetch: {e}");
+        return;
+    }
     // the menu session keeps its world under the scene's: they share the map headers and the sprites
     world_metadata.offer_menu(menu_load);
     start_phase("prefetch: spawning World Streamer worker");
-    match AsyncWorldStreamer::spawn_with_menu(
-        root.to_path_buf(),
-        Some(start.save_dir.clone()),
+    match spawn_world_streamer(
+        root,
+        Some(&start.save_dir),
         player,
         DEFAULT_STREAM_RADIUS,
-        false,
-        Some(decoded_pages.clone()),
-        Some(world_metadata.clone()),
-        loaded.map(|(scripts, meta_grid)| scene::MenuWorld {
-            scripts: Some(scripts),
-            meta_grid,
-        }),
+        // `--persist-worldgen`, as the scene of a new game has it
+        start.character.is_some(),
+        Some(cache_dir),
+        (Some(decoded_pages.clone()), Some(world_metadata.clone())),
+        menu_world,
     ) {
         Ok(streamer) => PREFETCH.with(|p| {
             *p.borrow_mut() = Some(PrefetchedStreamer {
@@ -154,6 +162,68 @@ fn prefetch_world(
         }),
         Err(e) => log::warn!("World Streamer prefetch: {e}"),
     }
+}
+
+/// The World Streamer worker of a scene: the one that makes, fills and writes the chunks of a new world with
+/// `persist_worldgen`, else one that only reads.
+#[allow(clippy::too_many_arguments)] // the state is passed explicitly (no globals)
+fn spawn_world_streamer(
+    root: &std::path::Path,
+    save: Option<&std::path::Path>,
+    player: (f32, f32),
+    radius: i32,
+    persist_worldgen: bool,
+    cache_dir: Option<&str>,
+    (pages, metadata): (
+        Option<zomboid_content::atlas::SharedDecodedPages>,
+        Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
+    ),
+    menu: Option<scene::MenuWorld>,
+) -> Result<AsyncWorldStreamer, String> {
+    let root = root.to_path_buf();
+    if !persist_worldgen {
+        let save = save.map(std::path::Path::to_path_buf);
+        return AsyncWorldStreamer::spawn_with_menu(
+            root, save, player, radius, false, pages, metadata, menu,
+        );
+    }
+    let save = save.ok_or("missing --save directory")?.to_path_buf();
+    let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+    if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
+        sandbox.load(&bytes)?;
+    }
+    // the clock the scene's world starts with
+    let clock = zomboid_content::save::load_game_time(&save.join("map_t.bin"))
+        .ok()
+        .zip(zomboid_content::sandbox::load_day_length(&save.join("map_sand.bin")).ok())
+        .and_then(|(time, day)| sim::GameClock::from_save(&time, &day));
+    let new_world = zomboid_scene::async_stream::NewWorld {
+        sandbox,
+        clock: DesktopPlayer::inventory_clock(clock.as_ref()),
+        cache_dir: cache_dir.map_or_else(|| save.to_string_lossy().into_owned(), str::to_owned),
+    };
+    AsyncWorldStreamer::spawn_new_world(
+        root, save, player, radius, pages, metadata, menu, new_world,
+    )
+}
+
+/// The first save of a new game (`new_game_save::write_initial`, once); nothing for a loaded one.
+fn write_new_game(
+    start: &zomboid_engine::zombie::lua::world_init_host::WorldStart,
+    world: &scene::MenuWorld,
+) -> Result<(), String> {
+    let Some(character) = &start.character else {
+        return Ok(());
+    };
+    new_game_save::write_initial(
+        &start.save_dir,
+        world,
+        character,
+        (start.x, start.y, start.z),
+        &start.game_map,
+        &start.game_time,
+        start.sandbox_bin.as_deref(),
+    )
 }
 
 /// Whether `prefetch_world` started a worker whose first snapshot is not ready yet (WorldStreamer.isBusy).
@@ -209,8 +279,12 @@ struct PreparingWorld {
     format: wgpu::TextureFormat,
     size: (u32, u32),
     gfx_job: Option<std::thread::JoinHandle<Result<Gfx, String>>>,
-    /// the player's `.X` animations parsed ahead (AnimationClips preparse_x_files)
-    x_preparse: Option<std::thread::JoinHandle<()>>,
+    /// the player's `.X` animations parsed ahead (AnimationClips preparse_x_files), and its other files
+    x_preparse: Option<
+        std::thread::JoinHandle<
+            Option<zomboid_engine::zombie::core::skinnedmodel::advancedanimation::animation_set::AnimationSet>,
+        >,
+    >,
     /// the renderer from `gfx_job`, while the scene's source pages decode (`page_requests`)
     gfx: Option<Gfx>,
     page_requests: Option<Vec<gpu_pages::PageRequest>>,
@@ -280,12 +354,17 @@ fn prepare_world_step(
             .name("x-preparse-start".into())
             .spawn(move || {
                 use zomboid_engine::zombie::core::skinnedmodel::animation::animation_clips;
+                // an error comes again, and is reported, where the player is made
                 let fs =
-                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root);
-                if let Ok(job) = fs.and_then(|fs| animation_clips::preparse_x_files(&fs, "Human")) {
+                    zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(&fs_root)
+                        .ok()?;
+                let job = animation_clips::preparse_x_files(&fs, "Human");
+                let set = zomboid_engine::zombie::characters::player_controller::PlayerLocomotionAssets::load_animation_set(&fs).ok();
+                if let Ok(job) = job {
                     let _ = job.join();
                 }
                 start_phase("prepare: player animations parsed (their thread)");
+                set
             })
             .ok();
         PREPARING.with(|p| {
@@ -336,11 +415,19 @@ fn prepare_world_step(
             Err(anyhow::anyhow!(e))
         };
         // the native player, a stage per frame, once its animations are parsed
-        if app.pending_player.is_some() {
+        if let Some(pending) = &mut app.pending_player {
             if w.x_preparse.as_ref().is_some_and(|j| !j.is_finished()) {
                 return Ok(false);
             }
-            w.x_preparse = None;
+            if let Some(animation_set) = w.x_preparse.take().and_then(|j| j.join().ok().flatten()) {
+                let fs = zomboid_engine::zombie::zomboid_file_system::ZomboidFileSystem::init(
+                    &pending.root,
+                );
+                pending.files = fs
+                    .ok()
+                    .map(|fs| desktop_player::PlayerFiles { fs, animation_set });
+                return Ok(false);
+            }
             if let Err(e) = app.player_step() {
                 return failed(&mut p, e.to_string());
             }
@@ -481,6 +568,8 @@ struct PendingPlayer {
     food_demo: bool,
     diagnostic_zombies: bool,
     no_zombies: bool,
+    /// read ahead on another thread, else by the first stage
+    files: Option<desktop_player::PlayerFiles>,
     /// made by the first stage
     player: Option<DesktopPlayer>,
 }
@@ -495,6 +584,7 @@ impl App {
         let scene = &mut self.scene;
         let world = &mut self.world;
         if pending.player.is_none() {
+            let files = pending.files.take();
             let PendingPlayer {
                 a,
                 root,
@@ -529,6 +619,7 @@ impl App {
                 world.clock.as_ref(),
                 selected_character.as_ref(),
                 saved_source,
+                files,
             )
             .map_err(anyhow::Error::msg)?;
             if let Some(row) = &saved {
@@ -2869,15 +2960,17 @@ struct LiveParts {
     character_renderer: Option<CharacterRenderer>,
     zombie_renderers: Option<desktop_zombies::ZombieRenderers>,
     inventory_panel: Option<inventory_panel::InventoryPanel>,
+    lua_start: Option<lua_inventory::LuaInventoryStart>,
     lua_inventory: Option<lua_inventory::LuaInventory>,
     lua_ui_renderer: Option<lua_ui_renderer::LuaUiRenderer>,
+    live_hud: Option<hud_bridge::LiveHud>,
     /// the next `live_parts_step` stage
     next: u8,
 }
 
 impl LiveParts {
     fn done(&self) -> bool {
-        self.next >= 3
+        self.next >= 5
     }
 }
 
@@ -3024,7 +3117,9 @@ impl App {
             character_renderer,
             zombie_renderers: None,
             inventory_panel,
+            lua_start: None,
             lua_inventory: None,
+            live_hud: None,
             lua_ui_renderer,
             sky: None,
             warmed: 0,
@@ -3081,7 +3176,9 @@ impl App {
         }
     }
 
-    /// One more stage of `parts`: the Lua inventory preload, the zombie visuals, the render warmup (a frame per step).
+    /// One more stage of `parts`: the Lua inventory preload (two), the zombie visuals, the HUD, the render warmup (a frame
+    /// per step). The window answers the system only between two: a stage must stay well under the 5 s after which
+    /// Windows calls the program not responding, on slower machines too.
     fn live_parts_step(&mut self, parts: &mut LiveParts) -> Result<(), String> {
         let stage = parts.next;
         parts.next += 1;
@@ -3090,21 +3187,28 @@ impl App {
             0 => {
                 // The original UI VM and its first visible resources are initialized
                 // during startup, not in the keyboard callback for opening inventory.
+                if self.real_player.is_some() && parts.lua_ui_renderer.is_some() {
+                    let scripts = self.scene.state.as_ref().map(|s| s.world.scripts.clone());
+                    match lua_inventory::LuaInventoryStart::new(&self.root, parts.size, scripts) {
+                        Ok(start) => parts.lua_start = Some(start),
+                        Err(e) => log::error!("inventory preload: {e}"),
+                    }
+                }
+                start_phase("resumed: lua inventory VM");
+            }
+            1 => {
                 let gfx = &parts.gfx;
-                if let (Some(p), Some(renderer)) =
-                    (&mut self.real_player, &mut parts.lua_ui_renderer)
-                {
+                if let (Some(p), Some(renderer), Some(vm)) = (
+                    &mut self.real_player,
+                    &mut parts.lua_ui_renderer,
+                    parts.lua_start.take(),
+                ) {
                     let start = std::time::Instant::now();
                     let result = (|| -> Result<lua_inventory::LuaInventory, String> {
                         p.refresh_inventory(&self.scene, self.world.clock.as_ref())?;
                         let snapshot =
                             p.inventory_snapshot(&self.scene, self.world.clock.as_ref())?;
-                        let mut ui = lua_inventory::LuaInventory::with_scripts(
-                            &self.root,
-                            (width, height),
-                            snapshot,
-                            self.scene.state.as_ref().map(|s| s.world.scripts.clone()),
-                        )?;
+                        let mut ui = vm.finish(snapshot)?;
                         let commands = ui.draw_commands((width, height))?;
                         renderer.prewarm(&gfx.device, &gfx.queue, &commands)?;
                         Ok(ui)
@@ -3122,7 +3226,7 @@ impl App {
                 }
                 start_phase("resumed: lua inventory preload");
             }
-            1 => {
+            2 => {
                 let mut zombie_renderers = self
                     .real_player
                     .as_ref()
@@ -3153,6 +3257,19 @@ impl App {
                 }
                 parts.zombie_renderers = zombie_renderers;
                 start_phase("resumed: zombie visuals preload");
+            }
+            3 => {
+                if self.hud_opts.enabled {
+                    parts.live_hud = Some(hud_bridge::LiveHud::new(
+                        &parts.gfx.device,
+                        &parts.gfx.queue,
+                        parts.format,
+                        &self.root,
+                        self.save_dir.as_deref(),
+                        self.hud_opts,
+                    ));
+                }
+                start_phase("resumed: HUD");
             }
             _ => {
                 // Execute the real initial world/model render path before starting
@@ -3205,13 +3322,8 @@ impl App {
                         self.world.player.z,
                     ));
                 }
-                let rasters = |gfx: &Gfx| {
-                    gfx.world_depth.as_ref().map(|d| {
-                        let s = d.cache_stats();
-                        (s.builds, s.transient_rasters)
-                    })
-                };
-                let before = rasters(gfx);
+                let builds = |gfx: &Gfx| (gfx.world_depth.as_ref()).map(|d| d.cache_stats().builds);
+                let before = builds(gfx);
                 if let (Some(p), Some(renderer)) =
                     (&self.real_player, &mut parts.character_renderer)
                 {
@@ -3235,9 +3347,9 @@ impl App {
                     .map_err(|e| format!("startup GPU warmup: {e}"))?;
                 parts.warmed += 1;
                 let settled = parts.warmed > 1
-                    && rasters(&parts.gfx) == before
+                    && builds(&parts.gfx) == before
                     && !parts.gfx.cutaway.lighting_busy();
-                // the limit: a view whose chunks do not all fit the texture cache never settles
+                // the limit: chunks changing under a view larger than the texture cache could keep it busy
                 if !settled && parts.warmed < 60 {
                     parts.next = stage;
                     return Ok(());
@@ -3396,6 +3508,7 @@ impl ApplicationHandler for App {
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
+            live_hud,
             sky,
             ..
         } = parts;
@@ -3419,18 +3532,6 @@ impl ApplicationHandler for App {
                 }
             }
         }
-        let live_hud = if self.hud_opts.enabled {
-            Some(hud_bridge::LiveHud::new(
-                &gfx.device,
-                &gfx.queue,
-                format,
-                &self.root,
-                self.save_dir.as_deref(),
-                self.hud_opts,
-            ))
-        } else {
-            None
-        };
         let session_ui_layer = self
             .session_ui
             .as_ref()
@@ -3753,15 +3854,15 @@ impl ApplicationHandler for App {
                                                     ui.refresh(snapshot)?;
                                                 } else {
                                                     l.lua_inventory = Some(
-                                                        lua_inventory::LuaInventory::with_scripts(
+                                                        lua_inventory::LuaInventoryStart::new(
                                                             &self.root,
                                                             (l.config.width, l.config.height),
-                                                            snapshot,
                                                             self.scene
                                                                 .state
                                                                 .as_ref()
                                                                 .map(|s| s.world.scripts.clone()),
-                                                        )?,
+                                                        )
+                                                        .and_then(|vm| vm.finish(snapshot))?,
                                                     );
                                                 }
                                                 if let Some(ui) = &l.lua_inventory {
@@ -4021,15 +4122,15 @@ impl ApplicationHandler for App {
                                         if let Some(ui) = &mut l.lua_inventory {
                                             let _ = ui.refresh(snapshot);
                                         } else if let Ok(ui) =
-                                            lua_inventory::LuaInventory::with_scripts(
+                                            lua_inventory::LuaInventoryStart::new(
                                                 &self.root,
                                                 size,
-                                                snapshot,
                                                 self.scene
                                                     .state
                                                     .as_ref()
                                                     .map(|s| s.world.scripts.clone()),
                                             )
+                                            .and_then(|vm| vm.finish(snapshot))
                                         {
                                             l.lua_inventory = Some(ui);
                                         }
@@ -5368,17 +5469,8 @@ fn run_main_with_character(
             scripts: Some(scripts),
             meta_grid,
         });
-        if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref()) {
-            new_game_save::write_initial(
-                &start.save_dir,
-                world,
-                character,
-                (start.x, start.y, start.z),
-                &start.game_map,
-                &start.game_time,
-                start.sandbox_bin.as_deref(),
-            )
-            .map_err(anyhow::Error::msg)?;
+        if let Some(world) = &menu_world {
+            write_new_game(&start, world).map_err(anyhow::Error::msg)?;
         }
         let args = vec![
             a.first().cloned().unwrap_or_default(),
@@ -5446,18 +5538,8 @@ fn run_main_with_character(
                 scripts: Some(scripts),
                 meta_grid,
             });
-            if let (Some(character), Some(world)) = (start.character.as_ref(), menu_world.as_ref())
-            {
-                new_game_save::write_initial(
-                    &start.save_dir,
-                    world,
-                    character,
-                    (start.x, start.y, start.z),
-                    &start.game_map,
-                    &start.game_time,
-                    start.sandbox_bin.as_deref(),
-                )
-                .map_err(anyhow::Error::msg)?;
+            if let Some(world) = &menu_world {
+                write_new_game(start, world).map_err(anyhow::Error::msg)?;
             }
             let mut args = vec![
                 exe.clone(),
@@ -5742,8 +5824,7 @@ fn run_main_with_character(
     // GPU page decoder. The cache belongs only to this immutable asset session.
     let mut prefetched = streaming
         .then(|| take_prefetched_streamer(&root, save_dir.as_deref(), stream_player, stream_radius))
-        .flatten()
-        .filter(|_| !persist_worldgen);
+        .flatten();
     let (decoded_pages, world_metadata) = match &prefetched {
         Some(f) => (
             Some(f.decoded_pages.clone()),
@@ -5756,7 +5837,6 @@ fn run_main_with_character(
         ),
     };
     let mut async_stream = if streaming
-        && !persist_worldgen
         && !a.iter().any(|s| s == "--fbo-trace")
         && !a.iter().any(|s| {
             s == "--no-async-stream"
@@ -5786,17 +5866,21 @@ fn run_main_with_character(
                 start_phase("using the World Streamer worker started in the loading screen");
                 f.streamer
             }
-            None => AsyncWorldStreamer::spawn_with_menu(
-                root.clone(),
-                save_dir.clone(),
-                stream_player,
-                stream_radius,
-                persist_worldgen,
-                decoded_pages.clone(),
-                world_metadata.clone(),
-                menu_world.clone(),
-            )
-            .map_err(anyhow::Error::msg)?,
+            None => {
+                let cache_dir = a.iter().position(|s| s == "--cachedir");
+                let cache_dir = cache_dir.and_then(|i| a.get(i + 1)).map(String::as_str);
+                spawn_world_streamer(
+                    &root,
+                    save_dir.as_deref(),
+                    stream_player,
+                    stream_radius,
+                    persist_worldgen,
+                    cache_dir,
+                    (decoded_pages.clone(), world_metadata.clone()),
+                    menu_world.clone(),
+                )
+                .map_err(anyhow::Error::msg)?
+            }
         })
     } else {
         None
@@ -5813,6 +5897,7 @@ fn run_main_with_character(
             stream_player.0,
             stream_player.1,
             stream_radius,
+            persist_worldgen,
             decoded_pages.clone(),
             world_metadata.clone(),
             menu_world,
@@ -6004,6 +6089,7 @@ fn run_main_with_character(
                 shot_clock.as_ref(),
                 selected_character.as_ref(),
                 saved_source,
+                None,
             )
             .map_err(anyhow::Error::msg)?;
             let inv_demo = a.iter().any(|s| s == "--inventory-demo");
@@ -7251,6 +7337,7 @@ fn run_main_with_character(
             world.clock.as_ref(),
             None,
             saved.as_ref().zip(Some(dir)),
+            None,
         )
         .map_err(anyhow::Error::msg)?
         .outfit_omitted
@@ -8529,36 +8616,6 @@ fn run_main_with_character(
     } else {
         println!("world: tick {} Hz", TICK_HZ);
     }
-    // When persisting new chunks, finish the foreground's initial save writes
-    // before starting the second loader. Two writers must never race on map/*.bin.
-    if streaming && persist_worldgen && !a.iter().any(|s| s == "--no-async-stream") {
-        let save = save_dir
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("missing --save directory"))?;
-        let mut sandbox = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-        if let Ok(bytes) = std::fs::read(save.join("map_sand.bin")) {
-            sandbox.load(&bytes).map_err(anyhow::Error::msg)?;
-        }
-        let cache_dir = a.iter().position(|s| s == "--cachedir");
-        let cache_dir = cache_dir.and_then(|i| a.get(i + 1)).cloned();
-        async_stream = Some(
-            AsyncWorldStreamer::spawn_new_world(
-                root.clone(),
-                save.clone(),
-                stream_player,
-                stream_radius,
-                decoded_pages.clone(),
-                world_metadata.clone(),
-                zomboid_scene::async_stream::NewWorld {
-                    own_chunks: scene.own_chunks(),
-                    sandbox,
-                    clock: DesktopPlayer::inventory_clock(world.clock.as_ref()),
-                    cache_dir: cache_dir.unwrap_or_else(|| save.to_string_lossy().into_owned()),
-                },
-            )
-            .map_err(anyhow::Error::msg)?,
-        );
-    }
     let stream_budget_ms = a
         .iter()
         .position(|s| s == "--stream-budget-ms")
@@ -8673,6 +8730,7 @@ fn run_main_with_character(
         food_demo,
         diagnostic_zombies,
         no_zombies,
+        files: None,
         player: None,
     });
     let profile_frames = a

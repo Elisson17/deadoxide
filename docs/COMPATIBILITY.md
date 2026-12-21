@@ -3448,7 +3448,7 @@ New worlds (`--persist-worldgen`, what "New game" runs with): `zomboid-scene/src
 the session once its eight neighbours are loaded, on the World Streamer's thread when there is one. The containers are kept
 as the bytes of `ItemContainer.save`. `cargo test --release -p zomboid-scene --test persist_worldgen` (3 passed): a door
 opened in a new world is open after a reload; nine chunks got 24 containers with 65 items and the same bytes after a reload
-(tables 3.4 s, rolls 67 ms); the same through the worker. These tests compare the port with itself, not with the original.
+(tables 3.4 s, rolls 67 ms); the same through the worker, which since 2026-12-21 also makes the first window ("Entering the game"). These tests compare the port with itself, not with the original.
 
 Doors of map-generated objects: they were refused under `--persist-worldgen` because nothing wrote a chunk again after its
 first save. Now the chunks the session made accept changes and are written again when they leave the map and at exit
@@ -3623,5 +3623,33 @@ of the first 14 tiles, without the first 40 frames in game. West: two runs each,
 - The replaced room and building tables are freed on another thread (8-10 ms).
 - Checks: during a walk, reused chunks, walls and light squares equal to recomputed ones at every change; the test
   `a_window_reached_by_walking_equals_one_made_from_nothing`; `--shot` full and lit room byte-identical. No engine file changed.
-- Open: the first frames in game still take 57-76 ms; a frame that publishes a chunk still misses one or two 165 Hz refreshes.
+- Open: a frame that publishes a chunk still misses one or two 165 Hz refreshes.
 - UNKNOWN: with zombies, in a vehicle, on slower machines, and the original's own spikes on this save.
+
+### Entering the game (2026-12-21, Windows, branch feat/memory)
+
+8a4286d against the change below, LTO builds, muted, 2560x1440, order before, after, after, before. "Blocked" is one window event
+handler, during which the window answers nothing; Windows calls a window not responding after about 5 s.
+
+| | new game before | new game after | Continue before | Continue after |
+|---|---|---|---|---|
+| click to the first world frame | 19.8 / 19.4 s | 98 / 77 ms | 163 / 154 ms | 93 / 92 ms |
+| longest block after the click | 19.8 / 19.4 s | none over 0.2 s | none over 0.2 s | none over 0.2 s |
+| longest block while loading | 2.3 / 1.3 s | 1.4 / 1.4 s | 2.6 / 2.5 s | 1.8 / 1.7 s |
+| program start to the world | 47.2 / 42.8 s | 32.0 / 31.5 s | 18.2 / 18.0 s | 17.4 / 17.5 s |
+| first world frame, CPU | 111 / 111 ms | 19 / 19 ms | 68 / 66 ms | 14 / 14 ms |
+
+The runs click by themselves as soon as the screen allows it.
+
+- A new game was loaded twice on the window's thread after the click. Now its first save is written and the World Streamer's worker makes,
+  fills and writes the first window under the loading screen (`prefetch_world`, `spawn_world_streamer`). The original also saves before
+  "click to start" (`GameLoadingState.run`). So closing the window at that screen leaves the new save.
+- The containers of a new world are full in its first snapshot (they came some seconds after the entry).
+- The loading screen's long stages are split, the player's animation set is read on another thread, the HUD is made before the click.
+- The render warmup draws with the game's light until the chunk textures settle. The first frame in game was drawn without light or vision.
+- The first movement clips are imported on another thread. The session UI's texture is shared with the world, not read back.
+- Checks: animclips, animscene, bonepose, maskedpose, adjustedpose, humanpose, animsets, gameloading, ingame, luaboot identical;
+  the 370 clips imported ahead equal those imported on request; `--shot` full and lit room byte-identical; walking times unchanged.
+- Open: leaving to the menu still blocks 3.7 s (Continue save) to 4.8 s (new game, unoptimised build). The inventory preload of a new game
+  still fails on `UIElement.DrawItemIcon` (not ported), as before.
+- UNKNOWN: slower machines, where the 1.8 s blocks grow; the original's own times.

@@ -636,7 +636,7 @@ pub fn load_streaming_with_menu(
     )
 }
 
-/// The render-side copy of a world an `AsyncWorldStreamer` owns (no `--persist-worldgen`): the world, save and window
+/// The render-side copy of a world an `AsyncWorldStreamer` owns: the world, save and window
 /// as `load_streaming_with_metadata` makes them, but no chunk, no WorldGen runtime and an atlas of the runtime window
 /// sprites only. The caller must accept the worker's first snapshot (every chunk of the window and the full atlas)
 /// before using the scene: the original has one loader (zombie.iso.WorldStreamer), so the chunks are read once.
@@ -647,6 +647,7 @@ pub fn load_streaming_mirror(
     player_x: f32,
     player_y: f32,
     radius: i32,
+    persist_worldgen: bool,
     shared: Option<SharedDecodedPages>,
     metadata: Option<zomboid_engine::zombie::iso::iso_world::SharedWorldMetadata>,
     menu: Option<MenuWorld>,
@@ -665,7 +666,7 @@ pub fn load_streaming_mirror(
         y0,
         x1,
         y1,
-        false,
+        persist_worldgen,
         Some(window),
         shared,
         metadata,
@@ -3136,20 +3137,6 @@ impl Scene {
 }
 
 impl Scene {
-    /// `--persist-worldgen`: the chunks this session made so far.
-    pub fn own_chunks(&self) -> HashSet<(i32, i32)> {
-        let stream = self.state.as_ref().and_then(|s| s.stream.as_ref());
-        stream.map(|s| s.own_chunks.clone()).unwrap_or_default()
-    }
-
-    /// Takes over the chunks another scene of the same session made and wrote (the foreground's first window, which the
-    /// World Streamer reads back from the save).
-    pub fn adopt_own_chunks(&mut self, chunks: HashSet<(i32, i32)>) {
-        if let Some(s) = self.state.as_mut().and_then(|s| s.stream.as_mut()) {
-            s.own_chunks.extend(chunks);
-        }
-    }
-
     /// zombie.iso.IsoChunk.Save for what the player changed: with `--persist-worldgen`, writes again every chunk this
     /// session made that has changed since it was written. The game saves a chunk when it leaves the map and all of them
     /// when the world is left; `leaving` also writes the changed chunks whose neighbours never loaded (their blending
