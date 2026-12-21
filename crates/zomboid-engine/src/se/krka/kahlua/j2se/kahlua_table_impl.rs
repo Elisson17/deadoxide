@@ -10,8 +10,8 @@ use crate::java_nio::{
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
 use crate::se::krka::kahlua::vm::object::{
-    cast_string, classes, identity_hash_code, rstr, JavaClass, JavaFunction, Object, TableRef,
-    Throwable, R,
+    cast_string, classes, identity_hash_code, rstr, JavaClass, JavaFunction, KeyHasher, Object,
+    TableRef, Throwable, R,
 };
 
 /// A Lua value as a saved table can hold it.
@@ -280,6 +280,11 @@ impl KahluaTableImpl {
 
     /// The slot of `key` in `entries`.
     fn find(&self, key: &Object) -> Option<usize> {
+        self.find_hashed(key, &mut None)
+    }
+
+    /// `find` with the key's hash, which the first table that needs it computes.
+    fn find_hashed(&self, key: &Object, hash: &mut Option<usize>) -> Option<usize> {
         if self.index.is_empty() {
             return self
                 .entries
@@ -287,7 +292,7 @@ impl KahluaTableImpl {
                 .position(|e| e.as_ref().is_some_and(|(k, _)| k.key_eq(key)));
         }
         let mask = self.index.len() - 1;
-        let mut at = Self::hash(key) & mask;
+        let mut at = *hash.get_or_insert_with(|| Self::hash(key)) & mask;
         while self.index[at] != 0 {
             let i = self.index[at] as usize - 1;
             if self.entries[i].as_ref().is_some_and(|(k, _)| k.key_eq(key)) {
@@ -299,7 +304,7 @@ impl KahluaTableImpl {
     }
 
     fn hash(key: &Object) -> usize {
-        let mut h = std::hash::DefaultHasher::new();
+        let mut h = KeyHasher::default();
         key.key_hash(&mut h);
         std::hash::Hasher::finish(&h) as usize
     }
@@ -411,10 +416,14 @@ impl KahluaTableImpl {
             return Ok(Object::Nil);
         }
         let mut cur = t.clone();
+        let mut hash = None;
         for _ in 0..RAWGET_CHAIN_LIMIT {
             let next = {
                 let b = cur.borrow();
-                if let Some(v) = b.delegate_get(key) {
+                if let Some((_, v)) = b
+                    .find_hashed(key, &mut hash)
+                    .and_then(|i| b.entries[i].as_ref())
+                {
                     return Ok(v.clone());
                 }
                 match &b.metatable {

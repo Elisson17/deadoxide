@@ -3570,8 +3570,33 @@ player stops at a wall after 8 tiles), `--mute`, RX 9070 XT (Vulkan). Two runs o
 - The atlas keeps one bit of alpha per pixel once its pixels are on the GPU; decoded pages 64 MB in game; a Lua table has no hash index
   up to 8 entries; depth sheets keep two channels; only the Vulkan driver is loaded when it serves the window.
 - The original (read, not measured) has one Lua environment (`LuaManager.env`), one `IsoWorld` and one GL context, and drops the pixels
-  once uploaded (`TextureID.generateHwId`). The port still has two Lua states, three worlds and two GPU devices in game.
-- About 1.2 GB of the private memory goes only with the menu's and the world's GPU devices: taken to be video memory, not proven.
+  once uploaded (`TextureID.generateHwId`). The port still has two Lua states and three worlds in game; the world draws on the
+  menu's GPU device (corrected: an earlier note here said two devices).
+- About 1.2 GB of the private memory goes only with that device: taken to be video memory, not proven.
 - UNKNOWN: the original's memory on this save; long walks, vehicles, zombies, integrated GPUs, Linux; the DX12/OpenGL fallback was not run.
 - Checks: 47 oracle cases identical; `luagame` differed once in 9 values of BootstrapConnectPopup on the Java side (the port's output
   did not change) and was identical when repeated.
+
+### Frame time of the client (2026-12-21, Windows, branch feat/memory)
+
+e897ad4 against the change below, both release builds with LTO; same save, conditions and machine as the section above, 165 Hz with
+vsync. Two runs of each, order before, after, after, before. First 300 frames in game (the player walks 8 tiles, then stands at a wall):
+
+| | before | after |
+|---|---|---|
+| session frame (the game's Lua and UI), mean | 11.64 and 13.59 ms | 2.95 and 2.88 ms |
+| time between frames, mean (from the log's clock) | 18.3 and 21.0 ms | 7.2 and 7.1 ms |
+
+Memory and load time did not change (working set in game 1290/1275 and 1334/1258 MB at the peak, load 14-15 s).
+
+- Largest cause: `getCapacityWeight`, called by the inventory window each frame, looked each item's script up by walking all scripts and
+  building each one's name; 60% of the session frame. `ScriptManager.getItem` is now a map, as in the original.
+- The Lua VM: instructions that only touch registers, constants and plain table entries run in one loop (`exec_plain`) with the same
+  results; clearing and copying the stack, key hashes and metatable names no longer allocate or repeat work.
+- The squares above the player for the wall cutaway are listed once per window of chunks, not each frame.
+- UNKNOWN: why earlier runs of one build gave 14 ms on one occasion and 32 ms on others; frame times outside these 300 frames,
+  with zombies, on slower machines, and the original's on this save.
+- Open: spikes of 11-14 ms (p95) in the world's part while walking, when the window of chunks changes; the menu decodes its background video
+  on the main thread (11-16 ms per frame), the original one frame ahead on another.
+- Checks: 19 oracle cases identical (Lua VM, menus, `luagame`, cutaway, items, new game);
+  `--shot` of a house with its roof hidden and of its lit room byte-identical (standing still; moving frames were not compared).

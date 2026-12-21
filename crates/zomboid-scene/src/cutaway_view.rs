@@ -195,6 +195,9 @@ fn square_light(o: &[i32; 43]) -> SquareLight {
     }
 }
 
+/// A square, its fascia objects and its number of objects.
+type SquareAbove = (Sq, Vec<usize>, usize);
+
 struct Prepared {
     /// the library's answer for the player's square and look (`VisKey`), made by the first frame that needs it
     lighting: Option<(LightingState, VisKey)>,
@@ -210,6 +213,8 @@ struct Prepared {
     cell: IsoCell,
     cut: FboRenderCutaways,
     handles: HashMap<(i32, i32), usize>,
+    /// the squares from the player's level (the first field) up
+    above: Option<(i32, Vec<SquareAbove>)>,
     /// `VisibilityPolygon2.ChunkLevelData` of the chunk levels asked so far, by (wx, wy, level)
     vispoly: HashMap<(i32, i32, i32), ChunkLevelData>,
     /// what `shadow` was computed for (`Drawer.isDirty`): position, level, cone and look angle bits
@@ -1019,25 +1024,29 @@ impl CutawayView {
         // what FBORenderCell does not draw of the levels from the player's up (below ground only the player's level and
         // the ones under it are drawn at all)
         if fz >= 0 {
-            let mut above: Vec<(Sq, Vec<usize>, usize)> = Vec::new();
-            for &i in p.handles.values() {
-                let c = &e.st.chunks[i];
-                for z in fz.max(c.get_min_level())..=c.get_max_level() {
-                    for q in c.get_squares_for_level(z).iter().flatten() {
-                        let fascias = q
-                            .objects
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, o)| {
-                                o.sprite.is_some_and(|s| sm.sprite(s).fascia_edge.is_some())
-                            })
-                            .map(|(k, _)| k)
-                            .collect();
-                        above.push(((q.x, q.y, q.z), fascias, q.objects.len()));
+            if p.above.as_ref().is_none_or(|(z, _)| *z != fz) {
+                let mut above: Vec<SquareAbove> = Vec::new();
+                for &i in p.handles.values() {
+                    let c = &e.st.chunks[i];
+                    for z in fz.max(c.get_min_level())..=c.get_max_level() {
+                        for q in c.get_squares_for_level(z).iter().flatten() {
+                            let fascias = q
+                                .objects
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, o)| {
+                                    o.sprite.is_some_and(|s| sm.sprite(s).fascia_edge.is_some())
+                                })
+                                .map(|(k, _)| k)
+                                .collect();
+                            above.push(((q.x, q.y, q.z), fascias, q.objects.len()));
+                        }
                     }
                 }
+                p.above = Some((fz, above));
             }
-            for (s, fascias, objects) in above {
+            for (s, fascias, objects) in p.above.iter().flat_map(|(_, above)| above) {
+                let (s, objects) = (*s, *objects);
                 if s.2 > fz && !p.cut.should_render_building_square(&e, 0, s) {
                     next.hidden.insert(s);
                     continue;
@@ -1049,7 +1058,7 @@ impl CutawayView {
                         }
                     }
                 }
-                for k in fascias {
+                for &k in fascias {
                     if e.is_fascia(s, k) && p.cut.should_hide_fascia(&e, 0, s, k) {
                         next.hidden_objects.insert((s.0, s.1, s.2, k as u32));
                     }
@@ -1209,6 +1218,7 @@ fn prepare(scene: &Scene, center: (i32, i32), stamps: Vec<((i32, i32), u64)>) ->
         cell,
         cut: FboRenderCutaways::new(),
         handles,
+        above: None,
         vispoly: HashMap::new(),
         shadow_key: None,
         shadow: Arc::new(Vec::new()),

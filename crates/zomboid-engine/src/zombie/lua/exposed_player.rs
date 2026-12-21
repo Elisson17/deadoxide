@@ -896,9 +896,7 @@ pub(super) fn script_of<'a>(
     item: &InventoryItem,
 ) -> Result<&'a Item, String> {
     scripts
-        .items
-        .iter()
-        .find(|s| s.full_name() == item.full_type)
+        .item(&item.full_type)
         .ok_or_else(|| format!("the script of {}", item.full_type))
 }
 
