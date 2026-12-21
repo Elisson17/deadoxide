@@ -147,6 +147,23 @@ impl PlayerLocomotionAssets {
         })
     }
 
+    /// Import, on a thread, the clips of the states the movement keys and aiming lead to (`AnimationClips::preload`); the
+    /// other states' clips are imported when they first play.
+    pub fn preload_movement_clips(&self) -> std::io::Result<()> {
+        let mut names = Vec::new();
+        for state in [
+            "idle", "movement", "run", "sprint", "turning", "aim", "strafe",
+        ] {
+            for n in (self.animation_set.states.get(state)).map_or(&[][..], |s| &s.nodes) {
+                names.push(n.anim_name.as_str());
+                names.extend(n.alternate_anims.iter().map(String::as_str));
+                names.extend(n.blends2d.iter().map(|b| b.anim_name.as_str()));
+                names.extend(n.transitions.iter().filter_map(|t| t.anim_name.as_deref()));
+            }
+        }
+        self.clips.preload(&names)
+    }
+
     pub fn skinning(&self) -> &SkinningData {
         self.clips
             .skinning_data()

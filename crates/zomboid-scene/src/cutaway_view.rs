@@ -688,6 +688,11 @@ impl CutawayView {
         Ok(())
     }
 
+    /// Is a pass still on the lighting thread?
+    pub fn lighting_busy(&self) -> bool {
+        self.lighting_thread.as_ref().is_some_and(|t| t.in_flight)
+    }
+
     /// The character state `LightingJNI.updatePlayer` reads, for the following frames (`None`: the oracle's constants).
     pub fn set_vision(&mut self, vision: Option<CutawayVision>) {
         self.vision = vision;

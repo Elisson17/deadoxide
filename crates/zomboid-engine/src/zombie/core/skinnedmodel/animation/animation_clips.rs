@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::animation_clip::AnimationClip;
 use crate::native::assimp;
@@ -305,6 +305,31 @@ struct KeyframeLoader {
     /// Retain the normal-mesh import for the future renderer instead of importing Human twice.
     mesh: Option<ImportedSkinnedMesh>,
     files: RefCell<HashMap<PathBuf, HashMap<String, Rc<AnimationClip>>>>,
+    /// The files `preload` imported that nothing has asked for yet.
+    preloaded: Arc<Mutex<HashMap<PathBuf, FileClips>>>,
+}
+
+/// The clips of one animation file, by name.
+type FileClips = HashMap<String, AnimationClip>;
+
+/// FileTask_LoadAnimation.loadX: the clips of an animation file, numbered by `skin`'s bones.
+fn import_clips(path: &Path, skin: &SkinningData) -> Result<FileClips, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let scene = assimp::import_file(&path.to_string_lossy(), &bytes, "anim")
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut params = ProcessedAiSceneParams::create(&scene);
+    params.mode = LoadMode::AnimationOnly;
+    params.skinned_to = Some(skin);
+    let processed =
+        ProcessedAiScene::process(&params).map_err(|e| format!("{}: {e}", path.display()))?;
+    let skeleton = processed
+        .skeleton
+        .ok_or_else(|| format!("{}: no skeleton in the animation file", path.display()))?;
+    Ok(skeleton
+        .clips
+        .iter()
+        .map(|(key, clip)| (key.to_string(), clip.clone()))
+        .collect())
 }
 
 impl AnimationClips {
@@ -354,21 +379,16 @@ impl AnimationClips {
             return Ok(self.clips.get(name).cloned());
         };
         if !loader.files.borrow().contains_key(path) {
-            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let scene = assimp::import_file(&path.to_string_lossy(), &bytes, "anim")
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut params = ProcessedAiSceneParams::create(&scene);
-            params.mode = LoadMode::AnimationOnly;
-            params.skinned_to = Some(loader.skin.as_ref());
-            let processed = ProcessedAiScene::process(&params)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let skeleton = processed
-                .skeleton
-                .ok_or_else(|| format!("{}: no skeleton in the animation file", path.display()))?;
-            let mut by_name = HashMap::new();
-            for (key, clip) in skeleton.clips.iter() {
-                by_name.insert(key.to_string(), Rc::new(clip.clone()));
-            }
+            let ready = loader
+                .preloaded
+                .lock()
+                .ok()
+                .and_then(|mut m| m.remove(path));
+            let clips = match ready {
+                Some(clips) => clips,
+                None => import_clips(path, &loader.skin)?,
+            };
+            let by_name = clips.into_iter().map(|(k, c)| (k, Rc::new(c))).collect();
             loader.files.borrow_mut().insert(path.clone(), by_name);
         }
         let files = loader.files.borrow();
@@ -377,6 +397,39 @@ impl AnimationClips {
             .and_then(|f| f.get(name))
             .cloned()
             .or_else(|| self.clips.get(name).cloned()))
+    }
+
+    /// Import the files of these clips on a thread of its own, as the original's `FileTask_LoadAnimation` tasks do, so that
+    /// `get_full` finds them made: importing one on the game's thread takes longer than a frame. Scheduling only: a file
+    /// asked for before its turn is imported there.
+    pub fn preload(&self, names: &[&str]) -> std::io::Result<()> {
+        let Some(loader) = &self.loader else {
+            return Ok(());
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for path in names.iter().filter_map(|n| self.sources.get(*n)) {
+            if !paths.contains(path) && !loader.files.borrow().contains_key(path) {
+                paths.push(path.clone());
+            }
+        }
+        let (skin, preloaded) = (Arc::clone(&loader.skin), Arc::clone(&loader.preloaded));
+        std::thread::Builder::new()
+            .name("animation-preload".into())
+            .spawn(move || {
+                for path in paths {
+                    // the library is gone
+                    if Arc::strong_count(&preloaded) == 1 {
+                        return;
+                    }
+                    // a file that fails is imported again, and its error returned, by `get_full`
+                    if let Ok(clips) = import_clips(&path, &skin) {
+                        if let Ok(mut m) = preloaded.lock() {
+                            m.insert(path, clips);
+                        }
+                    }
+                }
+            })
+            .map(|_| ())
     }
 
     /// Strict visual playback query. Unlike get_full's legacy metadata fallback, a missing
@@ -424,6 +477,7 @@ impl AnimationClips {
             skin: Arc::new(skin),
             mesh: processed.skinned_mesh,
             files: RefCell::new(HashMap::new()),
+            preloaded: Arc::default(),
         }));
         Ok(self)
     }
@@ -481,7 +535,7 @@ impl AnimationClips {
 /// `.X` metadata by path, with the stamp of the file it was parsed from.
 type XMemo = HashMap<PathBuf, (FileStamp, Vec<XAnimation>)>;
 
-static PARSED: std::sync::Mutex<Option<XMemo>> = std::sync::Mutex::new(None);
+static PARSED: Mutex<Option<XMemo>> = Mutex::new(None);
 
 /// A file's length and modification time (seconds, nanoseconds since the Unix epoch): what the caches check before
 /// reusing a parse.
@@ -856,6 +910,36 @@ mod tests {
         assert!(decode_x_cache(b"PZXANIM0\0\0\0\0").is_none());
     }
 
+    /// The clips imported ahead of use are the ones a request on the game's thread imports.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn preloaded_clips_equal_clips_imported_on_request() {
+        use crate::zombie::characters::player_controller::PlayerLocomotionAssets;
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(Path::new(&root)).unwrap();
+        let ahead = PlayerLocomotionAssets::load(&fs).unwrap();
+        ahead.preload_movement_clips().unwrap();
+        let preloaded = &ahead.clips.loader.as_ref().unwrap().preloaded;
+        // the thread holds the other handle
+        while Arc::strong_count(preloaded) > 1 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let names: Vec<String> = (preloaded.lock().unwrap().values())
+            .flat_map(|clips| clips.keys().cloned())
+            .collect();
+        assert!(names.iter().any(|n| n == "Bob_Idle"), "{names:?}");
+        let (plain, _) = AnimationClips::load_with_keyframes(&fs, "Human").unwrap();
+        for n in &names {
+            assert_eq!(
+                ahead.clips.get_full_required(n).unwrap(),
+                plain.get_full_required(n).unwrap(),
+                "{n}"
+            );
+        }
+        assert!(preloaded.lock().unwrap().is_empty());
+        println!("{} clips", names.len());
+    }
+
     #[test]
     fn visual_clip_queries_reject_metadata_and_missing_assets() {
         let mut clips = AnimationClips::default();
@@ -898,6 +982,7 @@ mod tests {
             skin: skin.clone(),
             mesh: None,
             files: RefCell::new(HashMap::from([(path, cached)])),
+            preloaded: Arc::default(),
         }));
         assert!(Arc::ptr_eq(
             &clips.clone().shared_skinning_data().unwrap(),

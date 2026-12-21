@@ -23,7 +23,7 @@ use winit::{
 use zomboid_engine::zombie::core::display_mode::DisplayMode;
 use zomboid_engine::zombie::lua::client_boot::{DisplayModes, DisplayRequest, MenuSession};
 
-use zomboid_scene::ui_raster::{rasterize_layer, rasterize_with_overlays, ImageCache};
+use zomboid_scene::ui_raster::{rasterize_with_overlays, ImageCache};
 
 use crate::menu_avatar::MenuAvatarSystem;
 use crate::session_ui::{SessionUiFrame, SessionUiSlot};
@@ -182,9 +182,9 @@ impl App {
     }
 
     /// One port frame under the world scene: the IngameState's update and render (a UI tick every 100 ms), with no
-    /// input (the world window's events go to the scene). Its sprites become the UI layer over the world, rasterized
-    /// only when the draw list changed (None: the same as the last one).
-    fn tick(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+    /// input (the world window's events go to the scene). Its sprites become the UI layer over the world, drawn
+    /// into `world_ui` only when the draw list changed (false: the same as the last one).
+    fn tick(&mut self) -> anyhow::Result<bool> {
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -250,37 +250,29 @@ impl App {
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
         if draws == self.last_ui.as_slice() {
-            return Ok(None);
+            return Ok(false);
         }
         self.last_ui = draws.to_vec();
-        // the GPU UI renderer into a transparent layer (the UI FBO over the world), read back for the world's layer;
-        // the CPU reference only without a window (shots)
-        if let Some(g) = self.world_ui.as_mut() {
-            if g.size != self.size {
-                g.tex = crate::ui_gpu::target(&g.device, self.size);
-                g.size = self.size;
-            }
-            let view = g.tex.create_view(&Default::default());
-            g.ui.transparent = true;
-            g.ui.render(
-                &g.device,
-                &g.queue,
-                &view,
-                self.size,
-                &sprites,
-                &mut self.cache,
-                &[],
-            );
-            return Ok(Some(crate::ui_gpu::read_back(
-                &g.device, &g.queue, &g.tex, self.size,
-            )?));
+        // the GPU UI renderer into a transparent layer (the UI FBO over the world)
+        let Some(g) = self.world_ui.as_mut() else {
+            return Ok(false);
+        };
+        if g.size != self.size {
+            g.tex = crate::ui_gpu::target(&g.device, self.size);
+            g.size = self.size;
         }
-        Ok(Some(rasterize_layer(
+        let view = g.tex.create_view(&Default::default());
+        g.ui.transparent = true;
+        g.ui.render(
+            &g.device,
+            &g.queue,
+            &view,
+            self.size,
             &sprites,
-            self.size.0 as usize,
-            self.size.1 as usize,
             &mut self.cache,
-        )))
+            &[],
+        );
+        Ok(true)
     }
 
     /// UIManager.render's Clock: `UIManager.init` makes it when the player exists (`new Clock(offscreenWidth - 166, 10)`
@@ -1021,15 +1013,15 @@ impl ApplicationHandler for Flow<'_, '_> {
                     menu.session.core_option_bool("optionLockCursorToWindow"),
                 );
                 match menu.tick() {
-                    Ok(None) => {}
-                    Ok(Some(rgba)) => {
-                        if let Ok(mut slot) = self.ui.lock() {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        if let (Some(g), Ok(mut slot)) = (&menu.world_ui, self.ui.lock()) {
                             let serial = slot.as_ref().map_or(0, |f| f.serial + 1);
                             *slot = Some(SessionUiFrame {
                                 serial,
-                                width: menu.size.0,
-                                height: menu.size.1,
-                                rgba,
+                                device: g.device.clone(),
+                                queue: g.queue.clone(),
+                                tex: g.tex.clone(),
                             });
                         }
                     }

@@ -2327,13 +2327,8 @@ struct Live {
     /// Mouse.renderCursorTexture (with the option lockCursorToWindow)
     soft_cursor: Option<cursor::SoftCursor>,
     live_hud: Option<hud_bridge::LiveHud>,
-    live_climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    sky: LiveSky,
     session_paused: bool,
-    /// `IsoWorld.isHydroPowerOn()` of the loaded world
-    power_grid: bool,
-    climate_rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
-        zomboid_engine::java::Random,
-    >,
     cursor: [f64; 2],
     /// Right-button press that was not consumed by an original UI widget.
     world_aim_button: bool,
@@ -2863,6 +2858,10 @@ fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
 /// Lua UI and zombie renderers, the Lua inventory preloaded and the first frame's pipelines warmed. `resumed` makes it
 /// all at once; under the menu's loading screen `prepare_world_step` makes it one stage per frame, before the click.
 struct LiveParts {
+    /// made with the first warmup frame
+    sky: Option<LiveSky>,
+    /// warmup frames drawn
+    warmed: u32,
     format: wgpu::TextureFormat,
     /// the window's size in pixels (the Lua UI's screen and the warmup target)
     size: (u32, u32),
@@ -2879,6 +2878,49 @@ struct LiveParts {
 impl LiveParts {
     fn done(&self) -> bool {
         self.next >= 3
+    }
+}
+
+/// The climate and what a frame's light comes from.
+struct LiveSky {
+    climate: Option<zomboid_engine::zombie::iso::weather::climate_live::LiveClimate>,
+    /// `IsoWorld.isHydroPowerOn()` of the loaded world
+    power_grid: bool,
+    rng: zomboid_engine::zombie::core::random::rand_abstract::RandAbstract<
+        zomboid_engine::java::Random,
+    >,
+}
+
+impl LiveSky {
+    /// The light of the next frame drawn.
+    fn light(
+        &mut self,
+        gfx: &mut Gfx,
+        cam: &mut Camera,
+        clock: Option<&zomboid_scene::sim::GameClock>,
+    ) {
+        if let (Some(cl), Some(clk)) = (self.climate.as_mut(), clock) {
+            let _ = desktop_climate::tick_desktop_climate(cl, clk, &mut self.rng);
+            gfx.day_light_strength = Some(cl.sight().daylight);
+            // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
+            gfx.light = Some(lighting::climate_light(cl, 3, self.power_grid));
+            // the ported light replaces the global colour proxy below
+            if gfx.lit {
+                cam.light_rgb = [1.0; 3];
+            } else if let Some(rgb) = desktop_climate::exterior_light_proxy(cl, true) {
+                cam.light_rgb = [
+                    (rgb[0] * 1.9).clamp(0.18, 1.0),
+                    (rgb[1] * 1.9).clamp(0.20, 1.0),
+                    (rgb[2] * 1.9).clamp(0.26, 1.0),
+                ];
+            }
+            cam.fog = cl
+                .manager
+                .get_climate_float(
+                    zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY,
+                )
+                .get_final_value();
+        }
     }
 }
 
@@ -2984,11 +3026,62 @@ impl App {
             inventory_panel,
             lua_inventory: None,
             lua_ui_renderer,
+            sky: None,
+            warmed: 0,
             next: 0,
         })
     }
 
-    /// One more stage of `parts`: the Lua inventory preload, the zombie visuals, the render warmup.
+    fn live_sky(&self) -> LiveSky {
+        let mut rng = zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
+            zomboid_engine::java::Random::new(12345),
+        );
+        // IsoWorld.isHydroPowerOn: decided once, when the world loads
+        let power_grid = {
+            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+            if let Some(bytes) = self
+                .save_dir
+                .as_deref()
+                .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
+            {
+                let _ = sb.load(&bytes);
+            }
+            self.world
+                .clock
+                .as_ref()
+                .is_none_or(|c| lighting::power_grid_exists(c, &sb))
+        };
+        let climate =
+            if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
+                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
+                if let Some(dir) = self.save_dir.as_deref() {
+                    if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
+                        let _ = sb.load(&bytes);
+                    }
+                }
+                desktop_climate::init_desktop_climate(
+                    &self.root,
+                    st,
+                    Some(clk),
+                    &sb,
+                    self.save_dir.as_deref(),
+                    "Sandbox",
+                    0,
+                    true,
+                    &mut rng,
+                )
+                .ok()
+            } else {
+                None
+            };
+        LiveSky {
+            climate,
+            power_grid,
+            rng,
+        }
+    }
+
+    /// One more stage of `parts`: the Lua inventory preload, the zombie visuals, the render warmup (a frame per step).
     fn live_parts_step(&mut self, parts: &mut LiveParts) -> Result<(), String> {
         let stage = parts.next;
         parts.next += 1;
@@ -3064,8 +3157,23 @@ impl App {
             _ => {
                 // Execute the real initial world/model render path before starting
                 // the simulation clock. Pipeline creation alone does not warm lazy
-                // driver compilation, render targets or FBO composition.
-                let warmup = std::time::Instant::now();
+                // driver compilation, render targets or FBO composition. With the light of the game and as many frames
+                // as the chunk textures need, or the first frames in game make them.
+                if parts.sky.is_none() {
+                    let mut sky = self.live_sky();
+                    sky.light(&mut parts.gfx, &mut self.cam, self.world.clock.as_ref());
+                    parts.sky = Some(sky);
+                    // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
+                    // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
+                    if !std::env::args().any(|a| a == "--no-lighting-thread") {
+                        let fps =
+                            zomboid_engine::zombie::core::performance_settings::PerformanceSettings::default()
+                                .lighting_fps;
+                        if let Err(e) = parts.gfx.cutaway.set_lighting_thread(Some(fps)) {
+                            log::warn!("{e}; lighting stays on the render thread");
+                        }
+                    }
+                }
                 let gfx = &mut parts.gfx;
                 let target = gfx.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("startup render warmup"),
@@ -3097,33 +3205,44 @@ impl App {
                         self.world.player.z,
                     ));
                 }
-                for _ in 0..2 {
-                    if let (Some(p), Some(renderer)) =
-                        (&self.real_player, &mut parts.character_renderer)
-                    {
-                        gfx.draw_player_sample(
-                            &view,
-                            (width, height),
-                            self.cam,
-                            &self.scene,
-                            &markers,
-                            p,
-                            renderer,
-                            None,
-                            parts.zombie_renderers.as_mut(),
-                        )
-                        .map_err(|e| format!("startup render warmup: {e}"))?;
-                    } else {
-                        gfx.draw(&view, (width, height), self.cam, &markers);
-                    }
-                    gfx.device
-                        .poll(wgpu::PollType::wait_indefinitely())
-                        .map_err(|e| format!("startup GPU warmup: {e}"))?;
+                let rasters = |gfx: &Gfx| {
+                    gfx.world_depth.as_ref().map(|d| {
+                        let s = d.cache_stats();
+                        (s.builds, s.transient_rasters)
+                    })
+                };
+                let before = rasters(gfx);
+                if let (Some(p), Some(renderer)) =
+                    (&self.real_player, &mut parts.character_renderer)
+                {
+                    gfx.draw_player_sample(
+                        &view,
+                        (width, height),
+                        self.cam,
+                        &self.scene,
+                        &markers,
+                        p,
+                        renderer,
+                        None,
+                        parts.zombie_renderers.as_mut(),
+                    )
+                    .map_err(|e| format!("startup render warmup: {e}"))?;
+                } else {
+                    gfx.draw(&view, (width, height), self.cam, &markers);
                 }
-                println!(
-                    "graphics: initial render pipelines and targets warmed in {:.2}s",
-                    warmup.elapsed().as_secs_f64()
-                );
+                gfx.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| format!("startup GPU warmup: {e}"))?;
+                parts.warmed += 1;
+                let settled = parts.warmed > 1
+                    && rasters(&parts.gfx) == before
+                    && !parts.gfx.cutaway.lighting_busy();
+                // the limit: a view whose chunks do not all fit the texture cache never settles
+                if !settled && parts.warmed < 60 {
+                    parts.next = stage;
+                    return Ok(());
+                }
+                println!("graphics: warmed in {} frames", parts.warmed);
                 start_phase("resumed: render warmup");
             }
         }
@@ -3277,19 +3396,15 @@ impl ApplicationHandler for App {
             inventory_panel,
             lua_inventory,
             lua_ui_renderer,
+            sky,
             ..
         } = parts;
+        let Some(sky) = sky else {
+            log::error!("world renderer initialization: no climate");
+            el.exit();
+            return;
+        };
         let mut gfx = gfx;
-        // LightingThread (PerformanceSettings.lightingThread, on in the original): the window's lighting passes run on
-        // their own thread at lightingFps; `--no-lighting-thread` keeps them inline (the mode of `--shot`)
-        if !std::env::args().any(|a| a == "--no-lighting-thread") {
-            let fps =
-                zomboid_engine::zombie::core::performance_settings::PerformanceSettings::default()
-                    .lighting_fps;
-            if let Err(e) = gfx.cutaway.set_lighting_thread(Some(fps)) {
-                log::warn!("{e}; lighting stays on the render thread");
-            }
-        }
         if let Some(path) = &self.gpu_profile_path {
             match gpu_profile::GpuProfiler::new(&gfx.device, &gfx.queue, path) {
                 Ok(Some(p)) => {
@@ -3316,48 +3431,6 @@ impl ApplicationHandler for App {
         } else {
             None
         };
-        let mut climate_rng =
-            zomboid_engine::zombie::core::random::rand_abstract::RandAbstract::new(
-                zomboid_engine::java::Random::new(12345),
-            );
-        // IsoWorld.isHydroPowerOn: decided once, when the world loads
-        let power_grid = {
-            let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-            if let Some(bytes) = self
-                .save_dir
-                .as_deref()
-                .and_then(|d| std::fs::read(d.join("map_sand.bin")).ok())
-            {
-                let _ = sb.load(&bytes);
-            }
-            self.world
-                .clock
-                .as_ref()
-                .is_none_or(|c| lighting::power_grid_exists(c, &sb))
-        };
-        let live_climate =
-            if let (Some(st), Some(clk)) = (self.scene.state.as_ref(), self.world.clock.as_ref()) {
-                let mut sb = zomboid_engine::zombie::sandbox_options::SandboxOptions::new();
-                if let Some(dir) = self.save_dir.as_deref() {
-                    if let Ok(bytes) = std::fs::read(dir.join("map_sand.bin")) {
-                        let _ = sb.load(&bytes);
-                    }
-                }
-                desktop_climate::init_desktop_climate(
-                    &self.root,
-                    st,
-                    Some(clk),
-                    &sb,
-                    self.save_dir.as_deref(),
-                    "Sandbox",
-                    0,
-                    true,
-                    &mut climate_rng,
-                )
-                .ok()
-            } else {
-                None
-            };
         let session_ui_layer = self
             .session_ui
             .as_ref()
@@ -3376,10 +3449,8 @@ impl ApplicationHandler for App {
             session_ui_layer,
             soft_cursor,
             live_hud,
-            live_climate,
+            sky,
             session_paused: false,
-            power_grid,
-            climate_rng,
             cursor: [0.0; 2],
             world_aim_button: false,
             world_attack: WorldAttackInput::default(),
@@ -3890,7 +3961,7 @@ impl ApplicationHandler for App {
                         let snap = hud.snapshot_from_desktop(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
-                            l.live_climate.as_ref(),
+                            l.sky.climate.as_ref(),
                         );
                         let delegate_lua = self.real_player.is_some() && !self.diagnostic_inventory;
                         let action = hud.handle_click(
@@ -5014,30 +5085,8 @@ impl ApplicationHandler for App {
                             profile.zombie_pending = z.pending_visuals();
                         }
                         let ui_start = std::time::Instant::now();
-                        if let (Some(cl), Some(clk)) =
-                            (l.live_climate.as_mut(), self.world.clock.as_ref())
-                        {
-                            let _ =
-                                desktop_climate::tick_desktop_climate(cl, clk, &mut l.climate_rng);
-                            l.gfx.day_light_strength = Some(cl.sight().daylight);
-                            // NightDarkness 3 is the sandbox default (PLACEHOLDER: the save's sandbox is not read here)
-                            l.gfx.light = Some(lighting::climate_light(cl, 3, l.power_grid));
-                            // the ported light replaces the global colour proxy below
-                            if l.gfx.lit {
-                                self.cam.light_rgb = [1.0; 3];
-                            } else if let Some(rgb) =
-                                desktop_climate::exterior_light_proxy(cl, true)
-                            {
-                                self.cam.light_rgb = [
-                                    (rgb[0] * 1.9).clamp(0.18, 1.0),
-                                    (rgb[1] * 1.9).clamp(0.20, 1.0),
-                                    (rgb[2] * 1.9).clamp(0.26, 1.0),
-                                ];
-                            }
-                            self.cam.fog = cl.manager
-                                .get_climate_float(zomboid_engine::zombie::iso::weather::climate_manager::FLOAT_FOG_INTENSITY)
-                                .get_final_value();
-                        }
+                        l.sky
+                            .light(&mut l.gfx, &mut self.cam, self.world.clock.as_ref());
                         if let Some(hud) = &mut l.live_hud {
                             if let Some(p) = self.real_player.as_ref() {
                                 hud.poll_player_audio(p);
@@ -5049,7 +5098,7 @@ impl ApplicationHandler for App {
                             let snap = hud.snapshot_from_desktop(
                                 self.real_player.as_ref(),
                                 self.world.clock.as_ref(),
-                                l.live_climate.as_ref(),
+                                l.sky.climate.as_ref(),
                             );
                             if hud.state.show_minimap || hud.state.show_worldmap {
                                 hud.populate_minimap(
@@ -5135,7 +5184,7 @@ impl ApplicationHandler for App {
                         session_ui::set_status(hud_bridge::ingame_status(
                             self.real_player.as_ref(),
                             self.world.clock.as_ref(),
-                            l.live_climate.as_ref(),
+                            l.sky.climate.as_ref(),
                         ));
                         // IngameState.render: UIManager.render after IsoWorld.render
                         if let (Some(layer), Some(slot)) =

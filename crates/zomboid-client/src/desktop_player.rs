@@ -258,6 +258,9 @@ impl DesktopPlayer {
         let fs = ZomboidFileSystem::init(root)?;
         crate::start_phase("DesktopPlayer: ZomboidFileSystem::init");
         let assets = PlayerLocomotionAssets::load(&fs)?;
+        if let Err(e) = assets.preload_movement_clips() {
+            log::warn!("animation preload: {e}");
+        }
         crate::start_phase("DesktopPlayer: PlayerLocomotionAssets::load");
         let female = character.is_some_and(|c| c.descriptor.female);
         let (body_mesh, body_skin) = if female {
