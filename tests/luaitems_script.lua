@@ -539,3 +539,29 @@ local sound = p:playSound("Nothing")
 try("isPlaying", function() return e:isPlaying(sound) end)
 try("isPlaying name", function() return e:isPlaying("Nothing") end)
 try("stopOrTriggerSound", function() p:stopOrTriggerSound(sound) return e:isPlaying(sound) end)
+
+emit("== transfers")
+try("floatingPointCorrection", function() return ItemContainer.floatingPointCorrection(1.236) end)
+try("isWearingAwkwardGloves", function() return p:isWearingAwkwardGloves() end)
+local pack = inv:getFirstEvalRecurse(function(i) return instanceof(i, "InventoryContainer") and i:getType() ~= "KeyRing" end):getInventory()
+try("chain", function() return ItemContainer.chainContainsContainingItem(pack, pack:getContainingItem():getID()) end)
+try("chain other", function() return ItemContainer.chainContainsContainingItem(pack, bat:getID()) end)
+try("chain nil", function() return ItemContainer.chainContainsContainingItem(nil, 5) end)
+for _, it in ipairs({ bat, knife, inv:getFirstType("Belt2"), inv:getFirstType("MayonnaiseFull") }) do
+    try("getBloodLevel " .. name(it), function() return it:getBloodLevel() end)
+    try("getBloodLevelAdjustedLow " .. name(it), function() return it:getBloodLevelAdjustedLow() end)
+    try("getIsCraftingConsumed " .. name(it), function() return it:getIsCraftingConsumed() end)
+end
+try("isExistYet", function() return tostring(pack:isExistYet()) .. tostring(inv:isExistYet()) end)
+try("isVehicleSeat", function() return tostring(pack:isVehicleSeat()) .. tostring(inv:isVehicleSeat()) end)
+local pencil2, mayo = inv:getFirstType("Pencil"), inv:getFirstType("MayonnaiseFull")
+for _, w in ipairs({ { "bat to the bag", bat, inv, pack }, { "pencil to the bag", pencil2, inv, pack }, { "pencil back", pencil2, pack, inv },
+    { "food to the bag", mayo, inv, pack }, { "food back", mayo, pack, inv }, { "belt to the bag", inv:getFirstType("Belt2"), inv, pack },
+    { "bag to itself", pack:getContainingItem(), inv, pack }, { "same place", mayo, inv, inv },
+    { "not there", mayo, pack, inv } }) do
+    if w[1] == "pencil to the bag" then p:setPrimaryHandItem(pencil2) end
+    try("time of " .. w[1], function() return ISInventoryTransferAction:new(p, w[2], w[3], w[4]).maxTime end)
+    run(w[1], function() return ISInventoryTransferAction:new(p, w[2], w[3], w[4]) end, 1, false)
+    try("where", function() return w[2]:getContainer() == w[4] end)
+end
+run("stop a transfer", function() return ISInventoryTransferAction:new(p, mayo, inv, pack) end, 1, true)

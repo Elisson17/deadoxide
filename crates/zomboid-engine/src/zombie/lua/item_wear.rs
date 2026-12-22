@@ -35,7 +35,11 @@ pub(super) fn worn_at(
     };
     match saved.map(|i| saved_item_object(p, i)).transpose()? {
         Some(Object::Userdata(u)) => Ok(Some(u)),
-        _ => Ok(None),
+        _ => {
+            let away = p.away.borrow();
+            let mut worn = away.worn.iter();
+            Ok(location.and_then(|l| worn.find(|(at, _)| at == l).map(|(_, i)| i.clone())))
+        }
     }
 }
 
@@ -75,6 +79,7 @@ fn set_worn(
     let group = s.state.body_locations.borrow_mut().get_group("Human")?;
     let mut player = p.player.borrow_mut();
     compact_saved(&mut player);
+    p.away.borrow_mut().worn.retain(|(at, _)| *at != location);
     let hat = matches!(location.to_string().as_str(), "base:hat" | "base:fullhat");
     worn_set_item(&group, &mut player.worn_items, location, index, |a, b| {
         a == b
@@ -150,7 +155,11 @@ fn location_of(
             return Ok(Some(location));
         }
     }
-    Ok(None)
+    let away = p.away.borrow();
+    let mut worn = away.worn.iter();
+    Ok(worn
+        .find(|(_, i)| Rc::ptr_eq(i, item))
+        .map(|(location, _)| location.clone()))
 }
 
 pub(super) fn item_method(name: &str) -> Option<Imp> {

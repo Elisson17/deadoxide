@@ -152,6 +152,7 @@ struct App {
     gpu_shot: Option<HeadlessUi>,
     /// UIManager.uiUpdateTimeMS: the last 100 ms UI tick
     last_tick_ms: i64,
+    last_frame: std::time::Instant,
     /// The menu video frame last copied into the cache
     video_serial: u64,
     /// The session's draw list last rasterized as the world's UI layer
@@ -263,6 +264,12 @@ impl App {
     /// input (the world window's events go to the scene). Its sprites become the UI layer over the world, drawn
     /// into `world_ui` only when the draw list changed (false: the same as the last one).
     fn tick(&mut self) -> anyhow::Result<bool> {
+        let frame = std::time::Instant::now();
+        zomboid_engine::zombie::lua::exposed_game_time::frame_step(
+            &self.session.lm.statics,
+            frame.duration_since(self.last_frame).as_secs_f64(),
+        );
+        self.last_frame = frame;
         let now = self.start.elapsed().as_millis() as i64;
         let do_tick = now - self.last_tick_ms >= 100;
         if do_tick {
@@ -1188,7 +1195,7 @@ impl ApplicationHandler for Flow<'_, '_> {
                 if errors.len() > self.printed {
                     self.printed = errors.len();
                     eprintln!(
-                        "ingame: {} distinct Lua errors or exceptions so far",
+                        "ingame: {} distinct Lua errors or exceptions so far: {errors:?}",
                         errors.len()
                     );
                 }
@@ -1444,6 +1451,7 @@ pub fn run(
             last_menu: None,
             gpu_shot: None,
             last_tick_ms: -100,
+            last_frame: std::time::Instant::now(),
             video_serial: 0,
             last_ui: Vec::new(),
             avatar_previews: MenuAvatarSystem::new(root),

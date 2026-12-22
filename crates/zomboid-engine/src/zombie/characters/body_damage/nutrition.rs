@@ -120,20 +120,30 @@ impl Nutrition {
 
     /// `Nutrition.update`
     pub fn update(&mut self, c: &mut CharCtx, w: &BodyWorld, energy_multiplier: Option<f64>) {
-        if !w.sandbox_bool("Nutrition") || c.is_dead || c.god_mode {
+        let secs = w.game_time.get_game_world_seconds_since_last_update();
+        self.update_for(c, w.sandbox_bool("Nutrition"), secs, energy_multiplier);
+    }
+
+    /// `Nutrition.update` with `SandboxOptions.instance.nutrition` and `getGameWorldSecondsSinceLastUpdate()` given.
+    pub fn update_for(
+        &mut self,
+        c: &mut CharCtx,
+        enabled: bool,
+        secs: f32,
+        energy_multiplier: Option<f64>,
+    ) {
+        if !enabled || c.is_dead || c.god_mode {
             return;
         }
-        let secs = w.game_time.get_game_world_seconds_since_last_update();
         self.set_carbohydrates(self.carbohydrates - 0.0035f32 * secs);
         self.set_lipids(self.lipids - 0.00113f32 * secs);
         self.set_proteins(self.proteins - 8.6E-4f32 * secs);
-        self.update_calories(c, w, energy_multiplier);
-        self.update_weight(c, w);
+        self.update_calories(c, secs, energy_multiplier);
+        self.update_weight(c, secs);
     }
 
     /// `Nutrition.updateCalories`
-    fn update_calories(&mut self, c: &CharCtx, w: &BodyWorld, energy_multiplier: Option<f64>) {
-        let secs = w.game_time.get_game_world_seconds_since_last_update();
+    fn update_calories(&mut self, c: &CharCtx, secs: f32, energy_multiplier: Option<f64>) {
         let mut modifier = 1.0f32;
         if let Some(m) = c.first_action_calories_modifier {
             modifier = m;
@@ -173,8 +183,7 @@ impl Nutrition {
     }
 
     /// `Nutrition.updateWeight`
-    fn update_weight(&mut self, c: &mut CharCtx, w: &BodyWorld) {
-        let secs = w.game_time.get_game_world_seconds_since_last_update();
+    fn update_weight(&mut self, c: &mut CharCtx, secs: f32) {
         self.inc_weight = false;
         self.inc_weight_lot = false;
         self.dec_weight = false;

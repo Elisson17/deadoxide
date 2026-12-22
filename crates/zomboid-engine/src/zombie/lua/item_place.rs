@@ -19,6 +19,7 @@ use crate::se::krka::kahlua::vm::object::{Object, Throwable, Userdata};
 use crate::zombie::characters::iso_player::IsoPlayer;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind};
 use crate::zombie::inventory::item_container::ItemContainer;
+use crate::zombie::scripting::objects::resource_location::ResourceLocation;
 
 /// The home of an item that no container owns: `c.items[0]`.
 /// shortcut: a dropped bag whose items were handed to Lua keeps itself alive (its lists hold values that hold it);
@@ -206,24 +207,52 @@ pub(super) fn compact_saved(p: &mut IsoPlayer) {
     }
 }
 
-/// The items at `index` of the player's inventory leaves it: the hand and worn indexes after it move down. Err when it
-/// is still in a hand or worn, which the original allows (the character keeps the reference) and the indexes cannot say.
-fn forget_saved(p: &mut IsoPlayer, index: usize) -> Result<(), Fail> {
+/// What the character still holds or wears of what left its inventory: the original keeps the reference
+/// (DoRemoveItem and AddItem do not empty the slots), the indexes of `hands` and `worn_items` cannot.
+#[derive(Default)]
+pub(super) struct AwayItems {
+    /// `primaryHandItem`, `secondaryHandItem`
+    pub hands: [Option<Rc<dyn Userdata>>; 2],
+    pub worn: Vec<(ResourceLocation, Rc<dyn Userdata>)>,
+}
+
+impl AwayItems {
+    pub fn is_worn(&self, item: &Rc<dyn Userdata>) -> bool {
+        self.worn.iter().any(|(_, i)| Rc::ptr_eq(i, item))
+    }
+    pub fn contains(&self, item: &Rc<dyn Userdata>) -> bool {
+        let mut hands = self.hands.iter().flatten();
+        hands.any(|i| Rc::ptr_eq(i, item)) || self.is_worn(item)
+    }
+}
+
+/// `item`, at `index` of the player's inventory, leaves it: the hand and worn indexes after it move down, a slot that
+/// has it keeps it in `away`.
+fn forget_saved(owner: &IsoPlayerObject, item: &Rc<dyn Userdata>, index: usize) {
+    let p = &mut *owner.player.borrow_mut();
+    let away = &mut *owner.away.borrow_mut();
     compact_saved(p);
     let c = &mut p.character;
-    if [c.left_hand, c.right_hand].contains(&Some(index))
-        || p.worn_items.iter().any(|(_, i)| *i == index)
+    for (slot, kept) in [&mut c.left_hand, &mut c.right_hand]
+        .into_iter()
+        .zip(&mut away.hands)
     {
-        return Err(not_ported(
-            "taking an item out of the inventory while it is worn or in a hand",
-        ));
+        if *slot == Some(index) {
+            *slot = None;
+            *kept = Some(item.clone());
+        }
     }
+    p.worn_items.retain(|(location, i)| {
+        if *i == index {
+            away.worn.push((location.clone(), item.clone()));
+        }
+        *i != index
+    });
     c.saved_items.remove(index);
     let down = |i: &mut usize| *i -= usize::from(*i > index);
     c.left_hand.iter_mut().for_each(down);
     c.right_hand.iter_mut().for_each(down);
     p.worn_items.iter_mut().for_each(|(_, i)| down(i));
-    Ok(())
 }
 
 /// The values of the lists at and below `prefix` stand where their list and index say.
@@ -256,7 +285,7 @@ fn detach(item: &Rc<dyn Userdata>) -> Result<(), Fail> {
             ItemsRoot::Loose(_) => return Ok(()),
             ItemsRoot::Player(p) => {
                 let p = p.upgrade().ok_or_else(npe)?;
-                forget_saved(&mut p.player.borrow_mut(), index)?;
+                forget_saved(&p, item, index);
             }
             ItemsRoot::Map(_) => {}
         }
@@ -394,7 +423,10 @@ pub(super) fn do_remove_item(c: &Rc<dyn Userdata>, item: &Rc<dyn Userdata>) -> R
 }
 
 /// zombie.inventory.ItemContainer.chainContainsContainingItem: the container or one it lies in is the item's own.
-fn chain_contains_containing_item(start: &Rc<dyn Userdata>, item_id: i32) -> Result<bool, Fail> {
+pub(super) fn chain_contains_containing_item(
+    start: &Rc<dyn Userdata>,
+    item_id: i32,
+) -> Result<bool, Fail> {
     if item_id == -1 {
         return Ok(false);
     }
@@ -468,6 +500,9 @@ pub(super) fn hand(
     p: &Rc<IsoPlayerObject>,
     primary: bool,
 ) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    if let Some(item) = &p.away.borrow().hands[usize::from(!primary)] {
+        return Ok(Some(item.clone()));
+    }
     let saved = {
         let c = &p.player.borrow().character;
         if primary {
@@ -520,6 +555,7 @@ pub(super) fn set_hand(
     {
         let mut player = p.player.borrow_mut();
         compact_saved(&mut player);
+        p.away.borrow_mut().hands[usize::from(!primary)] = None;
         let c = &mut player.character;
         if primary {
             c.left_hand = index;

@@ -392,6 +392,8 @@ pub struct LocalPlayer {
     pub body_damage: BodyDamage,
     pub moodles: Moodles,
     pub nutrition: Nutrition,
+    /// `characterActions.getFirst().caloriesModifier`, of the session's timed action; None without one
+    pub action_calories_modifier: Option<f32>,
     pub fitness: Fitness,
     pub traits: CharacterTraits,
     pub xp: Xp,
@@ -530,6 +532,7 @@ impl LocalPlayer {
             body_damage,
             moodles,
             nutrition,
+            action_calories_modifier: None,
             fitness,
             xp,
             traits: CharacterTraits::default(),

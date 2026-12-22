@@ -36,6 +36,8 @@ pub struct IsoPlayerObject {
     pub joypad_bind: i32,
     /// IsoGameCharacter.characterActions (`new Stack<>()`)
     pub character_actions: Rc<StackObject>,
+    /// the items in a hand or worn that left the inventory, which its indexes cannot say
+    pub(super) away: RefCell<super::item_place::AwayItems>,
     /// the fields of the timed actions
     pub(super) actions: super::timed_action::ActionFields,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
@@ -363,6 +365,7 @@ impl IsoPlayerObject {
             health: 1.0,
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
+            away: Default::default(),
             actions: Default::default(),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
@@ -478,7 +481,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return cell_method(name);
     }
     if class == "zombie.iso.IsoGridSquare" {
-        return square_method(name);
+        return super::transfer::square_method(name).or_else(|| square_method(name));
     }
     if class == "zombie.iso.IsoObject" || class.starts_with("zombie.iso.objects.Iso") {
         return map_object_method(name);
@@ -489,8 +492,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != "zombie.characters.IsoPlayer" {
         return None;
     }
-    if let Some(f) =
-        super::item_wear::player_method(name).or_else(|| super::timed_action::player_method(name))
+    if let Some(f) = super::item_wear::player_method(name)
+        .or_else(|| super::timed_action::player_method(name))
+        .or_else(|| super::transfer::player_method(name))
     {
         return Some(f);
     }
@@ -1439,7 +1443,7 @@ fn cell_method(name: &str) -> Option<Imp> {
 }
 
 /// IsoCell.getGridSquare over the loaded cell's chunk map 0 (`cellGetSquare`, IsoGridSquare's GetSquare).
-struct CellSquares<'a>(&'a IsoChunkMap, &'a ChunkStatics);
+pub(super) struct CellSquares<'a>(&'a IsoChunkMap, &'a ChunkStatics);
 
 impl GetSquare for CellSquares<'_> {
     fn get_grid_square(&self, x: i32, y: i32, z: i32) -> Option<&IsoGridSquare> {
@@ -1456,7 +1460,7 @@ fn with_world<R>(
 }
 
 /// Runs `f` on the loaded squares and the tables they were loaded with.
-fn with_tables<R>(
+pub(super) fn with_tables<R>(
     s: &JavaStatics,
     f: impl FnOnce(&CellSquares, &ChunkTables) -> Result<R, Fail>,
 ) -> Result<R, Fail> {
@@ -1482,8 +1486,12 @@ fn square_is_outside(s: &JavaStatics, (x, y, z): (i32, i32, i32)) -> Result<bool
 }
 
 /// The receiver square's (x, y, z).
-fn square_xyz(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
-    let u = square_arg(cf, 0)?;
+pub(super) fn square_xyz(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
+    xyz(&square_arg(cf, 0)?)
+}
+
+/// A square object's (x, y, z).
+pub(super) fn xyz(u: &Rc<dyn Userdata>) -> Result<(i32, i32, i32), Fail> {
     let q = u
         .as_any()
         .downcast_ref::<GridSquareObject>()
@@ -1492,7 +1500,7 @@ fn square_xyz(cf: &FrameRef) -> Result<(i32, i32, i32), Fail> {
 }
 
 /// The square object at argument `i`.
-fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
+pub(super) fn square_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
     match cf.get(i) {
         Object::Userdata(u) if u.as_any().is::<GridSquareObject>() => Ok(u),
         Object::Nil => Err(npe()),

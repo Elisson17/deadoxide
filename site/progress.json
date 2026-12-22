@@ -1,7 +1,7 @@
 {
   "generated": "2026-12-22",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 41.1,
+  "overall": 41.2,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
@@ -309,16 +309,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.18455581845558183,
+      "score": 0.18778231877823187,
       "measured": true,
       "how": "Measured 2026-12-22 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 858; for some class: 1281 (40313 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 873; for some class: 1305 (40541 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
       ],
-      "percent": 18.5
+      "percent": 18.8
     },
     {
       "id": "render",

@@ -1131,6 +1131,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_character::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::transfer::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::timed_action::static_method(class, name) {
         return Some(f);
     }

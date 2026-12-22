@@ -398,6 +398,9 @@ fn with_script<R>(
 
 /// IsoGameCharacter.isEquipped(item): worn (`wornItems.contains`) or in a hand.
 pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, Fail> {
+    if matches!(cf.get(i), Object::Userdata(u) if p.away.borrow().contains(&u)) {
+        return Ok(true);
+    }
     // another player's item: its id is matched the same way (ids are unique in a save)
     let (id, held) = with_item_arg(cf, i, |item, owner| Ok((item.id, owner.is_some())))?;
     Ok(held && equipped_ids(&p.player.borrow()).contains(&id))
@@ -1165,7 +1168,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
     let new = super::item_uses::method(name)
         .or_else(|| super::item_wear::item_method(name))
-        .or_else(|| super::item_state::method(class, name));
+        .or_else(|| super::item_state::method(class, name))
+        .or_else(|| super::transfer::item_method(name));
     if new.is_some() {
         return new;
     }

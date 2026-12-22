@@ -1147,6 +1147,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     let ip = p.player.borrow();
     let c = &ip.character;
     SimulatedPlayerState {
+        action_calories_modifier: None,
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
         nutrition: ip.nutrition,
@@ -1388,12 +1389,20 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
         press(&mut s, &[]);
     }
     s.run_lua(
-        "local p = getPlayer() assert(not p:isEquippedClothing(Worn)) assert(p:getCharacterActions():isEmpty()) \
-         ISTimedActionQueue.add(ISWearClothing:new(p, Worn)) \
-         ISTimedActionQueue.getTimedActionQueue(p).queue[1].action:setTime(100000)",
+        "local p = getPlayer() assert(not p:isEquippedClothing(Worn)) assert(p:getCharacterActions():isEmpty())",
     )
     .expect("the action ended");
     assert_eq!(s.player_changes(&live), None);
+    s.run_lua(
+        "local p = getPlayer() ISTimedActionQueue.add(ISWearClothing:new(p, Worn)) \
+         ISTimedActionQueue.getTimedActionQueue(p).queue[1].action:setTime(100000)",
+    )
+    .expect("the next action");
+    // Nutrition.updateCalories reads `getCharacterActions().getFirst().caloriesModifier`; nothing else has changed
+    let changes = s.player_changes(&live).expect("an action runs");
+    assert_eq!(changes.action_calories_modifier, Some(1.0));
+    assert_eq!(changes.nutrition, [0.0; 4]);
+    assert!(changes.stats.iter().chain(&changes.body).all(|v| *v == 0.0));
     press(&mut s, &[]);
     s.run_lua("assert(not getPlayer():getCharacterActions():isEmpty())")
         .expect("still wearing it");

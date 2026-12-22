@@ -8,7 +8,7 @@ use super::action::{
     action_group::{ActionGroup, ActionGroups},
 };
 use super::body_damage::body_sim::{
-    update_awake_hunger_fatigue, update_awake_thirst, AwakeNeedsInput,
+    update_awake_hunger_fatigue, update_awake_thirst, AwakeNeedsInput, CharCtx,
 };
 use super::player_collision::{
     bump_fall_bound, bump_side, BumpChance, BumpSide, CharacterBump, CharacterContact, WallContact,
@@ -205,6 +205,8 @@ pub struct PlayerFrameTime {
     pub real_seconds: f32,
     pub animation_delta: f32,
     pub delta_minutes_per_day: f32,
+    /// getGameWorldSecondsSinceLastUpdate
+    pub world_seconds: f32,
 }
 
 impl PlayerFrameTime {
@@ -215,6 +217,7 @@ impl PlayerFrameTime {
             real_seconds,
             animation_delta: time.get_time_delta(),
             delta_minutes_per_day: time.get_delta_minutes_per_day(),
+            world_seconds: time.get_game_world_seconds_since_last_update(),
         }
     }
 
@@ -3714,6 +3717,38 @@ impl PlayerController {
         })
     }
 
+    /// IsoPlayer.update's `nutrition.update()`, after the movement. NOT PORTED: the damage of a weight below 35.
+    fn update_nutrition(&mut self, world_seconds: f32) {
+        let enabled = matches!(
+            self.sandbox.get("Nutrition"),
+            Some(crate::zombie::sandbox_options::Value::Boolean(true))
+        );
+        let p = &mut self.player;
+        let energy = p
+            .body_damage
+            .thermoregulator
+            .as_ref()
+            .map(|t| t.energy_multiplier);
+        let mut c = CharCtx {
+            is_dead: p.is_dead(),
+            first_action_calories_modifier: p.action_calories_modifier,
+            in_swipe_or_climb_state: self.state.melee_attack.is_some()
+                || matches!(
+                    self.state.ai,
+                    AiState::ClimbFence | AiState::ClimbWindow | AiState::Shove | AiState::Stomp
+                ),
+            running: p.is_running(),
+            sprinting: p.is_sprinting(),
+            player_moving: p.player_moving,
+            asleep: p.asleep,
+            traits: std::mem::take(&mut p.traits),
+            ..Default::default()
+        };
+        p.nutrition
+            .update_for(&mut c, enabled, world_seconds, energy);
+        p.traits = c.traits;
+    }
+
     /// BumpedState.exit calls fallenOnKnees synchronously before clearing the
     /// reaction and entering getup. The live body's owner supplies the actual
     /// injury/visual implementation and uses the shared original RNG.
@@ -3733,6 +3768,7 @@ impl PlayerController {
         if self.player.current_square.is_none() {
             return Err("player postupdate has no resolved square".into());
         }
+        self.update_nutrition(time.world_seconds);
         self.state.indoors = in_room;
         let severity = self
             .sandbox
@@ -5391,6 +5427,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         use PlayerHitReaction::*;
@@ -5579,6 +5616,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         // A fatal health update with no recent bite, a fatal update during
@@ -5687,6 +5725,28 @@ mod tests {
         assert_eq!(current, next);
     }
 
+    /// The rates are Nutrition.updateCalories' for a character of 80 kg that stands (0.016 a second) and the modifier
+    /// of its first action.
+    #[test]
+    #[ignore = "requires original game assets (PZ_ROOT)"]
+    fn real_player_asset_nutrition_moves_with_time() {
+        let root = std::env::var_os("PZ_ROOT").expect("PZ_ROOT");
+        let fs = ZomboidFileSystem::init(std::path::Path::new(&root)).unwrap();
+        let assets = PlayerLocomotionAssets::load(&fs).unwrap();
+        let mut rand = RandAbstract::new(Random::new(42));
+        let mut c = PlayerController::new(test_player(&mut rand), &assets).unwrap();
+        c.player.body_damage.thermoregulator = None;
+        let spent = |c: &mut PlayerController, modifier| {
+            c.player.action_calories_modifier = modifier;
+            let before = c.player.nutrition.calories;
+            c.update_nutrition(100.0);
+            before - c.player.nutrition.calories
+        };
+        assert!((spent(&mut c, None) - 1.6).abs() < 1e-3);
+        assert!((spent(&mut c, Some(8.0)) - 12.8).abs() < 1e-3);
+        assert!((c.player.nutrition.carbohydrates + 0.7).abs() < 1e-3);
+    }
+
     #[test]
     #[ignore = "requires original game assets (PZ_ROOT)"]
     fn real_player_asset_window_actions() {
@@ -5699,6 +5759,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let mut rand = RandAbstract::new(Random::new(42));
@@ -5811,6 +5872,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for distance in [2, 3] {
@@ -5883,6 +5945,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let start = (10, 20, 0);
@@ -5978,6 +6041,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let start = (10, 20, 0);
@@ -6180,6 +6244,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let square = (10, 20, 0);
@@ -6267,6 +6332,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
@@ -6353,6 +6419,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let bottom = (10, 20, 0);
         let top = (10, 20, 1);
@@ -6468,6 +6535,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let start = (10, 20, 0);
@@ -6659,6 +6727,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         for height in [0.2f32, 0.4, 1.0, 2.0, 3.0, 4.0] {
             let mut rand = RandAbstract::new(Random::new(42));
@@ -6750,6 +6819,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let sprint = LocalPlayerInput {
@@ -6948,6 +7018,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs {
             in_trees: true,
@@ -7018,6 +7089,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         // Mouse faces north throughout while keyboard moves west: the
@@ -7149,6 +7221,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         // Hold the first press across a whole idle phase, release for walking,
         // run while crouched, repeat with wall geometry, then toggle off.
@@ -7254,6 +7327,7 @@ mod tests {
                 real_seconds: 1.0 / 30.0,
                 animation_delta: 1.0 / 30.0,
                 delta_minutes_per_day: 1.0,
+                world_seconds: 0.0,
             };
             let rates = MovementRateInputs::default();
             let mut contacts = Vec::new();
@@ -7352,6 +7426,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for empty in [false, true] {
@@ -7501,6 +7576,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for (kind, contact) in [
@@ -7597,6 +7673,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for (weapon, starts_moving, stops_moving) in [
@@ -7733,6 +7810,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         let mut contacts = 0;
@@ -7779,6 +7857,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         for (weapon, moving, run, sprint) in [
@@ -7856,6 +7935,7 @@ mod tests {
             real_seconds: 1.0 / 30.0,
             animation_delta: 1.0 / 30.0,
             delta_minutes_per_day: 1.0,
+            world_seconds: 0.0,
         };
         let rates = MovementRateInputs::default();
         // First run the four root gait states; then exercise a right-angle and

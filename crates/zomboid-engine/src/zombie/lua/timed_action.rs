@@ -398,6 +398,14 @@ pub(super) fn weapon_changed(s: &Rc<JavaStatics>, p: &Rc<IsoPlayerObject>) -> Re
     Ok(())
 }
 
+/// `characterActions.getFirst().caloriesModifier`
+pub(super) fn calories_modifier(p: &IsoPlayerObject) -> Option<f32> {
+    let a = first(p)?;
+    let a = a.as_any().downcast_ref::<TimedActionObject>()?;
+    let v = a.a.borrow().calories_modifier;
+    Some(v)
+}
+
 /// The action in `characterActions`, if any (`getFirst`).
 fn first(p: &IsoPlayerObject) -> Option<Rc<dyn Userdata>> {
     match p.character_actions.0.borrow().first() {
@@ -1242,7 +1250,9 @@ fn item_or_nil(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> 
 /// The LuaManager.GlobalObject functions of the actions: the sends do nothing outside a server.
 pub(super) fn global(name: &str) -> Option<Imp> {
     Some(match name {
-        "sendEquip"
+        // LuaManager.GlobalObject.removeItemTransaction: only a client has transactions
+        "removeItemTransaction"
+        | "sendEquip"
         | "syncItemActivated"
         | "sendRemoveItemFromContainer"
         | "sendAddItemToContainer" => |_, _, _, _| Ok(0),

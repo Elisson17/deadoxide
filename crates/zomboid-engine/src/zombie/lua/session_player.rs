@@ -24,6 +24,7 @@ pub struct SimulatedPlayerState {
     pub stats: Stats,
     pub body_damage: BodyDamage,
     pub nutrition: Nutrition,
+    pub action_calories_modifier: Option<f32>,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -48,6 +49,7 @@ impl SimulatedPlayerState {
             stats: p.stats.clone(),
             body_damage: p.body_damage.clone(),
             nutrition: p.nutrition,
+            action_calories_modifier: p.action_calories_modifier,
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -68,11 +70,15 @@ impl SimulatedPlayerState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerChanges {
     /// in the order of `Stats::values`
-    stats: [f32; 24],
+    pub stats: [f32; 24],
     /// calories, carbohydrates, proteins, lipids
-    nutrition: [f32; 4],
+    pub nutrition: [f32; 4],
     /// BodyDamage.painReduction, coldReduction and healthFromFoodTimer
-    body: [f32; 3],
+    pub body: [f32; 3],
+    /// the first timed action's `caloriesModifier`
+    pub action_calories_modifier: Option<f32>,
+    /// the Thermoregulator's metabolicTarget when the session raised it
+    pub metabolic_target: Option<f32>,
 }
 
 fn nutrients(n: &Nutrition) -> [f32; 4] {
@@ -81,6 +87,10 @@ fn nutrients(n: &Nutrition) -> [f32; 4] {
 
 fn meal_body(b: &BodyDamage) -> [f32; 3] {
     [b.pain_reduction, b.cold_reduction, b.health_from_food_timer]
+}
+
+fn target(b: &BodyDamage) -> Option<f32> {
+    b.thermoregulator.as_ref().map(|t| t.metabolic_target)
 }
 
 impl PlayerChanges {
@@ -100,6 +110,10 @@ impl PlayerChanges {
         b.pain_reduction += self.body[0];
         b.cold_reduction += self.body[1];
         b.health_from_food_timer = (b.health_from_food_timer + self.body[2]).max(0.0);
+        p.action_calories_modifier = self.action_calories_modifier;
+        if let (Some(target), Some(t)) = (self.metabolic_target, &mut b.thermoregulator) {
+            t.set_metabolic_target(target);
+        }
     }
 }
 
@@ -124,7 +138,15 @@ impl MenuSession {
             stats: std::array::from_fn(|i| by(c.stats.values[i], taken.stats.values[i])),
             nutrition: std::array::from_fn(|i| by(n[i], n0[i])),
             body: std::array::from_fn(|i| by(b[i], b0[i])),
+            action_calories_modifier: super::timed_action::calories_modifier(p),
+            metabolic_target: target(&c.body_damage)
+                .filter(|now| target(&taken.body_damage).is_none_or(|before| *now > before)),
         };
+        if changes.metabolic_target.is_some()
+            || changes.action_calories_modifier != taken.action_calories_modifier
+        {
+            return Some(changes);
+        }
         let mut all = changes
             .stats
             .iter()

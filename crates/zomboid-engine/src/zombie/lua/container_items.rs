@@ -184,6 +184,9 @@ pub(super) fn is_worn(chr: &Value, item: &Value) -> Result<bool, Fail> {
         .as_any()
         .downcast_ref::<IsoPlayerObject>()
         .ok_or_else(npe)?;
+    if p.away.borrow().is_worn(item) {
+        return Ok(true);
+    }
     let at = item_of(item)?.place();
     if !matches!(&at.owner, ItemsRoot::Player(of) if of.upgrade().is_some_and(|o| std::ptr::eq(&*o, p)))
         || at.path.len() != 1
@@ -271,7 +274,7 @@ fn container_world_item(c: &Value) -> Result<Option<Rc<MapObjectObject>>, Fail> 
 }
 
 /// zombie.inventory.ItemContainer.floatingPointCorrection: two decimals, a half up.
-fn floating_point_correction(val: f32) -> f32 {
+pub(super) fn floating_point_correction(val: f32) -> f32 {
     let tmp = val * 100.0f32;
     let cut = tmp as i32;
     (if tmp - cut as f32 >= 0.5f32 {
@@ -359,12 +362,12 @@ fn has_room_for_item(
 }
 
 /// InventoryItem.isOnGroundOnSquare
-fn on_ground_at(item: &Value, at: (i32, i32, i32)) -> Result<bool, Fail> {
+pub(super) fn on_ground_at(item: &Value, at: (i32, i32, i32)) -> Result<bool, Fail> {
     Ok(world_item(item)?.is_some_and(|w| w.at == at))
 }
 
 /// InventoryItem.isInsideBagOnSquare: its outermost container is a bag on that square.
-fn inside_bag_at(item: &Value, at: (i32, i32, i32)) -> Result<bool, Fail> {
+pub(super) fn inside_bag_at(item: &Value, at: (i32, i32, i32)) -> Result<bool, Fail> {
     Ok(match outermost_container(item)? {
         Some(c) => container_world_item(&c)?.is_some_and(|w| w.at == at),
         None => false,

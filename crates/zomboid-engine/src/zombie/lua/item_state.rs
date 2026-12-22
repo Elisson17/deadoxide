@@ -115,7 +115,7 @@ macro_rules! weapon {
     };
 }
 
-fn set(
+pub(super) fn set(
     cf: &FrameRef,
     f: impl FnOnce(&mut InventoryItem) -> Result<(), Fail>,
 ) -> super::exposer::Ret {

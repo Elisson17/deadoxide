@@ -3704,10 +3704,10 @@ for the calls written in the 1242 Lua files outside the debug UIs.
 
 | | called by the Lua | written in the port |
 |---|---|---|
-| global functions | 500 | 120 |
-| static methods and constructors | 396 | 124 |
-| instance method names | 3753 | 1037 on some class, 614 on every class that has the name |
-| all | 4649 | 1281 (28%), or 858 (18%) counting only the complete names |
+| global functions | 500 | 121 |
+| static methods and constructors | 396 | 126 |
+| instance method names | 3753 | 1058 on some class, 626 on every class that has the name |
+| all | 4649 | 1305 (28%), or 873 (19%) counting only the complete names |
 
 - Limits: read from the text, so the class of the receiver is not known; names the Lua also defines are left out; written does not mean
   compared with the original nor that every overload is there.
@@ -3755,14 +3755,29 @@ orange, apple; whole, half, the rest with a utensil, and an action stopped half 
   `tests/menu_session.rs` checks that an action ends in the game's loop.
 - The simulated player gets the stats, the nutrition and the food's effects on the body back as differences (`PlayerChanges`). Checked in
   the game window by the comparison below.
-- Both games side by side (2026-12-22, one save prepared by the original, the same ten menu actions, one run of each). Same: hunger after
-  the orange (0.480) and the half apple (0.40), cap, two-handed bat, unequip, school bag on the back, cap off, the inventory after
-  each action, the animations' names. Different in the port: every action ends about 2.7 times too early (orange 1.9 s against 5.3 s:
-  the session's `GameTime.fpsMultiplier` stays 1, `zombie.FPSTracking.frameStep` is not ported for it); smoking fails
-  (`IsoGridSquare.hasAdjacentFireObject`); eating from the bag fails (`IsoPlayer.isWearingAwkwardGloves`, then
-  `ISInventoryTransferAction`); calories, carbohydrates and thirst do not move with time (`Nutrition.update` is not called for the
-  simulated player). In the picture: no avatar in the Info panel, a roof missing at the right edge. The port loads no mods.
+- Both games side by side (2026-12-22, one save prepared by the original, the same ten menu actions, one run of each): see the
+  transfers section below for the result after its fixes. First run, before them: every action ended about 2.7 times too early, smoking
+  and eating from the bag failed, calories and carbohydrates did not move with time.
 - NOT PORTED: finishing a food that leaves an item behind (`replaceOnUse`: refused, nothing is eaten), sounds, the progress bar over the
   character, the model and its animation, `triggerCough`'s voice and noise, `RecipeCodeOnEat` of drainables, a weapon's light part,
   `Clothing.setUsedDelta`, `reduceInfectionPower` on the simulated player, aiming's interruption.
 - In the comparison `hasOpenFlame` is stubbed (the saved player stands in no world).
+
+### Moving items between the player's containers, action speed and calories over time (2026-12-22, Windows, game 42.23)
+
+`sh tools/oracle.sh luaitems` → `OK   luaitems: 8421 lines identical`: the script now also runs `ISInventoryTransferAction` from `new` to
+`complete`: a bat too big for the bag, a pencil in and out, food in and out, a worn belt, a bag into itself, the same place, an item that
+is not there; with the durations, the 12 stats, the hands, the worn items and both containers after each one.
+
+- `lua/transfer.rs`: the Java functions that action calls. An item in a hand or worn that leaves the inventory stays referenced by the
+  character, as in the original (`AwayItems` in `lua/item_place.rs`).
+- `FPSTracking.frameStep` (`exposed_game_time.rs::frame_step`) drives the session's `GameTime` in the game loop; the main menu's own loop
+  does not call it. `Nutrition.update` runs for the simulated player (NOT PORTED there: the damage of a weight below 35).
+- Both games side by side, the same save and ten menu actions, one run of each. The inventory, hands, hat, back, animation names, hunger,
+  unhappiness and stress are the same on all ten lines; thirst differs by at most 0.001. The port's actions measure 0.3 s shorter
+  each (orange 5.0 s against 5.3 s, cap 1.2 against 1.5, smoke 9.8 against 10.1): a constant, cause UNKNOWN. Calories and carbohydrates
+  fall at a near rate and end 0.8 and 0.2 apart (992.9 against 992.1, 51.4 against 51.2) after about 34 s of actions.
+- Still different in the picture: no avatar in the Info panel, a roof missing at the right edge. The port loads no mods. The run logged
+  2 distinct Lua errors, not looked at.
+- NOT PORTED: containers of the map, the floor, vehicles and dead bodies; a bag's blood level; `CharacterActionAnims` for them. The constants
+  that 42.23 added to the exposed classes are missing in `exposed_table.rs` (68 names, mostly constants).

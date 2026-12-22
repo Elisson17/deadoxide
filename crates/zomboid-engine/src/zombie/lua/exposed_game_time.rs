@@ -178,6 +178,15 @@ pub fn make_singleton(class: &str) -> Option<Object> {
     }
 }
 
+/// zombie.FPSTracking.frameStep: `fpsMultiplier` from the time since the last frame, at most 5 (NOT PORTED: the
+/// average frame rate).
+pub fn frame_step(s: &Rc<JavaStatics>, delta_time_seconds: f64) {
+    if delta_time_seconds > 0.0 {
+        let frames = 1.0 / delta_time_seconds;
+        with_game_time(s, |g| g.fps_multiplier = ((60.0 / frames) as f32).min(5.0));
+    }
+}
+
 /// Runs `f` on `GameTime.instance`'s state.
 fn with_game_time(s: &Rc<JavaStatics>, f: impl FnOnce(&mut GameTime)) {
     if let Object::Userdata(u) = instance(s) {
