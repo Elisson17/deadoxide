@@ -86,7 +86,7 @@ impl KeyBinding {
 }
 
 /// The key binding tables of zombie.core.Core: `keyMaps` and `keyBindingByKeyValue`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct KeyMaps {
     key_maps: std::collections::HashMap<Option<String>, KeyBinding>,
     key_binding_by_key_value: std::collections::HashMap<i32, Vec<KeyBinding>>,
@@ -105,6 +105,28 @@ impl KeyMaps {
             .get(&key_name.map(str::to_string))
             .cloned()
             .unwrap_or_else(KeyBinding::empty)
+    }
+
+    /// zombie.input.GameKeyboard.whichKeyDown(String), 0 when the binding is not held. `down`: a key code or, from
+    /// 10000 up, a mouse button.
+    pub fn which_key_down(&self, name: &str, down: impl Fn(i32) -> bool) -> i32 {
+        let b = self.get_key_binding(Some(name));
+        let button = |n: i32| Ok::<_, std::convert::Infallible>(down(10000 + n));
+        let Ok(invalid) = self.invalid_binding_shift_ctrl(&b, &down, button);
+        if invalid {
+            0
+        } else if down(b.key_value) {
+            b.key_value
+        } else if down(b.alt_key) {
+            b.alt_key
+        } else {
+            0
+        }
+    }
+
+    /// Whether the binding exists (the scripts load the bindings after the start).
+    pub fn has_binding(&self, name: &str) -> bool {
+        self.key_maps.contains_key(&Some(name.to_string()))
     }
 
     /// zombie.core.Core.addKeyBinding(String, int, int, boolean, boolean, boolean).

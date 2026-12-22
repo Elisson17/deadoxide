@@ -646,24 +646,51 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 Ok(0)
             })
         },
-        // Core.zoomLevelsChanged: nothing while `offscreenBuffer.current` is null (the menu has no world FBO)
+        // Core.getZoom(playerIndex) .. isZoomEnabled: offscreenBuffer (`Core.width > Core.initialWidth`, a window made
+        // larger than it started, is NOT PORTED in getDisplayZoom)
+        "getZoom" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            int_arg(cf, 1)?;
+            ret_float(cf, s.state.offscreen_buffer.borrow().zoom() * 1.0)
+        },
+        "getNextZoom" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            int_arg(cf, 1)?;
+            let del = int_arg(cf, 2)?;
+            ret_float(cf, s.state.offscreen_buffer.borrow().next_zoom(del))
+        },
+        "getMinZoom" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, s.state.offscreen_buffer.borrow().min_zoom() * 1.0)
+        },
+        "getMaxZoom" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, s.state.offscreen_buffer.borrow().max_zoom() * 1.0)
+        },
+        "isZoomEnabled" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_bool(cf, s.state.offscreen_buffer.borrow().zoom_enabled)
+        },
+        // Core.doZoomScroll(playerIndex, del): here, and in the scene that draws
+        "doZoomScroll" => |s, _, cf, n| {
+            want_args(n, true, 2)?;
+            int_arg(cf, 1)?;
+            let del = int_arg(cf, 2)?;
+            s.state.offscreen_buffer.borrow_mut().do_zoom_scroll(del);
+            let r = super::exposed_doors::WorldRequest::Zoom(del);
+            s.state.world_requests.borrow_mut().push(r);
+            Ok(0)
+        },
+        // Core.zoomLevelsChanged, zoomOptionChanged(inGame): the camera's zoom takes the option's value. The world
+        // scene owns it (MultiTextureFBO2) and reads the options every frame.
         "zoomLevelsChanged" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_this!(cf, CoreObject, _c, Ok(0))
         },
-        // Core.zoomOptionChanged(false) (the menu): `safeMode = safeModeForced` (false: no -safemode) and the offscreen
-        // buffer's zoomEnabled (NOT PORTED: no offscreen buffer); `true` (in game) is NOT PORTED
         "zoomOptionChanged" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            let in_game = bool_arg(cf, 1)?;
-            with_this!(cf, CoreObject, _c, {
-                if in_game {
-                    return Err(Fail::Lua(Throwable::runtime(
-                        "not ported: zombie.core.Core.zoomOptionChanged(true)",
-                    )));
-                }
-                Ok(0)
-            })
+            bool_arg(cf, 1)?;
+            with_this!(cf, CoreObject, _c, Ok(0))
         },
         // Core.setResolutionAndFullScreen: isUseGameViewport() is false (Core.debug is off), so
         // `setDisplayMode(w, h, fullScreen)` then `setScreenSize(Display.getWidth(), Display.getHeight())`

@@ -134,20 +134,60 @@ pub fn global(name: &str) -> Option<Imp> {
             ret(cf, ud(Rc::new(ArrayListObject::default())))
         },
         "screenToIsoX" => |s, _, cf, n| {
+            if let Some((c, x, y, z)) = camera_point(s, cf, n)? {
+                let zoom = s.state.offscreen_buffer.borrow().zoom();
+                return ret_float(cf, c.x_to_iso(x * zoom, y * zoom, z));
+            }
             let (x, y) = screen_to_iso(s, cf, n)?;
             ret_float(cf, (x + 2.0f32 * y) / 128.0f32)
         },
         "screenToIsoY" => |s, _, cf, n| {
+            if let Some((c, x, y, z)) = camera_point(s, cf, n)? {
+                let zoom = s.state.offscreen_buffer.borrow().zoom();
+                return ret_float(cf, c.y_to_iso(x * zoom, y * zoom, z));
+            }
             let (x, y) = screen_to_iso(s, cf, n)?;
             ret_float(cf, (x - 2.0f32 * y) / -128.0f32)
+        },
+        // LuaManager.GlobalObject.isoToScreenX/Y; without a world scene there is no camera to answer with
+        "isoToScreenX" => |s, _, cf, n| {
+            let (c, x, y, _) = camera_point(s, cf, n)?.ok_or_else(npe)?;
+            ret_float(cf, c.iso_to_screen_x(x, y))
+        },
+        "isoToScreenY" => |s, _, cf, n| {
+            let (c, x, y, z) = camera_point(s, cf, n)?.ok_or_else(npe)?;
+            ret_float(cf, c.iso_to_screen_y(x, y, z))
         },
         _ => return None,
     })
 }
 
+/// The camera of the scene's last frame and the arguments (player, x, y, z). One player: only camera 0 exists.
+#[allow(clippy::type_complexity)]
+fn camera_point(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    n: i32,
+) -> Result<
+    Option<(
+        crate::zombie::iso::player_camera::PlayerCamera,
+        f32,
+        f32,
+        f32,
+    )>,
+    Fail,
+> {
+    want_args(n, false, 4)?;
+    let (x, y, z) = (float_arg(cf, 1)?, float_arg(cf, 2)?, float_arg(cf, 3)?);
+    let camera = s.state.camera.borrow().clone();
+    Ok(camera
+        .filter(|_| int_arg(cf, 0).is_ok_and(|p| p == 0))
+        .map(|c| (c, x, y, z)))
+}
+
 /// LuaManager.GlobalObject.screenToIsoX/Y(player, x, y, z), the camera part: PlayerCamera.XToIso's `px`, `py` with the
 /// 3 tiles a level folded in. PLACEHOLDER: the camera is centred on the player at zoom 1 (the world scene owns the
-/// real one: its zoom, pan and lag are not in the session).
+/// real one) until the scene has drawn a frame.
 fn screen_to_iso(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Result<(f32, f32), Fail> {
     want_args(n, false, 4)?;
     let i = int_arg(cf, 0)?;

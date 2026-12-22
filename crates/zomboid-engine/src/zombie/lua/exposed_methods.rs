@@ -132,6 +132,10 @@ pub struct State {
         RefCell<HashMap<(usize, usize), Rc<super::exposed_game::SandboxOptionObject>>>,
     /// The Texture objects handed to Lua, by texture.
     pub textures: RefCell<HashMap<usize, Rc<super::exposed_game::TextureObject>>>,
+    /// Core.offscreenBuffer's zoom and IsoCamera.cameras[0], as the world scene drew its last frame (None: no world).
+    pub offscreen_buffer:
+        RefCell<crate::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2>,
+    pub camera: RefCell<Option<crate::zombie::iso::player_camera::PlayerCamera>>,
     /// zombie.SystemDisabler's switches.
     pub system_disabler: RefCell<crate::zombie::system_disabler::SystemDisabler>,
     /// zombie.core.PerformanceSettings' statics.

@@ -1163,6 +1163,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
         player_moving: true,
         running: true,
         sprinting: false,
+        aiming: false,
         pressed_movement: false,
         walk: None,
     }
@@ -1415,6 +1416,34 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
     let walked = "local p = getPlayer() local a = ISWearClothing.isStopOnWalk(Worn) \
         assert(p:getCharacterActions():isEmpty() == a)";
     s.run_lua(walked).expect(walked);
+    // the window reads the options the options screen writes
+    for on in [true, false] {
+        s.run_lua(&format!(
+            "getCore():setOptionZoom({on}) getCore():setOptionClock24Hour({on})"
+        ))
+        .expect("options");
+        assert_eq!(s.core_option_bool("optionZoom"), on);
+        assert_eq!(s.core_option_bool("optionClock24Hour"), on);
+    }
+    for (set, field) in [
+        ("setToggleToAim", "toggleToAim"),
+        ("setToggleToRun", "toggleToRun"),
+        ("setToggleToSprint", "toggleToSprint"),
+        ("setOptiondblTapJogToSprint", "optionDblTapJogToSprint"),
+        (
+            "setOptionPanCameraWhileAiming",
+            "optionPanCameraWhileAiming",
+        ),
+    ] {
+        s.run_lua(&format!("getCore():{set}(true)")).expect(set);
+        assert!(s.core_option_bool(field), "{set}");
+    }
+    s.run_lua("getCore():addKeyBinding('Forward', 22, 0, false, false, false)")
+        .expect("binding");
+    assert_eq!(s.key_maps().which_key_down("Forward", |k| k == 22), 22);
+    s.run_lua("getCore():setOptionZoomLevels2x('50;150')")
+        .expect("levels");
+    assert_eq!(s.core_option_text("optionZoomLevels2x"), "50;150");
     // what the session changes in the player goes back to the simulated one
     s.run_lua("getPlayer():getStats():set(CharacterStat.HUNGER, 0.5)")
         .expect("hunger");

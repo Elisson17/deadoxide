@@ -1853,3 +1853,18 @@ fn wgspecialzones_matches_original_when_measured() {
 fn searchmode_matches_original() {
     check("searchmode", &[]);
 }
+
+#[test]
+fn zoom_matches_original() {
+    check("zoom", &[]);
+}
+
+#[test]
+fn player_camera_matches_original() {
+    check("playercamera", &[]);
+}
+
+#[test]
+fn character_input_matches_original() {
+    check("characterinput", &[]);
+}

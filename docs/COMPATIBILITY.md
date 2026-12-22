@@ -3818,3 +3818,25 @@ the sha256 is kept, so the case needs the same save (`PZ_DOORS_SAVE`) and skips 
   without power, switching a light, a door's own curtain, opening a window, the shake and the note of a blocked door, the doors of
   IsoThumpable, the states `isDoingActionThatCanBeCancelled` asks. The game's right-click menu of the world is not ported either:
   the port still opens doors with its own menu and the E key, so these actions are reached only from scripts.
+
+## Options that act on the world window: zoom, camera, frame rate, keys (2026-12-22)
+
+Until now `core_option_*` read an object that was not the scripts' `Core`, so every option the window asked for came back
+false or 0 (24 h clock, clock size and format, Celsius, cursor lock included). It now reads the scripts' `Core`.
+
+| Case | Original | Lines |
+|---|---|---|
+| `zoom` | `MultiTextureFBO2`: levels, wheel, automatic zoom | 594 identical |
+| `playercamera` | `PlayerCamera` on foot: offset, pan by key and while aiming, screen to world and back | 1008 identical |
+| `characterinput` | `CharacterInputComponent.updateToggleButtons`, `IsoPlayer.UpdateInputState`: aim, run, sprint held, toggled, double tap | 1600 identical |
+
+- **Live, both games on the same save** (one run each, 1280 wide window, standing on the street). Zoom, 13 steps (levels
+  25-250 %, limits, off and on, automatic, 30/45/60 fps): the same, but for 1 pixel of `isoToScreen` in 4 lines
+  (`fixJigglyModels*` is NOT PORTED). Keys, 22 states ("Forward" moved to another key; run, sprint and aim as toggles;
+  the zoom keys): the same.
+- A toggled run or sprint ends as soon as the player has no move direction, as in the original.
+- `IsoPlayer.isAiming` never told the scripts that the player aims; it does now.
+- Without a menu session (`--save` runs) the window uses the game's default keys, with the arrows too.
+- NOT PORTED: the driving pan, the controller, the automatic zoom's zombie rule, `isAllowRun`/`isAllowSprint` in the
+  input state, BumpFallType there. Still fixed keys: inventory, map, health and vehicle shortcuts of the window.
+- UNKNOWN: the pan and the double tap live, vsync live (the port ran with Fifo), a display larger than the start size.

@@ -177,6 +177,7 @@ impl DesktopPlayer {
                 let base = &mut self.controller.player.base;
                 base.set_forward_direction(*x, *y).map(|()| false)
             }
+            WorldRequest::Zoom(_) => Err("the window's own".into()),
             WorldRequest::Walk(_, None) => {
                 if matches!(
                     self.door_context_job,

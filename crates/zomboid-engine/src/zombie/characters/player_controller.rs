@@ -4891,6 +4891,10 @@ impl PlayerController {
         self.state.window = Some(WindowAction::new(start, end, kind)?);
         Ok(())
     }
+    /// The animation variable ClimbFenceStarted or ClimbWindowStarted: the climb owns the player.
+    pub fn climbing_fence_or_window(&self) -> bool {
+        matches!(self.state.ai, AiState::ClimbFence | AiState::ClimbWindow)
+    }
     pub fn window_action_pending_or_active(&self) -> bool {
         self.state.window.is_some()
     }

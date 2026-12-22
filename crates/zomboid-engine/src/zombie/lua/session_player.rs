@@ -43,6 +43,7 @@ pub struct SimulatedPlayerState {
     pub player_moving: bool,
     pub running: bool,
     pub sprinting: bool,
+    pub aiming: bool,
     /// IsoPlayer.pressedMovement, and the end of the walk Lua asked for last, by its number: the host sets both
     pub pressed_movement: bool,
     pub walk: Option<(u32, BehaviorResult)>,
@@ -69,6 +70,7 @@ impl SimulatedPlayerState {
             player_moving: p.player_moving,
             running: p.is_running(),
             sprinting: p.is_sprinting(),
+            aiming: p.aiming,
             pressed_movement: false,
             walk: None,
         }
@@ -214,6 +216,7 @@ impl MenuSession {
         p.max_weight.set(live.max_weight);
         p.motion
             .set((live.player_moving, live.running, live.sprinting));
+        p.is_aiming.set(live.aiming);
         let (x, y, z) = live.position;
         let current = {
             let g = self.world_load.grid.borrow();

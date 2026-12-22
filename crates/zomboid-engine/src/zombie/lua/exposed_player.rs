@@ -54,7 +54,7 @@ pub struct IsoPlayerObject {
     pub attack_anim_throw_timer: i64,
     /// IsoGameCharacter.isAiming, isPerformingAttackAnim/ShoveAnim/StompAnim and the grapple-grab animation: false
     /// until IsoPlayer.update and the animation states set them, which the session does not run
-    pub is_aiming: bool,
+    pub is_aiming: std::cell::Cell<bool>,
     /// IsoPlayer.isPlayerMoving, IsoGameCharacter.isRunning() and isSprinting(): the simulated player's
     /// (`session_player`), all false before the first frame in game, as the fields start
     pub motion: std::cell::Cell<(bool, bool, bool)>,
@@ -357,7 +357,7 @@ impl IsoPlayerObject {
             stats: Rc::new(super::exposed_stats::PlayerStatsObject { owner: me.clone() }),
             current: RefCell::new(None),
             attack_anim_throw_timer: now_ms,
-            is_aiming: false,
+            is_aiming: Default::default(),
             motion: std::cell::Cell::new((false, false, false)),
             inv_page_dirty: std::cell::Cell::new(false),
             max_weight: std::cell::Cell::new(8),
@@ -977,7 +977,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             player!(cf, p, {
                 let timed_out = p.attack_anim_throw_timer <= s.platform.current_time_millis.get();
-                ret_bool(cf, !timed_out || p.is_aiming)
+                ret_bool(cf, !timed_out || p.is_aiming.get())
             })
         },
         // IsoGameCharacter.getStats: `stats`

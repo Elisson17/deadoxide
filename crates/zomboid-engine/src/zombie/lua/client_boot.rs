@@ -498,24 +498,16 @@ impl MenuSession {
         Ok(())
     }
 
-    /// Core.getInstance()'s object (None without a client's startup)
-    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> Option<R> {
-        match super::exposed_methods::singleton(
-            &self.lm.statics,
-            super::exposer::class_named("zombie.core.Core"),
-        ) {
-            Object::Userdata(u) => u
-                .as_any()
-                .downcast_ref::<super::exposed_methods::CoreObject>()
-                .map(|c| f(&mut c.options.borrow_mut())),
-            _ => None,
-        }
+    /// The options of Core.getInstance(), the ones the options screen changes.
+    fn core_options<R>(&self, f: impl FnOnce(&mut CoreOptions) -> R) -> R {
+        let core = super::exposed_methods::core(&self.lm.statics);
+        let mut options = core.options.borrow_mut();
+        f(&mut options)
     }
 
     /// A boolean Core option (`Core.getInstance().getOptionLockCursorToWindow()` and its kind) as it stands now.
     pub fn core_option_bool(&self, field: &str) -> bool {
         self.core_options(|o| matches!(o.get(field), Opt::Bool(x) if x.value))
-            .unwrap_or(false)
     }
 
     /// An integer Core option (`getOptionClockSize`, `getOptionClockFormat`) as it stands now.
@@ -524,7 +516,35 @@ impl MenuSession {
             Opt::Int(x) => x.value,
             _ => 0,
         })
-        .unwrap_or(0)
+    }
+
+    /// A Core option as options.ini has it (`getValueAsString`).
+    pub fn core_option_text(&self, field: &str) -> String {
+        self.core_options(|o| o.get(field).value_as_string())
+    }
+
+    /// Core.keyMaps: the bindings of the options screen.
+    pub fn key_maps(&self) -> crate::zombie::core::core::KeyMaps {
+        super::exposed_methods::core(&self.lm.statics)
+            .key_maps
+            .borrow()
+            .clone()
+    }
+
+    /// The zoom and the camera of the world scene's last frame, for `Core.getZoom` and `screenToIsoX`.
+    pub fn follow_view(
+        &self,
+        zoom: crate::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2,
+        camera: crate::zombie::iso::player_camera::PlayerCamera,
+    ) {
+        *self.lm.statics.state.offscreen_buffer.borrow_mut() = zoom;
+        *self.lm.statics.state.camera.borrow_mut() = Some(camera);
+    }
+
+    /// `PerformanceSettings.getLockFPS` and `isFramerateUncapped`.
+    pub fn frame_rate(&self) -> (i32, bool) {
+        let p = self.lm.statics.state.performance_settings.borrow();
+        (p.lock_fps, p.uncapped_fps)
     }
 
     /// zombie.ui.Clock.render into the frame's sprite list (UIManager.render draws the Clock after the UI elements):

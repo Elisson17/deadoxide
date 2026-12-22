@@ -33,6 +33,8 @@ mod zombie_outfit_visual;
 use character_renderer::{CharacterRenderer, CharacterView};
 use desktop_player::DesktopPlayer;
 use zomboid_engine::zombie::characters::player_window::WindowMutation;
+use zomboid_engine::zombie::iso::player_camera::Pan;
+use zomboid_engine::zombie::lua::exposed_doors::WorldRequest;
 use zomboid_engine::zombie::lua::ui_runtime::MouseEvent as LuaMouseEvent;
 mod byte_cache;
 mod fbo_trace;
@@ -46,6 +48,7 @@ mod sound;
 mod stream_gpu;
 mod texture_upload;
 mod tile_depth;
+mod view_options;
 mod vision_shadow;
 mod visual_interpolation;
 mod world_depth;
@@ -858,14 +861,6 @@ impl Camera {
     }
 }
 
-/// Core.initOptionsINI / MultiTextureFBO2.getMaxZoom: the default 2x
-/// zoom options end at 200% (2 world pixels per display pixel). Our camera
-/// uses the reciprocal, so interactive zoom-out stops at 0.5 instead of 0.05.
-/// Keep existing zoom-in and continuous scrolling; diagnostic shots are free.
-fn desktop_scroll_zoom(zoom: f32, delta: f32) -> f32 {
-    (zoom * 1.1f32.powf(delta)).clamp(1.0 / 2.0, 4.0)
-}
-
 /// Inverse of zombie.core.skinnedmodel.animation.AnimationPlayer.getRenderedAngle (`angle + PI/2`): the raw
 /// `AnimationPlayer.getAngle`, which `IsoGameCharacter.getLookAngleRadians` returns (plus twist, none here) and whose
 /// `(cos, sin)` is the look vector handed to `LightingJNI.updatePlayer`.
@@ -1032,23 +1027,6 @@ mod player_camera_tests {
             cam([1000.75, 0.0], 2.0).player_camera((1000, 600)).center[0],
             1000.0
         );
-    }
-}
-
-#[cfg(test)]
-mod zoom_tests {
-    use super::desktop_scroll_zoom;
-
-    #[test]
-    fn zoom_out_stops_at_original_default_200_percent() {
-        let mut zoom = 1.0;
-        for _ in 0..100 {
-            zoom = desktop_scroll_zoom(zoom, -1.0);
-        }
-        assert_eq!(zoom, 0.5);
-        assert_eq!(desktop_scroll_zoom(1.0, -1000.0), 0.5);
-        assert!(desktop_scroll_zoom(zoom, 1.0) > zoom);
-        assert_eq!(desktop_scroll_zoom(4.0, 10.0), 4.0);
     }
 }
 
@@ -2393,14 +2371,26 @@ impl WorldAttackInput {
     }
 }
 
-fn modifier_down(
+/// The key codes held (GameKeyboard's), a modifier also when only the window's modifier state tells of it.
+fn held_codes(
     keys: &std::collections::HashSet<KeyCode>,
     modifiers: winit::keyboard::ModifiersState,
-    left: KeyCode,
-    right: KeyCode,
-    modifier: winit::keyboard::ModifiersState,
-) -> bool {
-    modifiers.contains(modifier) || keys.contains(&left) || keys.contains(&right)
+) -> std::collections::HashSet<i32> {
+    let mut codes: std::collections::HashSet<i32> = keys
+        .iter()
+        .map(|k| zomboid_engine::org::lwjglx::input::key_codes::to_lwjgl_key(menu::glfw_key(*k)))
+        .filter(|k| *k > 0)
+        .collect();
+    for (held, left, right) in [
+        (modifiers.shift_key(), 42, 54),
+        (modifiers.control_key(), 29, 157),
+        (modifiers.alt_key(), 56, 184),
+    ] {
+        if held && !codes.contains(&right) {
+            codes.insert(left);
+        }
+    }
+    codes
 }
 
 struct Live {
@@ -2781,6 +2771,18 @@ struct App {
     native_export_full: bool,
     live: Option<Live>,
     cam: Camera,
+    zoom: zomboid_engine::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2,
+    /// the keys held, by the name of their binding, and what they make the player do
+    held: std::collections::HashMap<&'static str, i32>,
+    input: zomboid_engine::zombie::characters::character_input::CharacterInput,
+    zoom_keys: [zomboid_engine::zombie::characters::character_input::TimedInputHandler; 2],
+    player_camera: zomboid_engine::zombie::iso::player_camera::PlayerCamera,
+    /// the option `zoom` has its levels from
+    zoom_levels: Option<String>,
+    /// what the surface can do, and whether it was last set not to wait for the display
+    present_modes: Vec<wgpu::PresentMode>,
+    unsynchronized: bool,
+    pacer: view_options::Pacer,
     world: World,
     real_player: Option<DesktopPlayer>,
     player_failed: bool,
@@ -3024,7 +3026,134 @@ struct PreparedGpu {
     parts: LiveParts,
 }
 
+/// System.currentTimeMillis
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The display's frames a second; 60 when it does not say.
+fn refresh_hz(window: &Window) -> f32 {
+    let monitor = window.current_monitor();
+    let mhz = monitor.and_then(|m| m.refresh_rate_millihertz());
+    mhz.map_or(60.0, |v| v as f32 / 1000.0)
+}
+
 impl App {
+    /// The held bindings of the options screen (CharacterInputKeyBinding.isKeyDown), then
+    /// CharacterInputComponent.updateToggleButtons with IsoPlayer.UpdateInputState, and the zoom keys of
+    /// UIManager.update.
+    fn update_input(&mut self) {
+        use zomboid_engine::zombie::characters::character_input::InputKeys;
+        let Some(l) = &self.live else { return };
+        let options = view_options::get();
+        let session = options.as_ref().filter(|o| o.keys.has_binding("Forward"));
+        let default = session.is_none().then(view_options::default_keys);
+        let Some(maps) = session.map(|o| &o.keys).or(default.as_ref()) else {
+            return;
+        };
+        let codes = held_codes(&self.keys, l.modifiers);
+        let session_input = session_ui::input();
+        let down = |k: i32| match k {
+            10001 => l.world_aim_button,
+            10000.. => {
+                !session_input.menu_open
+                    && usize::try_from(k - 10000)
+                        .is_ok_and(|b| session_input.buttons.get(b) == Some(&true))
+            }
+            _ => codes.contains(&k),
+        };
+        self.held = [
+            "Forward",
+            "Backward",
+            "Left",
+            "Right",
+            "Run",
+            "Sprint",
+            "Crouch",
+            "Melee",
+            "Interact",
+            "Aim",
+            "PanCamera",
+            "Zoom in",
+            "Zoom out",
+        ]
+        .into_iter()
+        .map(|n| (n, maps.which_key_down(n, down)))
+        .filter(|(_, k)| *k != 0)
+        .collect();
+        let aim = self.held.get("Aim").copied().unwrap_or(0);
+        let option = |f: fn(&view_options::ViewOptions) -> bool| options.as_ref().is_some_and(f);
+        let now = now_ms();
+        self.input.update(
+            now,
+            &InputKeys {
+                aim: aim != 0,
+                aim_is_mouse: aim >= 10000,
+                run: self.held.contains_key("Run"),
+                sprint: self.held.contains_key("Sprint"),
+                toggle_to_aim: option(|o| o.toggle_to_aim),
+                toggle_to_run: option(|o| o.toggle_to_run),
+                toggle_to_sprint: option(|o| o.toggle_to_sprint),
+                double_tap_to_sprint: option(|o| o.double_tap_to_sprint),
+                climbing: self
+                    .real_player
+                    .as_ref()
+                    .is_some_and(|p| p.controller.climbing_fence_or_window()),
+                bump_fall: false,
+            },
+        );
+        if !["Forward", "Backward", "Left", "Right"]
+            .iter()
+            .any(|n| self.held.contains_key(n))
+        {
+            self.input.stand_still();
+        }
+        for (t, (name, del)) in self
+            .zoom_keys
+            .iter_mut()
+            .zip([("Zoom in", -1), ("Zoom out", 1)])
+        {
+            t.update_state(now, self.held.contains_key(name), false, false);
+            if t.is_key_pressed() && !session_input.paused {
+                self.zoom.do_zoom_scroll(del);
+            }
+        }
+    }
+
+    /// The zoom options, then zombie.core.textures.MultiTextureFBO2.update. NOT PORTED in the automatic zoom: coming
+    /// closer for a zombie that targets the player.
+    fn update_zoom(&mut self, seconds: f32) {
+        use zomboid_engine::zombie::core::textures::multi_texture_fbo2::AutoZoomInput;
+        use zomboid_engine::zombie::iso::iso_grid_square::GetSquare;
+        use zomboid_engine::zombie::iso::sprite_details::iso_flag_type::IsoFlagType;
+        if let Some(v) = view_options::get() {
+            if self.zoom_levels.as_ref() != Some(&v.zoom_levels) {
+                self.zoom.set_zoom_levels_from_option(&v.zoom_levels);
+                self.zoom.recreate();
+                self.zoom_levels = Some(v.zoom_levels);
+            }
+            self.zoom.zoom_enabled = v.zoom;
+            self.zoom.auto_zoom = v.auto_zoom;
+        }
+        let character = self.real_player.as_ref().map(|p| {
+            let square = p.controller.player.current_square;
+            let square =
+                square.and_then(|(x, y, z)| self.scene.state.as_ref()?.get_grid_square(x, y, z));
+            AutoZoomInput {
+                right_click_off: (
+                    self.player_camera.right_click_x,
+                    self.player_camera.right_click_y,
+                ),
+                zoom_in: square.is_some_and(|q| !q.has(IsoFlagType::exterior)),
+                in_vehicle: false,
+            }
+        });
+        // GameTime: fpsMultiplier is 60 over the frame rate, getMultiplier has 0.8 more
+        self.zoom.update(character, seconds * 60.0 * 0.8);
+        self.cam.zoom = 1.0 / self.zoom.zoom();
+    }
     fn persist_new_game(&self) -> Result<(), String> {
         if !self.new_game_save {
             return Ok(());
@@ -3423,6 +3552,8 @@ impl ApplicationHandler for App {
                 .expect("gpu"),
         };
         let caps = surface.get_capabilities(&adapter);
+        self.present_modes = caps.present_modes.clone();
+        self.unsynchronized = self.no_vsync;
         // non-sRGB so atlas bytes pass through unchanged (matches the CPU reference)
         let format = match &prepared {
             Some(p) => p.parts.format,
@@ -3563,6 +3694,10 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        if matches!(ev, WindowEvent::RedrawRequested) && self.live.is_some() {
+            self.update_input();
+            self.update_zoom(self.last.elapsed().as_secs_f32());
+        }
         let Some(l) = &mut self.live else { return };
         // The window's devices go to the session's Lua UI (Mouse.update, GameKeyboard.update); while its in-game menu
         // (MainScreen, UIManager.visibleAllUi false) is open the game does not see them.
@@ -4071,7 +4206,10 @@ impl ApplicationHandler for App {
                         return;
                     }
                 }
-                self.cam.zoom = desktop_scroll_zoom(self.cam.zoom, y);
+                // UIManager.update: a notch down is the next farther level
+                if y != 0.0 {
+                    self.zoom.do_zoom_scroll(if y < 0.0 { 1 } else { -1 });
+                }
             }
             WindowEvent::MouseInput { button, state, .. } => {
                 if button == MouseButton::Left && state == ElementState::Released {
@@ -4403,14 +4541,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if state == ElementState::Pressed {
-                    let aimed = l.world_aim_button
-                        || modifier_down(
-                            &self.keys,
-                            l.modifiers,
-                            KeyCode::ControlLeft,
-                            KeyCode::ControlRight,
-                            winit::keyboard::ModifiersState::CONTROL,
-                        );
+                    let aimed = self.input.aiming;
                     l.world_attack.press(aimed);
                     if aimed {
                         self.drag = None;
@@ -4522,29 +4653,15 @@ impl ApplicationHandler for App {
                                 self.previous_visual =
                                     visual_interpolation::VisualSample::capture(player);
                             }
-                            let down = |a, b| self.keys.contains(&a) || self.keys.contains(&b);
+                            let down = |name| self.held.contains_key(name);
                             let keys = [
-                                down(KeyCode::KeyW, KeyCode::ArrowUp),
-                                down(KeyCode::KeyS, KeyCode::ArrowDown),
-                                down(KeyCode::KeyA, KeyCode::ArrowLeft),
-                                down(KeyCode::KeyD, KeyCode::ArrowRight),
+                                down("Forward"),
+                                down("Backward"),
+                                down("Left"),
+                                down("Right"),
                             ];
-                            let run = modifier_down(
-                                &self.keys,
-                                l.modifiers,
-                                KeyCode::ShiftLeft,
-                                KeyCode::ShiftRight,
-                                winit::keyboard::ModifiersState::SHIFT,
-                            );
-                            let sprint = modifier_down(
-                                &self.keys,
-                                l.modifiers,
-                                KeyCode::AltLeft,
-                                KeyCode::AltRight,
-                                winit::keyboard::ModifiersState::ALT,
-                            );
-                            // Installed keyBinding.lua: KeybindId.CROUCH = KEY_C.
-                            let crouch = self.keys.contains(&KeyCode::KeyC);
+                            let (run, sprint) = (self.input.running, self.input.sprinting);
+                            let crouch = down("Crouch");
                             // CharacterInputKeyBinding.Aim.isKeyDownInWorld.
                             // Keep the original inventory hit test authoritative.
                             let aim_blocked = l
@@ -4556,16 +4673,7 @@ impl ApplicationHandler for App {
                                         || l.lua_inventory
                                             .as_ref()
                                             .is_some_and(|ui| ui.mouse_over_inventory(l.cursor))));
-                            let aim = (!aim_blocked
-                                && (l.world_aim_button
-                                    || modifier_down(
-                                        &self.keys,
-                                        l.modifiers,
-                                        KeyCode::ControlLeft,
-                                        KeyCode::ControlRight,
-                                        winit::keyboard::ModifiersState::CONTROL,
-                                    )))
-                            .then(|| {
+                            let aim = (!aim_blocked && self.input.aiming).then(|| {
                                 desktop_aim_vector(
                                     self.cam,
                                     (l.config.width, l.config.height),
@@ -4586,14 +4694,13 @@ impl ApplicationHandler for App {
                                         as i32 as f32;
                                 [(px + 2.0 * py) / 128.0, (px - 2.0 * py) / -128.0, 0.0]
                             }));
-                            // Installed keyBinding.lua: KeybindId.MELEE = KEY_SPACE.
                             let melee = !aim_blocked
                                 && !player.inventory_ui.open
                                 && !l
                                     .lua_inventory
                                     .as_ref()
                                     .is_some_and(|ui| ui.timed_action_active())
-                                && self.keys.contains(&KeyCode::Space);
+                                && self.held.contains_key("Melee");
                             if let Some((target, action)) = player.tick_lock_action(
                                 self.world.clock.as_ref(),
                                 keys.iter().any(|v| *v) || run || sprint || aim.is_some() || melee,
@@ -4640,7 +4747,7 @@ impl ApplicationHandler for App {
                             if run {
                                 match player.update_curtain_context_key(
                                     &self.scene,
-                                    self.keys.contains(&KeyCode::KeyE),
+                                    self.held.contains_key("Interact"),
                                     context_allowed,
                                 ) {
                                     Ok(Some(t)) => {
@@ -4664,7 +4771,7 @@ impl ApplicationHandler for App {
                             } else {
                                 match player.update_context_key_with_zombies(
                                     &self.scene,
-                                    self.keys.contains(&KeyCode::KeyE),
+                                    self.held.contains_key("Interact"),
                                     context_allowed,
                                     &self.world.zombies,
                                 ) {
@@ -5152,7 +5259,39 @@ impl ApplicationHandler for App {
                     let floor = z.floor() as i32;
                     let c = iso(x, y, floor);
                     let elevation = z - floor as f32;
-                    self.cam.center = [c[0], c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET];
+                    let screen = (l.config.width as i32, l.config.height as i32);
+                    let options = view_options::get();
+                    let pan = if self.held.contains_key("PanCamera") {
+                        Pan::Key
+                    } else if options.is_none_or(|o| o.pan_while_aiming)
+                        && time_scale > 0.0
+                        && self
+                            .real_player
+                            .as_ref()
+                            .is_some_and(|p| p.controller.player.aiming)
+                        && !l
+                            .lua_inventory
+                            .as_ref()
+                            .is_some_and(|ui| ui.mouse_over_inventory(l.cursor))
+                    {
+                        Pan::Aim
+                    } else {
+                        Pan::None
+                    };
+                    let camera = &mut self.player_camera;
+                    camera.update(
+                        (x, y, z),
+                        screen,
+                        self.zoom.zoom(),
+                        (l.cursor[0] as i32, l.cursor[1] as i32),
+                        pan,
+                        now_ms(),
+                    );
+                    self.cam.center = [
+                        c[0] + camera.right_click_x,
+                        c[1] - elevation * LEVEL_PX as f32 - CAM_OVER_FEET + camera.right_click_y,
+                    ];
+                    view_options::set_view(self.zoom.clone(), camera.clone());
                 }
                 let mut markers: Vec<Instance> = self
                     .world
@@ -5314,6 +5453,10 @@ impl ApplicationHandler for App {
                         }
                         // and what they changed in the world
                         for r in session_ui::take_world_requests() {
+                            if let WorldRequest::Zoom(del) = r {
+                                self.zoom.do_zoom_scroll(del);
+                                continue;
+                            }
                             let result = match &mut self.real_player {
                                 Some(p) => {
                                     p.world_request(&mut self.scene, self.async_stream.as_ref(), &r)
@@ -5327,18 +5470,9 @@ impl ApplicationHandler for App {
                             }
                         }
                         // the game's one IsoPlayer: the session's Lua UI reads this player's state next frame
-                        let pressed_movement = [
-                            KeyCode::KeyW,
-                            KeyCode::KeyA,
-                            KeyCode::KeyS,
-                            KeyCode::KeyD,
-                            KeyCode::ArrowUp,
-                            KeyCode::ArrowLeft,
-                            KeyCode::ArrowDown,
-                            KeyCode::ArrowRight,
-                        ]
-                        .iter()
-                        .any(|k| self.keys.contains(k));
+                        let pressed_movement = ["Forward", "Backward", "Left", "Right"]
+                            .iter()
+                            .any(|n| self.held.contains_key(n));
                         session_ui::set_player(self.real_player.as_ref().map(|p| {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState {
                                 pressed_movement,
@@ -5468,6 +5602,23 @@ impl ApplicationHandler for App {
                         self.world.player.x,
                         self.world.player.y
                     );
+                }
+                if let Some(view) = view_options::get().filter(|_| !self.no_vsync) {
+                    let hz = refresh_hz(&l.window);
+                    let unsynchronized = view.unsynchronized(hz);
+                    if unsynchronized != self.unsynchronized {
+                        self.unsynchronized = unsynchronized;
+                        match select_present_mode(&self.present_modes, unsynchronized) {
+                            Ok(mode) => {
+                                println!("presentation: {mode:?}");
+                                l.config.present_mode = mode;
+                                l.surface.configure(&l.gfx.device, &l.config);
+                            }
+                            Err(e) => log::warn!("{e}"),
+                        }
+                    }
+                    let wait = self.pacer.wait(view.period(hz), std::time::Instant::now());
+                    std::thread::sleep(wait);
                 }
                 l.window.request_redraw();
             }
@@ -8936,6 +9087,19 @@ fn run_main_with_character(
         native_export_full,
         live: None,
         cam,
+        zoom: {
+            let mut z = zomboid_engine::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2::default();
+            z.set_zoom_and_target_zoom(1.0 / cam.zoom);
+            z
+        },
+        held: Default::default(),
+        input: Default::default(),
+        zoom_keys: Default::default(),
+        player_camera: Default::default(),
+        zoom_levels: None,
+        present_modes: Vec::new(),
+        unsynchronized: false,
+        pacer: Default::default(),
         world,
         real_player: None,
         pending_player,
@@ -9045,36 +9209,17 @@ mod event_integration_tests {
     #[test]
     fn world_modifiers_accept_native_event_and_physical_keys() {
         use winit::keyboard::ModifiersState as M;
-        let mut keys = std::collections::HashSet::new();
-        assert!(modifier_down(
-            &keys,
-            M::SHIFT,
-            KeyCode::ShiftLeft,
-            KeyCode::ShiftRight,
-            M::SHIFT
-        ));
-        assert!(!modifier_down(
-            &keys,
-            M::empty(),
-            KeyCode::ShiftLeft,
-            KeyCode::ShiftRight,
-            M::SHIFT
-        ));
-        keys.insert(KeyCode::ShiftRight);
-        assert!(modifier_down(
-            &keys,
-            M::empty(),
-            KeyCode::ShiftLeft,
-            KeyCode::ShiftRight,
-            M::SHIFT
-        ));
-        assert!(modifier_down(
-            &keys,
-            M::CONTROL,
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
-            M::CONTROL
-        ));
+        let maps = view_options::default_keys();
+        let held = |keys: &[KeyCode], m, name| {
+            let codes = held_codes(&keys.iter().copied().collect(), m);
+            maps.which_key_down(name, |k| codes.contains(&k)) != 0
+        };
+        assert!(held(&[], M::SHIFT, "Run"));
+        assert!(!held(&[], M::empty(), "Run"));
+        assert!(held(&[KeyCode::ShiftRight], M::empty(), "Run"));
+        assert!(held(&[], M::CONTROL, "Aim"));
+        assert!(held(&[KeyCode::KeyW], M::SHIFT, "Forward"));
+        assert!(held(&[KeyCode::ArrowUp], M::empty(), "Forward"));
     }
 }
 
@@ -9182,17 +9327,12 @@ fn desktop_controls_trace(
             .set_forward_iso_direction(dir)
             .map_err(anyhow::Error::msg)?;
         let physical = std::collections::HashSet::new();
+        let maps = view_options::default_keys();
         let mut distances = [0.0f32; 3];
         for (index, mods) in [M::empty(), M::SHIFT, M::ALT].into_iter().enumerate() {
-            let run = modifier_down(
-                &physical,
-                mods,
-                KeyCode::ShiftLeft,
-                KeyCode::ShiftRight,
-                M::SHIFT,
-            );
-            let sprint =
-                modifier_down(&physical, mods, KeyCode::AltLeft, KeyCode::AltRight, M::ALT);
+            let codes = held_codes(&physical, mods);
+            let held = |name| maps.which_key_down(name, |k| codes.contains(&k)) != 0;
+            let (run, sprint) = (held("Run"), held("Sprint"));
             let expected = if sprint {
                 "sprint"
             } else if run {

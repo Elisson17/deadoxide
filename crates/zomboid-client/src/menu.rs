@@ -310,6 +310,27 @@ impl App {
                 eprintln!("ingame: players[0] from the simulated player: {e}");
             }
         }
+        let (lock_fps, uncapped) = self.session.frame_rate();
+        crate::view_options::set(crate::view_options::ViewOptions {
+            zoom: self.session.core_option_bool("optionZoom"),
+            zoom_levels: self.session.core_option_text("optionZoomLevels2x"),
+            auto_zoom: self
+                .session
+                .core_option_text("autoZoom")
+                .starts_with("true"),
+            pan_while_aiming: self.session.core_option_bool("optionPanCameraWhileAiming"),
+            toggle_to_aim: self.session.core_option_bool("toggleToAim"),
+            toggle_to_run: self.session.core_option_bool("toggleToRun"),
+            toggle_to_sprint: self.session.core_option_bool("toggleToSprint"),
+            double_tap_to_sprint: self.session.core_option_bool("optionDblTapJogToSprint"),
+            keys: self.session.key_maps(),
+            vsync: self.session.core_option_bool("optionVsync"),
+            lock_fps,
+            uncapped,
+        });
+        if let Some((zoom, camera)) = crate::view_options::take_view() {
+            self.session.follow_view(zoom, camera);
+        }
         self.session.follow_doors(&crate::session_ui::take_doors());
         zomboid_engine::zombie::lua::exposed_game_time::set_climate(
             &self.session.lm.statics,

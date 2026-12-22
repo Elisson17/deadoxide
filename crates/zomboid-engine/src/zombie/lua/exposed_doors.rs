@@ -53,6 +53,8 @@ pub enum WorldRequest {
     Face(f32, f32),
     /// PathFindBehavior2.pathToLocation, or `None` for cancel(); the number names the walk.
     Walk(u32, Option<At>),
+    /// Core.doZoomScroll
+    Zoom(i32),
 }
 
 /// PathFindBehavior2.BehaviorResult

@@ -31,6 +31,7 @@ cases! {
     chunkcontainers,
     chunkload,
     chunkloot,
+    characterinput,
     chunkobjects,
     chunkrest,
     chunksave,
@@ -114,6 +115,7 @@ cases! {
     player_window,
     player_window_injury,
     player_window_lock,
+    playercamera,
     radio,
     randomizedworld,
     recipes,
@@ -149,4 +151,5 @@ cases! {
     xui,
     zombie,
     zombieai,
+    zoom,
 }
