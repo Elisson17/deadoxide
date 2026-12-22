@@ -119,8 +119,8 @@ When each of these is ported, port it the original way first (oracle), then cons
 ### Known problems found while measuring
 
 - On Windows a fresh world without `--no-zombies` exits at start: `PopulationBridge::start` returns "population bridge
-  currently verified only on Linux x86_64" (`crates/zomboid-engine/src/native/population_bridge.rs`), so `play.cmd`
-  without a save closes the window.
+  currently verified only on Linux x86_64" (`crates/zomboid-engine/src/native/population_bridge.rs`). `play.cmd` opens the
+  menu since 2026-12-22 and passes `--no-zombies` for a bare cell or save.
 
 ## Run and diagnose
 
