@@ -305,6 +305,80 @@ impl Zone {
         }
     }
 
+    /// zombie.iso.zones.Zone.difference: the parts of the zone outside the box, or `None` (false) when they do not meet.
+    /// A rectangle leaves up to four rectangles, a polygon what the native Clipper makes of it (each piece with the
+    /// whole zone's box, its holes ignored), a point or polyline nothing. New zones get no preferred flag.
+    pub fn difference(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        w: i32,
+        h: i32,
+        clipper: &mut Clipper,
+    ) -> Result<Option<Vec<Zone>>, JavaException> {
+        if !self.intersects(x, y, z, w, h) {
+            return Ok(None);
+        }
+        let mut result = Vec::new();
+        let piece = |x: i32, y: i32, w: i32, h: i32| Zone {
+            name: self.name.clone(),
+            type_: self.type_.clone(),
+            original_name: self.name.clone(),
+            x,
+            y,
+            z: self.z,
+            w,
+            h,
+            ..Zone::default()
+        };
+        if self.is_rectangle() {
+            let (right, bottom) = (self.x + self.w, self.y + self.h);
+            let (cut_top, cut_bottom) = (y.max(self.y), (y + h).min(bottom));
+            if self.x < x {
+                result.push(piece(self.x, cut_top, x - self.x, cut_bottom - cut_top));
+            }
+            if x + w < right {
+                result.push(piece(x + w, cut_top, right - (x + w), cut_bottom - cut_top));
+            }
+            if self.y < y {
+                result.push(piece(self.x, self.y, self.w, y - self.y));
+            }
+            if y + h < bottom {
+                result.push(piece(self.x, y + h, self.w, bottom - (y + h)));
+            }
+        } else if self.is_polygon() {
+            if self.points.len() * 4 > CLIPPER_BUFFER_CAPACITY {
+                return Err(JavaException("java.nio.BufferOverflowException"));
+            }
+            let pts: Vec<(f32, f32)> = self
+                .points
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| (c[0] as f32, c[1] as f32))
+                .collect();
+            clipper.clear();
+            clipper.add_path(&pts, false, true);
+            clipper.clip_aabb(x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+            clipper
+                .generate_polygons(3, 0.0, 0)
+                .map_err(|_| JavaException("not ported"))?;
+            for polygon in clipper.polygons().iter().filter(|p| p.outer.len() >= 3) {
+                let mut zone = piece(self.x, self.y, self.w, self.h);
+                zone.geometry_type = ZoneGeometryType::Polygon;
+                zone.points = polygon
+                    .outer
+                    .iter()
+                    .flat_map(|p| [p.x, p.y])
+                    .map(|v| (v as f32 / 1000.0) as i32)
+                    .collect();
+                result.push(zone);
+            }
+        }
+        Ok(Some(result))
+    }
+
     /// zombie.iso.zones.Zone.getClippedSegmentOfPolyline: the first segment (offset by half a square for odd widths)
     /// that crosses the rectangle, with its entry and exit parameters.
     pub fn get_clipped_segment_of_polyline(

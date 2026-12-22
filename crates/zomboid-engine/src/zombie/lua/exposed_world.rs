@@ -398,9 +398,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }
             })
         },
-        ("zombie.iso.IsoWorld", "getMetaGrid") => {
-            |s, _, cf, _| ret(cf, the(s, "zombie.iso.IsoMetaGrid"))
-        }
         ("zombie.iso.IsoMetaGrid", "getMinX") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[0]),
         ("zombie.iso.IsoMetaGrid", "getMinY") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[1]),
         ("zombie.iso.IsoMetaGrid", "getMaxX") => |s, _, cf, _| ret_int(cf, meta_grid_bounds(s)[2]),

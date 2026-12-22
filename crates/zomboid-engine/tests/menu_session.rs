@@ -314,18 +314,24 @@ fn continue_reads_a_save_the_game_wrote() {
     // ordered diagnostics. Hash all invalid room/building lines (LF-joined, no trailing LF).
     if real.ends_with("2026-11-28_18-31-51") {
         use sha2::{Digest, Sha256};
-        assert_eq!(w.logged.len(), 530);
+        // what OnLoadMapZones' registrations log comes before them
+        let (zones, logged): (Vec<_>, Vec<_>) = w.logged.iter().cloned().partition(|l| {
+            l.starts_with("111ERROR: not adding suspicious zone")
+                || l.starts_with("checkVehiclesZones: ")
+        });
+        assert_eq!(zones.len(), 4, "{zones:?}");
+        assert_eq!(logged.len(), 530);
         assert_eq!(
-            w.logged[0],
+            logged[0],
             "duplicate RoomDef.metaID for room at 10707,9484,0"
         );
-        let diagnostics = w.logged[1..528].join("\n");
+        let diagnostics = logged[1..528].join("\n");
         assert_eq!(
             format!("{:x}", Sha256::digest(diagnostics.as_bytes())),
             "095d5e39b007afc0c429763cd40cb4278af012e49d73481890e160df9f962e8e"
         );
-        assert_eq!(w.logged[528], "loading 5632 zones from map_zone.bin");
-        assert_eq!(w.logged[529], "loading 121 zones from map_animals.bin");
+        assert_eq!(logged[528], "loading 5632 zones from map_zone.bin");
+        assert_eq!(logged[529], "loading 121 zones from map_animals.bin");
     }
 
     // SandboxOptions.save in 42.23 writes version 253 even when loading a 249 save.
@@ -1042,7 +1048,19 @@ fn new_game_enters_rosewood_with_the_customized_character() {
          if not forageSystem.isInitialised or zones == 0 then error('no loot table') end",
         )
         .expect("forageSystem.init filled the loot table");
+    // OnLoadMapZones ran with the meta grid and gave it back: the map's zones and basements are registered
+    let zones = |s: &MenuSession| s.world_load.meta_grid.as_ref().map(|g| g.zones.len());
+    assert_eq!(zones(&session), Some(5341));
+    assert!(!session
+        .lm
+        .statics
+        .state
+        .map_zones
+        .borrow()
+        .basements
+        .is_empty());
     let reported = &session.loading.not_ported;
+    assert!(!reported.iter().any(|m| m.contains("OnLoadMapZones")));
     for member in [
         "network.NetChecksum.comparer.beginCompare",
         "scripting.ScriptManager.LoadedAfterLua",

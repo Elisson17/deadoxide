@@ -78,6 +78,7 @@ cases! {
     mapmeta,
     mapver,
     mapzone,
+    mapzones,
     masked_pose,
     menudraw,
     menuinput,

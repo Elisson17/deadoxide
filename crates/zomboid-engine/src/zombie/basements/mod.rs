@@ -1,6 +1,8 @@
 //! zombie.basements.Basements: procedural basements. Before the world's meta data is final, every "Basement" zone of
 //! the map gets one of the basement layouts (`media/binmap/*.pzby`) that fits, chosen with the world seed, and the
 //! layout's rooms are added to the meta grid, merged into the house above where they touch it.
+pub mod basements_v1;
+
 use std::path::Path;
 
 use crate::java::{self, Random};
@@ -337,27 +339,42 @@ impl Basements {
         Ok(b)
     }
 
-    /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: `loadSavefile` succeeds, so the placements and
-    /// the basement buildings come from `map_basements.bin` (`saved`) instead of the seed, and are merged into `grid` as
-    /// for a new world. The definitions are parsed but their layout headers are not loaded, as in the original. A file
-    /// that fails to load (the original logs it and falls back to choosing placements, keeping what it had read) is
-    /// `not ported:`. `BuildingRoomsEditor.checkBuildingAndRoomIDs` only logs and is not modelled.
+    /// `before_load_meta_grid_from_save` with the definitions of the map folders read as data (`BasementsPerMap::load`),
+    /// for the callers without a Lua session.
     pub fn before_load_meta_grid_from_save(
         media: &Path,
         grid: &mut IsoMetaGrid,
         lot_directories: &[String],
         saved: &[u8],
     ) -> Result<Self, String> {
-        let mut b = Basements::default();
+        let mut per_map = Vec::new();
         for dir in lot_directories {
             let m = BasementsPerMap::load(media, dir)?;
             if !m.basement_definitions.is_empty()
                 || !m.basement_access_definitions.is_empty()
                 || !m.basement_spawn_locations.is_empty()
             {
-                b.per_map.push(m);
+                per_map.push(m);
             }
         }
+        Self::before_load_meta_grid_from_save_with(per_map, grid, saved)
+    }
+
+    /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: `loadSavefile` succeeds, so the placements and
+    /// the basement buildings come from `map_basements.bin` (`saved`) instead of the seed, and are merged into `grid` as
+    /// for a new world. The definitions are parsed but their layout headers are not loaded, as in the original. A file
+    /// that fails to load (the original logs it and falls back to choosing placements, keeping what it had read) is
+    /// `not ported:`. `BuildingRoomsEditor.checkBuildingAndRoomIDs` only logs and is not modelled.
+    /// `per_map` is what the `OnLoadMapZones` handlers registered.
+    pub fn before_load_meta_grid_from_save_with(
+        per_map: Vec<BasementsPerMap>,
+        grid: &mut IsoMetaGrid,
+        saved: &[u8],
+    ) -> Result<Self, String> {
+        let mut b = Basements {
+            per_map,
+            ..Basements::default()
+        };
         b.load_savefile(grid, saved).map_err(|e| {
             crate::zombie::inventory::inventory_item::not_ported(&format!(
                 "map_basements.bin that fails to load ({e}): the original falls back to new placements"

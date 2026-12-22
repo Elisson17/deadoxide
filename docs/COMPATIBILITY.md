@@ -3889,9 +3889,8 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   real GL context, and how sky, water and puddles look next to the original.
 - NOT PORTED: `OnClimateManagerInit` is not fired in Lua (ClimateColorInfo and WeatherPeriod are not exposed); its one vanilla
   handler, ClimateMain.lua's, is replayed from the player's file, a mod's handler is not run.
-- NOT PORTED: `OnLoadMapZones` (its handlers register zones, spawn origins, water and basements through about a dozen unported
-  IsoWorld, IsoMetaGrid, Basements and WorldMapStreets methods) and `OnNewGame` (SpawnItems' starting items are given by the
-  client; xpUpdate's `getFitness():init()` is not called).
+- NOT PORTED: `OnNewGame` (SpawnItems' starting items are given by the client; xpUpdate's `getFitness():init()` is not called).
+  `OnLoadMapZones` was left out here too; it now runs (next section).
 - Checks: loadingsteps, gameloading, gamestates, luaboot, worldinit, vehicles, vehload, gametime, climate, newgamesave, luagame, luaitems,
   luabody, luasprites, luadoors and msstartup identical; engine tests pass but the path-dependent golden `msstartup` in a worktree. The new-game
   test asserts that none of these steps is still reported. Not checked: the client window, and the `zomboid-client` / `zomboid-scene` build.
@@ -3920,3 +3919,36 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
 - Checks: forageinit, itemcreate, chunkload, chunkloot, loot, worldinit, loadingsteps, gametime, luagame, luaboot, luaitems, luabody,
   luasprites, menuscreens, msstartup and newgamesave identical; `luadoors` skipped (its save is not here). Engine tests pass but the
   goldens that print the repo path (`luagame`, `msstartup`) in a worktree. Not checked: the client window, `zomboid-client`'s build.
+
+## The map's zones from `OnLoadMapZones` (2026-12-22)
+
+- Measured: `sh tools/oracle.sh mapzones`, 146475 lines identical to the original client on "Muldraugh, KY" with every vanilla map
+  folder. `IsoWorld.init` now fires the event for real and its three vanilla handlers (metazoneHandler.lua) and
+  basements.lua's run without a Lua error. Compared: 5341 zones (2703 of them "Nav" zones from `streets.xml`) and the zones of
+  every meta chunk (hashed per cell), 9683 vehicle zones with direction and flags, mannequin, animal and world generator zones and
+  room tones per cell, the water flow points with their search tree and the water zones, spawn origins, and the basement
+  definitions and spawn locations.
+- The case fires the event twice, so the second run cuts the map's cells out of the registered zones (`removeZonesForLotDirectory`,
+  `Zone.difference`), then runs `tests/mapzones_script.lua`: rectangles, polygons and lines over the map's edges, and wrong
+  arguments. This also covers the native `Clipper.clipAABB`.
+- Kept from the original: a second run leaves most vehicle, mannequin and world generator zones in place (they are looked up in
+  the 256 cell with the 300 cell's number) and removes no animal zone, room tone, water or basement.
+- No zone is registered twice: a saved game's `map_zone.bin` replaces the event's zones, as in the original, and its basements now
+  come from what the handlers registered instead of a second reading of the map folders. The renderer (`zomboid-scene`,
+  `zomboid-content`) still reads its own copy of the zones and never sees these.
+- Not compared: the zones' ids (random in the original), which the port leaves empty, and the log lines.
+- NOT PORTED: `IsoWaterFlow.getFlow` (the water shader's input), a reader of the spawn origins and room tones, the methods of the Zone
+  objects Lua gets back, and `getWorld():getMetaGrid()`'s methods outside this event but its bounds (Lua gets a "not ported" error). For a new
+  world, `Basements.beforeLoadMetaGrid` (placing the basements) and `IsoMetaGrid.processZones` still do not run.
+- Checks: mapzones, worldinit, metagrid, mapzone, zoneoutlines, zonetriangles, animalzones, basements, mapmeta, chunkload, luaboot,
+  luagame, luaclient, gameloading, loadingsteps, luaitems, luasprites, luadoors, luabody, wgspecialzones, playerstart, menuscreens,
+  newgamesave and msstartup identical. Engine tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not
+  checked: the client window, the `zomboid-client` / `zomboid-scene` build, and mod maps (only the vanilla folders are installed).
+  The event adds the registrations' cost to every load; its time was not measured.
+
+### The three loading branches together (2026-12-22)
+
+- `feat/loading-steps`, `feat/forage-init` and `feat/map-zones` merged: 33 oracle cases identical (`luagame` on a repeat: the Java
+  side's 1-ulp variation in 9 values of BootstrapConnectPopup), the new-game test loads without a Lua error. Engine tests pass but
+  the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
+  `zomboid-scene` build.

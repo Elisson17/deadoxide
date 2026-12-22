@@ -31,6 +31,16 @@ pub struct ZoneRef(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct AnimalZoneRef(pub u32);
 
+/// Handle to a `VehicleZone` in `IsoMetaGrid::vehicle_zones`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct VehicleZoneRef(pub u32);
+/// Handle to a `MannequinZone` in `IsoMetaGrid::mannequin_zones`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct MannequinZoneRef(pub u32);
+/// Handle to a `WorldGenZone` in `IsoMetaGrid::world_gen_zones`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct WorldGenZoneRef(pub u32);
+
 /// zombie.iso.areas.IsoRoom: the runtime room made from a `RoomDef` the first time a square of it is loaded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IsoRoom {
@@ -96,6 +106,12 @@ pub struct IsoMetaGrid {
     pub animal_zones: Vec<crate::zombie::characters::animals::animal_zone::AnimalZone>,
     /// zombie.iso.IsoMetaGrid.animalZoneHandler (`ZoneHandler<AnimalZone>`): zone id -> zone.
     pub animal_zone_handler: std::collections::HashMap<(i64, i64), AnimalZoneRef>,
+    /// Every vehicle, mannequin and world generation zone registered (what the lists of handles point at).
+    pub vehicle_zones: Vec<super::zones::vehicle_zone::VehicleZone>,
+    pub mannequin_zones: Vec<super::objects::iso_mannequin::MannequinZone>,
+    pub world_gen_zones: Vec<super::worldgen::zones::world_gen_zone::WorldGenZone>,
+    /// zombie.iso.IsoMetaGrid.vehiclesZones
+    pub vehicles_zones: Vec<VehicleZoneRef>,
 }
 
 impl IsoMetaGrid {

@@ -22,6 +22,7 @@ pub mod exposed_input;
 pub mod exposed_inventory_item;
 pub mod exposed_io;
 pub mod exposed_item_container;
+pub mod exposed_map_zones;
 pub mod exposed_methods;
 pub mod exposed_player;
 pub mod exposed_radial_menu;

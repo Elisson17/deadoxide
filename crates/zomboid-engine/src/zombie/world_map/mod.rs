@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod image_pyramid;
 pub mod map_projection;
 pub mod rasterize;
+pub mod streets;
 pub mod symbols;
 pub mod ui_world_map;
 pub mod world_map_images;

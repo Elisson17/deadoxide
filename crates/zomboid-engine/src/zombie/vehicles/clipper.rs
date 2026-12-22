@@ -69,6 +69,11 @@ impl Clipper {
         }
     }
 
+    /// zombie.vehicles.Clipper.clipAABB: the box as a clip path.
+    pub fn clip_aabb(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        self.add_path(&[(x1, y1), (x2, y1), (x2, y2), (x1, y2)], true, true);
+    }
+
     /// zombie.vehicles.Clipper.generatePolygons(int, double, int). `Err` for what is not ported (an offset `delta`).
     pub fn generate_polygons(
         &mut self,
