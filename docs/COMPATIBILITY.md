@@ -3695,3 +3695,19 @@ client at 1280x720 (EN, muted), one or two runs each. No oracle case covers the 
 - UNKNOWN: moving items in the windows, food, doors and options in this build; the opacities against a picture of the original at the same position.
 - Checks: luagame, msstartup, newgamesave, cutaway, cutawaymask, gameloading, ingame, luaboot, luaclient, menudraw, menuinput, chunkload and
   loadingqueue identical to the original; engine, scene and client tests pass but the two path-dependent goldens (`luagame`, `msstartup`) in a worktree.
+
+### Which Java functions the game's Lua calls (2026-12-22, Windows, game 42.23)
+
+Measured by `node tools/measure_lua_api.mjs` (result in `docs/lua_api_measure.json`; `--missing N` lists the most used ones not
+written, `--in <path>` restricts it to some files): the exposed list of the original (`luaexpose`, 42.23) against `pz-dump luaapi`,
+for the calls written in the 1242 Lua files outside the debug UIs.
+
+| | called by the Lua | written in the port |
+|---|---|---|
+| global functions | 500 | 115 |
+| static methods and constructors | 396 | 123 |
+| instance method names | 3753 | 847 on some class, 540 on every class that has the name |
+| all | 4649 | 1085 (23%), or 778 (17%) counting only the complete names |
+
+- Limits: read from the text, so the class of the receiver is not known; names the Lua also defines are left out; written does not mean
+  compared with the original nor that every overload is there.

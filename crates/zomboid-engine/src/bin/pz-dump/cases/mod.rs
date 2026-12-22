@@ -66,6 +66,7 @@ cases! {
     lotbytes,
     lotheaders,
     lotpack,
+    luaapi,
     luacompile,
     luagame,
     luaload,
