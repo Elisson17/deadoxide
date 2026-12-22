@@ -145,6 +145,21 @@ pub fn set_climate(s: &Rc<JavaStatics>, reading: ClimateReading) {
     }
 }
 
+/// `GameTime.setInstance(new GameTime())`: a new Lua value too, as Lua compares objects by identity.
+pub(super) fn new_game_time(s: &JavaStatics) {
+    s.set_singleton(GAME_TIME, ud(Rc::new(GameTimeObject::default())));
+}
+
+/// `ClimateManager.setInstance(new ClimateManager())`: a new Lua value, reading `manager`.
+pub(super) fn new_climate(
+    s: &JavaStatics,
+    manager: &crate::zombie::iso::weather::climate_manager::ClimateManager,
+) {
+    let object = ClimateManagerObject::default();
+    object.0.set(ClimateReading::of(manager));
+    s.set_singleton(CLIMATE_MANAGER, ud(Rc::new(object)));
+}
+
 /// The ClimateManager getters (NOT PORTED: the season, the wind's angle, the colours and the character temperature).
 fn climate_method(name: &str) -> Option<Imp> {
     macro_rules! read {

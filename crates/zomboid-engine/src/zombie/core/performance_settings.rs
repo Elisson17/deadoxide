@@ -1,6 +1,6 @@
 //! zombie.core.PerformanceSettings: the static settings with their initialisers (the ones options.ini reads and
 //! writes, and `newRoofHiding`), and the instance methods the Lua calls through `getPerformance()`. The setters that
-//! also touch IsoWater/IsoPuddles (setWaterQuality, setPuddlesQuality) are not ported.
+//! also touch IsoWater/IsoPuddles (setWaterQuality, setPuddlesQuality) are in `lua/exposed_game.rs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PerformanceSettings {
     /// `lockFps = 60`, read through `getLockFPS()`.

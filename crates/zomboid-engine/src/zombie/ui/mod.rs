@@ -10,6 +10,7 @@ pub mod radial_menu;
 pub mod screen_fader;
 pub mod speed_controls;
 pub mod text_manager;
+pub mod tutorial_manager;
 pub mod ui_3d_model;
 pub mod ui_element;
 pub mod ui_font;

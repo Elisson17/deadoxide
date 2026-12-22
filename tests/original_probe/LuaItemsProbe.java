@@ -14,7 +14,7 @@ import zombie.iso.IsoWorld;
 /**
  * luaitems: what Lua does to a player's items. The ORIGINAL loads player 1 of PZ_SAVE, gives it bags in bags, food,
  * tools and drainables, saves it back into the scratch copy of players.db and loads that again; then the script
- * args[2] runs on it. pz-dump luaitems loads the same players.db in a Lua session and runs the same script. The output
+ * args[2] runs on it, at the save's time (its map_t.bin). pz-dump luaitems loads the same players.db in a Lua session and runs the same script. The output
  * is what the script passes to its global `emit`.
  */
 public final class LuaItemsProbe {
@@ -136,6 +136,10 @@ public final class LuaItemsProbe {
             update.setInt(2, IsoWorld.getWorldVersion());
             if (update.executeUpdate() != 1) throw new IllegalStateException("players.db not updated");
         }
+        // IsoWorld.init reads the save's clock and weather (map_t.bin) before its player
+        Files.copy(Path.of(args[1]).resolve("map_t.bin"), db.resolveSibling("map_t.bin"),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        zombie.GameTime.getInstance().load();
         player = new IsoPlayer(IsoCell.getInstance());
         IsoPlayer.setInstance(player);
         IsoPlayer.players[0] = player;

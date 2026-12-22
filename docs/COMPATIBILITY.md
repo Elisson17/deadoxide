@@ -3861,3 +3861,38 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   `UIElement.DrawTexture` with four corners; the radio and halo texts.
 - NOT PORTED in the world window: `BodyDamage.Update` (ported and compared headless, `body`) is not called there, only
   its wound part. Body temperature, wetness and colds stay as saved, so the Temperature tab's colours do not move.
+
+## Loading steps a new game printed as "not ported" (2026-12-22)
+
+- Measured: `sh tools/oracle.sh loadingsteps`, 2753 lines identical to the original classes: `VehiclesDB2.init` over a
+  missing save folder and six synthetic `vehicles.db` (`tests/loading_steps_dbs.sql`: wrong chunks, NULL, text and infinite
+  positions, an older table, a missing column or table, a WAL file), each opened twice; `LosUtil.init`; the fields of
+  `new TutorialManager()`; `Core.initFBOs` with a forced safe mode and `supportsFBO`'s 8 states; `IsoWater`, `IsoPuddles` (every
+  quality) and `SkyBox` as constructed; the textures `BaseVehicle.LoadVehicleTextures` asks for and gives each skin of the
+  241 vehicle scripts.
+- Connected, no oracle of their own: `GameTime` and `ClimateManager` are made new by the loading state (the climate draws from
+  the session's `Rand`), then `GameTime.load` fills those same objects; `new IsoWorld()` resets the session's world;
+  `ScriptManager.LoadedAfterLua` (vanilla scripts hold nothing it acts on); `WorldDictionary.setIsNewGame`;
+  `suppressLuaCallbacks`; `OnPreDistributionMerge`, `OnDistributionMerge`, `OnPostDistributionMerge`, `OnLoadedMapZones` and
+  `OnLoadedTileDefinitions` now run the game's Lua handlers.
+- NOT PORTED: foraging. `forageSystem.init`, the one vanilla handler of `OnLoadedMapZones`, now starts and stops with a
+  printed Lua error at `StringSandboxOption.getSplitCSVList`; after it come `Item.getObsolete`, `getIcon`,
+  `getIconsForTexture`, `getActualWeight`, `instanceItem` for any item (only menu clothing today) and IsoMetaGrid's bounds.
+- CORRECTED: after a load, Lua's `getGameTime()` kept a new game's clock; it now has the save's (`map_t.bin`). `luabody` did not
+  see it, as its probe left that file out too; the probe now loads it (`hours 2.04550` on both sides, was 2.0).
+- No effect in single player, checked in the Java: `NetChecksum.comparer.beginCompare` (`LuaManager.finishChecksum` returns before it),
+  `BodyDamageSync.instance = null` (its `update` works only under `GameServer.server`), `SoundManager.purge` (empty body).
+- `VehiclesDB2.init` writes the save's `vehicles.db` as the original does. Difference: the added `inMeta` column is committed
+  at once, by the original with its next write.
+- NOT PORTED, the message now names only this: the GL programs of `Core.initShaders`, `SkyBoxShader`, `PuddlesShader` and
+  `WaterShader`; the per-frame `SkyBox`, water and puddles parameters.
+- UNKNOWN: which shader name each quality takes (read from the Java, the probe drops the GL queue), `Core.initFBOs` with a
+  real GL context, and how sky, water and puddles look next to the original.
+- NOT PORTED: `OnClimateManagerInit` is not fired in Lua (ClimateColorInfo and WeatherPeriod are not exposed); its one vanilla
+  handler, ClimateMain.lua's, is replayed from the player's file, a mod's handler is not run.
+- NOT PORTED: `OnLoadMapZones` (its handlers register zones, spawn origins, water and basements through about a dozen unported
+  IsoWorld, IsoMetaGrid, Basements and WorldMapStreets methods) and `OnNewGame` (SpawnItems' starting items are given by the
+  client; xpUpdate's `getFitness():init()` is not called).
+- Checks: loadingsteps, gameloading, gamestates, luaboot, worldinit, vehicles, vehload, gametime, climate, newgamesave, luagame, luaitems,
+  luabody, luasprites, luadoors and msstartup identical; engine tests pass but the path-dependent golden `msstartup` in a worktree. The new-game
+  test asserts that none of these steps is still reported. Not checked: the client window, and the `zomboid-client` / `zomboid-scene` build.

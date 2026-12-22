@@ -405,6 +405,38 @@ pub struct Skin {
     pub texture_shadow: Option<String>,
 }
 
+impl Skin {
+    /// zombie.scripting.objects.VehicleScript.Skin.copyMissingFrom: each null name but `texture` from `other`.
+    pub fn copy_missing_from(&mut self, other: &Skin) {
+        for (mine, other) in [
+            (&mut self.texture_rust, &other.texture_rust),
+            (&mut self.texture_mask, &other.texture_mask),
+            (&mut self.texture_lights, &other.texture_lights),
+            (
+                &mut self.texture_damage1_overlay,
+                &other.texture_damage1_overlay,
+            ),
+            (
+                &mut self.texture_damage1_shell,
+                &other.texture_damage1_shell,
+            ),
+            (
+                &mut self.texture_damage2_overlay,
+                &other.texture_damage2_overlay,
+            ),
+            (
+                &mut self.texture_damage2_shell,
+                &other.texture_damage2_shell,
+            ),
+            (&mut self.texture_shadow, &other.texture_shadow),
+        ] {
+            if mine.is_none() {
+                mine.clone_from(other);
+            }
+        }
+    }
+}
+
 /// zombie.scripting.objects.VehicleScript.Sounds
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sounds {

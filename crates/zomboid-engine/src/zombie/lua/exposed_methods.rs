@@ -136,6 +136,9 @@ pub struct State {
     pub offscreen_buffer:
         RefCell<crate::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2>,
     pub camera: RefCell<Option<crate::zombie::iso::player_camera::PlayerCamera>>,
+    /// IsoWater's and IsoPuddles' `instance` (None until getInstance)
+    pub iso_water: RefCell<Option<crate::zombie::iso::iso_water::IsoWater>>,
+    pub iso_puddles: RefCell<Option<crate::zombie::iso::iso_puddles::IsoPuddles>>,
     /// zombie.SystemDisabler's switches.
     pub system_disabler: RefCell<crate::zombie::system_disabler::SystemDisabler>,
     /// zombie.core.PerformanceSettings' statics.

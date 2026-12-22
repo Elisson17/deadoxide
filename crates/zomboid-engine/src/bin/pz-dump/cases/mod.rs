@@ -63,6 +63,7 @@ cases! {
     lightingcolor,
     lightingvis,
     loadingqueue,
+    loadingsteps,
     loot,
     lotbytes,
     lotheaders,

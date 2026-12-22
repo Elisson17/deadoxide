@@ -113,20 +113,24 @@ pub fn vehload(save: &Path, synth: &Path) -> Result<String, String> {
     let store = SqlStore::open(&save.join("vehicles.db"))?;
     let mut chunks = store.chunks()?;
     chunks.push((0, 0));
-    let db = VehiclesDb2 { store: Some(store) };
+    let db = VehiclesDb2 {
+        store: Some(store),
+        ..Default::default()
+    };
     for (wx, wy) in chunks {
         load(&mut out, &db, Some(&IsoChunk::new(wx, wy)));
     }
     out.push_str("db synthetic\n");
     let db = VehiclesDb2 {
         store: Some(SqlStore::open(synth)?),
+        ..Default::default()
     };
     for wx in 5000..=5003 {
         load(&mut out, &db, Some(&IsoChunk::new(wx, 5000)));
     }
     load(&mut out, &db, None);
     out.push_str("db none\n");
-    let db = VehiclesDb2 { store: None };
+    let db = VehiclesDb2::default();
     load(&mut out, &db, Some(&IsoChunk::new(5000, 5000)));
     Ok(out)
 }

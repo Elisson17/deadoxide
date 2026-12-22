@@ -52,6 +52,15 @@ pub(super) struct CharacterSpawn {
     pub selected: Option<SelectedCharacter>,
 }
 
+impl CharacterSpawn {
+    /// `new IsoWorld()`: luaPosX/Y/Z, luaDesc and luatraits at their initialisers.
+    pub fn new_iso_world(&mut self) {
+        self.position = [None; 3];
+        self.descriptor = None;
+        self.traits = None;
+    }
+}
+
 fn runtime(message: impl Into<String>) -> Fail {
     Fail::Lua(Throwable::runtime(message.into()))
 }

@@ -1269,6 +1269,15 @@ fn new_game_save_writers_match_original() {
     );
 }
 
+/// VehiclesDB2.init over synthetic databases, LosUtil, TutorialManager, Core.initFBOs, IsoWater, IsoPuddles, SkyBox and
+/// BaseVehicle.LoadVehicleTextures of every vehicle script (tools/oracle.sh loadingsteps).
+#[test]
+fn loading_steps_match_original() {
+    let sql = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/loading_steps_dbs.sql");
+    let scratch = oracle_scratch("loadingsteps") + "-test";
+    check("loadingsteps", &[&scratch, &sql.to_string_lossy()]);
+}
+
 /// zombie.world.DictionaryData.parseInfoLoadList over the installed vanilla scripts.
 #[test]
 fn new_game_script_item_dictionary_matches_original() {
