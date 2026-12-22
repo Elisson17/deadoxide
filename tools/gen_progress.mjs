@@ -31,7 +31,7 @@ const average = (ids) => ids.reduce((sum, id) => sum + scores.get(id), 0) / (4 *
 const dated = "2026-11-25";
 const currentSource = "c9dfcb08b15acce39cbc3bbef27a525f47791945";
 const historic = previous.numbers;
-const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f)";
+const source = "docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8)";
 const historical = `Reference measurement from ${dated}; not rechecked in this audit`;
 const assertMeasured = (key) => {
   if (!Number.isFinite(historic[key])) throw new Error(`missing historic ${key}`);
@@ -55,7 +55,9 @@ const ui = JSON.parse(read("docs/ui_measure.json"));
 const uiLines = (items) => items.reduce((s, f) => s + f.codeLines, 0);
 const uiProven = ui.items.filter((f) => f.proven);
 const uiScore = uiLines(uiProven) / uiLines(ui.items);
-const luaScore = 0.2 * assertMeasured("luaOk") / assertMeasured("luaAll");
+// `zomboid-lua .. run` and the comparison of tests/lua_require_parity.sh, on Windows with game 42.23.
+const lua = { date: "2026-12-22", ok: 1396, all: 1398, warnings: 22, goldenWarnings: 22 };
+const luaScore = 0.2 * lua.ok / lua.all;
 const areas = [
   { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore, measured: true,
     how: `Measured ${formats.date} on ${formats.platform} at ${formats.commit} by \`${formats.command}\` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.`,
@@ -64,16 +66,16 @@ const areas = [
       `Tile names of the ${tn.map} lot headers: ${tn.foundByGame}/${tn.distinct} are sprites the original game can place (IsoSpriteManager.namedMap); the other ${tn.missingInGame} are missing in the original too ("Missing tile definition"); the port's answer is ${tn.portIdenticalToGame ? "identical" : "NOT identical"} for all ${tn.distinct}`,
       `Checks per family: ${formats.families.map((f) => `${f.id} ${f.checks.map((c) => c.check).join("+")}`).join("; ")}`] },
   { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore,
-    how: "Historical Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
-    facts: [`${historical}: Lua files ${historic.luaOk}/${historic.luaAll} executed without error under partial bindings`,
-      `Historical selected-client log matches ${historic.logKindsMatched}/${historic.goldenLogLines}`,
+    how: "Measured Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
+    facts: [`Measured ${lua.date} on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files ${lua.ok}/${lua.all} executed without error under partial bindings`,
+      `Warning kinds identical to the real client log on the same run: ${lua.warnings}/${lua.goldenWarnings}`,
       "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"] },
-  { id: "render", name: "World rendering", weight: 20, score: 0.57,
-    how: "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside. Old frame comparisons are historical and NOT the formula for this score.",
+  { id: "render", name: "World rendering", weight: 20, score: 0.58,
+    how: "Author estimate updated for the original FBO/depth GPU pipeline, animated Human, resident zombie meshes and authentic clothing assets; raised 2026-12-13 for the wall cutaways and the Lighting64.dll visibility, colour, room lights and seen memory drawn by the client, and 2026-12-20 for the character model lights and the roofs seen from outside, and 2026-12-22 for the translucent doors, windows and furniture in front of the player. Old frame comparisons are historical and NOT the formula for this score.",
     facts: ["Live source-asset sprite, animated character and depth/FBO chunk renderer; real eight-outfit zombie GPU fixture (PLAYER_ROADMAP.md)",
       "Wall cutaways and the native lighting (visibility, per-square colour with sky, lamps and room lights, seen memory) match the original byte for byte in the cutaway, cutawaymask, lightingvis, lightingcolor and lightingmemory oracles; the client draws them per vertex with the VisibilityPolygon2 view-cone shadow",
       `${historical}: legacy frame differences ${historic.frameDiff1} and ${historic.frameDiff2} /255; not rerun on the current renderer`,
-      "Character model lights (modellights oracle) and roofs seen from the street are drawn; the edge of the darkness, the shadow under the character and translucent doors still differ from the original", "Vehicle lights, generators, fire, temporary lights, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
+      "Character model lights (modellights oracle) and roofs seen from the street are drawn; doors, windows and furniture in front of the player are translucent (no fade, no oracle of the picture); trees in front of the player, the edge of the darkness and the shadow under the character still differ from the original", "Vehicle lights, generators, fire, temporary lights, water, hair/beard, all clothing states and exact screen parity remain incomplete"] },
   { id: "sim", name: "Gameplay and zombies", weight: 25, score: 0.28,
     how: "Author estimate across gameplay scope (raised 2026-12-20 for the loot of the map's containers in new worlds), informed by the updated 50-domain audit and integrated combat tests; not the percent of Java method names cited. Game-wide mechanics including vehicles, crafting and population still weigh heavily.",
     facts: ["Resident IsoZombie with animation/root motion, tracking, bounded hearing/attacks, hits/death and original outfit selection", "Player controls, inventory, needs, door/window/metal interactions, melee, stomp and six stock detachable-magazine firearms have native bounded live traces",
@@ -102,7 +104,7 @@ for (const area of areas) {
   if (!(area.score >= 0 && area.score <= 1)) throw new Error(`invalid score for ${area.id}`);
   area.measured = area.measured === true;
   area.percent = +(area.score * 100).toFixed(1);
-  if (!area.measured) area.facts.unshift(`Basis: ${source}; ${area.id === "lua" ? "historical measured inputs" : "author estimate"}`);
+  if (!area.measured) area.facts.unshift(`Basis: ${source}; ${area.id === "lua" ? "measured inputs, author weighting" : "author estimate"}`);
 }
 const weight = areas.reduce((s, a) => s + a.weight, 0);
 if (weight !== 100) throw new Error(`area weights must total 100, found ${weight}`);
@@ -122,14 +124,14 @@ const engine = {
   oracleCases, source: "docs/CLASS_LEDGER.md (historical citation ledger, not method parity)",
 };
 const out = {
-  generated: "2026-12-20",
+  generated: "2026-12-22",
   game: `Project Zomboid ${reference.game_version_reported_in_ui.split(" ")[0]} (Steam build ${reference.steam_buildid})`,
   overall,
   note: "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   methodology: { authorEstimate: true, auditSource: source, auditedCommit: currentSource, auditDomains: 50, auditedPoints: domainPoints, possiblePoints: 200, auditPercent,
     historicalMeasurementsDate: dated, weightsPreservedFromPreviousPanel: true },
   engine, areas,
-  numbers: { ...historic, formatsMeasured: { date: formats.date, commit: formats.commit, familiesRead: formatsRead.length, families: formats.families.length, lotheaderBytesRead: hb.read, lotheaderBytesTotal: hb.total, tileNamesDistinct: tn.distinct, tileNamesFoundByGame: tn.foundByGame, tileNamesPortIdentical: tn.portIdenticalToGame }, testsPassed: null, testsPassedHistorical: historic.testsPassed, historicalDate: dated,
+  numbers: { ...historic, luaMeasured: lua, formatsMeasured: { date: formats.date, commit: formats.commit, familiesRead: formatsRead.length, families: formats.families.length, lotheaderBytesRead: hb.read, lotheaderBytesTotal: hb.total, tileNamesDistinct: tn.distinct, tileNamesFoundByGame: tn.foundByGame, tileNamesPortIdentical: tn.portIdenticalToGame }, testsPassed: null, testsPassedHistorical: historic.testsPassed, historicalDate: dated,
     currentSelectedEngineTestsPassed: 245, currentSelectedClientTestsPassed: 51,
     currentTestEvidence: "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit" },
 };
