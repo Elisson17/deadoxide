@@ -58,6 +58,14 @@ impl IsoMetaChunk {
         }
         self.drop_empty_lists();
     }
+    /// The zones' new positions in the grid's list after others left it (`new_index` by old position).
+    pub fn renumber_zones(&mut self, new_index: &[ZoneRef]) {
+        if let Some(l) = &mut self.lists {
+            for z in &mut l.zones {
+                *z = new_index[z.0 as usize];
+            }
+        }
+    }
     fn drop_empty_lists(&mut self) {
         if self
             .lists

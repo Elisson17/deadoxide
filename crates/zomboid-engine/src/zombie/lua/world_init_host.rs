@@ -486,6 +486,18 @@ impl Session<'_> {
         })
     }
 
+    /// LuaEventManager.triggerEvent("OnLoadMapZones"): the handlers run with the meta grid lent to Lua
+    /// (`exposed_map_zones`), which registers the map's zones, streets, water, spawn origins and basements.
+    fn load_map_zones(&mut self) -> Result<(), String> {
+        let state = self.s.lm.statics.clone();
+        state.state.map_zones.borrow_mut().grid = self.load.meta_grid.take();
+        let r = self.trigger("OnLoadMapZones", &[]);
+        let mut m = state.state.map_zones.borrow_mut();
+        self.load.meta_grid = m.grid.take();
+        self.load.logged.append(&mut m.log);
+        r
+    }
+
     /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: the placements and basement buildings of
     /// `map_basements.bin` merged into the meta grid (they are part of the ids `map_meta.bin` names). A new world
     /// (no file: placements from the seed, then `writeSavefile`) is not ported here.
@@ -495,13 +507,13 @@ impl Session<'_> {
                 .not_ported("basements.Basements.beforeLoadMetaGrid (a new world)");
             return Ok(());
         };
-        let media = self.media();
-        let dirs = IsoMetaGrid::lot_directories(&media, &self.game_map());
+        // what basements.lua and the "Basement" objects registered during OnLoadMapZones
+        let per_map = self.s.lm.statics.state.map_zones.borrow().basements.clone();
         let Some(g) = self.load.meta_grid.as_mut() else {
             return Err("java.lang.NullPointerException: Basements before CreateStep1".into());
         };
-        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save(
-            &media, g, &dirs, &saved,
+        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save_with(
+            per_map, g, &saved,
         )?;
         self.load.basement_placements = b.basement_placements;
         self.load.logged.extend(b.log);
@@ -1208,6 +1220,13 @@ impl WorldInitHost for Session<'_> {
             "Lua.LuaEventManager.triggerEvent(OnPostDistributionMerge)" => {
                 return self.trigger("OnPostDistributionMerge", &[]);
             }
+            // Also here: ZombiePopulationManager.spawnOrigins and IsoWaterFlow, which the original empties when it leaves
+            // a world.
+            "basements.Basements.beforeOnLoadMapZones" => {
+                *self.s.lm.statics.state.map_zones.borrow_mut() = Default::default();
+                return Ok(());
+            }
+            "Lua.LuaEventManager.triggerEvent(OnLoadMapZones)" => return self.load_map_zones(),
             "Lua.LuaEventManager.triggerEvent(OnLoadedMapZones)" => {
                 return self.trigger("OnLoadedMapZones", &[]);
             }
@@ -1220,10 +1239,8 @@ impl WorldInitHost for Session<'_> {
                 );
                 return self.trigger("OnLoadedTileDefinitions", &[sprites]);
             }
-            // NOT PORTED. OnLoadMapZones: its handlers register zones, spawn origins, water and basements through a
-            // dozen IsoWorld / IsoMetaGrid / Basements / WorldMapStreets methods. OnNewGame: SpawnItems' work (the
-            // starting items) is done by the client on its own player and would come twice; xpUpdate's is
-            // `getFitness():init()` on the player.
+            // NOT PORTED. OnNewGame: SpawnItems' work (the starting items) is done by the client on its own player and
+            // would come twice; xpUpdate's is `getFitness():init()` on the player.
             _ if label.starts_with("Lua.LuaEventManager.triggerEvent(") => {
                 let event = label
                     .split_once('(')

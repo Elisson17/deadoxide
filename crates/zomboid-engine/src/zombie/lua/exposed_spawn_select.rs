@@ -56,6 +56,44 @@ pub(super) fn game_mode_object(s: &Rc<super::exposer::JavaStatics>, id: &str) ->
     s.field("zombie.core.GameMode", field)
 }
 
+/// `Core.gameMap` "DEFAULT" replaced by the only map group there is (MapGroups.createGroups, then setWorld(0)).
+pub(super) fn default_map(s: &Rc<super::exposer::JavaStatics>) -> Result<String, Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(|| {
+        Fail::Lua(Throwable::runtime(
+            "not ported: the DEFAULT map without a client startup",
+        ))
+    })?;
+    let mut mods = s.state.active_mods.borrow_mut();
+    let active = mods
+        .get_by_id("currentGame")
+        .map_err(|e| Fail::Lua(Throwable::runtime(format!("{}: {}", e.class, e.message))))?;
+    if !mods.get(active).get_mods().is_empty() {
+        return Err(Fail::Lua(Throwable::runtime(
+            "not ported: the DEFAULT map with active map mods",
+        )));
+    }
+    let mut groups = MapGroups::new();
+    // MapGroups.createGroups() defaults includeVanilla=true and includeChallenges=false.
+    groups.create_groups(
+        &client.fs,
+        &[],
+        mods.get(active).get_map_order(),
+        true,
+        false,
+    );
+    if groups.get_number_of_groups() != 1 {
+        return Err(Fail::Java(Throwable::runtime(
+            "GameMap is DEFAULT but there are multiple worlds to choose from",
+        )));
+    }
+    let dirs = groups
+        .get_map_directories_in_group(0)
+        .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
+    let resolved = dirs.join(";");
+    s.state.game.borrow_mut().game_map = resolved.clone();
+    Ok(resolved)
+}
+
 fn spawn_regions(s: &Rc<super::exposer::JavaStatics>, cf: &FrameRef) -> Result<i32, Fail> {
     want_args(0, false, 0)?;
     let client = s.state.client.borrow().clone().ok_or_else(|| {
@@ -65,36 +103,7 @@ fn spawn_regions(s: &Rc<super::exposer::JavaStatics>, cf: &FrameRef) -> Result<i
     })?;
     let map = s.state.game.borrow().game_map.clone();
     let maps = if map == "DEFAULT" {
-        let mut mods = s.state.active_mods.borrow_mut();
-        let active = mods
-            .get_by_id("currentGame")
-            .map_err(|e| Fail::Lua(Throwable::runtime(format!("{}: {}", e.class, e.message))))?;
-        if !mods.get(active).get_mods().is_empty() {
-            return Err(Fail::Lua(Throwable::runtime(
-                "not ported: createRegionFile with active map mods",
-            )));
-        }
-        let mut groups = MapGroups::new();
-        // MapGroups.createGroups() defaults includeVanilla=true and includeChallenges=false.
-        groups.create_groups(
-            &client.fs,
-            &[],
-            mods.get(active).get_map_order(),
-            true,
-            false,
-        );
-        if groups.get_number_of_groups() != 1 {
-            return Err(Fail::Lua(Throwable::runtime(format!(
-                "createRegionFile expected one map group for DEFAULT, found {}",
-                groups.get_number_of_groups()
-            ))));
-        }
-        let dirs = groups
-            .get_map_directories_in_group(0)
-            .map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
-        let resolved = dirs.join(";");
-        s.state.game.borrow_mut().game_map = resolved.clone();
-        resolved
+        default_map(s)?
     } else {
         map
     };

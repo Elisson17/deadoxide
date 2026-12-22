@@ -1278,6 +1278,14 @@ fn loading_steps_match_original() {
     check("loadingsteps", &[&scratch, &sql.to_string_lossy()]);
 }
 
+/// What the OnLoadMapZones handlers register, fired twice, then zones over the map's edges (tools/oracle.sh mapzones).
+#[test]
+fn map_zones_match_original() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/mapzones_script.lua");
+    let scratch = oracle_scratch("mapzones") + "-test";
+    check("mapzones", &[&scratch, &script.to_string_lossy()]);
+}
+
 /// zombie.world.DictionaryData.parseInfoLoadList over the installed vanilla scripts.
 #[test]
 fn new_game_script_item_dictionary_matches_original() {

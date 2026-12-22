@@ -101,6 +101,8 @@ pub struct State {
     pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
+    /// What the `OnLoadMapZones` handlers register into
+    pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -760,6 +762,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_map_zones::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::global(name) {
         return Some(f);
     }
@@ -1150,6 +1155,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_map_zones::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
         return Some(f);
     }
@@ -1367,6 +1375,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_map_zones::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_spawn_select::instance_method(class, name) {
