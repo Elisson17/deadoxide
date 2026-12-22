@@ -154,6 +154,8 @@ game_case() {
   fi
   ./target/release/pz-dump "$name" "$ROOT" "$scratch" "$@" >target/oracle/$name.rust.txt 2>target/oracle/$name.rust.err \
     || { tail -5 target/oracle/$name.rust.err; echo "FAIL $name (pz-dump)"; fail=1; return; }
+  # rust_filter: the same for what the port's session logs to stdout
+  [ -n "$rust_filter" ] && sed -i "$rust_filter" "target/oracle/$name.rust.txt"
   if cmp -s target/oracle/$name.java.txt target/oracle/$name.rust.txt; then
     [ "$golden" = 1 ] && sha256sum target/oracle/$name.java.txt | cut -d' ' -f1 >tests/golden/engine/$name.$OS.sha256
     echo "OK   $name: $(wc -l <target/oracle/$name.java.txt | tr -d ' ') lines identical"

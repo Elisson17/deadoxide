@@ -49,6 +49,32 @@ pub struct FoodSave {
 }
 
 impl FoodSave {
+    /// zombie.inventory.types.Food.multiplyFoodValues
+    pub fn multiply_food_values(&mut self, percentage: f32) {
+        let part = |v: i32| (v as f32 * percentage) as i32;
+        self.boredom_change *= percentage;
+        self.unhappy_change *= percentage;
+        self.hung_change *= percentage;
+        self.flu_reduction = part(self.flu_reduction);
+        self.thirst_change *= percentage;
+        self.pain_reduction *= percentage;
+        self.food_sickness_change = part(self.food_sickness_change);
+        self.end_change *= percentage;
+        self.stress_change *= percentage;
+        self.fatigue_change *= percentage;
+        self.calories *= percentage;
+        self.carbohydrates *= percentage;
+        self.proteins *= percentage;
+        self.lipids *= percentage;
+        self.poison_power = part(self.poison_power);
+    }
+
+    /// zombie.inventory.types.Food.consumeHunger
+    pub fn consume_hunger(&mut self, real_used_hunger: f32) {
+        let used = (real_used_hunger / self.hung_change).abs();
+        self.multiply_food_values(1.0f32 - used);
+    }
+
     /// zombie.inventory.types.Food.load after `super.load`.
     pub fn load(b: &mut ByteBuffer) -> Result<Self, String> {
         let mut f = FoodSave {

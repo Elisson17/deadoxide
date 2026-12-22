@@ -138,8 +138,8 @@ pub struct MapObjectObject {
     class: &'static JavaClass,
     /// `container`, then `secondaryContainers`, as Lua values (made by the first getContainerByIndex)
     containers: RefCell<Option<Vec<Rc<super::exposed_item_container::MapContainerObject>>>>,
-    /// A floor item's container of one: what `IsoWorldInventoryObject.item` is a Lua value of
-    floor_item: RefCell<Option<Rc<super::exposed_item_container::MapContainerObject>>>,
+    /// IsoWorldInventoryObject.item as a Lua value (made by the first getItem)
+    floor_item: RefCell<Option<Rc<dyn Userdata>>>,
     me: Weak<MapObjectObject>,
 }
 
@@ -474,6 +474,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != "zombie.characters.IsoPlayer" {
         return None;
     }
+    if let Some(f) = super::item_wear::player_method(name) {
+        return Some(f);
+    }
     Some(match name {
         // IsoPlayer.getIndex / getPlayerNum: `playerIndex`
         "getIndex" | "getPlayerNum" => |_, _, cf, n| {
@@ -795,6 +798,26 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             player!(cf, p, hand_item(cf, p, true))
         },
+        // IsoGameCharacter.isEquippedClothing: `wornItems.contains(item)`
+        "isEquippedClothing" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let b = match cf.get(1) {
+                Object::Userdata(item) => super::container_items::is_worn(&me(cf)?, &item)?,
+                _ => false,
+            };
+            ret_bool(cf, b)
+        },
+        // IsoGameCharacter.setPrimaryHandItem / setSecondaryHandItem / removeFromHands: see item_place
+        "setPrimaryHandItem" => |s, t, cf, n| set_hand_item(s, t, cf, n, true),
+        "setSecondaryHandItem" => |s, t, cf, n| set_hand_item(s, t, cf, n, false),
+        "removeFromHands" => |s, t, cf, n| {
+            want_args(n, true, 1)?;
+            let owner = player!(cf, p, p.inventory.owner.upgrade().ok_or_else(npe))?;
+            if let Object::Userdata(item) = cf.get(1) {
+                super::item_place::remove_from_hands(s, t, &owner, &item)?;
+            }
+            ret_bool(cf, true)
+        },
         // IsoGameCharacter.getSecondaryHandItem: `rightHandItem`
         "getSecondaryHandItem" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1034,7 +1057,7 @@ pub(super) fn unequipped_weight(
 }
 
 /// Item.getActualWeight of the script FindItem / getItem gives for `name` (`module`: for a name without one).
-fn weight_of_script(scripts: &ScriptManager, module: &str, name: &str) -> Option<f32> {
+pub(super) fn weight_of_script(scripts: &ScriptManager, module: &str, name: &str) -> Option<f32> {
     let full = crate::zombie::inventory::runtime::item::module_dot_type(module, Some(name))?;
     scripts.item(&full).map(script_actual_weight)
 }
@@ -1103,20 +1126,9 @@ pub(super) fn actual_weight(scripts: &ScriptManager, item: &InventoryItem) -> Re
 
 /// The Lua object of a hand item (`leftHandItem` for the primary hand), nil for an empty hand.
 fn hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> super::exposer::Ret {
-    let saved = {
-        let c = &p.player.borrow().character;
-        if primary {
-            c.left_hand
-        } else {
-            c.right_hand
-        }
-    };
-    let Some(saved) = saved else {
-        return ret(cf, Object::Nil);
-    };
     let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
-    let o = super::exposed_inventory_item::saved_item_object(&owner, saved)?;
-    ret(cf, o)
+    let v = super::item_place::hand(&owner, primary)?;
+    ret(cf, v.map_or(Object::Nil, Object::Userdata))
 }
 
 /// IsoGameCharacter.isPrimaryHandItem / isSecondaryHandItem of argument 1: `item != null && hand == item`.
@@ -1124,22 +1136,31 @@ fn is_hand_item(cf: &FrameRef, p: &IsoPlayerObject, primary: bool) -> Result<boo
     let Object::Userdata(item) = cf.get(1) else {
         return Ok(false);
     };
-    let saved = {
-        let c = &p.player.borrow().character;
-        if primary {
-            c.left_hand
-        } else {
-            c.right_hand
-        }
-    };
-    let Some(saved) = saved else {
-        return Ok(false);
-    };
     let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
-    Ok(matches!(
-        super::exposed_inventory_item::saved_item_object(&owner, saved)?,
-        Object::Userdata(h) if Rc::ptr_eq(&h, &item)
-    ))
+    Ok(super::item_place::hand(&owner, primary)?.is_some_and(|h| Rc::ptr_eq(&h, &item)))
+}
+
+fn set_hand_item(
+    s: &Rc<JavaStatics>,
+    t: &mut crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread,
+    cf: &FrameRef,
+    n: i32,
+    primary: bool,
+) -> super::exposer::Ret {
+    want_args(n, true, 1)?;
+    let u = me(cf)?;
+    let p = u
+        .as_any()
+        .downcast_ref::<IsoPlayerObject>()
+        .ok_or_else(npe)?;
+    let owner = p.inventory.owner.upgrade().ok_or_else(npe)?;
+    let item = match cf.get(1) {
+        Object::Nil => None,
+        Object::Userdata(_) => Some(super::exposed_inventory_item::item_arg(cf, 1)?),
+        o => return Err(super::exposed_methods::type_error("InventoryItem", &o)),
+    };
+    super::item_place::set_hand(s, t, &owner, primary, item.as_ref())?;
+    Ok(0)
 }
 
 /// The ids of the items IsoGameCharacter.isEquipped answers true for: worn (`wornItems`) or in a hand.
@@ -1200,6 +1221,28 @@ fn contents_weight(scripts: &ScriptManager, item: &InventoryItem) -> Result<f32,
     })
 }
 
+/// zombie.iso.IsoGridSquare.getTotalWeightOfItemsOnFloor of the loaded square.
+pub(super) fn floor_weight(s: &JavaStatics, at: (i32, i32, i32)) -> Result<f32, Fail> {
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    with_world(s, |g, _| {
+        let sq = g.get_grid_square(at.0, at.1, at.2).ok_or_else(npe)?;
+        let mut total = 0.0f32;
+        for o in &sq.objects {
+            if let Some(ClassSave::WorldInventory(w)) = o.save.as_ref().map(|v| &v.class) {
+                if let Some(item) = &w.item {
+                    total +=
+                        unequipped_weight(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+                }
+            }
+        }
+        Ok(total)
+    })
+}
+
 /// ItemContainer.getContentsWeight: the sum of the items' getUnequippedWeight, in order.
 pub(super) fn container_contents_weight(
     scripts: &ScriptManager,
@@ -1250,6 +1293,26 @@ fn inventory_weight(
     Ok(total)
 }
 
+/// zombie.inventory.ItemContainer.getCapacityWeight (see `inventory_method`)
+pub(super) fn capacity_weight(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<f32, Fail> {
+    let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() else {
+        return super::exposed_item_container::plain_capacity_weight(s, u);
+    };
+    let owner = inv.owner.upgrade().ok_or_else(npe)?;
+    let client = s.state.client.borrow().clone();
+    let shared = client
+        .as_ref()
+        .and_then(|c| c.shared.get())
+        .ok_or_else(|| not_ported("ScriptManager"))?;
+    let multiplier = s
+        .state
+        .zomboid_globals
+        .borrow()
+        .field("equippedOrWornEncumbranceMultiplier");
+    let w = inventory_weight(&shared.scripts, &owner.player.borrow(), multiplier);
+    w.map_err(|e| not_ported(&e))
+}
+
 fn inventory_method(name: &str) -> Option<Imp> {
     Some(match name {
         // ItemContainer.getCapacityWeight of a player's inventory: 0 for a ghost or unlimited carry (cheats, which
@@ -1260,23 +1323,7 @@ fn inventory_method(name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() else {
-                let w = super::exposed_item_container::plain_capacity_weight(s, cf)?;
-                return super::exposed_methods::ret_float(cf, w);
-            };
-            let owner = inv.owner.upgrade().ok_or_else(npe)?;
-            let client = s.state.client.borrow().clone();
-            let shared = client
-                .as_ref()
-                .and_then(|c| c.shared.get())
-                .ok_or_else(|| not_ported("ScriptManager"))?;
-            let multiplier = s
-                .state
-                .zomboid_globals
-                .borrow()
-                .field("equippedOrWornEncumbranceMultiplier");
-            let w = inventory_weight(&shared.scripts, &owner.player.borrow(), multiplier)
-                .map_err(|e| not_ported(&e))?;
+            let w = capacity_weight(s, &u)?;
             super::exposed_methods::ret_float(cf, w)
         },
         _ => return None,
@@ -1724,18 +1771,12 @@ fn map_object_method(name: &str) -> Option<Imp> {
                 let Some(item) = item else {
                     return ret(cf, Object::Nil);
                 };
-                let c = ItemContainer {
-                    items: vec![item],
-                    ..ItemContainer::default()
-                };
-                *o.floor_item.borrow_mut() = Some(
-                    super::exposed_item_container::MapContainerObject::new(c, o.me.clone()),
-                );
+                let item = super::item_place::loose_item(item)?;
+                *super::item_place::item_of(&item)?.world_item.borrow_mut() = Some(o.me.clone());
+                *o.floor_item.borrow_mut() = Some(item);
             }
-            let c = o.floor_item.borrow().clone().ok_or_else(npe)?;
-            let root = super::exposed_inventory_item::ItemsRoot::Map(Rc::downgrade(&c));
-            let item = super::exposed_inventory_item::item_object(&root, &[0])?;
-            ret(cf, item)
+            let item = o.floor_item.borrow().clone().ok_or_else(npe)?;
+            ret(cf, Object::Userdata(item))
         },
         _ => return None,
     })

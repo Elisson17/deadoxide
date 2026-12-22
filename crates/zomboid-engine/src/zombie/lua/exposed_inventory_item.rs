@@ -30,11 +30,13 @@ const INVENTORY_ITEM: &str = "zombie.inventory.InventoryItem";
 /// The Lua lists of a container and of the bags in it, by path (see LoadedItemObject), made by the first getItems.
 pub type ItemLists = RefCell<std::collections::HashMap<Vec<usize>, Rc<ArrayListObject>>>;
 
-/// The outermost container an item or a bag lies in: a player's inventory or the container of a map object.
+/// The outermost container an item or a bag lies in: a player's inventory, the container of a map object, or none (a
+/// floor item, one just made or taken out: it holds itself).
 #[derive(Clone)]
 pub enum ItemsRoot {
     Player(Weak<IsoPlayerObject>),
     Map(Weak<MapContainerObject>),
+    Loose(Rc<super::item_place::LooseItem>),
 }
 
 impl ItemsRoot {
@@ -42,6 +44,7 @@ impl ItemsRoot {
         match (self, other) {
             (ItemsRoot::Player(a), ItemsRoot::Player(b)) => a.ptr_eq(b),
             (ItemsRoot::Map(a), ItemsRoot::Map(b)) => a.ptr_eq(b),
+            (ItemsRoot::Loose(a), ItemsRoot::Loose(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -61,6 +64,7 @@ impl ItemsRoot {
                 let c = m.c.borrow();
                 f(&c, None)
             }
+            ItemsRoot::Loose(l) => f(&l.c.borrow(), None),
         }
     }
     pub fn write<R>(&self, f: impl FnOnce(&mut ItemContainer) -> R) -> Result<R, Fail> {
@@ -75,31 +79,49 @@ impl ItemsRoot {
                 let mut c = m.c.borrow_mut();
                 Ok(f(&mut c))
             }
+            ItemsRoot::Loose(l) => Ok(f(&mut l.c.borrow_mut())),
         }
     }
-    fn lists<R>(&self, f: impl FnOnce(&ItemLists) -> R) -> Result<R, Fail> {
+    pub(super) fn lists<R>(&self, f: impl FnOnce(&ItemLists) -> R) -> Result<R, Fail> {
         match self {
             ItemsRoot::Player(p) => Ok(f(&p.upgrade().ok_or_else(npe)?.inventory.lists)),
             ItemsRoot::Map(m) => Ok(f(&m.upgrade().ok_or_else(npe)?.lists)),
+            ItemsRoot::Loose(l) => Ok(f(&l.lists)),
         }
     }
-    /// The root container's own Lua value.
-    pub fn container(&self) -> Result<Object, Fail> {
-        Ok(Object::Userdata(match self {
-            ItemsRoot::Player(p) => p.upgrade().ok_or_else(npe)?.inventory.clone(),
-            ItemsRoot::Map(m) => m.upgrade().ok_or_else(npe)?,
-        }))
+    /// The root container's own Lua value (None: a loose item lies in none).
+    pub fn container(&self) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+        Ok(match self {
+            ItemsRoot::Player(p) => Some(p.upgrade().ok_or_else(npe)?.inventory.clone()),
+            ItemsRoot::Map(m) => Some(m.upgrade().ok_or_else(npe)?),
+            ItemsRoot::Loose(_) => None,
+        })
     }
 }
 
-/// An item of a container (`owner`): `path[0]` indexes its `items`, each further index the inner container's `items`
-/// of the bag before it.
-pub struct LoadedItemObject {
+/// Where an item lies: `path[0]` indexes the `items` of `owner`'s container, each further index the inner container's
+/// `items` of the bag before it.
+#[derive(Clone)]
+pub struct Place {
     pub owner: ItemsRoot,
     pub path: Vec<usize>,
+}
+
+/// An InventoryItem as a Lua value: the same one wherever the item moves (`item_place`).
+pub struct LoadedItemObject {
+    pub place: RefCell<Place>,
     class: &'static JavaClass,
     /// InventoryContainer.container as a Lua value (one object, as the field is one ItemContainer)
-    bag: RefCell<Option<Rc<BagContainerObject>>>,
+    bag: RefCell<Option<Weak<BagContainerObject>>>,
+    /// `container` when it is one made from Lua (the loot window's floor container), which only lists the item
+    pub listed: RefCell<Option<Weak<super::exposed_item_container::ContainerObject>>>,
+    /// `worldItem`: the map object it is the floor item of
+    pub world_item: RefCell<Option<Weak<super::exposed_player::MapObjectObject>>>,
+    /// `container` was set to null while the item stayed in the container's list (ItemContainer.Remove(String))
+    pub no_container: std::cell::Cell<bool>,
+    /// `jobType` and `jobDelta`: what a timed action shows on the item (not saved)
+    pub job_type: RefCell<Option<String>>,
+    pub job_delta: std::cell::Cell<f32>,
 }
 
 impl LoadedItemObject {
@@ -109,22 +131,30 @@ impl LoadedItemObject {
         t: ItemType,
     ) -> Result<LoadedItemObject, Fail> {
         Ok(LoadedItemObject {
-            owner,
-            path,
+            place: RefCell::new(Place { owner, path }),
             class: class_named(class_of(t)?),
             bag: RefCell::new(None),
+            listed: RefCell::new(None),
+            world_item: RefCell::new(None),
+            no_container: std::cell::Cell::new(false),
+            job_type: RefCell::new(None),
+            job_delta: std::cell::Cell::new(0.0),
         })
     }
-    fn bag_container(&self) -> Rc<BagContainerObject> {
-        self.bag
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                Rc::new(BagContainerObject {
-                    owner: self.owner.clone(),
-                    path: self.path.clone(),
-                })
-            })
-            .clone()
+    pub(super) fn place(&self) -> Place {
+        self.place.borrow().clone()
+    }
+    pub(super) fn set_place(&self, place: Place) {
+        *self.place.borrow_mut() = place;
+    }
+    pub(super) fn bag_container(&self, me: &Rc<dyn Userdata>) -> Rc<BagContainerObject> {
+        let mut bag = self.bag.borrow_mut();
+        if let Some(b) = bag.as_ref().and_then(Weak::upgrade) {
+            return b;
+        }
+        let b = Rc::new(BagContainerObject { item: me.clone() });
+        *bag = Some(Rc::downgrade(&b));
+        b
     }
 }
 
@@ -134,9 +164,10 @@ impl Userdata for LoadedItemObject {
     }
     /// InventoryItem.toString: `getFullType() + ":" + super.toString()`
     fn java_to_string(&self) -> String {
-        let full = self
+        let at = self.place();
+        let full = at
             .owner
-            .read(|c, _| Ok(item_at(&c.items, &self.path).map(|i| i.full_type.clone())))
+            .read(|c, _| Ok(item_at(&c.items, &at.path).map(|i| i.full_type.clone())))
             .ok()
             .flatten()
             .unwrap_or_default();
@@ -222,6 +253,16 @@ fn item_at_mut<'a>(
     Some(item)
 }
 
+/// Runs `f` on the item at a place, writable.
+pub(super) fn write_item<R>(
+    at: &Place,
+    f: impl FnOnce(&mut InventoryItem) -> R,
+) -> Result<R, Fail> {
+    at.owner
+        .write(|c| item_at_mut(&mut c.items, &at.path).map(f))?
+        .ok_or_else(npe)
+}
+
 /// Runs `f` on the receiver's item, writable.
 fn with_item_mut<R>(cf: &FrameRef, f: impl FnOnce(&mut InventoryItem) -> R) -> Result<R, Fail> {
     let u = item_arg(cf, 0)?;
@@ -229,9 +270,7 @@ fn with_item_mut<R>(cf: &FrameRef, f: impl FnOnce(&mut InventoryItem) -> R) -> R
         .as_any()
         .downcast_ref::<LoadedItemObject>()
         .ok_or_else(npe)?;
-    o.owner
-        .write(|c| item_at_mut(&mut c.items, &o.path).map(f))?
-        .ok_or_else(npe)
+    write_item(&o.place(), f)
 }
 
 /// The inner container of the bag at `path` in `items`.
@@ -295,6 +334,9 @@ pub fn items_list(p: &Rc<IsoPlayerObject>) -> Result<Rc<ArrayListObject>, Fail> 
 /// The Lua object of the item at `path`: the one its container's list holds.
 pub fn item_object(root: &ItemsRoot, path: &[usize]) -> Result<Object, Fail> {
     let (last, parent) = path.split_last().ok_or_else(npe)?;
+    if let (ItemsRoot::Loose(l), true) = (root, parent.is_empty()) {
+        return l.object(root);
+    }
     let l = list_for(root, parent)?;
     let o = l.0.borrow().get(*last).cloned().ok_or_else(npe)?;
     Ok(o)
@@ -327,8 +369,9 @@ fn with_item_arg<R>(
         .as_any()
         .downcast_ref::<LoadedItemObject>()
         .ok_or_else(npe)?;
-    o.owner
-        .read(|c, p| f(item_at(&c.items, &o.path).ok_or_else(npe)?, p))
+    let at = o.place();
+    at.owner
+        .read(|c, p| f(item_at(&c.items, &at.path).ok_or_else(npe)?, p))
 }
 
 /// Runs `f` on the receiver's item and its script.
@@ -361,7 +404,7 @@ pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, F
 }
 
 /// The registry id of a JavaObject argument of class `class`.
-fn registry_arg(cf: &FrameRef, i: i32, class: &str) -> Result<&'static str, Fail> {
+pub(super) fn registry_arg(cf: &FrameRef, i: i32, class: &str) -> Result<&'static str, Fail> {
     match cf.get(i) {
         Object::Userdata(u) => u
             .as_any()
@@ -527,8 +570,9 @@ pub(super) fn item_icon(
         .shared
         .get()
         .ok_or_else(|| not_ported("ScriptManager"))?;
-    o.owner.read(|c, _| {
-        let item = item_at(&c.items, &o.path).ok_or_else(npe)?;
+    let at = o.place();
+    at.owner.read(|c, _| {
+        let item = item_at(&c.items, &at.path).ok_or_else(npe)?;
         let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
         let col = if script_complex(script, "iconcolormask").is_some() {
             [1.0; 3]
@@ -1104,6 +1148,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != INVENTORY_ITEM && !class.starts_with("zombie.inventory.types.") {
         return None;
     }
+    let new = super::item_uses::method(name)
+        .or_else(|| super::item_wear::item_method(name))
+        .or_else(|| super::item_state::method(class, name));
+    if new.is_some() {
+        return new;
+    }
     Some(match name {
         "getFullType" => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -1210,8 +1260,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(cf, |_, _| Ok(()))?;
             ret_bool(cf, false)
         },
+        // InventoryItem.updateAge: nothing. PLACEHOLDER: nothing for a Food either (Food.updateAge ages it), nor for the
+        // foods in a bag (InventoryContainer.updateAge)
         // Clothing.updateWetness. PLACEHOLDER: nothing (the world scene's own inventory dries the clothes)
-        "updateWetness" => |_, _, cf, n| {
+        "updateAge" | "updateWetness" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_item(cf, |_, _| Ok(()))?;
             Ok(0)
@@ -1223,8 +1275,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(cf, |_, _| Ok(()))?;
             ret_float(cf, 1.0)
         },
-        // getJobDelta: `jobDelta`, moved only by timed actions, which the session does not run
-        "getInvHeat" | "getMeltingTime" | "getJobDelta" => |_, _, cf, n| {
+        "getInvHeat" | "getMeltingTime" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             with_item(cf, |_, _| Ok(()))?;
             ret_float(cf, 0.0)
@@ -1446,18 +1497,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<LoadedItemObject>()
                 .ok_or_else(npe)?;
-            let (_, parent) = o.path.split_last().ok_or_else(npe)?;
-            if parent.is_empty() {
-                return ret(cf, o.owner.container()?);
-            }
-            let Object::Userdata(bag) = item_object(&o.owner, parent)? else {
-                return Err(npe());
-            };
-            let b = bag
-                .as_any()
-                .downcast_ref::<LoadedItemObject>()
-                .ok_or_else(npe)?;
-            ret(cf, Object::Userdata(b.bag_container()))
+            let c = super::item_place::container_of(o)?;
+            ret(cf, c.map_or(Object::Nil, Object::Userdata))
         },
         // InventoryContainer.getInventory: `container` (an InventoryContainer only: other classes have no such method)
         "getInventory" => |_, _, cf, n| {
@@ -1473,7 +1514,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     "getInventory of an item that is not an InventoryContainer",
                 ));
             }
-            ret(cf, Object::Userdata(o.bag_container()))
+            ret(cf, Object::Userdata(o.bag_container(&u)))
         },
         _ => return None,
     })

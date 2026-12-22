@@ -223,7 +223,7 @@ impl Userdata for MenuClothingAssetObject {
     }
 }
 
-fn menu_body_location(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
+pub(super) fn body_location_arg(cf: &FrameRef, i: i32) -> Result<ResourceLocation, Fail> {
     let id = match cf.get(i) {
         Object::Userdata(u) => u
             .as_any()
@@ -291,7 +291,7 @@ pub(super) fn body_location_object(s: &JavaStatics, location: &ResourceLocation)
     Object::Nil
 }
 
-/// The ResourceLocation of a body location's id object (an ItemBodyLocation registry entry), as menu_body_location.
+/// The ResourceLocation of a body location's id object (an ItemBodyLocation registry entry), as body_location_arg.
 fn location_object_id(o: &Object) -> Option<ResourceLocation> {
     let Object::Userdata(u) = o else {
         return None;
@@ -316,11 +316,12 @@ fn location_object_id(o: &Object) -> Option<ResourceLocation> {
 /// it before the first item whose location comes later in the group. A location the group does not hold is a
 /// NullPointerException in isMultiItem / isExclusive, as in the original; the group's indexOf gives -1 for it.
 /// `remove(item)` compares identity: the menu item's visual is shared by every copy of one item.
-fn menu_worn_set_item(
+pub(super) fn worn_set_item<T>(
     group: &BodyLocationGroup,
-    entries: &mut Vec<(ResourceLocation, Rc<MenuClothingItemObject>)>,
+    entries: &mut Vec<(ResourceLocation, T)>,
     location: ResourceLocation,
-    item: Option<Rc<MenuClothingItemObject>>,
+    item: Option<T>,
+    same: impl Fn(&T, &T) -> bool,
 ) -> Result<(), Fail> {
     let find = |r: &ResourceLocation| {
         group
@@ -359,10 +360,7 @@ fn menu_worn_set_item(
         }
     }
     if let Some(item) = item {
-        if let Some(i) = entries
-            .iter()
-            .position(|(_, worn)| Rc::ptr_eq(&worn.visual, &item.visual))
-        {
+        if let Some(i) = entries.iter().position(|(_, worn)| same(worn, &item)) {
             entries.remove(i);
         }
         let at = index_of(&location);
@@ -372,6 +370,28 @@ fn menu_worn_set_item(
             .unwrap_or(entries.len());
         entries.insert(insert_at, (location, item));
     }
+    Ok(())
+}
+
+/// The ClothingItem asset of every item script (`Item.getClothingItemAsset`), loaded once.
+pub(super) fn load_clothing_assets(s: &JavaStatics) -> Result<(), Fail> {
+    if s.state.menu_clothing_assets.borrow().is_some() {
+        return Ok(());
+    }
+    let error = |e: String| Fail::Lua(Throwable::runtime(format!("clothing registry: {e}")));
+    let client = s.state.client.borrow().clone();
+    let client = client.ok_or_else(|| error("no client".into()))?;
+    let shared = client.shared.get();
+    let shared = shared.ok_or_else(|| error("before ScriptManager.Load".into()))?;
+    let loaded = crate::zombie::inventory::runtime::world::Scripts::new_with_clothing(
+        &shared.scripts,
+        &client.root,
+    )
+    .map_err(|e| error(e.to_string()))?;
+    let assets = (0..shared.scripts.items.len())
+        .map(|i| loaded.clothing_item(i).cloned())
+        .collect();
+    *s.state.menu_clothing_assets.borrow_mut() = Some((assets, loaded.decals.clone()));
     Ok(())
 }
 
@@ -594,9 +614,8 @@ fn class_simple_name(class: &JavaClass) -> &'static str {
 
 /// zombie.Lua.LuaManager.GlobalObject.instof (`instanceof`) for the objects the port has: false for null; a name
 /// in the exposer's typeMap (each exposed class by the text after the last '.' of `Class.toString()`, plus
-/// "function" and "table") is `isInstance`; else the LuaClosure / LuaJavaInvoker / KahluaTableImpl names. The
-/// port's classes carry no superclass chain, so a userdata is an instance of its own class only: an instanceof
-/// by a superclass or interface name answers false here (UNKNOWN whether the original agrees, not measured).
+/// "function" and "table") is `isInstance`; else the LuaClosure / LuaJavaInvoker / KahluaTableImpl names. A userdata's
+/// superclasses and interfaces are `CLASS_SUPERS`'.
 fn instance_of_name(o: &Object, name: &str) -> bool {
     match o {
         Object::Closure(_) => name == "function" || name == "LuaClosure",
@@ -605,9 +624,29 @@ fn instance_of_name(o: &Object, name: &str) -> bool {
             name == "LuaJavaInvoker"
                 && f.class().name == "se.krka.kahlua.integration.expose.LuaJavaInvoker"
         }
-        Object::Userdata(u) => u.class().name.rsplit('.').next() == Some(name),
+        Object::Userdata(u) => {
+            let class = u.class().name;
+            class.rsplit('.').next() == Some(name) || class_supers(class).any(|s| s == name)
+        }
         _ => false,
     }
+}
+
+/// Per class Lua can hold, the exposed names of its superclasses and interfaces: LuaJavaClassExposer.typeMap as the
+/// original answers (case luasupers; the file is that case's Java output).
+pub const CLASS_SUPERS: &str = include_str!("class_supers.txt");
+
+fn class_supers(class: &str) -> impl Iterator<Item = &'static str> {
+    static ROWS: std::sync::OnceLock<std::collections::HashMap<&str, &str>> =
+        std::sync::OnceLock::new();
+    let rows = ROWS.get_or_init(|| {
+        let rows = CLASS_SUPERS.lines();
+        rows.filter_map(|l| l.split_once(' ')).collect()
+    });
+    rows.get(class)
+        .copied()
+        .unwrap_or_default()
+        .split_whitespace()
 }
 
 /// The written ones of LuaManager.GlobalObject's global functions this module owns.
@@ -675,21 +714,7 @@ pub fn global(name: &str) -> Option<Imp> {
                 }
             };
             let body_location = value("bodylocation").unwrap_or_default();
-            if s.state.menu_clothing_assets.borrow().is_none() {
-                let loaded = crate::zombie::inventory::runtime::world::Scripts::new_with_clothing(
-                    &shared.scripts,
-                    &client.root,
-                )
-                .map_err(|e| {
-                    Fail::Lua(Throwable::runtime(format!(
-                        "instanceItem clothing registry: {e}"
-                    )))
-                })?;
-                let assets = (0..shared.scripts.items.len())
-                    .map(|i| loaded.clothing_item(i).cloned())
-                    .collect();
-                *s.state.menu_clothing_assets.borrow_mut() = Some((assets, loaded.decals.clone()));
-            }
+            load_clothing_assets(s)?;
             let (asset, decals) = s
                 .state
                 .menu_clothing_assets
@@ -1857,7 +1882,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_desc(cf, |d| d.torso.clone())?;
             ret_str(cf, Some(&v))
         },
-        // SurvivorDesc.setWornItem: `wornItems.setItem(location, item)` (WornItems.setItem, see menu_worn_set_item)
+        // SurvivorDesc.setWornItem: `wornItems.setItem(location, item)` (WornItems.setItem, see worn_set_item)
         ("zombie.characters.SurvivorDesc", "setWornItem") => |s, _, cf, n| {
             want_args(n, true, 2)?;
             let desc = this::<SurvivorDescObject>(cf)?;
@@ -1865,7 +1890,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<SurvivorDescObject>()
                 .ok_or_else(npe)?;
-            let location = menu_body_location(cf, 1)?;
+            let location = body_location_arg(cf, 1)?;
             let items = match &*desc.1 {
                 super::exposed_inventory_item::WornItemsObject::Descriptor(items) => {
                     Rc::clone(items)
@@ -1899,7 +1924,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     visual,
                 })
             });
-            menu_worn_set_item(&group, &mut items.borrow_mut(), location, item)?;
+            worn_set_item(&group, &mut items.borrow_mut(), location, item, |a, b| {
+                Rc::ptr_eq(&a.visual, &b.visual)
+            })?;
             Ok(0)
         },
         ("zombie.characters.SurvivorDesc", "getWornItem") => |_, _, cf, n| {
@@ -1909,7 +1936,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .as_any()
                 .downcast_ref::<SurvivorDescObject>()
                 .ok_or_else(npe)?;
-            let location = menu_body_location(cf, 1)?;
+            let location = body_location_arg(cf, 1)?;
             let items = match &*desc.1 {
                 super::exposed_inventory_item::WornItemsObject::Descriptor(items) => items,
                 _ => return Err(npe()),

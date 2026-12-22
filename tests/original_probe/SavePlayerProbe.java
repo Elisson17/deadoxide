@@ -93,6 +93,14 @@ public final class SavePlayerProbe extends SaveProbeBase {
     static void runProbe(String[] args) throws Exception {
         PrintStream result = System.out;
         System.setOut(System.err);
+        dump(load(args));
+        result.print(out);
+        result.flush();
+        System.exit(0);
+    }
+
+    /** Boots the client's Lua and loads player 1 of the save in args[1], copied into the scratch cache args[0]. */
+    static IsoPlayer load(String[] args) throws Exception {
         game = SavePlayerProbe.class.getClassLoader();
         LuaGameProbe.init(new String[] {args[0], "shared", "client"});
         zombie.core.skinnedmodel.population.PopTemplateManager.instance.init();
@@ -142,10 +150,7 @@ public final class SavePlayerProbe extends SaveProbeBase {
                 player.getBodyDamage().setOverallBodyHealth(0);
                 player.setHealth(0);
             }
-            dump(player);
+            return player;
         }
-        result.print(out);
-        result.flush();
-        System.exit(0);
     }
 }

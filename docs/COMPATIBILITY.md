@@ -3706,8 +3706,8 @@ for the calls written in the 1242 Lua files outside the debug UIs.
 |---|---|---|
 | global functions | 500 | 115 |
 | static methods and constructors | 396 | 123 |
-| instance method names | 3753 | 847 on some class, 540 on every class that has the name |
-| all | 4649 | 1085 (23%), or 778 (17%) counting only the complete names |
+| instance method names | 3753 | 986 on some class, 612 on every class that has the name |
+| all | 4649 | 1224 (26%), or 850 (18%) counting only the complete names |
 
 - Limits: read from the text, so the class of the receiver is not known; names the Lua also defines are left out; written does not mean
   compared with the original nor that every overload is there.
@@ -3720,5 +3720,22 @@ Interface: 18 of the 32 items, 22.9% of the original's lines.
 - Rerun: `luagame` failed in the first pass (the 1-ulp `PZMath.clamp` overload the JVM picks, noted above) and was identical, 58,520,067
   bytes, when run again; item 4 counts by that second run.
 - Kept from 2026-12-08: the `objects_lua` test of family 7 (its build script is refused with "access denied" on this PC, cause UNKNOWN).
-- The Lua area's score is now `docs/lua_api_measure.json`: 778 of the 4649 Java functions the Lua calls are written for every class
+- The Lua area's score is now `docs/lua_api_measure.json`: at the change, 778 of the 4649 Java functions the Lua calls are written for every class
   that has the name (16.7%). It was 20% times the files that execute. The total goes from 41.4% to 40.8% by this change of ruler alone.
+
+### Items and containers from Lua (2026-12-22, Windows, game 42.23)
+
+`sh tools/oracle.sh luaitems` → `OK   luaitems: 3449 lines identical`: the original and the port load the same saved player and run
+the same `tests/luaitems_script.lua` (searches by type and tag, counts, uses, weights and room, a bag moved in and out, removals,
+hands, 44 getters of every carried item plus those of its class, a few setters, worn items). `sh tools/oracle.sh luasupers`: the superclasses and interfaces of every exposed class, which the global `instanceof` now
+follows (before, it answered true for the object's own class only).
+
+- One item is one Lua value wherever it moves (`lua/item_place.rs`); `lua/container_items.rs`, `container_search.rs`,
+  `item_uses.rs`, `item_state.rs` and `item_wear.rs` hold the ItemContainer, uses, item state and worn item methods.
+- **The changes live only in the Lua session: nothing is written back to the save yet**, and the simulated player does not follow.
+- NOT PORTED: `AddItem(String)` on a saved player, `AddItems(type, count)`, `FindAndReturn` and `getNumberOfItem` with lists,
+  `contains(item, doInv)`, a washer that is running, vehicles, taking out an item that is worn or in a hand (refused; the original
+  allows it), the hand models and the `Weapon` animation variable of `setPrimaryHandItem`; taking off a garment the inventory
+  has no room for (the original drops it, here it stays); wearing an item from outside the inventory (refused); fertilized eggs.
+- PLACEHOLDER: `updateAge` ages no food in the session (the script calls it since `instanceof` answers for superclasses).
+- Not covered by the comparison: item classes the saved player does not carry, containers of the map, multiplayer.

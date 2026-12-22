@@ -2,10 +2,10 @@
  "files": 1242,
  "total": {
   "called": 4649,
-  "some": 1085,
-  "all": 778,
+  "some": 1224,
+  "all": 850,
   "callSites": 56259,
-  "callSitesSome": 36726
+  "callSitesSome": 38773
  },
  "global": {
   "called": 500,
@@ -23,9 +23,9 @@
  },
  "method": {
   "called": 3753,
-  "some": 847,
-  "all": 540,
+  "some": 986,
+  "all": 612,
   "callSites": 31450,
-  "callSitesSome": 14773
+  "callSitesSome": 16820
  }
 }

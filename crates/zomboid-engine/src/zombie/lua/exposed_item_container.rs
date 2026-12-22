@@ -5,12 +5,11 @@ use std::rc::Rc;
 
 use super::exposed_methods::{
     bool_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, string_arg, type_error, want_args,
+    ArrayListObject,
 };
 use std::rc::Weak;
 
-use super::exposed_inventory_item::{
-    bag_at_mut, item_at, item_object, list_for, ItemLists, ItemsRoot, LoadedItemObject,
-};
+use super::exposed_inventory_item::{bag_at_mut, item_at, list_for, ItemLists, ItemsRoot, Place};
 use super::exposed_player::{IsoPlayerObject, MapObjectObject, PlayerInventoryObject};
 use super::exposer::{class_named, Fail, Imp};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
@@ -25,7 +24,23 @@ const ITEM_CONTAINER: &str = "zombie.inventory.ItemContainer";
 pub struct ContainerObject {
     pub c: RefCell<ItemContainer>,
     /// `items` as a Lua list: the Lua values of the items AddItem put here, in step with `c.items` (their copies)
-    items: RefCell<Option<Rc<super::exposed_methods::ArrayListObject>>>,
+    items: RefCell<Option<Rc<ArrayListObject>>>,
+    me: Weak<ContainerObject>,
+}
+
+impl ContainerObject {
+    fn new(c: ItemContainer) -> Rc<ContainerObject> {
+        Rc::new_cyclic(|me| ContainerObject {
+            c: RefCell::new(c),
+            items: RefCell::new(None),
+            me: me.clone(),
+        })
+    }
+    /// The container of a Lua value that is one.
+    pub fn weak(u: &Rc<dyn Userdata>) -> Result<Weak<ContainerObject>, Fail> {
+        let o = u.as_any().downcast_ref::<ContainerObject>();
+        Ok(o.ok_or_else(npe)?.me.clone())
+    }
 }
 
 impl Userdata for ContainerObject {
@@ -87,13 +102,7 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             }
             _ => return Err(not_ported("ItemContainer.new with these arguments")),
         }
-        ret(
-            cf,
-            Object::Userdata(Rc::new(ContainerObject {
-                c: RefCell::new(c),
-                items: RefCell::new(None),
-            })),
-        )
+        ret(cf, Object::Userdata(ContainerObject::new(c)))
     })
 }
 
@@ -149,9 +158,8 @@ impl Userdata for MapContainerObject {
 
 /// The inner container of an item that is an InventoryContainer, as a Lua value.
 pub struct BagContainerObject {
-    pub owner: ItemsRoot,
-    /// the bag's path (see LoadedItemObject)
-    pub path: Vec<usize>,
+    /// the bag itself, `containingItem`: kept, so that the container's identity is the item's
+    pub item: Rc<dyn Userdata>,
 }
 
 impl Userdata for BagContainerObject {
@@ -160,10 +168,13 @@ impl Userdata for BagContainerObject {
     }
     /// ItemContainer.toString with the parent null (a bag in an inventory has no parent object)
     fn java_to_string(&self) -> String {
-        let ty = self
+        let Ok(at) = super::item_place::item_of(&self.item).map(|o| o.place()) else {
+            return "ItemContainer".into();
+        };
+        let ty = at
             .owner
             .read(|c, _| {
-                Ok(match item_at(&c.items, &self.path) {
+                Ok(match item_at(&c.items, &at.path) {
                     Some(InventoryItem {
                         kind: ItemKind::Container(b),
                         ..
@@ -182,14 +193,14 @@ impl Userdata for BagContainerObject {
 /// ItemContainer.getCapacityWeight of a container whose parent is no character: getContentsWeight
 pub(super) fn plain_capacity_weight(
     s: &Rc<super::exposer::JavaStatics>,
-    cf: &FrameRef,
+    u: &Rc<dyn Userdata>,
 ) -> Result<f32, Fail> {
     let client = s.state.client.borrow().clone();
     let shared = client
         .as_ref()
         .and_then(|c| c.shared.get())
         .ok_or_else(|| not_ported("ScriptManager"))?;
-    with_container(cf, |c, _| {
+    with_container_of(u, |c, _| {
         super::exposed_player::container_contents_weight(&shared.scripts, c)
     })?
     .map_err(|e| not_ported(&e))
@@ -204,13 +215,21 @@ fn with_container<R>(
     let Object::Userdata(u) = cf.get(0) else {
         return Err(npe());
     };
+    with_container_of(&u, f)
+}
+
+fn with_container_of<R>(
+    u: &Rc<dyn Userdata>,
+    f: impl FnOnce(&mut ItemContainer, Owner) -> R,
+) -> Result<R, Fail> {
     if let Some(o) = u.as_any().downcast_ref::<ContainerObject>() {
         return Ok(f(&mut o.c.borrow_mut(), Owner::None));
     }
     if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
-        return b
+        let at = super::item_place::item_of(&b.item)?.place();
+        return at
             .owner
-            .write(|c| bag_at_mut(&mut c.items, &b.path).map(|c| f(c, Owner::Item)))?
+            .write(|c| bag_at_mut(&mut c.items, &at.path).map(|c| f(c, Owner::Item)))?
             .ok_or_else(npe);
     }
     if let Some(m) = u.as_any().downcast_ref::<MapContainerObject>() {
@@ -241,20 +260,35 @@ fn lua_made(cf: &FrameRef) -> Result<Rc<dyn Userdata>, Fail> {
     }
 }
 
-/// An outermost container and a container path in it.
-type Loaded = (ItemsRoot, Vec<usize>);
-
-fn loaded(u: &Rc<dyn Userdata>) -> Result<Option<Loaded>, Fail> {
+/// The outermost container and the path in it of a container that owns its items; None for one made from Lua.
+pub(super) fn loaded(u: &Rc<dyn Userdata>) -> Option<Place> {
+    let root = |owner| {
+        Some(Place {
+            owner,
+            path: Vec::new(),
+        })
+    };
     if let Some(inv) = u.as_any().downcast_ref::<PlayerInventoryObject>() {
-        return Ok(Some((ItemsRoot::Player(inv.owner.clone()), Vec::new())));
-    }
-    if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
-        return Ok(Some((b.owner.clone(), b.path.clone())));
+        return root(ItemsRoot::Player(inv.owner.clone()));
     }
     if let Some(m) = u.as_any().downcast_ref::<MapContainerObject>() {
-        return Ok(Some((ItemsRoot::Map(m.me.clone()), Vec::new())));
+        return root(ItemsRoot::Map(m.me.clone()));
     }
-    Ok(None)
+    let b = u.as_any().downcast_ref::<BagContainerObject>()?;
+    Some(super::item_place::item_of(&b.item).ok()?.place())
+}
+
+/// ItemContainer.items as its Lua list, for any container.
+pub(super) fn items_of(u: &Rc<dyn Userdata>) -> Result<Rc<ArrayListObject>, Fail> {
+    if let Some(o) = u.as_any().downcast_ref::<ContainerObject>() {
+        return Ok(o
+            .items
+            .borrow_mut()
+            .get_or_insert_with(Default::default)
+            .clone());
+    }
+    let at = loaded(u).ok_or_else(|| type_error(ITEM_CONTAINER, &Object::Userdata(u.clone())))?;
+    list_for(&at.owner, &at.path)
 }
 
 /// The `name` property of the sprite of the container's parent object (None without one).
@@ -294,12 +328,7 @@ fn get_capacity(c: &ItemContainer, owner: Owner) -> i32 {
 }
 
 /// IsoGameCharacter.hasTrait of a player argument (`characterTraits.get`).
-fn player_has_trait(cf: &FrameRef, i: i32, id: &str) -> Result<bool, Fail> {
-    let Object::Userdata(u) = cf.get(i) else {
-        return Err(not_ported(
-            "ItemContainer.getEffectiveCapacity of a non-player character",
-        ));
-    };
+fn player_has_trait(u: &Rc<dyn Userdata>, id: &str) -> Result<bool, Fail> {
     let p = u
         .as_any()
         .downcast_ref::<IsoPlayerObject>()
@@ -311,9 +340,45 @@ fn player_has_trait(cf: &FrameRef, i: i32, id: &str) -> Result<bool, Fail> {
     Ok(has)
 }
 
+/// zombie.inventory.ItemContainer.getEffectiveCapacity: getCapacity; with a character, unless the parent is a character
+/// or a body or the type is "floor", Organized gives `(int) max(capacity * 1.3F, capacity + 1)`, else Disorganized
+/// `(int) max(capacity * 0.7F, 1.0F)`
+pub(super) fn effective_capacity(
+    u: &Rc<dyn Userdata>,
+    chr: Option<&Rc<dyn Userdata>>,
+) -> Result<i32, Fail> {
+    let (cap, plain) = with_container_of(u, |c, owner| {
+        (
+            get_capacity(c, owner),
+            matches!(owner, Owner::Character(_)) || c.r#type == "floor",
+        )
+    })?;
+    let Some(chr) = chr.filter(|_| !plain) else {
+        return Ok(cap);
+    };
+    if player_has_trait(chr, "base:organized")? {
+        return Ok((cap as f32 * 1.3f32).max((cap + 1) as f32) as i32);
+    }
+    if player_has_trait(chr, "base:disorganized")? {
+        return Ok((cap as f32 * 0.7f32).max(1.0f32) as i32);
+    }
+    Ok(cap)
+}
+
+/// `parent` of a container of a map object.
+pub(super) fn parent_object(u: &Rc<dyn Userdata>) -> Option<Rc<MapObjectObject>> {
+    let m = u.as_any().downcast_ref::<MapContainerObject>()?;
+    m.parent.upgrade()
+}
+
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != ITEM_CONTAINER {
         return None;
+    }
+    if let Some(f) =
+        super::container_items::method(name).or_else(|| super::container_search::method(name))
+    {
+        return Some(f);
     }
     Some(match name {
         "setExplored" => |_, _, cf, n| {
@@ -343,28 +408,18 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let v = with_container(cf, |c, o| get_capacity(c, o))?;
             ret_int(cf, v)
         },
-        // ItemContainer.getEffectiveCapacity: getCapacity; with a character, unless the parent is a character or a body
-        // or the type is "floor", Organized gives `(int) max(capacity * 1.3F, capacity + 1)`, else Disorganized
-        // `(int) max(capacity * 0.7F, 1.0F)`
         "getEffectiveCapacity" => |_, _, cf, n| {
             want_args(n, true, 1)?;
-            let chr_nil = cf.get(1).is_nil();
-            let (cap, plain) = with_container(cf, |c, owner| {
-                (
-                    get_capacity(c, owner),
-                    chr_nil || matches!(owner, Owner::Character(_)) || c.r#type == "floor",
-                )
-            })?;
-            if plain {
-                return ret_int(cf, cap);
-            }
-            if player_has_trait(cf, 1, "base:organized")? {
-                return ret_int(cf, (cap as f32 * 1.3f32).max((cap + 1) as f32) as i32);
-            }
-            if player_has_trait(cf, 1, "base:disorganized")? {
-                return ret_int(cf, (cap as f32 * 0.7f32).max(1.0f32) as i32);
-            }
-            ret_int(cf, cap)
+            let Object::Userdata(u) = cf.get(0) else {
+                return Err(npe());
+            };
+            let chr = match cf.get(1) {
+                Object::Nil => None,
+                Object::Userdata(p) => Some(p),
+                o => return Err(type_error("IsoGameCharacter", &o)),
+            };
+            let v = effective_capacity(&u, chr.as_ref())?;
+            ret_int(cf, v)
         },
         // ItemContainer.getItems: `items`, one list per container (the player's inventory, a bag's inner container, an
         // empty Lua-made one)
@@ -373,45 +428,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            if let Some(o) = u.as_any().downcast_ref::<ContainerObject>() {
-                let l = o
-                    .items
-                    .borrow_mut()
-                    .get_or_insert_with(Default::default)
-                    .clone();
-                return ret(cf, Object::Userdata(l));
-            }
-            let (owner, path) = loaded(&u)?.ok_or_else(npe)?;
-            let l = list_for(&owner, &path)?;
+            let l = items_of(&u)?;
             ret(cf, Object::Userdata(l))
-        },
-        // ItemContainer.contains(InventoryItem): `items.contains(item)`, the container's own list only (an item is in
-        // the container of its path's parent; the overloads taking a type name are NOT PORTED)
-        "contains" => |_, _, cf, n| {
-            want_args(n, true, 1)?;
-            let Object::Userdata(arg) = cf.get(1) else {
-                return Err(not_ported("ItemContainer.contains with these arguments"));
-            };
-            let Some(item) = arg
-                .as_any()
-                .downcast_ref::<super::exposed_inventory_item::LoadedItemObject>()
-            else {
-                return Err(not_ported("ItemContainer.contains with these arguments"));
-            };
-            let Object::Userdata(u) = cf.get(0) else {
-                return Err(npe());
-            };
-            let mine = match loaded(&u)? {
-                Some((owner, path)) => {
-                    owner.same(&item.owner)
-                        && item
-                            .path
-                            .split_last()
-                            .is_some_and(|(_, parent)| parent == path.as_slice())
-                }
-                None => false,
-            };
-            ret_bool(cf, mine)
         },
         // ItemContainer.getContainingItem: `containingItem`, the bag of a bag's inner container, else null
         "getContainingItem" => |_, _, cf, n| {
@@ -419,48 +437,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() else {
-                with_container(cf, |_, _| ())?;
-                return ret(cf, Object::Nil);
-            };
-            let item = item_object(&b.owner, &b.path)?;
-            ret(cf, item)
-        },
-        // ItemContainer.getItemsFromCategory: getAllCategory, a new list of the items whose getCategory equals it (the
-        // player's inventory and a bag's inner container; a Lua-made container's is empty)
-        "getItemsFromCategory" => |_, _, cf, n| {
-            want_args(n, true, 1)?;
-            let cat = super::exposed_methods::string_arg(cf, 1)?.ok_or_else(npe)?;
-            let Object::Userdata(u) = cf.get(0) else {
-                return Err(npe());
-            };
-            let mut out = Vec::new();
-            if let Some((owner, path)) = loaded(&u)? {
-                let l = list_for(&owner, &path)?;
-                for o in l.0.borrow().iter() {
-                    if let Object::Userdata(i) = o {
-                        if super::exposed_inventory_item::category(i.class().name) == cat {
-                            out.push(o.clone());
-                        }
-                    }
-                }
-            } else if let Some(c) = u.as_any().downcast_ref::<ContainerObject>() {
-                for o in c.items.borrow().iter().flat_map(|l| l.0.borrow().clone()) {
-                    if let Object::Userdata(i) = &o {
-                        if super::exposed_inventory_item::category(i.class().name) == cat {
-                            out.push(o.clone());
-                        }
-                    }
-                }
-            } else {
-                return Err(npe());
-            }
-            ret(
-                cf,
-                Object::Userdata(Rc::new(super::exposed_methods::ArrayListObject(
-                    RefCell::new(out),
-                ))),
-            )
+            with_container(cf, |_, _| ())?;
+            let item = super::item_place::containing_item(&u)?;
+            ret(cf, item.map_or(Object::Nil, Object::Userdata))
         },
         // ItemContainer.removeItemsFromProcessItems: `currentCell.addToProcessItemsRemove(items)` (and the item sounds
         // of a non-floor container): nothing here, the session's cell processes no items (the world scene does)
@@ -469,41 +448,6 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_container(cf, |_, _| ())?;
             Ok(0)
         },
-        // ItemContainer.AddItem(InventoryItem) on the loot window's floor container: `items.add(item)` once. NOT PORTED:
-        // on another container, and what it does to the item (its container, the processed items)
-        "AddItem" => |s, _, cf, n| {
-            if let Object::String(_) = cf.get(1) {
-                return super::exposed_boot::add_item_of_type(s, cf, n);
-            }
-            want_args(n, true, 1)?;
-            let u = lua_made(cf)?;
-            let o = u
-                .as_any()
-                .downcast_ref::<ContainerObject>()
-                .ok_or_else(npe)?;
-            let Object::Userdata(item) = cf.get(1) else {
-                return ret(cf, Object::Nil);
-            };
-            let i = item
-                .as_any()
-                .downcast_ref::<LoadedItemObject>()
-                .ok_or_else(|| not_ported("ItemContainer.AddItem with these arguments"))?;
-            let copy = i
-                .owner
-                .read(|c, _| item_at(&c.items, &i.path).cloned().ok_or_else(npe))?;
-            let list = o
-                .items
-                .borrow_mut()
-                .get_or_insert_with(Default::default)
-                .clone();
-            let mut c = o.c.borrow_mut();
-            if !c.items.iter().any(|x| x.id == copy.id) {
-                c.items.push(copy);
-                c.draw_clean = false;
-                list.0.borrow_mut().push(Object::Userdata(item.clone()));
-            }
-            ret(cf, Object::Userdata(item))
-        },
         // ItemContainer.getOutermostContainer: this when no item contains it, else the outermost container of the one
         // holding that item (a bag's: up its path to the player's inventory)
         "getOutermostContainer" => |_, _, cf, n| {
@@ -511,11 +455,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            if let Some(b) = u.as_any().downcast_ref::<BagContainerObject>() {
-                return ret(cf, b.owner.container()?);
-            }
             with_container(cf, |_, _| ())?;
-            ret(cf, Object::Userdata(u))
+            let mut outer = u;
+            while let Some(c) = super::item_place::outer_container(&outer)? {
+                outer = c;
+            }
+            ret(cf, Object::Userdata(outer))
         },
         // ItemContainer.getVehiclePart: `vehiclePart`, null for every container handed to Lua (none is a vehicle's)
         "getVehiclePart" => |_, _, cf, n| {
@@ -562,7 +507,13 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             let Object::Userdata(u) = cf.get(0) else {
                 return Err(npe());
             };
-            let mine = matches!(loaded(&u)?, Some((ItemsRoot::Player(_), _)));
+            let mine = matches!(
+                loaded(&u),
+                Some(Place {
+                    owner: ItemsRoot::Player(_),
+                    ..
+                })
+            );
             ret_bool(cf, mine)
         },
         // ItemContainer.getDisplayType: the containing item's name (a bag: NOT PORTED, its type), else the parent's
