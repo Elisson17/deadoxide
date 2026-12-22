@@ -787,11 +787,18 @@ pub(super) fn method(name: &str) -> Option<Imp> {
             let v = have_this_key_id(s, &receiver(cf)?, int_arg(cf, 1)?)?;
             ret(cf, or_nil(v))
         },
-        // ItemContainer.AddItem(InventoryItem): see item_place. (String) and (String, float) make an item: the menu's
-        // descriptor container only
+        // ItemContainer.AddItem(InventoryItem): see item_place. (String) makes an item: exposed_boot in the menu's
+        // descriptor container, new_game_player in a loaded one. NOT PORTED: (String, float) in a loaded one
         // DoAddItem / DoAddItemBlind (InventoryItem): AddItem
         "AddItem" | "DoAddItem" | "DoAddItemBlind" => |s, t, cf, n| {
-            if let Object::String(_) = cf.get(1) {
+            if let Object::String(ty) = cf.get(1) {
+                let c = receiver(cf)?;
+                let menu = c.as_any().is::<super::exposed_boot::ItemContainerObject>();
+                if n == 2 && !menu {
+                    let ty = String::from_utf16_lossy(&ty);
+                    let item = super::new_game_player::add_item_type(s, t, &c, &ty)?;
+                    return ret(cf, item);
+                }
                 return super::exposed_boot::add_item_of_type(s, cf, n);
             }
             want_args(n, true, 1)?;

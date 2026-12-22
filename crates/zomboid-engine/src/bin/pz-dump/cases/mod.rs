@@ -93,6 +93,7 @@ cases! {
     msstartup,
     msstate,
     newgamedress,
+    newgamerules,
     newgamesave,
     options,
     outfitrandom,

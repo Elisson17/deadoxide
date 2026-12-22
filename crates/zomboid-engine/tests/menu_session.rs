@@ -1130,9 +1130,49 @@ fn new_game_enters_rosewood_with_the_customized_character() {
         "iso.IsoWorld",
         "network.BodyDamageSync.instance",
         "vehicles.VehiclesDB2.init",
+        // the new game's rules: loot, sandbox, dictionary, recipes and the new character
+        "inventory.ItemPickerJava.Parse",
+        "inventory.ItemPickerJava.InitSandboxLootSettings",
+        "SandboxOptions.getInstance",
+        "SandboxOptions.updateFromLua",
+        "SandboxOptions.doesPowerGridExist",
+        "SandboxOptions.handleOldZombiesFile2",
+        "ZomboidGlobals.toLua",
+        "inventory.ItemConfigurator.Preprocess",
+        "world.WorldDictionary.init",
+        "world.WorldDictionary.onWorldLoaded",
+        "scripting.ScriptManager.PostTileDefinitions",
+        "scripting.ScriptManager.PostWorldDictionaryInit",
+        "scripting.ScriptManager.checkAutoLearn",
+        "scripting.ScriptManager.checkMetaRecipes",
+        "scripting.ScriptManager.VerifyAllCraftRecipesAreLearnable",
+        "scripting.ScriptManager.hasLoadErrors",
+        "entity.components.spriteconfig.SpriteConfigManager.HasLoadErrors",
+        "characters.IsoPlayer.applyTraits",
+        "iso.IsoWorld.getLuaTraits",
+        "characters.SurvivorDesc.getCharacterProfession",
+        "characters.professions.CharacterProfessionDefinition.getCharacterProfessionDefinition",
+        "characters.professions.CharacterProfessionDefinition.hasGrantedRecipes",
+        "core.Core.initPoisonousBerry",
+        "core.Core.initPoisonousMushroom",
+        "Lua.LuaEventManager.triggerEvent(OnNewGame)",
+        "Lua.LuaEventManager.triggerEvent(OnPostMapLoad)",
     ] {
         assert!(!reported.contains(member), "{member}: {reported:?}");
     }
+    let poisonous = &session.world_load.poisonous;
+    assert!(poisonous.poisonous_berry.is_some() && poisonous.poisonous_mushroom.is_some());
+    // Slow Reader and no profession: Fitness and Strength start at 5, and the starting items are in the inventory
+    session
+        .run_lua(
+            "local player = getPlayer()
+         if player:getPerkLevel(Perks.Fitness) ~= 5 or player:getPerkLevel(Perks.Strength) ~= 5 then error('levels') end
+         if player:getXp():getXP(Perks.Strength) ~= Perks.Strength:getTotalXpForLevel(5) then error('xp') end
+         local ring = player:getInventory():getFirstTypeRecurse('KeyRing')
+         if not ring or not ring:getName():contains('Riley Rose') then error('key ring') end
+         if not player:getInventory():getFirstTypeRecurse('IDcard') then error('ID card') end",
+        )
+        .expect("the new character's levels and items");
     for _ in 0..2100 {
         session.frame(false).expect("loading intro");
     }
@@ -1145,6 +1185,24 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     );
     session.frame(false).expect("enter the world");
     assert_eq!(session.states.current, Some(MenuState::Ingame));
+    // OnCreatePlayer ran to its end, and the foraging window opens and draws
+    assert!(session.boot_errors.is_empty(), "{:?}", session.boot_errors);
+    session
+        .run_lua(
+            "ISSearchWindow.toggleWindow(getPlayer())
+         local window = ISSearchWindow.players[getPlayer()]
+         if not window or not window:getIsVisible() then error('search window') end
+         if #window.searchFocus.options < 2 then error('no focus category') end",
+        )
+        .expect("open the search window");
+    for _ in 0..3 {
+        session.frame(false).expect("draw the search window");
+    }
+    assert!(
+        session.ingame_errors.is_empty(),
+        "{:?}",
+        session.ingame_errors
+    );
 
     let start = session
         .world_start

@@ -28,12 +28,12 @@ fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
+/// A client session that continued a copy of `save`, with `emit` defined.
+pub fn session(root: &Path, scratch: &str, save: &Path) -> Result<MenuSession, String> {
     let io = |e: std::io::Error| e.to_string();
     let cache = Path::new(scratch);
     copy_missing(save, &cache.join("Saves/Sandbox/saved-player")).map_err(io)?;
     std::fs::write(cache.join("latestSave.ini"), "saved-player\nSandbox\n").map_err(io)?;
-    let script = std::fs::read_to_string(script).map_err(io)?;
     let mut s = MenuSession::boot(root, scratch, 0, true)?;
     {
         let mut game = s.lm.statics.state.game.borrow_mut();
@@ -51,6 +51,11 @@ fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) 
         return Err(format!("the player did not load: {:?}", s.world_load.logged));
     }
     s.run_lua(EMIT)?;
+    Ok(s)
+}
+
+fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
+    let mut s = session(root, scratch, save)?;
     if case == "forageinit" {
         let client = s.lm.statics.state.client.borrow().clone();
         let client = client.ok_or("no client startup")?;
@@ -58,6 +63,12 @@ fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) 
         *client.rand_standard.borrow_mut() = rand(RAND_STANDARD_SEED);
         *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
     }
+    run_script(&mut s, script)
+}
+
+/// What the script emitted, then its failure.
+pub fn run_script(s: &mut MenuSession, script: &Path) -> Result<String, String> {
+    let script = std::fs::read_to_string(script).map_err(|e| e.to_string())?;
     let result = s.run_lua(&script);
     let table = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaitemsOut"));
     let Ok(Object::Table(t)) = table else {

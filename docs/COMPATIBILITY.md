@@ -512,8 +512,8 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   mergeRoomsOntoMetaCell's two `DebugType.General.error` lines (duplicate id / meta id); they are ported now, and the
   `basements` (5098 lines) and `mapmeta` (4953) oracles are still identical. (Corrected: this note said whether the
   game logs the same 4 rooms was UNKNOWN.) Not compared: `Max #ZONES on one chunk is 27` (`processZones`, not ported).
-- NOT PORTED: `SandboxOptions.applySettings` (GameTime's start date, day length, start time), `updateFromLua` (no
-  `map_sand.bin`), `handleOldZombiesFile1` (`zombies.ini`), a new world's basements (placements from the seed and
+- NOT PORTED (`SandboxOptions.applySettings`, `updateFromLua` and `handleOldZombiesFile1` were, until 2026-12-22): a new
+  world's basements (placements from the seed and
   `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
   (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
   (`player_buildings.bin`), the Lua world events, the parts of a chunk's data listed under "The first cell of a load"
@@ -3911,16 +3911,15 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   real GL context, and how sky, water and puddles look next to the original.
 - NOT PORTED: `OnClimateManagerInit` is not fired in Lua (ClimateColorInfo and WeatherPeriod are not exposed); its one vanilla
   handler, ClimateMain.lua's, is replayed from the player's file, a mod's handler is not run.
-- NOT PORTED: `OnNewGame` (SpawnItems' starting items are given by the client; xpUpdate's `getFitness():init()` is not called).
-  `OnLoadMapZones` was left out here too; it now runs (next section).
+- `OnNewGame` and `OnLoadMapZones` were left out here; both now run (sections below).
 - Checks: loadingsteps, gameloading, gamestates, luaboot, worldinit, vehicles, vehload, gametime, climate, newgamesave, luagame, luaitems,
   luabody, luasprites, luadoors and msstartup identical; engine tests pass but the path-dependent golden `msstartup` in a worktree. The new-game
   test asserts that none of these steps is still reported.
 
 ### Foraging definitions (2026-12-22, Windows)
 
-- In the world window the search mode's manager is made for the player (`CharacterTrait.get`). NOT PORTED: the search window
-  itself (`ISSearchWindow` stops at `PerkFactory.Perks.FromString`); `OnCreatePlayer` prints that once per game.
+- In the world window the search mode's manager is made for the player (`CharacterTrait.get`). The search window
+  opened from it draws too (see "The rules of a new game" below).
 - `Foraging/forageSystem.lua`'s `init` runs to its end when a game loads; `menu_session`'s new-game test asserts no Lua error on
   the way and a filled loot table.
 - Measured: `sh tools/oracle.sh forageinit`, 160635 lines identical to the original game's Java and Lua on one save, both
@@ -3976,3 +3975,35 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   side's 1-ulp variation in 9 values of BootstrapConnectPopup), the new-game test loads without a Lua error. Engine tests pass but
   the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
   `zomboid-scene` build.
+
+## The rules of a new game (2026-12-22)
+
+- CORRECTED: a new game lost the player's sandbox choices. `SandboxOptions.updateFromLua` now reads `SandboxVars` back and
+  `applySettings` gives `GameTime` its start date, day length and start time.
+- Measured: `sh tools/oracle.sh newgamerules`, 64126 lines identical to the original classes on one save. Compared:
+  `ItemConfigurator.Preprocess`'s ids of every string and tile; the poisonous berry and mushroom for 16 seeds; every option after
+  `updateFromLua`, with `GameTime.init` (helicopter draws included) for each start time, day length, month and helicopter setting;
+  a new character of every profession, of every trait, and two mixes: `applyTraits` (levels, XP, boosts, weight, traits), granted,
+  auto-learned and meta recipes, `Fitness.init`, HaloTextHelper's queue; then `tests/newgamerules_script.lua`: `Perks.FromString`,
+  `learnRecipe` with every MetaRecipe, `LevelPerk` up to 10 with xpUpdate's handler, `Translator.getText`, `AddItem(String)`,
+  `nameAfterDescriptor`, `monogramAfterDescriptor` and `createKeyRing`.
+- Printed sorted, so NOT compared: the order of recipes and halo lines (a Java `HashMap` keyed by perk follows identity hashes).
+- Found by it and fixed: "very underweight" did not set the weight; `Translator.getText` from Lua was missing, which cut the
+  LevelPerk handler short after a learned recipe.
+- Wired in `IsoWorld.init`, no oracle of their own: `ItemPickerJava.Parse` and `InitSandboxLootSettings` (their code has the `loot`
+  cases), `WorldDictionary.init` (a new game writes `WorldDictionary.bin`; the format has `dictionaryscripts`), `onWorldLoaded`, the script
+  load errors, `handleOldZombiesFile2`, `getLuaTraits`, `OnPostMapLoad`. `menu_session`'s new-game test runs them, `OnNewGame` included,
+  asserts that none is reported as not ported and that no Lua error is raised, and opens and draws the foraging window.
+- PLACEHOLDER: the random values of an item made by `AddItem(String)` or `createKeyRing` come from a generator seeded by one draw, not
+  from the game's stream; `getKnownRecipes()` hands Lua a copy; the new player wears nothing in the session (`Dressup`).
+- NOT PORTED, each message names only this: `AddItem(String)` of an item with entity components (`Base.WaterBottle`, `Base.Axe`) or
+  another OnCreate than the ID cards' (`Base.Locket`); a dictionary whose scripts differ from the save's; `ItemConfig.BuildBuckets`;
+  `ZombiePopulationManager.playerSpawnedAt`; `HaloTextHelper.update` and its drawing; `addTextWithArrow` from Lua; the seen hour of
+  the start building's squares; `FluidFilterScript` and `ItemFilterScript` in `PostWorldDictionaryInit`; `SearchMode.update`.
+- Not in the client yet: `zomboid-client` writes `map_t.bin` without the poisonous names, does not save the new player's recipes, and
+  replaces the session's starting items with its own.
+- The forced `--loading` preview has no chosen character: the steps on the player are reported as not ported there.
+- Checks: newgamerules, loadingsteps, forageinit, mapzones, gameloading, gamestates, worldinit, luaboot, luagame, msstartup, luaitems,
+  newgamesave, dictionaryscripts, worlddictionary, gametime, sandbox, luabody, luaclient, ingame, itemcreate, loot, newgamedress,
+  playerstart, menuscreens, luadoors, luasprites, clothingitems and saveplayer identical. Engine tests pass but the path-dependent
+  goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` / `zomboid-scene` build.

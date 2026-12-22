@@ -65,6 +65,32 @@ fn runtime(message: impl Into<String>) -> Fail {
     Fail::Lua(Throwable::runtime(message.into()))
 }
 
+/// zombie.iso.IsoWorld.getLuaTraits: the traits the creation screen gave (setLuaTraits).
+pub(super) fn lua_traits(session: &MenuSession) -> Result<Vec<ResourceLocation>, String> {
+    let pending = session.lm.statics.state.character_spawn.borrow();
+    trait_ids(pending.traits.as_deref())
+}
+
+fn trait_ids(traits: Option<&ArrayListObject>) -> Result<Vec<ResourceLocation>, String> {
+    traits.map_or(Ok(Vec::new()), |traits| {
+        traits
+            .0
+            .borrow()
+            .iter()
+            .map(|value| {
+                let Object::Userdata(value) = value else {
+                    return Err("OnInitWorld returned an invalid trait".into());
+                };
+                let trait_value = value
+                    .as_any()
+                    .downcast_ref::<JavaObject>()
+                    .ok_or("OnInitWorld returned an invalid trait")?;
+                ResourceLocation::of(trait_value.id)
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })
+}
+
 /// zombie.Lua.LuaManager.GlobalObject.sanitizeWorldName: the save-folder name typed into the menu.
 fn sanitized_world_name(name: &str) -> String {
     let name = name
@@ -412,23 +438,7 @@ pub(super) fn init_world(session: &mut MenuSession) -> Result<(), String> {
     let appearance = model
         .appearance()
         .ok_or("the new player's appearance was not resolved")?;
-    let traits = pending.traits.as_ref().map_or(Ok(Vec::new()), |traits| {
-        traits
-            .0
-            .borrow()
-            .iter()
-            .map(|value| {
-                let Object::Userdata(value) = value else {
-                    return Err("OnInitWorld returned an invalid trait".into());
-                };
-                let trait_value = value
-                    .as_any()
-                    .downcast_ref::<JavaObject>()
-                    .ok_or("OnInitWorld returned an invalid trait")?;
-                ResourceLocation::of(trait_value.id)
-            })
-            .collect::<Result<Vec<_>, String>>()
-    })?;
+    let traits = trait_ids(pending.traits.as_deref())?;
     let client = session
         .lm
         .statics

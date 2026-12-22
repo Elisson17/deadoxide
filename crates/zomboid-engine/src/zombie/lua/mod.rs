@@ -57,6 +57,7 @@ pub mod lua_event_manager;
 pub mod lua_events_table;
 pub mod lua_manager;
 pub mod map_objects;
+pub mod new_game_player;
 mod saved_character;
 pub mod session_player;
 pub mod session_world;

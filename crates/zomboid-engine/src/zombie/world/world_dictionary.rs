@@ -34,10 +34,39 @@ pub fn collect_erosion_object_names() -> Vec<String> {
 /// gathered by ScriptManager.Load, then ErosionRegions' object names.
 fn register_items_entities_objects(scripts: &ScriptManager) -> Result<DictionaryData, String> {
     let mut data = DictionaryData::new_empty();
-    register_vanilla_items(&mut data, scripts)?;
+    register_items_entities_objects_in(&mut data, scripts)?;
+    Ok(data)
+}
+
+fn register_items_entities_objects_in(
+    data: &mut DictionaryData,
+    scripts: &ScriptManager,
+) -> Result<(), String> {
+    register_vanilla_items(data, scripts)?;
     data.register_entity_load_list(&scripts.entity_parse_order)?;
     data.register_object_name_load_list(&collect_erosion_object_names());
-    Ok(data)
+    Ok(())
+}
+
+/// StringDictionary.parseRegisters, then ScriptsDictionary.parseRegisters
+fn parse_registers(data: &mut DictionaryData, scripts: &ScriptManager) -> Result<(), String> {
+    data.register_string_load_list("Generic", &[])?;
+    let (sprite_configs, overlay_configs) = script_register_lists(scripts);
+    data.register_script_load_list("SpriteConfigs", &sprite_configs)?;
+    data.register_script_load_list("SpriteOverlayConfigs", &overlay_configs)
+}
+
+/// zombie.world.WorldDictionary.init over a save that has its `WorldDictionary.bin`: loaded, then every list parsed
+/// again. The loaded scripts registering nothing new leaves the files as they are (the original writes the same bytes,
+/// and logs nothing: `Log.Info` and the comments do not count as changes). `false` when the scripts differ from the
+/// dictionary's: writing it back, with its log of new and obsolete entries, is NOT PORTED.
+pub fn init_saved(saved: &[u8], scripts: &ScriptManager) -> Result<(DictionaryData, bool), String> {
+    let mut data = DictionaryData::load_from_byte_buffer(saved)?;
+    let before = data.save_to_byte_buffer()?;
+    register_items_entities_objects_in(&mut data, scripts)?;
+    parse_registers(&mut data, scripts)?;
+    let same = data.save_to_byte_buffer()? == before;
+    Ok((data, same))
 }
 
 fn write_bin(save_dir: &Path, data: &DictionaryData) -> Result<(), String> {
@@ -99,11 +128,14 @@ pub fn init_new_game(
     save_world: &str,
     time: &str,
 ) -> Result<DictionaryData, String> {
+    // the world's load made it already (IsoWorld.init) and the save's first write asks for it again
+    if let Ok(saved) = std::fs::read(save_dir.join("WorldDictionary.bin")) {
+        if let (data, true) = init_saved(&saved, scripts)? {
+            return Ok(data);
+        }
+    }
     let mut data = register_items_entities_objects(scripts)?;
-    data.register_string_load_list("Generic", &[])?;
-    let (sprite_configs, overlay_configs) = script_register_lists(scripts);
-    data.register_script_load_list("SpriteConfigs", &sprite_configs)?;
-    data.register_script_load_list("SpriteOverlayConfigs", &overlay_configs)?;
+    parse_registers(&mut data, scripts)?;
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     std::fs::write(
         save_dir.join("WorldDictionaryReadable.lua"),

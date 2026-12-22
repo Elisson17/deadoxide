@@ -48,6 +48,7 @@
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 //! HAND-SPLICED (2026-12-22, branch feat/map-zones): zombie.basements.Basements (298), zombie.basements.BasementsV1 (299), zombie.iso.zones.Zone (300), zombie.iso.zones.VehicleZone (301)
 //! from the Windows luaexpose measurement, for the OnLoadMapZones handlers.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt from the same measurement.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -59,7 +60,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 302] = [
+pub static JAVA_CLASSES: [JavaClass; 304] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -364,10 +365,12 @@ pub static JAVA_CLASSES: [JavaClass; 302] = [
     JavaClass { name: "zombie.basements.BasementsV1", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.zones.Zone", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.zones.VehicleZone", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.HaloTextHelper", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.HaloTextHelper$ColorRGB", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 267] = [
+pub static CLASSES: [Exposed; 269] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2236,6 +2239,20 @@ pub static CLASSES: [Exposed; 267] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("isPreferredZoneForSquare", S::Method(1)), ("VZF_FaceDirection", S::Object(183, "")), ("new", S::Method(1))],
         methods: &[("isFaceDirection", 1), ("toString", 1), ("load", 2), ("getName", 1), ("contains", 1), ("setName", 1), ("save", 2), ("getType", 1), ("difference", 1), ("intersects", 1), ("setType", 1), ("getX", 1), ("getZ", 1), ("getY", 1), ("getRandomUnseenSquareInZone", 1), ("getPolylineOutlineTriangles", 1), ("getClippedSegmentOfPolyline", 1), ("getRandomSquareInZone", 1), ("removeSquare", 1), ("getHeight", 1), ("setY", 1), ("setX", 1), ("setHaveConstruction", 1), ("getHoursSinceLastSeen", 1), ("getOriginalName", 1), ("setOriginalName", 1), ("isRectangle", 1), ("pickRandomLocation", 1), ("getPolygonTriangles", 1), ("getRandomFreeSquareInZone", 1), ("getZombieDensity", 1), ("getTotalArea", 1), ("setPickedXForZoneStory", 1), ("getPointsToLua", 1), ("setPickedYForZoneStory", 1), ("isFullyStreamed", 1), ("setHourSeenToCurrent", 1), ("setW", 1), ("getSquares", 1), ("setH", 1), ("hasWaterSquare", 1), ("getPolylineLength", 1), ("setLastActionTimestamp", 1), ("getLastActionTimestamp", 1), ("isPoint", 1), ("haveCons", 1), ("sendToServer", 1), ("addSquare", 1), ("getWidth", 1), ("Dispose", 1), ("isPolyline", 1), ("isPolygon", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 302,
+        global: Some("HaloTextHelper"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("update", S::Method(1)), ("addGoodText", S::Method(2)), ("addText", S::Method(4)), ("addBadText", S::Method(2)), ("getGoodColor", S::Method(1)), ("addTextWithArrow", S::Method(8)), ("getColorGreen", S::Method(1)), ("getBadColor", S::Method(1)), ("forceNextAddText", S::Method(1)), ("getColorRed", S::Method(1)), ("getColorWhite", S::Method(1)), ("COLOR_WHITE", S::Object(303, "")), ("COLOR_GREEN", S::Object(303, "")), ("COLOR_RED", S::Object(303, "")), ("new", S::Method(1)), ("ColorRGB", S::Nested("zombie.characters.HaloTextHelper$ColorRGB"))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 303,
+        global: Some("ColorRGB"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

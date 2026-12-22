@@ -78,6 +78,8 @@ pub struct IsoPlayerObject {
     pub off_set_ui: std::cell::Cell<(i32, i32)>,
     /// IsoGameCharacter.moodles: the simulated player's (`session_player`), None before the first frame in game
     pub moodles: RefCell<Option<crate::zombie::characters::moodles::moodles::Moodles>>,
+    /// IsoGameCharacter.fitness.exercises, in the order Lua gave them (`new_game_player`)
+    pub exercises: RefCell<Vec<(String, super::new_game_player::FitnessExercise)>>,
     pub parts: RefCell<
         std::collections::HashMap<(&'static str, usize), Rc<super::exposed_character::PartObject>>,
     >,
@@ -386,6 +388,7 @@ impl IsoPlayerObject {
             selected_zones_for_highlight: RefCell::new(Vec::new()),
             off_set_ui: std::cell::Cell::new((0, 0)),
             moodles: RefCell::new(None),
+            exercises: Default::default(),
         })
     }
 

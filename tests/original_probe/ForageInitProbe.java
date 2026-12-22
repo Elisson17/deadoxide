@@ -46,8 +46,27 @@ public final class ForageInitProbe {
     static void run(String[] args) throws Exception {
         PrintStream result = System.out;
         System.setOut(System.err);
+        setup(args);
+
+        StringBuilder out = new StringBuilder();
+        LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {
+            out.append(frame.get(0)).append('\n');
+            return 0;
+        });
+        var script = LuaCompiler.loadstring(Files.readString(Path.of(args[2])), "forageinit", LuaManager.env);
+        seed(RandStandard.INSTANCE, 1);
+        seed(RandLua.INSTANCE, 2);
+        Object[] r = LuaManager.caller.pcall(LuaManager.thread, script);
+        if (r[0] != Boolean.TRUE) out.append("ERROR ").append(r[1]).append('\n');
+        result.print(out);
+        result.flush();
+        Runtime.getRuntime().halt(0);
+    }
+
+    /** The save's player and world, as far as the class comment says; stands for the loader thread. */
+    static zombie.characters.IsoPlayer setup(String[] args) throws Exception {
         zombie.core.Core.soundDisabled = true;
-        SavePlayerProbe.load(args);
+        var player = SavePlayerProbe.load(args);
         Path save = Path.of(ZomboidFileSystem.instance.getCurrentSaveDir());
         for (String name : new String[] {"map_sand.bin", "map_t.bin", "erosion.ini", "map_ver.bin"})
             Files.copy(Path.of(args[1]).resolve(name), save.resolve(name),
@@ -69,19 +88,6 @@ public final class ForageInitProbe {
         Field loader = GameLoadingState.class.getDeclaredField("loader");
         loader.setAccessible(true);
         loader.set(null, Thread.currentThread());
-
-        StringBuilder out = new StringBuilder();
-        LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {
-            out.append(frame.get(0)).append('\n');
-            return 0;
-        });
-        var script = LuaCompiler.loadstring(Files.readString(Path.of(args[2])), "forageinit", LuaManager.env);
-        seed(RandStandard.INSTANCE, 1);
-        seed(RandLua.INSTANCE, 2);
-        Object[] r = LuaManager.caller.pcall(LuaManager.thread, script);
-        if (r[0] != Boolean.TRUE) out.append("ERROR ").append(r[1]).append('\n');
-        result.print(out);
-        result.flush();
-        Runtime.getRuntime().halt(0);
+        return player;
     }
 }
