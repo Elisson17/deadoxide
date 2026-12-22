@@ -36,7 +36,7 @@ impl SquareCoord {
         bb.put_int(self.z);
     }
 
-    /// zombie.iso.worldgen.utils.SquareCoord.hashCode: the record's generated ObjectMethods hash -
+    /// zombie.iso.worldgen.utils.SquareCoord: the record's generated ObjectMethods hashCode -
     /// `h = 0; h = 31 * h + Integer.hashCode(x); h = 31 * h + y; h = 31 * h + z` (records start at 0,
     /// unlike Objects.hash/Arrays.hashCode which start at 1), wrapping like the int arithmetic it is.
     pub fn java_hash_code(&self) -> i32 {

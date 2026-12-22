@@ -72,7 +72,7 @@ impl ShoveWeapon {
         Ok(weapon)
     }
 
-    /// CombatManager.ConnectSwing passes both float values to Rand.Next(float,float).
+    /// zombie.CombatManager.attackCollisionCheck passes both float values to Rand.Next(float,float).
     pub fn bare_hands_damage_bounds(item: &crate::zombie::scripting::item::Item) -> Result<(f32,f32), String> {
         Self::from_bare_hands_item(item)?;
         let min = bare_hands_float(item, "minDamage")?;
@@ -166,7 +166,7 @@ pub fn select_shove_target(owner: ShoveOwner, weapon: ShoveWeapon, targets: &[Sh
     best
 }
 
-/// zombie.iso.IsoGameCharacter.getShovingMod/getHittingMod: table, not a lerp.
+/// zombie.characters.IsoGameCharacter.getShovingMod/getHittingMod: table, not a lerp.
 pub fn strength_modifier(level:i32)->f32 {
     match level {1=>0.8,2=>0.85,3=>0.9,4=>0.95,5=>1.0,6=>1.05,7=>1.1,8=>1.15,9=>1.2,10=>1.25,_=>0.75}
 }
@@ -195,7 +195,7 @@ pub fn shove_stagger_time(hit_force:f32,strength:i32)->f32 {
     (35.0*hit_force*stagger_mod).clamp(20.0,30.0)
 }
 
-/// zombie.CombatManager.ConnectSwing: melee center distance / max range,
+/// zombie.CombatManager.attackCollisionCheck: melee center distance / max range,
 /// doubled; very close targets use 1.0. BareHands has RangeFalloff=false.
 pub fn shove_range_delta(owner:ShoveOwner,weapon:ShoveWeapon,target:&ShoveTarget)->f32 {
     let mut range=length_sq(delta(target.position,owner.position)).sqrt()/weapon.max_range;
@@ -219,7 +219,7 @@ pub struct ShoveDamageInput {
     pub total_defense:f32,
 }
 
-/// zombie.CombatManager.ConnectSwing / applyTotalDefense: single ordinary
+/// zombie.CombatManager.attackCollisionCheck / applyTotalDefense: single ordinary
 /// standing BareHands hit, no head/leg floor modifiers. Draw ordering lives
 /// with caller; this pure function does not fabricate an RNG stream.
 pub fn shove_damage_split(input:ShoveDamageInput)->f32 {

@@ -633,7 +633,7 @@ pub struct NativeBitsContext<'a> {
     pub bend_enabled: bool,
 }
 
-/// zombie.iso.IsoWindow.isSheetRopeHere
+/// zombie.iso.objects.IsoWindow.isSheetRopeHere
 fn is_sheet_rope_here(sq: &IsoGridSquare) -> bool {
     [
         F::climbSheetTopW,

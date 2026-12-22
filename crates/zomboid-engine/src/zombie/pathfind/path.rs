@@ -179,7 +179,7 @@ impl PmMover {
         self.allowed_level_transitions = r.allowed_level_transitions.clone();
     }
 
-    /// zombie.pathfind.nativeCode.PMMover.set (PathFindRequest): the request's flags of libPZPathFind's mover.
+    /// zombie.pathfind.PMMover.set (PathFindRequest): the request's flags of libPZPathFind's mover.
     pub fn set_native_request(&mut self, r: &PathFindRequest) {
         self.native = true;
         self.has_target = matches!(

@@ -737,7 +737,7 @@ impl PopulationBridge {
             Ok(())
         })
     }
-    /// zombie.popman.ZombiePopulationManager.worldSound.
+    /// zombie.popman.ZombiePopulationManager.n_worldSound.
     pub fn world_sound(&mut self, x: i32, y: i32, radius: i32, volume: i32) -> io::Result<()> {
         self.call(9, |w| {
             for v in [x, y, radius, volume] {
@@ -746,7 +746,7 @@ impl PopulationBridge {
             Ok(())
         })
     }
-    /// zombie.popman.ZombiePopulationManager.aggroTarget.
+    /// zombie.popman.ZombiePopulationManager.n_aggroTarget.
     pub fn aggro_target(&mut self, id: i32, x: i32, y: i32) -> io::Result<()> {
         self.call(10, |w| {
             for v in [id, x, y] {
