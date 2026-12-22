@@ -3711,3 +3711,14 @@ for the calls written in the 1242 Lua files outside the debug UIs.
 
 - Limits: read from the text, so the class of the receiver is not known; names the Lua also defines are left out; written does not mean
   compared with the original nor that every overload is there.
+
+### The site's percentages measured again (2026-12-22, Windows, game 42.23, commit 6c5d140)
+
+`sh tools/measure_ui.sh` and `sh tools/measure_formats.sh` ran again on 42.23 (they were of 42.21). Formats: 16 of 16 families.
+Interface: 18 of the 32 items, 22.9% of the original's lines.
+
+- Rerun: `luagame` failed in the first pass (the 1-ulp `PZMath.clamp` overload the JVM picks, noted above) and was identical, 58,520,067
+  bytes, when run again; item 4 counts by that second run.
+- Kept from 2026-12-08: the `objects_lua` test of family 7 (its build script is refused with "access denied" on this PC, cause UNKNOWN).
+- The Lua area's score is now `docs/lua_api_measure.json`: 778 of the 4649 Java functions the Lua calls are written for every class
+  that has the name (16.7%). It was 20% times the files that execute. The total goes from 41.4% to 40.8% by this change of ruler alone.

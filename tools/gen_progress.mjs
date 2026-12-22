@@ -57,7 +57,9 @@ const uiProven = ui.items.filter((f) => f.proven);
 const uiScore = uiLines(uiProven) / uiLines(ui.items);
 // `zomboid-lua .. run` and the comparison of tests/lua_require_parity.sh, on Windows with game 42.23.
 const lua = { date: "2026-12-22", ok: 1396, all: 1398, warnings: 22, goldenWarnings: 22 };
-const luaScore = 0.2 * lua.ok / lua.all;
+// The score: docs/lua_api_measure.json, written by `node tools/measure_lua_api.mjs` (Java functions media/lua calls).
+const luaApi = JSON.parse(read("docs/lua_api_measure.json")).total;
+const luaScore = luaApi.all / luaApi.called;
 const areas = [
   { id: "formats", name: "Reading the game's files", weight: 15, score: formatScore, measured: true,
     how: `Measured ${formats.date} on ${formats.platform} at ${formats.commit} by \`${formats.command}\` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.`,
@@ -65,9 +67,10 @@ const areas = [
       `Lot headers (${hb.map}): ${hb.read}/${hb.total} bytes read by the port's LotHeader reader, ${hb.filesReadToEnd}/${hb.files} files to the last byte`,
       `Tile names of the ${tn.map} lot headers: ${tn.foundByGame}/${tn.distinct} are sprites the original game can place (IsoSpriteManager.namedMap); the other ${tn.missingInGame} are missing in the original too ("Missing tile definition"); the port's answer is ${tn.portIdenticalToGame ? "identical" : "NOT identical"} for all ${tn.distinct}`,
       `Checks per family: ${formats.families.map((f) => `${f.id} ${f.checks.map((c) => c.check).join("+")}`).join("; ")}`] },
-  { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore,
-    how: "Measured Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
-    facts: [`Measured ${lua.date} on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files ${lua.ok}/${lua.all} executed without error under partial bindings`,
+  { id: "lua", name: "The game's Lua scripts run", weight: 20, score: luaScore, measured: true,
+    how: `Measured ${lua.date} by \`node tools/measure_lua_api.mjs\`: of the ${luaApi.called} Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.`,
+    facts: [`Java functions called by media/lua: ${luaApi.called}; written for every class: ${luaApi.all}; for some class: ${luaApi.some} (${luaApi.callSitesSome} of the ${luaApi.callSites} call sites)`,
+      `Measured ${lua.date} on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files ${lua.ok}/${lua.all} executed without error under partial bindings`,
       `Warning kinds identical to the real client log on the same run: ${lua.warnings}/${lua.goldenWarnings}`,
       "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"] },
   { id: "render", name: "World rendering", weight: 20, score: 0.58,

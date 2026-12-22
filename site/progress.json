@@ -1,7 +1,7 @@
 {
   "generated": "2026-12-22",
   "game": "Project Zomboid 42.23.0 (Steam build 27379912)",
-  "overall": 41.4,
+  "overall": 40.8,
   "note": "Area values and weighted total are subjective author estimates, not measured full-game parity. Source tests and legacy measurement dates are documented independently.",
   "methodology": {
     "authorEstimate": true,
@@ -294,11 +294,11 @@
       "weight": 15,
       "score": 1,
       "measured": true,
-      "how": "Measured 2026-12-08 on windows at cd147d5 + models-windows (family 9 re-measured; the others from the earlier runs of the same day) by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
+      "how": "Measured 2026-12-22 on windows at 6c5d140 by `sh tools/measure_formats.sh` (results differ by platform: the native libraries and path separators are the OS's): the share of the 16 format families whose every check passed (oracle cases comparing the original Java with the port byte for byte, or real-file tests). The checks cover the installed game's files; mods' own files, and code paths those files never exercise, are not measured.",
       "facts": [
         "Format families read and proven: 16/16",
-        "Lot headers (Muldraugh, KY): 31749022/31749022 bytes read by the port's LotHeader reader, 4065/4065 files to the last byte",
-        "Tile names of the Muldraugh, KY lot headers: 25927/26063 are sprites the original game can place (IsoSpriteManager.namedMap); the other 136 are missing in the original too (\"Missing tile definition\"); the port's answer is identical for all 26063",
+        "Lot headers (Muldraugh, KY): 31749506/31749506 bytes read by the port's LotHeader reader, 4065/4065 files to the last byte",
+        "Tile names of the Muldraugh, KY lot headers: 25891/25957 are sprites the original game can place (IsoSpriteManager.namedMap); the other 66 are missing in the original too (\"Missing tile definition\"); the port's answer is identical for all 25957",
         "Checks per family: 1 lotheaders; 2 lotpack; 3 texturepacks; 4 tiledefs+tilenames; 5 scriptparser+items; 6 translator; 7 test:zomboid-lua:objects_lua+mapzone; 8 chunksave; 9 txtmodels+xscene+animscene+xmodelscene+xmodels+animclips+fbxscene+fbxmodelscene+fbxanimscene+fbxmodels+fbxanims+glbscene+glbmodelscene+glbanimscene+glbmodels+glbanims; 10 fmodbanks+fmodstrings+fmodevents+fmodsamples; 11 fonts; 12 recipes+vehicles; 13 mapmeta+worlddictionary+sandbox+mapver+erosionini+gos+savemeta+visited+isoregion+animalzones+gametime; 14 lotheaders+lotbytes; 15 xui+texturepacks; 16 mods"
       ],
       "percent": 100
@@ -307,16 +307,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.19971387696709583,
-      "how": "Measured Lua no-error ratio times 20% of area weight; the remainder is kept uncredited due to incomplete live Java API. Executing with bounded bindings does not demonstrate gameplay parity.",
+      "score": 0.16734781673478166,
+      "measured": true,
+      "how": "Measured 2026-12-22 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Basis: docs/GLOBAL_COVERAGE.md (2026-12-03 audit at c9dfcb0; domain 50 and the ui area reviewed 2026-12-07 at 0f71235; domains 15, 18, 19 and 50 reviewed 2026-12-13 at e73db2b; domains 10, 16, 19, 32 and 50 reviewed 2026-12-20 at d892b3f; domain 16 reviewed 2026-12-22 at 0309ba8); measured inputs, author weighting",
+        "Java functions called by media/lua: 4649; written for every class: 778; for some class: 1085 (36726 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
       ],
-      "measured": false,
-      "percent": 20
+      "percent": 16.7
     },
     {
       "id": "render",
@@ -373,15 +373,15 @@
       "id": "ui",
       "name": "Menus, interface, settings",
       "weight": 5,
-      "score": 0.227528001756973,
+      "score": 0.22907661774280852,
       "measured": true,
-      "how": "Measured 2026-12-10 on windows at 4d5323c by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
+      "how": "Measured 2026-12-22 on windows at 6c5d140 by `sh tools/measure_ui.sh`: the original game's interface is a fixed list of 32 items (its screens, panels, settings files and the UI plumbing under them), each with the oracle cases that prove it (the original Java vs the port, byte for byte) and the original code it stands for (Lua files and decompiled Java classes or methods). The score is the share of that code's lines in the items whose every oracle case passed on that run; an item without an oracle case counts as not done. A proven item is identical in the scenarios its cases run, not in every branch of its code.",
       "facts": [
-        "Items proven: 17/32; original code covered: 29008/127492 lines",
-        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel)",
-        "Not proven (no oracle yet, or a failing case): main menu background video (Bink); new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; crafting and building windows; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
+        "Items proven: 18/32; original code covered: 29202/127477 lines",
+        "Proven: logo screens (TISLogoState); game state machine and terms of service; main menu state: startup, update, render; main menu screen: the Lua UI built, drawn and clicked; main menu background video (Bink); save info read by Continue and the load screen (getSaveInfo, checkSavePlayerExists); Continue to the loading screen; in-game state control flow; settings file options.ini (Core.loadOptions, saveOptions, ConfigFile and the option classes); options screen; key bindings (keys.ini, rebinding); mod and map info (ChooseGameInfo) and mod loading; credits screen; fonts and text drawing; translations; XUI scripts (skins, styles, layouts) and UI texture packs; load game screen (the Lua list and its buttons); mods screen (ModSelector, mod info, nag panel)",
+        "Not proven (no oracle yet, or a failing case): new game: mode, world, map, sandbox options, spawn; character creation; multiplayer screens (server list, connect, coop); in-game HUD (moodles, clock, equipped items, speed controls, action progress); inventory and loot windows; context menus (world, inventory, moveables); health panel; character info, skills and protection panels; crafting and building windows; world map and mini map; tooltips; in-game menus: pause, death screen, sleep, dialogs; radial menus and gamepad UI; XUI skin and builder on the Lua side"
       ],
-      "percent": 22.8
+      "percent": 22.9
     },
     {
       "id": "audio",
@@ -433,14 +433,14 @@
     "currentSelectedClientTestsPassed": 51,
     "currentTestEvidence": "Latest recorded run at c9dfcb0: selected ordinary engine/client suites (245 + 51) and opt-in original-asset/native/Java fixtures; not re-run during this audit",
     "formatsMeasured": {
-      "date": "2026-12-08",
-      "commit": "cd147d5 + models-windows (family 9 re-measured; the others from the earlier runs of the same day)",
+      "date": "2026-12-22",
+      "commit": "6c5d140",
       "familiesRead": 16,
       "families": 16,
-      "lotheaderBytesRead": 31749022,
-      "lotheaderBytesTotal": 31749022,
-      "tileNamesDistinct": 26063,
-      "tileNamesFoundByGame": 25927,
+      "lotheaderBytesRead": 31749506,
+      "lotheaderBytesTotal": 31749506,
+      "tileNamesDistinct": 25957,
+      "tileNamesFoundByGame": 25891,
       "tileNamesPortIdentical": true
     },
     "luaMeasured": {
