@@ -3778,6 +3778,7 @@ is not there; with the durations, the 12 stats, the hands, the worn items and bo
   each (orange 5.0 s against 5.3 s, cap 1.2 against 1.5, smoke 9.8 against 10.1): a constant, cause UNKNOWN. Calories and carbohydrates
   fall at a near rate and end 0.8 and 0.2 apart (992.9 against 992.1, 51.4 against 51.2) after about 34 s of actions.
 - Still different in the picture: no avatar in the Info panel, a roof missing at the right edge. The port loads no mods. The run logged
-  2 distinct Lua errors, not looked at.
+  2 distinct Lua errors, both in OnGameStart: `IsoSpriteManager.instance` (`CustomTileProps.lua:320`) and `ErosionMain.getInstance`
+  (`DebugDemoTime.lua:334`) are not written.
 - NOT PORTED: containers of the map, the floor, vehicles and dead bodies; a bag's blood level; `CharacterActionAnims` for them. The constants
   that 42.23 added to the exposed classes are missing in `exposed_table.rs` (68 names, mostly constants).
