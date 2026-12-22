@@ -16,7 +16,9 @@ use crate::zombie::characters::hair_outfit_definitions::VisualFail;
 use crate::zombie::characters::survivor_desc::SurvivorDesc;
 use crate::zombie::core::skinnedmodel::visual::human_visual::VisualRefs;
 use crate::zombie::scripting::objects::resource_location::ResourceLocation;
-use crate::zombie::ui::ui_3d_model::{AnimatedModel, MenuAvatarClothing, MenuAvatarFeature};
+use crate::zombie::ui::ui_3d_model::{
+    AnimatedModel, AvatarAppearance, MenuAvatarClothing, MenuAvatarFeature,
+};
 
 /// Appearance copied from the menu descriptor when the world begins loading.
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +323,40 @@ pub(super) fn copy_appearance(
             VisualFail::Java { class, message } => Fail::Java(Throwable::Java { class, message }),
             VisualFail::NotPorted(message) => runtime(message),
         })
+}
+
+/// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.setCharacter of a player: `outfitName = null`, then the
+/// looks of its HumanVisual and worn items (setModelData, populateCharacterModelSlot). Not ported: the attached and
+/// held items; the wounds, bandages, blood, dirt and holes (MenuAvatar does not carry them); an animal.
+pub(super) fn character_appearance(
+    s: &Rc<JavaStatics>,
+    p: &super::exposed_player::IsoPlayerObject,
+    model: &mut AnimatedModel,
+) -> Result<(), Fail> {
+    super::exposed_boot::load_clothing_assets(s)?;
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let shared = client.shared.get().ok_or_else(npe)?;
+    let assets = s.state.menu_clothing_assets.borrow();
+    let (clothing, decals) = assets.as_ref().ok_or_else(npe)?;
+    let (look, _) = SelectedCharacter::from_worn_items(
+        &p.player.borrow(),
+        |full_type| {
+            let at = shared.item_by_full_type.get(full_type)?;
+            clothing.get(*at)?.as_ref()
+        },
+        decals.as_ref(),
+        shared.hair_styles.as_ref(),
+        shared.beard_styles.as_ref(),
+    )
+    .map_err(|e| runtime(&e))?;
+    model.set_appearance(AvatarAppearance {
+        female: look.descriptor.female,
+        skin: look.skin_texture,
+        hair: look.hair,
+        beard: look.beard,
+        clothing: look.clothing,
+    });
+    Ok(())
 }
 
 /// Run the installed OnInitWorld event after the player chose a region and pressed Play.

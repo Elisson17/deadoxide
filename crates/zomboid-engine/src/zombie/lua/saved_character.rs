@@ -4,7 +4,8 @@ use std::path::Path;
 use super::character_spawn::SelectedCharacter;
 use crate::zombie::characters::iso_player::IsoPlayer;
 use crate::zombie::core::skinnedmodel::population::{
-    beard_styles::BeardStyles, hair_styles::HairStyles, outfit_rng::OutfitRng,
+    beard_styles::BeardStyles, clothing_decals::ClothingDecals, clothing_item::ClothingItem,
+    hair_styles::HairStyles, outfit_rng::OutfitRng,
 };
 use crate::zombie::core::skinnedmodel::visual::{
     human_visual::{LiveHumanVisual, VisualRefs},
@@ -22,6 +23,28 @@ impl SelectedCharacter {
         player: &IsoPlayer,
         manager: &ScriptManager,
     ) -> Result<(Self, Vec<ItemVisual>), String> {
+        let scripts = Scripts::new_with_clothing(manager, root)?;
+        Self::from_worn_items(
+            player,
+            |full_type| {
+                scripts
+                    .find_item(full_type)
+                    .and_then(|i| scripts.clothing_item(i))
+            },
+            scripts.decals.as_ref(),
+            HairStyles::init(root).as_ref(),
+            BeardStyles::init(root).as_ref(),
+        )
+    }
+
+    /// `from_saved_player` over assets already loaded; `clothing` is `Item.getClothingItemAsset` of a full type.
+    pub(super) fn from_worn_items<'a>(
+        player: &IsoPlayer,
+        clothing: impl Fn(&str) -> Option<&'a ClothingItem>,
+        decals: Option<&ClothingDecals>,
+        hair: Option<&HairStyles>,
+        beards: Option<&BeardStyles>,
+    ) -> Result<(Self, Vec<ItemVisual>), String> {
         let character = &player.character;
         let mut descriptor = character
             .descriptor
@@ -29,7 +52,6 @@ impl SelectedCharacter {
             .ok_or("saved player has no descriptor")?;
         descriptor.human_visual = LiveHumanVisual::from(&character.visual);
 
-        let scripts = Scripts::new_with_clothing(manager, root)?;
         let mut rng = OutfitRng::default();
         let mut worn = Vec::new();
         let mut hat = None;
@@ -40,22 +62,14 @@ impl SelectedCharacter {
             let Some(item) = character.saved_items.get(*index).and_then(Option::as_ref) else {
                 continue;
             };
-            let Some(asset) = scripts
-                .find_item(&item.full_type)
-                .and_then(|i| scripts.clothing_item(i))
-            else {
+            let Some(asset) = clothing(&item.full_type) else {
                 continue;
             };
             let mut visual = if let Some(visual) = &item.visual {
                 visual.clone()
             } else {
                 let mut picked = Visual::default();
-                picked.pick_uninitialized_values(
-                    asset,
-                    &mut rng,
-                    scripts.decals.as_ref(),
-                    false,
-                )?;
+                picked.pick_uninitialized_values(asset, &mut rng, decals, false)?;
                 ItemVisual {
                     full_type: item.full_type.clone(),
                     tint: picked
@@ -88,12 +102,10 @@ impl SelectedCharacter {
             worn.push(visual);
         }
 
-        let hair = HairStyles::init(root);
-        let beards = BeardStyles::init(root);
         let (female_skins, male_skins) = super::character_spawn::human_skins();
         let refs = VisualRefs {
-            hair_styles: hair.as_ref(),
-            beard_styles: beards.as_ref(),
+            hair_styles: hair,
+            beard_styles: beards,
             hair_common_colors: &[],
             female_skins: &female_skins,
             male_skins: &male_skins,
@@ -118,7 +130,7 @@ impl SelectedCharacter {
             selected.hair = None;
             selected.beard = None;
         } else {
-            if let (Some(category), Some(styles)) = (hat, hair.as_ref()) {
+            if let (Some(category), Some(styles)) = (hat, hair) {
                 selected.hair = styles
                     .alternate_for_hat(
                         selected.descriptor.female,

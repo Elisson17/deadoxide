@@ -157,6 +157,7 @@ struct App {
     video_serial: u64,
     /// The session's draw list last rasterized as the world's UI layer
     last_ui: Vec<zomboid_engine::zombie::core::textures::texture_draw::TextureDraw>,
+    last_avatars: Vec<zomboid_engine::zombie::ui::ui_3d_model::MenuAvatar>,
     avatar_previews: MenuAvatarSystem,
     avatar_preview_error_reported: bool,
     /// `--auto-click`: press the left button as soon as the loading screen shows "click to start"
@@ -369,10 +370,12 @@ impl App {
         self.render_ingame_clock();
         let sprites = self.session.sprites();
         let draws = &sprites.sprite[..sprites.num_sprites];
-        if draws == self.last_ui.as_slice() {
+        let avatars = self.session.menu_avatars();
+        if draws == self.last_ui.as_slice() && avatars == self.last_avatars {
             return Ok(false);
         }
         self.last_ui = draws.to_vec();
+        self.last_avatars = avatars;
         // the GPU UI renderer into a transparent layer (the UI FBO over the world)
         let Some(g) = self.world_ui.as_mut() else {
             return Ok(false);
@@ -381,6 +384,17 @@ impl App {
             g.tex = crate::ui_gpu::target(&g.device, self.size);
             g.size = self.size;
         }
+        // UI3DModel.render: the figure of the character window's Info tab
+        let overlays = self
+            .avatar_previews
+            .render_with_device(&self.session, &g.device, &g.queue)
+            .unwrap_or_else(|error| {
+                if !self.avatar_preview_error_reported {
+                    eprintln!("ingame avatar: {error}");
+                    self.avatar_preview_error_reported = true;
+                }
+                Vec::new()
+            });
         let view = g.tex.create_view(&Default::default());
         g.ui.transparent = true;
         g.ui.render(
@@ -390,7 +404,7 @@ impl App {
             self.size,
             &sprites,
             &mut self.cache,
-            &[],
+            &overlays,
         );
         Ok(true)
     }
@@ -1477,6 +1491,7 @@ pub fn run(
             last_frame: std::time::Instant::now(),
             video_serial: 0,
             last_ui: Vec::new(),
+            last_avatars: Vec::new(),
             avatar_previews: MenuAvatarSystem::new(root),
             avatar_preview_error_reported: false,
             dev_lua: DevLua::load(&args, again)?,

@@ -49,6 +49,12 @@ impl AnimatedModel {
         self.appearance.as_ref()
     }
 
+    /// The looks AnimatedModel.setCharacter copied (`outfitName` becomes null).
+    pub(crate) fn set_appearance(&mut self, looks: AvatarAppearance) {
+        self.outfit_name = None;
+        self.appearance = Some(looks);
+    }
+
     /// zombie.core.skinnedmodel.advancedanimation.AnimatedModel.setSurvivorDesc: copy the live descriptor and
     /// worn visuals. Lazy source values are resolved in HumanVisual.copyFrom's order. With no populated skin
     /// registry that copy throws at getSkinTexture, as in the original headless menu probe.

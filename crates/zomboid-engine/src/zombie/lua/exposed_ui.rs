@@ -1462,11 +1462,19 @@ fn ported_element_method(name: &str) -> Option<Imp> {
             });
             ret(cf, value)
         },
-        // UI3DModel.setCharacter(IsoGameCharacter): `character`. PLACEHOLDER: not kept (the held tool's preview is not
-        // drawn)
-        "setCharacter" => |_, _, cf, n| {
+        // zombie.ui.UI3DModel.setCharacter: `animatedModel.setCharacter(character)`; another value than the player
+        // (null, an animal) is NOT PORTED and leaves the model as it is
+        "setCharacter" => |s, _, cf, n| {
             want_args(n, true, 1)?;
-            with_model(cf, |_| ())?;
+            with_model(cf, |m| match cf.get(1) {
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<super::exposed_player::IsoPlayerObject>()
+                    .map_or(Ok(()), |p| {
+                        super::character_spawn::character_appearance(s, p, &mut m.animated_model)
+                    }),
+                _ => Ok(()),
+            })??;
             Ok(0)
         },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null

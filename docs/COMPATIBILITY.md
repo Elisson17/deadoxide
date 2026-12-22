@@ -3854,7 +3854,10 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   draw from `Rand`; they answered "not ported", and the session went on without a player). They now draw as the original.
   The bleeding time of a saved bullet wound is random after a load in the original too, so it is not compared.
 - A failed Lua call of the interface is now printed once on stderr; before it was silent without ZRS_LUA_ERRORS.
-- NOT PORTED: the 3D figure of the Info tab (`UI3DModel.setCharacter`); `LevelPerk`; the treatment menu of the Health tab;
+- The Info tab's 3D figure (`UI3DModel.setCharacter`) has the player's skin, hair, beard and worn clothes, drawn by the
+  character creation's preview renderer; same looks and place as the original's by eye, on a player in underwear only.
+  NOT PORTED in it: held and attached items, wounds, bandages, blood, dirt and holes, and the idle animation (a still pose).
+- NOT PORTED: `LevelPerk`; the treatment menu of the Health tab (its actions also need the items' FluidContainer);
   `UIElement.DrawTexture` with four corners; the radio and halo texts.
 - NOT PORTED in the world window: `BodyDamage.Update` (ported and compared headless, `body`) is not called there, only
   its wound part. Body temperature, wetness and colds stay as saved, so the Temperature tab's colours do not move.

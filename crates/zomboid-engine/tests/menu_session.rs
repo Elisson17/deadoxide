@@ -1351,6 +1351,23 @@ fn the_character_window_draws_every_tab() {
         }
     }
     assert!(failed.is_empty(), "{failed}");
+    // the Info tab's figure has the player's own looks (its saved hair model names the style's mesh)
+    s.enable_avatar_previews();
+    s.run_lua("Win.panel:activateView(xpSystemText.info)")
+        .expect("info");
+    t += 33;
+    s.mouse(1, 1, [false; 8], t);
+    s.frame(true).expect("in game");
+    let female = s
+        .world_load
+        .player0
+        .as_ref()
+        .and_then(|p| Some(p.player.borrow().character.descriptor.as_ref()?.female))
+        .expect("the player's descriptor");
+    let avatar = s.menu_avatars().pop().expect("the Info tab's figure");
+    assert_eq!(avatar.female, female);
+    assert_eq!(avatar.rect[2..], [128, 256]);
+    assert!(!avatar.isometric && avatar.skin_texture.contains("Body"));
     let _ = std::fs::remove_dir_all(&cache);
 }
 
