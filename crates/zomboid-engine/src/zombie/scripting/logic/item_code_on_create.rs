@@ -5,8 +5,10 @@
 //! PORTED: what the functions write with them, which is the item's name, texture, model, colour and mod data (a book's
 //! title, a photo's subject, a card's holder, a schematic's recipes).
 use super::on_create_table::{BOOKS, COMIC_BOOKS, MAGAZINES};
-use crate::java::JavaRandom;
+use crate::java::{self, JavaRandom};
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::inventory::item_picker_roll::script_complex;
+use crate::zombie::scripting::item::Item;
 
 /// What the functions read of the item and of the game.
 pub struct OnCreateItem<'a> {
@@ -23,19 +25,29 @@ pub struct OnCreateItem<'a> {
     pub year: i32,
 }
 
-/// The draws of the function `name` (a script's `OnCreate`). `Err` for a function that is not ported.
+/// The script's `book_subject` or `magazine_subject` list (`param`), `base:` taken off.
+pub(crate) fn subjects(script: &Item, param: &str) -> Vec<String> {
+    let v = script_complex(script, param).map(java::trim).unwrap_or("");
+    let list = v.split(';').filter(|s| !s.is_empty());
+    list.map(|s| s.strip_prefix("base:").unwrap_or(s).to_string())
+        .collect()
+}
+
+/// The draws of the function `name` (a script's `OnCreate`), and the name of the texture it gives the item, when it
+/// does (`item.setTexture(Texture.getSharedTexture(name))`). `Err` for a function that is not ported.
 pub fn on_create<R: JavaRandom>(
     name: &str,
     item: &OnCreateItem<'_>,
     rand: &mut RandAbstract<R>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let Some(function) = name.strip_prefix("ItemCodeOnCreate.") else {
         return match name {
             // media/lua/shared/Fishing/fishing_properties.lua: names the item, draws nothing
-            "Fishing.onCreateChum" => Ok(()),
+            "Fishing.onCreateChum" => Ok(None),
             _ => Err(format!("not ported: OnCreate {name}")),
         };
     };
+    let mut texture = None;
     match function {
         "scratchTicketWinner" => {
             rand.next(1194);
@@ -43,9 +55,10 @@ pub fn on_create<R: JavaRandom>(
         "onCreateStockCertificate" => {
             let second = rand.next_bool(2);
             rand.next(if second { 32 } else { 31 });
+            texture = second.then(|| "Item_StockCertificate2".to_string());
         }
         "onCreatePaperwork" => {
-            rand.next_inclusive(1, 6);
+            texture = Some(format!("Item_Paperwork{}", rand.next_inclusive(1, 6)));
         }
         "onCreateMonogram" => {
             let female = rand.next_bool(2);
@@ -70,6 +83,7 @@ pub fn on_create<R: JavaRandom>(
         "onCreateHottieZ" => {
             let hunk_z = rand.next_bool(20);
             date(if hunk_z { 1973 } else { 1953 }, item, rand);
+            texture = hunk_z.then(|| "Item_MagazineNudie2".to_string());
         }
         "onCreateOldNewspaper" => {
             rand.next(33);
@@ -200,7 +214,7 @@ pub fn on_create<R: JavaRandom>(
         | "onCreateSkeletonDisplay" => {}
         _ => return Err(format!("not ported: OnCreate {name}")),
     }
-    Ok(())
+    Ok(texture)
 }
 
 /// `Colors.GetColorsCount()`

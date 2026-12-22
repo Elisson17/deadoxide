@@ -3883,3 +3883,96 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   mushroom in the inventory stopped `OnCreatePlayer`, and the inventory and character windows never appeared.
   NOT PORTED: `isRecipeActuallyKnown(CraftRecipe)`, `isRecipeKnown`.
 - NOT PORTED: `ObjectTooltip` and `InventoryItem.DoTooltip` in the session (the item tooltip of the inventory).
+
+## Loading steps a new game printed as "not ported" (2026-12-22)
+
+- Measured: `sh tools/oracle.sh loadingsteps`, 2753 lines identical to the original classes: `VehiclesDB2.init` over a
+  missing save folder and six synthetic `vehicles.db` (`tests/loading_steps_dbs.sql`: wrong chunks, NULL, text and infinite
+  positions, an older table, a missing column or table, a WAL file), each opened twice; `LosUtil.init`; the fields of
+  `new TutorialManager()`; `Core.initFBOs` with a forced safe mode and `supportsFBO`'s 8 states; `IsoWater`, `IsoPuddles` (every
+  quality) and `SkyBox` as constructed; the textures `BaseVehicle.LoadVehicleTextures` asks for and gives each skin of the
+  241 vehicle scripts.
+- Connected, no oracle of their own: `GameTime` and `ClimateManager` are made new by the loading state (the climate draws from
+  the session's `Rand`), then `GameTime.load` fills those same objects; `new IsoWorld()` resets the session's world;
+  `ScriptManager.LoadedAfterLua` (vanilla scripts hold nothing it acts on); `WorldDictionary.setIsNewGame`;
+  `suppressLuaCallbacks`; `OnPreDistributionMerge`, `OnDistributionMerge`, `OnPostDistributionMerge`, `OnLoadedMapZones` and
+  `OnLoadedTileDefinitions` now run the game's Lua handlers.
+- CORRECTED: `forageSystem.init`, the one vanilla handler of `OnLoadedMapZones`, stopped here at `getSplitCSVList`; it now runs
+  to its end ("Foraging definitions" below).
+- CORRECTED: after a load, Lua's `getGameTime()` kept a new game's clock; it now has the save's (`map_t.bin`). `luabody` did not
+  see it, as its probe left that file out too; the probe now loads it (`hours 2.04550` on both sides, was 2.0).
+- No effect in single player, checked in the Java: `NetChecksum.comparer.beginCompare` (`LuaManager.finishChecksum` returns before it),
+  `BodyDamageSync.instance = null` (its `update` works only under `GameServer.server`), `SoundManager.purge` (empty body).
+- `VehiclesDB2.init` writes the save's `vehicles.db` as the original does. Difference: the added `inMeta` column is committed
+  at once, by the original with its next write.
+- NOT PORTED, the message now names only this: the GL programs of `Core.initShaders`, `SkyBoxShader`, `PuddlesShader` and
+  `WaterShader`; the per-frame `SkyBox`, water and puddles parameters.
+- UNKNOWN: which shader name each quality takes (read from the Java, the probe drops the GL queue), `Core.initFBOs` with a
+  real GL context, and how sky, water and puddles look next to the original.
+- NOT PORTED: `OnClimateManagerInit` is not fired in Lua (ClimateColorInfo and WeatherPeriod are not exposed); its one vanilla
+  handler, ClimateMain.lua's, is replayed from the player's file, a mod's handler is not run.
+- NOT PORTED: `OnNewGame` (SpawnItems' starting items are given by the client; xpUpdate's `getFitness():init()` is not called).
+  `OnLoadMapZones` was left out here too; it now runs (next section).
+- Checks: loadingsteps, gameloading, gamestates, luaboot, worldinit, vehicles, vehload, gametime, climate, newgamesave, luagame, luaitems,
+  luabody, luasprites, luadoors and msstartup identical; engine tests pass but the path-dependent golden `msstartup` in a worktree. The new-game
+  test asserts that none of these steps is still reported.
+
+### Foraging definitions (2026-12-22, Windows)
+
+- In the world window the search mode's manager is made for the player (`CharacterTrait.get`). NOT PORTED: the search window
+  itself (`ISSearchWindow` stops at `PerkFactory.Perks.FromString`); `OnCreatePlayer` prints that once per game.
+- `Foraging/forageSystem.lua`'s `init` runs to its end when a game loads; `menu_session`'s new-game test asserts no Lua error on
+  the way and a filled loot table.
+- Measured: `sh tools/oracle.sh forageinit`, 160635 lines identical to the original game's Java and Lua on one save, both
+  generators on the same seeds: `skillDefs`, `catDefs`, `zoneDefs`, `itemDefs` and `lootTable` in `pairs` order, the time values,
+  the meta grid's bounds, then for each foraged type its script's getters, `instanceItem`'s full type and texture, and after each
+  item the next numbers of RandStandard and RandLua (so the draws of every one of these items, OnCreate included).
+- Ported for it: `StringSandboxOption.getSplitCSVList`; `HashSet.contains/size/isEmpty`; `Item.getObsolete/getIcon/
+  getIconsForTexture/getActualWeight` and the foraging fields; `ScriptManager.getItem`; `instanceItem(String)` of any script with
+  `InventoryItem.getTexture`; `getWorld():getMetaGrid()`'s bounds; `getPuddlesManager():getPuddlesSize()`; `GameTime.getMonth/
+  getTimeOfDay`; `ClimateManager.getSeason`; `Texture.getName`.
+- CORRECTED: a radio's creation drew a flatpack colour for a sprite-grid `WorldObjectSprite`; `Radio.ReadFromWorldSprite` draws
+  nothing. The menu's `instanceItem` skipped the draws of palette, colour, OnCreate and id; a garment now makes them all.
+- NOT PORTED: the rest of such an item (condition, uses, name, what OnCreate writes besides the texture): a method that reads it
+  says so in the Lua error. `instanceItem` of a `Moveables.<sprite>` type, of an ItemKey, and of a script with an `ItemConfig`.
+  `ClimateManager.getSeason` once a climate day exists (none does while the game loads).
+- NOT WIRED: ZomboidRadio's channels (neither side registers any in the case): in a real load a radio draws one more number for
+  each channel in its range.
+- UNKNOWN: the iteration order and text of a Java `HashSet` handed to Lua (vanilla Lua only asks `contains`); other saves,
+  sandbox options, mods; foraging in play (icons, zones, search mode).
+- Checks: forageinit, itemcreate, chunkload, chunkloot, loot, worldinit, loadingsteps, gametime, luagame, luaboot, luaitems, luabody,
+  luasprites, menuscreens, msstartup and newgamesave identical; `luadoors` skipped (its save is not here). Engine tests pass but the
+  goldens that print the repo path (`luagame`, `msstartup`) in a worktree. Not checked: the client window, `zomboid-client`'s build.
+
+## The map's zones from `OnLoadMapZones` (2026-12-22)
+
+- Measured: `sh tools/oracle.sh mapzones`, 146475 lines identical to the original client on "Muldraugh, KY" with every vanilla map
+  folder. `IsoWorld.init` now fires the event for real and its three vanilla handlers (metazoneHandler.lua) and
+  basements.lua's run without a Lua error. Compared: 5341 zones (2703 of them "Nav" zones from `streets.xml`) and the zones of
+  every meta chunk (hashed per cell), 9683 vehicle zones with direction and flags, mannequin, animal and world generator zones and
+  room tones per cell, the water flow points with their search tree and the water zones, spawn origins, and the basement
+  definitions and spawn locations.
+- The case fires the event twice, so the second run cuts the map's cells out of the registered zones (`removeZonesForLotDirectory`,
+  `Zone.difference`), then runs `tests/mapzones_script.lua`: rectangles, polygons and lines over the map's edges, and wrong
+  arguments. This also covers the native `Clipper.clipAABB`.
+- Kept from the original: a second run leaves most vehicle, mannequin and world generator zones in place (they are looked up in
+  the 256 cell with the 300 cell's number) and removes no animal zone, room tone, water or basement.
+- No zone is registered twice: a saved game's `map_zone.bin` replaces the event's zones, as in the original, and its basements now
+  come from what the handlers registered instead of a second reading of the map folders. The renderer (`zomboid-scene`,
+  `zomboid-content`) still reads its own copy of the zones and never sees these.
+- Not compared: the zones' ids (random in the original), which the port leaves empty, and the log lines.
+- NOT PORTED: `IsoWaterFlow.getFlow` (the water shader's input), a reader of the spawn origins and room tones, the methods of the Zone
+  objects Lua gets back, and `getWorld():getMetaGrid()`'s methods outside this event but its bounds (Lua gets a "not ported" error). For a new
+  world, `Basements.beforeLoadMetaGrid` (placing the basements) and `IsoMetaGrid.processZones` still do not run.
+- Checks: mapzones, worldinit, metagrid, mapzone, zoneoutlines, zonetriangles, animalzones, basements, mapmeta, chunkload, luaboot,
+  luagame, luaclient, gameloading, loadingsteps, luaitems, luasprites, luadoors, luabody, wgspecialzones, playerstart, menuscreens,
+  newgamesave and msstartup identical. Engine tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not
+  checked: the client window, the `zomboid-client` / `zomboid-scene` build, and mod maps (only the vanilla folders are installed).
+  The event adds the registrations' cost to every load; its time was not measured.
+
+### The three loading branches together (2026-12-22)
+
+- `feat/loading-steps`, `feat/forage-init` and `feat/map-zones` merged: 33 oracle cases identical (`luagame` on a repeat: the Java
+  side's 1-ulp variation in 9 values of BootstrapConnectPopup), the new-game test loads without a Lua error. Engine tests pass but
+  the path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
+  `zomboid-scene` build.

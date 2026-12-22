@@ -679,6 +679,29 @@ impl ScriptManager {
         self.bucket_get(index, module, get_item_name(name), 1)
     }
 
+    /// zombie.scripting.ScriptManager.LoadedAfterLua: each bucket collection's `OnLoadedAfterLua`. BaseScriptObject's is
+    /// empty and so is what GameEntityScript's reaches (its craft recipe component's CraftRecipe has none); the two
+    /// that do something are the item filters' (`ItemFilterScript`) and, after the recipes, RecipeManager's. Both are
+    /// NOT PORTED, and the game's own scripts hold neither an `itemFilter` nor a `recipe`: returns the member for each
+    /// kind these scripts do hold.
+    pub fn loaded_after_lua(&self) -> Vec<&'static str> {
+        [
+            ("recipe", "inventory.RecipeManager.LoadedAfterLua"),
+            (
+                "itemFilter",
+                "scripting.objects.ItemFilterScript.OnLoadedAfterLua",
+            ),
+        ]
+        .into_iter()
+        .filter(|(tag, _)| {
+            self.module_list
+                .iter()
+                .any(|m| m.names.get(*tag).is_some_and(|n| !n.is_empty()))
+        })
+        .map(|(_, member)| member)
+        .collect()
+    }
+
     /// The scripts of one bucket type as ScriptBucket.LoadScripts visits them: modules in `moduleList` order, in each
     /// the names in the order of its `loadData` HashMap, each body of a name in file order. (name, body) pairs.
     pub fn bucket_scripts(&self, tag: &str) -> Vec<(String, String)> {

@@ -40,6 +40,7 @@ impl ClimateReading {
         wind_power: 0.0,
         moon_phase: 0,
         moon_float: 0.0,
+        has_current_day: false,
     };
 
     pub fn of(m: &crate::zombie::iso::weather::climate_manager::ClimateManager) -> ClimateReading {
@@ -55,6 +56,7 @@ impl ClimateReading {
             wind_power: m.wind_power,
             moon_phase: m.moon.get_current_moon_phase(),
             moon_float: m.moon.get_moon_float(),
+            has_current_day: m.current_day.is_some(),
         }
     }
 }
@@ -72,6 +74,8 @@ pub struct ClimateReading {
     /// ClimateMoon.currentPhase and currentFloat
     pub moon_phase: i32,
     pub moon_float: f32,
+    /// `currentDay != null`
+    pub has_current_day: bool,
 }
 
 /// zombie.iso.weather.ClimateMoon.instance as a Lua value: it reads what the ClimateManager object holds.
@@ -145,7 +149,22 @@ pub fn set_climate(s: &Rc<JavaStatics>, reading: ClimateReading) {
     }
 }
 
-/// The ClimateManager getters (NOT PORTED: the season, the wind's angle, the colours and the character temperature).
+/// `GameTime.setInstance(new GameTime())`: a new Lua value too, as Lua compares objects by identity.
+pub(super) fn new_game_time(s: &JavaStatics) {
+    s.set_singleton(GAME_TIME, ud(Rc::new(GameTimeObject::default())));
+}
+
+/// `ClimateManager.setInstance(new ClimateManager())`: a new Lua value, reading `manager`.
+pub(super) fn new_climate(
+    s: &JavaStatics,
+    manager: &crate::zombie::iso::weather::climate_manager::ClimateManager,
+) {
+    let object = ClimateManagerObject::default();
+    object.0.set(ClimateReading::of(manager));
+    s.set_singleton(CLIMATE_MANAGER, ud(Rc::new(object)));
+}
+
+/// The ClimateManager getters (NOT PORTED: the current day's season, the wind's angle, the colours and the character temperature).
 fn climate_method(name: &str) -> Option<Imp> {
     macro_rules! read {
         ($f:ident) => {
@@ -164,6 +183,15 @@ fn climate_method(name: &str) -> Option<Imp> {
         "getFogIntensity" => read!(fog_intensity),
         "getCloudIntensity" => read!(cloud_intensity),
         "getWindPower" => read!(wind_power),
+        // ClimateManager.getSeason: `currentDay`'s season, else `season` (ErosionMain's) while there is no day yet
+        "getSeason" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let day = with_this!(cf, ClimateManagerObject, c, c.0.get().has_current_day);
+            if day {
+                return Err(super::item_place::not_ported("DayInfo.season"));
+            }
+            ret(cf, super::exposed_sprites::season(s))
+        },
         _ => return None,
     })
 }
@@ -303,6 +331,16 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let h = with_this!(cf, GameTimeObject, g, g.0.borrow().get_world_age_hours());
             ret(cf, Object::Number(h))
+        },
+        (GAME_TIME, "getMonth") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let m = with_this!(cf, GameTimeObject, g, g.0.borrow().month);
+            super::exposed_methods::ret_int(cf, m)
+        },
+        (GAME_TIME, "getTimeOfDay") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = with_this!(cf, GameTimeObject, g, g.0.borrow().time_of_day);
+            ret_float(cf, t)
         },
         (GAME_TIME, "getTrueMultiplier") => |_, _, cf, n| {
             want_args(n, true, 0)?;

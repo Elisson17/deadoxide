@@ -6,6 +6,7 @@ use crate::java_nio::{read_string, ByteBuffer};
 use crate::zombie::core::math::pz_math;
 use crate::zombie::inventory::inventory_item::{not_ported, InventoryItem, ItemFactory};
 use crate::zombie::iso::iso_moving_object::IsoMovingObject;
+use crate::zombie::scripting::objects::vehicle_script::VehicleScript;
 use crate::zombie::util::string_utils;
 
 /// zombie.vehicles.VehicleParts: the parts in save order, with the lookups `add` keeps.
@@ -254,4 +255,88 @@ impl BaseVehicle {
             do_damage_overlay,
         })
     }
+}
+
+/// The Textures of a zombie.scripting.objects.VehicleScript.Skin (`textureData` and the ones after it; None is null).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SkinTextures<T> {
+    pub data: Option<T>,
+    pub mask: Option<T>,
+    pub damage1_overlay: Option<T>,
+    pub damage1_shell: Option<T>,
+    pub damage2_overlay: Option<T>,
+    pub damage2_shell: Option<T>,
+    pub lights: Option<T>,
+    pub rust: Option<T>,
+    pub shadow: Option<T>,
+}
+
+/// zombie.vehicles.BaseVehicle.LoadVehicleTextures(VehicleScript): the textures of each skin, after
+/// `copyMissingFrom(script.getTextures())` on a copy of it (the scripts are shared: the names it fills in are not
+/// written back). With SystemDisabler.doVehiclesWithoutTextures only skin 0 loads, on the placeholder textures.
+/// `get` is Texture.getSharedTexture(name, flags).
+pub fn load_vehicle_textures<T>(
+    script: &VehicleScript,
+    do_vehicles_without_textures: bool,
+    get: &mut dyn FnMut(&str, i32) -> Option<T>,
+) -> Vec<SkinTextures<T>> {
+    if do_vehicles_without_textures {
+        let mut load = |name: &str| load_vehicle_texture(Some(name), VEHICLE_FLAGS, get);
+        return script
+            .skins
+            .first()
+            .map(|skin| SkinTextures {
+                data: load(skin.texture.as_deref().unwrap_or_default()),
+                mask: load("vehicles_placeholder_mask"),
+                damage1_overlay: load("vehicles_placeholder_damage1overlay"),
+                damage1_shell: load("vehicles_placeholder_damage1shell"),
+                damage2_overlay: load("vehicles_placeholder_damage2overlay"),
+                damage2_shell: load("vehicles_placeholder_damage2shell"),
+                lights: load("vehicles_placeholder_lights"),
+                rust: load("vehicles_placeholder_rust"),
+                shadow: None,
+            })
+            .into_iter()
+            .collect();
+    }
+    script
+        .skins
+        .iter()
+        .map(|skin| {
+            let mut skin = skin.clone();
+            skin.copy_missing_from(&script.textures);
+            let mut load =
+                |name: &Option<String>, flags| load_vehicle_texture(name.as_deref(), flags, get);
+            // struct fields are evaluated in this order, the original's
+            SkinTextures {
+                data: load(&skin.texture, VEHICLE_FLAGS),
+                mask: load(&skin.texture_mask, 256),
+                damage1_overlay: load(&skin.texture_damage1_overlay, VEHICLE_FLAGS),
+                damage1_shell: load(&skin.texture_damage1_shell, VEHICLE_FLAGS),
+                damage2_overlay: load(&skin.texture_damage2_overlay, VEHICLE_FLAGS),
+                damage2_shell: load(&skin.texture_damage2_shell, VEHICLE_FLAGS),
+                lights: load(&skin.texture_lights, VEHICLE_FLAGS),
+                rust: load(&skin.texture_rust, VEHICLE_FLAGS),
+                shadow: load(&skin.texture_shadow, VEHICLE_FLAGS),
+            }
+        })
+        .collect()
+}
+
+/// LoadVehicleTexture(String)'s flags: `(TextureID.useCompression ? 4 : 0) | 256`; `useCompression` is true.
+const VEHICLE_FLAGS: i32 = 4 | 256;
+
+/// zombie.vehicles.BaseVehicle.LoadVehicleTexture(String, int): null for a blank name.
+fn load_vehicle_texture<T>(
+    name: Option<&str>,
+    flags: i32,
+    get: &mut dyn FnMut(&str, i32) -> Option<T>,
+) -> Option<T> {
+    if string_utils::is_null_or_whitespace(name) {
+        return None;
+    }
+    get(
+        &format!("media/textures/{}.png", name.unwrap_or_default()),
+        flags,
+    )
 }

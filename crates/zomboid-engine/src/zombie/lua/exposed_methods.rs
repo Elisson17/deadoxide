@@ -101,6 +101,8 @@ pub struct State {
     pub rooms: RefCell<HashMap<usize, Rc<super::exposed_doors::RoomObject>>>,
     /// What Lua changed in the world, until the host gives it to the world scene
     pub world_requests: RefCell<Vec<super::exposed_doors::WorldRequest>>,
+    /// What the `OnLoadMapZones` handlers register into
+    pub map_zones: RefCell<super::exposed_map_zones::MapZones>,
     /// ErosionMain.instance
     pub erosion: RefCell<Option<crate::zombie::erosion::erosion_main::ErosionMain>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -125,6 +127,12 @@ pub struct State {
     /// What the client's startup (GameWindow.init, initShared) left, when the host ran it before LuaManager.init;
     /// `None` for a Lua state made on its own (the translations, fonts and scripts not loaded).
     pub client: RefCell<Option<Rc<crate::zombie::game_window::ClientStartup>>>,
+    /// What Lua set on an item script (setCanBeForaged; forageFocusCategories), by item index
+    pub forage_items: RefCell<HashMap<usize, (bool, std::collections::BTreeSet<String>)>>,
+    /// `Item.actualWeight` of the Moveable scripts an InstanceItem changed, by item index
+    pub item_weights: RefCell<HashMap<usize, f32>>,
+    /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (None: before CreateStep1)
+    pub meta_grid_bounds: std::cell::Cell<Option<[i32; 4]>>,
     /// The Item objects handed to Lua, by item index.
     pub items: RefCell<HashMap<usize, Rc<super::exposed_game::ItemObject>>>,
     /// The option objects handed to Lua, by (their SandboxOptions value's address, option index).
@@ -136,6 +144,9 @@ pub struct State {
     pub offscreen_buffer:
         RefCell<crate::zombie::core::textures::multi_texture_fbo2::MultiTextureFbo2>,
     pub camera: RefCell<Option<crate::zombie::iso::player_camera::PlayerCamera>>,
+    /// IsoWater's and IsoPuddles' `instance` (None until getInstance)
+    pub iso_water: RefCell<Option<crate::zombie::iso::iso_water::IsoWater>>,
+    pub iso_puddles: RefCell<Option<crate::zombie::iso::iso_puddles::IsoPuddles>>,
     /// zombie.SystemDisabler's switches.
     pub system_disabler: RefCell<crate::zombie::system_disabler::SystemDisabler>,
     /// zombie.core.PerformanceSettings' statics.
@@ -757,6 +768,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_savefile::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_map_zones::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::global(name) {
         return Some(f);
     }
@@ -1147,6 +1161,9 @@ pub(super) fn registry_id(cf: &FrameRef) -> Result<&'static str, Fail> {
 }
 
 fn static_method(class: &str, name: &str) -> Option<Imp> {
+    if let Some(f) = super::exposed_map_zones::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_spawn_select::static_method(class, name) {
         return Some(f);
     }
@@ -1318,6 +1335,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(method) = super::character_spawn::instance_method(class, name) {
         return Some(method);
     }
+    if let Some(f) = super::instance_item::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_sprites::instance_method(class, name) {
         return Some(f);
     }
@@ -1367,6 +1387,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_savefile::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_map_zones::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_spawn_select::instance_method(class, name) {
@@ -1853,11 +1876,6 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.worldMap.symbols.MapSymbolDefinitions$MapSymbolDefinition", "getTab") => {
             |_, _, cf, _| with_this!(cf, MapSymbolDefinition, d, ret_str(cf, d.tab.as_deref()))
         }
-        // ---- ScriptManager (no scripts in this state) ----
-        ("zombie.scripting.ScriptManager", "FindItem" | "getItem") => |_, _, cf, _| {
-            string_arg(cf, 1)?;
-            ret(cf, Object::Nil)
-        },
         // ---- Core ----
         // ---- ColorInfo ----
         ("zombie.core.textures.ColorInfo", "getR") => {

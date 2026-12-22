@@ -786,7 +786,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             Ok(0)
         },
         // ---- DebugType (the debug log; kept with the loader's log) ----
-        ("zombie.debug.DebugType", "debugln" | "warn") => |s, _, cf, n| {
+        ("zombie.debug.DebugType", "debugln" | "warn" | "error") => |s, _, cf, n| {
             if n < 2 {
                 return Err(arg_count_error(1, n - 1));
             }

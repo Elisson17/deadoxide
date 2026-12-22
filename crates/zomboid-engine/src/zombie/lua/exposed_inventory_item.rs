@@ -422,7 +422,7 @@ pub(super) fn registry_arg(cf: &FrameRef, i: i32, class: &str) -> Result<&'stati
 
 /// zombie.core.textures.Texture.trygetTexture: getSharedTexture(name), else the file `media/textures/<name>.png`
 /// (loaded through getSharedTexture's file branch; the double-dot check and the asset flags are not modelled).
-fn try_get_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>, Fail> {
+pub(super) fn try_get_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>, Fail> {
     let client = s
         .state
         .client
@@ -438,6 +438,14 @@ fn try_get_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>
         file.push_str(".png");
     }
     Ok(textures.get_shared_texture(&client.fs, Some(&file)))
+}
+
+/// `Texture.getSharedTexture("media/inventory/Question_On.png")`
+pub(super) fn question_texture(s: &Rc<JavaStatics>) -> Result<Option<TextureRef>, Fail> {
+    let client = s.state.client.borrow().clone();
+    let client = client.ok_or_else(|| not_ported("Texture before the startup"))?;
+    let mut textures = client.textures.borrow_mut();
+    Ok(textures.get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")))
 }
 
 /// InventoryItem.texture of a loaded item: `Texture.trygetTexture("Item_" + icon)`, else Question_On.png, both for

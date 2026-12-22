@@ -13,6 +13,7 @@
 //! `WorldLoad::chunk_loads`. `VehiclesDB2.loadChunk` takes each chunk's rows of the save's `vehicles.db`
 //! (`WorldLoad::vehicles_loaded`); the `BaseVehicle` made from them is NOT PORTED. `setCache` (no
 //! effect in 42.21.0) and `calculateZExtentsForChunkMap` are ported.
+//! `VehiclesDB2.init` opens, repairs and indexes that file (made when absent) before any chunk asks for it.
 //! For a menu-created save, `OnInitWorld` captures the chosen character and the spawn square from the installed Lua.
 //! Other unported members answer false / 0 / "" / null, perform no work and are reported once as `not ported: <member>`.
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use std::path::Path;
 use super::client_boot::MenuSession;
 use crate::java_nio::{read_string, ByteBuffer};
 use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
+use crate::se::krka::kahlua::vm::object::Object;
 use crate::zombie::basements::BasementPlacement;
 use crate::zombie::characters::body_damage::body_part::BodySandbox;
 use crate::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
@@ -50,7 +52,7 @@ use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams}
 use crate::zombie::radio::media::recorded_media::RecordedMedia;
 use crate::zombie::savefile::player_db_helper;
 use crate::zombie::tile_depth::tile_geometry_file;
-use crate::zombie::vehicles::vehicles_db2::{SqlStore, VehiclesDb2};
+use crate::zombie::vehicles::vehicles_db2::VehiclesDb2;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
 /// One vehicle row `VehiclesDB2.loadChunk` took: sqlId, the chunk's wx and wy, and the square vehicleLoaded computes.
@@ -178,8 +180,7 @@ pub struct WorldLoad {
     /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
     /// "Error loading chunk wx,wy: ... is not ported"; those chunks were made brand new from the map
     pub chunk_gaps: Vec<String>,
-    /// VehiclesDB2.instance's store over the save's `vehicles.db`, opened at the first World Streamer job (None: not
-    /// opened, or the save has no `vehicles.db`: `VehiclesDB2.init`, which would create it, is not ported)
+    /// VehiclesDB2.instance after its `init` (None before; no store without a save, or when it could not be made)
     pub vehicles_db: Option<VehiclesDb2>,
     /// Each vehicle row `VehiclesDB2.loadChunk` took on the World Streamer thread, in order: sqlId, the chunk's wx and
     /// wy, and the square vehicleLoaded computes (`new BaseVehicle` from there on is NOT PORTED)
@@ -487,6 +488,18 @@ impl Session<'_> {
         })
     }
 
+    /// LuaEventManager.triggerEvent("OnLoadMapZones"): the handlers run with the meta grid lent to Lua
+    /// (`exposed_map_zones`), which registers the map's zones, streets, water, spawn origins and basements.
+    fn load_map_zones(&mut self) -> Result<(), String> {
+        let state = self.s.lm.statics.clone();
+        state.state.map_zones.borrow_mut().grid = self.load.meta_grid.take();
+        let r = self.trigger("OnLoadMapZones", &[]);
+        let mut m = state.state.map_zones.borrow_mut();
+        self.load.meta_grid = m.grid.take();
+        self.load.logged.append(&mut m.log);
+        r
+    }
+
     /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: the placements and basement buildings of
     /// `map_basements.bin` merged into the meta grid (they are part of the ids `map_meta.bin` names). A new world
     /// (no file: placements from the seed, then `writeSavefile`) is not ported here.
@@ -496,13 +509,13 @@ impl Session<'_> {
                 .not_ported("basements.Basements.beforeLoadMetaGrid (a new world)");
             return Ok(());
         };
-        let media = self.media();
-        let dirs = IsoMetaGrid::lot_directories(&media, &self.game_map());
+        // what basements.lua and the "Basement" objects registered during OnLoadMapZones
+        let per_map = self.s.lm.statics.state.map_zones.borrow().basements.clone();
         let Some(g) = self.load.meta_grid.as_mut() else {
             return Err("java.lang.NullPointerException: Basements before CreateStep1".into());
         };
-        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save(
-            &media, g, &dirs, &saved,
+        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save_with(
+            per_map, g, &saved,
         )?;
         self.load.basement_placements = b.basement_placements;
         self.load.logged.extend(b.log);
@@ -761,6 +774,8 @@ impl Session<'_> {
         }) {
             self.load.logged.push(e);
         }
+        let bounds = [g.min_x, g.min_y, g.max_x, g.max_y];
+        self.s.lm.statics.state.meta_grid_bounds.set(Some(bounds));
         self.load.meta_grid = Some(g);
         Ok(())
     }
@@ -782,13 +797,14 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// GameTime.load(): `map_t.bin` into a new GameTime and ClimateManager; a broken file is logged.
+    /// GameTime.load(): `map_t.bin` into GameTime.instance and ClimateManager.instance, both made just before by
+    /// GameLoadingState (`new_game_time`, `new_climate_manager`); a broken file is logged.
     fn game_time_load(&mut self) {
         let Some(data) = self.read_save_file("map_t.bin") else {
             return;
         };
-        let mut gt = GameTime::default();
-        let mut cm = ClimateManager::default();
+        let mut gt = self.s.game_time();
+        let mut cm = self.s.loading.climate.take().unwrap_or_default();
         let mut core = CorePoisonous::default();
         let mut log = Vec::new();
         let r = gt.load(
@@ -803,7 +819,49 @@ impl Session<'_> {
         if let Err(e) = r {
             self.load.logged.push(e);
         }
+        let statics = &self.s.lm.statics;
+        super::exposed_game_time::with_game_time(statics, |g| *g = gt.clone());
+        super::exposed_game_time::set_climate(
+            statics,
+            super::exposed_game_time::ClimateReading::of(&cm),
+        );
         self.load.game_time = Some((gt, cm));
+    }
+
+    /// zombie.vehicles.VehiclesDB2.init on the save's folder; without a save name (the forced `--loading` preview) as
+    /// with Core.isNoSave, so nothing is written. Where the original logs the failure and exits the game, the port logs
+    /// it and goes on without a store.
+    fn vehicles_db_init(&mut self) {
+        let save = {
+            let named = !self
+                .s
+                .lm
+                .statics
+                .state
+                .game
+                .borrow()
+                .game_save_world
+                .is_empty();
+            let has_cache = !GameLoadingHost::cache_dir(self.s).is_empty();
+            (named && has_cache)
+                .then(|| std::path::PathBuf::from(GameLoadingHost::current_save_dir(self.s)))
+        };
+        // the connection of an earlier load goes first (VehiclesDB2.Reset on leaving the game)
+        self.load.vehicles_db = None;
+        let db = VehiclesDb2::init(save.as_deref(), &mut self.load.logged);
+        self.load.vehicles_db = Some(db.unwrap_or_else(|e| {
+            eprintln!("{e}");
+            self.load.logged.push(e);
+            VehiclesDb2::default()
+        }));
+    }
+
+    /// `LuaEventManager.triggerEvent(name, params)` on the loading thread, which owns the Lua state: run at once.
+    fn trigger(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
+        if let Err(e) = self.s.fire(name, params) {
+            eprintln!("{e}");
+        }
+        Ok(())
     }
 }
 
@@ -1021,15 +1079,6 @@ impl Session<'_> {
         let mode = GameLoadingHost::game_mode(self.s);
         let add_zombie_on_cell_load = mode != "Tutorial" && mode != "LastStand";
         let save_dir: std::path::PathBuf = GameLoadingHost::current_save_dir(self.s).into();
-        if self.load.vehicles_db.is_none() {
-            let db = save_dir.join("vehicles.db");
-            if db.is_file() {
-                match SqlStore::open(&db) {
-                    Ok(store) => self.load.vehicles_db = Some(VehiclesDb2 { store: Some(store) }),
-                    Err(e) => self.load.logged.push(e),
-                }
-            }
-        }
         let client = self.s.lm.statics.state.client.borrow().clone();
         let mut meta_grid = self.load.meta_grid.take();
         let mut rand = client.as_ref().map(|c| c.rand_standard.borrow_mut());
@@ -1167,6 +1216,51 @@ impl WorldInitHost for Session<'_> {
         match label {
             "Lua.LuaEventManager.triggerEvent(OnInitWorld)" => {
                 return super::character_spawn::init_world(self.s);
+            }
+            "Lua.LuaEventManager.triggerEvent(OnPreDistributionMerge)" => {
+                return self.trigger("OnPreDistributionMerge", &[]);
+            }
+            "Lua.LuaEventManager.triggerEvent(OnDistributionMerge)" => {
+                return self.trigger("OnDistributionMerge", &[]);
+            }
+            "Lua.LuaEventManager.triggerEvent(OnPostDistributionMerge)" => {
+                return self.trigger("OnPostDistributionMerge", &[]);
+            }
+            // Also here: ZombiePopulationManager.spawnOrigins and IsoWaterFlow, which the original empties when it leaves
+            // a world.
+            "basements.Basements.beforeOnLoadMapZones" => {
+                *self.s.lm.statics.state.map_zones.borrow_mut() = Default::default();
+                return Ok(());
+            }
+            "Lua.LuaEventManager.triggerEvent(OnLoadMapZones)" => return self.load_map_zones(),
+            "Lua.LuaEventManager.triggerEvent(OnLoadedMapZones)" => {
+                return self.trigger("OnLoadedMapZones", &[]);
+            }
+            _ if label
+                .starts_with("Lua.LuaEventManager.triggerEvent(OnLoadedTileDefinitions, ") =>
+            {
+                let sprites = super::exposed_methods::singleton(
+                    &self.s.lm.statics,
+                    super::exposer::class_named("zombie.iso.sprite.IsoSpriteManager"),
+                );
+                return self.trigger("OnLoadedTileDefinitions", &[sprites]);
+            }
+            // NOT PORTED. OnNewGame: SpawnItems' work (the starting items) is done by the client on its own player and
+            // would come twice; xpUpdate's is `getFitness():init()` on the player.
+            _ if label.starts_with("Lua.LuaEventManager.triggerEvent(") => {
+                let event = label
+                    .split_once('(')
+                    .and_then(|(_, e)| e.split([',', ')']).next())
+                    .unwrap_or_default();
+                self.s
+                    .not_ported(&format!("Lua.LuaEventManager.triggerEvent({event})"));
+                return Ok(());
+            }
+            // BodyDamageSync.instance = null: the port has no such object (only GameClient / GameServer code reads it)
+            "network.BodyDamageSync.instance=null" => return Ok(()),
+            "vehicles.VehiclesDB2.init" => {
+                self.vehicles_db_init();
+                return Ok(());
             }
             "iso.IsoMetaGrid.CreateStep1" => return self.create_step1(),
             "iso.IsoMetaGrid.CreateStep2" => return self.create_step2(),

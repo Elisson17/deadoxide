@@ -172,6 +172,8 @@ pub struct MenuClothingItemObject {
     pub display_name: String,
     pub asset: Option<crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem>,
     pub visual: Rc<RefCell<ItemVisual>>,
+    /// InventoryItem.texture
+    pub texture: Option<crate::zombie::core::textures::texture::TextureRef>,
 }
 impl Userdata for MenuClothingItemObject {
     fn class(&self) -> &'static JavaClass {
@@ -275,16 +277,20 @@ pub(super) fn add_item_of_type(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32) -> Re
 
 /// zombie.scripting.objects.ItemBodyLocation.get: the registry's own object (a Lua table key), null when absent.
 pub(super) fn body_location_object(s: &JavaStatics, location: &ResourceLocation) -> Object {
-    const CLASS: &str = "zombie.scripting.objects.ItemBodyLocation";
+    registry_object(s, "zombie.scripting.objects.ItemBodyLocation", location)
+}
+
+/// zombie.scripting.objects.Registry.get: the constant of `class` registered at a location, null when absent.
+fn registry_object(s: &JavaStatics, class: &str, location: &ResourceLocation) -> Object {
     let spec = CLASSES
         .iter()
-        .find(|spec| JAVA_CLASSES[usize::from(spec.class)].name == CLASS);
+        .find(|spec| JAVA_CLASSES[usize::from(spec.class)].name == class);
     for (field, value) in spec.map_or(&[][..], |spec| spec.statics) {
-        if let Static::Object(class, registered) = value {
-            if JAVA_CLASSES[usize::from(*class)].name == CLASS
+        if let Static::Object(of, registered) = value {
+            if JAVA_CLASSES[usize::from(*of)].name == class
                 && ResourceLocation::of(registered).ok().as_ref() == Some(location)
             {
-                return s.field(CLASS, field);
+                return s.field(class, field);
             }
         }
     }
@@ -395,7 +401,7 @@ pub(super) fn load_clothing_assets(s: &JavaStatics) -> Result<(), Fail> {
     Ok(())
 }
 
-fn pick_menu_item_visual(
+pub(super) fn pick_menu_item_visual(
     visual: &mut ItemVisual,
     asset: &crate::zombie::core::skinnedmodel::population::clothing_item::ClothingItem,
     rng: &mut crate::zombie::core::skinnedmodel::population::outfit_rng::OutfitRng,
@@ -679,90 +685,12 @@ pub fn global(name: &str) -> Option<Imp> {
             s.state.ui_manager.borrow_mut().show_paused_message = show;
             Ok(0)
         },
-        "instanceItem" => |s, _, cf, n| {
+        // LuaManager.GlobalObject.instanceItem(String) (the InventoryItem and ItemKey overloads: NOT PORTED)
+        "instanceItem" => |s, t, cf, n| {
             static_args(n, 1)?;
-            let full_type = string_arg(cf, 0)?.ok_or_else(npe)?;
-            let client = s.state.client.borrow().clone().ok_or_else(|| {
-                Fail::Lua(Throwable::runtime(
-                    "not ported: instanceItem without a client startup",
-                ))
-            })?;
-            let shared = client.shared.get().ok_or_else(|| {
-                Fail::Lua(Throwable::runtime(
-                    "not ported: instanceItem before ScriptManager.Load",
-                ))
-            })?;
-            let Some(index) = shared.item_by_full_type.get(&full_type).copied() else {
-                return ret(cf, Object::Nil);
-            };
-            let Some(script) = client.item(index) else {
-                return ret(cf, Object::Nil);
-            };
-            let value = |key: &str| {
-                script
-                    .unported
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                    .map(|(_, v)| v.clone())
-            };
-            let clothing_item_name = match script.get("clothingItem") {
-                Some(crate::zombie::scripting::item::Value::Str(Some(value))) => value.clone(),
-                _ => {
-                    return Err(Fail::Lua(Throwable::runtime(format!(
-                        "not ported: instanceItem for non-clothing menu item {full_type}"
-                    ))))
-                }
-            };
-            let body_location = value("bodylocation").unwrap_or_default();
-            load_clothing_assets(s)?;
-            let (asset, decals) = s
-                .state
-                .menu_clothing_assets
-                .borrow()
-                .as_ref()
-                .and_then(|(assets, decals)| {
-                    assets
-                        .get(index)
-                        .cloned()
-                        .map(|asset| (asset, decals.clone()))
-                })
-                .unwrap_or((None, None));
-            let asset = asset.ok_or_else(|| {
-                Fail::Lua(Throwable::runtime(format!(
-                    "not ported: instanceItem clothing asset missing for {full_type}"
-                )))
-            })?;
-            let seed = client.rand_standard.borrow_mut().next(i32::MAX);
-            let mut visual = ItemVisual {
-                full_type: full_type.clone(),
-                clothing_item_name: asset.mame.clone().unwrap_or(clothing_item_name),
-                ..ItemVisual::default()
-            };
-            let mut outfit_rng = s.state.menu_outfit_rng.borrow_mut();
-            let saved_seed = outfit_rng.get_seed();
-            outfit_rng.set_seed(i64::from(seed));
-            let picked =
-                pick_menu_item_visual(&mut visual, &asset, &mut outfit_rng, decals.as_ref());
-            outfit_rng.set_seed(saved_seed);
-            picked.map_err(|e| Fail::Lua(Throwable::runtime(e)))?;
-            let display_name = match script.get("displayName") {
-                Some(crate::zombie::scripting::item::Value::Str(Some(value)))
-                    if !value.is_empty() =>
-                {
-                    value.clone()
-                }
-                _ => script.full_name(),
-            };
-            ret(
-                cf,
-                ud(Rc::new(MenuClothingItemObject {
-                    full_type,
-                    body_location,
-                    display_name,
-                    asset: Some(asset),
-                    visual: Rc::new(RefCell::new(visual)),
-                })),
-            )
+            let item_type = string_arg(cf, 0)?.ok_or_else(npe)?;
+            let item = super::instance_item::instance_item(s, t, &item_type)?;
+            ret(cf, item)
         },
         // LuaManager.GlobalObject.getSpecificPlayer: `IsoPlayer.players[player]` (an index outside the array throws)
         "getSpecificPlayer" => |s, _, cf, n| {
@@ -1043,7 +971,7 @@ pub fn global(name: &str) -> Option<Imp> {
 }
 
 /// zombie.characters.SurvivorFactory: the lists Lua registers for randomName.
-fn survivor_factory(s: &Rc<JavaStatics>) -> SurvivorFactory {
+pub(super) fn survivor_factory(s: &Rc<JavaStatics>) -> SurvivorFactory {
     let names = |field: &str| -> Vec<String> {
         match s.field("zombie.characters.SurvivorFactory", field) {
             Object::Userdata(u) => u
@@ -1122,6 +1050,15 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
             let id = resource_location_id(cf, 0)?;
             let location = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
             ret(cf, body_location_object(s, &location))
+        },
+        ("zombie.scripting.objects.CharacterTrait", "get") => |s, _, cf, n| {
+            want_args(n, false, 1)?;
+            let id = resource_location_id(cf, 0)?;
+            let location = ResourceLocation::of(&id).map_err(Throwable::runtime)?;
+            ret(
+                cf,
+                registry_object(s, "zombie.scripting.objects.CharacterTrait", &location),
+            )
         },
         // Core.getTileScale: the static `tileScale`, which GameWindow.enter sets to `getOptionTexture2x() ? 2 : 1`;
         // its port (zombie::game_window::ClientStartup::enter) loads the 2x packs, so 2 (the initialiser too)
@@ -1557,6 +1494,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 ),
             )
         },
+        // InventoryItem.getTexture of a new garment (no mod data)
+        ("zombie.inventory.types.Clothing", "getTexture" | "getTex") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let item = this::<MenuClothingItemObject>(cf)?;
+            let item = item.as_any().downcast_ref::<MenuClothingItemObject>();
+            let texture = item.ok_or_else(npe)?.texture.as_ref();
+            ret(cf, super::instance_item::texture_value(s, texture))
+        },
         ("zombie.inventory.types.Clothing", "IsClothing") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             this::<MenuClothingItemObject>(cf)?;
@@ -1921,20 +1866,24 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                         item.display_name.clone(),
                         item.asset.clone(),
                         Rc::clone(&item.visual),
+                        item.texture.clone(),
                     ))
                 }
                 o => return Err(type_error("InventoryItem", &o)),
             };
             let group = s.state.body_locations.borrow_mut().get_group("Human")?;
-            let item = item.map(|(full_type, body_location, display_name, asset, visual)| {
-                Rc::new(MenuClothingItemObject {
-                    full_type,
-                    body_location,
-                    display_name,
-                    asset,
-                    visual,
-                })
-            });
+            let item = item.map(
+                |(full_type, body_location, display_name, asset, visual, texture)| {
+                    Rc::new(MenuClothingItemObject {
+                        full_type,
+                        body_location,
+                        display_name,
+                        asset,
+                        visual,
+                        texture,
+                    })
+                },
+            );
             worn_set_item(&group, &mut items.borrow_mut(), location, item, |a, b| {
                 Rc::ptr_eq(&a.visual, &b.visual)
             })?;

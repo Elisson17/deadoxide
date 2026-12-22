@@ -15,11 +15,11 @@
     "weightsPreservedFromPreviousPanel": true
   },
   "engine": {
-    "classesTouched": 2707,
+    "classesTouched": 2712,
     "classes": 3322,
-    "methodsCited": 4830,
+    "methodsCited": 4971,
     "methods": 44634,
-    "methodPercent": 10.82,
+    "methodPercent": 11.14,
     "oracleCases": [
       "actioncontext.linux",
       "actioncontext.windows",
@@ -84,6 +84,7 @@
       "fonts.linux",
       "fonts.windows",
       "footstep.windows",
+      "forageinit.windows",
       "gameloading.linux",
       "gameloading.windows",
       "gamestates.linux",
@@ -117,6 +118,7 @@
       "lightingvis.windows",
       "loadingqueue.linux",
       "loadingqueue.windows",
+      "loadingsteps.windows",
       "loot.linux",
       "loot.windows",
       "los.linux",
@@ -154,6 +156,7 @@
       "mapver.linux",
       "mapver.windows",
       "mapzone.windows",
+      "mapzones.windows",
       "maskedpose.windows",
       "menudraw.linux",
       "menudraw.windows",
@@ -315,16 +318,16 @@
       "id": "lua",
       "name": "The game's Lua scripts run",
       "weight": 20,
-      "score": 0.20563562056356205,
+      "score": 0.2090772209077221,
       "measured": true,
       "how": "Measured 2026-12-22 by `node tools/measure_lua_api.mjs`: of the 4649 Java functions the game's own Lua files call (by name), the share the port has written for every class that has a function of that name. Until 2026-12-22 the score was 20% times the share of files that execute, an author weighting. Written does not mean proven: a function may still refuse some arguments, and not every one has an oracle.",
       "facts": [
-        "Java functions called by media/lua: 4649; written for every class: 956; for some class: 1437 (41882 of the 56259 call sites)",
+        "Java functions called by media/lua: 4649; written for every class: 972; for some class: 1470 (42034 of the 56259 call sites)",
         "Measured 2026-12-22 on windows with game 42.23 (zomboid-lua built 2026-12-15): Lua files 1396/1398 executed without error under partial bindings",
         "Warning kinds identical to the real client log on the same run: 22/22",
         "Original inventory Lua menus and selected timed interactions now run in a constrained live client, but full events, Java APIs, other UI, crafting and mod callbacks are missing"
       ],
-      "percent": 20.6
+      "percent": 20.9
     },
     {
       "id": "render",

@@ -10,6 +10,7 @@ pub mod credits_name;
 pub mod credits_role;
 pub mod credits_role_group;
 pub mod fonts;
+pub mod frame_buffers;
 pub mod game_version;
 pub mod immutable_color;
 pub mod input;

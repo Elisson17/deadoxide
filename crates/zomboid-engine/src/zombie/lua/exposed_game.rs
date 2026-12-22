@@ -8,14 +8,16 @@ use std::rc::Rc;
 use super::exposed_client::TextManagerObject;
 use super::exposed_methods::SandboxOptionsObject;
 use super::exposed_methods::{
-    float_arg, hash, int_arg, npe, registry_id, ret, ret_int, ret_str, string_arg, ud, want_args,
-    with_this,
+    float_arg, hash, int_arg, npe, registry_id, ret, ret_bool, ret_int, ret_str, string_arg, ud,
+    want_args, with_this, ArrayListObject,
 };
 use super::exposed_world::enum_arg;
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
+use super::instance_item::{icons_for_texture, HashSetObject};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::{PngSize, Texture, TextureRef};
+use crate::zombie::inventory::item_picker_roll::{script_actual_weight, script_complex};
 use crate::zombie::network::server_options::{
     Kind as ServerKind, ServerOption, ServerOptions, Value as ServerValue,
 };
@@ -158,6 +160,18 @@ fn with_item(
     let client = s.state.client.borrow().clone().ok_or_else(npe)?;
     let shared = client.shared.get().ok_or_else(npe)?;
     with_this!(cf, ItemObject, o, f(&shared.scripts.items[o.0]))
+}
+
+/// Runs `f` on an Item receiver's foraging state: `canBeForaged` and `forageFocusCategories`.
+fn with_forage(
+    s: &Rc<JavaStatics>,
+    cf: &FrameRef,
+    f: impl FnOnce(&mut (bool, std::collections::BTreeSet<String>)),
+) -> Ret {
+    with_this!(cf, ItemObject, o, {
+        f(s.state.forage_items.borrow_mut().entry(o.0).or_default());
+        Ok(0)
+    })
 }
 
 /// zombie.network.ServerOptions as a Lua value, with its option objects (one per option, made on first use).
@@ -895,6 +909,14 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             with_texture(s, cf, Texture::get_height)
         },
+        // Texture.getName: the `name` field
+        ("zombie.core.textures.Texture", "getName") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, TextureObject, t, {
+                let name = t.0.borrow().name.clone();
+                ret_str(cf, Some(&name))
+            })
+        },
         // Texture.getOffsetX / getOffsetY: the `offsetX` / `offsetY` fields (no load)
         ("zombie.core.textures.Texture", "getOffsetX") => |_, _, cf, n| {
             want_args(n, true, 0)?;
@@ -919,7 +941,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_texture(s, cf, Texture::get_height_orig)
         },
         // ---- ScriptManager: the startup's scripts (none in a Lua state made on its own) ----
-        ("zombie.scripting.ScriptManager", "FindItem") => |s, _, cf, _| {
+        // (getItem looks a name up the same way: ScriptBucketCollection.getScript)
+        ("zombie.scripting.ScriptManager", "FindItem" | "getItem") => |s, _, cf, _| {
             let name = string_arg(cf, 1)?.ok_or_else(npe)?;
             let Some(client) = s.state.client.borrow().clone() else {
                 return ret(cf, Object::Nil);
@@ -954,6 +977,64 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             with_item(s, cf, |i| match i.get("useDelta") {
                 Some(Value::F32(f)) => ret(cf, Object::Number(f64::from(*f))),
                 _ => Err(Fail::Lua(Throwable::runtime("not ported: Item.useDelta"))),
+            })
+        },
+        ("zombie.scripting.objects.Item", "getObsolete") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| {
+                ret_bool(cf, matches!(i.get("obsolete"), Some(Value::Bool(true))))
+            })
+        },
+        ("zombie.scripting.objects.Item", "getIcon") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| {
+                ret_str(cf, Some(script_complex(i, "icon").unwrap_or("None")))
+            })
+        },
+        ("zombie.scripting.objects.Item", "getIconsForTexture") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(s, cf, |i| match icons_for_texture(i) {
+                Some(l) => {
+                    let l = l.into_iter().map(Object::str).collect();
+                    ret(cf, ud(Rc::new(ArrayListObject(RefCell::new(l)))))
+                }
+                None => ret(cf, Object::Nil),
+            })
+        },
+        // Item.getActualWeight: a Moveable's script holds the weight of the last item made of it
+        ("zombie.scripting.objects.Item", "getActualWeight") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let made = with_this!(cf, ItemObject, o, {
+                s.state.item_weights.borrow().get(&o.0).copied()
+            });
+            with_item(s, cf, |i| {
+                let weight = made.unwrap_or_else(|| script_actual_weight(i));
+                super::exposed_methods::ret_float(cf, weight)
+            })
+        },
+        ("zombie.scripting.objects.Item", "setCanBeForaged") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let Object::Boolean(can_be) = cf.get(1) else {
+                return Err(super::exposed_methods::type_error("boolean", &cf.get(1)));
+            };
+            with_forage(s, cf, |i| i.0 = can_be)
+        },
+        ("zombie.scripting.objects.Item", "addForageFocusCategory") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            // a HashSet takes null too; the Lua never gives it
+            let name = string_arg(cf, 1)?.ok_or_else(npe)?;
+            with_forage(s, cf, |i| {
+                i.1.insert(name);
+            })
+        },
+        ("zombie.scripting.objects.Item", "clearForageFocusCategories") => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_forage(s, cf, |i| i.1.clear())
+        },
+        ("zombie.scripting.objects.Item", "getForageFocusCategories") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_this!(cf, ItemObject, o, {
+                ret(cf, ud(Rc::new(HashSetObject::ForageFocus(o.0))))
             })
         },
         ("zombie.scripting.objects.Item", "isItemType") => |s, _, cf, n| {
@@ -1106,6 +1187,12 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ) => |s, _, cf, n| {
             want_args(n, true, 0)?;
             with_sandbox_option(s, cf, |o, i| ret(cf, o.value_as_object(i)))
+        },
+        // StringConfigOption.getSplitCSVList: `valueCacheSet`
+        ("zombie.SandboxOptions$StringSandboxOption", "getSplitCSVList") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let (owner, i) = option_owner(cf)?;
+            ret(cf, ud(Rc::new(HashSetObject::SplitCsv(owner, i))))
         },
         // StringConfigOption.getValue
         ("zombie.SandboxOptions$StringSandboxOption", "getValue") => |s, _, cf, n| {
@@ -1621,21 +1708,23 @@ fn performance_method(name: &str) -> Option<Imp> {
             let v = s.state.performance_settings.borrow().puddles_quality;
             ret_int(cf, v)
         },
-        // setWaterQuality: `waterQuality = water`, then IsoWater.applyWaterQuality (its shader choice on the render
-        // thread: NOT PORTED, the menu has no water renderer)
+        // setWaterQuality: `waterQuality = water`, then IsoWater.getInstance().applyWaterQuality()
         "setWaterQuality" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = int_arg(cf, 1)?;
             s.state.performance_settings.borrow_mut().water_quality = v;
+            super::loading_host::iso_water(s).apply_water_quality(v);
             Ok(0)
         },
-        // setPuddlesQuality: `puddlesQuality = puddles` (0 outside 0..2), then IsoPuddles.applyPuddlesQuality (its
-        // shader setup: NOT PORTED, the menu has no puddle renderer)
+        // setPuddlesQuality: `puddlesQuality = puddles` (0 outside 0..2), then
+        // IsoPuddles.getInstance().applyPuddlesQuality()
         "setPuddlesQuality" => |s, _, cf, n| {
             want_args(n, true, 1)?;
             let v = int_arg(cf, 1)?;
             s.state.performance_settings.borrow_mut().puddles_quality =
                 if (0..=2).contains(&v) { v } else { 0 };
+            let (perf, quality) = super::loading_host::puddles_settings(s);
+            super::loading_host::iso_puddles(s).apply_puddles_quality(perf, quality);
             Ok(0)
         },
         "getNewRoofHiding" => |s, _, cf, n| {

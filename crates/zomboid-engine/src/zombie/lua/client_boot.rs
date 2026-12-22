@@ -748,7 +748,7 @@ impl MenuSession {
     }
 
     /// LuaEventManager.triggerEvent through Event.trigger; a callback's failure is kept in `boot_errors`.
-    pub(super) fn fire(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
+    pub fn fire(&mut self, name: &str, params: &[Object]) -> Result<(), String> {
         let e = self
             .lm
             .events

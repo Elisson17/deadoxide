@@ -52,6 +52,15 @@ pub(super) struct CharacterSpawn {
     pub selected: Option<SelectedCharacter>,
 }
 
+impl CharacterSpawn {
+    /// `new IsoWorld()`: luaPosX/Y/Z, luaDesc and luatraits at their initialisers.
+    pub fn new_iso_world(&mut self) {
+        self.position = [None; 3];
+        self.descriptor = None;
+        self.traits = None;
+    }
+}
+
 fn runtime(message: impl Into<String>) -> Fail {
     Fail::Lua(Throwable::runtime(message.into()))
 }
@@ -138,6 +147,11 @@ pub(super) fn global(name: &str) -> Option<Imp> {
                     &world,
                 ));
             ret_bool(cf, found)
+        },
+        // zombie.Lua.LuaManager.GlobalObject.getFileSeparator: File.separator
+        "getFileSeparator" => |_, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret_str(cf, Some(std::path::MAIN_SEPARATOR_STR))
         },
         // zombie.Lua.LuaManager.GlobalObject.checkSaveFolderExists: look up a save relative to Saves.
         "checkSaveFolderExists" => |s, _, cf, n| {

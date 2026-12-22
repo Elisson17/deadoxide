@@ -7,7 +7,7 @@ use super::zones::zone::Zone;
 use crate::zombie::core::math::pz_math;
 
 /// zombie.iso.IsoMetaCell: per-cell meta data: rooms and buildings from the lotheader, the 32x32 meta chunks and the
-/// zones registered in them. Triggers, vehicle/animal/mannequin zones and runtime rooms are not ported yet.
+/// zones registered in them. Triggers and runtime rooms are not ported yet.
 #[derive(Clone, Debug)]
 pub struct IsoMetaCell {
     wx: i32,
@@ -28,6 +28,14 @@ pub struct IsoMetaCell {
     pub animal_zones: Vec<super::iso_meta_grid::AnimalZoneRef>,
     /// zombie.iso.IsoMetaCell.animalZonesGenerated (`metagrid/metacell_X_Y.bin`, `IsoMetaCell.load`).
     pub animal_zones_generated: bool,
+    /// zombie.iso.IsoMetaCell.vehicleZones
+    pub vehicle_zones: Vec<super::iso_meta_grid::VehicleZoneRef>,
+    /// zombie.iso.IsoMetaCell.mannequinZones
+    pub mannequin_zones: Vec<super::iso_meta_grid::MannequinZoneRef>,
+    /// zombie.iso.IsoMetaCell.worldGenZones: null until the first one.
+    pub world_gen_zones: Option<Vec<super::iso_meta_grid::WorldGenZoneRef>>,
+    /// zombie.iso.IsoMetaCell.roomTones
+    pub room_tones: Vec<super::zones::room_tone::RoomTone>,
 }
 
 impl IsoMetaCell {
@@ -45,6 +53,10 @@ impl IsoMetaCell {
             building_by_meta_id: HashMap::new(),
             animal_zones: Vec::new(),
             animal_zones_generated: false,
+            vehicle_zones: Vec::new(),
+            mannequin_zones: Vec::new(),
+            world_gen_zones: None,
+            room_tones: Vec::new(),
         }
     }
     /// zombie.iso.IsoMetaCell.getX
