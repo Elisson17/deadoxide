@@ -95,6 +95,7 @@ cases! {
     newgamedress,
     newgamerules,
     newgamesave,
+    newworldstate,
     options,
     outfitrandom,
     outfits,

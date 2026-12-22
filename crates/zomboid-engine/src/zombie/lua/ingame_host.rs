@@ -153,6 +153,23 @@ impl IngameHost for MenuSession {
                 )
                 .map_err(|e| format!("UIManager.render: {e:?}"));
             }
+            // IngameState.exit's resets of what this port keeps
+            "core.stash.StashSystem.Reset" => {
+                let state = &self.lm.statics.state;
+                state.world_state.borrow_mut().stash.reset();
+                return Ok(());
+            }
+            "text.templating.TemplateText.Reset" => {
+                let state = &self.lm.statics.state;
+                state.world_state.borrow_mut().template_text.reset();
+                return Ok(());
+            }
+            "vehicles.VehicleIDMap.Reset" => {
+                self.world_load.vehicle_ids.reset();
+                return Ok(());
+            }
+            // PlayerDB.close clears it with the rest
+            "savefile.PlayerDB.close" => self.world_load.player_db_allow = false,
             _ => {}
         }
         // a static write `a.b=c` or a call with arguments: named without its value
@@ -171,6 +188,9 @@ impl IngameHost for MenuSession {
             "core.Core.isTutorial" => self.lm.statics.state.game.borrow().game_mode == "Tutorial",
             "characters.IsoPlayer.getInstance" | "iso.IsoCamera.getCameraCharacter" => {
                 self.world_load.player.is_some()
+            }
+            "savefile.PlayerDB.isAllow" | "savefile.PlayerDB.isAvailable" => {
+                self.world_load.player_db_allow
             }
             // single player, no server: answered as the original's statics are in a local game
             "network.GameServer.server"

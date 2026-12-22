@@ -511,12 +511,10 @@ Measured: `cargo test -p zomboid-engine --test menu_session` (`clicking_continue
   (`continue_reads_a_save_the_game_wrote` checks them for that save). Before: the port did not print
   mergeRoomsOntoMetaCell's two `DebugType.General.error` lines (duplicate id / meta id); they are ported now, and the
   `basements` (5098 lines) and `mapmeta` (4953) oracles are still identical. (Corrected: this note said whether the
-  game logs the same 4 rooms was UNKNOWN.) Not compared: `Max #ZONES on one chunk is 27` (`processZones`, not ported).
-- NOT PORTED (`SandboxOptions.applySettings`, `updateFromLua` and `handleOldZombiesFile1` were, until 2026-12-22): a new
-  world's basements (placements from the seed and
-  `writeSavefile`), `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`), `IsoMetaGrid.processZones`
-  (compacts the chunks' arrays and logs the largest zone count), `BuildingRoomsEditor.load`
-  (`player_buildings.bin`), the Lua world events, the parts of a chunk's data listed under "The first cell of a load"
+  game logs the same 4 rooms was UNKNOWN.) `Max #ZONES on one chunk is 27` (`processZones`): ported 2026-12-22, the same number (`newworldstate`).
+- NOT PORTED (`SandboxOptions.applySettings`, `updateFromLua` and `handleOldZombiesFile1` were, until 2026-12-22, and so were a new
+  world's basements and `IsoMetaGrid.processZones`): `PlayerDB.importPlayersFromVehiclesDB` (an old `vehicles.db`),
+  applying the buildings of `player_buildings.bin` (`BuildingRoomsEditor.load`), the Lua world events, the parts of a chunk's data listed under "The first cell of a load"
   below, the world generator's Voronoi values in `CreateStep1`. (Corrected 2026-12-08: this note listed the tile
   definitions and all of the chunks' data as not ported.)
 - UNKNOWN: the debug scenario (`KahluaTable.rawget`) and `initWeatherFx` are answered false (`WorldStreamer.isBusy`
@@ -3961,8 +3959,8 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   `zomboid-content`) still reads its own copy of the zones and never sees these.
 - Not compared: the zones' ids (random in the original), which the port leaves empty, and the log lines.
 - NOT PORTED: `IsoWaterFlow.getFlow` (the water shader's input), a reader of the spawn origins and room tones, the methods of the Zone
-  objects Lua gets back, and `getWorld():getMetaGrid()`'s methods outside this event but its bounds (Lua gets a "not ported" error). For a new
-  world, `Basements.beforeLoadMetaGrid` (placing the basements) and `IsoMetaGrid.processZones` still do not run.
+  objects Lua gets back, and `getWorld():getMetaGrid()`'s methods outside this event but its bounds (Lua gets a "not ported" error). A new
+  world's `Basements.beforeLoadMetaGrid` and `IsoMetaGrid.processZones` run since "The state of a new world" below.
 - Checks: mapzones, worldinit, metagrid, mapzone, zoneoutlines, zonetriangles, animalzones, basements, mapmeta, chunkload, luaboot,
   luagame, luaclient, gameloading, loadingsteps, luaitems, luasprites, luadoors, luabody, wgspecialzones, playerstart, menuscreens,
   newgamesave and msstartup identical. Engine tests pass but the path-dependent goldens `luagame` and `msstartup` in a worktree. Not
@@ -4007,3 +4005,33 @@ The Info, Skills, Health, Protection and Temperature tabs run the game's own Lua
   newgamesave, dictionaryscripts, worlddictionary, gametime, sandbox, luabody, luaclient, ingame, itemcreate, loot, newgamedress,
   playerstart, menuscreens, luadoors, luasprites, clothingitems and saveplayer identical. Engine tests pass but the path-dependent
   goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` / `zomboid-scene` build.
+
+## The state of a new world (2026-12-22)
+
+- Measured: `sh tools/oracle.sh newworldstate`, 12494 lines identical to the original classes on one save. Compared: the basements drawn
+  over the vanilla map's zones for the seed string `newworldstate` (785 placements, every building with its underground rooms, the bytes
+  of `map_basements.bin`); `processZones`'s number; the missing-ThumpSound lines of `BrokenFences.onTileDefinitionsLoaded` (none in the
+  vanilla tables; two added tiles are reported); every field of the 125 stashes; `PersistentOutfits.init` on a fixed seed with the
+  75 zones of `ZombiesZoneDefinition` and the bytes of `z_outfits.bin`; `VehicleIDMap` allocation, reuse, growth and exhaustion;
+  then `tests/newworldstate_script.lua`: `ModData` over the save's tables, `TemplateText` and `StashSystem`.
+- Found by it and fixed: a template that fails while building gives Lua nil, not an error.
+- CORRECTED: the world seed is one object, as in the original: the seed the map selection sets from Lua is the one the basements use.
+- Wired in `IsoWorld.init`; `menu_session`'s new-game test asserts that none of these is reported as not ported, that both files are
+  in the new save and that Lua sees the tables, stashes and templates. No oracle of their own here: `InstanceTracker.load`,
+  `MetaTracker.load`, `StatisticsManager.load` (their formats have the `savemeta` case), `PlayerDB.setAllow` and the resets on leaving the
+  game. `BentFences.init` is empty in the original.
+- PORTED BUT NOT READ YET: the outfits (no zombie is dressed from them), the vehicle ids (no `BaseVehicle`), the instance groups, the
+  helicopter, the alarms and the statistics.
+- PLACEHOLDER: `ModData` refuses a nil name and a nil table, which the original's HashMap takes; a stash description that fails to load
+  leaves both stash lists empty, where the original keeps those before it.
+- NOT PORTED: applying the buildings of `player_buildings.bin`; `TemplateText.CreateBlanc`, `CreateCopy`, `RandNext` and building with a Java
+  replace provider; `StashSystem.checkStashItem`, `doStashItem`, `prepareBuildingStash`, `doBuildingStash`, `visitedBuilding`;
+  `Stash.applyAnnotations`; `ZombiesZoneDefinition`'s picking and dressing; saving the mod data, statistics and trackers back to their files.
+- The 500 outfit seeds are now drawn from the game's `Rand` while loading, as in the original: later draws of a session differ from before.
+- Not in the client yet: `zomboid-client` never writes `map_worldgen.bin` (`GameWindow.save` does), so Continue and the renderer use the default
+  seed instead of the chosen one; the comment in `zomboid-scene` about the menu's load not placing basements is out of date.
+- Checks: newworldstate, newgamerules, forageinit, mapzones, luaitems, luasprites, luadoors, luabody, luaclient, newgamesave,
+  playerstart, basements, mapmeta, metagrid, moddata, outfits, savemeta, worldinit, loadingsteps, gameloading, gamestates, ingame,
+  storyselect, luaboot, luagame, msstartup, menuscreens, mapzone, animalzones and chunkload identical. Engine tests pass but the
+  path-dependent goldens `luagame` and `msstartup` in a worktree. Not checked: the client window, the `zomboid-client` /
+  `zomboid-scene` build.

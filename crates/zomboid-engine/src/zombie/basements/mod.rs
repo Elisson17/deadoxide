@@ -301,9 +301,23 @@ impl Basements {
         lot_directories: &[String],
         seed: i64,
     ) -> Result<Self, String> {
+        let per_map = lot_directories
+            .iter()
+            .map(|dir| BasementsPerMap::load(media, dir))
+            .collect::<Result<_, _>>()?;
+        Ok(Self::before_load_meta_grid_with(per_map, media, grid, seed)?.0)
+    }
+
+    /// `before_load_meta_grid` over `per_map`, what the `OnLoadMapZones` handlers registered; also the bytes
+    /// `writeSavefile` puts in the save's `map_basements.bin`.
+    pub fn before_load_meta_grid_with(
+        per_map: Vec<BasementsPerMap>,
+        media: &Path,
+        grid: &mut IsoMetaGrid,
+        seed: i64,
+    ) -> Result<(Self, Vec<u8>), String> {
         let mut b = Basements::default();
-        for dir in lot_directories {
-            let mut m = BasementsPerMap::load(media, dir)?;
+        for mut m in per_map {
             // loadBasementDefinitionHeaders: a layout must hold exactly one building; its size replaces the Lua numbers.
             for def in &mut m.basement_definitions {
                 if let Some(h) =
@@ -335,8 +349,45 @@ impl Basements {
         }
         b.calculate_basement_placements(grid, seed)?;
         b.create_basement_building_defs(grid);
+        let saved = b.write_savefile(grid);
         b.add_basement_building_defs_to_lot_headers(grid);
-        Ok(b)
+        Ok((b, saved))
+    }
+
+    /// zombie.basements.Basements.writeSavefile(DataOutputStream): what `load_savefile` reads, written before the basement
+    /// buildings are merged into the map's.
+    fn write_savefile(&self, grid: &IsoMetaGrid) -> Vec<u8> {
+        use crate::java_nio::{write_utf, ByteBufferWriter};
+        let mut w = ByteBufferWriter::new();
+        w.put_bytes(b"BSMT");
+        w.put_int(253);
+        w.put_int(1);
+        w.put_int(self.basement_placements.len() as i32);
+        for p in &self.basement_placements {
+            w.put_int(p.x);
+            w.put_int(p.y);
+            w.put_int(p.z);
+            w.put_short(p.w as i16);
+            w.put_short(p.h as i16);
+            write_utf(&mut w, &p.name);
+        }
+        w.put_int(self.building_defs.len() as i32);
+        for b in &self.building_defs {
+            let rooms = &grid.building(*b).rooms;
+            w.put_short(rooms.len() as i16);
+            for r in rooms {
+                let room = grid.room(*r);
+                write_utf(&mut w, &room.name);
+                w.put(room.level as i8);
+                w.put_short(room.rects.len() as i16);
+                for r in &room.rects {
+                    for v in [r.x, r.y, r.w, r.h] {
+                        w.put_short(v as i16);
+                    }
+                }
+            }
+        }
+        w.bytes().to_vec()
     }
 
     /// `before_load_meta_grid_from_save` with the definitions of the map folders read as data (`BasementsPerMap::load`),
@@ -472,8 +523,7 @@ impl Basements {
 
     /// zombie.basements.Basements.calculateBasementPlacements: per spawn location, the layouts that fit (stairs facing
     /// the same way, inside the zone when the zone is larger than one square, not overlapping an earlier basement),
-    /// then one of them picked with the seeded generator. The original walks its per-map table in `HashMap` order;
-    /// with a single map folder that is the only order.
+    /// then one of them picked with the seeded generator. The per-map table is walked in its `HashMap` order.
     fn calculate_basement_placements(
         &mut self,
         grid: &IsoMetaGrid,
@@ -482,7 +532,11 @@ impl Basements {
         let mut rnd = RandAbstract::new(Random::new(seed));
         let mut placed: Vec<Placed> = Vec::new();
         let mut placements = Vec::new();
-        for m in &self.per_map {
+        let ids: Vec<&str> = self.per_map.iter().map(|m| m.map_id.as_str()).collect();
+        for m in java::hash_map_order(&ids)
+            .into_iter()
+            .map(|i| &self.per_map[i])
+        {
             for loc in &m.basement_spawn_locations {
                 let mut choices: Vec<&BasementDefinition> = Vec::new();
                 match &loc.specific_basement {

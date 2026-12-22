@@ -48,7 +48,7 @@
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 //! HAND-SPLICED (2026-12-22, branch feat/map-zones): zombie.basements.Basements (298), zombie.basements.BasementsV1 (299), zombie.iso.zones.Zone (300), zombie.iso.zones.VehicleZone (301)
 //! from the Windows luaexpose measurement, for the OnLoadMapZones handlers.
-//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt from the same measurement.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/new-game-rules.txt and new-world-state.txt from the same measurement.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
 //! measurement via tools/lua_expose_classes.d/character-customization.txt and the generator scratch output.
@@ -60,7 +60,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 304] = [
+pub static JAVA_CLASSES: [JavaClass; 309] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -367,10 +367,15 @@ pub static JAVA_CLASSES: [JavaClass; 304] = [
     JavaClass { name: "zombie.iso.zones.VehicleZone", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.HaloTextHelper", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.HaloTextHelper$ColorRGB", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.world.moddata.ModData", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.text.templating.TemplateText", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.stash.StashSystem", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.stash.Stash", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.core.stash.StashBuilding", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 269] = [
+pub static CLASSES: [Exposed; 274] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2253,6 +2258,41 @@ pub static CLASSES: [Exposed; 269] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("new", S::Method(1))],
         methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 304,
+        global: Some("ModData"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("remove", S::Method(1)), ("add", S::Method(1)), ("get", S::Method(1)), ("create", S::Method(2)), ("exists", S::Method(1)), ("request", S::Method(1)), ("transmit", S::Method(1)), ("getTableNames", S::Method(1)), ("getOrCreate", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 305,
+        global: Some("TemplateText"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("CreateCopy", S::Method(1)), ("RandNext", S::Method(4)), ("Initialize", S::Method(1)), ("Build", S::Method(3)), ("Reset", S::Method(1)), ("CreateBlanc", S::Method(1)), ("RegisterKey", S::Method(2)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 306,
+        global: Some("StashSystem"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("load", S::Method(1)), ("init", S::Method(1)), ("save", S::Method(1)), ("checkStashItem", S::Method(1)), ("isStashBuilding", S::Method(1)), ("visitedBuilding", S::Method(1)), ("doStashItem", S::Method(1)), ("getAllStashes", S::Method(1)), ("getAlreadyReadMap", S::Method(1)), ("initAllStashes", S::Method(1)), ("getPossibleStashes", S::Method(1)), ("Reset", S::Method(1)), ("getStash", S::Method(1)), ("reinit", S::Method(1)), ("prepareBuildingStash", S::Method(1)), ("doBuildingStash", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 307,
+        global: Some("Stash"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("load", 1), ("getName", 1), ("applyAnnotations", 1), ("getBuildingX", 1), ("getBuildingY", 1), ("getItem", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 308,
+        global: Some("StashBuilding"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("getName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

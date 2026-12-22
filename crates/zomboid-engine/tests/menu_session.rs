@@ -1160,6 +1160,51 @@ fn new_game_enters_rosewood_with_the_customized_character() {
     ] {
         assert!(!reported.contains(member), "{member}: {reported:?}");
     }
+    // the basements, the breakable fences and the world's own state
+    for prefix in [
+        "basements.Basements",
+        "iso.IsoMetaGrid.processZones",
+        "buildingRooms.BuildingRoomsEditor",
+        "iso.BrokenFences",
+        "iso.BentFences",
+        "text.templating.TemplateText.Initialize",
+        "world.moddata.GlobalModData.init",
+        "iso.InstanceTracker.load",
+        "iso.MetaTracker.load",
+        "statistics.StatisticsManager",
+        "PersistentOutfits.init",
+        "vehicles.VehicleIDMap",
+        "core.stash.StashSystem",
+        "savefile.PlayerDB.setAllow(true)",
+        "savefile.PlayerDB.isAllow",
+    ] {
+        let mut left = reported
+            .iter()
+            .filter(|m| m.trim_start_matches("flag ").starts_with(prefix));
+        assert_eq!(left.next(), None, "{prefix}");
+    }
+    // drawn for this world, written to its save, and there for the Lua
+    let save = session
+        .lm
+        .statics
+        .state
+        .game
+        .borrow()
+        .game_save_world
+        .clone();
+    let save = cache.join("Saves/Apocalypse").join(save);
+    for name in ["map_basements.bin", "z_outfits.bin"] {
+        let size = std::fs::metadata(save.join(name)).map_or(0, |m| m.len());
+        assert!(size > 1000, "{name}: {size} bytes");
+    }
+    assert!(!session.world_load.basement_placements.is_empty());
+    session
+        .run_lua(
+            "if not ModData.exists('UniqueVehiclesSpawned') or not ModData.exists('forageData') then error('mod data') end
+         if StashSystem.getPossibleStashes():size() == 0 then error('stashes') end
+         if not TemplateText.Build('${firstname}'):match('^%a+') then error('template') end",
+        )
+        .expect("the world's state in Lua");
     let poisonous = &session.world_load.poisonous;
     assert!(poisonous.poisonous_berry.is_some() && poisonous.poisonous_mushroom.is_some());
     // Slow Reader and no profession: Fitness and Strength start at 5, and the starting items are in the inventory

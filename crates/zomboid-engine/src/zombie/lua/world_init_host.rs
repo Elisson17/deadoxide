@@ -17,7 +17,9 @@
 //! For a menu-created save, `OnInitWorld` captures the chosen character and the spawn square from the installed Lua; its
 //! traits, levels, recipes and starting items (`new_game_player`) go to the session's players[0]. The world's rules:
 //! `SandboxVars` into `SandboxOptions.instance` (`updateFromLua`), ItemPickerJava's tables, ItemConfigurator's ids and
-//! the save's `WorldDictionary.bin`.
+//! the save's `WorldDictionary.bin`. What the world keeps: a new world's basements (drawn from its seed, written to
+//! `map_basements.bin`), `processZones`, the persistent outfits (`z_outfits.bin`), vehicle ids, InstanceTracker, MetaTracker and
+//! StatisticsManager from their files, and for the Lua (`world_state`) the mod data, text templates and annotated maps.
 //! Other unported members answer false / 0 / "" / null, perform no work and are reported once as `not ported: <member>`.
 use std::collections::HashMap;
 use std::path::Path;
@@ -29,10 +31,13 @@ use crate::org::uncommons::maths::random::cellular_automaton_rng::CellularAutoma
 use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use crate::se::krka::kahlua::vm::object::{Object, TableRef};
 use crate::zombie::basements::BasementPlacement;
+use crate::zombie::building_rooms::player_rooms_file::PlayerRoomsFile;
 use crate::zombie::characters::body_damage::body_part::BodySandbox;
 use crate::zombie::characters::iso_player::{player_db, IsoPlayer, PlayerData};
+use crate::zombie::characters::zombies_zone_definition::ZombiesZoneDefinition;
 use crate::zombie::core::math::pz_math::fastfloor;
 use crate::zombie::core::random::rand_abstract::RandAbstract;
+use crate::zombie::core::skinnedmodel::population::outfit_manager::OutfitManager;
 use crate::zombie::core::tile_property_alias_map::TilePropertyAliasMap;
 use crate::zombie::erosion::erosion_data::load_rands;
 use crate::zombie::erosion::erosion_main::{ErosionMain, ErosionOptions};
@@ -42,6 +47,7 @@ use crate::zombie::inventory::inventory_item_factory::InventoryItemFactory;
 use crate::zombie::inventory::item_configurator::ItemConfigurator;
 use crate::zombie::inventory::item_picker_java::ItemPickerJava;
 use crate::zombie::iso::cell_loader;
+use crate::zombie::iso::instance_tracker::InstanceTracker;
 use crate::zombie::iso::iso_cell::IsoCell;
 use crate::zombie::iso::iso_chunk::IsoChunk;
 use crate::zombie::iso::iso_chunk_load::{self, ChunkLoadContext};
@@ -51,14 +57,18 @@ use crate::zombie::iso::iso_world::{IsoWorld, TileDefinitions};
 use crate::zombie::iso::map_animals::MapAnimals;
 use crate::zombie::iso::map_meta::{MapMeta, MetaSide};
 use crate::zombie::iso::map_zone::MapZone;
+use crate::zombie::iso::meta_tracker::{self, Alarm, Helicopter};
 use crate::zombie::iso::sprite::iso_sprite_manager::IsoSpriteManager;
 use crate::zombie::iso::weather::climate_manager::ClimateManager;
 use crate::zombie::iso::world_init::{IsoWorldInit, WorldInitHost};
 use crate::zombie::iso::world_streamer::{ChunkLoadHost, WorldStreamer};
 use crate::zombie::iso::worldgen::world_gen_params::{LoadResult, WorldGenParams};
+use crate::zombie::persistent_outfits::PersistentOutfits;
 use crate::zombie::radio::media::recorded_media::RecordedMedia;
 use crate::zombie::savefile::player_db_helper;
+use crate::zombie::statistics::StatisticsManager;
 use crate::zombie::tile_depth::tile_geometry_file;
+use crate::zombie::vehicles::vehicle_id_map::VehicleIdMap;
 use crate::zombie::vehicles::vehicles_db2::VehiclesDb2;
 use crate::zombie::world::dictionary_data::DictionaryData;
 
@@ -202,6 +212,18 @@ pub struct WorldLoad {
     lua_traits_read: bool,
     /// Core.poisonousBerry / poisonousMushroom
     pub poisonous: CorePoisonous,
+    /// InstanceTracker's groups, MetaTracker's helicopter and alarms and StatisticsManager.instance after their `load`
+    pub instance_tracker: InstanceTracker,
+    pub helicopter: Helicopter,
+    pub alarms: Vec<Alarm>,
+    pub statistics: StatisticsManager,
+    /// ZombiesZoneDefinition.s_zoneList and PersistentOutfits.instance after its `init`
+    pub zombies_zone_definition: ZombiesZoneDefinition,
+    pub persistent_outfits: PersistentOutfits,
+    /// VehicleIDMap.instance
+    pub vehicle_ids: VehicleIdMap,
+    /// PlayerDB.allow
+    pub player_db_allow: bool,
 }
 
 /// The game's tables the chunk loads read, loaded once per Continue (they are heavy).
@@ -254,6 +276,14 @@ impl Default for WorldLoad {
             sprite_config_errors: false,
             lua_traits_read: false,
             poisonous: Default::default(),
+            instance_tracker: Default::default(),
+            helicopter: Default::default(),
+            alarms: Vec::new(),
+            statistics: Default::default(),
+            zombies_zone_definition: Default::default(),
+            persistent_outfits: Default::default(),
+            vehicle_ids: Default::default(),
+            player_db_allow: false,
         }
     }
 }
@@ -426,6 +456,130 @@ impl Session<'_> {
     fn read_save_file(&self, name: &str) -> Option<Vec<u8>> {
         crate::vfs::read(&GameLoadingHost::file_in_current_save(self.s, name)).ok()
     }
+    /// A file of the current save written whole; an exception is logged. The forced `--loading` preview has no save:
+    /// nothing is written.
+    fn write_save_file(&mut self, name: &str, data: &[u8]) {
+        if !self.has_save() {
+            return;
+        }
+        let path = GameLoadingHost::file_in_current_save(self.s, name);
+        if let Err(e) = std::fs::write(path, data) {
+            self.load.logged.push(format!("{name}: {e}"));
+        }
+    }
+
+    /// WorldGenParams.INSTANCE as the Lua sees it (MapSpawnSelect sets a new world's seed there).
+    fn world_gen_params(&self) -> Object {
+        super::exposed_methods::singleton(
+            &self.s.lm.statics,
+            super::exposer::class_named("zombie.iso.worldgen.WorldGenParams"),
+        )
+    }
+
+    /// zombie.iso.BrokenFences.onTileDefinitionsLoaded over the tables of this world.
+    fn broken_fences_on_tile_definitions_loaded(&mut self) {
+        self.ensure_chunk_tables();
+        let fences = super::exposed_methods::singleton(
+            &self.s.lm.statics,
+            super::exposer::class_named("zombie.iso.BrokenFences"),
+        );
+        let mut loaded = self.load.chunk_tables.borrow_mut();
+        let mut made = self.load.tables_without_dictionary.borrow_mut();
+        let t = match (loaded.as_mut(), made.as_mut()) {
+            (Some(Ok(t)), _) | (_, Some(t)) => t,
+            // the tables' own failure is in the log
+            _ => return,
+        };
+        if let Object::Userdata(u) = &fences {
+            if let Some(f) = u
+                .as_any()
+                .downcast_ref::<super::exposed_world::BrokenFencesObject>()
+            {
+                let errors =
+                    f.0.borrow()
+                        .on_tile_definitions_loaded(&mut t.sprites, &t.alias);
+                self.load.logged.extend(errors);
+            }
+        }
+    }
+
+    /// zombie.text.templating.TemplateText.Initialize
+    fn template_text_initialize(&mut self) -> Result<(), String> {
+        let state = self.s.lm.statics.clone();
+        let log = state
+            .state
+            .world_state
+            .borrow_mut()
+            .template_text
+            .initialize();
+        self.load.logged.extend(log);
+        self.trigger("OnTemplateTextInit", &[])
+    }
+
+    /// zombie.world.moddata.GlobalModData.init: the tables of `global_mod_data.bin`, then the event with
+    /// `WorldDictionary.isIsNewGame()` (true until something says otherwise).
+    fn global_mod_data_init(&mut self) -> Result<(), String> {
+        let data = self.read_save_file("global_mod_data.bin");
+        let state = self.s.lm.statics.clone();
+        let r = {
+            let mut w = state.state.world_state.borrow_mut();
+            w.mod_data.reset();
+            w.mod_data.load_live(data.as_deref())
+        };
+        if let Err(e) = r {
+            self.load.logged.push(e);
+            return Err("java.io.IOException: Error loading GlobalModData.".into());
+        }
+        let new_game = self.s.loading.world_dictionary_is_new_game.unwrap_or(true);
+        self.trigger("OnInitGlobalModData", &[Object::Boolean(new_game)])
+    }
+
+    /// zombie.PersistentOutfits.init: the outfits of the game's clothing and of the Lua's zone definitions
+    /// (`ZombiesZoneDefinition.init` runs again for each world: the original's `dirty` flag only saves that work; the
+    /// vehicle stories register none), the seeds drawn, or the save's from `z_outfits.bin`, written back.
+    fn persistent_outfits_init(&mut self) -> Result<(), String> {
+        let client = self.client()?;
+        let manager = OutfitManager::init(&client.root)?
+            .ok_or("java.lang.NullPointerException: OutfitManager.instance")?;
+        let mut outfits = std::mem::take(&mut self.load.persistent_outfits);
+        outfits.init(&manager, false, &mut |n| {
+            client.rand_standard.borrow_mut().next(n)
+        });
+        let global = KahluaTableImpl::rawget(&self.s.lm.env, &Object::str("ZombiesZoneDefinition"))
+            .and_then(|t| ZombiesZoneDefinition::init(&t))
+            .map_err(|e| format!("ZombiesZoneDefinition: {e:?}"));
+        let zones = match global {
+            Ok(z) => z,
+            Err(e) => {
+                self.load.persistent_outfits = outfits;
+                return Err(e);
+            }
+        };
+        zones.register_custom_outfits(&mut outfits);
+        if let Some(data) = self.read_save_file("z_outfits.bin") {
+            self.load.logged.extend(outfits.load(&data).err());
+        }
+        self.write_save_file("z_outfits.bin", &outfits.save());
+        self.load.zombies_zone_definition = zones;
+        self.load.persistent_outfits = outfits;
+        Ok(())
+    }
+
+    /// zombie.buildingRooms.BuildingRoomsEditor.load: the buildings players defined and the map ones they removed
+    /// (`player_buildings.bin`). With none there is nothing to apply. NOT PORTED: putting them in the world.
+    fn building_rooms_load(&mut self) {
+        let Some(data) = self.read_save_file("player_buildings.bin") else {
+            return;
+        };
+        let mut file = PlayerRoomsFile::default();
+        self.load.logged.extend(file.load(&data).err());
+        if !(file.buildings.is_empty() && file.removed_buildings.is_empty()) {
+            self.s.not_ported(
+                "buildingRooms.BuildingRoomsEditor.load (applying the buildings of player_buildings.bin)",
+            );
+        }
+    }
+
     fn game_map(&self) -> String {
         self.s.lm.statics.state.game.borrow().game_map.clone()
     }
@@ -694,23 +848,27 @@ impl Session<'_> {
         r
     }
 
-    /// zombie.basements.Basements.beforeLoadMetaGrid for a saved world: the placements and basement buildings of
-    /// `map_basements.bin` merged into the meta grid (they are part of the ids `map_meta.bin` names). A new world
-    /// (no file: placements from the seed, then `writeSavefile`) is not ported here.
+    /// zombie.basements.Basements.beforeLoadMetaGrid: the placements and basement buildings merged into the meta grid
+    /// (they are part of the ids `map_meta.bin` names). A saved world has them in `map_basements.bin`; for a new one they
+    /// are drawn from the world seed and written there (`writeSavefile`).
     fn basements_before_load(&mut self) -> Result<(), String> {
-        let Some(saved) = self.read_save_file("map_basements.bin") else {
-            self.s
-                .not_ported("basements.Basements.beforeLoadMetaGrid (a new world)");
-            return Ok(());
-        };
+        use crate::zombie::basements::Basements;
+        let media = self.media();
+        let seed = self.load.world_gen.get_seed();
+        let saved = self.read_save_file("map_basements.bin");
         // what basements.lua and the "Basement" objects registered during OnLoadMapZones
         let per_map = self.s.lm.statics.state.map_zones.borrow().basements.clone();
         let Some(g) = self.load.meta_grid.as_mut() else {
             return Err("java.lang.NullPointerException: Basements before CreateStep1".into());
         };
-        let b = crate::zombie::basements::Basements::before_load_meta_grid_from_save_with(
-            per_map, g, &saved,
-        )?;
+        let b = match saved {
+            Some(saved) => Basements::before_load_meta_grid_from_save_with(per_map, g, &saved)?,
+            None => {
+                let (b, saved) = Basements::before_load_meta_grid_with(per_map, &media, g, seed)?;
+                self.write_save_file("map_basements.bin", &saved);
+                b
+            }
+        };
         self.load.basement_placements = b.basement_placements;
         self.load.logged.extend(b.log);
         Ok(())
@@ -782,6 +940,10 @@ impl Session<'_> {
         ) {
             Ok(m) => {
                 self.load.logged.extend(m.log.iter().cloned());
+                if let Some(saved) = &m.stash_system {
+                    let state = &self.s.lm.statics.state;
+                    state.world_state.borrow_mut().stash.load(saved);
+                }
                 self.load.map_meta = Some(m);
             }
             Err(e) => self.load.logged.push(e),
@@ -1595,6 +1757,60 @@ impl WorldInitHost for Session<'_> {
             "GameTime.init" => return self.game_time_init(),
             "iso.IsoMetaGrid.load" => return self.meta_grid_load(),
             "basements.Basements.beforeLoadMetaGrid" => return self.basements_before_load(),
+            // Basements' own lists only: they went with `Basements` when beforeLoadMetaGrid returned
+            "basements.Basements.afterLoadMetaGrid" => return Ok(()),
+            "iso.IsoMetaGrid.processZones" => {
+                if let Some(g) = self.load.meta_grid.as_ref() {
+                    println!("{}", g.process_zones());
+                }
+                return Ok(());
+            }
+            "buildingRooms.BuildingRoomsEditor.load" => {
+                self.building_rooms_load();
+                return Ok(());
+            }
+            "iso.BrokenFences.onTileDefinitionsLoaded" => {
+                self.broken_fences_on_tile_definitions_loaded();
+                return Ok(());
+            }
+            // an empty method
+            "iso.BentFences.init" => return Ok(()),
+            "text.templating.TemplateText.Initialize" => return self.template_text_initialize(),
+            "world.moddata.GlobalModData.init" => return self.global_mod_data_init(),
+            "iso.InstanceTracker.load" => {
+                let data = self.read_save_file("iTrack.bin");
+                let r = self.load.instance_tracker.load(data.as_deref());
+                self.load.logged.extend(r.err());
+                return Ok(());
+            }
+            "PersistentOutfits.init" => return self.persistent_outfits_init(),
+            "vehicles.VehicleIDMap.Reset" => {
+                self.load.vehicle_ids.reset();
+                return Ok(());
+            }
+            "core.stash.StashSystem.init" => {
+                return super::world_state::stash_init(&self.s.lm.statics.clone())
+                    .map_err(|e| format!("StashSystem.init: {e:?}"));
+            }
+            "iso.MetaTracker.load" => {
+                let data = self.read_save_file("metadata.bin");
+                let l = &mut *self.load;
+                let r = meta_tracker::load(data.as_deref(), &mut l.helicopter, &mut l.alarms);
+                l.logged.extend(r.err());
+                return Ok(());
+            }
+            "statistics.StatisticsManager.load" => {
+                let data = self.read_save_file("statistics.bin");
+                let r = self.load.statistics.load(data.as_deref());
+                self.load.logged.extend(r.err());
+                return Ok(());
+            }
+            "savefile.PlayerDB.setAllow(true)" => {
+                self.load.player_db_allow = true;
+                return Ok(());
+            }
+            // read by PlayerDB's saving only, which the client does its own way
+            "savefile.PlayerDB.canSavePlayers=true" => return Ok(()),
             "iso.IsoMetaGrid.load(map_zone.bin, _)" => return self.zones_load(false),
             "iso.IsoMetaGrid.load(map_animals.bin, _)" => return self.zones_load(true),
             _ if label.starts_with("erosion.ErosionGlobals.Boot(") => return self.erosion_boot(),
@@ -1750,6 +1966,7 @@ impl WorldInitHost for Session<'_> {
             "core.Core.debug" => GameLoadingHost::debug(self.s),
             // set by WorldConverter.convert, which is not ported
             "gameStates.GameLoadingState.worldVersionError" => false,
+            "savefile.PlayerDB.isAllow" => self.load.player_db_allow,
             "savefile.PlayerDBHelper.isPlayerAlive" => {
                 player_db_helper::is_player_alive(&GameLoadingHost::current_save_dir(self.s), 1)
             }
@@ -1854,7 +2071,13 @@ impl WorldInitHost for Session<'_> {
                 return Ok(true)
             }
             // Core.instance and GameTime.instance always exist
-            "core.Core.getInstance" | "GameTime.getInstance" => return Ok(true),
+            "core.Core.getInstance"
+            | "GameTime.getInstance"
+            | "basements.Basements.getInstance"
+            | "buildingRooms.BuildingRoomsEditor.getInstance"
+            | "iso.BrokenFences.getInstance"
+            | "statistics.StatisticsManager.getInstance" => return Ok(true),
+            "savefile.PlayerDB.getInstance" => return Ok(self.load.player_db_allow),
             // no Lua debug scenario
             "se.krka.kahlua.vm.KahluaTable.rawget" => {}
             "iso.CellLoader.LoadCellBinaryChunk" => return self.load_cell_binary_chunk(label),
@@ -1928,7 +2151,21 @@ impl WorldInitHost for Session<'_> {
             return Ok(0);
         }
         let data = self.read_save_file("map_worldgen.bin");
+        // one object in the original: without a file the seed is the one the map selection's Lua set
+        let lua = self.world_gen_params();
+        let lua = match &lua {
+            Object::Userdata(u) => u
+                .as_any()
+                .downcast_ref::<super::exposed_world::WorldGenParamsObject>(),
+            _ => None,
+        };
+        if let Some(p) = lua {
+            self.load.world_gen = p.0.borrow().clone();
+        }
         let (result, error) = self.load.world_gen.load_file(data.as_deref());
+        if let Some(p) = lua {
+            *p.0.borrow_mut() = self.load.world_gen.clone();
+        }
         if let Some(e) = error {
             self.load.logged.push(e);
         }
