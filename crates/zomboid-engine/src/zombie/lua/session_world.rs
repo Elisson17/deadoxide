@@ -78,6 +78,8 @@ impl MenuSession {
             drop(ip);
             p.inventory.lists.borrow_mut().clear();
             p.inv_page_dirty.set(true);
+            super::timed_action::weapon_changed(&self.lm.statics, &p)
+                .map_err(|e| format!("IsoPlayer.load Weapon: {e:?}"))?;
             // the hotbar made from the empty player: IsoGameCharacter.setWornItem's event
             let env = self.lm.env.clone();
             let player = super::exposed_player::object(&p);

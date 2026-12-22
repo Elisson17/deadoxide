@@ -486,8 +486,8 @@ pub(super) fn hand(
 }
 
 /// zombie.characters.IsoGameCharacter.setPrimaryHandItem / setSecondaryHandItem: for another item than the one held,
-/// the hand and the event OnEquipPrimary / OnEquipSecondary. NOT PORTED: an animal, the ballistics, the hand models
-/// and the animation variable `Weapon`; an item outside the character's own inventory is refused (the hand is an index).
+/// the hand, the event OnEquipPrimary / OnEquipSecondary and the variable `Weapon`. NOT PORTED: an animal, the
+/// ballistics, the hand models; an item outside the character's own inventory is refused (the hand is an index).
 pub(super) fn set_hand(
     s: &Rc<JavaStatics>,
     thread: &mut KahluaThread,
@@ -538,7 +538,7 @@ pub(super) fn set_hand(
         item.map_or(Object::Nil, |i| Object::Userdata(i.clone())),
     ];
     s.events.trigger_event(event, &env, thread, &args)?;
-    Ok(())
+    super::timed_action::weapon_changed(s, p)
 }
 
 /// zombie.characters.IsoGameCharacter.removeFromHands: out of the hand or hands that hold it (always true).

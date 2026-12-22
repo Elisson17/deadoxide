@@ -34,8 +34,10 @@ pub struct IsoPlayerObject {
     pub health: f32,
     /// the CharacterInputComponent the constructor adds: `joypadBind` -1 until a joypad is bound (the port binds none)
     pub joypad_bind: i32,
-    /// IsoGameCharacter.characterActions (`new Stack<>()`): no timed action runs in the session yet
+    /// IsoGameCharacter.characterActions (`new Stack<>()`)
     pub character_actions: Rc<StackObject>,
+    /// the fields of the timed actions
+    pub(super) actions: super::timed_action::ActionFields,
     /// IsoGameCharacter.inventory as a Lua value (one object, as the field is one ItemContainer)
     pub inventory: Rc<PlayerInventoryObject>,
     /// IsoGameCharacter.stats as a Lua value (one object, as the field is one Stats)
@@ -361,6 +363,7 @@ impl IsoPlayerObject {
             health: 1.0,
             joypad_bind: -1,
             character_actions: Rc::new(StackObject::default()),
+            actions: Default::default(),
             inventory: Rc::new(PlayerInventoryObject {
                 owner: me.clone(),
                 lists: RefCell::new(std::collections::HashMap::new()),
@@ -425,7 +428,7 @@ macro_rules! player {
 
 /// IsoGameCharacter.hasTrait(CharacterTrait...): any of them (`CharacterTrait.registerBase(id)`: the "base"
 /// namespace).
-fn has_trait(p: &IsoPlayerObject, ids: &[&str]) -> bool {
+pub(super) fn has_trait(p: &IsoPlayerObject, ids: &[&str]) -> bool {
     let player = p.player.borrow();
     ids.iter()
         .any(|id| ResourceLocation::of(id).is_ok_and(|r| player.character.traits.get(&r)))
@@ -447,6 +450,18 @@ fn stack_method(name: &str) -> Option<Imp> {
             let s = u.as_any().downcast_ref::<StackObject>().ok_or_else(npe)?;
             let len = s.0.borrow().len() as i32;
             ret_int(cf, len)
+        },
+        // Vector.contains: the elements are objects without an equals of their own
+        "contains" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let u = this::<StackObject>(cf)?;
+            let s = u.as_any().downcast_ref::<StackObject>().ok_or_else(npe)?;
+            let v = match cf.get(1) {
+                Object::Userdata(x) => (s.0.borrow().iter())
+                    .any(|o| matches!(o, Object::Userdata(y) if Rc::ptr_eq(&x, y))),
+                _ => false,
+            };
+            ret_bool(cf, v)
         },
         _ => return None,
     })
@@ -474,7 +489,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if class != "zombie.characters.IsoPlayer" {
         return None;
     }
-    if let Some(f) = super::item_wear::player_method(name) {
+    if let Some(f) =
+        super::item_wear::player_method(name).or_else(|| super::timed_action::player_method(name))
+    {
         return Some(f);
     }
     Some(match name {

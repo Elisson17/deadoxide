@@ -49,6 +49,22 @@ pub struct FoodSave {
 }
 
 impl FoodSave {
+    /// zombie.inventory.types.Food.getFoodSicknessChange
+    pub fn get_food_sickness_change(&self) -> i32 {
+        let v = self.food_sickness_change as f32;
+        if self.burnt {
+            (v / 3.0f32) as i32
+        } else if self.age >= self.off_age as f32 && self.age < self.off_age_max as f32 {
+            (v / 1.3f32) as i32
+        } else if self.age >= self.off_age_max as f32 {
+            (v / 2.2f32) as i32
+        } else if self.cooked {
+            (v * 1.3f32) as i32
+        } else {
+            self.food_sickness_change
+        }
+    }
+
     /// zombie.inventory.types.Food.multiplyFoodValues
     pub fn multiply_food_values(&mut self, percentage: f32) {
         let part = |v: i32| (v as f32 * percentage) as i32;
@@ -58,7 +74,7 @@ impl FoodSave {
         self.flu_reduction = part(self.flu_reduction);
         self.thirst_change *= percentage;
         self.pain_reduction *= percentage;
-        self.food_sickness_change = part(self.food_sickness_change);
+        self.food_sickness_change = part(self.get_food_sickness_change());
         self.end_change *= percentage;
         self.stress_change *= percentage;
         self.fatigue_change *= percentage;

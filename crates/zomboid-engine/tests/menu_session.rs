@@ -1149,6 +1149,7 @@ fn simulated(s: &MenuSession) -> zomboid_engine::zombie::lua::session_player::Si
     SimulatedPlayerState {
         stats: c.stats.clone(),
         body_damage: c.body_damage.clone(),
+        nutrition: ip.nutrition,
         traits: c.traits.clone(),
         xp: c.xp.clone(),
         moodles: Default::default(),
@@ -1373,7 +1374,39 @@ fn inventory_windows_draw_and_the_pause_menu_dims_the_world() {
         let numbers = line.expect("printed").split(' ');
         numbers.map(|n| n.parse().expect("a number")).collect()
     };
+    // a timed action runs to its end in the game's own loop: a worn piece of clothing comes off, and walking stops one.
+    // (Which effects each action has: the oracle `luaitems`.)
     let mut live = simulated(&s);
+    (live.player_moving, live.running) = (false, false);
+    s.sync_player(&live).expect("sync");
+    s.run_lua(
+        "setGameSpeed(1) local p = getPlayer() Worn = p:getWornItems():getItemByIndex(0) assert(Worn) \
+         ISTimedActionQueue.add(ISUnequipAction:new(p, Worn, 20)) assert(not p:getCharacterActions():isEmpty())",
+    )
+    .expect("the queued action");
+    for _ in 0..8 {
+        press(&mut s, &[]);
+    }
+    s.run_lua(
+        "local p = getPlayer() assert(not p:isEquippedClothing(Worn)) assert(p:getCharacterActions():isEmpty()) \
+         ISTimedActionQueue.add(ISWearClothing:new(p, Worn)) \
+         ISTimedActionQueue.getTimedActionQueue(p).queue[1].action:setTime(100000)",
+    )
+    .expect("the action ended");
+    assert_eq!(s.player_changes(&live), None);
+    press(&mut s, &[]);
+    s.run_lua("assert(not getPlayer():getCharacterActions():isEmpty())")
+        .expect("still wearing it");
+    live.player_moving = true;
+    s.sync_player(&live).expect("sync");
+    press(&mut s, &[]);
+    let walked = "local p = getPlayer() local a = ISWearClothing.isStopOnWalk(Worn) \
+        assert(p:getCharacterActions():isEmpty() == a)";
+    s.run_lua(walked).expect(walked);
+    // what the session changes in the player goes back to the simulated one
+    s.run_lua("getPlayer():getStats():set(CharacterStat.HUNGER, 0.5)")
+        .expect("hunger");
+    assert!(s.player_changes(&live).is_some());
     for (x, y, lua) in [
         (
             at[0],

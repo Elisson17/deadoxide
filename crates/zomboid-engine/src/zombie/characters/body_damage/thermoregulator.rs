@@ -356,6 +356,27 @@ impl Thermoregulator {
         delta
     }
 
+    /// zombie.characters.BodyDamage.Thermoregulator.getTimedActionTimeModifier: cold hands and arms slow the work.
+    pub fn get_timed_action_time_modifier(&self) -> f32 {
+        let mut modifier = 1.0f32;
+        for (i, node) in &self.nodes {
+            let mut skin = 0.0f32;
+            if node.skin_celcius < 33.0 {
+                skin = (node.skin_celcius - 20.0) / 13.0;
+                skin = 1.0 - skin;
+                skin *= skin;
+            }
+            let penalty = 0.25f32 * skin * body_part_type::get_skin_surface(*i);
+            modifier += match *i {
+                body_part_type::HAND_L | body_part_type::HAND_R => 0.3f32 * penalty,
+                body_part_type::FORE_ARM_L | body_part_type::FORE_ARM_R => 0.15f32 * penalty,
+                body_part_type::UPPER_ARM_L | body_part_type::UPPER_ARM_R => 0.1f32 * penalty,
+                _ => continue,
+            };
+        }
+        modifier
+    }
+
     /// zombie.characters.BodyDamage.Thermoregulator.getCatchAColdDelta
     pub fn get_catch_a_cold_delta(&self, hypothermia: i32) -> f32 {
         let mut delta = 0.0f32;

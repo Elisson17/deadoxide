@@ -67,7 +67,7 @@ fn part_object(p: &IsoPlayerObject, class: &'static str, index: usize) -> Object
 }
 
 /// The receiver's owner, when the receiver is a PartObject of `class`.
-fn owner(cf: &FrameRef, class: &str) -> Result<Rc<IsoPlayerObject>, Fail> {
+pub(super) fn owner(cf: &FrameRef, class: &str) -> Result<Rc<IsoPlayerObject>, Fail> {
     let u = this::<PartObject>(cf)?;
     let o = u.as_any().downcast_ref::<PartObject>().ok_or_else(npe)?;
     if o.class != class {
@@ -117,8 +117,17 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
     }
 }
 
-/// zombie.characters.BodyDamage.Nutrition of the loaded player. The simulated player's changes to it do not reach
-/// the session (SimulatedPlayerState does not carry it).
+/// SandboxOptions.instance's InjurySeverity
+fn injury_severity(
+    s: &Rc<super::exposer::JavaStatics>,
+    thread: &mut crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread,
+) -> Result<i32, Fail> {
+    let o = super::exposed_methods::sandbox_options_instance(s, thread)?;
+    let v = o.0.borrow().get_int("InjurySeverity");
+    v.ok_or_else(npe)
+}
+
+/// zombie.characters.BodyDamage.Nutrition of the loaded player.
 fn nutrition_method(name: &str) -> Option<Imp> {
     macro_rules! read {
         ($cf:expr, $n:expr, $v:ident, $e:expr) => {{
@@ -273,6 +282,29 @@ fn body_damage_method(name: &str) -> Option<Imp> {
             ret(cf, ud(Rc::new(ArrayListObject(std::cell::RefCell::new(v)))))
         },
         // BodyDamage.getHealth: getOverallBodyHealth; getOverallBodyHealth: `overallBodyHealth`
+        "getHealthFromFoodTimer" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let v = p
+                .player
+                .borrow()
+                .character
+                .body_damage
+                .health_from_food_timer;
+            ret_float(cf, v)
+        },
+        "getPainReduction" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let v = p.player.borrow().character.body_damage.pain_reduction;
+            ret_float(cf, v)
+        },
+        "getColdReduction" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = owner(cf, BODY_DAMAGE)?;
+            let v = p.player.borrow().character.body_damage.cold_reduction;
+            ret_float(cf, v)
+        },
         "getHealth" | "getOverallBodyHealth" => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let p = owner(cf, BODY_DAMAGE)?;
@@ -322,6 +354,18 @@ fn body_part_method(name: &str) -> Option<Imp> {
             super::exposed_methods::ret_int(cf, i as i32)
         },
         // the BodyPart getters of single fields
+        // BodyPart.getPain: with SandboxOptions.damageModel InjurySeverity
+        "getPain" => |s, t, cf, n| {
+            want_args(n, true, 0)?;
+            let severity = injury_severity(s, t)?;
+            let (p, i) = owner_index(cf, BODY_PART)?;
+            let v = {
+                let player = p.player.borrow();
+                let parts = &player.character.body_damage.body_parts;
+                parts.get(i).ok_or_else(npe)?.get_pain(severity)
+            };
+            ret_float(cf, v)
+        },
         "getHealth" => bp_getter!(ret_float, |b: &Bp| b.health),
         "bandaged" => bp_getter!(ret_bool, |b: &Bp| b.bandaged),
         "bitten" => bp_getter!(ret_bool, |b: &Bp| b.bitten),

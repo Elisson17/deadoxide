@@ -24,7 +24,7 @@ fn owner(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
 }
 
 /// WornItems.getItem(ItemBodyLocation): the first item worn there.
-fn worn_at(
+pub(super) fn worn_at(
     p: &Rc<IsoPlayerObject>,
     location: Option<&ResourceLocation>,
 ) -> Result<Option<Rc<dyn Userdata>>, Fail> {

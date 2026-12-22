@@ -403,7 +403,7 @@ fn item_weight(s: &Rc<JavaStatics>, item: &Value) -> Result<f32, Fail> {
 
 /// zombie.Lua.LuaManager.getFunctionObject: the function at a dotted name of the environment (the original keeps those
 /// it found in a map; a missing one is only logged).
-fn function_object(s: &Rc<JavaStatics>, name: &str) -> Result<Option<Object>, Fail> {
+pub(super) fn function_object(s: &Rc<JavaStatics>, name: &str) -> Result<Option<Object>, Fail> {
     let mut table = s.env()?;
     let mut parts = name.split('.').peekable();
     while let Some(part) = parts.next() {

@@ -5302,6 +5302,12 @@ impl ApplicationHandler for App {
                                 l.session_paused = paused;
                             }
                         }
+                        // what the session's last frames changed in the player (a meal), then:
+                        for changes in session_ui::take_changes() {
+                            if let Some(p) = &mut self.real_player {
+                                changes.apply(&mut p.controller.player);
+                            }
+                        }
                         // the game's one IsoPlayer: the session's Lua UI reads this player's state next frame
                         session_ui::set_player(self.real_player.as_ref().map(|p| {
                             zomboid_engine::zombie::lua::session_player::SimulatedPlayerState::of(

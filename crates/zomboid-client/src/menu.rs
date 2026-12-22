@@ -297,8 +297,9 @@ impl App {
         // UIManager.init's SpeedControls exist in the game
         self.session.make_speed_controls();
         // IsoPlayer.update ran in the world scene: the session's players[0] takes over its state
-        if let Some(live) = crate::session_ui::player() {
-            if let Err(e) = self.session.sync_player(&live) {
+        let live = crate::session_ui::player();
+        if let Some(live) = &live {
+            if let Err(e) = self.session.sync_player(live) {
                 eprintln!("ingame: players[0] from the simulated player: {e}");
             }
         }
@@ -314,6 +315,9 @@ impl App {
                 .frame(do_tick)
                 .map_err(|e| anyhow::anyhow!(e))?,
         );
+        if let Some(changes) = live.and_then(|l| self.session.player_changes(&l)) {
+            crate::session_ui::push_changes(changes);
+        }
         self.upload_animated();
         // SoundManager.Update (once per GameWindow frame): the music with the session's music state
         let sm = self.session.loading.sound;

@@ -39,6 +39,7 @@ public final class LuaItemsProbe {
     static void run(String[] args) throws Exception {
         PrintStream result = System.out;
         System.setOut(System.err);
+        zombie.core.Core.soundDisabled = true; // -nosound: the DummyCharacterSoundEmitter
         IsoPlayer player = SavePlayerProbe.load(args);
         // what GameLoadingState does for a world: the hands register entities; the server Lua has AcceptItemFunction
         zombie.entity.GameEntityManager.Init(IsoWorld.getWorldVersion());
@@ -54,6 +55,16 @@ public final class LuaItemsProbe {
         fill(bag(inv, "Base.Bag_FannyPackFront"), "Base.Pen");
         fill(inv, "Base.Book", "Base.Nails");
         inv.AddItem("Base.KitchenKnife").setBroken(true);
+        // for the timed actions: foods in several states, clothes, lights
+        fill(inv, "Base.Steak", "Base.Egg", "Base.LemonGrass", "Base.Millipede", "Base.BerryGeneric1", "Base.CigaretteSingle",
+            "Base.MayonnaiseFull", "Base.Lighter", "Base.HandTorch", "Base.Hat_BaseballCap", "Base.Shoes_Black",
+            "Base.Shirt_FormalWhite", "Base.Glasses", "Base.Glasses_Eyepatch_Left", "Base.BaseballBat", "Base.Orange");
+        ((zombie.inventory.types.Food) inv.AddItem("Base.Steak")).setAge(20.0F);
+        ((zombie.inventory.types.Food) inv.AddItem("Base.Steak")).setCooked(true);
+        zombie.inventory.types.Food burnt = (zombie.inventory.types.Food) inv.AddItem("Base.Steak");
+        burnt.setCooked(true);
+        burnt.setBurnt(true);
+        ((zombie.inventory.types.Food) inv.AddItem("Base.BerryGeneric1")).setPoisonPower(12);
 
         ByteBuffer bytes = ByteBuffer.allocate(1 << 20);
         player.save(bytes);

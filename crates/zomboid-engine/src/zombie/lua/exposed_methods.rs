@@ -765,6 +765,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_definitions::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::timed_action::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_client::global(name) {
         return Some(f);
     }
@@ -1128,6 +1131,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_character::static_method(class, name) {
         return Some(f);
     }
+    if let Some(f) = super::timed_action::static_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_health_panel::static_method(class, name) {
         return Some(f);
     }
@@ -1291,6 +1297,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = super::exposed_player::instance_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::timed_action::instance_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_character::instance_method(class, name) {

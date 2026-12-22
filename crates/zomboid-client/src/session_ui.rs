@@ -296,6 +296,7 @@ static INPUT: Mutex<Option<SessionInput>> = Mutex::new(None);
 /// The game was left for the main menu: the next one starts with none of its player, input or status.
 pub fn reset() {
     set_player(None);
+    take_changes();
     with_input(|i| *i = SessionInput::default());
     if let Ok(mut status) = STATUS.lock() {
         status.valid = false;
@@ -321,6 +322,24 @@ pub fn set_player(p: Option<zomboid_engine::zombie::lua::session_player::Simulat
     if let Ok(mut g) = PLAYER.lock() {
         *g = p;
     }
+}
+
+/// What the session's frames changed in the player (a finished meal), until the world scene gives it to the simulated
+/// player.
+static CHANGES: Mutex<Vec<zomboid_engine::zombie::lua::session_player::PlayerChanges>> =
+    Mutex::new(Vec::new());
+
+pub fn push_changes(c: zomboid_engine::zombie::lua::session_player::PlayerChanges) {
+    if let Ok(mut g) = CHANGES.lock() {
+        g.push(c);
+    }
+}
+
+pub fn take_changes() -> Vec<zomboid_engine::zombie::lua::session_player::PlayerChanges> {
+    CHANGES
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
 }
 
 pub fn player() -> Option<zomboid_engine::zombie::lua::session_player::SimulatedPlayerState> {

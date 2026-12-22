@@ -4,16 +4,18 @@
 //! UIManager.update and render, where the original's UI reads the IsoPlayer its update just changed.
 //!
 //! Ownership restructured, values kept: the fields are the same types on both sides (Stats, BodyDamage,
-//! CharacterTraits, Xp, Moodles, IsoMovingObject's position and direction). NOT PORTED: a write the Lua makes to one
-//! of these fields is replaced by the simulated player's value at the next frame (the simulated player does not read
-//! the session's object back); the inventory stays two models (the session's ItemContainer from the save, the
+//! CharacterTraits, Xp, Moodles, Nutrition, IsoMovingObject's position and direction). What a frame of the session (a
+//! finished meal, a Lua write) changes in the stats, the nutrition and what a food does to the body goes back as
+//! `PlayerChanges`, differences the simulated player adds before its next update. NOT PORTED: a Lua write to any other of
+//! these fields is replaced by the simulated player's value at the next frame; the inventory stays two models (the session's ItemContainer from the save, the
 //! simulated player's PlayerInventory).
 use super::client_boot::MenuSession;
 use crate::zombie::characters::body_damage::body_damage::BodyDamage;
+use crate::zombie::characters::body_damage::nutrition::Nutrition;
 use crate::zombie::characters::iso_game_character::Xp;
 use crate::zombie::characters::moodles::moodles::Moodles;
 use crate::zombie::characters::player_runtime::LocalPlayer;
-use crate::zombie::characters::stats::Stats;
+use crate::zombie::characters::stats::{Stats, ALL_STATS};
 use crate::zombie::characters::traits::character_traits::CharacterTraits;
 
 /// The simulated player's fields the session's IsoPlayer takes over, as of one frame.
@@ -21,6 +23,7 @@ use crate::zombie::characters::traits::character_traits::CharacterTraits;
 pub struct SimulatedPlayerState {
     pub stats: Stats,
     pub body_damage: BodyDamage,
+    pub nutrition: Nutrition,
     pub traits: CharacterTraits,
     pub xp: Xp,
     pub moodles: Moodles,
@@ -44,6 +47,7 @@ impl SimulatedPlayerState {
         SimulatedPlayerState {
             stats: p.stats.clone(),
             body_damage: p.body_damage.clone(),
+            nutrition: p.nutrition,
             traits: p.traits.clone(),
             xp: p.xp.clone(),
             moodles: p.moodles.clone(),
@@ -59,7 +63,76 @@ impl SimulatedPlayerState {
     }
 }
 
+/// What the session changed in its player since `sync_player`, as differences: the world scene may have updated the
+/// simulated player in between.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerChanges {
+    /// in the order of `Stats::values`
+    stats: [f32; 24],
+    /// calories, carbohydrates, proteins, lipids
+    nutrition: [f32; 4],
+    /// BodyDamage.painReduction, coldReduction and healthFromFoodTimer
+    body: [f32; 3],
+}
+
+fn nutrients(n: &Nutrition) -> [f32; 4] {
+    [n.calories, n.carbohydrates, n.proteins, n.lipids]
+}
+
+fn meal_body(b: &BodyDamage) -> [f32; 3] {
+    [b.pain_reduction, b.cold_reduction, b.health_from_food_timer]
+}
+
+impl PlayerChanges {
+    pub fn apply(&self, p: &mut LocalPlayer) {
+        for (stat, by) in ALL_STATS.iter().zip(self.stats) {
+            if by != 0.0 {
+                p.stats.add(*stat, by);
+            }
+        }
+        let [calories, carbohydrates, proteins, lipids] = self.nutrition;
+        let n = &mut p.nutrition;
+        n.set_calories(n.calories + calories);
+        n.set_carbohydrates(n.carbohydrates + carbohydrates);
+        n.set_proteins(n.proteins + proteins);
+        n.set_lipids(n.lipids + lipids);
+        let b = &mut p.body_damage;
+        b.pain_reduction += self.body[0];
+        b.cold_reduction += self.body[1];
+        b.health_from_food_timer = (b.health_from_food_timer + self.body[2]).max(0.0);
+    }
+}
+
 impl MenuSession {
+    /// What this frame changed in `players[0]` against the state it took over; None when nothing.
+    pub fn player_changes(&self, taken: &SimulatedPlayerState) -> Option<PlayerChanges> {
+        // NaN (the original makes one from a food eaten twice) stays in the session
+        let by = |now: f32, before: f32| {
+            let d = now - before;
+            if d.is_finite() {
+                d
+            } else {
+                0.0
+            }
+        };
+        let p = self.world_load.player0.as_ref()?;
+        let ip = p.player.borrow();
+        let c = &ip.character;
+        let (n, n0) = (nutrients(&ip.nutrition), nutrients(&taken.nutrition));
+        let (b, b0) = (meal_body(&c.body_damage), meal_body(&taken.body_damage));
+        let changes = PlayerChanges {
+            stats: std::array::from_fn(|i| by(c.stats.values[i], taken.stats.values[i])),
+            nutrition: std::array::from_fn(|i| by(n[i], n0[i])),
+            body: std::array::from_fn(|i| by(b[i], b0[i])),
+        };
+        let mut all = changes
+            .stats
+            .iter()
+            .chain(&changes.nutrition)
+            .chain(&changes.body);
+        all.any(|d| *d != 0.0).then_some(changes)
+    }
+
     /// The session's `players[0]` takes over the simulated player's state, and its current square follows the new
     /// position (IsoPlayer.setCurrentSquareFromPosition over the session's loaded cell; null outside it). Nothing
     /// without a loaded player.
@@ -80,6 +153,7 @@ impl MenuSession {
             c.moving.dir = live.dir;
             c.asleep = live.asleep;
             c.sneaking = live.sneaking;
+            ip.nutrition = live.nutrition;
         }
         *p.moodles.borrow_mut() = Some(live.moodles.clone());
         p.max_weight.set(live.max_weight);

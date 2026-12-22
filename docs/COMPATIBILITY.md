@@ -3704,10 +3704,10 @@ for the calls written in the 1242 Lua files outside the debug UIs.
 
 | | called by the Lua | written in the port |
 |---|---|---|
-| global functions | 500 | 115 |
-| static methods and constructors | 396 | 123 |
-| instance method names | 3753 | 986 on some class, 612 on every class that has the name |
-| all | 4649 | 1224 (26%), or 850 (18%) counting only the complete names |
+| global functions | 500 | 120 |
+| static methods and constructors | 396 | 124 |
+| instance method names | 3753 | 1037 on some class, 614 on every class that has the name |
+| all | 4649 | 1281 (28%), or 858 (18%) counting only the complete names |
 
 - Limits: read from the text, so the class of the receiver is not known; names the Lua also defines are left out; written does not mean
   compared with the original nor that every overload is there.
@@ -3735,7 +3735,34 @@ follows (before, it answered true for the object's own class only).
 - **The changes live only in the Lua session: nothing is written back to the save yet**, and the simulated player does not follow.
 - NOT PORTED: `AddItem(String)` on a saved player, `AddItems(type, count)`, `FindAndReturn` and `getNumberOfItem` with lists,
   `contains(item, doInv)`, a washer that is running, vehicles, taking out an item that is worn or in a hand (refused; the original
-  allows it), the hand models and the `Weapon` animation variable of `setPrimaryHandItem`; taking off a garment the inventory
+  allows it), the hand models of `setPrimaryHandItem`; taking off a garment the inventory
   has no room for (the original drops it, here it stays); wearing an item from outside the inventory (refused); fertilized eggs.
 - PLACEHOLDER: `updateAge` ages no food in the session (the script calls it since `instanceof` answers for superclasses).
 - Not covered by the comparison: item classes the saved player does not carry, containers of the map, multiplayer.
+
+### Timed actions from Lua: eat, smoke, wear, take off, equip (2026-12-22, Windows, game 42.23)
+
+`sh tools/oracle.sh luaitems` → `OK   luaitems: 7797 lines identical`: the same script now also runs the game's own `ISEatFoodAction`,
+`ISWearClothing`, `ISUnequipAction` and `ISEquipWeaponAction` from `new` to `complete` on both sides, and compares after each
+one 12 character stats, the nutrition, what food does to the body, the animation variables and the whole inventory. Foods covered: raw,
+cooked, burnt and rotten steak, egg, lemon grass, millipede (poison), two berries (one poisonous), cigarette with a lighter,
+orange, apple; whole, half, the rest with a utensil, and an action stopped half way.
+
+- `lua/timed_action.rs`: LuaTimedActionNew with BaseAction, the character's action queue, animation variables, attached items and
+  the emitter of a client without sound (`-nosound`, on both sides of the comparison). `lua/eat.rs`: `Eat`, `JustAteFood` and
+  `RecipeCodeOnEat`.
+- The loop that runs the action (`IsoGameCharacter.update`, in `IsoWorld.update`) and what walking stops are not in the comparison:
+  `tests/menu_session.rs` checks that an action ends in the game's loop.
+- The simulated player gets the stats, the nutrition and the food's effects on the body back as differences (`PlayerChanges`). Checked in
+  the game window by the comparison below.
+- Both games side by side (2026-12-22, one save prepared by the original, the same ten menu actions, one run of each). Same: hunger after
+  the orange (0.480) and the half apple (0.40), cap, two-handed bat, unequip, school bag on the back, cap off, the inventory after
+  each action, the animations' names. Different in the port: every action ends about 2.7 times too early (orange 1.9 s against 5.3 s:
+  the session's `GameTime.fpsMultiplier` stays 1, `zombie.FPSTracking.frameStep` is not ported for it); smoking fails
+  (`IsoGridSquare.hasAdjacentFireObject`); eating from the bag fails (`IsoPlayer.isWearingAwkwardGloves`, then
+  `ISInventoryTransferAction`); calories, carbohydrates and thirst do not move with time (`Nutrition.update` is not called for the
+  simulated player). In the picture: no avatar in the Info panel, a roof missing at the right edge. The port loads no mods.
+- NOT PORTED: finishing a food that leaves an item behind (`replaceOnUse`: refused, nothing is eaten), sounds, the progress bar over the
+  character, the model and its animation, `triggerCough`'s voice and noise, `RecipeCodeOnEat` of drainables, a weapon's light part,
+  `Clothing.setUsedDelta`, `reduceInfectionPower` on the simulated player, aiming's interruption.
+- In the comparison `hasOpenFlame` is stubbed (the saved player stands in no world).

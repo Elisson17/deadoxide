@@ -11,10 +11,10 @@ use crate::se::krka::kahlua::vm::object::Userdata;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_picker_roll::{script_actual_weight, script_float, script_str};
 
-/// InventoryItem.getCurrentUses: `uses`; a Food's `(int) abs(hungChange * 100)`.
+/// InventoryItem.getCurrentUses: `uses`; that of a Food with a base hunger `(int) abs(hungChange * 100)`.
 pub(super) fn current_uses(i: &InventoryItem) -> i32 {
     match &i.kind {
-        ItemKind::Food(f) => (f.hung_change * 100.0f32).abs() as i32,
+        ItemKind::Food(f) if f.base_hunger != 0.0 => (f.hung_change * 100.0f32).abs() as i32,
         _ => i.uses,
     }
 }
@@ -36,7 +36,22 @@ pub(super) fn set_current_uses(
             _ => i.uses = uses,
         }
     })?;
+    update_weight(s, item)
+}
+
+/// `uses = newUses` (setCurrentUsesFloat), then a drainable's updateWeight.
+pub(super) fn set_uses_field(
+    s: &Rc<JavaStatics>,
+    item: &Rc<dyn Userdata>,
+    uses: i32,
+) -> Result<(), Fail> {
+    write_item(&item_of(item)?.place(), |i| i.uses = uses)?;
+    update_weight(s, item)
+}
+
+fn update_weight(s: &Rc<JavaStatics>, item: &Rc<dyn Userdata>) -> Result<(), Fail> {
     if read_item(item, |i| Ok(i.item_type == ItemType::Drainable))? {
+        let at = item_of(item)?.place();
         if let Some(w) = drainable_weight(s, item)? {
             write_item(&at, |i| i.custom_weight = Some(w.max(0.0)))?;
         }
@@ -85,7 +100,7 @@ pub(super) fn method(name: &str) -> Option<Imp> {
             Ok(0)
         },
         // InventoryItem.getMaxUses: 1; DrainableComboItem and WeaponPart `(int) floor(1 / useDelta)`, Food
-        // `(int) abs(baseHunger * 100)`
+        // `(int) abs(baseHunger * 100)` (a Food without a base hunger: as InventoryItem)
         "getMaxUses" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = max_uses(s, &item_arg(cf, 0)?)?;
@@ -97,7 +112,7 @@ pub(super) fn method(name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let u = item_arg(cf, 0)?;
             let v = with_script_and_all(s, &u, |i, script, _| match (&i.kind, i.item_type) {
-                (ItemKind::Food(f), _) => f.hung_change.abs(),
+                (ItemKind::Food(f), _) if f.base_hunger != 0.0 => f.hung_change.abs(),
                 (_, ItemType::Drainable | ItemType::WeaponPart) => {
                     i.uses as f32 * script_float(script, "useDelta")
                 }
@@ -111,7 +126,7 @@ pub(super) fn method(name: &str) -> Option<Imp> {
 
 fn max_uses(s: &Rc<JavaStatics>, u: &Rc<dyn Userdata>) -> Result<i32, Fail> {
     with_script_and_all(s, u, |i, script, _| match (&i.kind, i.item_type) {
-        (ItemKind::Food(f), _) => (f.base_hunger * 100.0f32).abs() as i32,
+        (ItemKind::Food(f), _) if f.base_hunger != 0.0 => (f.base_hunger * 100.0f32).abs() as i32,
         (_, ItemType::Drainable | ItemType::WeaponPart) => {
             f64::from(1.0f32 / script_float(script, "useDelta")).floor() as i32
         }

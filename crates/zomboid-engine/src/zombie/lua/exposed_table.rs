@@ -44,6 +44,7 @@
 //! METHOD LISTS (2026-12-21, branch fix/playable): every class's `methods` replaced by those of the 42.23 Windows luaexpose
 //! measurement (the file still had 42.21's: IsoObject.canUnplug, ItemContainer.getItem, ... were nil to the Lua). The
 //! statics and the global functions are as before.
+//! HAND-SPLICED (2026-12-22): the classes of tools/lua_expose_classes.d/timed-actions.txt from the same measurement.
 //! Regenerate the whole file from a macOS measurement with the current CLASSES list before adding a class.
 #![allow(clippy::all)]
 //! HAND-SPLICED (2026-12-10): ResourceLocation, ItemVisual and ClothingItem are from the Windows luaexpose
@@ -56,7 +57,7 @@ use crate::se::krka::kahlua::vm::object::{classes::OBJECT, JavaClass};
 
 /// Every class named below (index = the numbers in CLASSES). The superclass chain is not reproduced: each exposed
 /// class has its own metatable, so KahluaThread.getClassMetatable stops at the class itself.
-pub static JAVA_CLASSES: [JavaClass; 272] = [
+pub static JAVA_CLASSES: [JavaClass; 277] = [
     JavaClass { name: "zombie.characters.animals.AnimalDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalGenomeDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.characters.animals.AnimalPartsDefinitions", superclass: Some(&OBJECT), interfaces: &[] },
@@ -331,10 +332,15 @@ pub static JAVA_CLASSES: [JavaClass; 272] = [
     JavaClass { name: "java.util.Collections$SynchronizedRandomAccessList", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.globalObjects.CGlobalObjectSystem", superclass: Some(&OBJECT), interfaces: &[] },
     JavaClass { name: "zombie.iso.weather.ClimateMoon", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.CharacterTimedActions.LuaTimedActionNew", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.CharacterActionAnims", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.characters.DummyCharacterSoundEmitter", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.objects.MoodleType", superclass: Some(&OBJECT), interfaces: &[] },
+    JavaClass { name: "zombie.scripting.logic.RecipeCodeOnEat", superclass: Some(&OBJECT), interfaces: &[] },
 ];
 
 /// The exposed classes, outer before nested; statics and methods in the original's table order.
-pub static CLASSES: [Exposed; 238] = [
+pub static CLASSES: [Exposed; 243] = [
     Exposed {
         class: 0,
         global: Some("AnimalDefinitions"),
@@ -2000,6 +2006,41 @@ pub static CLASSES: [Exposed; 238] = [
         has_metatable: true,
         statics: &[("class", S::Class), ("getInstance", S::Method(1)), ("new", S::Method(1))],
         methods: &[("getPhaseName", 1), ("getCurrentMoonPhase", 1), ("updatePhase", 1), ("getMoonFloat", 1), ("Reset", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 272,
+        global: Some("LuaTimedActionNew"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("update", 1), ("getName", 1), ("start", 1), ("valid", 1), ("getTable", 1), ("stop", 1), ("getTime", 1), ("setTime", 1), ("complete", 1), ("setCustomRemoteTimedActionSync", 1), ("perform", 1), ("getMetaType", 1), ("interruptWaitToStart", 1), ("waitToStart", 1), ("getDeltaModifiers", 1), ("Pathfind", 1), ("replaceObjectInTable", 1), ("setCurrentTime", 1), ("OnAnimEvent", 1), ("Failed", 1), ("Succeeded", 1), ("reset", 1), ("isStarted", 1), ("finished", 1), ("getSecondaryHandMdl", 1), ("getPrimaryHandMdl", 1), ("setAnimVariable", 2), ("setOverrideHandModelsObject", 1), ("PlayLoopedSoundTillComplete", 1), ("setAllowedWhileDraggingCorpses", 1), ("setOverrideHandModelsString", 2), ("forceStop", 1), ("getSecondaryHandItem", 1), ("getPrimaryHandItem", 1), ("isAllowedWhileDraggingCorpses", 1), ("isPathfinding", 1), ("forceComplete", 1), ("hasStalled", 1), ("stopTimedActionAnim", 1), ("setJobDelta", 1), ("setPathfinding", 1), ("setWaitForFinished", 1), ("setBlockMovementEtc", 1), ("setUseProgressBar", 1), ("setActionAnim", 2), ("getJobDelta", 1), ("overrideWeaponType", 1), ("restoreWeaponType", 1), ("getCurrentTime", 1), ("setOverrideHandModels", 2), ("isForceComplete", 1), ("resetJobDelta", 1), ("setOverrideAnimation", 1), ("setLoopedAction", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 273,
+        global: Some("CharacterActionAnims"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("values", S::Method(1)), ("valueOf", S::Method(2)), ("None", S::Enum(273, "None", 0)), ("Drink", S::Enum(273, "Drink", 1)), ("Read", S::Enum(273, "Read", 2)), ("Chop_tree", S::Enum(273, "Chop_tree", 3)), ("Disassemble", S::Enum(273, "Disassemble", 4)), ("Paint", S::Enum(273, "Paint", 5)), ("Eat", S::Enum(273, "Eat", 6)), ("Reload", S::Enum(273, "Reload", 7)), ("Dig", S::Enum(273, "Dig", 8)), ("DigShovel", S::Enum(273, "DigShovel", 9)), ("DigHoe", S::Enum(273, "DigHoe", 10)), ("DigPickAxe", S::Enum(273, "DigPickAxe", 11)), ("DigTrowel", S::Enum(273, "DigTrowel", 12)), ("Pour", S::Enum(273, "Pour", 13)), ("Build", S::Enum(273, "Build", 14)), ("BuildLow", S::Enum(273, "BuildLow", 15)), ("Craft", S::Enum(273, "Craft", 16)), ("Bandage", S::Enum(273, "Bandage", 17)), ("TakePills", S::Enum(273, "TakePills", 18)), ("Destroy", S::Enum(273, "Destroy", 19)), ("Shave", S::Enum(273, "Shave", 20)), ("InsertBullets", S::Enum(273, "InsertBullets", 21)), ("RemoveBullets", S::Enum(273, "RemoveBullets", 22))],
+        methods: &[("name", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("compareTo", 2), ("describeConstable", 1), ("getDeclaringClass", 1), ("ordinal", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 274,
+        global: Some("DummyCharacterSoundEmitter"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("new", S::Method(1))],
+        methods: &[("register", 1), ("set", 1), ("isClear", 1), ("unregister", 1), ("tick", 1), ("setParameterValue", 1), ("setParameterValueByName", 1), ("playSoundImpl", 1), ("hasSoundsToStart", 1), ("updatePositionsOnly", 1), ("playVocals", 1), ("setVolume", 1), ("stopSound", 1), ("isPlaying", 2), ("playSound", 2), ("stopAll", 1), ("stopOrTriggerSoundLocal", 1), ("stopSoundDelayRelease", 1), ("hasSustainPoints", 1), ("setPitch", 1), ("playFootsteps", 1), ("stopOrTriggerSoundByName", 1), ("stopOrTriggerSound", 1), ("stopSoundLocal", 1), ("stopSoundByName", 1), ("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 275,
+        global: Some("MoodleType"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("get", S::Method(1)), ("register", S::Method(1)), ("ENDURANCE", S::Object(275, "Endurance")), ("TIRED", S::Object(275, "Tired")), ("HUNGRY", S::Object(275, "Hungry")), ("PANIC", S::Object(275, "Panic")), ("SICK", S::Object(275, "Sick")), ("BORED", S::Object(275, "Bored")), ("UNHAPPY", S::Object(275, "Unhappy")), ("BLEEDING", S::Object(275, "Bleeding")), ("WET", S::Object(275, "Wet")), ("HAS_A_COLD", S::Object(275, "HasACold")), ("ANGRY", S::Object(275, "Angry")), ("STRESS", S::Object(275, "Stress")), ("THIRST", S::Object(275, "Thirst")), ("INJURED", S::Object(275, "Injured")), ("PAIN", S::Object(275, "Pain")), ("HEAVY_LOAD", S::Object(275, "HeavyLoad")), ("DRUNK", S::Object(275, "Drunk")), ("DEAD", S::Object(275, "Dead")), ("ZOMBIE", S::Object(275, "Zombie")), ("HYPERTHERMIA", S::Object(275, "Hyperthermia")), ("HYPOTHERMIA", S::Object(275, "Hypothermia")), ("WINDCHILL", S::Object(275, "Windchill")), ("CANT_SPRINT", S::Object(275, "CantSprint")), ("UNCOMFORTABLE", S::Object(275, "Uncomfortable")), ("NOXIOUS_SMELL", S::Object(275, "NoxiousSmell")), ("FOOD_EATEN", S::Object(275, "FoodEaten"))],
+        methods: &[("toString", 1), ("getTranslationName", 1), ("equals", 1), ("hashCode", 1), ("getClass", 1)],
+    },
+    Exposed {
+        class: 276,
+        global: Some("RecipeCodeOnEat"),
+        has_metatable: true,
+        statics: &[("class", S::Class), ("consumeWildFoodGeneric", S::Method(1)), ("consumeCorrectionFluid", S::Method(1)), ("consumeRatPoison", S::Method(1)), ("consumeNicotine", S::Method(2)), ("setPrintMediaInfo", S::Method(1)), ("nameNewspaper", S::Method(1)), ("new", S::Method(1))],
+        methods: &[("equals", 1), ("toString", 1), ("hashCode", 1), ("getClass", 1)],
     },
 ];
 

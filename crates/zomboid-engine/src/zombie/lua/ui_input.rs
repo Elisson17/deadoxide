@@ -23,7 +23,7 @@ fn table_obj(t: &Option<TableRef>) -> Object {
 }
 
 /// LuaCaller.protectedCallBoolean: the first result when the call succeeded and it is a boolean, else null.
-fn pcall_boolean(
+pub(super) fn pcall_boolean(
     thread: &mut KahluaThread,
     f: &Object,
     args: &[Object],

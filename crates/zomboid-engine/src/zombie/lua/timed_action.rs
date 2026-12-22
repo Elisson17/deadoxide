@@ -1,0 +1,1267 @@
+//! zombie.characters.CharacterTimedActions.LuaTimedActionNew (with its BaseAction) as a Lua value, and what
+//! IsoGameCharacter does with the action in its `characterActions`: start, one update per tick, perform, complete, stop.
+//!
+//! NOT PORTED: UIManager.trySetProgressBarValue (the bar over the character), PlayerActionsState and the hand models an
+//! action overrides (the values are kept, no model is reset), pathfinding, network transactions.
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use super::client_boot::MenuSession;
+use super::exposed_inventory_item::item_arg;
+use super::exposed_methods::{
+    bool_arg, float_arg, hash, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, singleton,
+    string_arg, string_arg_nn, table_arg, this, type_error, ud, want_args,
+};
+use super::exposed_player::IsoPlayerObject;
+use super::exposed_ui::call_void;
+use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics};
+use super::item_place::{hand, not_ported};
+use super::ui_input::pcall_boolean;
+use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+use crate::se::krka::kahlua::vm::coroutine::FrameRef;
+use crate::se::krka::kahlua::vm::kahlua_thread::KahluaThread;
+use crate::se::krka::kahlua::vm::object::{JavaClass, Object, TableRef, Userdata};
+use crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::{
+    AnimationVariableHandlePool, AnimationVariableSource,
+};
+
+const CLASS: &str = "zombie.characters.CharacterTimedActions.LuaTimedActionNew";
+const EMITTER: &str = "zombie.characters.DummyCharacterSoundEmitter";
+const MOODLES: &str = "zombie.characters.Moodles.Moodles";
+
+/// The IsoGameCharacter / IsoPlayer fields the timed actions read and write, at their initialisers.
+#[derive(Default)]
+pub struct ActionFields {
+    /// IsoPlayer.timedActionToRetrigger
+    retrigger: RefCell<Option<Rc<dyn Userdata>>>,
+    /// IsoPlayer.isFarming
+    farming: Cell<bool>,
+    /// The variables Lua and the actions set. The ones the character computes (callback slots) are NOT here.
+    variables: RefCell<(AnimationVariableHandlePool, AnimationVariableSource)>,
+    /// DummyCharacterSoundEmitter.sounds: the session's client is the one without sound (`-nosound`).
+    /// AttachedItems of the group "Human": location and item, in the group's order. A save keeps only the items' slot:
+    /// the hotbar's Lua attaches them again.
+    attached: RefCell<Vec<(String, Rc<dyn Userdata>)>>,
+    sounds: RefCell<std::collections::HashMap<i64, String>>,
+    /// IsoGameCharacter.effectiveEdibleBuffTimer and depressDelta
+    pub(super) edible_buff_timer: Cell<f32>,
+    pub(super) depress_delta: Cell<f32>,
+}
+
+impl ActionFields {
+    pub(super) fn set_string(&self, key: &str, value: &str) {
+        let (pool, source) = &mut *self.variables.borrow_mut();
+        source.set_variable_string(pool, key, value);
+    }
+
+    fn set_bool(&self, key: &str, value: bool) {
+        let (pool, source) = &mut *self.variables.borrow_mut();
+        source.set_variable_bool(pool, key, value);
+    }
+}
+
+/// zombie.characters.CharacterTimedActions.BaseAction, its fields and initialisers.
+struct BaseAction {
+    current_time: f32,
+    last_time: f32,
+    max_time: i32,
+    prev_last_time: f32,
+    use_progress_bar: bool,
+    force_progress_bar: bool,
+    stop_on_walk: bool,
+    stop_on_run: bool,
+    stop_on_aim: bool,
+    calories_modifier: f32,
+    delta: f32,
+    block_movement_etc: bool,
+    override_animation: bool,
+    anim_variables: Vec<String>,
+    loop_action: bool,
+    started: bool,
+    force_stop: bool,
+    force_complete: bool,
+    wait_for_finished: bool,
+    pathfinding: bool,
+    allowed_while_dragging_corpses: bool,
+    override_hand_models: bool,
+    primary_hand: Object,
+    secondary_hand: Object,
+}
+
+impl BaseAction {
+    fn new() -> BaseAction {
+        BaseAction {
+            current_time: -2.0,
+            last_time: -1.0,
+            max_time: 60,
+            prev_last_time: 0.0,
+            use_progress_bar: true,
+            force_progress_bar: false,
+            stop_on_walk: true,
+            stop_on_run: true,
+            stop_on_aim: false,
+            calories_modifier: 1.0,
+            delta: 0.0,
+            block_movement_etc: false,
+            override_animation: false,
+            anim_variables: Vec::new(),
+            loop_action: false,
+            started: false,
+            force_stop: false,
+            force_complete: false,
+            wait_for_finished: false,
+            pathfinding: false,
+            allowed_while_dragging_corpses: false,
+            override_hand_models: false,
+            primary_hand: Object::Nil,
+            secondary_hand: Object::Nil,
+        }
+    }
+
+    /// BaseAction.hasStalled
+    fn has_stalled(&self) -> bool {
+        if !self.started {
+            return false;
+        }
+        self.last_time == self.current_time
+            && self.last_time == self.prev_last_time
+            && self.last_time < 0.0
+            || self.current_time < 0.0
+    }
+
+    /// BaseAction.update
+    fn update(&mut self, multiplier: f32) {
+        self.prev_last_time = self.last_time;
+        self.last_time = self.current_time;
+        self.current_time += multiplier;
+        if self.current_time < 0.0 {
+            self.current_time = 0.0;
+        }
+        if self.max_time != -1 {
+            self.delta = if self.max_time == 0 {
+                0.0
+            } else {
+                (self.current_time / self.max_time as f32).min(1.0)
+            };
+        }
+    }
+
+    /// BaseAction.finished
+    fn finished(&self) -> bool {
+        !self.wait_for_finished && self.current_time >= self.max_time as f32 && self.max_time != -1
+    }
+}
+
+/// One LuaTimedActionNew: the Lua action's table and the BaseAction state.
+pub struct TimedActionObject {
+    table: TableRef,
+    chr: Weak<IsoPlayerObject>,
+    a: RefCell<BaseAction>,
+    custom_remote_sync: Cell<bool>,
+}
+
+impl Userdata for TimedActionObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(CLASS)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{CLASS}@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn number(o: &Object) -> Result<f64, Fail> {
+    match o {
+        Object::Number(v) => Ok(*v),
+        _ => Err(npe()),
+    }
+}
+
+/// GameTime.instance.getMultiplier()
+fn multiplier(s: &Rc<JavaStatics>) -> f32 {
+    match singleton(s, class_named("zombie.GameTime")) {
+        Object::Userdata(u) => u
+            .as_any()
+            .downcast_ref::<super::exposed_game_time::GameTimeObject>()
+            .map_or(0.8, |g| g.0.borrow().get_multiplier()),
+        _ => 0.8,
+    }
+}
+
+impl TimedActionObject {
+    /// zombie.characters.CharacterTimedActions.LuaTimedActionNew(KahluaTable, IsoGameCharacter)
+    fn new(table: TableRef, chr: &Rc<IsoPlayerObject>) -> Result<Rc<TimedActionObject>, Fail> {
+        let get = |k: &str| KahluaTableImpl::rawget(&table, &Object::str(k)).map_err(Fail::Lua);
+        let mut a = BaseAction::new();
+        // a missing or non-number maxTime unboxes null
+        a.max_time = number(&get("maxTime")?)? as i32;
+        let flag = |k: &str, field: &mut bool| -> Result<(), Fail> {
+            match get(k)? {
+                Object::Nil => {}
+                Object::Boolean(b) => *field = b,
+                _ => return Err(npe()),
+            }
+            Ok(())
+        };
+        flag("stopOnWalk", &mut a.stop_on_walk)?;
+        flag("stopOnRun", &mut a.stop_on_run)?;
+        flag("stopOnAim", &mut a.stop_on_aim)?;
+        let calories = get("caloriesModifier")?;
+        if !calories.is_nil() {
+            a.calories_modifier = number(&calories)? as f32;
+        }
+        flag("useProgressBar", &mut a.use_progress_bar)?;
+        flag("forceProgressBar", &mut a.force_progress_bar)?;
+        flag("loopedAction", &mut a.loop_action)?;
+        flag(
+            "allowedWhileDraggingCorpses",
+            &mut a.allowed_while_dragging_corpses,
+        )?;
+        let meta = table.borrow().metatable.clone().ok_or_else(npe)?;
+        let complete =
+            KahluaTableImpl::rawget(&meta, &Object::str("complete")).map_err(Fail::Lua)?;
+        Ok(Rc::new(TimedActionObject {
+            table,
+            chr: Rc::downgrade(chr),
+            a: RefCell::new(a),
+            custom_remote_sync: Cell::new(complete.is_nil()),
+        }))
+    }
+
+    fn chr(&self) -> Result<Rc<IsoPlayerObject>, Fail> {
+        self.chr.upgrade().ok_or_else(npe)
+    }
+
+    fn lua(&self, name: &str) -> Result<Object, Fail> {
+        KahluaTableImpl::rawget(&self.table, &Object::str(name)).map_err(Fail::Lua)
+    }
+
+    /// LuaManager.caller.pcall of the table's function `name` on the table; an error stays in the call.
+    fn call(&self, thread: &mut KahluaThread, name: &str) -> Result<(), Fail> {
+        call_void(
+            thread,
+            &self.lua(name)?,
+            &[Object::Table(self.table.clone())],
+        )
+    }
+
+    fn ask(&self, thread: &mut KahluaThread, name: &str) -> Result<Option<bool>, Fail> {
+        pcall_boolean(
+            thread,
+            &self.lua(name)?,
+            &[Object::Table(self.table.clone())],
+        )
+    }
+
+    /// LuaTimedActionNew.valid
+    fn valid(&self, thread: &mut KahluaThread) -> Result<bool, Fail> {
+        Ok(self.ask(thread, "isValid")? == Some(true))
+    }
+
+    /// LuaTimedActionNew.waitToStart. IsoGameCharacter.shouldWaitToStartTimedAction is false for a character that does
+    /// not sit on the ground (sitting is NOT PORTED).
+    fn wait_to_start(&self, thread: &mut KahluaThread) -> Result<(), Fail> {
+        if self.ask(thread, "waitToStart")? == Some(false) {
+            self.a.borrow_mut().started = true;
+            self.start(thread)?;
+        }
+        Ok(())
+    }
+
+    /// LuaTimedActionNew.start
+    fn start(&self, thread: &mut KahluaThread) -> Result<(), Fail> {
+        {
+            let mut a = self.a.borrow_mut();
+            a.force_complete = false;
+            a.force_stop = false;
+            a.current_time = 0.0;
+        }
+        self.call(thread, "start")
+    }
+
+    /// LuaTimedActionNew.update
+    fn update(&self, s: &Rc<JavaStatics>, thread: &mut KahluaThread) -> Result<(), Fail> {
+        let m = multiplier(s);
+        self.a.borrow_mut().update(m);
+        self.call(thread, "update")
+    }
+
+    /// LuaTimedActionNew.stop
+    fn stop(&self, thread: &mut KahluaThread) -> Result<(), Fail> {
+        self.stop_anim()?;
+        self.call(thread, "stop")
+    }
+
+    /// LuaTimedActionNew.perform
+    fn perform(&self, thread: &mut KahluaThread) -> Result<(), Fail> {
+        if !self.a.borrow().loop_action {
+            self.stop_anim()?;
+        }
+        self.call(thread, "perform")
+    }
+
+    /// BaseAction.stopTimedActionAnim
+    fn stop_anim(&self) -> Result<(), Fail> {
+        let chr = self.chr()?;
+        {
+            let (_, source) = &mut *chr.actions.variables.borrow_mut();
+            for key in &self.a.borrow().anim_variables {
+                source.clear_variable(key);
+            }
+        }
+        chr.actions.set_bool("IsPerformingAnAction", false);
+        self.a.borrow_mut().override_hand_models = false;
+        Ok(())
+    }
+
+    /// BaseAction.setAnimVariable (a boolean goes in as its text)
+    fn set_anim_variable(&self, key: &str, value: &str) -> Result<(), Fail> {
+        {
+            let vars = &mut self.a.borrow_mut().anim_variables;
+            if !vars.iter().any(|k| k == key) {
+                vars.push(key.to_string());
+            }
+        }
+        self.chr()?.actions.set_string(key, value);
+        Ok(())
+    }
+
+    /// BaseAction.setOverrideHandModelsObject
+    fn override_hands(&self, primary: Object, secondary: Object) {
+        let mut a = self.a.borrow_mut();
+        a.override_hand_models = true;
+        a.primary_hand = primary;
+        a.secondary_hand = secondary;
+    }
+}
+
+/// zombie.inventory.types.WeaponType.getWeaponType(chr, item1, item2).getType(); it sets `rangedWeapon` on the way.
+fn weapon_type(
+    s: &Rc<JavaStatics>,
+    chr: &Rc<IsoPlayerObject>,
+    one: Option<&Rc<dyn Userdata>>,
+    two: Option<&Rc<dyn Userdata>>,
+) -> Result<&'static str, Fail> {
+    use crate::zombie::inventory::inventory_item::ItemKind;
+    use crate::zombie::inventory::item_picker_roll::{script_bool, script_str};
+    chr.actions.set_bool("rangedWeapon", false);
+    let mut result = None;
+    if let Some(one) = one {
+        let both = two.is_some_and(|two| Rc::ptr_eq(one, two));
+        let weapon = super::container_items::with_script_and_all(s, one, |i, script, _| {
+            matches!(i.kind, ItemKind::Weapon(_)).then(|| {
+                (
+                    script_str(script, "swingAnim").map(str::to_string),
+                    script_bool(script, "ranged"),
+                    script_bool(script, "twoHandWeapon"),
+                    i.full_type.ends_with(".Chainsaw"),
+                )
+            })
+        })?;
+        if let Some((swing, ranged, two_hand, chainsaw)) = weapon {
+            let swing = swing.ok_or_else(npe)?;
+            let is = |v: &str| swing.eq_ignore_ascii_case(v);
+            if is("Stab") {
+                return Ok("knife");
+            }
+            if is("Heavy") {
+                return Ok("heavy");
+            }
+            if is("Throw") {
+                chr.actions.set_bool("rangedWeapon", true);
+                return Ok("throwing");
+            }
+            result = Some(match (ranged, both && two_hand) {
+                (false, true) if is("Spear") => return Ok("spear"),
+                (false, true) if chainsaw => return Ok("chainsaw"),
+                (false, true) => "2handed",
+                (false, false) => "1handed",
+                (true, true) => "firearm",
+                (true, false) => "handgun",
+            });
+        }
+    }
+    let result = result.unwrap_or("");
+    chr.actions
+        .set_bool("rangedWeapon", matches!(result, "handgun" | "firearm"));
+    Ok(result)
+}
+
+/// `setVariable("Weapon", WeaponType.getWeaponType(this).getType())`: after a hand changes, and at the end of
+/// IsoPlayer.load's hands.
+pub(super) fn weapon_changed(s: &Rc<JavaStatics>, p: &Rc<IsoPlayerObject>) -> Result<(), Fail> {
+    let (one, two) = (hand(p, true)?, hand(p, false)?);
+    let v = weapon_type(s, p, one.as_ref(), two.as_ref())?;
+    p.actions.set_string("Weapon", v);
+    Ok(())
+}
+
+/// The action in `characterActions`, if any (`getFirst`).
+fn first(p: &IsoPlayerObject) -> Option<Rc<dyn Userdata>> {
+    match p.character_actions.0.borrow().first() {
+        Some(Object::Userdata(u)) => Some(u.clone()),
+        _ => None,
+    }
+}
+
+fn action(u: &Rc<dyn Userdata>) -> Result<&TimedActionObject, Fail> {
+    u.as_any()
+        .downcast_ref::<TimedActionObject>()
+        .ok_or_else(npe)
+}
+
+/// What makes the character drop the action in hand.
+#[derive(Clone, Copy)]
+enum Interrupt {
+    Always,
+    Running,
+    Aiming,
+    Walking,
+}
+
+/// zombie.characters.IsoGameCharacter.StopAllActionQueue, StopAllActionQueueRunning, ...Aiming and ...Walking
+fn stop_all(thread: &mut KahluaThread, p: &IsoPlayerObject, why: Interrupt) -> Result<(), Fail> {
+    let Some(u) = first(p) else {
+        return Ok(());
+    };
+    let act = action(&u)?;
+    let (stops, started) = {
+        let a = act.a.borrow();
+        let stops = match why {
+            Interrupt::Always => true,
+            Interrupt::Running => a.stop_on_run,
+            Interrupt::Aiming => a.stop_on_aim,
+            Interrupt::Walking => a.stop_on_walk,
+        };
+        (stops, a.started)
+    };
+    if stops {
+        if started {
+            act.stop(thread)?;
+        } else if !matches!(why, Interrupt::Aiming) {
+            act.call(thread, "interruptWaitToStart")?;
+        }
+        p.character_actions.0.borrow_mut().clear();
+    }
+    Ok(())
+}
+
+/// zombie.characters.IsoGameCharacter.update, the part that runs the first of `characterActions` (single player).
+fn update_actions(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    p: &IsoPlayerObject,
+) -> Result<(), Fail> {
+    let Some(u) = first(p) else {
+        return Ok(());
+    };
+    let act = action(&u)?;
+    let again = p.actions.retrigger.borrow().clone();
+    if again.is_some_and(|r| Rc::ptr_eq(&r, &u)) {
+        *p.actions.retrigger.borrow_mut() = None;
+    }
+    let finished = || act.a.borrow().finished();
+    let force_complete = || act.a.borrow().force_complete;
+    let force_stop = || act.a.borrow().force_stop;
+    let started = || act.a.borrow().started;
+    let mut valid = act.valid(thread)?;
+    if valid && !started() {
+        act.wait_to_start(thread)?;
+    } else if valid && !finished() && !force_complete() && !force_stop() {
+        act.update(s, thread)?;
+    }
+    if !valid || finished() || force_complete() || force_stop() {
+        if finished() || force_complete() {
+            act.perform(thread)?;
+            act.call(thread, "complete")?;
+            valid = true;
+        }
+        let looped = act.a.borrow().loop_action;
+        if (finished() || force_complete()) && !looped || force_stop() || !valid {
+            if started() && (force_stop() || !valid) {
+                act.stop(thread)?;
+            }
+            let mut all = p.character_actions.0.borrow_mut();
+            let at = all
+                .iter()
+                .position(|o| matches!(o, Object::Userdata(x) if Rc::ptr_eq(x, &u)));
+            if let Some(at) = at {
+                all.remove(at);
+            }
+        }
+        act.a.borrow_mut().force_complete = false;
+    }
+    Ok(())
+}
+
+impl MenuSession {
+    /// The timed action of players[0] in IsoWorld.update: IsoPlayer.update drops it when the character walks or runs,
+    /// then IsoGameCharacter.update runs it. (The rest of the player's update is the simulated player's.) The
+    /// original also needs `currentSpeed > 0`: here it is `isPlayerMoving`. Aiming is NOT PORTED.
+    pub(super) fn update_character_actions(&mut self) -> Result<(), String> {
+        let Some(p) = self.world_load.player0.clone() else {
+            return Ok(());
+        };
+        let s = self.lm.statics.clone();
+        let thread = &mut self.lm.thread;
+        let (moving, running, sprinting) = p.motion.get();
+        let r = if moving && (running || sprinting) {
+            stop_all(thread, &p, Interrupt::Running)
+        } else if moving {
+            stop_all(thread, &p, Interrupt::Walking)
+        } else {
+            Ok(())
+        };
+        r.and_then(|()| update_actions(&s, thread, &p))
+            .map_err(|e| format!("IsoGameCharacter.update characterActions: {e:?}"))
+    }
+}
+
+/// Runs `$body` with the receiver action.
+macro_rules! act {
+    ($cf:expr, $a:ident, $body:expr) => {{
+        let u = this::<TimedActionObject>($cf)?;
+        let $a = action(&u)?;
+        // named, so that a borrow in the body ends before `u`
+        let v = $body;
+        v
+    }};
+}
+
+/// A getter of BaseAction.
+macro_rules! get {
+    ($ret:ident, $f:expr) => {
+        |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = act!(cf, t, $f(&*t.a.borrow()));
+            $ret(cf, v)
+        }
+    };
+}
+
+/// A setter of one BaseAction field.
+macro_rules! set {
+    ($arg:ident, $field:ident) => {
+        |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = $arg(cf, 1)?;
+            act!(cf, t, t.a.borrow_mut().$field = v);
+            Ok(0)
+        }
+    };
+}
+
+/// One step of the action, as the character's update calls it.
+macro_rules! step {
+    ($name:ident) => {
+        |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.$name(thread))?;
+            Ok(0)
+        }
+    };
+}
+
+/// An `InventoryItem` or String argument (setOverrideHandModelsObject casts; anything else is null).
+fn hand_model(cf: &FrameRef, i: i32) -> Object {
+    match cf.get(i) {
+        Object::Userdata(_) if item_arg(cf, i).is_ok() => cf.get(i),
+        Object::String(v)
+            if !crate::java::trim(&Object::String(v.clone()).java_to_string()).is_empty() =>
+        {
+            Object::String(v)
+        }
+        _ => Object::Nil,
+    }
+}
+
+fn override_method(cf: &FrameRef, n: i32, optional_reset: bool) -> super::exposer::Ret {
+    if !(optional_reset && n == 3) {
+        want_args(n, true, 3)?;
+        bool_arg(cf, 3)?;
+    }
+    act!(
+        cf,
+        t,
+        t.override_hands(hand_model(cf, 1), hand_model(cf, 2))
+    );
+    Ok(0)
+}
+
+fn action_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        "forceStop" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.a.borrow_mut().force_stop = true);
+            Ok(0)
+        },
+        "forceComplete" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.a.borrow_mut().force_complete = true);
+            Ok(0)
+        },
+        "isForceComplete" => get!(ret_bool, |a: &BaseAction| a.force_complete),
+        "hasStalled" => get!(ret_bool, BaseAction::has_stalled),
+        "getJobDelta" => get!(ret_float, |a: &BaseAction| a.delta),
+        // BaseAction.setJobDelta: the time that goes with it too
+        "setJobDelta" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            act!(cf, t, {
+                let mut a = t.a.borrow_mut();
+                a.current_time = a.max_time as f32 * v;
+                a.delta = v;
+            });
+            Ok(0)
+        },
+        "resetJobDelta" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, {
+                let mut a = t.a.borrow_mut();
+                a.delta = 0.0;
+                a.current_time = 0.0;
+            });
+            Ok(0)
+        },
+        "reset" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, {
+                let mut a = t.a.borrow_mut();
+                a.current_time = 0.0;
+                a.force_complete = false;
+                a.force_stop = false;
+            });
+            Ok(0)
+        },
+        "setWaitForFinished" => set!(bool_arg, wait_for_finished),
+        "getCurrentTime" => get!(ret_float, |a: &BaseAction| a.current_time),
+        // LuaTimedActionNew.setCurrentTime: PZMath.clamp(time, 0, maxTime)
+        "setCurrentTime" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = float_arg(cf, 1)?;
+            act!(cf, t, {
+                let mut a = t.a.borrow_mut();
+                a.current_time =
+                    crate::zombie::core::math::pz_math::clamp(v, 0.0, a.max_time as f32);
+            });
+            Ok(0)
+        },
+        "getTime" => get!(ret_int, |a: &BaseAction| a.max_time),
+        "setTime" => set!(int_arg, max_time),
+        "isStarted" => get!(ret_bool, |a: &BaseAction| a.started),
+        "finished" => get!(ret_bool, BaseAction::finished),
+        "setUseProgressBar" => set!(bool_arg, use_progress_bar),
+        "setBlockMovementEtc" => set!(bool_arg, block_movement_etc),
+        "setPathfinding" => set!(bool_arg, pathfinding),
+        "isPathfinding" => get!(ret_bool, |a: &BaseAction| a.pathfinding),
+        "setAllowedWhileDraggingCorpses" => set!(bool_arg, allowed_while_dragging_corpses),
+        "isAllowedWhileDraggingCorpses" => {
+            get!(ret_bool, |a: &BaseAction| a.allowed_while_dragging_corpses)
+        }
+        "setOverrideAnimation" => set!(bool_arg, override_animation),
+        "setLoopedAction" => set!(bool_arg, loop_action),
+        "valid" => |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            let v = act!(cf, t, t.valid(thread))?;
+            ret_bool(cf, v)
+        },
+        "waitToStart" => step!(wait_to_start),
+        "start" => step!(start),
+        "stop" => step!(stop),
+        "perform" => step!(perform),
+        "update" => |s, thread, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.update(s, thread))?;
+            Ok(0)
+        },
+        // LuaTimedActionNew.complete / interruptWaitToStart: the Lua function only
+        "complete" => |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.call(thread, "complete"))?;
+            Ok(0)
+        },
+        "interruptWaitToStart" => |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.call(thread, "interruptWaitToStart"))?;
+            Ok(0)
+        },
+        "stopTimedActionAnim" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, t.stop_anim())?;
+            Ok(0)
+        },
+        "getTable" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let t = act!(cf, t, t.table.clone());
+            ret(cf, Object::Table(t))
+        },
+        // LuaTimedActionNew.getMetaType: the metatable's `Type`
+        "getMetaType" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let meta = act!(cf, t, t.table.borrow().metatable.clone());
+            match meta {
+                None => ret_str(cf, Some("")),
+                Some(m) => {
+                    let v = KahluaTableImpl::rawget(&m, &Object::str("Type")).map_err(Fail::Lua)?;
+                    ret(cf, v)
+                }
+            }
+        },
+        "getName" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_str(cf, Some("timedActionPathfind"))
+        },
+        "setCustomRemoteTimedActionSync" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = bool_arg(cf, 1)?;
+            act!(cf, t, t.custom_remote_sync.set(v));
+            Ok(0)
+        },
+        // BaseAction.setActionAnim(CharacterActionAnims | String)
+        "setActionAnim" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let node = match cf.get(1) {
+                Object::Userdata(u) => u
+                    .as_any()
+                    .downcast_ref::<JavaEnum>()
+                    .map(|e| e.name.to_string())
+                    .ok_or_else(|| type_error("String", &Object::Userdata(u.clone())))?,
+                _ => string_arg_nn(cf, 1)?,
+            };
+            act!(cf, t, {
+                t.set_anim_variable("PerformingAction", &node)?;
+                t.chr()?.actions.set_bool("IsPerformingAnAction", true);
+            });
+            Ok(0)
+        },
+        "setAnimVariable" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let key = string_arg_nn(cf, 1)?;
+            let value = match cf.get(2) {
+                Object::Boolean(b) => b.to_string(),
+                _ => string_arg(cf, 2)?.ok_or_else(|| not_ported("setAnimVariable to null"))?,
+            };
+            act!(cf, t, t.set_anim_variable(&key, &value))?;
+            Ok(0)
+        },
+        "setOverrideHandModels" => |_, _, cf, n| {
+            for i in 1..n.min(3) {
+                item_or_nil(cf, i)?;
+            }
+            override_method(cf, n, true)
+        },
+        "setOverrideHandModelsString" => |_, _, cf, n| {
+            for i in 1..n.min(3) {
+                string_arg(cf, i)?;
+            }
+            override_method(cf, n, true)
+        },
+        "setOverrideHandModelsObject" => |_, _, cf, n| override_method(cf, n, false),
+        "getPrimaryHandItem" => |_, _, cf, n| hand_field(cf, n, true, false),
+        "getSecondaryHandItem" => |_, _, cf, n| hand_field(cf, n, false, false),
+        "getPrimaryHandMdl" => |_, _, cf, n| hand_field(cf, n, true, true),
+        "getSecondaryHandMdl" => |_, _, cf, n| hand_field(cf, n, false, true),
+        // BaseAction.overrideWeaponType / restoreWeaponType: the `Weapon` variable from the action's or the
+        // character's hands
+        "overrideWeaponType" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, {
+                let of = |o: &Object| match o {
+                    Object::Userdata(u) => Some(u.clone()),
+                    _ => None,
+                };
+                let (one, two) = {
+                    let a = t.a.borrow();
+                    (of(&a.primary_hand), of(&a.secondary_hand))
+                };
+                let chr = t.chr()?;
+                let v = weapon_type(s, &chr, one.as_ref(), two.as_ref())?;
+                chr.actions.set_string("Weapon", v);
+            });
+            Ok(0)
+        },
+        "restoreWeaponType" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            act!(cf, t, {
+                weapon_changed(s, &t.chr()?)?;
+            });
+            Ok(0)
+        },
+        _ => return None,
+    })
+}
+
+/// BaseAction.getPrimaryHandItem / getPrimaryHandMdl and the secondary ones: the overriding item, or model name.
+fn hand_field(cf: &FrameRef, n: i32, primary: bool, model: bool) -> super::exposer::Ret {
+    want_args(n, true, 0)?;
+    let v = act!(cf, t, {
+        let a = t.a.borrow();
+        if primary {
+            a.primary_hand.clone()
+        } else {
+            a.secondary_hand.clone()
+        }
+    });
+    let is_model = matches!(v, Object::String(_));
+    ret(cf, if is_model == model { v } else { Object::Nil })
+}
+
+/// The player whose field a PartObject of `class` is.
+fn part_owner(cf: &FrameRef, class: &str) -> Result<Rc<IsoPlayerObject>, Fail> {
+    super::exposed_character::owner(cf, class)
+}
+
+/// A long sound handle (a Lua number).
+fn handle(cf: &FrameRef, i: i32) -> Result<i64, Fail> {
+    match cf.get(i) {
+        Object::Number(v) => Ok(v as i64),
+        Object::Nil => Err(npe()),
+        o => Err(type_error("long", &o)),
+    }
+}
+
+/// zombie.characters.DummyCharacterSoundEmitter.playSound: `Rand.Next(Integer.MAX_VALUE)`, kept with the file.
+pub(super) fn play_sound(
+    s: &Rc<JavaStatics>,
+    p: &IsoPlayerObject,
+    file: String,
+) -> Result<i64, Fail> {
+    let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+    let id = i64::from(client.rand_standard.borrow_mut().next(i32::MAX));
+    p.actions.sounds.borrow_mut().insert(id, file);
+    Ok(id)
+}
+
+fn emitter_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        "playSound" => |s, _, cf, n| {
+            // playSound(file[, proxy]): the proxy is not used
+            if n != 3 {
+                want_args(n, true, 1)?;
+            }
+            let id = play_sound(
+                s,
+                &*part_owner(cf, EMITTER)?,
+                string_arg(cf, 1)?.unwrap_or_default(),
+            )?;
+            ret(cf, Object::Number(id as f64))
+        },
+        "playVocals" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            string_arg(cf, 1)?;
+            ret_int(cf, 0)
+        },
+        "stopSound" | "stopSoundDelayRelease" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, id) = (part_owner(cf, EMITTER)?, handle(cf, 1)?);
+            p.actions.sounds.borrow_mut().remove(&id);
+            ret_int(cf, 0)
+        },
+        "stopSoundLocal" | "stopOrTriggerSoundLocal" | "stopOrTriggerSound" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, id) = (part_owner(cf, EMITTER)?, handle(cf, 1)?);
+            p.actions.sounds.borrow_mut().remove(&id);
+            Ok(0)
+        },
+        "stopAll" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            part_owner(cf, EMITTER)?.actions.sounds.borrow_mut().clear();
+            Ok(0)
+        },
+        "isClear" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = part_owner(cf, EMITTER)?.actions.sounds.borrow().is_empty();
+            ret_bool(cf, v)
+        },
+        // isPlaying(long | String)
+        "isPlaying" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let p = part_owner(cf, EMITTER)?;
+            let v = match cf.get(1) {
+                Object::String(_) => {
+                    let alias = string_arg_nn(cf, 1)?;
+                    p.actions.sounds.borrow().values().any(|f| *f == alias)
+                }
+                _ => p.actions.sounds.borrow().contains_key(&handle(cf, 1)?),
+            };
+            ret_bool(cf, v)
+        },
+        "setVolume" | "setPitch" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            handle(cf, 1)?;
+            float_arg(cf, 2)?;
+            Ok(0)
+        },
+        _ => return None,
+    })
+}
+
+fn moodles_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // Moodles.getMoodleLevel(MoodleType)
+        "getMoodleLevel" => |_, _, cf, n| {
+            use crate::zombie::scripting::objects::moodle_type::ALL_MOODLE_TYPES;
+            want_args(n, true, 1)?;
+            let p = part_owner(cf, MOODLES)?;
+            let id = super::exposed_inventory_item::registry_arg(
+                cf,
+                1,
+                "zombie.scripting.objects.MoodleType",
+            )?;
+            let t = ALL_MOODLE_TYPES
+                .iter()
+                .find(|t| format!("{t:?}") == id)
+                .ok_or_else(npe)?;
+            let v = p
+                .moodles
+                .borrow()
+                .as_ref()
+                .map_or(0, |m| m.get_moodle_level(*t));
+            ret_int(cf, v)
+        },
+        _ => return None,
+    })
+}
+
+pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    match class {
+        CLASS => action_method(name),
+        EMITTER => emitter_method(name),
+        MOODLES => moodles_method(name),
+        _ => None,
+    }
+}
+
+/// ConstructorCaller throws what the constructor throws (a method's exception only gives no result).
+fn thrown(e: Fail) -> Fail {
+    match e {
+        Fail::Java(t) => Fail::Lua(t),
+        e => e,
+    }
+}
+
+pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    Some(match (class, name) {
+        (CLASS, "new") => |_, _, cf, n| {
+            want_args(n, false, 2)?;
+            let table = table_arg(cf, 0)?.ok_or_else(|| thrown(npe()))?;
+            let chr = character_arg(cf, 1).map_err(thrown)?;
+            let action = TimedActionObject::new(table, &chr).map_err(thrown)?;
+            ret(cf, ud(action))
+        },
+        ("zombie.scripting.logic.RecipeCodeOnEat", _) => return super::eat::on_eat_method(name),
+        _ => return None,
+    })
+}
+
+fn player(cf: &FrameRef) -> Result<Rc<IsoPlayerObject>, Fail> {
+    character_arg(cf, 0)
+}
+
+/// An IsoGameCharacter argument: the session's player.
+pub(super) fn character_arg(cf: &FrameRef, i: i32) -> Result<Rc<IsoPlayerObject>, Fail> {
+    match cf.get(i) {
+        Object::Userdata(u) => u
+            .as_any()
+            .downcast_ref::<IsoPlayerObject>()
+            .and_then(|p| p.inventory.owner.upgrade())
+            .ok_or_else(|| type_error("IsoGameCharacter", &cf.get(i))),
+        _ => Err(npe()),
+    }
+}
+
+macro_rules! stop_queue {
+    ($why:expr) => {
+        |_, thread, cf, n| {
+            want_args(n, true, 0)?;
+            stop_all(thread, &*player(cf)?, $why)?;
+            Ok(0)
+        }
+    };
+}
+
+/// The IsoPlayer methods the timed actions call.
+pub(super) fn player_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // IsoGameCharacter.StartAction: the queue is this action, started when it is valid and does not wait
+        "StartAction" => |_, thread, cf, n| {
+            want_args(n, true, 1)?;
+            let p = player(cf)?;
+            let Object::Userdata(u) = cf.get(1) else {
+                return Err(npe());
+            };
+            let act = action(&u)?;
+            *p.character_actions.0.borrow_mut() = vec![Object::Userdata(u.clone())];
+            if act.valid(thread)? {
+                act.wait_to_start(thread)?;
+            }
+            Ok(0)
+        },
+        "StopAllActionQueue" => stop_queue!(Interrupt::Always),
+        "StopAllActionQueueRunning" => stop_queue!(Interrupt::Running),
+        "StopAllActionQueueAiming" => stop_queue!(Interrupt::Aiming),
+        "StopAllActionQueueWalking" => stop_queue!(Interrupt::Walking),
+        // IsoGameCharacter.hasTimedActions
+        "hasTimedActions" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = player(cf)?;
+            let v = first(&p).is_some()
+                || variable(&p, "IsPerformingAnAction", |v| v.get_value_bool()).unwrap_or(false);
+            ret_bool(cf, v)
+        },
+        "getTimedActionToRetrigger" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = player(cf)?.actions.retrigger.borrow().clone();
+            ret(cf, v.map_or(Object::Nil, Object::Userdata))
+        },
+        "setTimedActionToRetrigger" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = match cf.get(1) {
+                Object::Nil => None,
+                Object::Userdata(u) if u.as_any().is::<TimedActionObject>() => Some(u),
+                o => return Err(type_error("LuaTimedActionNew", &o)),
+            };
+            *player(cf)?.actions.retrigger.borrow_mut() = v;
+            Ok(0)
+        },
+        // IsoGameCharacter.isTimedActionInstant: a debug or server role's cheat
+        "isTimedActionInstant" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player(cf)?;
+            ret_bool(cf, false)
+        },
+        // IsoPlayer.getTimedActionTimeModifier: the thermoregulator's, 1 without one
+        "getTimedActionTimeModifier" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let p = player(cf)?;
+            let v = p
+                .player
+                .borrow()
+                .character
+                .body_damage
+                .thermoregulator
+                .as_ref()
+                .map_or(1.0, |t| t.get_timed_action_time_modifier());
+            ret_float(cf, v)
+        },
+        "isFarming" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = player(cf)?.actions.farming.get();
+            ret_bool(cf, v)
+        },
+        "setIsFarming" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            player(cf)?.actions.farming.set(bool_arg(cf, 1)?);
+            Ok(0)
+        },
+        // IsoGameCharacter.isDraggingCorpse: false without a grapple (NOT PORTED in the session)
+        "isDraggingCorpse" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player(cf)?;
+            ret_bool(cf, false)
+        },
+        "getMoodles" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::exposed_character::part(cf, &*player(cf)?, MOODLES)
+        },
+        // IsoGameCharacter.getEmitter: the DummyCharacterSoundEmitter of a client without sound
+        "getEmitter" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::exposed_character::part(cf, &*player(cf)?, EMITTER)
+        },
+        // IsoGameCharacter.playSound: getEmitter().playSound(file)
+        "playSound" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let id = play_sound(s, &*player(cf)?, string_arg(cf, 1)?.unwrap_or_default())?;
+            ret(cf, Object::Number(id as f64))
+        },
+        "stopOrTriggerSound" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, id) = (player(cf)?, handle(cf, 1)?);
+            p.actions.sounds.borrow_mut().remove(&id);
+            Ok(0)
+        },
+        // IsoGameCharacter.getClothingItem_Back: getWornItem(ItemBodyLocation.BACK)
+        "getClothingItem_Back" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let back = crate::zombie::scripting::objects::resource_location::ResourceLocation::of(
+                "base:back",
+            )
+            .map_err(|_| npe())?;
+            let v = super::item_wear::worn_at(&player(cf)?, Some(&back))?;
+            ret(cf, v.map_or(Object::Nil, Object::Userdata))
+        },
+        "getAttachedItem" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, at) = (player(cf)?, string_arg_nn(cf, 1)?);
+            let group = s.state.attached_locations.borrow_mut().get_group("Human")?;
+            group.check_valid(&at)?;
+            let all = p.actions.attached.borrow();
+            let v = all.iter().find(|(l, _)| *l == at).map(|(_, i)| i.clone());
+            ret(cf, v.map_or(Object::Nil, Object::Userdata))
+        },
+        "setAttachedItem" => |s, thread, cf, n| {
+            want_args(n, true, 2)?;
+            let (p, at) = (player(cf)?, string_arg_nn(cf, 1)?);
+            set_attached(s, thread, &p, &at, item_or_nil(cf, 2)?)?;
+            Ok(0)
+        },
+        // IsoGameCharacter.removeAttachedItem: setAttachedItem(its location, null)
+        "removeAttachedItem" => |s, thread, cf, n| {
+            want_args(n, true, 1)?;
+            let p = player(cf)?;
+            if let Some(item) = item_or_nil(cf, 1)? {
+                let at = {
+                    let all = p.actions.attached.borrow();
+                    let found = all.iter().find(|(_, x)| Rc::ptr_eq(x, &item));
+                    found.map(|(l, _)| l.clone())
+                };
+                if let Some(at) = at {
+                    set_attached(s, thread, &p, &at, None)?;
+                }
+            }
+            Ok(0)
+        },
+        "isAttachedItem" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, item) = (player(cf)?, item_or_nil(cf, 1)?);
+            let all = p.actions.attached.borrow();
+            let v = item.is_some_and(|i| all.iter().any(|(_, x)| Rc::ptr_eq(x, &i)));
+            ret_bool(cf, v)
+        },
+        // IsoGameCharacter.setVariable(String, String | boolean | float)
+        "setVariable" => |_, _, cf, n| {
+            want_args(n, true, 2)?;
+            let (p, key) = (player(cf)?, string_arg_nn(cf, 1)?);
+            match cf.get(2) {
+                Object::Boolean(b) => p.actions.set_bool(&key, b),
+                Object::Number(v) => {
+                    let (pool, source) = &mut *p.actions.variables.borrow_mut();
+                    source.set_variable_float(pool, &key, v as f32);
+                }
+                _ => p.actions.set_string(&key, &string_arg_nn(cf, 2)?),
+            }
+            Ok(0)
+        },
+        "clearVariable" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (p, key) = (player(cf)?, string_arg_nn(cf, 1)?);
+            p.actions.variables.borrow_mut().1.clear_variable(&key);
+            Ok(0)
+        },
+        // IAnimationVariableSource.getVariableString / getVariableBoolean (over the variables that were set)
+        "getVariableString" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = variable(&*player(cf)?, &string_arg_nn(cf, 1)?, |v| {
+                v.get_value_string()
+            });
+            match v {
+                Some(v) => ret_str(cf, v.as_deref()),
+                None => ret_str(cf, Some("")),
+            }
+        },
+        "getVariableBoolean" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            let v = variable(&*player(cf)?, &string_arg_nn(cf, 1)?, |v| {
+                v.get_value_bool()
+            });
+            ret_bool(cf, v.unwrap_or(false))
+        },
+        // IsoGameCharacter.reportEvent and resetModel: the action context and the model are the world scene's,
+        // NOT PORTED here
+        // IsoGameCharacter.Eat(item[, percentage[, useUtensil]])
+        "Eat" => |s, thread, cf, n| {
+            if n != 2 && n != 3 {
+                want_args(n, true, 3)?;
+            }
+            let p = player(cf)?;
+            let percentage = if n > 2 { float_arg(cf, 2)? } else { 1.0 };
+            let utensil = n > 3 && bool_arg(cf, 3)?;
+            if cf.get(1).is_nil() {
+                return ret_bool(cf, false);
+            }
+            let v = super::eat::eat(s, thread, &p, &item_arg(cf, 1)?, percentage, utensil)?;
+            ret_bool(cf, v)
+        },
+        "reportEvent" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            string_arg(cf, 1)?;
+            Ok(0)
+        },
+        "resetModel" | "resetModelNextFrame" | "resetEquippedHandsModels" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            player(cf)?;
+            Ok(0)
+        },
+        _ => return None,
+    })
+}
+
+/// zombie.characters.IsoGameCharacter.setAttachedItem over AttachedItems.setItem
+fn set_attached(
+    s: &Rc<JavaStatics>,
+    thread: &mut KahluaThread,
+    p: &Rc<IsoPlayerObject>,
+    location: &str,
+    item: Option<Rc<dyn Userdata>>,
+) -> Result<(), Fail> {
+    let group = s.state.attached_locations.borrow_mut().get_group("Human")?;
+    group.check_valid(location)?;
+    {
+        let mut all = p.actions.attached.borrow_mut();
+        if let Some(i) = all.iter().position(|(at, _)| at == location) {
+            all.remove(i);
+        }
+        if let Some(item) = item {
+            if let Some(i) = all.iter().position(|(_, x)| Rc::ptr_eq(x, &item)) {
+                all.remove(i);
+            }
+            let order = group.index_of(location);
+            let after = all.iter().position(|(at, _)| group.index_of(at) > order);
+            let at = after.unwrap_or(all.len());
+            all.insert(at, (location.to_string(), item));
+        }
+    }
+    let env = s.env.upgrade().ok_or_else(npe)?;
+    let player = super::exposed_player::object(p);
+    s.events
+        .trigger_event("OnClothingUpdated", &env, thread, &[player])
+        .map(drop)
+        .map_err(Fail::Lua)
+}
+
+fn item_or_nil(cf: &FrameRef, i: i32) -> Result<Option<Rc<dyn Userdata>>, Fail> {
+    match cf.get(i) {
+        Object::Nil => Ok(None),
+        _ => item_arg(cf, i).map(Some),
+    }
+}
+
+/// The LuaManager.GlobalObject functions of the actions: the sends do nothing outside a server.
+pub(super) fn global(name: &str) -> Option<Imp> {
+    Some(match name {
+        "sendEquip"
+        | "syncItemActivated"
+        | "sendRemoveItemFromContainer"
+        | "sendAddItemToContainer" => |_, _, _, _| Ok(0),
+        // StringUtils.moduleDotType
+        "moduleDotType" => |_, _, cf, _| {
+            let module = string_arg(cf, 0)?.unwrap_or_else(|| "null".into());
+            let of = string_arg(cf, 1)?;
+            let v =
+                crate::zombie::inventory::runtime::item::module_dot_type(&module, of.as_deref());
+            ret_str(cf, v.as_deref())
+        },
+        _ => return None,
+    })
+}
+
+fn variable<R>(
+    p: &IsoPlayerObject,
+    key: &str,
+    f: impl FnOnce(&crate::zombie::core::skinnedmodel::advancedanimation::animation_variable_source::AnimationVariableSlot) -> R,
+) -> Option<R> {
+    p.actions.variables.borrow().1.get_variable(key).map(f)
+}

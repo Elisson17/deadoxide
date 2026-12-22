@@ -14,7 +14,9 @@ use super::item_place::{character_of, container_of, item_of, not_ported, read_it
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{Object, Userdata};
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
-use crate::zombie::inventory::item_picker_roll::{has_tag, script_bool, script_int, script_str};
+use crate::zombie::inventory::item_picker_roll::{
+    has_tag, script_bool, script_complex, script_float, script_int, script_str,
+};
 use crate::zombie::inventory::types::food::FoodSave;
 use crate::zombie::inventory::types::hand_weapon::HandWeaponSave;
 use crate::zombie::scripting::item::Item as ScriptItem;
@@ -132,6 +134,47 @@ fn set_weapon(cf: &FrameRef, f: impl FnOnce(&mut HandWeaponSave)) -> super::expo
     })
 }
 
+fn split(v: &str, by: char) -> Vec<String> {
+    crate::java::split_char(crate::java::trim(v), by)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+fn list_or_nil(v: Option<Vec<String>>) -> Object {
+    v.map_or(Object::Nil, |v| {
+        super::container_search::list_result(v.iter().map(|s| Object::str(s)).collect())
+    })
+}
+
+/// Item.getSoundByID and InventoryItem.playSoundOnPlayer, of a carried item. A HandWeapon's is its light part's.
+fn activation_sound(s: &Rc<JavaStatics>, cf: &FrameRef, n: i32, id: &str) -> super::exposer::Ret {
+    want_args(n, true, 0)?;
+    let u = item_arg(cf, 0)?;
+    let sound = with_script_and_all(s, &u, |i, script, _| {
+        if matches!(i.kind, ItemKind::Weapon(_)) {
+            return None;
+        }
+        // SoundMap is one pair per line, the last of an id wins
+        let pairs = script
+            .unported
+            .iter()
+            .rev()
+            .filter(|(k, _)| k == "soundmap");
+        pairs
+            .filter_map(|(_, v)| v.trim().split_once(char::is_whitespace))
+            .find(|(k, _)| *k == id)
+            .map(|(_, v)| v.trim().to_string())
+    })?;
+    let holder = container_of(item_of(&u)?)?;
+    if let (Some(sound), Some(c)) = (sound, holder) {
+        if let Some(p) = character_of(&c)? {
+            super::timed_action::play_sound(s, &p, sound)?;
+        }
+    }
+    Ok(0)
+}
+
 /// Food.age against `offAge` and `offAgeMax`. A fertilized egg never rots: its data is NOT PORTED (none is loaded).
 fn stale(f: &FoodSave) -> bool {
     f.age >= f.off_age as f32 && f.age < f.off_age_max as f32
@@ -161,7 +204,7 @@ fn spoiled(i: &InventoryItem, script: &ScriptItem, f: &FoodSave, base: f32) -> f
 }
 
 /// zombie.inventory.types.Food.getBoredomChange; InventoryItem's field and a Literature's `alreadyRead`: NOT PORTED
-fn boredom_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
+pub(super) fn boredom_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
     match &i.kind {
         ItemKind::Food(f) => Ok(spoiled(i, script, f, f.boredom_change)),
         _ => Err(not_ported("getBoredomChange of an item that is not a Food")),
@@ -169,7 +212,7 @@ fn boredom_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
 }
 
 /// zombie.inventory.types.Food.getUnhappyChange
-fn unhappy_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
+pub(super) fn unhappy_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
     let ItemKind::Food(f) = &i.kind else {
         return Err(not_ported("getUnhappyChange of an item that is not a Food"));
     };
@@ -185,7 +228,7 @@ fn unhappy_change(i: &InventoryItem, script: &ScriptItem) -> Result<f32, Fail> {
 }
 
 /// zombie.inventory.types.Food.getStressChange
-fn stress_change(i: &InventoryItem) -> Result<f32, Fail> {
+pub(super) fn stress_change(i: &InventoryItem) -> Result<f32, Fail> {
     let ItemKind::Food(f) = &i.kind else {
         return Err(not_ported("getStressChange of an item that is not a Food"));
     };
@@ -204,7 +247,7 @@ fn stress_change(i: &InventoryItem) -> Result<f32, Fail> {
 }
 
 /// zombie.inventory.types.Food.getHungerChange
-fn hunger_change(f: &FoodSave) -> f32 {
+pub(super) fn hunger_change(f: &FoodSave) -> f32 {
     let v = f.hung_change;
     if v == 0.0 {
         return v;
@@ -226,7 +269,7 @@ fn hunger_change(f: &FoodSave) -> f32 {
 }
 
 /// zombie.inventory.types.Food.getThirstChange
-fn thirst_change(f: &FoodSave) -> f32 {
+pub(super) fn thirst_change(f: &FoodSave) -> f32 {
     match (f.burnt, f.cooked) {
         (true, _) => f.thirst_change / 5.0f32,
         (_, true) => f.thirst_change / 2.0f32,
@@ -235,7 +278,7 @@ fn thirst_change(f: &FoodSave) -> f32 {
 }
 
 /// zombie.inventory.types.Food.getEnduranceChange
-fn endurance_change(f: &FoodSave) -> f32 {
+pub(super) fn endurance_change(f: &FoodSave) -> f32 {
     if f.burnt {
         f.end_change / 3.0f32
     } else if stale(f) {
@@ -382,6 +425,105 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
         "getG" => |s, _, cf, n| colour(s, cf, n, 1),
         "getB" => |s, _, cf, n| colour(s, cf, n, 2),
         "isActivated" => get!(ret_bool, |i: &InventoryItem| i.activated),
+        // InventoryItem.canBeActivated (a weapon part's light on a HandWeapon is NOT PORTED)
+        "canBeActivated" => {
+            script!(ret_bool, |_: &InventoryItem, i: &ScriptItem| script_bool(
+                i,
+                "activatedItem"
+            ))
+        }
+        // InventoryItem.setActivated: the light it makes belongs to the world scene
+        "setActivated" => set_own!(bool_arg, activated),
+        // InventoryItem.playActivateSound / playDeactivateSound: the script's SoundMap, on the player who carries it
+        "playActivateSound" => |s, _, cf, n| activation_sound(s, cf, n, "Activate"),
+        "playDeactivateSound" => |s, _, cf, n| activation_sound(s, cf, n, "Deactivate"),
+        "getSwingAnim" => text!("swingAnim"),
+        // Food.getCustomEatSound
+        "getCustomEatSound" => text!("customEatSound"),
+        // InventoryItem.getCustomMenuOption: the script's customContextMenu, translated
+        "getCustomMenuOption" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let key = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
+                script_str(script, "customContextMenu").map(|k| format!("ContextMenu_{k}"))
+            })?;
+            let text = key
+                .map(|k| super::exposed_methods::translator_get_text(s, &k, &[]))
+                .transpose()?;
+            ret_str(cf, text.as_deref())
+        },
+        // InventoryItem.getClothingItemExtra: the script's list, nil without one
+        "getClothingItemExtra" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, _| {
+                script_complex(script, "clothingitemextra").map(|v| split(v, ';'))
+            })?;
+            ret(cf, list_or_nil(v))
+        },
+        // InventoryItem.getRequireInHandOrInventory: the script's list, its types resolved from the item's module
+        "getRequireInHandOrInventory" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let v = with_script_and_all(s, &item_arg(cf, 0)?, |_, script, scripts| {
+                let types = split(script_complex(script, "requireinhandorinventory")?, '/');
+                let items = scripts.item_index();
+                let module = scripts
+                    .module_list
+                    .iter()
+                    .position(|m| m.name == script.module)?;
+                Some(
+                    types
+                        .iter()
+                        .filter_map(|t| scripts.resolve_item_type(&items, module, t))
+                        .collect(),
+                )
+            })?;
+            ret(cf, list_or_nil(v))
+        },
+        // InventoryItem.getScriptItem
+        "getScriptItem" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let full = read_item(&item_arg(cf, 0)?, |i| Ok(i.full_type.clone()))?;
+            let client = s.state.client.borrow().clone().ok_or_else(npe)?;
+            let v = client.find_item(&full);
+            ret(
+                cf,
+                v.map_or(Object::Nil, |i| super::exposed_game::item_object(s, i)),
+            )
+        },
+        // InventoryItem.getUseDelta: the script's
+        "getUseDelta" => {
+            script!(ret_float, |_: &InventoryItem, i: &ScriptItem| script_float(
+                i, "useDelta"
+            ))
+        }
+        // DrainableComboItem and WeaponPart setUsedDelta: setCurrentUsesFloat. Clothing's goes to its modData: refused
+        "setUsedDelta" | "setCurrentUsesFloat" => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let (u, v) = (item_arg(cf, 0)?, float_arg(cf, 1)?);
+            if read_item(&u, |i| Ok(matches!(i.kind, ItemKind::Clothing(..))))? {
+                return Err(not_ported("Clothing.setUsedDelta"));
+            }
+            let delta =
+                with_script_and_all(s, &u, |_, script, _| script_float(script, "useDelta"))?;
+            let uses = crate::java::math_round_f32(v.clamp(0.0, 1.0) / delta);
+            super::item_uses::set_uses_field(s, &u, uses)?;
+            Ok(0)
+        },
+        // InventoryItem.isForceDropHeavyItem
+        "isForceDropHeavyItem" => {
+            script!(ret_bool, |i: &InventoryItem, script: &ScriptItem| {
+                let name = i.full_type.rsplit('.').next().unwrap_or("");
+                [
+                    "Generator",
+                    "CorpseMale",
+                    "CorpseFemale",
+                    "Animal",
+                    "CorpseAnimal",
+                ]
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(name))
+                    || has_tag(script, "base:heavyitem")
+            })
+        }
         // InventoryItem.getKeyId; Key's `keyId` too
         "getKeyId" => get!(ret_int, |i: &InventoryItem| i.key_id),
         // InventoryItem.setFavorite(boolean[, isSyncNeeded]): the sync is multiplayer's
@@ -502,6 +644,8 @@ pub(super) fn method(class: &str, name: &str) -> Option<Imp> {
             })??;
             ret_float(cf, v)
         },
+        // Food.getFoodSicknessChange
+        "getFoodSicknessChange" => food!(ret_int, FoodSave::get_food_sickness_change),
         "getUnhappyChange" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let v = with_script_and_all(s, &item_arg(cf, 0)?, |i, script, _| {

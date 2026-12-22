@@ -136,6 +136,9 @@ impl IngameHost for MenuSession {
                 super::world_init_host::process_all_load_grid_square(self, n);
                 return Ok(());
             }
+            "iso.IsoWorld.update" => {
+                self.update_character_actions()?;
+            }
             "iso.IsoWorld.render" => {
                 let p = self.ingame_frame.player;
                 self.ingame_frame.world_render.push(p);

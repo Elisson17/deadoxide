@@ -358,3 +358,184 @@ fanny:removeAllItems()
 state("fanny emptied")
 Events.OnEquipPrimary.Remove(onP)
 Events.OnEquipSecondary.Remove(onS)
+
+-- the timed actions: the game's own scripts, driven as IsoGameCharacter.update does (that loop itself is not compared)
+emit("== timed actions")
+-- the sections above left an apple in the list that is in no container
+inv:Remove(inv:getFirstType("Apple"))
+state("every item in its container")
+local stats, food, body = p:getStats(), p:getNutrition(), p:getBodyDamage()
+local function person(title)
+    emit("-- " .. title)
+    for _, k in ipairs({ "HUNGER", "THIRST", "ENDURANCE", "STRESS", "FATIGUE", "BOREDOM", "UNHAPPINESS", "POISON", "PAIN",
+        "FOOD_SICKNESS", "INTOXICATION", "NICOTINE_WITHDRAWAL" }) do
+        try("  " .. k, function() return stats:get(CharacterStat[k]) end)
+    end
+    for _, k in ipairs({ "getCalories", "getCarbohydrates", "getProteins", "getLipids" }) do
+        try("  " .. k, function() return food[k](food) end)
+    end
+    for _, k in ipairs({ "getHealthFromFoodTimer", "getPainReduction", "getColdReduction" }) do
+        try("  " .. k, function() return body[k](body) end)
+    end
+end
+local function anim(title)
+    for _, k in ipairs({ "PerformingAction", "FoodType", "WearClothingLocation", "AttachAnim", "Weapon" }) do
+        try("  " .. title .. " " .. k, function() return p:getVariableString(k) end)
+    end
+    try("  " .. title .. " IsPerformingAnAction", function() return p:getVariableBoolean("IsPerformingAnAction") end)
+    try("  " .. title .. " rangedWeapon", function() return p:getVariableBoolean("rangedWeapon") end)
+end
+-- one action from new() to complete(), `steps` updates in, stopped there when `stopped`
+local function run(title, make, steps, stopped)
+    emit("== " .. title)
+    local ok, act = pcall(make)
+    if not ok then emit("new ERR") return end
+    try("maxTime", function() return act.maxTime end)
+    try("isValid", function() return act:isValid() end)
+    try("isValidStart", function() return act:isValidStart() end)
+    try("create", function() act:create() return act.action:getTime() end)
+    local a = act.action
+    try("StartAction", function() p:StartAction(a) return a:isStarted() end)
+    try("queued", function() return p:getCharacterActions():contains(a) end)
+    try("hasTimedActions", function() return p:hasTimedActions() end)
+    anim("started")
+    for i = 1, steps do
+        try("update", function() a:update() return a:getCurrentTime() end)
+        try("delta", function() return a:getJobDelta() end)
+    end
+    try("hasStalled", function() return a:hasStalled() end)
+    if stopped then
+        try("StopAllActionQueue", function() p:StopAllActionQueue() return p:getCharacterActions():size() end)
+    else
+        try("setCurrentTime", function() a:setCurrentTime(100000) return a:getCurrentTime() end)
+        try("update", function() a:update() return a:finished() end)
+        try("valid", function() return a:valid() end)
+        try("perform", function() a:perform() return true end)
+        try("complete", function() a:complete() return true end)
+    end
+    anim("after")
+    state("after " .. title)
+end
+
+try("getTimedActionTimeModifier", function() return p:getTimedActionTimeModifier() end)
+for i = 0, BodyPartType.ToIndex(BodyPartType.MAX) - 1 do
+    try("getPain " .. i, function() return body:getBodyPart(BodyPartType.FromIndex(i)):getPain() end)
+end
+for _, k in ipairs({ "ENDURANCE", "TIRED", "HUNGRY", "PANIC", "FOOD_EATEN", "PAIN", "UNHAPPY" }) do
+    try("moodle " .. k, function() return p:getMoodles():getMoodleLevel(MoodleType[k]) end)
+end
+for i = 0, inv:getItems():size() - 1 do
+    local it = inv:getItems():get(i)
+    for _, k in ipairs({ "canBeActivated", "isActivated", "getSwingAnim", "getClothingItemExtra",
+        "getRequireInHandOrInventory", "getUseDelta", "isForceDropHeavyItem", "getAttachedToModel", "getCustomEatSound" }) do
+        try(it:getType() .. " " .. k, function() return it[k](it) end)
+    end
+    try(it:getType() .. " script", function() return it:getScriptItem():getFullName() end)
+    try(it:getType() .. " script weapon", function() return it:getScriptItem():isItemType(ItemType.WEAPON) end)
+end
+-- its text is in the machine's language
+try("getCustomMenuOption", function()
+    return inv:getFirstType("CigaretteSingle"):getCustomMenuOption() == getText("ContextMenu_Smoke")
+end)
+try("getCustomMenuOption none", function() return axe:getCustomMenuOption() end)
+person("before")
+-- it looks at the squares around the character, who stands in no world here
+ISInventoryPaneContextMenu.hasOpenFlame = function() return false end
+local lighter = inv:getFirstType("Lighter")
+local foods = {}
+for i = 0, inv:getItems():size() - 1 do
+    local it = inv:getItems():get(i)
+    if instanceof(it, "Food") and it:getType() ~= "MayonnaiseFull" then table.insert(foods, it) end
+end
+for i, it in ipairs(foods) do
+    local label = i .. " " .. it:getType()
+    if i % 2 == 1 then
+        try("Eat half " .. label, function() return p:Eat(it, 0.5) end)
+        person("half " .. label)
+        for _, k in ipairs({ "getHungChange", "getThirstChange", "getCalories", "getPoisonPower", "getFoodSicknessChange",
+            "getActualWeight", "getUnhappyChange", "getBoredomChange", "getStressChange" }) do
+            try("  left " .. k, function() return it[k](it) end)
+        end
+    end
+    if inv:contains(it) then
+        run("eat " .. label, function() return ISEatFoodAction:new(p, it, 1) end, 2, i % 5 == 4)
+        person("eat " .. label)
+    end
+    if inv:contains(it) then
+        try("Eat the rest with a fork", function() return p:Eat(it, 1, true) end)
+        person("rest " .. label)
+    end
+end
+state("eaten")
+try("the lighter used", function() return lighter:getCurrentUsesFloat() end)
+try("its weight", function() return lighter:getActualWeight() end)
+try("Eat what is not food", function() return p:Eat(axe) end)
+try("Eat nil", function() return p:Eat(nil) end)
+stats:set(CharacterStat.HUNGER, 0.9)
+person("hungry")
+
+for _, t in ipairs({ "Hat_BaseballCap", "Shoes_Black", "Shirt_FormalWhite", "Glasses" }) do
+    local it = inv:getFirstType(t)
+    run("wear " .. t, function() return ISWearClothing:new(p, it) end, 1, false)
+    try("worn", function() return p:isEquippedClothing(it) end)
+end
+run("take off", function() return ISUnequipAction:new(p, inv:getFirstType("Hat_BaseballCap"), 50) end, 1, false)
+run("stop taking off", function() return ISUnequipAction:new(p, inv:getFirstType("Shoes_Black"), 50) end, 1, true)
+for _, w in ipairs({ { "BaseballBat", true, true }, { "Axe", true, false }, { "Hammer", false, false }, { "HandTorch", false, false },
+    { "KitchenKnife", true, false }, { "Lighter", true, false } }) do
+    local it = inv:getFirstType(w[1])
+    run("equip " .. w[1], function() return ISEquipWeaponAction:new(p, it, 50, w[2], w[3]) end, 1, false)
+    try("activated", function() return it:isActivated() end)
+end
+run("unequip primary", function() return ISUnequipAction:new(p, p:getPrimaryHandItem(), 50) end, 1, false)
+run("unequip secondary", function() return ISUnequipAction:new(p, p:getSecondaryHandItem(), 50) end, 1, false)
+
+emit("== attached items")
+local bat, knife = inv:getFirstType("BaseballBat"), inv:getFirstType("KitchenKnife")
+for _, l in ipairs({ "Belt Left", "Big Weapon On Back", "Nowhere", "" }) do
+    try("getAttachedItem " .. l, function() return p:getAttachedItem(l) end)
+    try("setAttachedItem " .. l, function() p:setAttachedItem(l, bat) return p:getAttachedItem(l) end)
+end
+try("moved", function() return p:getAttachedItem("Belt Left") end)
+try("isAttachedItem", function() return p:isAttachedItem(bat) end)
+try("second", function() p:setAttachedItem("Belt Left", knife) return p:getAttachedItem("Belt Left") end)
+try("removeAttachedItem", function() p:removeAttachedItem(bat) return p:getAttachedItem("Big Weapon On Back") end)
+try("back", function() return p:getClothingItem_Back() end)
+
+emit("== action fields")
+local act = ISBaseTimedAction.new(ISBaseTimedAction, p)
+act.maxTime = 40
+try("new", function() act:create() return act.action end == nil)
+local a = LuaTimedActionNew.new(act, p)
+for _, k in ipairs({ "getTime", "getCurrentTime", "getJobDelta", "isStarted", "finished", "hasStalled", "isForceComplete",
+    "isPathfinding", "getMetaType", "getPrimaryHandItem", "getSecondaryHandMdl" }) do
+    try(k, function() return a[k](a) end)
+end
+try("setJobDelta", function() a:setJobDelta(0.25) return a:getCurrentTime() end)
+try("setTime", function() a:setTime(5) return a:finished() end)
+try("setWaitForFinished", function() a:setWaitForFinished(true) return a:finished() end)
+try("resetJobDelta", function() a:resetJobDelta() return a:getJobDelta() end)
+try("forceComplete", function() a:forceComplete() return a:isForceComplete() end)
+try("reset", function() a:reset() return a:isForceComplete() end)
+try("models", function() a:setOverrideHandModels(bat, "Fork") return a:getPrimaryHandItem() end)
+try("models by name", function() a:setOverrideHandModelsString("Fork", " ") return a:getPrimaryHandMdl() end)
+try("models of both kinds", function() a:setOverrideHandModelsObject(bat, "Fork", false) return a:getPrimaryHandItem() end)
+try("secondary model", function() return a:getSecondaryHandMdl() end)
+try("secondary item", function() return a:getSecondaryHandItem() end)
+for _, it in ipairs({ bat, knife, inv:getFirstType("Hammer"), inv:getFirstType("Axe"), inv:getFirstType("Lighter") }) do
+    a:setOverrideHandModels(it, it)
+    try("overrideWeaponType " .. it:getType(), function() a:overrideWeaponType() return p:getVariableString("Weapon") end)
+end
+try("restoreWeaponType", function() a:restoreWeaponType() return p:getVariableString("Weapon") end)
+try("anim variable", function() a:setAnimVariable("LootPosition", "Low") return p:getVariableString("LootPosition") end)
+try("anim boolean", function() a:setAnimVariable("SomeFlag", true) return p:getVariableBoolean("SomeFlag") end)
+try("stop anim", function() a:stopTimedActionAnim() return p:getVariableString("LootPosition") end)
+try("wrong maxTime", function() return LuaTimedActionNew.new({ maxTime = "a" }, p) end)
+try("no character", function() return LuaTimedActionNew.new({ maxTime = 1 }, nil) end)
+try("no maxTime", function() return LuaTimedActionNew.new({}, p) end)
+try("moduleDotType", function() return moduleDotType("Base", "Axe") .. moduleDotType("Base", "A.B") end)
+local e = p:getEmitter()
+local sound = p:playSound("Nothing")
+try("isPlaying", function() return e:isPlaying(sound) end)
+try("isPlaying name", function() return e:isPlaying("Nothing") end)
+try("stopOrTriggerSound", function() p:stopOrTriggerSound(sound) return e:isPlaying(sound) end)

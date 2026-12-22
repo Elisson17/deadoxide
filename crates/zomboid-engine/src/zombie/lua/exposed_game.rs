@@ -956,6 +956,20 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 _ => Err(Fail::Lua(Throwable::runtime("not ported: Item.useDelta"))),
             })
         },
+        ("zombie.scripting.objects.Item", "isItemType") => |s, _, cf, n| {
+            want_args(n, true, 1)?;
+            let id = super::exposed_inventory_item::registry_arg(
+                cf,
+                1,
+                "zombie.scripting.objects.ItemType",
+            )?;
+            with_item(s, cf, |i| {
+                let own = crate::zombie::inventory::item_picker_roll::script_item_type(i);
+                let own = own.map_err(|e| Fail::Lua(Throwable::runtime(&e)))?;
+                let asked = crate::zombie::inventory::inventory_item::ItemType::from_script(id);
+                super::exposed_methods::ret_bool(cf, asked == Some(own))
+            })
+        },
         // ---- SandboxOptions: the options of SandboxOptions.instance ----
         ("zombie.SandboxOptions", "getNumOptions") => |_, _, cf, n| {
             want_args(n, true, 0)?;

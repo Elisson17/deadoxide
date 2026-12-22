@@ -652,7 +652,7 @@ fn prefixed(
 }
 
 /// InventoryItem.getName(null) and the overrides of Clothing, Food and Moveable.
-fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> {
+pub(super) fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> {
     let client = s
         .state
         .client
@@ -1026,6 +1026,21 @@ fn worn_items_method(name: &str) -> Option<Imp> {
                 }
                 .into()),
             }
+        },
+        // WornItems.contains(InventoryItem)
+        "contains" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            if menu_worn_items(cf).is_some() {
+                return Err(not_ported("WornItems.contains on a menu descriptor"));
+            }
+            let p = worn_owner(cf)?;
+            let v = match cf.get(1) {
+                Object::Userdata(u) => {
+                    super::container_items::is_worn(&(p.clone() as Rc<dyn Userdata>), &u)?
+                }
+                _ => false,
+            };
+            ret_bool(cf, v)
         },
         // WornItems.getItemByIndex(int): the item of `items.get(index)` in range, else null
         "getItemByIndex" => |_, _, cf, n| {
