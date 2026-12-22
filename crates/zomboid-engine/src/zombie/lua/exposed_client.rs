@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::exposed_methods::{
-    arg_count_error, bool_arg, float_arg, int_arg, ret, ret_bool, ret_float, ret_int, ret_str,
-    singleton, string_arg, type_error, ud, with_this, CoreObject,
+    arg_count_error, bool_arg, float_arg, hash, int_arg, ret, ret_bool, ret_float, ret_int,
+    ret_str, singleton, string_arg, type_error, ud, with_this, CoreObject,
 };
 use super::exposed_world::{enum_arg, state_object, table_impl_arg};
 use super::exposer::{class_named, Fail, Imp, JavaEnum, JavaStatics, Ret};
@@ -428,19 +428,96 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
                 enum_array(s, "zombie.characters.CharacterJoypadAxis2dBinding", &names),
             )
         },
-        // No system is registered before the game starts (registerSystem runs from OnCGlobalObjectSystemInit).
-        ("zombie.globalObjects.CGlobalObjects", "getSystemCount") => |_, _, cf, n| {
+        ("zombie.globalObjects.CGlobalObjects", "getSystemCount") => |s, _, cf, n| {
             static_args(n, 0)?;
+            let count = s.state.c_global_systems.borrow().len() as i32;
+            ret_int(cf, count)
+        },
+        ("zombie.globalObjects.CGlobalObjects", "getSystemByIndex") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let i = usize::try_from(int_arg(cf, 0)?).ok();
+            let found = i.and_then(|i| s.state.c_global_systems.borrow().get(i).cloned());
+            ret(cf, found.map_or(Object::Nil, |c| Object::Userdata(c)))
+        },
+        ("zombie.globalObjects.CGlobalObjects", "getSystemByName") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let name = string_arg(cf, 0)?.ok_or_else(npe_java)?;
+            let found = global_system(s, &name);
+            ret(cf, found.map_or(Object::Nil, |c| Object::Userdata(c)))
+        },
+        // CGlobalObjects.registerSystem: the system of that name, else a new one. `initialState` is what a server
+        // sends (loadInitialState), so it is empty in single player
+        ("zombie.globalObjects.CGlobalObjects", "registerSystem") => |s, _, cf, n| {
+            static_args(n, 1)?;
+            let name = string_arg(cf, 0)?.ok_or_else(npe_java)?;
+            let system = match global_system(s, &name) {
+                Some(c) => c,
+                None => {
+                    let c = Rc::new(CGlobalObjectSystemObject {
+                        name,
+                        mod_data: Object::Table(s.platform.new_table()),
+                    });
+                    s.state.c_global_systems.borrow_mut().push(c.clone());
+                    c
+                }
+            };
+            ret(cf, Object::Userdata(system))
+        },
+        _ => return None,
+    })
+}
+
+fn global_system(s: &JavaStatics, name: &str) -> Option<Rc<CGlobalObjectSystemObject>> {
+    let systems = s.state.c_global_systems.borrow();
+    systems.iter().find(|c| c.name == name).cloned()
+}
+
+const C_SYSTEM: &str = "zombie.globalObjects.CGlobalObjectSystem";
+
+/// zombie.globalObjects.CGlobalObjectSystem as a Lua value. PLACEHOLDER: it never holds an object (in single player
+/// SGlobalObjectNetwork hands the server systems' objects over; those systems do not run in the session yet), so a
+/// campfire, a rain barrel or a trap of the save is not seen by the client's Lua.
+pub struct CGlobalObjectSystemObject {
+    pub name: String,
+    mod_data: Object,
+}
+
+impl Userdata for CGlobalObjectSystemObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(C_SYSTEM)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{C_SYSTEM}@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// CGlobalObjectSystem (GlobalObjectSystem's methods), for a system without objects.
+fn c_system_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // GlobalObjectSystem.getModData: `modData`
+        "getModData" => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            let t = with_this!(cf, CGlobalObjectSystemObject, c, c.mod_data.clone());
+            ret(cf, t)
+        },
+        // GlobalObjectSystem.getName: `name`
+        "getName" => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            let name = with_this!(cf, CGlobalObjectSystemObject, c, c.name.clone());
+            ret(cf, Object::str(&name))
+        },
+        // GlobalObjectSystem.getObjectCount: `objects.size()`
+        "getObjectCount" => |_, _, cf, n| {
+            want_self_args(n, 0)?;
+            super::exposed_methods::this::<CGlobalObjectSystemObject>(cf)?;
             ret_int(cf, 0)
         },
-        ("zombie.globalObjects.CGlobalObjects", "getSystemByIndex") => |_, _, cf, n| {
-            static_args(n, 1)?;
-            int_arg(cf, 0)?;
-            ret(cf, Object::Nil)
-        },
-        ("zombie.globalObjects.CGlobalObjects", "getSystemByName") => |_, _, cf, n| {
-            static_args(n, 1)?;
-            string_arg(cf, 0)?;
+        // GlobalObjectSystem.getObjectByIndex / getObjectAt(x, y, z) / getObjectAt(IsoGridSquare): null, no objects
+        "getObjectByIndex" | "getObjectAt" => |_, _, cf, _| {
+            super::exposed_methods::this::<CGlobalObjectSystemObject>(cf)?;
             ret(cf, Object::Nil)
         },
         _ => return None,
@@ -470,6 +547,9 @@ fn binding_sets_table(s: &Rc<JavaStatics>, sets: &[CharacterInputBindingSet]) ->
 
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == C_SYSTEM {
+        return c_system_method(name);
+    }
     Some(match (class, name) {
         // ---- MusicIntensityConfig / MusicThreatConfig ----
         ("zombie.audio.MusicIntensityConfig", "initEvents") => |_, _, cf, n| {

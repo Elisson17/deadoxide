@@ -475,6 +475,18 @@ fn ported_static_method(class: &str, name: &str) -> Option<Imp> {
             let c = ui_manager(s).borrow().speed_controls.clone();
             ret(cf, c.map_or(Object::Nil, Object::Userdata))
         },
+        // UIManager.getMoodleUI(double): `MoodleUI[(int)index]`. PLACEHOLDER: null (UIManager.init's MoodlesUI elements
+        // are not made as Lua values; the world scene draws the moodles)
+        ("zombie.ui.UIManager", "getMoodleUI") => |_, _, cf, n| {
+            static_args(n, 1)?;
+            int_arg(cf, 0)?;
+            ret(cf, Object::Nil)
+        },
+        // UIManager.getClock: `clock`. PLACEHOLDER: null (the client draws the clock, it is not a Lua value)
+        ("zombie.ui.UIManager", "getClock") => |_, _, cf, n| {
+            static_args(n, 0)?;
+            ret(cf, Object::Nil)
+        },
         // zombie.ui.UIManager.getMillisSinceLastRender: `uiRenderIntervalMS`
         ("zombie.ui.UIManager", "getMillisSinceLastRender") => |s, _, cf, n| {
             static_args(n, 0)?;
@@ -1436,6 +1448,13 @@ fn ported_element_method(name: &str) -> Option<Imp> {
                 s.field("zombie.iso.IsoDirections", name)
             });
             ret(cf, value)
+        },
+        // UI3DModel.setCharacter(IsoGameCharacter): `character`. PLACEHOLDER: not kept (the held tool's preview is not
+        // drawn)
+        "setCharacter" => |_, _, cf, n| {
+            want_args(n, true, 1)?;
+            with_model(cf, |_| ())?;
+            Ok(0)
         },
         // setDirection(IsoDirections): `dir`, and the model's angle from IsoDirections.ToVector unless null
         "setDirection" => |_, _, cf, n| {

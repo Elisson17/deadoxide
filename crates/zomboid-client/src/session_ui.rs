@@ -242,6 +242,7 @@ pub struct IngameStatus {
     /// ClimateManager.getAirTemperatureForCharacter(player, false)
     pub air_temperature: f32,
     pub worn_clock: Option<WornClock>,
+    pub climate: zomboid_engine::zombie::lua::exposed_game_time::ClimateReading,
 }
 
 /// A worn AlarmClock / AlarmClockClothing
@@ -261,6 +262,7 @@ static STATUS: Mutex<IngameStatus> = Mutex::new(IngameStatus {
     month: 0,
     air_temperature: 0.0,
     worn_clock: None,
+    climate: zomboid_engine::zombie::lua::exposed_game_time::ClimateReading::ZERO,
 });
 
 pub fn set_status(s: IngameStatus) {

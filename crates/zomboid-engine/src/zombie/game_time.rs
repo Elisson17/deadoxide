@@ -114,6 +114,11 @@ impl GameTime {
         multiplier * 0.8
     }
 
+    /// zombie.GameTime.getTrueMultiplier
+    pub fn get_true_multiplier(&self) -> f32 {
+        self.multiplier * self.per_object_multiplier
+    }
+
     /// zombie.GameTime.getTimeDelta: `getTimeDeltaFromMultiplier(getMultiplier())`.
     pub fn get_time_delta(&self) -> f32 {
         self.get_multiplier() / 0.8 / self.multiplier_bias / 60.0

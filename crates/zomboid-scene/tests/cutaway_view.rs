@@ -144,6 +144,35 @@ fn inside_the_sw_room_its_south_and_east_walls_are_cut() {
         !flagged.contains_key(&(8034, 11555, 0)),
         "the north-west room is not the player's"
     );
+    // FBORenderCell.calculateObjectTargetAlpha: the doors in the cut walls are at 0.4, the windows between 0.1 and 0.75;
+    // nothing outside of the cut squares and the 16 squares it tests in front of the player changes
+    let state = scene.state.as_ref().expect("state");
+    let mut doors = 0;
+    for (&(x, y, z, i), &alpha) in &view.frame().alphas {
+        use zomboid_engine::zombie::iso::iso_object::ObjectKind;
+        let square = state
+            .chunks
+            .iter()
+            .flat_map(|c| c.get_squares_for_level(z).iter().flatten())
+            .find(|q| (q.x, q.y) == (x, y))
+            .expect("square");
+        match &square.objects[i as usize].kind {
+            ObjectKind::IsoDoor(d) => {
+                assert!(!d.open && flagged[&(x, y, z)] & if d.north { 1 } else { 2 } != 0);
+                assert_eq!(alpha, 0.4);
+                doors += 1;
+            }
+            // a curtain takes the alpha of its window
+            ObjectKind::IsoWindow(_) | ObjectKind::IsoCurtain(_) => {
+                assert!((0.1..=0.75).contains(&alpha))
+            }
+            _ => assert!(
+                [0.0, 0.05, 0.25, 0.4, 0.5, 0.66].contains(&alpha),
+                "{alpha}"
+            ),
+        }
+    }
+    assert!(doors > 0);
 }
 
 /// What is drawn over the player (FBORenderCell.shouldRenderBuildingSquare). From the street far from the save's house

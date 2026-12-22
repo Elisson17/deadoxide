@@ -27,9 +27,155 @@ impl Userdata for GameTimeObject {
     }
 }
 
-/// The singletons this module makes (`GameTime.instance`).
+const CLIMATE_MANAGER: &str = "zombie.iso.weather.ClimateManager";
+
+impl ClimateReading {
+    pub const ZERO: ClimateReading = ClimateReading {
+        day_light_strength: 0.0,
+        night_strength: 0.0,
+        precipitation_intensity: 0.0,
+        snow_strength: 0.0,
+        fog_intensity: 0.0,
+        cloud_intensity: 0.0,
+        wind_power: 0.0,
+        moon_phase: 0,
+        moon_float: 0.0,
+    };
+
+    pub fn of(m: &crate::zombie::iso::weather::climate_manager::ClimateManager) -> ClimateReading {
+        use crate::zombie::iso::weather::climate_manager as cm;
+        let f = |id| m.get_climate_float(id).get_final_value();
+        ClimateReading {
+            day_light_strength: f(cm::FLOAT_DAYLIGHT_STRENGTH),
+            night_strength: f(cm::FLOAT_NIGHT_STRENGTH),
+            precipitation_intensity: f(cm::FLOAT_PRECIPITATION_INTENSITY),
+            snow_strength: m.snow_strength,
+            fog_intensity: f(cm::FLOAT_FOG_INTENSITY),
+            cloud_intensity: f(cm::FLOAT_CLOUD_INTENSITY),
+            wind_power: m.wind_power,
+            moon_phase: m.moon.get_current_moon_phase(),
+            moon_float: m.moon.get_moon_float(),
+        }
+    }
+}
+
+/// The final values of the world scene's ClimateManager that the Lua reads, as of one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClimateReading {
+    pub day_light_strength: f32,
+    pub night_strength: f32,
+    pub precipitation_intensity: f32,
+    pub snow_strength: f32,
+    pub fog_intensity: f32,
+    pub cloud_intensity: f32,
+    pub wind_power: f32,
+    /// ClimateMoon.currentPhase and currentFloat
+    pub moon_phase: i32,
+    pub moon_float: f32,
+}
+
+/// zombie.iso.weather.ClimateMoon.instance as a Lua value: it reads what the ClimateManager object holds.
+pub struct ClimateMoonObject;
+
+const CLIMATE_MOON: &str = "zombie.iso.weather.ClimateMoon";
+
+impl Userdata for ClimateMoonObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(CLIMATE_MOON)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{CLIMATE_MOON}@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The ClimateMoon getters.
+fn moon_method(name: &str) -> Option<Imp> {
+    Some(match name {
+        // ClimateMoon.getCurrentMoonPhase: `currentPhase`
+        "getCurrentMoonPhase" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            super::exposed_methods::ret_int(cf, climate(s).moon_phase)
+        },
+        // ClimateMoon.getMoonFloat: `currentFloat`
+        "getMoonFloat" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            ret_float(cf, climate(s).moon_float)
+        },
+        _ => return None,
+    })
+}
+
+/// The reading `ClimateManager.instance` holds.
+fn climate(s: &Rc<JavaStatics>) -> ClimateReading {
+    let Object::Userdata(u) = super::exposed_methods::singleton(s, class_named(CLIMATE_MANAGER))
+    else {
+        return ClimateReading::ZERO;
+    };
+    u.as_any()
+        .downcast_ref::<ClimateManagerObject>()
+        .map_or(ClimateReading::ZERO, |c| c.0.get())
+}
+
+/// zombie.iso.weather.ClimateManager.instance as a Lua value: the readings the world scene sets each frame.
+#[derive(Default)]
+pub struct ClimateManagerObject(std::cell::Cell<ClimateReading>);
+
+impl Userdata for ClimateManagerObject {
+    fn class(&self) -> &'static JavaClass {
+        class_named(CLIMATE_MANAGER)
+    }
+    fn java_to_string(&self) -> String {
+        format!("{CLIMATE_MANAGER}@{:x}", hash(self))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// `ClimateManager.instance` takes the world scene's values.
+pub fn set_climate(s: &Rc<JavaStatics>, reading: ClimateReading) {
+    if let Object::Userdata(u) = super::exposed_methods::singleton(s, class_named(CLIMATE_MANAGER))
+    {
+        if let Some(c) = u.as_any().downcast_ref::<ClimateManagerObject>() {
+            c.0.set(reading);
+        }
+    }
+}
+
+/// The ClimateManager getters (NOT PORTED: the season, the wind's angle, the colours and the character temperature).
+fn climate_method(name: &str) -> Option<Imp> {
+    macro_rules! read {
+        ($f:ident) => {
+            |_, _, cf, n| {
+                want_args(n, true, 0)?;
+                let v = with_this!(cf, ClimateManagerObject, c, c.0.get().$f);
+                ret_float(cf, v)
+            }
+        };
+    }
+    Some(match name {
+        "getDayLightStrength" => read!(day_light_strength),
+        "getNightStrength" => read!(night_strength),
+        "getPrecipitationIntensity" => read!(precipitation_intensity),
+        "getSnowStrength" => read!(snow_strength),
+        "getFogIntensity" => read!(fog_intensity),
+        "getCloudIntensity" => read!(cloud_intensity),
+        "getWindPower" => read!(wind_power),
+        _ => return None,
+    })
+}
+
+/// The singletons this module makes (`GameTime.instance`, `ClimateManager.instance`).
 pub fn make_singleton(class: &str) -> Option<Object> {
-    (class == GAME_TIME).then(|| ud(Rc::new(GameTimeObject::default())))
+    match class {
+        GAME_TIME => Some(ud(Rc::new(GameTimeObject::default()))),
+        CLIMATE_MANAGER => Some(ud(Rc::new(ClimateManagerObject::default()))),
+        CLIMATE_MOON => Some(ud(Rc::new(ClimateMoonObject))),
+        _ => None,
+    }
 }
 
 /// Runs `f` on `GameTime.instance`'s state.
@@ -53,10 +199,29 @@ pub fn global(name: &str) -> Option<Imp> {
             want_args(n, false, 0)?;
             ret(cf, instance(s))
         },
+        // LuaManager.GlobalObject.getClimateManager: `ClimateManager.getInstance()`
+        "getClimateManager" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret(
+                cf,
+                super::exposed_methods::singleton(s, class_named(CLIMATE_MANAGER)),
+            )
+        },
+        // LuaManager.GlobalObject.getClimateMoon: `ClimateMoon.getInstance()`
+        "getClimateMoon" => |s, _, cf, n| {
+            want_args(n, false, 0)?;
+            ret(
+                cf,
+                super::exposed_methods::singleton(s, class_named(CLIMATE_MOON)),
+            )
+        },
         // LuaManager.GlobalObject.isGamePaused: GameTime.isGamePaused, the speed controls' state
         "isGamePaused" => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            let p = super::exposed_ui::ui_manager(s).borrow().speed.is_game_paused();
+            let p = super::exposed_ui::ui_manager(s)
+                .borrow()
+                .speed
+                .is_game_paused();
             ret(cf, Object::Boolean(p))
         },
         // LuaManager.GlobalObject.setGameSpeed: `UIManager.getSpeedControls().SetCurrentGameSpeed(newSpeed)`, nothing
@@ -91,7 +256,10 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
         // zombie.GameTime.isGamePaused: `speedControls != null && getCurrentGameSpeed() == 0`
         (GAME_TIME, "isGamePaused") => |s, _, cf, n| {
             want_args(n, false, 0)?;
-            let p = super::exposed_ui::ui_manager(s).borrow().speed.is_game_paused();
+            let p = super::exposed_ui::ui_manager(s)
+                .borrow()
+                .speed
+                .is_game_paused();
             ret(cf, Object::Boolean(p))
         },
         // zombie.gameStates.MainScreenState.getInstance: `instance`, set at the end of MainScreenState.enter
@@ -106,6 +274,12 @@ pub fn static_method(class: &str, name: &str) -> Option<Imp> {
 
 /// The instance methods this module owns.
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
+    if class == CLIMATE_MANAGER {
+        return climate_method(name);
+    }
+    if class == CLIMATE_MOON {
+        return moon_method(name);
+    }
     Some(match (class, name) {
         // zombie.GameTime.getMultiplier: not a server or a client, and no IsoPlayer before a game starts, so not the
         // sleeping branch: multiplier, fps multiplier, bias, per-object multiplier and getSlomoMultiplier
@@ -113,6 +287,11 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         (GAME_TIME, "getMultiplier") => |_, _, cf, n| {
             want_args(n, true, 0)?;
             let m = with_this!(cf, GameTimeObject, g, g.0.borrow().get_multiplier());
+            ret_float(cf, m)
+        },
+        (GAME_TIME, "getTrueMultiplier") => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let m = with_this!(cf, GameTimeObject, g, g.0.borrow().get_true_multiplier());
             ret_float(cf, m)
         },
         _ => return None,

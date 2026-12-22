@@ -425,6 +425,21 @@ fn hides(frame: &CutawayFrame, info: &StaticRenderInfo, m: (i32, i32, i32, i32))
     frame.hidden.contains(&(m.0, m.1, m.2))
         || frame.hidden_objects.contains(&(m.0, m.1, m.2, info.object))
 }
+/// The object's opacity of this frame (`CutawayFrame::alphas`): a translucent object leaves the chunk's texture for the
+/// translucent pass (`FBORenderCell.calculateObjectRenderInfo`). False: it is not drawn at all.
+fn fade(frame: &CutawayFrame, info: &mut StaticRenderInfo, m: (i32, i32, i32, i32)) -> bool {
+    use StaticRenderLayer::*;
+    let layer = match info.layer {
+        MinusFloor | Translucent => Translucent,
+        MinusFloorSE | TranslucentSE => TranslucentSE,
+        _ => return true,
+    };
+    if let Some(&alpha) = frame.alphas.get(&(m.0, m.1, m.2, info.object)) {
+        info.layer = layer;
+        info.alpha = alpha;
+    }
+    info.alpha > 0.0
+}
 fn array_view(t: &wgpu::Texture) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -1301,20 +1316,18 @@ impl WorldDepth {
                 if rebuild {
                     rebuilt += 1;
                 }
+                // a sprite the cutaway hides or cuts away whole makes no tile, so it is indexed where its tile is pushed
                 let index = tiles.len();
-                if dependencies.contains(&source.identity) {
-                    indices.insert(source.identity, index);
-                }
-                if rebuild && !source.roof_joins.is_empty() {
-                    links.push((index, &source.roof_joins));
-                }
                 let v = &source.instance;
                 let m = source.square;
                 if hides(&self.cut_frame, &source.info, m) {
                     continue;
                 }
                 let kind = &source.depth_kind;
-                let info = source.info.clone();
+                let mut info = source.info.clone();
+                if !fade(&self.cut_frame, &mut info, m) {
+                    continue;
+                }
                 let PageSpriteBinding {
                     handle,
                     uv,
@@ -1420,7 +1433,16 @@ impl WorldDepth {
                             col,
                         });
                     }
+                    if tiles.len() > index && dependencies.contains(&source.identity) {
+                        indices.insert(source.identity, index);
+                    }
                     continue;
+                }
+                if dependencies.contains(&source.identity) {
+                    indices.insert(source.identity, index);
+                }
+                if rebuild && !source.roof_joins.is_empty() {
+                    links.push((index, &source.roof_joins));
                 }
                 tiles.push(FboInput {
                     tile,

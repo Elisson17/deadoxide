@@ -126,6 +126,10 @@ pub struct WorldLoad {
     /// leave their chunks empty and report `iso.IsoChunk.LoadChunk` as not ported)
     /// (shared with the Lua state: its squares read the sprites)
     pub chunk_tables: SharedTables,
+    /// `chunk_tables` of a new game, whose `WorldDictionary.bin` the world scene writes later (session_world)
+    pub tables_without_dictionary: Option<Box<ChunkTables>>,
+    /// What the session reads back of the world the scene saves
+    pub follow: super::session_world::SavedWorldFollow,
     /// The chunk files the port's reader could not read for a gap of its own (not in the original's log, `logged`):
     /// "Error loading chunk wx,wy: ... is not ported"; those chunks were made brand new from the map
     pub chunk_gaps: Vec<String>,
@@ -175,6 +179,8 @@ impl Default for WorldLoad {
             chunk_loads: Vec::new(),
             basement_placements: Vec::new(),
             chunk_tables: Default::default(),
+            tables_without_dictionary: None,
+            follow: Default::default(),
             chunk_gaps: Vec::new(),
             vehicles_db: None,
             vehicles_loaded: Vec::new(),
@@ -579,16 +585,37 @@ impl Session<'_> {
     /// a dead row's health set to 0 is NOT PORTED), the player becoming IsoPlayer.players[0]; then the cell's chunk map
     /// centres on its chunk (`IsoWorld.saveoffsetx/y` are 0). An exception is logged and gives false.
     fn load_local_player(&mut self, db: &Path, sql_id: i32) -> bool {
+        let Some(player) = self.read_local_player(db, sql_id) else {
+            return false;
+        };
+        let (x, y) = (player.character.moving.x, player.character.moving.y);
+        if let Some(cell) = self.load.grid.borrow_mut().cell.as_mut() {
+            cell.chunk_map[0].world_x = fastfloor(x / 8.0);
+            cell.chunk_map[0].world_y = fastfloor(y / 8.0);
+        }
+        // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
+        // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
+        let now = self.s.lm.statics.platform.current_time_millis.get();
+        let o = super::exposed_player::IsoPlayerObject::new(player, now);
+        let state = &self.s.lm.statics.state;
+        if state.iso_player_instance.borrow().is_none() {
+            let lua = super::exposed_player::object(&o);
+            *state.iso_player_instance.borrow_mut() = Some(lua.clone());
+            state.iso_players.borrow_mut()[0] = Some(lua);
+        }
+        self.load.player0 = Some(o);
+        true
+    }
+
+    /// PlayerDB.loadPlayer: the row's data through IsoPlayer.load. An exception is logged and gives None.
+    fn read_local_player(&mut self, db: &Path, sql_id: i32) -> Option<IsoPlayer> {
         let row = match player_db::load_local_players(db) {
             Ok(rows) => rows.into_iter().find(|p| p.sql_id == sql_id),
             Err(e) => {
                 self.load.logged.push(e);
-                return false;
+                return None;
             }
-        };
-        let Some(row) = row else {
-            return false;
-        };
+        }?;
         let body_sandbox = match self.sandbox() {
             Ok(o) => {
                 let o = o.0.borrow();
@@ -601,7 +628,7 @@ impl Session<'_> {
             }
             Err(e) => {
                 self.load.logged.push(e);
-                return false;
+                return None;
             }
         };
         let client = self.s.lm.statics.state.client.borrow().clone();
@@ -639,27 +666,11 @@ impl Session<'_> {
                     self.s
                         .not_ported("savefile.PlayerDB.loadPlayer (a dead player's health)");
                 }
-                let (x, y) = (player.character.moving.x, player.character.moving.y);
-                if let Some(cell) = self.load.grid.borrow_mut().cell.as_mut() {
-                    cell.chunk_map[0].world_x = fastfloor(x / 8.0);
-                    cell.chunk_map[0].world_y = fastfloor(y / 8.0);
-                }
-                // `IsoPlayer.getInstance() == null`: the new IsoPlayer is the instance and players[0] (made here once
-                // loaded; a failed load leaves none, where the original keeps an unloaded player: NOT PORTED)
-                let now = self.s.lm.statics.platform.current_time_millis.get();
-                let o = super::exposed_player::IsoPlayerObject::new(player, now);
-                let state = &self.s.lm.statics.state;
-                if state.iso_player_instance.borrow().is_none() {
-                    let lua = super::exposed_player::object(&o);
-                    *state.iso_player_instance.borrow_mut() = Some(lua.clone());
-                    state.iso_players.borrow_mut()[0] = Some(lua);
-                }
-                self.load.player0 = Some(o);
-                true
+                Some(player)
             }
             Err(e) => {
                 self.load.logged.push(e);
-                false
+                None
             }
         }
     }
@@ -788,11 +799,10 @@ impl Session<'_> {
         let (sprites, alias, tile_definitions, log) =
             IsoWorld::load_tile_definition_tables(&root, scripts, &|_| false)?;
         self.load.logged.extend(log);
-        let read = |name: &str| {
-            self.read_save_file(name)
-                .ok_or_else(|| format!("no {name} in the save"))
+        let dictionary = match self.read_save_file("WorldDictionary.bin") {
+            Some(data) => Some(DictionaryData::load_from_byte_buffer(&data)?),
+            None => None,
         };
-        let dictionary = DictionaryData::load_from_byte_buffer(&read("WorldDictionary.bin")?)?;
         // RecordedMedia.load: no file leaves the index list empty (and logs it for a world that is not new)
         let recorded_media = match self.read_save_file("recorded_media.bin") {
             Some(data) => RecordedMedia::load(&data)?,
@@ -807,15 +817,21 @@ impl Session<'_> {
         let recorded_media_lua = crate::vfs::read(&lua)
             .map_err(|e| format!("{}: {e}", lua.display()))
             .map(|b| String::from_utf8_lossy(&b).into_owned())?;
-        Ok(ChunkTables {
+        let new_game = dictionary.is_none();
+        let tables = ChunkTables {
             sprites,
             alias,
             tile_definitions,
-            dictionary,
+            dictionary: dictionary.unwrap_or_else(DictionaryData::new_empty),
             recorded_media,
             recorded_media_lua,
             lotpack_cache: None,
-        })
+        };
+        if new_game {
+            self.load.tables_without_dictionary = Some(Box::new(tables));
+            return Err("no WorldDictionary.bin in the save".into());
+        }
+        Ok(tables)
     }
     fn chunk_host_done(&mut self, not_ported: Vec<&'static str>, log: Vec<String>) {
         for m in not_ported {
@@ -1083,15 +1099,12 @@ impl WorldInitHost for Session<'_> {
                             .map(|d| d.0.borrow().clone())
                     });
                 let (Some(desc), Some((x, y, z))) = (desc, self.load.spawn_square) else {
-                    return Err("IsoWorld.init: new IsoPlayer without a descriptor or a square".into());
+                    return Err(
+                        "IsoWorld.init: new IsoPlayer without a descriptor or a square".into(),
+                    );
                 };
-                let player = IsoPlayer::new_local(
-                    x as f32,
-                    y as f32,
-                    z as f32,
-                    desc,
-                    Default::default(),
-                );
+                let player =
+                    IsoPlayer::new_local(x as f32, y as f32, z as f32, desc, Default::default());
                 let now = self.s.lm.statics.platform.current_time_millis.get();
                 self.load.player0 = Some(super::exposed_player::IsoPlayerObject::new(player, now));
                 return Ok(());
@@ -1334,6 +1347,20 @@ pub(super) fn iso_world_init(s: &mut MenuSession) -> Result<(), String> {
     load.world = world;
     s.world_load = load;
     r
+}
+
+impl MenuSession {
+    /// The player row `sql_id` of `db`, read as IsoCell.LoadPlayer reads it.
+    pub(super) fn read_saved_player(&mut self, db: &Path, sql_id: i32) -> Option<IsoPlayer> {
+        let mut load = std::mem::take(&mut self.world_load);
+        let mut session = Session {
+            s: self,
+            load: &mut load,
+        };
+        let r = session.read_local_player(db, sql_id);
+        self.world_load = load;
+        r
+    }
 }
 
 /// zombie.iso.IsoChunkMap.processAllLoadGridSquare on the session's world: each chunk polled from

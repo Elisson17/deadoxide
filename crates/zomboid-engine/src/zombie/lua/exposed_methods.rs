@@ -81,6 +81,8 @@ pub struct State {
     pub squares: RefCell<HashMap<(i32, i32, i32), Rc<super::exposed_player::GridSquareObject>>>,
     /// The chunks (wx, wy) with a vehicle row the World Streamer loaded (`IsoChunk.vehicles` is NOT PORTED)
     pub vehicle_chunks: RefCell<Vec<(i32, i32)>>,
+    /// zombie.globalObjects.CGlobalObjects.systems
+    pub c_global_systems: RefCell<Vec<Rc<super::exposed_client::CGlobalObjectSystemObject>>>,
     /// The world load's tables (the sprites the squares' objects use), set with `world_grid`
     pub world_tables: RefCell<Option<super::world_init_host::SharedTables>>,
     /// SearchMode.instance (made by getInstance, null again after reset)
@@ -742,6 +744,9 @@ pub fn global(name: &str) -> Option<Imp> {
     if let Some(f) = super::exposed_game_time::global(name) {
         return Some(f);
     }
+    if let Some(f) = super::exposed_input::global(name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_io::global(name) {
         return Some(f);
     }
@@ -1145,6 +1150,9 @@ fn static_method(class: &str, name: &str) -> Option<Imp> {
         return Some(f);
     }
     if let Some(f) = static_sandbox_method(class, name) {
+        return Some(f);
+    }
+    if let Some(f) = super::exposed_inventory_item::static_method(class, name) {
         return Some(f);
     }
     if let Some(f) = super::exposed_ui::static_method(class, name) {

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use super::exposed_item_container::BagContainerObject;
+use super::exposed_item_container::{BagContainerObject, MapContainerObject};
 
 use super::exposed_methods::{
     hash, int_arg, npe, ret, ret_bool, ret_float, ret_int, ret_str, type_error, want_args,
@@ -13,25 +13,119 @@ use super::exposed_player::{equipped_ids, script_of, IsoPlayerObject};
 use super::exposer::JavaStatics;
 use super::exposer::{class_named, Fail, Imp, JavaObject};
 use crate::java_formatter::FormatArg;
+use crate::java_nio::{read_string, BitHeaderRead, ByteBuffer, HeaderSize};
 use crate::se::krka::kahlua::vm::coroutine::FrameRef;
 use crate::se::krka::kahlua::vm::object::{JavaClass, Object, Throwable, Userdata};
 use crate::zombie::core::textures::texture::TextureRef;
 use crate::zombie::inventory::inventory_item::{InventoryItem, ItemKind, ItemType};
 use crate::zombie::inventory::item_container::ItemContainer;
-use crate::zombie::inventory::item_picker_roll::{has_tag, script_complex, script_int, script_str};
+use crate::zombie::inventory::item_picker_roll::{
+    has_tag, script_complex, script_float, script_int, script_str,
+};
 use crate::zombie::inventory::types::clothing::ClothingSave;
 use crate::zombie::scripting::item::{Item, Value};
 
 const INVENTORY_ITEM: &str = "zombie.inventory.InventoryItem";
 
-/// An item of a player's inventory: `path[0]` indexes `inventory.items`, each further index the inner container's
-/// `items` of the bag before it.
+/// The Lua lists of a container and of the bags in it, by path (see LoadedItemObject), made by the first getItems.
+pub type ItemLists = RefCell<std::collections::HashMap<Vec<usize>, Rc<ArrayListObject>>>;
+
+/// The outermost container an item or a bag lies in: a player's inventory or the container of a map object.
+#[derive(Clone)]
+pub enum ItemsRoot {
+    Player(Weak<IsoPlayerObject>),
+    Map(Weak<MapContainerObject>),
+}
+
+impl ItemsRoot {
+    pub fn same(&self, other: &ItemsRoot) -> bool {
+        match (self, other) {
+            (ItemsRoot::Player(a), ItemsRoot::Player(b)) => a.ptr_eq(b),
+            (ItemsRoot::Map(a), ItemsRoot::Map(b)) => a.ptr_eq(b),
+            _ => false,
+        }
+    }
+    /// Runs `f` on the root container and its player (None for a map object's).
+    pub fn read<R>(
+        &self,
+        f: impl FnOnce(&ItemContainer, Option<&IsoPlayerObject>) -> Result<R, Fail>,
+    ) -> Result<R, Fail> {
+        match self {
+            ItemsRoot::Player(p) => {
+                let p = p.upgrade().ok_or_else(npe)?;
+                let player = p.player.borrow();
+                f(&player.character.inventory, Some(&p))
+            }
+            ItemsRoot::Map(m) => {
+                let m = m.upgrade().ok_or_else(npe)?;
+                let c = m.c.borrow();
+                f(&c, None)
+            }
+        }
+    }
+    pub fn write<R>(&self, f: impl FnOnce(&mut ItemContainer) -> R) -> Result<R, Fail> {
+        match self {
+            ItemsRoot::Player(p) => {
+                let p = p.upgrade().ok_or_else(npe)?;
+                let mut player = p.player.borrow_mut();
+                Ok(f(&mut player.character.inventory))
+            }
+            ItemsRoot::Map(m) => {
+                let m = m.upgrade().ok_or_else(npe)?;
+                let mut c = m.c.borrow_mut();
+                Ok(f(&mut c))
+            }
+        }
+    }
+    fn lists<R>(&self, f: impl FnOnce(&ItemLists) -> R) -> Result<R, Fail> {
+        match self {
+            ItemsRoot::Player(p) => Ok(f(&p.upgrade().ok_or_else(npe)?.inventory.lists)),
+            ItemsRoot::Map(m) => Ok(f(&m.upgrade().ok_or_else(npe)?.lists)),
+        }
+    }
+    /// The root container's own Lua value.
+    pub fn container(&self) -> Result<Object, Fail> {
+        Ok(Object::Userdata(match self {
+            ItemsRoot::Player(p) => p.upgrade().ok_or_else(npe)?.inventory.clone(),
+            ItemsRoot::Map(m) => m.upgrade().ok_or_else(npe)?,
+        }))
+    }
+}
+
+/// An item of a container (`owner`): `path[0]` indexes its `items`, each further index the inner container's `items`
+/// of the bag before it.
 pub struct LoadedItemObject {
-    pub owner: Weak<IsoPlayerObject>,
+    pub owner: ItemsRoot,
     pub path: Vec<usize>,
     class: &'static JavaClass,
     /// InventoryContainer.container as a Lua value (one object, as the field is one ItemContainer)
     bag: RefCell<Option<Rc<BagContainerObject>>>,
+}
+
+impl LoadedItemObject {
+    pub(super) fn new(
+        owner: ItemsRoot,
+        path: Vec<usize>,
+        t: ItemType,
+    ) -> Result<LoadedItemObject, Fail> {
+        Ok(LoadedItemObject {
+            owner,
+            path,
+            class: class_named(class_of(t)?),
+            bag: RefCell::new(None),
+        })
+    }
+    fn bag_container(&self) -> Rc<BagContainerObject> {
+        self.bag
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                Rc::new(BagContainerObject {
+                    owner: self.owner.clone(),
+                    path: self.path.clone(),
+                })
+            })
+            .clone()
+    }
 }
 
 impl Userdata for LoadedItemObject {
@@ -42,11 +136,9 @@ impl Userdata for LoadedItemObject {
     fn java_to_string(&self) -> String {
         let full = self
             .owner
-            .upgrade()
-            .and_then(|p| {
-                let p = p.player.borrow();
-                item_at(&p.character.inventory.items, &self.path).map(|i| i.full_type.clone())
-            })
+            .read(|c, _| Ok(item_at(&c.items, &self.path).map(|i| i.full_type.clone())))
+            .ok()
+            .flatten()
             .unwrap_or_default();
         format!("{full}:{}@{:x}", self.class.name, hash(self))
     }
@@ -115,7 +207,10 @@ pub fn item_at<'a>(items: &'a [InventoryItem], path: &[usize]) -> Option<&'a Inv
 }
 
 /// `item_at` for writing.
-fn item_at_mut<'a>(items: &'a mut [InventoryItem], path: &[usize]) -> Option<&'a mut InventoryItem> {
+fn item_at_mut<'a>(
+    items: &'a mut [InventoryItem],
+    path: &[usize],
+) -> Option<&'a mut InventoryItem> {
     let (first, rest) = path.split_first()?;
     let mut item = items.get_mut(*first)?;
     for i in rest {
@@ -134,10 +229,9 @@ fn with_item_mut<R>(cf: &FrameRef, f: impl FnOnce(&mut InventoryItem) -> R) -> R
         .as_any()
         .downcast_ref::<LoadedItemObject>()
         .ok_or_else(npe)?;
-    let p = o.owner.upgrade().ok_or_else(npe)?;
-    let mut player = p.player.borrow_mut();
-    let item = item_at_mut(&mut player.character.inventory.items, &o.path).ok_or_else(npe)?;
-    Ok(f(item))
+    o.owner
+        .write(|c| item_at_mut(&mut c.items, &o.path).map(f))?
+        .ok_or_else(npe)
 }
 
 /// The inner container of the bag at `path` in `items`.
@@ -159,19 +253,17 @@ pub fn bag_at_mut<'a>(
     Some(c)
 }
 
-/// ItemContainer.getItems of the player's inventory (`path` empty) or of the inner container of the bag at `path`:
-/// its `items` list (one list per container, made on the first call).
-pub fn list_for(p: &Rc<IsoPlayerObject>, path: &[usize]) -> Result<Rc<ArrayListObject>, Fail> {
-    if let Some(l) = p.inventory.lists.borrow().get(path) {
-        return Ok(l.clone());
+/// ItemContainer.getItems of the root container (`path` empty) or of the inner container of the bag at `path`: its
+/// `items` list (one list per container, made on the first call).
+pub fn list_for(root: &ItemsRoot, path: &[usize]) -> Result<Rc<ArrayListObject>, Fail> {
+    if let Some(l) = root.lists(|l| l.borrow().get(path).cloned())? {
+        return Ok(l);
     }
-    let mut v = Vec::new();
-    {
-        let player = p.player.borrow();
+    let v = root.read(|c, _| {
         let items: &[InventoryItem] = if path.is_empty() {
-            &player.character.inventory.items
+            &c.items
         } else {
-            match item_at(&player.character.inventory.items, path) {
+            match item_at(&c.items, path) {
                 Some(InventoryItem {
                     kind: ItemKind::Container(bag),
                     ..
@@ -179,34 +271,31 @@ pub fn list_for(p: &Rc<IsoPlayerObject>, path: &[usize]) -> Result<Rc<ArrayListO
                 _ => return Err(npe()),
             }
         };
-        for (index, item) in items.iter().enumerate() {
-            let mut item_path = path.to_vec();
-            item_path.push(index);
-            v.push(Object::Userdata(Rc::new(LoadedItemObject {
-                owner: Rc::downgrade(p),
-                path: item_path,
-                class: class_named(class_of(item.item_type)?),
-                bag: RefCell::new(None),
-            })));
-        }
-    }
+        items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let mut item_path = path.to_vec();
+                item_path.push(index);
+                let o = LoadedItemObject::new(root.clone(), item_path, item.item_type)?;
+                Ok(Object::Userdata(Rc::new(o)))
+            })
+            .collect::<Result<Vec<_>, Fail>>()
+    })?;
     let l = Rc::new(ArrayListObject(RefCell::new(v)));
-    p.inventory
-        .lists
-        .borrow_mut()
-        .insert(path.to_vec(), l.clone());
+    root.lists(|ls| ls.borrow_mut().insert(path.to_vec(), l.clone()))?;
     Ok(l)
 }
 
 /// ItemContainer.getItems of a player's inventory.
 pub fn items_list(p: &Rc<IsoPlayerObject>) -> Result<Rc<ArrayListObject>, Fail> {
-    list_for(p, &[])
+    list_for(&ItemsRoot::Player(Rc::downgrade(p)), &[])
 }
 
 /// The Lua object of the item at `path`: the one its container's list holds.
-pub fn item_object(p: &Rc<IsoPlayerObject>, path: &[usize]) -> Result<Object, Fail> {
+pub fn item_object(root: &ItemsRoot, path: &[usize]) -> Result<Object, Fail> {
     let (last, parent) = path.split_last().ok_or_else(npe)?;
-    let l = list_for(p, parent)?;
+    let l = list_for(root, parent)?;
     let o = l.0.borrow().get(*last).cloned().ok_or_else(npe)?;
     Ok(o)
 }
@@ -220,20 +309,26 @@ pub fn item_arg(cf: &FrameRef, i: i32) -> Result<Rc<dyn Userdata>, Fail> {
     }
 }
 
-/// Runs `f` on the receiver's item, its player and the equipped item ids.
+/// Runs `f` on the receiver's item and the player whose inventory it is in (None: a map object's container).
 fn with_item<R>(
     cf: &FrameRef,
-    f: impl FnOnce(&InventoryItem, &IsoPlayerObject) -> Result<R, Fail>,
+    f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,
 ) -> Result<R, Fail> {
-    let u = item_arg(cf, 0)?;
+    with_item_arg(cf, 0, f)
+}
+
+fn with_item_arg<R>(
+    cf: &FrameRef,
+    i: i32,
+    f: impl FnOnce(&InventoryItem, Option<&IsoPlayerObject>) -> Result<R, Fail>,
+) -> Result<R, Fail> {
+    let u = item_arg(cf, i)?;
     let o = u
         .as_any()
         .downcast_ref::<LoadedItemObject>()
         .ok_or_else(npe)?;
-    let p = o.owner.upgrade().ok_or_else(npe)?;
-    let player = p.player.borrow();
-    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
-    f(item, &p)
+    o.owner
+        .read(|c, p| f(item_at(&c.items, &o.path).ok_or_else(npe)?, p))
 }
 
 /// Runs `f` on the receiver's item and its script.
@@ -260,17 +355,9 @@ fn with_script<R>(
 
 /// IsoGameCharacter.isEquipped(item): worn (`wornItems.contains`) or in a hand.
 pub fn is_equipped(p: &IsoPlayerObject, cf: &FrameRef, i: i32) -> Result<bool, Fail> {
-    let u = item_arg(cf, i)?;
-    let o = u
-        .as_any()
-        .downcast_ref::<LoadedItemObject>()
-        .ok_or_else(npe)?;
-    let player = p.player.borrow();
-    let Some(item) = item_at(&player.character.inventory.items, &o.path) else {
-        return Err(npe());
-    };
     // another player's item: its id is matched the same way (ids are unique in a save)
-    Ok(equipped_ids(&player).contains(&item.id))
+    let (id, held) = with_item_arg(cf, i, |item, owner| Ok((item.id, owner.is_some())))?;
+    Ok(held && equipped_ids(&p.player.borrow()).contains(&id))
 }
 
 /// The registry id of a JavaObject argument of class `class`.
@@ -312,8 +399,7 @@ fn try_get_texture(s: &Rc<JavaStatics>, name: &str) -> Result<Option<TextureRef>
 /// icon, "None" by default) and for those taking the script's normalTexture (set the same way by the Icon parameter;
 /// null without one). Clothing (and AlarmClockClothing) take `"Item_" + icon.replace(".png", "") + col`, `col`
 /// empty since no installed script has palette choices; then InventoryItem.synchWithVisual (run by Clothing.load)
-/// replaces it with `IconsForTexture[modelIndex]` when the item has a model index. The IconsForTexture choice of
-/// the other classes is NOT PORTED.
+/// replaces it with `IconsForTexture[modelIndex]` when the item has a model index.
 fn texture(
     s: &Rc<JavaStatics>,
     item: &InventoryItem,
@@ -330,45 +416,67 @@ fn texture(
         .get()
         .ok_or_else(|| not_ported("ScriptManager"))?;
     let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+    let question = || {
+        client
+            .textures
+            .borrow_mut()
+            .get_shared_texture(&client.fs, Some("media/inventory/Question_On.png"))
+    };
+    // InventoryItem.synchWithVisual: `getIconsForTexture().get(modelIndex)` (each piece trimmed by DoParam)
+    let icons: Vec<&str> = script_complex(script, "iconsfortexture")
+        .map(|i| {
+            crate::java::split_char(i, ';')
+                .into_iter()
+                .map(crate::java::trim)
+                .collect()
+        })
+        .unwrap_or_default();
+    if item.model_index != -1 && !icons.is_empty() {
+        let icon = usize::try_from(item.model_index)
+            .ok()
+            .and_then(|i| icons.get(i).copied())
+            .ok_or_else(|| not_ported("IconsForTexture.get(modelIndex) out of range"))?;
+        if !crate::zombie::util::string_utils::is_null_or_whitespace(Some(icon)) {
+            return Ok(try_get_texture(s, &format!("Item_{icon}"))?.or_else(question));
+        }
+    }
     if matches!(
         item.item_type,
         ItemType::Clothing | ItemType::AlarmClockClothing
     ) {
-        // InventoryItem.synchWithVisual: `getIconsForTexture().get(modelIndex)` (each piece trimmed by DoParam)
-        if item.model_index != -1 {
-            if let Some(icons) = script_complex(script, "iconsfortexture") {
-                let icons: Vec<&str> = crate::java::split_char(icons, ';')
-                    .into_iter()
-                    .map(crate::java::trim)
-                    .collect();
-                let icon = usize::try_from(item.model_index)
-                    .ok()
-                    .and_then(|i| icons.get(i).copied())
-                    .ok_or_else(|| {
-                        not_ported("IconsForTexture.get(modelIndex) out of range")
-                    })?;
-                if !crate::zombie::util::string_utils::is_null_or_whitespace(Some(icon)) {
-                    if let Some(t) = try_get_texture(s, &format!("Item_{icon}"))? {
-                        return Ok(Some(t));
-                    }
-                    let mut textures = client.textures.borrow_mut();
-                    return Ok(textures
-                        .get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")));
-                }
-            }
-        }
         // Clothing(module, name, type, "Item_" + icon.replace(".png", "") + col, ...): InventoryItem(String tex)
-        let icon = script_complex(script, "icon").unwrap_or("None").replace(".png", "");
+        let icon = script_complex(script, "icon")
+            .unwrap_or("None")
+            .replace(".png", "");
         if let Some(t) = try_get_texture(s, &format!("Item_{icon}"))? {
             return Ok(Some(t));
         }
         let mut textures = client.textures.borrow_mut();
         return Ok(textures.get_shared_texture(&client.fs, Some("media/inventory/Question_On.png")));
     }
-    if script_complex(script, "iconsfortexture").is_some() {
-        return Err(not_ported("InventoryItem.getTex with IconsForTexture"));
-    }
     let icon = script_complex(script, "icon");
+    // Food.getTex: burnt, rotten (`age >= offAgeMax`), cooked, from the script's specialTextures; a missing one is the
+    // plain texture
+    if let (ItemKind::Food(f), Some(i)) = (&item.kind, icon) {
+        let suffixes: &[&str] = if f.burnt {
+            &["Overdone", "Burnt", "_Burnt"]
+        } else if f.age >= f.off_age_max as f32 {
+            &["Rotten", "Spoiled", "_Rotten"]
+        } else if f.cooked {
+            &["Cooked"]
+        } else {
+            &[]
+        };
+        for suffix in suffixes {
+            if let Some(t) = try_get_texture(s, &format!("Item_{i}{suffix}"))? {
+                return Ok(Some(t));
+            }
+        }
+    }
+    // Item.normalTexture without an icon texture: the first of IconsForTexture
+    if let (None, Some(first)) = (icon, icons.first()) {
+        return Ok(try_get_texture(s, &format!("Item_{first}"))?.or_else(question));
+    }
     let by_name = class.ends_with(".Key")
         || class.ends_with(".WeaponPart")
         || class.ends_with(".InventoryContainer")
@@ -393,16 +501,10 @@ pub(super) fn is_known_poison(s: &Rc<JavaStatics>, cf: &FrameRef, i: i32) -> Res
         .as_ref()
         .and_then(|c| c.shared.get())
         .ok_or_else(|| not_ported("ScriptManager"))?;
-    let u = item_arg(cf, i)?;
-    let o = u
-        .as_any()
-        .downcast_ref::<LoadedItemObject>()
-        .ok_or_else(npe)?;
-    let p = o.owner.upgrade().ok_or_else(npe)?;
-    let player = p.player.borrow();
-    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
-    let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
-    Ok(!has_tag(script, "base:nodetect") && has_tag(script, "base:showpoison"))
+    with_item_arg(cf, i, |item, _| {
+        let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+        Ok(!has_tag(script, "base:nodetect") && has_tag(script, "base:showpoison"))
+    })
 }
 
 /// What UIElement.DrawItemIcon draws of item `u`: `getTex()` and its colour, white under a colour mask. PLACEHOLDER: the
@@ -425,22 +527,18 @@ pub(super) fn item_icon(
         .shared
         .get()
         .ok_or_else(|| not_ported("ScriptManager"))?;
-    let p = o.owner.upgrade().ok_or_else(npe)?;
-    let player = p.player.borrow();
-    let item = item_at(&player.character.inventory.items, &o.path).ok_or_else(npe)?;
-    let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
-    let col = if script_complex(script, "iconcolormask").is_some() {
-        [1.0; 3]
-    } else {
-        [item.col[0], item.col[1], item.col[2]].map(f64::from)
-    };
-    Ok((texture(s, item, u.class().name)?, col))
+    o.owner.read(|c, _| {
+        let item = item_at(&c.items, &o.path).ok_or_else(npe)?;
+        let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
+        let col = if script_complex(script, "iconcolormask").is_some() {
+            [1.0; 3]
+        } else {
+            [item.col[0], item.col[1], item.col[2]].map(f64::from)
+        };
+        Ok((texture(s, item, u.class().name)?, col))
+    })
 }
 
-/// InventoryItem.getName(null) for what the save and the script decide: the name (`name`, else `originalName`, the
-/// script's translated display name), prefixed "Broken" or "Worn" through IGUI_ClothingNaming. A fluid container, a
-/// remote control link, a vehicle part type, blood (Clothing, HandWeapon, a bag with a BloodLocation), sharpness, an
-/// empty drainable or weapon part and an activated item are NOT PORTED.
 /// `name`: the saved one, else `originalName` (the script's translated display name).
 fn display_name(item: &InventoryItem, script: &Item) -> String {
     match &item.name {
@@ -486,6 +584,15 @@ fn clothing_name(
 /// The end of getName: `prefix` without its last ", ", trimmed; the name alone, or IGUI_ClothingNaming(prefix, name).
 fn finish_name(
     t: &mut crate::zombie::core::translator::Translator,
+    prefix: String,
+    name: String,
+) -> Result<String, Fail> {
+    prefixed(t, "IGUI_ClothingNaming", prefix, name)
+}
+
+fn prefixed(
+    t: &mut crate::zombie::core::translator::Translator,
+    key: &str,
     mut prefix: String,
     name: String,
 ) -> Result<String, Fail> {
@@ -496,13 +603,11 @@ fn finish_name(
     if prefix.is_empty() {
         return Ok(name);
     }
-    t.get_text(
-        "IGUI_ClothingNaming",
-        &[FormatArg::Str(prefix), FormatArg::Str(name)],
-    )
-    .map_err(|e| not_ported(&e))
+    t.get_text(key, &[FormatArg::Str(prefix), FormatArg::Str(name)])
+        .map_err(|e| not_ported(&e))
 }
 
+/// InventoryItem.getName(null) and the overrides of Clothing, Food and Moveable.
 fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> {
     let client = s
         .state
@@ -515,49 +620,231 @@ fn item_name(s: &Rc<JavaStatics>, item: &InventoryItem) -> Result<String, Fail> 
         .get()
         .ok_or_else(|| not_ported("ScriptManager"))?;
     let script = script_of(&shared.scripts, item).map_err(|e| not_ported(&e))?;
-    if script.contains_component("FluidContainer") || item.remote_control_id != -1 {
-        return Err(not_ported(
-            "InventoryItem.getName of a fluid container or a linked remote",
-        ));
+    let name = display_name(item, script);
+    let mut t = client.translator.borrow_mut();
+    let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
+    if let Some(f) = fluid_of(item) {
+        return fluid_name(&mut t, &f, has_tag(script, "base:omitemptyfromname"));
     }
     if let ItemKind::Clothing(c, _) = &item.kind {
-        return clothing_name(&client, item, c, display_name(item, script));
+        drop(t);
+        return clothing_name(&client, item, c, name);
     }
-    if !matches!(script.get("vehicleType"), Some(Value::I32(0)) | None) {
-        return Err(not_ported("InventoryItem.getName of a vehicle part"));
+    if let ItemKind::Food(f) = &item.kind {
+        let mut prefix = String::new();
+        let mut add = |k: &str| -> Result<(), Fail> {
+            prefix += &(text(k)? + ", ");
+            Ok(())
+        };
+        // isFertilized (an egg's fertilizedTime) is not read: false
+        if f.burnt {
+            add("Tooltip_food_Burnt")?;
+        } else if f.off_age < 1_000_000_000 && f.age < f.off_age as f32 {
+            add("Tooltip_food_Fresh")?;
+        } else if f.off_age_max < 1_000_000_000 && f.age >= f.off_age_max as f32 {
+            add("Tooltip_food_Rotten")?;
+        } else if f.off_age_max < 1_000_000_000 && f.age >= f.off_age as f32 {
+            add("Tooltip_food_Stale")?;
+        }
+        let hide = has_tag(script, "base:hidecooked");
+        if f.cooked && !f.burnt && !hide {
+            add(if has_tag(script, "base:grilled") {
+                "Tooltip_food_Grilled"
+            } else if has_tag(script, "base:toastable") {
+                "Tooltip_food_Toasted"
+            } else {
+                "Tooltip_food_Cooked"
+            })?;
+        } else if f.is_cookable && !f.burnt && !hide && !has_tag(script, "base:hideuncooked") {
+            add("Tooltip_food_Uncooked")?;
+        }
+        if f.frozen {
+            add("Tooltip_food_Frozen")?;
+        }
+        return prefixed(&mut t, "IGUI_FoodNaming", prefix, name);
     }
-    let bloody_class = matches!(
-        item.item_type,
-        ItemType::Clothing | ItemType::AlarmClockClothing | ItemType::Weapon
-    ) || item.item_type == ItemType::Container
-        && script_complex(script, "bloodlocation").is_some();
-    if bloody_class || script.has_components() {
-        return Err(not_ported("InventoryItem.getName with blood or attributes"));
+    // Moveable.getName / Radio: `name` until ReadFromWorldSprite names it after a world sprite. PLACEHOLDER for those
+    // and for a radio that is on
+    if matches!(item.kind, ItemKind::Moveable(..) | ItemKind::Radio(..)) {
+        return Ok(name);
     }
-    if matches!(item.item_type, ItemType::Drainable | ItemType::WeaponPart) {
-        return Err(not_ported(
-            "InventoryItem.getName of a drainable or weapon part",
-        ));
+    if item.remote_control_id != -1 {
+        return t
+            .get_text("IGUI_ItemNameControllerLinked", &[FormatArg::Str(name)])
+            .map_err(|e| not_ported(&e));
+    }
+    let mechanic = script_int(script, "vehicleType");
+    let mut text = |k: &str| t.get_text(k, &[]).map_err(|e| not_ported(&e));
+    let kind = if mechanic > 0 {
+        Some(text(&format!("IGUI_VehicleType_{mechanic}"))?)
+    } else {
+        None
+    };
+    let mut prefix = String::new();
+    // InventoryItem.getBloodLevel. PLACEHOLDER: a bag's blood is not read
+    if matches!(&item.kind, ItemKind::Weapon(w) if w.blood_level > 0.25f32) {
+        prefix += &(text("IGUI_ClothingName_Bloody")? + ", ");
+    }
+    if item.broken.unwrap_or(false) {
+        prefix += &(text("Tooltip_broken")? + ", ");
+    } else if (item.condition as f32) < item.condition_max as f32 / 3.0f32 {
+        prefix += &(text("IGUI_Name_Worn")? + ", ");
+    }
+    // PLACEHOLDER: a blunt or dull blade is not marked (the Sharpness attribute of the saved component is not read)
+    if matches!(item.item_type, ItemType::Drainable | ItemType::WeaponPart)
+        && item.uses as f32 * script_float(script, "useDelta") <= 0.0f32
+    {
+        prefix += &(text("ContextMenu_Empty")? + ", ");
     }
     if item.activated && matches!(script.get("activatedItem"), Some(Value::Bool(true))) {
-        return Err(not_ported("InventoryItem.getName of an activated item"));
+        prefix += &(text("Tooltip_activated")? + ", ");
     }
-    let fake = display_name(item, script);
-    let broken = item.broken.unwrap_or(false);
-    let mut t = client.translator.borrow_mut();
-    let mut prefix = String::new();
-    if broken {
-        prefix += &(t
-            .get_text("Tooltip_broken", &[])
-            .map_err(|e| not_ported(&e))?
-            + ", ");
-    } else if (item.condition as f32) < item.condition_max as f32 / 3.0f32 {
-        prefix += &(t
-            .get_text("IGUI_Name_Worn", &[])
-            .map_err(|e| not_ported(&e))?
-            + ", ");
+    let name = match kind {
+        Some(k) => t
+            .get_text(
+                "IGUI_ItemNameMechanicalType",
+                &[FormatArg::Str(name), FormatArg::Str(k)],
+            )
+            .map_err(|e| not_ported(&e))?,
+        None => name,
+    };
+    finish_name(&mut t, prefix, name)
+}
+
+/// What the interface reads of zombie.entity.components.fluids.FluidContainer.
+pub struct LoadedFluid {
+    pub container_name: String,
+    pub can_player_empty: bool,
+    /// (`FluidType` name, amount)
+    pub fluids: Vec<(String, f32)>,
+}
+
+/// zombie.entity.components.fluids.FluidContainer.load of the item's saved component (id 2) up to the container's
+/// name; None without one. PLACEHOLDER: None for a container with a white or black list, or unreadable bytes.
+pub fn fluid_of(item: &InventoryItem) -> Option<LoadedFluid> {
+    let (_, bytes) = item.components.as_ref()?.iter().find(|(id, _)| *id == 2)?;
+    load_fluid(&mut ByteBuffer::wrap(bytes)).ok().flatten()
+}
+
+fn load_fluid(b: &mut ByteBuffer) -> Result<Option<LoadedFluid>, String> {
+    let header = BitHeaderRead::alloc_read(HeaderSize::Short, b)?;
+    if header.has_flags(1)? {
+        b.get_float()?; // capacity
     }
-    finish_name(&mut t, prefix, fake)
+    let mut fluids = Vec::new();
+    if header.has_flags(2)? {
+        let count = if header.has_flags(4)? { 1 } else { b.get()? };
+        for _ in 0..count {
+            // FluidInstance.load
+            let h = BitHeaderRead::alloc_read(HeaderSize::Byte, b)?;
+            let name = if h.has_flags(1)? {
+                fluid_type_name(b.get()?).map(str::to_string)
+            } else if h.has_flags(2)? {
+                Some(read_string(b)?)
+            } else {
+                None
+            };
+            if h.has_flags(4)? {
+                for _ in 0..3 {
+                    b.get()?; // Color.loadCompactNoAlpha
+                }
+            }
+            let amount = b.get_float()?;
+            if let Some(name) = name {
+                fluids.push((name, amount));
+            }
+        }
+    }
+    if header.has_flags(8)? || header.has_flags(16)? {
+        return Ok(None);
+    }
+    let container_name = if header.has_flags(128)? {
+        read_string(b)?
+    } else {
+        "FluidContainer".to_string()
+    };
+    Ok(Some(LoadedFluid {
+        container_name,
+        can_player_empty: header.has_flags(64)?,
+        fluids,
+    }))
+}
+
+/// zombie.entity.components.fluids.FluidType.FromId
+fn fluid_type_name(id: i8) -> Option<&'static str> {
+    Some(match id {
+        1 => "Water",
+        2 => "Petrol",
+        3 => "RubbingAlcohol",
+        4 => "TaintedWater",
+        5 => "Beer",
+        6 => "Whiskey",
+        7 => "SodaPop",
+        8 => "Coffee",
+        9 => "Tea",
+        10 => "Wine",
+        11 => "Bleach",
+        12 => "Blood",
+        14 => "Honey",
+        15 => "Mead",
+        16 => "Acid",
+        17 => "SpiffoJuice",
+        18 => "SecretFlavoring",
+        19 => "CarbonatedWater",
+        20 => "CowMilk",
+        21 => "SheepMilk",
+        22 => "CleaningLiquid",
+        23 => "AnimalBlood",
+        24 => "AnimalGrease",
+        64 => "Dye",
+        65 => "HairDye",
+        66 => "Paint",
+        70 => "PoisonWeak",
+        71 => "PoisonNormal",
+        72 => "PoisonStrong",
+        73 => "PoisonPotent",
+        74 => "AnimalMilk",
+        _ => return None,
+    })
+}
+
+/// zombie.entity.components.fluids.FluidContainer.getUiName with `EnableTaintedWaterText` on (its default).
+/// PLACEHOLDER: a poison of two fluids is named like any other, and three or more are "mixed fluids" (the fluids'
+/// categories are not read).
+fn fluid_name(
+    t: &mut crate::zombie::core::translator::Translator,
+    f: &LoadedFluid,
+    omit_empty: bool,
+) -> Result<String, Fail> {
+    let container = t.get_fluid_text(&format!("Fluid_Container_{}", f.container_name));
+    let of = |t: &crate::zombie::core::translator::Translator, name: &str| {
+        FormatArg::Str(t.get_fluid_text(&format!("Fluid_Name_{name}")))
+    };
+    let (key, args) = match f.fluids.as_slice() {
+        [] if omit_empty => return Ok(container),
+        [] => ("Fluid_HoldingNone", vec![]),
+        [(one, _)] => ("Fluid_HoldingOneType", vec![of(t, one)]),
+        [(a, x), (b, y)] => {
+            let (less, more) = if x < y { (a, b) } else { (b, a) };
+            ("Fluid_HoldingTwoTypes", vec![of(t, less), of(t, more)])
+        }
+        _ => (
+            "Fluid_HoldingOneType",
+            vec![FormatArg::Str(t.get_fluid_text("Fluid_Mixed_Fluids"))],
+        ),
+    };
+    let mut all = vec![FormatArg::Str(container)];
+    all.extend(args);
+    let mut name = t.get_text(key, &all).map_err(|e| not_ported(&e))?;
+    if let [(one, _)] = f.fluids.as_slice() {
+        if one == "TaintedWater" {
+            name = name + " " + &t.get_fluid_text("Fluid_Tainted");
+        }
+        if !f.can_player_empty {
+            name = name + " " + &t.get_fluid_text("Fluid_Sealed");
+        }
+    }
+    Ok(name)
 }
 
 /// The Lua object of the item at index `saved` of the player's `saved_items` (worn and hand indexes point there): the
@@ -766,8 +1053,45 @@ fn worn_item_method(name: &str) -> Option<Imp> {
             let item = saved_item_object(&p, saved)?;
             ret(cf, item)
         },
+        // WornItem.getLocation: `location`
+        "getLocation" => |s, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = super::exposed_methods::this::<WornItemObject>(cf)?;
+            let o = u
+                .as_any()
+                .downcast_ref::<WornItemObject>()
+                .ok_or_else(npe)?;
+            let p = o.owner.upgrade().ok_or_else(npe)?;
+            let location = p
+                .player
+                .borrow()
+                .worn_items
+                .get(o.index)
+                .map(|(l, _)| l.clone())
+                .ok_or_else(npe)?;
+            ret(cf, super::exposed_boot::body_location_object(s, &location))
+        },
         _ => return None,
     })
+}
+
+pub fn static_method(class: &str, name: &str) -> Option<Imp> {
+    match (class, name) {
+        // Key.setHighlightDoors(int player, InventoryItem): outlines the doors within 20 tiles the key opens.
+        // PLACEHOLDER: nothing (the world scene does not draw the session's highlights)
+        ("zombie.inventory.types.Key", "setHighlightDoors") => Some(|_, _, cf, n| {
+            want_args(n, false, 2)?;
+            int_arg(cf, 0)?;
+            Ok(0)
+        }),
+        // ItemPickerJava.fillContainer(ItemContainer, IsoPlayer), for a container not explored yet. PLACEHOLDER: nothing;
+        // the world scene rolls the loot of a chunk before it is saved, and session_world reads it from there
+        ("zombie.inventory.ItemPickerJava", "fillContainer") => Some(|_, _, _, n| {
+            want_args(n, false, 2)?;
+            Ok(0)
+        }),
+        _ => None,
+    }
 }
 
 pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
@@ -843,7 +1167,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
         "getSkillTrained" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let t = with_script(s, cf, |_, i| {
-                Ok(script_str(i, "skillTrained").unwrap_or_default().to_string())
+                Ok(script_str(i, "skillTrained")
+                    .unwrap_or_default()
+                    .to_string())
             })?;
             ret_str(cf, Some(&t))
         },
@@ -858,7 +1184,9 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             want_args(n, true, 0)?;
             let v = with_item(cf, |i, _| match &i.kind {
                 ItemKind::Literature(l) => Ok(l.number_of_pages),
-                _ => Err(not_ported("getNumberOfPages of an item that is no Literature")),
+                _ => Err(not_ported(
+                    "getNumberOfPages of an item that is no Literature",
+                )),
             })?;
             ret_int(cf, v)
         },
@@ -998,7 +1326,10 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 }))
             })?;
             match list {
-                Some(v) => ret(cf, Object::Userdata(Rc::new(ArrayListObject(RefCell::new(v))))),
+                Some(v) => ret(
+                    cf,
+                    Object::Userdata(Rc::new(ArrayListObject(RefCell::new(v)))),
+                ),
                 None => ret(cf, Object::Nil),
             }
         },
@@ -1082,9 +1413,8 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
             })?;
             ret_float(cf, w)
         },
-        // InventoryItem.getVisual / getClothingItem: null for an item whose script names no ClothingItem and that is in
-        // no hand (getAlternateModelName's hand replacements and the visual itself are NOT PORTED)
-        "getVisual" | "getClothingItem" => |s, _, cf, n| {
+        // InventoryItem.getActualWeight (and its Food and HandWeapon overrides)
+        "getActualWeight" => |s, _, cf, n| {
             want_args(n, true, 0)?;
             let client = s
                 .state
@@ -1096,26 +1426,38 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                 .shared
                 .get()
                 .ok_or_else(|| not_ported("ScriptManager"))?;
-            let plain = with_item(cf, |i, p| {
-                let script = script_of(&shared.scripts, i).map_err(|e| not_ported(&e))?;
-                let player = p.player.borrow();
-                let in_hand = equipped_ids(&player).contains(&i.id)
-                    && !player.worn_items.iter().any(|(_, w)| {
-                        player
-                            .character
-                            .saved_items
-                            .get(*w)
-                            .and_then(|o| o.as_ref())
-                            .is_some_and(|x| x.id == i.id)
-                    });
-                Ok(!in_hand && matches!(script.get("clothingItem"), Some(Value::Str(None)) | None))
+            let w = with_item(cf, |i, _| {
+                super::exposed_player::actual_weight(&shared.scripts, i).map_err(|e| not_ported(&e))
             })?;
-            if !plain {
-                return Err(not_ported(
-                    "InventoryItem.getVisual of a clothing or held item",
-                ));
-            }
+            ret_float(cf, w)
+        },
+        // InventoryItem.getVisual / getClothingItem. PLACEHOLDER: null for a clothing or held item too (the visual and
+        // getAlternateModelName's hand replacements are not Lua values yet), so a worn bag's button has no tint
+        "getVisual" | "getClothingItem" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            with_item(cf, |_, _| Ok(()))?;
             ret(cf, Object::Nil)
+        },
+        // InventoryItem.getContainer: `container`, the one the item lies in (a bag's inner container is the bag item's)
+        "getContainer" => |_, _, cf, n| {
+            want_args(n, true, 0)?;
+            let u = item_arg(cf, 0)?;
+            let o = u
+                .as_any()
+                .downcast_ref::<LoadedItemObject>()
+                .ok_or_else(npe)?;
+            let (_, parent) = o.path.split_last().ok_or_else(npe)?;
+            if parent.is_empty() {
+                return ret(cf, o.owner.container()?);
+            }
+            let Object::Userdata(bag) = item_object(&o.owner, parent)? else {
+                return Err(npe());
+            };
+            let b = bag
+                .as_any()
+                .downcast_ref::<LoadedItemObject>()
+                .ok_or_else(npe)?;
+            ret(cf, Object::Userdata(b.bag_container()))
         },
         // InventoryContainer.getInventory: `container` (an InventoryContainer only: other classes have no such method)
         "getInventory" => |_, _, cf, n| {
@@ -1131,17 +1473,7 @@ pub fn instance_method(class: &str, name: &str) -> Option<Imp> {
                     "getInventory of an item that is not an InventoryContainer",
                 ));
             }
-            let b = o
-                .bag
-                .borrow_mut()
-                .get_or_insert_with(|| {
-                    Rc::new(BagContainerObject {
-                        owner: o.owner.clone(),
-                        path: o.path.clone(),
-                    })
-                })
-                .clone();
-            ret(cf, Object::Userdata(b))
+            ret(cf, Object::Userdata(o.bag_container()))
         },
         _ => return None,
     })

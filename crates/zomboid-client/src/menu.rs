@@ -160,6 +160,7 @@ struct App {
     avatar_preview_error_reported: bool,
     /// `--auto-click`: press the left button as soon as the loading screen shows "click to start"
     auto_click: bool,
+    dev_lua: DevLua,
     /// Core.width / Core.height: the menu frames' size (the display's, after GameWindow.InitDisplay)
     size: (u32, u32),
     /// RenderThread.displayWidth / displayHeight: the window's size as the display last reported it
@@ -169,6 +170,81 @@ struct App {
     desktop: DisplayMode,
     /// The window to draw in instead of making one (the menu back after a game)
     adopt_window: Option<Arc<Window>>,
+}
+
+/// `--menu-lua <file>`, a dev flag for hands-free runs: Lua run on the session after the logos, in parts split by `----`
+/// lines. A part's first line may be `WORLD` (hold until the world is drawn), `WAIT <frames>` (before it runs) or `MOUSE <x> <y>` (the cursor in the game, in
+/// core pixels). What the parts print with a leading `## ` goes to stderr.
+#[derive(Default)]
+struct DevLua {
+    parts: std::collections::VecDeque<String>,
+    wait: u32,
+    cursor: Option<(i32, i32)>,
+}
+
+impl DevLua {
+    fn load(args: &[String], again: bool) -> anyhow::Result<DevLua> {
+        let file = args
+            .iter()
+            .position(|a| a == "--menu-lua")
+            .and_then(|i| args.get(i + 1));
+        let mut dev = DevLua::default();
+        if let Some(file) = file.filter(|_| !again) {
+            dev.parts = std::fs::read_to_string(file)?
+                .split("----")
+                .map(|p| p.trim().to_owned())
+                .collect();
+        }
+        Ok(dev)
+    }
+
+    fn step(&mut self, session: &mut MenuSession, in_world: bool) {
+        use zomboid_engine::zombie::lua::client_boot::MenuState::{TermsOfService, TisLogo};
+        if self.parts.is_empty()
+            || matches!(
+                session.states.current,
+                None | Some(TisLogo | TermsOfService)
+            )
+        {
+            return;
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return;
+        }
+        let Some(part) = self.parts.pop_front() else {
+            return;
+        };
+        let (first, rest) = part.split_once('\n').unwrap_or((&part, ""));
+        let first = first.trim();
+        if first == "WORLD" {
+            self.parts
+                .push_front(if in_world { rest.to_owned() } else { part });
+            return;
+        }
+        let numbers: Vec<i32> = first
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        if let (true, Some(n)) = (first.starts_with("WAIT "), numbers.first()) {
+            self.wait = n.unsigned_abs();
+            self.parts.push_front(rest.to_owned());
+            return;
+        }
+        if let (true, [x, y]) = (first.starts_with("MOUSE "), &numbers[..]) {
+            self.cursor = Some((*x, *y));
+            return;
+        }
+        let printed = session.lm.thread.out.len();
+        if let Err(e) = session.run_lua(&part) {
+            eprintln!("--menu-lua: {e}");
+        }
+        for l in session.lm.thread.out.get(printed..).unwrap_or("").lines() {
+            if l.starts_with("## ") {
+                eprintln!("{l}");
+            }
+        }
+    }
 }
 
 impl App {
@@ -197,10 +273,11 @@ impl App {
         if inp.window.0 > 0 && inp.window.1 > 0 {
             self.display_size = inp.window;
         }
-        let cursor = (
+        self.dev_lua.step(&mut self.session, true);
+        let cursor = self.dev_lua.cursor.unwrap_or((
             (inp.cursor_px.0 * f64::from(self.size.0) / f64::from(inp.window.0.max(1))) as i32,
             (inp.cursor_px.1 * f64::from(self.size.1) / f64::from(inp.window.1.max(1))) as i32,
-        );
+        ));
         self.session.mouse(cursor.0, cursor.1, inp.buttons, now);
         let mut keys: Vec<usize> = inp.keys.iter().copied().collect();
         // diagnostic for shots without a keyboard: ZOMBOID_ESC_AT_MS=<ms since the start> holds ESC for 300 ms
@@ -224,6 +301,13 @@ impl App {
             if let Err(e) = self.session.sync_player(&live) {
                 eprintln!("ingame: players[0] from the simulated player: {e}");
             }
+        }
+        zomboid_engine::zombie::lua::exposed_game_time::set_climate(
+            &self.session.lm.statics,
+            crate::session_ui::status().climate,
+        );
+        if let Err(e) = self.session.follow_saved_world() {
+            eprintln!("ingame: the saved world for the UI: {e}");
         }
         drop(
             self.session
@@ -329,6 +413,7 @@ impl App {
         if do_tick {
             self.last_tick_ms = now;
         }
+        self.dev_lua.step(&mut self.session, false);
         if self.auto_click && self.session.loading.game.showed_click_to_skip {
             if !self.buttons[0] {
                 eprintln!("[start-phase] auto-click on \"click to start\" at {now} ms");
@@ -1359,6 +1444,7 @@ pub fn run(
             last_ui: Vec::new(),
             avatar_previews: MenuAvatarSystem::new(root),
             avatar_preview_error_reported: false,
+            dev_lua: DevLua::load(&args, again)?,
             auto_click: !again && args.iter().any(|a| a == "--auto-click"),
             size: (W, H),
             display_size: (W, H),

@@ -764,7 +764,8 @@ impl GameLoadingHost for MenuSession {
         self.stub("globalObjects.SGlobalObjects.initSystems")
     }
     fn client_global_objects_init(&mut self) -> Result<(), String> {
-        self.stub("globalObjects.CGlobalObjects.initSystems")
+        self.trigger_event("OnCGlobalObjectSystemInit");
+        Ok(())
     }
     fn object_picker_init(&mut self) -> Result<(), String> {
         self.stub("iso.IsoObjectPicker.Init")
