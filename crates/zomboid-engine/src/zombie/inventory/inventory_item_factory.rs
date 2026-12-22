@@ -255,7 +255,7 @@ struct RadioScript {
 
 /// What the `Rand` draws of `Item.InstanceItem` read from an item script.
 #[derive(Clone, Debug, PartialEq)]
-struct CreateScript {
+pub(crate) struct CreateScript {
     /// `paletteChoices`: the `Palettes` value split at '/', trimmed.
     palettes: Vec<String>,
     /// `padlock` (a Key).
@@ -276,7 +276,7 @@ struct CreateScript {
 }
 
 impl CreateScript {
-    fn of(i: &crate::zombie::scripting::item::Item) -> Self {
+    pub(crate) fn of(i: &crate::zombie::scripting::item::Item) -> Self {
         use crate::zombie::inventory::item_picker_roll::{
             script_bool, script_complex, script_int, script_str,
         };
@@ -321,25 +321,27 @@ impl CreateScript {
 
 /// What the creation draws read from the running game, outside the item scripts.
 #[derive(Clone, Debug, Default)]
-struct CreateEnv {
+pub(crate) struct CreateEnv {
     /// The sprites whose `Moveable.ReadFromWorldSprite` draws a flatpack colour: in `IsoSpriteManager.namedMap`,
     /// `IsMoveAble`, no `CustomItem`, part of a sprite grid. Empty: no sprite draws (the item_picker_roll headless case).
-    flatpack_sprites: HashSet<String>,
+    pub(crate) flatpack_sprites: HashSet<String>,
     /// `ZomboidRadio.GetChannelList(category)`: the frequencies of each category (their order only picks the preset a
     /// radio tunes to, which is not modelled). Empty: no category is registered (no preset draw).
-    radio_channels: HashMap<String, Vec<i32>>,
+    pub(crate) radio_channels: HashMap<String, Vec<i32>>,
     /// `MapDefinitions.definitions` (the `LootMaps.Init` keys of the Lua): 0 is "Default" without a draw.
-    map_definitions: i32,
+    pub(crate) map_definitions: i32,
     /// `Core.lastStand`
-    last_stand: bool,
+    pub(crate) last_stand: bool,
 }
 
 /// What an item creation drew that is visible on the item (for the oracle).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CreateDrawn {
     pub class: ItemType,
-    /// `item.id`
+    /// `item.id` (0 until `CreateEnv::id_draws`)
     pub id: i32,
+    /// What `OutfitRNG` was seeded with for `synchWithVisual`.
+    pub outfit_seed: i32,
     /// a padlock's `keyId` (-1 otherwise)
     pub key_id: i32,
     pub model_index: i32,
@@ -390,10 +392,12 @@ impl InventoryItemFactory<'_> {
     pub fn set_map_definitions(&mut self, count: i32) {
         self.env.map_definitions = count;
     }
+}
 
+impl CreateEnv {
     /// zombie.inventory.types.Moveable.ReadFromWorldSprite: its draws (the flatpack colour of a sprite-grid sprite).
     fn read_from_world_sprite(&self, sprite: Option<&str>, rand: &mut dyn ItemRand) {
-        if sprite.is_some_and(|s| self.env.flatpack_sprites.contains(s)) {
+        if sprite.is_some_and(|s| self.flatpack_sprites.contains(s)) {
             // this.setColor(new Color(Rand.Next(0.7F, 1.0F), Rand.Next(0.7F, 1.0F), Rand.Next(0.7F, 1.0F)))
             rand.next_float(0.7, 1.0);
             rand.next_float(0.7, 1.0);
@@ -406,7 +410,7 @@ impl InventoryItemFactory<'_> {
     /// range, which adds a preset when under the category's chance; a television takes its category's channels
     /// without a draw. Then `Rand.Next(0, presets)`, or with no preset `Rand.Next(min, max)` rounded down to 200.
     fn radio_draws(&self, r: &RadioScript, rand: &mut dyn ItemRand) -> (usize, i32) {
-        let list = |c: &str| self.env.radio_channels.get(c).cloned().unwrap_or_default();
+        let list = |c: &str| self.radio_channels.get(c).cloned().unwrap_or_default();
         let in_range = |f: &i32| *f >= r.min && *f <= r.max;
         let mut presets = 0usize;
         if r.television {
@@ -452,49 +456,20 @@ impl InventoryItemFactory<'_> {
         }
     }
 
-    /// The `Rand` draws of zombie.inventory.InventoryItemFactory.CreateItem (short), in the original order:
-    /// `createItemInternal(fullType, 1.0F, false, false)` -> `Item.InstanceItem(null, false)` (the class branch: a
-    /// padlock's key id, a clothing palette and `Clothing`'s colour, `AlarmClock`/`AlarmClockClothing.randomizeAlarm`,
-    /// a radio's presets and channel, `Moveable.ReadFromWorldSprite`, `MapDefinitions.pickRandom`; then
-    /// GameEntityFactory.CreateInventoryItemEntity (FluidContainer.readFromScript), `OutfitRNG.setSeed(Rand.Next(
-    /// Integer.MAX_VALUE))` around `synchWithVisual` (its `modelIndex` draw), ItemConfigurator.ConfigureItemOnCreate),
-    /// then `item.id = Rand.Next(2146250223) + 1233423` and, for a `Moveables.<sprite>` type, ReadFromWorldSprite of
-    /// that sprite. `InventoryItem.initialiseItem` (the script's Lua `OnCreate`, which draws too) runs only on the game,
-    /// loader or server main thread, never on the World Streamer thread a chunk load runs on: not run here.
-    /// `Ok(None)` (nothing drawn) where CreateItem returns null; an `Err` for a script with an `ItemConfig` (NOT
-    /// PORTED: `Randomizer.execute`) or a draw this port does not model.
-    pub fn create_draws(
+    /// The `Rand` draws of zombie.scripting.objects.Item.InstanceItem (null, isFirstTimeCreated), in the original
+    /// order: the class branch (a padlock's key id, a clothing palette and `Clothing`'s colour, `AlarmClock` /
+    /// `AlarmClockClothing.randomizeAlarm`, a radio's presets and channel, `Moveable.ReadFromWorldSprite`,
+    /// `MapDefinitions.pickRandom`), GameEntityFactory.CreateInventoryItemEntity (FluidContainer.readFromScript), then
+    /// `OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE))` around `synchWithVisual` (its `modelIndex` draw). The caller
+    /// runs `InventoryItem.initialiseItem` after it. `full_type` is the script's. An `Err` for a script with an
+    /// `ItemConfig` (NOT PORTED: `Randomizer.execute`) or a draw this port does not model.
+    pub(crate) fn instance_draws(
         &self,
-        registry_id: i16,
+        full_type: &str,
+        class: ItemType,
+        s: &CreateScript,
         rand: &mut dyn ItemRand,
-    ) -> Result<Option<CreateDrawn>, String> {
-        let Some(info) = self.dictionary.items.get(&registry_id) else {
-            return Ok(None);
-        };
-        if info.obsolete || info.removed {
-            return Ok(None);
-        }
-        let full_type = info.full_type.as_str();
-        let mov_name = (full_type.starts_with("Moveables.")
-            && !full_type.eq_ignore_ascii_case("Moveables.Moveable"))
-        .then(|| {
-            java::split_char(full_type, '.')
-                .get(1)
-                .map(|s| s.to_string())
-        })
-        .flatten();
-        let script = if full_type.starts_with("Moveables.") {
-            "Moveables.Moveable"
-        } else {
-            full_type
-        };
-        let Some(si) = self.scripts.get(script) else {
-            return Ok(None);
-        };
-        let Some(class) = si.item_type else {
-            return Ok(None);
-        };
-        let s = &si.draws;
+    ) -> Result<CreateDrawn, String> {
         if s.item_config {
             return Err(format!(
                 "not ported: ItemConfigurator.ConfigureItemOnCreate ({full_type})"
@@ -503,6 +478,7 @@ impl InventoryItemFactory<'_> {
         let mut d = CreateDrawn {
             class,
             id: 0,
+            outfit_seed: 0,
             key_id: -1,
             model_index: -1,
             palette: None,
@@ -536,7 +512,7 @@ impl InventoryItemFactory<'_> {
                 if class == ItemType::AlarmClockClothing {
                     // AlarmClockClothing.randomizeAlarm: `isDigital` is false for a full type with "Classic"
                     d.alarm = Some((-1, -1));
-                    if !self.env.last_stand && !script.contains("Classic") {
+                    if !self.last_stand && !full_type.contains("Classic") {
                         let hour = rand.next_range(0, 23);
                         let minutes = rand.next_range(0, 59) / 10 * 10;
                         rand.next(15);
@@ -547,13 +523,8 @@ impl InventoryItemFactory<'_> {
                     d.palette = Some("Trousers_White".to_string());
                 }
             }
-            ItemType::Radio => {
-                d.radio = Some(self.radio_draws(&s.radio, rand));
-                let ws = s.world_object_sprite.as_deref();
-                if !crate::zombie::util::string_utils::is_null_or_whitespace(ws) {
-                    self.read_from_world_sprite(ws, rand);
-                }
-            }
+            // Radio.ReadFromWorldSprite (its own override) draws nothing
+            ItemType::Radio => d.radio = Some(self.radio_draws(&s.radio, rand)),
             ItemType::Moveable => {
                 self.read_from_world_sprite(s.world_object_sprite.as_deref(), rand)
             }
@@ -561,8 +532,8 @@ impl InventoryItemFactory<'_> {
                 if crate::zombie::util::string_utils::is_null_or_whitespace(s.map.as_deref()) {
                     // MapDefinitions.pickRandom: "Default" without definitions, else PZArrayUtil.pickRandom
                     // (which id the draw picks is not modelled: `None`)
-                    d.map_id = if self.env.map_definitions > 0 {
-                        rand.next(self.env.map_definitions);
+                    d.map_id = if self.map_definitions > 0 {
+                        rand.next(self.map_definitions);
                         None
                     } else {
                         Some("Default".to_string())
@@ -600,7 +571,7 @@ impl InventoryItemFactory<'_> {
             }
         }
         // OutfitRNG.setSeed(Rand.Next(Integer.MAX_VALUE)); synchWithVisual; OutfitRNG.setSeed(seed)
-        rand.next(i32::MAX);
+        d.outfit_seed = rand.next(i32::MAX);
         // InventoryItem.synchWithVisual: a fresh item (modelIndex -1) picks a model index
         if class == ItemType::Weapon && s.weapon_sprites.is_some() {
             d.model_index = rand.next(s.weapon_sprites.unwrap_or(0));
@@ -612,11 +583,65 @@ impl InventoryItemFactory<'_> {
             };
             d.model_index = rand.next(max_index);
         }
-        // createItemInternal
+        Ok(d)
+    }
+
+    /// The end of zombie.inventory.InventoryItemFactory.createItemInternal: `item.id = Rand.Next(2146250223) +
+    /// 1233423` and, for a `Moveables.<sprite>` type, ReadFromWorldSprite of that sprite.
+    pub(crate) fn id_draws(
+        &self,
+        d: &mut CreateDrawn,
+        mov_name: Option<&str>,
+        rand: &mut dyn ItemRand,
+    ) {
         d.id = rand.next(2_146_250_223).wrapping_add(1_233_423);
-        if let Some(m) = mov_name {
-            self.read_from_world_sprite(Some(&m), rand);
+        if mov_name.is_some() {
+            self.read_from_world_sprite(mov_name, rand);
         }
+    }
+}
+
+/// The `movName` of zombie.inventory.InventoryItemFactory.createItemInternal: the sprite of a `Moveables.<sprite>`
+/// type (made from the `Moveables.Moveable` script).
+pub(crate) fn moveable_name(item_type: &str) -> Option<&str> {
+    if !item_type.starts_with("Moveables.") || item_type.eq_ignore_ascii_case("Moveables.Moveable")
+    {
+        return None;
+    }
+    java::split_char(item_type, '.').get(1).copied()
+}
+
+impl InventoryItemFactory<'_> {
+    /// The `Rand` draws of zombie.inventory.InventoryItemFactory.CreateItem (short), in the original order:
+    /// `createItemInternal(fullType, 1.0F, false, false)` -> `Item.InstanceItem(null, false)`
+    /// (`CreateEnv::instance_draws`), then `CreateEnv::id_draws`. `InventoryItem.initialiseItem` (the script's Lua
+    /// `OnCreate`, which draws too) runs only on the game, loader or server main thread, never on the World Streamer
+    /// thread a chunk load runs on: not run here. `Ok(None)` (nothing drawn) where CreateItem returns null.
+    pub fn create_draws(
+        &self,
+        registry_id: i16,
+        rand: &mut dyn ItemRand,
+    ) -> Result<Option<CreateDrawn>, String> {
+        let Some(info) = self.dictionary.items.get(&registry_id) else {
+            return Ok(None);
+        };
+        if info.obsolete || info.removed {
+            return Ok(None);
+        }
+        let full_type = info.full_type.as_str();
+        let script = if full_type.starts_with("Moveables.") {
+            "Moveables.Moveable"
+        } else {
+            full_type
+        };
+        let Some(si) = self.scripts.get(script) else {
+            return Ok(None);
+        };
+        let Some(class) = si.item_type else {
+            return Ok(None);
+        };
+        let mut d = self.env.instance_draws(script, class, &si.draws, rand)?;
+        self.env.id_draws(&mut d, moveable_name(full_type), rand);
         Ok(Some(d))
     }
 }

@@ -362,6 +362,12 @@ impl JavaFunction for Invoker {
                 implementation = super::exposed_boot::instance_method(self.class.name, self.name)
                     .or(implementation);
             }
+            // likewise an item `instanceItem` made, whose other methods are not ported
+            if matches!(cf.get(0), Object::Userdata(value)
+                if value.as_any().is::<super::instance_item::InstancedItemObject>())
+            {
+                implementation = super::instance_item::instanced_method(self.name);
+            }
         }
         match implementation {
             Some(f) => match f(&self.statics, thread, cf, n) {

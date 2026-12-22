@@ -125,6 +125,12 @@ pub struct State {
     /// What the client's startup (GameWindow.init, initShared) left, when the host ran it before LuaManager.init;
     /// `None` for a Lua state made on its own (the translations, fonts and scripts not loaded).
     pub client: RefCell<Option<Rc<crate::zombie::game_window::ClientStartup>>>,
+    /// What Lua set on an item script (setCanBeForaged; forageFocusCategories), by item index
+    pub forage_items: RefCell<HashMap<usize, (bool, std::collections::BTreeSet<String>)>>,
+    /// `Item.actualWeight` of the Moveable scripts an InstanceItem changed, by item index
+    pub item_weights: RefCell<HashMap<usize, f32>>,
+    /// IsoWorld.instance.metaGrid's minX, minY, maxX and maxY (None: before CreateStep1)
+    pub meta_grid_bounds: std::cell::Cell<Option<[i32; 4]>>,
     /// The Item objects handed to Lua, by item index.
     pub items: RefCell<HashMap<usize, Rc<super::exposed_game::ItemObject>>>,
     /// The option objects handed to Lua, by (their SandboxOptions value's address, option index).
@@ -1318,6 +1324,9 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
     if let Some(method) = super::character_spawn::instance_method(class, name) {
         return Some(method);
     }
+    if let Some(f) = super::instance_item::instance_method(class, name) {
+        return Some(f);
+    }
     if let Some(f) = super::exposed_sprites::instance_method(class, name) {
         return Some(f);
     }
@@ -1853,11 +1862,6 @@ fn instance_method(class: &str, name: &str) -> Option<Imp> {
         ("zombie.worldMap.symbols.MapSymbolDefinitions$MapSymbolDefinition", "getTab") => {
             |_, _, cf, _| with_this!(cf, MapSymbolDefinition, d, ret_str(cf, d.tab.as_deref()))
         }
-        // ---- ScriptManager (no scripts in this state) ----
-        ("zombie.scripting.ScriptManager", "FindItem" | "getItem") => |_, _, cf, _| {
-            string_arg(cf, 1)?;
-            ret(cf, Object::Nil)
-        },
         // ---- Core ----
         // ---- ColorInfo ----
         ("zombie.core.textures.ColorInfo", "getR") => {

@@ -32,6 +32,25 @@ public final class LuaSpritesProbe {
         throw new NoSuchMethodException(name);
     }
 
+    /** The tile definitions of IsoWorld.init. */
+    static void tiles() throws Exception {
+        IsoSpriteManager sprites = IsoSpriteManager.instance;
+        ZomboidFileSystem zfs = ZomboidFileSystem.instance;
+        for (Object[] t : TILES)
+            call("LoadTileDefinitionsPropertyStrings", sprites, zfs.getMediaPath("tile_definitions/" + t[0]), t[1]);
+        call("SetCustomPropertyValues");
+        call("GenerateTilePropertyLookupTables");
+        for (Object[] t : TILES)
+            call("LoadTileDefinitions", sprites, zfs.getMediaPath("tile_definitions/" + t[0]), t[1]);
+        call("registerFakeJumboTree", sprites, 7);
+        sprites.AddSprite("media/ui/missing-tile.png");
+        zombie.scripting.ScriptManager.instance.PostTileDefinitions();
+        var attachments = IsoWorld.class.getDeclaredField("attachmentsHandler");
+        attachments.setAccessible(true);
+        attachments.set(IsoWorld.instance, new zombie.iso.worldgen.attachments.AttachmentsHandler());
+        call("loadedTileDefinitions");
+    }
+
     public static void main(String[] args) {
         try {
             run(args);
@@ -51,24 +70,10 @@ public final class LuaSpritesProbe {
             Files.copy(Path.of(args[1]).resolve(name), save.resolve(name),
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         SandboxOptions.instance.load();
-        IsoSpriteManager sprites = IsoSpriteManager.instance;
-        ZomboidFileSystem zfs = ZomboidFileSystem.instance;
-        for (Object[] t : TILES)
-            call("LoadTileDefinitionsPropertyStrings", sprites, zfs.getMediaPath("tile_definitions/" + t[0]), t[1]);
-        call("SetCustomPropertyValues");
-        call("GenerateTilePropertyLookupTables");
-        for (Object[] t : TILES)
-            call("LoadTileDefinitions", sprites, zfs.getMediaPath("tile_definitions/" + t[0]), t[1]);
-        call("registerFakeJumboTree", sprites, 7);
-        sprites.AddSprite("media/ui/missing-tile.png");
-        zombie.scripting.ScriptManager.instance.PostTileDefinitions();
-        var attachments = IsoWorld.class.getDeclaredField("attachmentsHandler");
-        attachments.setAccessible(true);
-        attachments.set(IsoWorld.instance, new zombie.iso.worldgen.attachments.AttachmentsHandler());
-        call("loadedTileDefinitions");
+        tiles();
         GameTime.getInstance().init();
         GameTime.getInstance().load();
-        ErosionGlobals.Boot(sprites);
+        ErosionGlobals.Boot(IsoSpriteManager.instance);
 
         StringBuilder out = new StringBuilder();
         LuaManager.env.rawset("emit", (se.krka.kahlua.vm.JavaFunction) (frame, n) -> {

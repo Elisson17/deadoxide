@@ -3,6 +3,25 @@ use super::{LootMedia, StashInfo};
 use crate::zombie::characters::survivor_factory::SurvivorFactory;
 use std::path::Path;
 
+/// zombie.worldMap.MapDefinitions.initDefinitionsFromLua: the string keys of `LootMaps.Init`, in table order.
+pub(crate) fn map_definition_ids(
+    env: &crate::se::krka::kahlua::vm::object::TableRef,
+) -> Result<Vec<String>, crate::se::krka::kahlua::vm::object::Throwable> {
+    use crate::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
+    use crate::se::krka::kahlua::vm::object::Object;
+    let Object::Table(maps) = KahluaTableImpl::rawget(env, &Object::str("LootMaps"))? else {
+        return Ok(Vec::new());
+    };
+    let Object::Table(init) = KahluaTableImpl::rawget(&maps, &Object::str("Init"))? else {
+        return Ok(Vec::new());
+    };
+    Ok(KahluaTableImpl::iterate_snapshot(&init)
+        .into_iter()
+        .filter(|(k, _)| matches!(k, Object::String(_)))
+        .map(|(k, _)| k.java_to_string())
+        .collect())
+}
+
 /// The state the loot rolls start from, as the game makes it with its own shared and server Lua.
 pub struct LootTables {
     pub startup: std::rc::Rc<crate::zombie::game_window::ClientStartup>,
@@ -82,21 +101,8 @@ impl LootTables {
             }
         }
         // MapDefinitions.definitions: the `LootMaps.Init` keys of the Lua environment (the client Lua defines them)
-        let mut map_definitions: Vec<String> = Vec::new();
-        if let Object::Table(lm_table) = KahluaTableImpl::rawget(&lm.env, &Object::str("LootMaps"))
-            .map_err(|e| format!("LootMaps: {e:?}"))?
-        {
-            if let Object::Table(init) = KahluaTableImpl::rawget(&lm_table, &Object::str("Init"))
-                .map_err(|e| format!("LootMaps.Init: {e:?}"))?
-            {
-                for (k, _) in KahluaTableImpl::iterate_snapshot(&init) {
-                    if let Object::String(_) = k {
-                        map_definitions.push(k.java_to_string());
-                    }
-                }
-            }
-        }
-        stash.map_definitions = map_definitions;
+        stash.map_definitions =
+            map_definition_ids(&lm.env).map_err(|e| format!("LootMaps.Init: {e:?}"))?;
 
         let mut entries = Vec::new();
         if let Object::Table(t) = KahluaTableImpl::rawget(&lm.env, &Object::str("RecMedia"))

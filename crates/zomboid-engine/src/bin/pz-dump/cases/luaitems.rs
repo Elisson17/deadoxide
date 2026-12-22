@@ -1,9 +1,13 @@
 //! pz-dump luaitems: the Lua script LuaItemsProbe.java ran on a loaded player's items, run here in a client session that
-//! continued the save the probe wrote. luasprites (LuaSpritesProbe.java) runs its script the same way.
+//! continued the save the probe wrote. luasprites (LuaSpritesProbe.java) and forageinit
+//! (ForageInitProbe.java, on freshly seeded generators) run their scripts the same way.
 
 use std::path::Path;
+use zomboid_engine::org::uncommons::maths::random::cellular_automaton_rng::CellularAutomatonRng;
 use zomboid_engine::se::krka::kahlua::j2se::kahlua_table_impl::KahluaTableImpl;
 use zomboid_engine::se::krka::kahlua::vm::object::Object;
+use zomboid_engine::zombie::core::random::rand_abstract::RandAbstract;
+use zomboid_engine::zombie::game_window::{RAND_LUA_SEED, RAND_STANDARD_SEED};
 use zomboid_engine::zombie::lua::client_boot::MenuSession;
 
 /// `emit` keeps its lines in a table: the script is the same text on both sides.
@@ -24,7 +28,7 @@ fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
+fn luaitems(case: &str, root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<String, String> {
     let io = |e: std::io::Error| e.to_string();
     let cache = Path::new(scratch);
     copy_missing(save, &cache.join("Saves/Sandbox/saved-player")).map_err(io)?;
@@ -47,6 +51,13 @@ fn luaitems(root: &Path, scratch: &str, save: &Path, script: &Path) -> Result<St
         return Err(format!("the player did not load: {:?}", s.world_load.logged));
     }
     s.run_lua(EMIT)?;
+    if case == "forageinit" {
+        let client = s.lm.statics.state.client.borrow().clone();
+        let client = client.ok_or("no client startup")?;
+        let rand = |seed| RandAbstract::new(CellularAutomatonRng::new(seed));
+        *client.rand_standard.borrow_mut() = rand(RAND_STANDARD_SEED);
+        *client.rand_lua.borrow_mut() = rand(RAND_LUA_SEED);
+    }
     let result = s.run_lua(&script);
     let table = KahluaTableImpl::rawget(&s.lm.env, &Object::str("luaitemsOut"));
     let Ok(Object::Table(t)) = table else {
@@ -70,10 +81,11 @@ pub fn route(a: &[String]) -> Option<Result<String, String>> {
         [_, case, root, scratch, save, script]
             if matches!(
                 case.as_str(),
-                "luaitems" | "luasprites" | "luadoors" | "luabody"
+                "luaitems" | "luasprites" | "luadoors" | "luabody" | "forageinit"
             ) =>
         {
             Some(luaitems(
+                case,
                 Path::new(root),
                 scratch,
                 Path::new(save),

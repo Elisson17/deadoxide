@@ -760,6 +760,8 @@ impl Session<'_> {
         }) {
             self.load.logged.push(e);
         }
+        let bounds = [g.min_x, g.min_y, g.max_x, g.max_y];
+        self.s.lm.statics.state.meta_grid_bounds.set(Some(bounds));
         self.load.meta_grid = Some(g);
         Ok(())
     }

@@ -86,7 +86,7 @@ pub(super) fn sprite_object(s: &JavaStatics, r: SpriteRef, class: &'static str) 
 }
 
 /// Runs `f` on the world load's tables: those of the save, or of a new game that has no WorldDictionary.bin yet.
-fn with_sprites<R>(
+pub(super) fn with_sprites<R>(
     s: &JavaStatics,
     f: impl FnOnce(&mut ChunkTables) -> Result<R, Fail>,
 ) -> Result<R, Fail> {

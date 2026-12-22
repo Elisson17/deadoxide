@@ -44,6 +44,7 @@ pub mod exposed_world;
 pub mod exposed_world_map;
 pub mod exposer;
 pub mod ingame_host;
+mod instance_item;
 pub mod inventory_ui;
 pub mod item_place;
 mod item_state;
